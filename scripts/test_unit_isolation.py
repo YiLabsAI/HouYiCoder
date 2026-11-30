@@ -111,6 +111,23 @@ def test_ambient_settings_owners_pass() -> None:
     assert counts["ambient_settings_files"] == {}, counts
 
 
+def test_command_spawn_counts() -> None:
+    """A src/ file calling Command::new is counted against the spawn ratchet."""
+    _, counts = probe("tests.rs", 'fn f() { let _ = Command::new("git"); }\n')
+    assert counts["command_spawn_in_src"].get("houyicoder-tui") == 1, counts
+
+
+def test_fsync_disk_counts_and_skips_fast_policy() -> None:
+    """LocalFileBackend::new without SyncPolicy::None is counted outside memory."""
+    _, slow = probe("tests.rs", "fn f() { let _ = LocalFileBackend::new(p); }\n")
+    assert slow["fsync_disk_in_unit_tests"].get("houyicoder-tui") == 1, slow
+    _, fast = probe(
+        "tests.rs",
+        "fn f() { let _ = LocalFileBackend::new(p).with_sync_policy(SyncPolicy::None); }\n",
+    )
+    assert fast["fsync_disk_in_unit_tests"] == {}, fast
+
+
 def test_growth_reads_the_cap() -> None:
     """A count at the cap is not growth; one past it is."""
     assert gate.growth({"a": 2}, {"a": 2}) == {}

@@ -76,6 +76,16 @@ CRATE_REF = re.compile(r"\b(houyicoder_[a-z_]+)::")
 WIREMOCK = re.compile(r"\bwiremock\b")
 START_LOCAL_SERVER = re.compile(r"\bstart_local_server\b")
 BUILD_RUNNER = re.compile(r"\bbuild_runner\w*\b")
+COMMAND_SPAWN = re.compile(r"\bCommand::new\s*\(")
+LOCAL_FILE_NEW = re.compile(r"\bLocalFileBackend::new\s*\(")
+SYNC_POLICY_NONE = re.compile(r"\bSyncPolicy::None\b")
+LOCAL_FILE_PROD_OWNERS = frozenset(
+    {
+        "crates/houyicoder-service/src/composition.rs",
+        "crates/houyicoder-service/src/composition/resume.rs",
+        "crates/houyicoder-service/src/lifecycle/reclaim.rs",
+    }
+)
 
 # An ambient settings lookup reads the user config path directly instead of
 # receiving the path the server was built with. A business file that calls it
@@ -136,6 +146,8 @@ def scan(root: Path = ROOT) -> tuple[list[str], dict[str, dict[str, int]]]:
         "wiremock_in_src": {},
         "cross_layer_files": {},
         "ambient_settings_files": {},
+        "command_spawn_in_src": {},
+        "fsync_disk_in_unit_tests": {},
     }
     for crate, rel, text in source_files(root):
         if crate not in PAIRING_OWNERS:
@@ -151,6 +163,19 @@ def scan(root: Path = ROOT) -> tuple[list[str], dict[str, dict[str, int]]]:
         if AMBIENT_SETTINGS.search(text) and not ambient_allowed(crate, rel):
             counts["ambient_settings_files"][crate] = (
                 counts["ambient_settings_files"].get(crate, 0) + 1
+            )
+        if COMMAND_SPAWN.search(text):
+            counts["command_spawn_in_src"][crate] = (
+                counts["command_spawn_in_src"].get(crate, 0) + 1
+            )
+        if (
+            crate != "houyicoder-memory"
+            and rel not in LOCAL_FILE_PROD_OWNERS
+            and LOCAL_FILE_NEW.search(text)
+            and not SYNC_POLICY_NONE.search(text)
+        ):
+            counts["fsync_disk_in_unit_tests"][crate] = (
+                counts["fsync_disk_in_unit_tests"].get(crate, 0) + 1
             )
         allowed = {c.replace("-", "_") for c in WHITELIST.get(crate, set())}
         allowed.add(crate.replace("-", "_"))
@@ -188,11 +213,19 @@ def main() -> int:
         "wiremock_in_src": "local-endpoint stub import",
         "cross_layer_files": "cross-layer reference",
         "ambient_settings_files": "ambient settings path call",
+        "command_spawn_in_src": "direct Command::new spawn",
+        "fsync_disk_in_unit_tests": "default-fsync LocalFileBackend::new call",
     }
     remedies = {
         "ambient_settings_files": (
             "inject the settings path from the composition root instead of "
             "calling the ambient lookup"
+        ),
+        "command_spawn_in_src": (
+            "mock the subprocess boundary in src/ or move real process tests to tests/"
+        ),
+        "fsync_disk_in_unit_tests": (
+            "use InMemoryBackend or .with_sync_policy(SyncPolicy::None) for non-durability tests"
         ),
     }
     for key, label in labels.items():
