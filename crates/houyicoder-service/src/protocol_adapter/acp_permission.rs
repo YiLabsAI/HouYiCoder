@@ -4,7 +4,7 @@
 
 use houyicoder_core::agent::ApprovalRequest as EngineApprovalRequest;
 use houyicoder_protocol::acp_wire::{
-    PermissionOption, RequestPermissionOutcome, RequestPermissionRequest,
+    PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome,
 };
 use houyicoder_protocol::frontend::permission::AskReason;
@@ -67,10 +67,22 @@ pub(crate) fn approval_to_acp_permission(
     } else {
         Some(meta_map)
     };
+    const ALWAYS_PREFIX: &str = "Allow always: ";
+    let acp_options = options
+        .iter()
+        .cloned()
+        .map(|mut opt| {
+            if opt.kind == PermissionOptionKind::AllowAlways && !opt.name.starts_with(ALWAYS_PREFIX)
+            {
+                opt.name = format!("{ALWAYS_PREFIX}{}", opt.name);
+            }
+            opt
+        })
+        .collect();
     RequestPermissionRequest {
         session_id,
         tool_call,
-        options: options.to_vec(),
+        options: acp_options,
         meta,
     }
 }

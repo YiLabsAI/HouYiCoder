@@ -286,13 +286,31 @@ impl FileRuleStore {
     /// The home root is resolved from the environment at call time so a test
     /// can stub it.
     pub fn default_paths() -> Self {
-        let user = home_dir().join(".houyicoder").join("permissions.json");
-        // Resolve Project + Local to absolute paths so a worktree cwd change
-        // (worktree enter/exit) does not silently redirect the store to a
-        // different dot directory and lose authorizations.
         let cwd = current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let project = cwd.join(".houyicoder").join("permissions.json");
-        let local = cwd.join(".houyicoder").join("permissions.local.json");
+        Self::for_workspace(&cwd)
+    }
+
+    /// Resolve a store for an optional workspace path, falling back to the
+    /// process working directory when no project was supplied.
+    pub fn for_project(project: Option<&str>) -> Self {
+        match project {
+            Some(dir) if !dir.is_empty() => Self::for_workspace(Path::new(dir)),
+            _ => Self::default_paths(),
+        }
+    }
+
+    /// Use conventional paths for the three scopes, anchoring Project and Local
+    /// rules under workspace so an ACP host launching from another directory
+    /// never mixes workspace authorizations across projects.
+    pub fn for_workspace(workspace: &Path) -> Self {
+        let user = home_dir().join(".houyicoder").join("permissions.json");
+        let base = if workspace.as_os_str().is_empty() {
+            current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        } else {
+            workspace.to_path_buf()
+        };
+        let project = base.join(".houyicoder").join("permissions.json");
+        let local = base.join(".houyicoder").join("permissions.local.json");
         Self::new(user, project, local)
     }
 

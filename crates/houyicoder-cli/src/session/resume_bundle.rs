@@ -22,12 +22,13 @@ pub(crate) fn build_bundle_for_resume_sid(
     project: Option<String>,
     provider: ProviderResolution,
 ) -> Result<crate::AssembledSession, Box<dyn Error>> {
+    let rule_store = Arc::new(FileRuleStore::for_project(project.as_deref()));
     let resumed = with_process_runtime(|| {
         build_runner_for_resume_sid(
             sid,
             &session_log_root(),
             project,
-            Some(Arc::new(FileRuleStore::default_paths())),
+            Some(rule_store),
             provider,
         )
     })?;
@@ -47,12 +48,13 @@ pub(crate) fn build_bundle_for_fork(
     project: Option<String>,
     provider: ProviderResolution,
 ) -> Result<crate::AssembledSession, Box<dyn Error>> {
+    let rule_store = Arc::new(FileRuleStore::for_project(project.as_deref()));
     let resumed = with_process_runtime(|| {
         build_runner_for_fork(
             source_sid,
             &session_log_root(),
             project,
-            Some(Arc::new(FileRuleStore::default_paths())),
+            Some(rule_store),
             provider,
         )
     })?;

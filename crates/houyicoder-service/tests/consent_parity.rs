@@ -281,6 +281,28 @@ impl OptionView {
             scope: option.scope.map(|s| format!("{s:?}")),
         }
     }
+
+    fn summarize_acp(option: &PermissionOption) -> Self {
+        let name = if option.option_id == "allow_always" {
+            option
+                .name
+                .strip_prefix("Allow always: ")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "acp allow_always option must carry action prefix: {:?}",
+                        option.name
+                    )
+                })
+                .to_string()
+        } else {
+            option.name.clone()
+        };
+        Self {
+            id: option.option_id.clone(),
+            name,
+            scope: option.scope.map(|s| format!("{s:?}")),
+        }
+    }
 }
 
 fn detection(validator: &str, detail: &str) -> AskReason {
@@ -445,7 +467,7 @@ async fn run_acp(fixture: Fixture, scenario: &Scenario) -> Outcome {
         .await
         .expect("server task joins")
         .expect("server serves");
-    let options = options.iter().map(OptionView::summarize).collect();
+    let options = options.iter().map(OptionView::summarize_acp).collect();
     collect_outcome(&fixture, options).await
 }
 
@@ -987,7 +1009,7 @@ async fn child_ask_acp(
         .await
         .expect("server task joins")
         .expect("server serves");
-    let options: Vec<OptionView> = options.iter().map(OptionView::summarize).collect();
+    let options: Vec<OptionView> = options.iter().map(OptionView::summarize_acp).collect();
     (collect_outcome(&fixture, options).await, verdict)
 }
 

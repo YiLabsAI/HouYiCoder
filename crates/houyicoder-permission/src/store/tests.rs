@@ -1021,3 +1021,34 @@ fn test_remove_absent_is_noop() {
         "absent remove must leave the present rule intact"
     );
 }
+
+#[test]
+fn test_for_workspace_anchors_local() {
+    let dir = tempdir();
+    let ws = dir.join("proj");
+    let store = FileRuleStore::for_workspace(&ws);
+    assert_eq!(
+        store.path_for(Scope::Project),
+        ws.join(".houyicoder").join("permissions.json")
+    );
+    assert_eq!(
+        store.path_for(Scope::Local),
+        ws.join(".houyicoder").join("permissions.local.json")
+    );
+    let fallback = FileRuleStore::for_workspace(Path::new(""));
+    assert!(
+        fallback
+            .path_for(Scope::Local)
+            .ends_with("permissions.local.json")
+    );
+    let from_project = FileRuleStore::for_project(Some(&ws.to_string_lossy()));
+    assert_eq!(
+        from_project.path_for(Scope::Local),
+        ws.join(".houyicoder").join("permissions.local.json")
+    );
+    assert!(
+        FileRuleStore::for_project(None)
+            .path_for(Scope::Local)
+            .ends_with("permissions.local.json")
+    );
+}

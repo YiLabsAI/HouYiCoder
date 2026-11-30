@@ -331,8 +331,8 @@ fn build_lease_for_existing_sid_at(
 /// preset plus the default permission rule store. One site so a future
 /// entry cannot drift onto a different store configuration by accident.
 fn production_runner(project: Option<String>, provider: ProviderResolution) -> BuildRunnerOptions {
-    let mut options =
-        BuildRunnerOptions::disk(project, Some(Arc::new(FileRuleStore::default_paths())));
+    let store = FileRuleStore::for_project(project.as_deref());
+    let mut options = BuildRunnerOptions::disk(project, Some(Arc::new(store)));
     options.provider = Some(provider);
     options
 }

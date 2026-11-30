@@ -1209,3 +1209,99 @@ async fn test_backoff_wakes_and_stops() {
     .expect("shutdown interrupts backoff");
     assert!(!keep_going);
 }
+
+/// A refresh whose second page fails keeps the previously cached tools and
+/// resources instead of replacing them with a partial first page.
+#[tokio::test]
+async fn test_refetch_keeps_page_error() {
+    const BUF: usize = 8192;
+    let (client_read, server_write) = duplex(BUF);
+    let (server_read, client_write) = duplex(BUF);
+    let peer_task = canned_peer(server_read, server_write, |method, id, params| {
+        let cursor = params.and_then(|p| p.get("cursor")).and_then(Value::as_str);
+        match method {
+            "initialize" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}, "resources": {}},
+                    "serverInfo": {"name": "paged-fail", "version": "1.0"}
+                }
+            })),
+            "tools/list" if cursor.is_none() => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "tools": [{"name": "partial", "inputSchema": {"type": "object"}}],
+                    "nextCursor": "p2"
+                }
+            })),
+            "tools/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32603, "message": "page 2 failed"}
+            })),
+            "resources/list" if cursor.is_none() => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "resources": [{"uri": "file:///part", "name": "partial"}],
+                    "nextCursor": "r2"
+                }
+            })),
+            "resources/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": -32603, "message": "resource page 2 failed"}
+            })),
+            _ => None,
+        }
+    });
+    let (service, events, roots_served) =
+        serve_over(client_read, client_write, Arc::from(Path::new("/work")))
+            .await
+            .expect("the handshake completes");
+    let manager = Arc::new(McpConnections::new(
+        Arc::new(NoSpawn),
+        Arc::from(Path::new("/work")),
+        McpTimings::default(),
+    ));
+    {
+        let mut slots = manager.slots.write().await;
+        let mut entry = slot("srv", McpConnectionState::Connected, "");
+        entry.tools = vec![DeclaredTool::new("kept_tool", "kept", Map::new())];
+        entry.resources = vec![
+            serde_json::from_value(json!({"uri": "file:///kept", "name": "kept_res"}))
+                .expect("resource"),
+        ];
+        slots.insert("srv".into(), entry);
+    }
+    let mut live = LaunchedMcpServer {
+        service,
+        child: None,
+        stderr: StderrTail::default(),
+        events,
+        roots_served,
+    };
+    let notices = BTreeSet::from([NoticeKind::Tools, NoticeKind::Resources]);
+    manager.refetch("srv", &mut live, &notices).await;
+    let tools: Vec<String> = manager
+        .tools_snapshot()
+        .await
+        .into_iter()
+        .map(|(_, t)| t.name.into_owned())
+        .collect();
+    assert_eq!(tools, vec!["kept_tool".to_string()]);
+    let resources: Vec<String> = manager
+        .resources_for(None)
+        .await
+        .expect("listed")
+        .into_iter()
+        .map(|(_, r)| r.name)
+        .collect();
+    assert_eq!(resources, vec!["kept_res".to_string()]);
+    manager.shutdown().await;
+    drop(live.service.cancel());
+    peer_task.abort();
+}

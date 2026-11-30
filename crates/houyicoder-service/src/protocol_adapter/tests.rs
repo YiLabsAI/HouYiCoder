@@ -488,6 +488,49 @@ fn test_approval_maps_acp_permission() {
     assert!(ask.meta.is_none(), "no reason or delegation means no _meta");
 }
 
+#[test]
+fn test_acp_prefixes_always_option() {
+    let req = ApprovalRequest::new(
+        "call_1".into(),
+        "bash".into(),
+        serde_json::json!({"command": "cargo test"}),
+        None,
+    );
+    let options = vec![
+        PermissionOption {
+            option_id: "allow_once".into(),
+            name: "Allow once".into(),
+            kind: PermissionOptionKind::AllowOnce,
+            scope: None,
+            meta: None,
+        },
+        PermissionOption {
+            option_id: "allow_always".into(),
+            name: "cargo test * (this workspace)".into(),
+            kind: PermissionOptionKind::AllowAlways,
+            scope: Some(ApprovalScope::Workspace),
+            meta: None,
+        },
+        PermissionOption {
+            option_id: "reject_once".into(),
+            name: "Reject once".into(),
+            kind: PermissionOptionKind::RejectOnce,
+            scope: None,
+            meta: None,
+        },
+    ];
+    let ask = approval_to_acp_permission(&req, "01S".into(), &options, None, None);
+    let names: Vec<_> = ask.options.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "Allow once",
+            "Allow always: cargo test * (this workspace)",
+            "Reject once",
+        ]
+    );
+}
+
 /// The plan's disclosed reason and any delegation travel in the request
 /// _meta, so a peer that reads it learns why the call was stopped and which
 /// child agent the ask is for.

@@ -4,7 +4,7 @@ mod ask_rule;
 mod child_ask_replay;
 mod connection_failure;
 mod git_ops;
-mod notice_log;
+pub(super) mod notice_log;
 mod notification_drain;
 mod resumed_ask;
 

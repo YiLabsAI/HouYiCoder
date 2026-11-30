@@ -28,22 +28,25 @@ use houyicoder_protocol::mcp::{
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use serde_json::Value;
-use tokio::runtime::Handle;
 
 use super::super::Server;
 use super::super::frame_carrier::FrameCarrier;
+use super::super::tests::notice_log::NoticeLog;
 use crate::mcp::McpConnections;
 use crate::mcp::McpTimings;
 use crate::mcp::NoSpawn;
 
-fn plain_server() -> Server {
+fn plain_server_with_notices(notices: Option<&NoticeLog>) -> Server {
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    let runner = Runner::new(
+    let mut runner = Runner::new(
         store,
         Arc::new(FakeProvider::text("x")),
         ToolRegistry::new(),
         RunnerConfig::default(),
     );
+    if let Some(log) = notices {
+        log.attach(&mut runner);
+    }
     Server::new(
         Arc::new(runner),
         SessionId::new(),
@@ -51,30 +54,27 @@ fn plain_server() -> Server {
     )
 }
 
-fn manager_with(rows: Vec<McpServerStatusView>, trusted: bool) -> Arc<McpConnections> {
+fn plain_server() -> Server {
+    plain_server_with_notices(None)
+}
+
+async fn manager_with(rows: Vec<McpServerStatusView>, trusted: bool) -> Arc<McpConnections> {
     let manager = Arc::new(McpConnections::new(
         Arc::new(NoSpawn),
         Arc::from(Path::new("/work")),
         McpTimings::default(),
     ));
-    {
-        let runtime = Handle::current();
-        let _entered = runtime.enter();
-        let start = Arc::clone(&manager);
-        let configs = rows
-            .into_iter()
-            .map(|row| ScopedMcpServerConfig {
-                name: row.name,
-                scope: row.scope,
-                transport: McpTransportConfig::stdio("fake", vec![]),
-                disabled: true,
-                tool_timeout_ms: 5_000,
-            })
-            .collect();
-        tokio::spawn(async move {
-            start.start_all(configs, trusted).await;
-        });
-    }
+    let configs = rows
+        .into_iter()
+        .map(|row| ScopedMcpServerConfig {
+            name: row.name,
+            scope: row.scope,
+            transport: McpTransportConfig::stdio("fake", vec![]),
+            disabled: matches!(row.state, McpConnectionState::Disabled { .. }),
+            tool_timeout_ms: 5_000,
+        })
+        .collect();
+    manager.start_all(configs, trusted).await;
     manager
 }
 
@@ -147,13 +147,22 @@ async fn test_mcp_reconnect_replies_statuses() {
             },
         )],
         true,
-    );
+    )
+    .await;
     let server = plain_server().with_mcp(Some(manager));
     let reply = one_reply(server, FrontendRequest::McpReconnect { name: "srv".into() }).await;
     match reply {
         ResponsePayload::McpStatus(rows) => {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].name, "srv");
+            assert!(
+                matches!(
+                    &rows[0].state,
+                    McpConnectionState::Pending | McpConnectionState::Failed { .. }
+                ),
+                "unexpected reconnect state: {:?}",
+                rows[0].state
+            );
         }
         other => panic!("expected a status list, got {other:?}"),
     }
@@ -172,7 +181,8 @@ async fn test_mcp_toggle_locked_refused() {
             },
         )],
         false,
-    );
+    )
+    .await;
     let server = plain_server().with_mcp(Some(Arc::clone(&manager)));
     let reply = one_reply(
         server,
@@ -215,7 +225,8 @@ async fn test_mcp_toggle_persists_user() {
             McpConnectionState::Pending,
         )],
         true,
-    );
+    )
+    .await;
     let server = plain_server()
         .with_mcp(Some(manager))
         .with_settings_path(settings.clone());
@@ -241,6 +252,48 @@ async fn test_mcp_toggle_persists_user() {
     fs::remove_dir_all(&dir).ok();
 }
 
+/// A toggle whose settings write fails keeps the live toggle and emits a user
+/// notice so the user sees the session and disk disagree.
+#[tokio::test]
+async fn test_toggle_save_failure_notifies() {
+    let dir = temp_dir().join(format!("mcp-handler-fail-{}", id()));
+    fs::create_dir_all(&dir).expect("the directory is created");
+    let manager = manager_with(
+        vec![status_row(
+            "srv",
+            McpConfigScope::User,
+            McpConnectionState::Pending,
+        )],
+        true,
+    )
+    .await;
+    let notices = NoticeLog::new();
+    let server = plain_server_with_notices(Some(&notices))
+        .with_mcp(Some(Arc::clone(&manager)))
+        // A directory path causes set_user_server_disabled to fail reliably on every OS.
+        .with_settings_path(dir.clone());
+    let reply = one_reply(
+        server,
+        FrontendRequest::McpSetEnabled {
+            name: "srv".into(),
+            enabled: false,
+        },
+    )
+    .await;
+    assert!(matches!(reply, ResponsePayload::McpStatus(_)));
+    let statuses = manager.statuses().await;
+    assert!(matches!(
+        statuses[0].state,
+        McpConnectionState::Disabled { .. }
+    ));
+    let recorded = notices.messages();
+    assert!(
+        recorded.iter().any(|m| m.contains("could not be updated")),
+        "write failure notifies user: {recorded:?}"
+    );
+    fs::remove_dir_all(&dir).ok();
+}
+
 /// A toggle on a server the settings file does not own applies in the
 /// session and answers with the list, leaving no file to write.
 #[tokio::test]
@@ -249,11 +302,14 @@ async fn test_mcp_toggle_env_scoped() {
         vec![status_row(
             "srv",
             McpConfigScope::Env,
-            McpConnectionState::Pending,
+            McpConnectionState::Disabled {
+                reason: "disabled by configuration".into(),
+            },
         )],
         true,
-    );
-    let server = plain_server().with_mcp(Some(manager));
+    )
+    .await;
+    let server = plain_server().with_mcp(Some(Arc::clone(&manager)));
     let reply = one_reply(
         server,
         FrontendRequest::McpSetEnabled {
@@ -263,7 +319,17 @@ async fn test_mcp_toggle_env_scoped() {
     )
     .await;
     match reply {
-        ResponsePayload::McpStatus(rows) => assert_eq!(rows.len(), 1),
+        ResponsePayload::McpStatus(rows) => {
+            assert_eq!(rows.len(), 1);
+            assert!(
+                matches!(
+                    &rows[0].state,
+                    McpConnectionState::Pending | McpConnectionState::Failed { .. }
+                ),
+                "env-scoped enable leaves Disabled: {:?}",
+                rows[0].state
+            );
+        }
         other => panic!("expected a status list, got {other:?}"),
     }
 }

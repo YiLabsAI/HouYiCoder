@@ -35,16 +35,21 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+fn spawn_agent(launch: &Path, home: &Path) -> (Child, Receiver<Value>) {
+    spawn_agent_with_script(launch, home, SCRIPT)
+}
+
 // The harness launches the product binary, which is not an engine spawn.
 #[allow(clippy::disallowed_methods)]
-fn spawn_agent(launch: &Path, home: &Path) -> (Child, Receiver<Value>) {
+fn spawn_agent_with_script(launch: &Path, home: &Path, script: &str) -> (Child, Receiver<Value>) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_houyi"))
         .arg("--acp")
         .current_dir(launch)
         .env("HOME", home)
         .env("USERPROFILE", home)
+        .env("HOUYICODER_CONFIG_HOME", home.join(".houyicoder"))
         .env("HOUYICODER_SESSIONS_DIR", home.join("sessions"))
-        .env("HOUYICODER_TEST_STUB_RESPONSE_SCRIPT", SCRIPT)
+        .env("HOUYICODER_TEST_STUB_RESPONSE_SCRIPT", script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -195,4 +200,159 @@ fn test_launch_dir_defaults() {
 
     drop(child.stdin.take());
     drop(child.wait());
+}
+
+fn run_bash_turn(
+    launch: &Path,
+    home: &Path,
+    project: &Path,
+    script: &str,
+    pick_option_id: &str,
+) -> Vec<Value> {
+    let (mut child, rx) = spawn_agent_with_script(launch, home, script);
+    initialize(&mut child, &rx);
+    send(
+        &mut child,
+        json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/new",
+            "params": {"cwd": project.to_string_lossy(), "mcpServers": []},
+        }),
+    );
+    let opened = reply_to(&mut child, &rx, 2);
+    let session = opened["result"]["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    send(
+        &mut child,
+        json!({
+            "jsonrpc": "2.0", "id": 3, "method": "session/set_mode",
+            "params": {"sessionId": session, "modeId": "manual"},
+        }),
+    );
+    reply_to(&mut child, &rx, 3);
+    send(
+        &mut child,
+        json!({
+            "jsonrpc": "2.0", "id": 4, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "run"}]},
+        }),
+    );
+    let mut asks = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let value = rx.recv_timeout(left).expect("reply before deadline");
+        if value.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+            asks.push(value.clone());
+            let ask_id = value["id"].clone();
+            send(
+                &mut child,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": ask_id,
+                    "result": {"outcome": {"outcome": "selected", "optionId": pick_option_id}},
+                }),
+            );
+            continue;
+        }
+        if value.get("id").and_then(Value::as_i64) == Some(4) {
+            break;
+        }
+    }
+    drop(child.stdin.take());
+    drop(child.wait());
+    asks
+}
+
+/// Selecting allow_once approves one run only; restarting the ACP process
+/// still prompts on the same command in the same workspace.
+#[test]
+fn test_once_asks_after_restart() {
+    let base = scratch("once-restart");
+    let launch = base.join("launch");
+    let project = base.join("project");
+    create_dir_all(&launch).expect("launch dir");
+    create_dir_all(&project).expect("project dir");
+    let script = r#"[
+      [{"type": "ToolCall", "id": "call_1", "name": "bash", "input": {"command": "mkdir -p once-probe"}}],
+      [{"type": "Text", "text": "done"}]
+    ]"#;
+    let first = run_bash_turn(&launch, &base, &project, script, "allow_once");
+    assert_eq!(first.len(), 1, "manual mode asks on the first run");
+    let opts = first[0]["params"]["options"]
+        .as_array()
+        .expect("permission options array");
+    let always_name = opts
+        .iter()
+        .find(|o| o["optionId"] == "allow_always")
+        .and_then(|o| o["name"].as_str())
+        .expect("allow_always option offered");
+    assert!(
+        always_name.starts_with("Allow always: "),
+        "acp allow_always carries action prefix: {always_name}"
+    );
+    let second = run_bash_turn(&launch, &base, &project, script, "allow_once");
+    assert_eq!(second.len(), 1, "allow_once must ask again after restart");
+}
+
+/// Selecting allow_always persists the local rule for that workspace across
+/// ACP process restarts while leaving other workspaces prompted.
+#[test]
+fn test_always_persists_per_workspace() {
+    let base = scratch("always-restart");
+    let launch = base.join("launch");
+    let ws_a = base.join("ws-a");
+    let ws_b = base.join("ws-b");
+    create_dir_all(&launch).expect("launch dir");
+    create_dir_all(&ws_a).expect("ws_a dir");
+    create_dir_all(&ws_b).expect("ws_b dir");
+    let script = r#"[
+      [{"type": "ToolCall", "id": "call_1", "name": "bash", "input": {"command": "mkdir -p always-probe"}}],
+      [{"type": "Text", "text": "done"}]
+    ]"#;
+    let first = run_bash_turn(&launch, &base, &ws_a, script, "allow_always");
+    assert_eq!(first.len(), 1, "manual mode asks before allow_always");
+    let same_ws = run_bash_turn(&launch, &base, &ws_a, script, "allow_once");
+    assert!(
+        same_ws.is_empty(),
+        "same workspace skips prompt after restart: {same_ws:?}"
+    );
+    let other_ws = run_bash_turn(&launch, &base, &ws_b, script, "allow_once");
+    assert_eq!(
+        other_ws.len(),
+        1,
+        "different workspace still asks after restart"
+    );
+}
+
+/// Selecting allow_always on a session-scoped command grants this process
+/// only; restarting the ACP process asks again.
+#[test]
+fn test_session_drops_on_restart() {
+    let base = scratch("session-restart");
+    let launch = base.join("launch");
+    let project = base.join("project");
+    create_dir_all(&launch).expect("launch dir");
+    create_dir_all(&project).expect("project dir");
+    let script = r#"[
+      [{"type": "ToolCall", "id": "call_1", "name": "bash", "input": {"command": "git commit -m probe"}}],
+      [{"type": "Text", "text": "done"}]
+    ]"#;
+    let first = run_bash_turn(&launch, &base, &project, script, "allow_always");
+    assert_eq!(first.len(), 1, "manual mode asks on session-scoped command");
+    let opts = first[0]["params"]["options"]
+        .as_array()
+        .expect("permission options array");
+    let scope = opts
+        .iter()
+        .find(|o| o["optionId"] == "allow_always")
+        .and_then(|o| o["scope"].as_str());
+    assert_eq!(scope, Some("session"), "git commit offers session scope");
+    let second = run_bash_turn(&launch, &base, &project, script, "allow_once");
+    assert_eq!(
+        second.len(),
+        1,
+        "session-scoped grant must not survive ACP process restart"
+    );
 }
