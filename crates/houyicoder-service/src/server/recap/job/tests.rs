@@ -2,6 +2,7 @@
 
 use super::*;
 use std::future::pending;
+use std::mem::take;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -25,6 +26,7 @@ use crate::server::recap::RecapSettings;
 struct ScriptProvider {
     reply: String,
     calls: Mutex<u32>,
+    requests: Mutex<Vec<CompletionRequest>>,
     append_on_call: Option<(Arc<SessionStore>, SessionId)>,
 }
 
@@ -33,6 +35,7 @@ impl ScriptProvider {
         Self {
             reply: reply.to_string(),
             calls: Mutex::new(0),
+            requests: Mutex::new(Vec::new()),
             append_on_call: None,
         }
     }
@@ -40,13 +43,18 @@ impl ScriptProvider {
     fn calls(&self) -> u32 {
         *self.calls.lock().expect("call count lock")
     }
+
+    fn take_requests(&self) -> Vec<CompletionRequest> {
+        take(&mut *self.requests.lock().expect("requests lock"))
+    }
 }
 
 impl ModelProvider for ScriptProvider {
     fn complete(
         &self,
-        _req: CompletionRequest,
+        req: CompletionRequest,
     ) -> houyicoder_async::PFut<'_, Result<CompletionResponse, ProviderError>> {
+        self.requests.lock().expect("requests lock").push(req);
         Box::pin(async move {
             *self.calls.lock().expect("call count lock") += 1;
             if let Some((store, session)) = &self.append_on_call {
@@ -640,4 +648,117 @@ fn test_instruction_names_limits() {
             "the instruction names the prohibition: {phrase}"
         );
     }
+    assert!(
+        !INSTRUCTION.contains("Goal was "),
+        "the instruction lets the summary open naturally in the user language"
+    );
+}
+
+/// The recap prompt rides as the final user message so chat endpoints answer
+/// it rather than continuing a trailing assistant turn, and merges into a
+/// trailing user turn instead of sending two user messages in a row.
+#[tokio::test]
+async fn test_request_appends_prompt() {
+    let (store, session, _) = seeded().await;
+    let script = Arc::new(ScriptProvider::new("Debugging the build failure."));
+    let provider: Arc<dyn ModelProvider> = script.clone();
+    let recap = RecapSession::new(session, settings(), provider, store.clone());
+    assert_eq!(
+        run(&recap, Entry::Away, CancellationToken::new()).await,
+        Outcome::Written
+    );
+    let mut reqs = script.take_requests();
+    assert_eq!(reqs.len(), 1);
+    let first = reqs.remove(0);
+    assert!(
+        !first.instructions.trim().is_empty(),
+        "strict endpoints require non-empty system framing"
+    );
+    assert_eq!(first.input.len(), 3, "user, assistant, then recap request");
+    match first.input.last() {
+        Some(InputItem::User { content }) => {
+            assert!(content.contains("[Session recap request]"));
+        }
+        other => panic!("expected trailing user prompt, got {other:?}"),
+    }
+
+    store
+        .append(new_entry(
+            session,
+            SessionEvent::UserInput {
+                text: "check the communication formula".into(),
+            },
+        ))
+        .await
+        .expect("append user without assistant reply");
+    assert_eq!(
+        run(&recap, Entry::Away, CancellationToken::new()).await,
+        Outcome::Written
+    );
+    let mut reqs = script.take_requests();
+    let merged = reqs.remove(0);
+    assert!(
+        !merged.input.windows(2).any(|w| matches!(
+            (&w[0], &w[1]),
+            (InputItem::User { .. }, InputItem::User { .. })
+        )),
+        "consecutive user items are rejected by strict providers: {:?}",
+        merged.input
+    );
+    match merged.input.last() {
+        Some(InputItem::User { content }) => {
+            assert!(content.starts_with("check the communication formula\n\n"));
+            assert!(content.contains("[Session recap request]"));
+        }
+        other => panic!("expected merged trailing user item, got {other:?}"),
+    }
+}
+
+/// Degenerate repetition loops are refused before they can pollute the
+/// durable log, while natural prose that repeats a topic word twice passes.
+#[tokio::test]
+async fn test_refuses_repeated_output() {
+    for looped in [
+        "claim, 很可能 claim 失败—很可能 claim 失败—很可能 claim 失败—很可能 claim 失败",
+        "distributed/compute/comm\n\n  repeated\n\n  repeated\n\n  repeated\n\n  repeated",
+        "正在排查分布式通信公式，看自己看自己看自己看自己",
+    ] {
+        let out = vec![OutputItem::Text {
+            text: looped.into(),
+        }];
+        assert!(
+            matches!(answer_text(&out), Err(Outcome::Refused(_))),
+            "expected repetition refusal for: {looped}"
+        );
+    }
+
+    let clean = vec![OutputItem::Text {
+        text: "Investigating the parser failure on quoted flags. Next step is running the parser test suite.".into(),
+    }];
+    assert!(
+        answer_text(&clean).is_ok(),
+        "natural two-mention summary stays accepted"
+    );
+
+    let (store, session, _) = seeded().await;
+    let provider: Arc<dyn ModelProvider> = Arc::new(ScriptProvider::new(
+        "claim 失败—很可能 claim 失败—很可能 claim 失败—很可能 claim 失败—很可能",
+    ));
+    let recap = RecapSession::new(session, settings(), provider, store.clone());
+    assert!(matches!(
+        run(&recap, Entry::Away, CancellationToken::new()).await,
+        Outcome::Refused(_)
+    ));
+    let events = store.replay(session).await.expect("replay");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.event, SessionEvent::AwayRecap { .. })),
+        "refused loop leaves no recap row in the durable log"
+    );
+    assert_eq!(
+        run(&recap, Entry::Away, CancellationToken::new()).await,
+        Outcome::Duplicate,
+        "recorded attempt prevents repeated billing until new work arrives"
+    );
 }
