@@ -39,8 +39,19 @@ use log_index::SessionWriteState;
 #[cfg(test)]
 mod window;
 
+/// How appended session records are flushed to stable storage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SyncPolicy {
+    /// Call sync_all after each write so durable offsets survive power loss.
+    #[default]
+    Fsync,
+    /// Skip sync_all while still writing through the operating-system file handle.
+    None,
+}
+
 pub struct LocalFileBackend {
     root: PathBuf,
+    sync_policy: SyncPolicy,
     /// Per-session write state so append dedup is an O(1) set lookup, not an
     /// O(n) full-log rescan. Cold on the first append to a session, built from
     /// the existing log once and held for the life of the backend.
@@ -71,16 +82,24 @@ pub struct LocalFileBackend {
 
 impl LocalFileBackend {
     /// Construct a backend rooted at root. The root and per-session dirs are
-    /// created 0o700 on demand.
+    /// created 0o700 on demand, with fsync durability enabled by default.
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            sync_policy: SyncPolicy::Fsync,
             write_state: Mutex::new(HashMap::new()),
             read_count: AtomicUsize::new(0),
             lossy_line_count: AtomicUsize::new(0),
             first_record_ids: Mutex::new(HashMap::new()),
             verified_blocks: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Override how writes flush to disk. Production keeps the default Fsync;
+    /// callers seeding large read-path fixtures can opt into None.
+    pub fn with_sync_policy(mut self, sync_policy: SyncPolicy) -> Self {
+        self.sync_policy = sync_policy;
+        self
     }
 
     /// Number of times the log was read for dedup (the rescan count). One

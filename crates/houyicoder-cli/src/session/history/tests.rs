@@ -8,7 +8,7 @@ use houyicoder_context::{
     SessionEvent, SessionLogEntry,
     session_class::{INDEX_FILE, LOG_FILE},
 };
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use std::env::consts::ARCH;
 use std::env::consts::OS;
@@ -53,7 +53,9 @@ fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
 fn session_of(turns: usize) -> (SessionHistory, SessionId, PathBuf) {
     let root = temp_dir().join(format!("houyi_history_page_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     let mut events = Vec::new();
@@ -206,7 +208,9 @@ fn test_head_page_after_clear() {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     for i in 0..4u64 {
@@ -279,7 +283,9 @@ fn test_head_page_wide_first() {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     let mut events = vec![SessionLogEntry {
@@ -332,7 +338,9 @@ fn test_page_at_log_start() {
 fn test_page_reads_wide_event() {
     let root = temp_dir().join(format!("houyi_history_wide_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     let mut events = Vec::new();
@@ -384,7 +392,9 @@ fn test_page_reads_wide_event() {
 fn test_page_stops_at_clear() {
     let root = temp_dir().join(format!("houyi_history_clear_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     let events = vec![
@@ -442,7 +452,9 @@ fn test_page_skips_corrupt_chunk() {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     rt.block_on(store.append(SessionLogEntry {
@@ -496,7 +508,9 @@ fn test_page_skips_corrupt_chunk() {
 fn test_page_caps_oversized_event() {
     let root = temp_dir().join(format!("houyi_history_huge_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     let events = vec![
@@ -581,7 +595,9 @@ fn test_long_log_page_bounded() {
     }
     write(&log, body).expect("write log");
 
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     let history = SessionHistory::new(Arc::new(store), session);
     let page = history.turns_before(history.log_size(), 100, PAGE_MAX_BYTES);
     let turns = page
@@ -625,7 +641,9 @@ fn test_anchor_holds_wide_turn() {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     let mut events = vec![SessionLogEntry {
@@ -714,7 +732,9 @@ fn far_clear_history() -> (SessionHistory, EventId) {
         "the clear has to sit beyond one scan chunk for this to prove anything"
     );
 
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     let history = SessionHistory::new(Arc::new(store), session);
     (history, clear_id)
 }
@@ -756,7 +776,9 @@ fn test_head_page_cancelled() {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     let rt = Runtime::new().expect("test runtime");
     let session = SessionId::new();
     for i in 0..3u64 {

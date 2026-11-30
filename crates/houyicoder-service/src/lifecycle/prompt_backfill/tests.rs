@@ -9,7 +9,7 @@ use houyicoder_context::{
     PromptCoverage, ReverseRead, SessionDescriptor, SessionDescriptorStore, SessionEvent,
     SessionId, SessionLogEntry, SessionProvenance,
 };
-use houyicoder_memory::{InMemoryDescriptorStore, LocalFileBackend};
+use houyicoder_memory::{InMemoryDescriptorStore, LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::fs::OpenOptions;
@@ -62,7 +62,9 @@ fn running() -> AtomicBool {
 #[tokio::test]
 async fn test_scan_reads_both_ends() {
     let root = temp_root("ends");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "你好").await;
     append_input(&store, sid, "fix the login test").await;
@@ -96,7 +98,9 @@ async fn test_scan_reads_both_ends() {
 #[tokio::test]
 async fn test_scan_skips_agent_message() {
     let root = temp_root("agent-message");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "你好").await;
     append(
@@ -122,7 +126,9 @@ async fn test_scan_skips_agent_message() {
 #[tokio::test]
 async fn test_scan_reports_partial() {
     let root = temp_root("partial");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "opening task").await;
     // Each filler is a record well over a kilobyte and states no task, so the
@@ -161,7 +167,9 @@ async fn test_scan_reports_partial() {
 #[tokio::test]
 async fn test_scan_withholds_gap_last() {
     let root = temp_root("gap");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     let filler = format!("ok{}", " ".repeat(4096));
     append_input(&store, sid, "opening task").await;
@@ -199,7 +207,9 @@ async fn test_scan_withholds_gap_last() {
 #[tokio::test]
 async fn test_scan_settles_met_windows() {
     let root = temp_root("met-windows");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     let log_path = session_dir(&root, sid).join(LOG_FILE);
     let filler = format!("ok{}", " ".repeat(4096));
@@ -241,7 +251,9 @@ async fn test_scan_settles_met_windows() {
 #[tokio::test]
 async fn test_scan_withholds_unread_newest() {
     let root = temp_root("wide-newest");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "opening task").await;
     let wide = format!("fix the login test {}", " ".repeat(96 * 1024));
@@ -279,7 +291,9 @@ async fn test_first_withheld_after_bad() {
     );
     let body = format!("{{not json}}\n{}\n", serde_json::to_string(&valid).unwrap());
     write(dir.join(LOG_FILE), body).expect("write the log");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let log: &dyn SessionLog = &store;
     let ScanOutcome::Scanned(scan) = scan_prompts(log, sid, &running()) else {
         panic!("the log is readable");
@@ -318,7 +332,9 @@ async fn test_first_withheld_around_bad() {
         serde_json::to_string(&valid).unwrap()
     );
     write(dir.join(LOG_FILE), body).expect("write the log");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let log: &dyn SessionLog = &store;
     let ScanOutcome::Scanned(scan) = scan_prompts(log, sid, &running()) else {
         panic!("the log is readable");
@@ -341,7 +357,9 @@ async fn test_first_withheld_around_bad() {
 #[tokio::test]
 async fn test_scan_tail_keeps_first() {
     let root = temp_root("tail-only");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     // Each record is over a kilobyte and states nothing, so the head window
     // holds no task while the log grows past both windows.
@@ -387,7 +405,9 @@ async fn test_scan_tail_keeps_first() {
 #[tokio::test]
 async fn test_scan_reports_bad_record() {
     let root = temp_root("bad-record");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "fix the login test").await;
     let dir = session_dir(&root, sid);
@@ -420,7 +440,9 @@ async fn test_scan_reports_bad_record() {
 #[tokio::test]
 async fn test_scan_without_log() {
     let root = temp_root("absent");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let log: &dyn SessionLog = &store;
     assert_eq!(
         scan_prompts(log, SessionId::new(), &running()),
@@ -433,7 +455,9 @@ async fn test_scan_without_log() {
 #[tokio::test]
 async fn test_scan_stops_when_cancelled() {
     let root = temp_root("cancelled");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "fix the login test").await;
     let log: &dyn SessionLog = &store;
@@ -450,7 +474,9 @@ async fn test_scan_stops_when_cancelled() {
 #[tokio::test]
 async fn test_tail_failure_omits_newest() {
     let root = temp_root("tail-failure");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "opening task").await;
     let filler = format!("ok{}", " ".repeat(4096));
@@ -549,7 +575,9 @@ fn descriptor() -> SessionDescriptor {
 #[tokio::test]
 async fn test_backfill_writes_record() {
     let root = temp_root("write");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "fix the login test").await;
     append_input(&store, sid, "rework the retry budget").await;
@@ -578,7 +606,9 @@ async fn test_backfill_writes_record() {
 #[tokio::test]
 async fn test_backfill_skips_cancelled() {
     let root = temp_root("skip");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     append_input(&store, sid, "fix the login test").await;
     let descriptors = InMemoryDescriptorStore::new();

@@ -14,7 +14,7 @@ use houyicoder_context::{
     LogIndexEntry, LogIndexHeader, LogRangeRead, ReverseRead, SAMPLE_INTERVAL_BYTES, SessionEvent,
     session_class::{INDEX_FILE, LOG_FILE},
 };
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_protocol::envelope::{DurableEventId, EventSeq};
 use houyicoder_session::SessionStore;
 use houyicoder_tui::records::TranscriptLine;
@@ -940,7 +940,7 @@ fn bridge_with_log(events: &[SessionLogEntry]) -> (SessionLogSnapshot, SessionId
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let backend = LocalFileBackend::new(root.clone());
+    let backend = LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None);
     let store = SessionStore::new(Box::new(backend));
     // SessionStore.append drives a tokio Mutex, so it needs a tokio runtime
     // (pollster cannot drive it); block_on a fresh runtime.
@@ -1176,7 +1176,7 @@ fn test_byte_at_crosses_entries() {
     }
     write(dir.join(LOG_FILE), &text).expect("write the log");
 
-    let backend = LocalFileBackend::new(root.clone());
+    let backend = LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None);
     let store = SessionStore::new(Box::new(backend));
     let snap = SessionLogSnapshot::new(Arc::new(store), session);
     // A log written without its sidecar answers nothing until the scan runs.
@@ -1379,7 +1379,7 @@ fn stale_sidecar_log() -> (SessionLogSnapshot, Vec<(EventId, u64)>, usize, PathB
     write(&log, &text).expect("write the first segment");
     let segment_one_len = text.len();
 
-    let backend = LocalFileBackend::new(root.clone());
+    let backend = LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None);
     let store = SessionStore::new(Box::new(backend));
     let snap = SessionLogSnapshot::new(Arc::new(store), session);
     assert!(snap.byte_at(0).is_none(), "no sidecar yet, no answer");
@@ -1478,7 +1478,7 @@ fn test_count_budget_edge() {
     push_record(&mut text, &mut truth, session);
     write(&log, &text).expect("write the first segment");
     let first_len = text.len();
-    let backend = LocalFileBackend::new(root.clone());
+    let backend = LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None);
     let store = SessionStore::new(Box::new(backend));
     let snap = SessionLogSnapshot::new(Arc::new(store), session);
     assert!(snap.scan_chunk().done, "one chunk covers this log");
@@ -1720,7 +1720,7 @@ fn test_large_log_budget() {
 
     const NEEDLE: &str = "BUDGETNEEDLE";
     let using_real = seed_budget_log(&log_path, session, NEEDLE);
-    let backend = LocalFileBackend::new(root.clone());
+    let backend = LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None);
     let store = SessionStore::new(Box::new(backend));
     let snap = SessionLogSnapshot::new(Arc::new(store), session);
 

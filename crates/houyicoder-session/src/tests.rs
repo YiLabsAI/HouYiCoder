@@ -11,7 +11,7 @@ use crate::chain;
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::session::SubagentUsage;
 use houyicoder_context::{CheckpointId, Disposition, EventId, SessionEvent, TurnGroup};
-use houyicoder_memory::{InMemoryBackend, LocalFileBackend};
+use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
 use std::sync::Arc;
 use tokio::sync::{Barrier, Notify};
 use tokio::time::timeout;

@@ -14,7 +14,7 @@ use houyicoder_context::{
 };
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use houyicoder_tui::view::trajectory_pane::{
     TrajectoryLog as _, TrajectoryRow, TrajectoryView, TrajectoryViewState,
@@ -662,9 +662,9 @@ pub(super) fn disk_reader_at(
 ) {
     let root = temp_dir().join(format!("houyi_disk_reader_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
-    let store = Arc::new(SessionStore::new(Box::new(LocalFileBackend::new(
-        root.clone(),
-    ))));
+    let store = Arc::new(SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    )));
     let sid = SessionId::new();
     let rt = Runtime::new().expect("test runtime");
     for i in 0..turns {
@@ -738,9 +738,9 @@ fn test_disk_delegated_cache() {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = Arc::new(SessionStore::new(Box::new(LocalFileBackend::new(
-        root.clone(),
-    ))));
+    let store = Arc::new(SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    )));
     let sid = SessionId::new();
     let rt = Runtime::new().expect("test runtime");
     rt.block_on(store.append(SessionLogEntry {
@@ -1201,7 +1201,9 @@ fn unlocatable_head_reader() -> SessionLogTrajectory {
         id()
     ));
     create_dir_all(&root).expect("create temp root");
-    let store = Arc::new(SessionStore::new(Box::new(LocalFileBackend::new(root))));
+    let store = Arc::new(SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    )));
     let sid = SessionId::new();
     let rt = Runtime::new().expect("test runtime");
     rt.block_on(store.append(SessionLogEntry {

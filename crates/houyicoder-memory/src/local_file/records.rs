@@ -20,8 +20,8 @@ use houyicoder_context::{
     ContextError, EventId, LenientRead, SAMPLE_INTERVAL_BYTES, SessionId, SessionLogEntry,
 };
 
-use super::LocalFileBackend;
 use super::log_index::SessionWriteState;
+use super::{LocalFileBackend, SyncPolicy};
 
 impl LocalFileBackend {
     /// Build a session's write state by streaming its log line by line
@@ -65,9 +65,9 @@ impl LocalFileBackend {
         let mut f = opts.open(&log).map_err(|_| ContextError::Io)?;
         let mut landed = f.write_all(json.as_bytes());
         // fsync so a crash after the append does not lose the event: the page
-        // cache is not durable. The block and checkpoint writes fsync too, so a
-        // manifest never references a block that is not on disk.
-        if landed.is_ok() {
+        // cache is not durable. Callers that opt into SyncPolicy::None skip the
+        // device flush while still writing through the file handle.
+        if landed.is_ok() && self.sync_policy == SyncPolicy::Fsync {
             landed = f.sync_all();
         }
         if landed.is_err() {

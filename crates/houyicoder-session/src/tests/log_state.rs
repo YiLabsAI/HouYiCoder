@@ -131,7 +131,9 @@ async fn test_zero_budget_survives_fold() {
     let session = SessionId::new();
     let second;
     {
-        let writer = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let writer = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         append_event(&writer, session, SessionEvent::UserInput { text: body() }).await;
         second = append_event(&writer, session, SessionEvent::UserInput { text: body() }).await;
     }
@@ -286,7 +288,9 @@ async fn test_wide_record_read_whole() {
     let wide;
     let third;
     {
-        let writer = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let writer = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         first = append_event(
             &writer,
             session,
@@ -313,7 +317,9 @@ async fn test_wide_record_read_whole() {
         .await;
     }
 
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     assert_eq!(
         store.restore_trajectory(session).await.unwrap(),
         3,
@@ -352,7 +358,9 @@ async fn test_oversized_record_keeps_ordinal() {
     let first;
     let third;
     {
-        let writer = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let writer = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         first = append_event(
             &writer,
             session,
@@ -379,7 +387,9 @@ async fn test_oversized_record_keeps_ordinal() {
         .await;
     }
 
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     assert_eq!(
         store.restore_trajectory(session).await.unwrap(),
         3,
@@ -425,7 +435,9 @@ async fn test_walk_crosses_oversized_first() {
     let second;
     let third;
     {
-        let writer = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let writer = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         append_event(
             &writer,
             session,
@@ -452,7 +464,9 @@ async fn test_walk_crosses_oversized_first() {
         .await;
     }
 
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let mut seen = Vec::new();
     let mut skipped = 0u64;
     for page in TrajectoryPages::new(&store, session, TrajectoryPosition::start()) {
@@ -482,7 +496,9 @@ async fn test_oversized_tail_counts_once() {
     let session = SessionId::new();
     let first;
     {
-        let writer = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let writer = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         first = append_event(
             &writer,
             session,
@@ -501,7 +517,9 @@ async fn test_oversized_tail_counts_once() {
         .await;
     }
 
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     assert_eq!(
         store.restore_trajectory(session).await.unwrap(),
         2,

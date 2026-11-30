@@ -8,11 +8,23 @@
 mod recall_corpus;
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_context::MemoryRankHit;
-use recall_corpus::{CorpusPair, discard_root, load_corpus, seed_corpus};
+use houyicoder_memory::MarkdownMemoryProvider;
+use recall_corpus::{Corpus, CorpusPair, load_corpus, seed_corpus};
+
+fn shared_corpus() -> &'static (Corpus, MarkdownMemoryProvider, PathBuf) {
+    static CORPUS: OnceLock<(Corpus, MarkdownMemoryProvider, PathBuf)> = OnceLock::new();
+    CORPUS.get_or_init(|| {
+        let corpus = load_corpus();
+        let (provider, root) = seed_corpus(&corpus);
+        (corpus, provider, root)
+    })
+}
 
 /// The injection cap the selection boundary mirrors.
 const SELECT_CAP: usize = 5;
@@ -61,20 +73,19 @@ fn top_five_hits(provider: &impl MemoryProvider, pairs: &[&CorpusPair]) -> usize
 
 #[test]
 fn test_lexical_recall_top_five() {
-    let corpus = load_corpus();
-    let (provider, root) = seed_corpus(&corpus);
+    let (corpus, provider, _root) = shared_corpus();
     let en = corpus.pairs_in("en_lexical");
     let cjk = corpus.pairs_in("cjk_lexical");
 
-    let en_hits = top_five_hits(&provider, &en);
-    let cjk_hits = top_five_hits(&provider, &cjk);
+    let en_hits = top_five_hits(provider, &en);
+    let cjk_hits = top_five_hits(provider, &cjk);
     let en_ratio = en_hits as f64 / en.len() as f64;
     let cjk_ratio = cjk_hits as f64 / cjk.len() as f64;
 
     let mut confident = 0;
     let mut conflict = 0;
     for pair in en.iter().chain(cjk.iter()) {
-        match verdict_of(&ranked(&provider, &pair.query)) {
+        match verdict_of(&ranked(provider, &pair.query)) {
             "confident" => confident += 1,
             "boundary-conflict" => conflict += 1,
             other => panic!("lexical pair {:?} ranked as {other}", pair.query),
@@ -85,7 +96,6 @@ fn test_lexical_recall_top_five() {
         en.len(),
         cjk.len()
     );
-    discard_root(&root);
     assert!(
         en_ratio >= 0.95,
         "english lexical recall {en_ratio:.3} under gate"
@@ -102,11 +112,10 @@ fn test_lexical_recall_top_five() {
 /// the candidate window and that a negative query never settles confidently.
 #[test]
 fn test_weak_pairs_in_window() {
-    let corpus = load_corpus();
-    let (provider, root) = seed_corpus(&corpus);
+    let (corpus, provider, _root) = shared_corpus();
     for category in ["cjk_cross", "semantic"] {
         for pair in corpus.pairs_in(category) {
-            let rows = ranked(&provider, &pair.query);
+            let rows = ranked(provider, &pair.query);
             assert_eq!(
                 rows.len(),
                 corpus.entries.len(),
@@ -125,7 +134,7 @@ fn test_weak_pairs_in_window() {
         }
     }
     for pair in corpus.pairs_in("negative") {
-        let rows = ranked(&provider, &pair.query);
+        let rows = ranked(provider, &pair.query);
         assert_ne!(
             verdict_of(&rows),
             "confident",
@@ -133,30 +142,27 @@ fn test_weak_pairs_in_window() {
             pair.query
         );
     }
-    discard_root(&root);
 }
 
 #[test]
 fn test_rank_latency_sanity() {
-    let corpus = load_corpus();
-    let (provider, root) = seed_corpus(&corpus);
+    let (corpus, provider, _root) = shared_corpus();
     let queries: Vec<&str> = corpus.pairs.iter().map(|p| p.query.as_str()).collect();
     let mut samples: Vec<u128> = Vec::new();
     // Warm the page cache, then time two full passes over every query.
     for query in queries.iter() {
-        let _rows = ranked(&provider, query);
+        let _rows = ranked(provider, query);
     }
     for _ in 0..2 {
         for query in queries.iter() {
             let start = Instant::now();
-            let _rows = ranked(&provider, query);
+            let _rows = ranked(provider, query);
             samples.push(start.elapsed().as_millis());
         }
     }
     samples.sort_unstable();
     let p95 = samples[samples.len() * 95 / 100];
     println!("rank latency over {} samples: p95 {p95}ms", samples.len());
-    discard_root(&root);
     // Margin for loaded machines; the exact bound runs in the benchmark
     // binary on a quiet one.
     assert!(p95 < 50, "rank p95 {p95}ms over the sanity bound");

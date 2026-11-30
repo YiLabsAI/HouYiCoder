@@ -81,6 +81,7 @@ pub fn seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) {
 }
 
 /// Best-effort cleanup of a seeded root.
+#[allow(dead_code)]
 pub fn discard_root(root: &Path) {
     let _removed = fs::remove_dir_all(root);
 }

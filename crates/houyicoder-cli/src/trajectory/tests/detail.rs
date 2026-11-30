@@ -10,7 +10,7 @@ use houyicoder_context::{
 };
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
@@ -226,7 +226,7 @@ fn detail_panicking_reader() -> SessionLogTrajectory {
     let root = temp_dir().join(format!("houyi_detail_panic_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
     let store = Arc::new(SessionStore::new(Box::new(PanicDetail(
-        LocalFileBackend::new(root),
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
     ))));
     let sid = SessionId::new();
     let rt = Runtime::new().expect("test runtime");

@@ -1,7 +1,7 @@
 //! Tests for this module.
 
 use crate::InMemoryBackend;
-use crate::local_file::LocalFileBackend;
+use crate::local_file::{LocalFileBackend, SyncPolicy};
 use fs::File;
 use fs::OpenOptions;
 use houyicoder_context::{
@@ -624,5 +624,38 @@ fn test_reverse_read_empty_file() {
     let fwd = b.read_log_range(s, 0, 1 << 20);
     assert!(fwd.lines.is_empty());
     assert_eq!(fwd.bytes_total, 0);
+    fs::remove_dir_all(&root).ok();
+}
+
+/// Disabling per-append fsync still writes every record and updates the offset
+/// index so subsequent reads return the complete log.
+#[test]
+fn test_sync_none_reads_back() {
+    let root = temp_root();
+    let backend = LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None);
+    let sid = SessionId::new();
+    let id1 = EventId::new();
+    let id2 = EventId::new();
+    backend
+        .append_sync(evt(
+            sid,
+            id1,
+            SessionEvent::UserInput { text: "one".into() },
+        ))
+        .expect("first append");
+    backend
+        .append_sync(evt(
+            sid,
+            id2,
+            SessionEvent::UserInput { text: "two".into() },
+        ))
+        .expect("second append");
+    let total = backend.log_size(sid);
+    let rev = backend
+        .read_lines_reverse(sid, total, 1 << 20)
+        .expect("reverse");
+    assert_eq!(rev.lines.len(), 2);
+    let fwd = backend.read_log_range(sid, 0, 1 << 20);
+    assert_eq!(fwd.lines.len(), 2);
     fs::remove_dir_all(&root).ok();
 }
