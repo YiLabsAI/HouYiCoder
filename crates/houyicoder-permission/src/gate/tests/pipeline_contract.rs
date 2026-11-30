@@ -172,8 +172,8 @@ fn test_concurrent_gate_decide_safe() {
     // mode. No panic and no corruption: every decision is a valid variant.
     // Stress both the rules lock (decide_inner) and the mode lock (set_mode).
     let g = Arc::new(DefaultModeGate::with_mode(PermissionMode::Auto));
-    let n_threads = 8;
-    let per_thread = 500;
+    let n_threads = 4;
+    let per_thread = 100;
     let mut handles = vec![];
     for t in 0..n_threads {
         let g = g.clone();

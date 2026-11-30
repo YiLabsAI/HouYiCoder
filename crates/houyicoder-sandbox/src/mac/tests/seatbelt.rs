@@ -6,6 +6,7 @@
 
 #![allow(clippy::disallowed_methods)]
 
+use super::super::exec::check_breaker;
 use super::super::fence::fence_status_for;
 use super::super::process::BreakerSpanGuard;
 use super::super::process::kill_process_group;
@@ -16,7 +17,6 @@ use houyicoder_api::sandbox::Egress;
 use houyicoder_api::sandbox::FenceStatus;
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_api::sandbox::{Containment, Coverage, SideEffect};
-use houyicoder_api::skill::grant::is_denied;
 use houyicoder_context::ExecConfig;
 use houyicoder_resilience::BreakerState;
 use houyicoder_resilience::resource_breaker::{ResourceBreakerConfig, SpawnEvent, TripReason};
@@ -54,6 +54,13 @@ async fn test_breaker_open_refuses_spawn() {
         matches!(r, Err(SandboxError::BreakerOpen(_))),
         "Open breaker should refuse spawn, got {r:?}"
     );
+}
+
+#[test]
+fn test_check_breaker_allows_closed() {
+    assert!(check_breaker(None).is_ok());
+    let closed = Arc::new(ResourceBreaker::new(ResourceBreakerConfig::default()));
+    assert!(check_breaker(Some(&closed)).is_ok());
 }
 
 #[test]
@@ -160,15 +167,6 @@ fn test_resolve_rejects_outside() {
 #[test]
 fn test_sandbox_session_is_object() {
     let _boxed: Box<dyn SandboxSession> = Box::new(MacSeatbeltSession::new().unwrap());
-}
-
-#[test]
-fn test_discover_authorizable_ok() {
-    let s = MacSeatbeltSession::new().unwrap();
-    // Result is host-dependent (log content varies); verify the deny-list
-    // is applied so no Apple system service ever surfaces.
-    let authorizable = s.discover_authorizable();
-    assert!(authorizable.iter().all(|s| !is_denied(s)));
 }
 
 #[test]
@@ -832,77 +830,6 @@ async fn test_worktree_fence_commit_works() {
 /// fence back.
 ///
 /// The session starts fenced to a throwaway repo. Entering a worktree created
-/// under that repo calls narrow_to_worktree, which must repoint the effective
-/// workspace root at the worktree, and the guard returned by that call must
-/// restore the repo root when it is dropped. The commit in between proves the
-/// repointed fence still lets git work, which is the whole reason the fence
-/// moves rather than being left over the parent checkout.
-///
-/// No second sandbox-exec is spawned by the state assertions themselves; the
-/// one exec inside covers the profile the moved fence builds.
-#[tokio::test]
-async fn test_worktree_fence_round_trip() {
-    let parent = temp_dir().join(format!(
-        "houyi-restrict-state-{}-{}",
-        id(),
-        COUNTER.fetch_add(1, Ordering::SeqCst)
-    ));
-    create_dir_all(&parent).expect("mkdir parent");
-    let repo = parent.join("repo");
-    create_dir_all(&repo).expect("mkdir repo");
-    let run = |args: &[&str]| Command::new("git").arg("-C").arg(&repo).args(args).status();
-    assert!(run(&["init", "-q"]).unwrap().success(), "git init");
-    let _ = run(&["config", "user.email", "t@x"]).unwrap();
-    let _ = run(&["config", "user.name", "t"]).unwrap();
-    assert!(
-        run(&["commit", "--allow-empty", "-m", "init", "-q"])
-            .unwrap()
-            .success(),
-        "init commit"
-    );
-    let wt = repo
-        .join(".houyicoder")
-        .join("worktrees")
-        .join("test-restrict");
-    create_dir_all(wt.parent().unwrap()).expect("mkdir worktree parent");
-    assert!(
-        run(&["worktree", "add", &wt.to_string_lossy(), "-q"])
-            .unwrap()
-            .success(),
-        "worktree add"
-    );
-    let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
-    assert_eq!(s.active_exec_count(), 0, "no in-flight exec at rest");
-    let guard = s
-        .narrow_to_worktree(&wt, &repo.join(".git"))
-        .expect("the fence moves to the worktree");
-    // Effective workspace root moved to the worktree.
-    assert_eq!(
-        s.workspace_root().as_ref(),
-        wt.canonicalize().unwrap().as_path()
-    );
-    // The real exec path under the worktree profile: the session binds
-    // the fence to the worktree and appends the .git/config read-allow, so a
-    // git commit in the worktree succeeds (the bet the spike proved). No
-    // environment rewriting is involved any more; git reads its real config.
-    // Covers the current_profile worktree branch.
-    let commit = s
-        .exec("git commit --allow-empty -m restricted-fence-commit")
-        .await
-        .expect("exec");
-    assert!(
-        commit.is_success(),
-        "the moved fence plus the .git allow-back lets git commit work: {commit:?}"
-    );
-    // Restore reverts the fence to the repo root.
-    guard.restore().expect("restore");
-    assert_eq!(
-        s.workspace_root().as_ref(),
-        repo.canonicalize().unwrap().as_path()
-    );
-    remove_dir_all(&parent).ok();
-}
-
 #[test]
 fn test_containment_fenced_blocks_egress() {
     let s = MacSeatbeltSession::new().unwrap();

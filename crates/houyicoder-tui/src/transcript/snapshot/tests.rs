@@ -141,7 +141,7 @@ fn test_bound_scrollback_skips_recompute() {
     // while the search view is open. bound_scrollback must NOT recompute
     // search.matches against the drained live vec.
     for i in 0..4005 {
-        app.push_transcript_line(TranscriptLine::User(format!("live drain {i}")));
+        app.push_transcript_line(TranscriptLine::Agent(format!("live drain {i}")));
     }
     assert_eq!(
         app.ui.transcript_view.search_matches(),

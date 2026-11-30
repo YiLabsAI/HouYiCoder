@@ -170,7 +170,7 @@ async fn test_handover_frees_the_turn() {
 /// The ceiling ends the child's run and produces a report for the turn, so the
 /// turn has to survive it: a turn cancelled by its own child's deadline would
 /// lose the very report that deadline produced.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_ceiling_spares_the_turn() {
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new_with_delay(
         vec![CompletionResponse {
@@ -207,7 +207,7 @@ async fn test_ceiling_spares_the_turn() {
 /// and the fleet is told the ceiling ended it rather than a plain interrupt:
 /// the caller is gone, so this status is the only account of the ending the
 /// parent and the user get.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_detached_child_respects_ceiling() {
     let bus = Arc::new(AgentBus::new());
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new_with_delay(

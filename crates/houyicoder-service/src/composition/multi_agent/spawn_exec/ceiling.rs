@@ -1,14 +1,14 @@
 //! The liveness watchdog a delegation runs under.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use houyicoder_api::agent_event::LivenessPhase;
 use houyicoder_async::CancellationToken;
 use houyicoder_core::agent::multi_agent::CutReason;
 use houyicoder_core::agent::multi_agent::status_publisher::ChildLiveness;
 use houyicoder_protocol::llm::Usage;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 /// The first probe interval. A child that keeps producing output sees the
 /// watchdog return at this cadence while it streams, then on an exponential

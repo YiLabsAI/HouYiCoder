@@ -21,7 +21,7 @@ use super::*;
 
 /// A short timeout_secs hint passed directly to the runtime is floored at the
 /// 3600s safety ceiling rather than cutting off a healthy delegation early.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_runtime_floors_short_timeout() {
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new_with_delay(
         vec![CompletionResponse {
@@ -62,7 +62,7 @@ async fn test_runtime_floors_short_timeout() {
 /// releases the fence slot, and the parent got an error naming nothing the
 /// child had done. The ceiling now stops the child the way a shutdown does and
 /// reports the ending, so the parent reads a status it can act on.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_ceiling_stops_child() {
     // A provider that pauses before every response, so the child cannot reach
     // a terminal of its own inside the ceiling below.
@@ -107,7 +107,7 @@ async fn test_ceiling_stops_child() {
 /// the same ending reaches the bus: the parent reads one of the two and the
 /// user reads the other, so an interrupt on one side would make the two
 /// accounts of one run disagree.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_timeout_keeps_partial() {
     // The first model call answers with text and a call to a tool that is not
     // registered, so the child has output on record and asks for one more
@@ -305,7 +305,7 @@ impl Tool for SilentProgressTool {
 
 /// A redirected command that emits progress ticks with no new pipe output
 /// survives past the tool quiet window rather than being cut prematurely.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_silent_progress_tool_survives() {
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![
         CompletionResponse {
@@ -383,7 +383,7 @@ async fn run_for_metrics(
 /// Parent return boundaries record watchdog axis, wrap-up rescue status, and
 /// cost-model effective tokens across natural completions, soft-wrap rescues,
 /// and hard cancellations.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_subagent_return_records_metrics() {
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let parent_sid = SessionId::new();
@@ -500,7 +500,7 @@ fn assert_recorded_metrics(parent_events: &[SessionLogEntry]) {
 /// Earlier assistant text or a provider error message after wrap-up must not
 /// inflate wrap_rescued: only new non-empty assistant text emitted after the
 /// wrap-up MetaUser directive counts as a rescue.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_rescue_requires_new_text() {
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let parent_sid = SessionId::new();

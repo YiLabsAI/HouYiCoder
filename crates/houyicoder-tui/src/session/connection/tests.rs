@@ -647,19 +647,21 @@ impl FakeEngine {
     }
 
     /// Run the connection against this engine with the commands preloaded
-    /// and collect what the driver did. The command channel stays open so
-    /// the driver lives until the engine ends the connection; a cap bounds
-    /// the wait when it never does.
+    /// and collect what the driver did. When post-handshake frames are queued,
+    /// the command channel stays open until the engine closes; otherwise it
+    /// closes once the queued commands are pushed so the driver drains them
+    /// and exits immediately instead of waiting out the safety timeout.
     async fn drive(self, commands: Vec<ClientCommand>) -> SessionRun {
+        let has_post_hello_frames = self.load.len() > 1;
         let client = Client::new(Box::new(self));
         let (cmd_tx, cmd_rx) = unbounded_channel::<ClientCommand>();
         let (agent_tx, agent_rx) = channel::<SessionMessage>();
         for cmd in commands {
             cmd_tx.send(cmd).ok();
         }
-        let _keep_alive = cmd_tx;
+        let _keep_alive = has_post_hello_frames.then_some(cmd_tx);
         let _ = timeout(
-            Duration::from_millis(300),
+            Duration::from_millis(500),
             drive_client(client, cmd_rx, AgentSender::new(agent_tx)),
         )
         .await;

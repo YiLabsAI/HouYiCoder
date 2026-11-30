@@ -493,7 +493,7 @@ fn test_slash_path_is_text() {
 fn test_scrollback_evicts_oldest() {
     let mut app = working_app();
     for i in 0..(4000 + 5) {
-        app.push_transcript_line(TranscriptLine::User(format!("line-{i}")));
+        app.push_transcript_line(TranscriptLine::Agent(format!("line-{i}")));
     }
     assert_eq!(
         app.sessions.current.transcript.len(),
@@ -505,7 +505,7 @@ fn test_scrollback_evicts_oldest() {
             .current
             .transcript
             .iter()
-            .any(|l| matches!(l, TranscriptLine::User(s) if s == "line-4004")),
+            .any(|l| matches!(l, TranscriptLine::Agent(s) if s == "line-4004")),
         "the newest line must be kept"
     );
     assert!(
@@ -513,7 +513,7 @@ fn test_scrollback_evicts_oldest() {
             .current
             .transcript
             .iter()
-            .any(|l| matches!(l, TranscriptLine::User(s) if s == "line-0")),
+            .any(|l| matches!(l, TranscriptLine::Agent(s) if s == "line-0")),
         "the oldest line must be evicted"
     );
 }

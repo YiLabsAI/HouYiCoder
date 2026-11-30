@@ -20,7 +20,7 @@ use crate::records::TranscriptLine;
 use crate::scroll::VIEWABLE_SCROLLBACK_CAP;
 use crate::state::{App, EventCursor, Screen};
 use crate::test_harness::{render_buffer, render_text};
-use crate::transcript::frame::TranscriptFrame;
+use crate::transcript::frame::{FrontendRow, TranscriptFrame};
 
 fn agent_msg(text: &str) -> TranscriptFrame {
     TranscriptFrame::Session(SessionUpdate::AgentMessageChunk(ContentChunk::new(
@@ -311,8 +311,14 @@ fn test_evicted_keeps_count() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     for i in 0..VIEWABLE_SCROLLBACK_CAP + 1 {
-        app.push_transcript_line(TranscriptLine::User(format!("filler line {i}")));
+        app.sessions
+            .current
+            .transcript
+            .push_frame(TranscriptFrame::Frontend(FrontendRow::Echo(format!(
+                "filler line {i}"
+            ))));
     }
+    app.rebuild_transcript();
     assert_eq!(
         app.sessions.current.transcript.len(),
         VIEWABLE_SCROLLBACK_CAP,

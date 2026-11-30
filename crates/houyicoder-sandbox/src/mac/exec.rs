@@ -10,7 +10,7 @@ use std::time::Duration;
 use houyicoder_api::capture::RawOutputReceiver;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::text::OutputEncoding;
-use houyicoder_resilience::resource_breaker::SpawnEvent;
+use houyicoder_resilience::resource_breaker::{ResourceBreaker, SpawnEvent};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -20,6 +20,16 @@ use crate::timeout;
 use super::MacSeatbeltSession;
 use super::command::annotate_fence_refusal;
 use super::process::{BreakerSpanGuard, ExecCountGuard, TreeKillGuard, tree_cpu_secs};
+
+/// Verify the aggregate breaker permits one spawn before touching the login-shell snapshot.
+pub(super) fn check_breaker(breaker: Option<&Arc<ResourceBreaker>>) -> Result<(), SandboxError> {
+    if let Some(b) = breaker
+        && let Err(e) = b.try_acquire()
+    {
+        return Err(SandboxError::BreakerOpen(e.to_string()));
+    }
+    Ok(())
+}
 
 impl MacSeatbeltSession {
     #[expect(clippy::disallowed_methods, reason = "infra spawn, not model-driven")]
@@ -32,6 +42,11 @@ impl MacSeatbeltSession {
     ) -> Result<ExecResult, SandboxError> {
         let profile = self.current_profile();
         let cwd = self.effective_workspace();
+        let breaker = self.breaker.clone();
+        // Aggregate breaker: refuse the spawn up front while Open (the
+        // cool-down after an aggregate overrun). Check before dumping the
+        // login-shell snapshot so a refused command pays zero subprocess cost.
+        check_breaker(breaker.as_ref())?;
         // Wrap the command to source the login-shell env snapshot first, so
         // the non-login shell still sees the user's PATH / aliases /
         // functions. No-op when the snapshot is unavailable (degraded). The
@@ -42,7 +57,6 @@ impl MacSeatbeltSession {
             .lock()
             .expect("shell_snapshot mutex")
             .inject(&command, Some(&self.tmpdir.to_string_lossy()));
-        let breaker = self.breaker.clone();
         // A worktree session used to run with HOME rewritten to the worktree
         // plus the system git config switched off, so git would not touch two
         // paths the profile denied. Both denials are gone: the etc allow-back
@@ -56,15 +70,6 @@ impl MacSeatbeltSession {
         // path (Ok, Err, wall-timeout, future-drop/cancel) so a worktree
         // enter's active_exec_count check is not fooled by a leaked count.
         let _exec_guard = ExecCountGuard(Arc::clone(&exec_count));
-        // Aggregate breaker: refuse the spawn up front while Open (the
-        // cool-down after an aggregate overrun). Fail-closed toward
-        // refusal — a breaker that has tripped must not silently let a
-        // new spawn through. No pgid/guard yet; we never spawned.
-        if let Some(b) = &breaker
-            && let Err(e) = b.try_acquire()
-        {
-            return Err(SandboxError::BreakerOpen(e.to_string()));
-        }
         // A session may run unfenced (via the --no-sandbox flag or the
         // HOUYICODER_SANDBOX_NO_ENFORCE test escape hatch). The kernel refuses
         // to apply a second seatbelt inside an existing one, so a suite running

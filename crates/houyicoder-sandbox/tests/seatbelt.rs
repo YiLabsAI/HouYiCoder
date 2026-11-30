@@ -6,9 +6,13 @@
 
 use crate::consistency::can_bind_own_fence;
 use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_api::skill::grant::is_denied;
 use houyicoder_sandbox::MacSeatbeltSession;
-use std::fs::remove_file;
+use std::env::temp_dir;
+use std::fs::{create_dir_all, remove_dir_all, remove_file};
 use std::path::Path;
+use std::process::{Command, id};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[tokio::test]
 async fn test_seatbelt_runs_echo() {
@@ -81,4 +85,73 @@ async fn test_list_dir_path() {
     assert!(entries.iter().any(|e| e.name == "f"));
     assert!(s.path_exists("sub/f").await.unwrap());
     assert!(!s.path_exists("nope").await.unwrap());
+}
+
+#[test]
+fn test_discover_authorizable_ok() {
+    let s = MacSeatbeltSession::new().unwrap();
+    let authorizable = s.discover_authorizable();
+    assert!(authorizable.iter().all(|s| !is_denied(s)));
+}
+
+#[tokio::test]
+#[expect(clippy::disallowed_methods, reason = "test scaffolding git init")]
+async fn test_worktree_fence_round_trip() {
+    if !can_bind_own_fence() {
+        eprintln!("skipped: already inside a sandbox, cannot bind another");
+        return;
+    }
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = temp_dir().join(format!(
+        "houyi-restrict-state-{}-{}",
+        id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    create_dir_all(&parent).expect("mkdir parent");
+    let repo = parent.join("repo");
+    create_dir_all(&repo).expect("mkdir repo");
+    let run = |args: &[&str]| Command::new("git").arg("-C").arg(&repo).args(args).status();
+    assert!(run(&["init", "-q"]).unwrap().success(), "git init");
+    let _ = run(&["config", "user.email", "t@x"]).unwrap();
+    let _ = run(&["config", "user.name", "t"]).unwrap();
+    assert!(
+        run(&["commit", "--allow-empty", "-m", "init", "-q"])
+            .unwrap()
+            .success(),
+        "init commit"
+    );
+    let wt = repo
+        .join(".houyicoder")
+        .join("worktrees")
+        .join("test-restrict");
+    create_dir_all(wt.parent().unwrap()).expect("mkdir worktree parent");
+    assert!(
+        run(&["worktree", "add", &wt.to_string_lossy(), "-q"])
+            .unwrap()
+            .success(),
+        "worktree add"
+    );
+    let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
+    assert_eq!(s.active_exec_count(), 0, "no active exec at rest");
+    let guard = s
+        .narrow_to_worktree(&wt, &repo.join(".git"))
+        .expect("the fence moves to the worktree");
+    assert_eq!(
+        s.workspace_root().as_ref(),
+        wt.canonicalize().unwrap().as_path()
+    );
+    let commit = s
+        .exec("git commit --allow-empty -m restricted-fence-commit")
+        .await
+        .expect("exec");
+    assert!(
+        commit.is_success(),
+        "the moved fence plus the .git allow-back lets git commit work: {commit:?}"
+    );
+    guard.restore().expect("restore");
+    assert_eq!(
+        s.workspace_root().as_ref(),
+        repo.canonicalize().unwrap().as_path()
+    );
+    remove_dir_all(&parent).ok();
 }
