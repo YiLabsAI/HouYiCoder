@@ -60,10 +60,17 @@ jobs:
           GATE_SECS: "120"
       - name: test (integration)
         shell: bash
-        run: python3 scripts/run_tests.py --full
+        run: python3 scripts/run_tests.py --integration
         env:
           HOUYICODER_FAST_TOKENS: "1"
           GATE_SECS: "300"
+      - name: test (acp-cross-decode)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: cargo test --locked -p houyicoder-service --features acp-cross-decode --test acp_drop_in --test acp_equivalence --test acp_server_probes --test acpx_cross_decode
+        env:
+          HOUYICODER_FAST_TOKENS: "1"
+          HOUYICODER_SANDBOX_NO_ENFORCE: "1"
       - name: L2 Python gates
         if: runner.os == 'Linux'
         shell: bash

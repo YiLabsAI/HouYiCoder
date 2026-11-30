@@ -37,7 +37,11 @@ case "$SCOPE" in
         run --workspace --lib --bins
         ;;
     integration)
-        run --tests --workspace
+        if [ "${HOUYI_DRY_RUN:-0}" = "1" ]; then
+            printf 'RUN %q %q --integration\n' python3 "$(dirname "$0")/run_tests.py"
+        else
+            CARGO="$CARGO" python3 "$(dirname "$0")/run_tests.py" --integration
+        fi
         ;;
     all)
         run --workspace

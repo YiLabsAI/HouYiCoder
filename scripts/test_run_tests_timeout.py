@@ -24,8 +24,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+import run_tests  # noqa: E402
 RUN_TESTS = REPO_ROOT / "scripts" / "run_tests.py"
 
 # Long enough for /bin/sh to spawn both stand-in children and write both
@@ -145,6 +148,51 @@ def main() -> int:
         finally:
             _force_reap(pidfile)
             _force_reap(pipe_pidfile)
+
+    # Verify the Windows process-tree kill branch passes /T /F to taskkill,
+    # and the --integration selector skips --lib and --doc.
+    calls = []
+    fake_proc = mock.Mock(pid=43210)
+    run_tests.kill_process_tree(
+        fake_proc,
+        os_name="nt",
+        runner=lambda args, **kwargs: calls.append((args, kwargs)),
+    )
+    if calls != [(["taskkill", "/PID", "43210", "/T", "/F"], {"capture_output": True, "check": False})]:
+        failures.append(f"windows tree kill used unexpected args: {calls!r}")
+
+    # Verify POSIX exact-tie race (ESRCH on killpg) falls back cleanly instead of raising.
+    posix_proc = mock.Mock(pid=54321)
+    run_tests.kill_process_tree(
+        posix_proc,
+        os_name="posix",
+        getpgid_fn=lambda _pid: (_ for _ in ()).throw(ProcessLookupError()),
+    )
+    if not posix_proc.kill.called:
+        failures.append("posix killpg race must fall back to proc.kill()")
+
+    resolved = run_tests.integration_target_args(
+        metadata_runner=lambda *a, **kw: mock.Mock(
+            stdout='{"packages":[{"targets":[{"name":"svc_all","kind":["test"]},{"name":"gated","kind":["test"],"required-features":["x"]},{"name":"lib_only","kind":["lib"]}]}]}'
+        )
+    )
+    if resolved != ["--bins", "--test", "svc_all"]:
+        failures.append(f"integration_target_args wrong: {resolved!r}")
+    pre_cmd, cmd, _scope = run_tests.build_commands(
+        integration=True,
+        full=False,
+        use_nextest=False,
+        use_cov=True,
+        force_full_cov=False,
+        crates=["houyicoder-service"],
+        cov_dir="/tmp/cov",
+        lcov_out="/tmp/cov/lcov",
+        target_args=resolved,
+    )
+    if pre_cmd != ["cargo", "test", "--workspace", "--bins", "--test", "svc_all", "--no-run"]:
+        failures.append(f"integration pre_cmd wrong: {pre_cmd!r}")
+    if "--lib" in cmd or "--test" not in cmd or "--bins" not in cmd:
+        failures.append(f"integration cmd wrong: {cmd!r}")
 
     if failures:
         for f in failures:

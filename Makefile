@@ -150,6 +150,8 @@ verify: check-full
 	@$(CARGO) build --bin houyi
 	@echo "▶ Building all test binaries once (per-crate nextest reuses them)."
 	@$(CARGO) build --tests --workspace
+	@echo "▶ Running non-ignored integration and bin suites..."
+	@CARGO=$(CARGO) python3 scripts/run_tests.py --integration
 	@echo "▶ Running ignored suites per crate (package-group discovery)."
 	@start=$$(date +%s); status=0; \
 	nested_sandbox=0; \
