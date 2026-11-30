@@ -336,6 +336,52 @@ fn test_control_text_stays_out() {
     );
 }
 
+/// Skill catalogs and loaded skill manuals are reference material the runner
+/// attaches, not work the user asked for, and a single manual can exceed the
+/// whole recap budget. Both stay out while the user request around them stays.
+#[test]
+fn test_skill_events_excluded() {
+    let manual = "m".repeat(20_000);
+    let events = vec![
+        user("fix the parser"),
+        evt(SessionEvent::SkillListing {
+            text: "Available skill: deploy-gate".into(),
+            bytes: 28,
+            content_hash: 1,
+        }),
+        evt(SessionEvent::SkillBody {
+            skill_name: "deploy-gate".into(),
+            content: manual,
+            agent_id: None,
+            untrusted: false,
+        }),
+        assistant("updated the parser"),
+    ];
+    let items =
+        build_recap_input(&events, &Tokenizer::new(), 0).expect("fits without skill manual");
+    assert_eq!(items.len(), 2);
+    assert_eq!(text_of(&items[0]), "fix the parser");
+    assert_eq!(text_of(&items[1]), "updated the parser");
+
+    let only_skills = vec![
+        evt(SessionEvent::SkillListing {
+            text: "Available skill: deploy-gate".into(),
+            bytes: 28,
+            content_hash: 1,
+        }),
+        evt(SessionEvent::SkillBody {
+            skill_name: "deploy-gate".into(),
+            content: "manual body".into(),
+            agent_id: None,
+            untrusted: true,
+        }),
+    ];
+    assert_eq!(
+        build_recap_input(&only_skills, &Tokenizer::new(), 0),
+        Err(RecapWindowSkip::Empty)
+    );
+}
+
 #[test]
 fn test_empty_log_skips() {
     assert_eq!(

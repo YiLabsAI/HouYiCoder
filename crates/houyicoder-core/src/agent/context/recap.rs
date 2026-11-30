@@ -115,10 +115,16 @@ pub fn build_recap_input(
     fits(candidates[low]).ok_or(RecapWindowSkip::NewestTooLarge)
 }
 
-/// Text the runner injects for its own control flow. The user did not write
-/// it, and a summary of the user's work has no reason to read it.
+/// Text the runner injects for its own control flow or skill reference. The
+/// user did not write it, and a summary of the user's work has no reason to
+/// spend its token budget on skill catalogs or loaded skill manuals.
 fn is_control(event: &SessionEvent) -> bool {
-    matches!(event, SessionEvent::MetaUser { .. })
+    matches!(
+        event,
+        SessionEvent::MetaUser { .. }
+            | SessionEvent::SkillListing { .. }
+            | SessionEvent::SkillBody { .. }
+    )
 }
 
 /// Where the conversation may be cut, ascending: the first message of a user
