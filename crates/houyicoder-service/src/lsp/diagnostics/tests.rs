@@ -16,7 +16,7 @@ use houyicoder_api::tool::ToolCtx;
 use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use houyicoder_protocol::extension::ToolError;
-use houyicoder_protocol::lsp::{LspConfigScope, LspDiagnostic, ScopedLspServerConfig};
+use houyicoder_protocol::lsp::{LspDiagnostic, ScopedLspServerConfig};
 use serde_json::Value;
 use serde_json::json;
 use tokio::io::duplex;
@@ -177,13 +177,7 @@ async fn test_write_carries_diagnostics() {
         Arc::from(root.as_path()),
         fast_timings(),
     ));
-    let mut server = ScopedLspServerConfig::stdio("fake", Default::default());
-    server.name = "rust".into();
-    server.scope = LspConfigScope::User;
-    server
-        .extension_to_language
-        .insert(".rs".into(), "rust".into());
-    manager.start_all(vec![server]).await;
+    manager.start_all(vec![fast_server_config("rust")]).await;
     let file = root.join("a.rs");
     let uri = file_uri(&file);
     let handler = move |frame: &Value| -> Vec<Value> {

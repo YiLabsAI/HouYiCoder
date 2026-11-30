@@ -14,14 +14,13 @@ use std::fmt::Formatter;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+use houyicoder_async::CancellationToken;
 use serde_json::Value;
 use serde_json::json;
 use tokio::io::DuplexStream;
-use tokio::sync::Notify;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::oneshot;
@@ -79,8 +78,9 @@ struct ClientState {
     /// its set is non-empty.
     progress: Mutex<HashSet<String>>,
     index_message: Mutex<Option<String>>,
-    closed: AtomicBool,
-    closed_notify: Notify,
+    /// Cancelled once the reader task exits, so every current and future
+    /// waiter observes the closed state without missing a wakeup.
+    closed: CancellationToken,
 }
 
 /// One connection's handle. Cloning is not supported: the owner keeps an
@@ -107,8 +107,7 @@ impl LspClient {
             pending: Mutex::new(HashMap::new()),
             progress: Mutex::new(HashSet::new()),
             index_message: Mutex::new(None),
-            closed: AtomicBool::new(false),
-            closed_notify: Notify::new(),
+            closed: CancellationToken::new(),
         });
         let client = Arc::new(Self {
             outbound: outbound.clone(),
@@ -201,7 +200,7 @@ impl LspClient {
     /// so a busy queue cannot silently drop the notification that tells the
     /// server to stop.
     pub(crate) async fn shutdown(&self, budget: Duration) {
-        if self.state.closed.load(Ordering::Relaxed) {
+        if self.is_closed() {
             return;
         }
         drop(timeout(budget, self.request("shutdown", Value::Null)).await);
@@ -235,18 +234,13 @@ impl LspClient {
 
     /// Whether the connection has ended.
     pub(crate) fn is_closed(&self) -> bool {
-        self.state.closed.load(Ordering::Relaxed)
+        self.state.closed.is_cancelled()
     }
 
-    /// Resolves once the connection ends, so the owner can decide whether to
-    /// relaunch.
+    /// Resolves once the connection ends, so both the background watcher and
+    /// an active shutdown stop waiting together.
     pub(crate) async fn wait_closed(&self) {
-        loop {
-            if self.is_closed() {
-                return;
-            }
-            self.state.closed_notify.notified().await;
-        }
+        self.state.closed.cancelled().await;
     }
 }
 
@@ -306,15 +300,12 @@ async fn read_loop(
         };
         dispatch(&value, &outbound, &state, &notice_tx);
     }
-    state.closed.store(true, Ordering::Relaxed);
     if let Ok(mut pending) = state.pending.lock() {
         for (_, tx) in pending.drain() {
             drop(tx.send(Err(closed_error())));
         }
     }
-    // notify_one stores a permit, so a watcher that checks the flag and
-    // starts waiting between the store above and this call cannot miss it.
-    state.closed_notify.notify_one();
+    state.closed.cancel();
 }
 
 /// Route one decoded frame by its shape: a response, a server request, or a

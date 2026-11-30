@@ -7,6 +7,7 @@ use tokio::io::duplex;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::mpsc::unbounded_channel;
+use tokio::task::yield_now;
 use tokio::time::Duration;
 use tokio::time::sleep;
 use tokio::time::timeout;
@@ -143,8 +144,7 @@ fn test_progress_tracking() {
         pending: Mutex::new(HashMap::new()),
         progress: Mutex::new(HashSet::new()),
         index_message: Mutex::new(None),
-        closed: AtomicBool::new(false),
-        closed_notify: Notify::new(),
+        closed: CancellationToken::new(),
     };
     let begin =
         json!({"params": {"token": "t1", "value": {"kind": "begin", "message": "indexing"}}});
@@ -387,4 +387,25 @@ async fn test_stale_reply_ignored() {
         next, "fresh",
         "the stray reply did not disturb later requests"
     );
+}
+
+/// Multiple concurrent close waiters all resolve when the transport ends,
+/// matching the background crash watcher and an active shutdown waiting on
+/// the same connection.
+#[tokio::test]
+async fn test_wait_closed_wakes_all() {
+    let (client, peer) = pair(|_| vec![]);
+    let first_client = Arc::clone(&client);
+    let second_client = Arc::clone(&client);
+    let first = tokio::spawn(async move { first_client.wait_closed().await });
+    let second = tokio::spawn(async move { second_client.wait_closed().await });
+    yield_now().await;
+    drop(peer);
+    timeout(Duration::from_millis(500), async {
+        first.await.expect("first waiter completes");
+        second.await.expect("second waiter completes");
+    })
+    .await
+    .expect("both waiters resolve once the stream closes");
+    assert!(client.is_closed());
 }

@@ -229,6 +229,25 @@ async fn test_handshake_bad_init() {
     assert!(matches!(err, AcpClientError::Protocol(_)));
 }
 
+/// An unexpected request arriving before the handshake completes receives
+/// method-not-found instead of stalling the handshake wait.
+#[tokio::test]
+async fn test_handshake_refuses_request() {
+    let (mut session, tx, mut rx) = channel_session();
+    let req_id = session.next_request_id();
+    let task = tokio::spawn(async move { session.await_response(req_id).await });
+    let req = r#"{"jsonrpc":"2.0","id":"h-1","method":"fs/read_text_file","params":{}}"#;
+    tx.send(format!("{req}\n")).await.unwrap();
+    let reply = rx.recv().await.expect("error response sent");
+    let frame: Value = serde_json::from_str(reply.trim()).expect("reply is json");
+    assert_eq!(frame["id"], "h-1");
+    assert_eq!(frame["error"]["code"], -32601);
+    let resp = format!(r#"{{"jsonrpc":"2.0","id":{req_id},"result":{{"ok":true}}}}"#);
+    tx.send(format!("{resp}\n")).await.unwrap();
+    let value = task.await.unwrap().expect("response delivers");
+    assert_eq!(value["ok"], true);
+}
+
 #[tokio::test]
 async fn test_recv_returns_stop_reason() {
     let (mut session, tx, _rx) = channel_session();
@@ -253,24 +272,31 @@ async fn test_recv_returns_stop_reason() {
     assert!(!entries.is_empty(), "transcript folded the notification");
 }
 
+/// An unknown reverse request from a child receives a method-not-found error
+/// carrying the child's own id, so the child does not hang waiting for an
+/// answer.
 #[tokio::test]
-async fn test_child_request_ignored() {
-    let (mut session, tx, _rx) = channel_session();
+async fn test_unknown_child_request_refused() {
+    let (mut session, tx, mut rx) = channel_session();
     let prompt_id = session.next_request_id();
-    let req = r#"{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{}}"#;
+    let store: Arc<dyn SessionLog> = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let sid = SessionId::new();
+    let task = tokio::spawn(async move {
+        let mut fold = TranscriptFold::new(sid, store);
+        session.recv_until_prompt(prompt_id, &mut fold, None).await
+    });
+    let req = r#"{"jsonrpc":"2.0","id":"r-1","method":"fs/read_text_file","params":{}}"#;
     tx.send(format!("{req}\n")).await.unwrap();
+    let reply = rx.recv().await.expect("error response sent");
+    let frame: Value = serde_json::from_str(reply.trim()).expect("reply is json");
+    assert_eq!(frame["id"], "r-1");
+    assert_eq!(frame["error"]["code"], -32601);
     let resp = format!(
         r#"{{"jsonrpc":"2.0","id":{},"result":{{"stopReason":"end_turn"}}}}"#,
         prompt_id
     );
     tx.send(format!("{resp}\n")).await.unwrap();
-    let store: Arc<dyn SessionLog> = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    let sid = SessionId::new();
-    let mut fold = TranscriptFold::new(sid, store);
-    let stop = session
-        .recv_until_prompt(prompt_id, &mut fold, None)
-        .await
-        .unwrap();
+    let stop = task.await.unwrap().unwrap();
     assert_eq!(stop, "end_turn");
 }
 
@@ -328,7 +354,8 @@ async fn test_drive_prompt_returns_stop() {
     assert_eq!(stop, "end_turn");
 }
 
-/// A cancel during drive_prompt sends session/cancel on the outbound channel.
+/// A cancel during drive_prompt sends session/cancel carrying the bound
+/// sessionId so a spec-compliant child cancels the right session.
 #[tokio::test]
 async fn test_cancel_sends_notification() {
     let (mut session, _tx, mut rx) = channel_session();
@@ -339,16 +366,19 @@ async fn test_cancel_sends_notification() {
     let task =
         tokio::spawn(async move { session.drive_prompt(sid, "go", &store, &cancel, None).await });
     cancel_clone.cancel();
-    let mut saw_cancel = false;
+    let mut cancel_frame = None;
     for _ in 0..4 {
         let Some(frame) = rx.recv().await else { break };
         if frame.contains("session/cancel") {
-            saw_cancel = true;
+            cancel_frame = Some(frame);
             break;
         }
     }
     drop(task.await);
-    assert!(saw_cancel, "cancel notification was sent");
+    let frame = cancel_frame.expect("cancel notification was sent");
+    let parsed: Value = serde_json::from_str(frame.trim()).expect("cancel frame is json");
+    assert_eq!(parsed["method"], "session/cancel");
+    assert_eq!(parsed["params"]["sessionId"], sid.to_string());
 }
 
 /// A launcher that hands back a child with pre-baked pipes.
@@ -453,25 +483,65 @@ async fn test_connect_no_pipes_reports() {
     ));
 }
 
-/// A child permission ask with no fence is ignored, not answered.
+/// A child permission ask with no fence fails closed with a cancelled
+/// response on the child's id instead of leaving the child hanging.
 #[tokio::test]
-async fn test_ask_without_fence_ignored() {
-    let (mut session, tx, _rx) = channel_session();
+async fn test_ask_without_fence_cancels() {
+    let (mut session, tx, mut rx) = channel_session();
     let prompt_id = session.next_request_id();
+    let store: Arc<dyn SessionLog> = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let sid = SessionId::new();
+    let task = tokio::spawn(async move {
+        let mut fold = TranscriptFold::new(sid, store);
+        session.recv_until_prompt(prompt_id, &mut fold, None).await
+    });
     let ask = r#"{"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"call-1","title":"bash"},"options":[]}}"#;
     tx.send(format!("{ask}\n")).await.unwrap();
+    let reply = rx.recv().await.expect("cancelled response sent");
+    let frame: Value = serde_json::from_str(reply.trim()).expect("reply is json");
+    assert_eq!(frame["id"], 99);
+    assert_eq!(frame["result"]["outcome"]["outcome"], "cancelled");
     let resp = format!(
         r#"{{"jsonrpc":"2.0","id":{},"result":{{"stopReason":"end_turn"}}}}"#,
         prompt_id
     );
     tx.send(format!("{resp}\n")).await.unwrap();
-    let store: Arc<dyn SessionLog> = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    let sid = SessionId::new();
-    let mut fold = TranscriptFold::new(sid, store);
-    let stop = session
-        .recv_until_prompt(prompt_id, &mut fold, None)
-        .await
-        .unwrap();
+    let stop = task.await.unwrap().unwrap();
+    assert_eq!(stop, "end_turn");
+}
+
+/// A child permission ask that omits params receives an invalid-params error
+/// on its request id instead of stalling the child.
+#[tokio::test]
+async fn test_missing_ask_params_refused() {
+    let (mut session, tx, mut rx) = channel_session();
+    let prompt_id = session.next_request_id();
+    let fence = PermissionFence {
+        workspace_root: temp_dir(),
+        gate: Some(Arc::new(DefaultModeGate::with_mode(PermissionMode::Manual))),
+        bus: None,
+        pending: Arc::new(Mutex::new(Vec::new())),
+        cancel: CancellationToken::new(),
+        child_id: "c1".into(),
+        agent_type: "review".into(),
+    };
+    let task = tokio::spawn(async move {
+        session
+            .recv_until_prompt(prompt_id, &mut fold_holder(), Some(&fence))
+            .await
+    });
+    let ask = r#"{"jsonrpc":"2.0","id":77,"method":"session/request_permission"}"#;
+    tx.send(format!("{ask}\n")).await.unwrap();
+    let reply = rx.recv().await.expect("error response sent");
+    let frame: Value = serde_json::from_str(reply.trim()).expect("reply is json");
+    assert_eq!(frame["id"], 77);
+    assert_eq!(frame["error"]["code"], -32602);
+    let resp = format!(
+        r#"{{"jsonrpc":"2.0","id":{},"result":{{"stopReason":"end_turn"}}}}"#,
+        prompt_id
+    );
+    tx.send(format!("{resp}\n")).await.unwrap();
+    let stop = task.await.unwrap().unwrap();
     assert_eq!(stop, "end_turn");
 }
 

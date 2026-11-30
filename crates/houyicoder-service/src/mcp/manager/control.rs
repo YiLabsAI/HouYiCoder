@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use houyicoder_protocol::mcp::{McpConfigScope, McpConnectionState, ScopedMcpServerConfig};
-use tokio::sync::mpsc;
+use tokio::sync::watch;
 
 use super::McpConnections;
 use super::ServerSlot;
@@ -25,7 +25,7 @@ impl McpConnections {
             let name = config.name.clone();
             let disabled = config.disabled;
             let locked = disabled && config.scope == McpConfigScope::Project && !trusted;
-            let (wake_tx, wake_rx) = mpsc::unbounded_channel();
+            let (wake_tx, wake_rx) = watch::channel(0u64);
             {
                 let mut slots = self.slots.write().await;
                 slots.insert(
@@ -53,6 +53,8 @@ impl McpConnections {
                         roots_served: Arc::new(AtomicBool::new(false)),
                         enabled: !disabled,
                         locked,
+                        serves_tools: true,
+                        serves_resources: false,
                     },
                 );
             }
@@ -67,13 +69,14 @@ impl McpConnections {
     }
 
     /// Ask one server to reconnect now, whether it failed or the user wants a
-    /// fresh handshake.
+    /// fresh handshake. A disabled server ignores reconnect requests.
     pub async fn reconnect(&self, name: &str) {
         let slots = self.slots.read().await;
-        if let Some(wake) = slots.get(name).and_then(|slot| slot.wake.clone()) {
-            // A closed receiver means the supervisor is gone: nothing is
-            // waiting and nothing needs to be woken.
-            let _ = wake.send(());
+        if let Some(slot) = slots.get(name)
+            && slot.enabled
+            && let Some(wake) = &slot.wake
+        {
+            wake.send_modify(|seq| *seq += 1);
         }
     }
 
@@ -83,7 +86,7 @@ impl McpConnections {
     /// switch flips back. Enabling a server an untrusted workspace locked is
     /// refused: the trust gate must not be walkable from a pane key.
     pub async fn set_enabled(&self, name: &str, enabled: bool) -> Result<(), String> {
-        let wake = {
+        {
             let mut slots = self.slots.write().await;
             let slot = slots
                 .get_mut(name)
@@ -106,16 +109,14 @@ impl McpConnections {
                     reason: "disabled by the user".into(),
                 };
             }
-            slot.wake.clone()
-        };
+            // Advance the control sequence while holding the write lock so any
+            // supervisor that observed the previous enabled state sees the bump.
+            if let Some(wake) = &slot.wake {
+                wake.send_modify(|seq| *seq += 1);
+            }
+        }
         if !enabled {
             self.announce_change();
-        }
-        if let Some(wake) = wake {
-            // Unbounded, so the signal lands even while the supervisor is
-            // inside a handshake that cannot read it yet; a closed receiver
-            // means the supervisor is gone and nothing waits.
-            let _ = wake.send(());
         }
         Ok(())
     }

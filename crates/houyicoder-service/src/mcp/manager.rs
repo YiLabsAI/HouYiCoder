@@ -11,25 +11,20 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::iter::once;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use houyicoder_api::launcher::ProcessLauncher;
 use houyicoder_async::CancellationToken;
 use houyicoder_protocol::mcp::{McpConnectionState, McpTransportKind, ScopedMcpServerConfig};
 use rmcp::RoleClient;
-use rmcp::model::ReadResourceRequestParams;
 use rmcp::model::Resource;
-use rmcp::model::ResourceContents;
 use rmcp::model::Tool;
 use rmcp::service::Peer;
 use tokio::sync::RwLock;
-use tokio::sync::mpsc;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -89,12 +84,11 @@ pub(crate) struct ServerSlot {
     pub(crate) server_version: Option<String>,
     pub(crate) stderr: StderrTail,
     pub(crate) peer: Option<Peer<RoleClient>>,
-    /// The signal a control entry pokes the supervisor with: reconnect, an
-    /// enable, or a disable. Unbounded so a disable raised while the
-    /// supervisor is inside a handshake can never be dropped — a dropped
-    /// disable would leave a server the user turned off still advertising
-    /// its tools until the transport died on its own.
-    wake: Option<mpsc::UnboundedSender<()>>,
+    /// Monotonic control sequence bumped under the slot write lock whenever
+    /// reconnect or set_enabled changes the desired state. Reading enabled
+    /// and updating the receiver under the slot read lock prevents a
+    /// disable/enable race from stranding the supervisor parked.
+    wake: Option<watch::Sender<u64>>,
     /// The runtime switch the user flips from the /mcp pane. Starts as the
     /// configuration's own answer, so a disabled entry parks its supervisor
     /// instead of launching.
@@ -102,6 +96,10 @@ pub(crate) struct ServerSlot {
     /// True when an untrusted workspace holds a project-scope entry off, so
     /// enabling it is refused rather than merely undoable.
     locked: bool,
+    /// Capabilities advertised by the active peer, so later change notices do
+    /// not wait out a listing window for an endpoint the server never declared.
+    serves_tools: bool,
+    serves_resources: bool,
     /// The connection's roots flag, set once the server asked which
     /// directories the session works in. Replaced with the fresh
     /// connection's flag on every publish.
@@ -176,33 +174,23 @@ impl McpConnections {
     }
 
     /// The supervisor for one server.
-    async fn supervise(&self, name: String, mut wake: mpsc::UnboundedReceiver<()>) {
+    async fn supervise(&self, name: String, mut wake: watch::Receiver<u64>) {
         let mut attempt = 0u32;
         loop {
-            let Some(config) = self.slot_config(&name).await else {
+            let Some(config) = self.next_enabled_config(&name, &mut wake).await else {
                 return;
             };
-            // A server the configuration or the user turned off parks here
-            // rather than launching: the switch flipping back wakes it, and
-            // a shutdown ends it. Signals queued while the slot was live are
-            // drained first, so a stale reconnect does not undo the park it
-            // no longer has anything to do with.
-            if !self.slot_enabled(&name).await {
-                while wake.try_recv().is_ok() {}
-                if !self.wait_wake(&mut wake).await {
-                    return;
-                }
-                attempt = 0;
-                continue;
-            }
-            self.set_state(&name, McpConnectionState::Pending).await;
+            self.set_state_if_enabled(&name, McpConnectionState::Pending)
+                .await;
             let mut live = match self.connect(&config).await {
                 Ok(live) => live,
                 Err(error) => {
                     // A server that asked for credentials cannot be helped by
                     // retrying, so the state says so and the supervisor waits
-                    // for a user reconnect either way.
-                    self.set_state(&name, state_after_launch_error(error)).await;
+                    // for a user reconnect either way. A concurrent disable
+                    // keeps its own Disabled state instead of being overwritten.
+                    self.set_state_if_enabled(&name, state_after_launch_error(error))
+                        .await;
                     if !self.wait_wake(&mut wake).await {
                         return;
                     }
@@ -232,31 +220,84 @@ impl McpConnections {
                     self.forget_connection(&name).await;
                 }
                 ServeEnd::Closed => {
-                    // The peer is dead: drop it and the tools it served, so
-                    // nothing keeps calling a transport that cannot answer.
                     self.forget_connection(&name).await;
                     attempt += 1;
-                    match self.timings.restart.delay(attempt) {
-                        Some(delay) => {
-                            self.set_state(&name, McpConnectionState::Reconnecting { attempt })
-                                .await;
-                            sleep(delay).await;
-                        }
-                        None => {
-                            self.set_state(
-                                &name,
-                                McpConnectionState::Failed {
-                                    error: "the connection kept dropping".into(),
-                                },
-                            )
-                            .await;
-                            if !self.wait_wake(&mut wake).await {
-                                return;
-                            }
-                            attempt = 0;
-                        }
+                    if !self.wait_restart(&name, &mut attempt, &mut wake).await {
+                        return;
                     }
                 }
+            }
+        }
+    }
+
+    /// Wait until the named slot is enabled and return its config, or None on
+    /// shutdown or slot removal. Reading enabled and marking the control
+    /// sequence under one read lock closes the window between checking the
+    /// switch and parking on the next change.
+    async fn next_enabled_config(
+        &self,
+        name: &str,
+        wake: &mut watch::Receiver<u64>,
+    ) -> Option<ScopedMcpServerConfig> {
+        loop {
+            let state = {
+                let slots = self.slots.read().await;
+                let slot = slots.get(name)?;
+                wake.borrow_and_update();
+                slot.enabled.then(|| slot.config.clone())
+            };
+            if let Some(config) = state {
+                return Some(config);
+            }
+            if !self.wait_wake(wake).await {
+                return None;
+            }
+        }
+    }
+
+    /// Wait through one reconnect backoff step or park in Failed once retries
+    /// are exhausted. Shutdown ends the wait immediately; a control signal
+    /// interrupts backoff and resets the attempt counter.
+    async fn wait_restart(
+        &self,
+        name: &str,
+        attempt: &mut u32,
+        wake: &mut watch::Receiver<u64>,
+    ) -> bool {
+        match self.timings.restart.delay(*attempt) {
+            Some(delay) => {
+                self.set_state_if_enabled(
+                    name,
+                    McpConnectionState::Reconnecting { attempt: *attempt },
+                )
+                .await;
+                tokio::select! {
+                    biased;
+                    _ = self.cancel.cancelled() => false,
+                    changed = wake.changed() => {
+                        if changed.is_err() {
+                            return false;
+                        }
+                        wake.borrow_and_update();
+                        *attempt = 0;
+                        true
+                    }
+                    _ = sleep(delay) => true,
+                }
+            }
+            None => {
+                self.set_state_if_enabled(
+                    name,
+                    McpConnectionState::Failed {
+                        error: "the connection kept dropping".into(),
+                    },
+                )
+                .await;
+                if !self.wait_wake(wake).await {
+                    return false;
+                }
+                *attempt = 0;
+                true
             }
         }
     }
@@ -302,27 +343,47 @@ impl McpConnections {
     }
 
     /// Fetch the server's identity, instructions, tools, and resources, and
-    /// publish them to the shared view. A disable that landed while the
-    /// handshake ran is not undone by the connection it raced: the switch is
-    /// read once before the listing and once again under the write lock,
-    /// after the listing can have waited a whole handshake window, so a
-    /// disable that lands anywhere in that span keeps its answer and
-    /// nothing is published.
+    /// publish them to the shared view. Only capabilities the server declared
+    /// in initialize are queried, so a server without resources never stalls
+    /// the startup for a full handshake window. A disable or shutdown that
+    /// lands while the listing runs keeps its answer and nothing is published.
     async fn mark_connected(&self, name: &str, live: &mut LaunchedMcpServer) {
         if !self.slot_enabled(name).await {
             return;
         }
         let info = live.service.peer_info();
+        // Default tools to true if peer_info is absent because tools are the
+        // primary capability; resources require explicit declaration so a
+        // tools-only server never stalls the handshake waiting on resources/list.
+        let has_tools = info.as_ref().is_none_or(|i| i.capabilities.tools.is_some());
+        let has_resources = info
+            .as_ref()
+            .is_some_and(|i| i.capabilities.resources.is_some());
         let peer = live.peer().clone();
         let budget = self.timings.handshake_timeout;
-        let (tools, resources) = tokio::join!(
-            timeout(budget, peer.list_tools(None)),
-            resources_of(&peer, budget),
-        );
-        let tools = match tools {
-            Ok(Ok(result)) => result.tools,
-            _ => Vec::new(),
+        let fetch = async {
+            let tools = async {
+                if has_tools {
+                    list_all_tools_bounded(&peer, budget).await
+                } else {
+                    Some(Vec::new())
+                }
+            };
+            let resources = async {
+                if has_resources {
+                    list_all_resources_bounded(&peer, budget).await
+                } else {
+                    Some(Vec::new())
+                }
+            };
+            tokio::join!(tools, resources)
         };
+        let (tools, resources) = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return,
+            listed = fetch => listed,
+        };
+        let tools = tools.unwrap_or_default();
         let mut slots = self.slots.write().await;
         let Some(slot) = slots.get_mut(name) else {
             return;
@@ -337,6 +398,8 @@ impl McpConnections {
         slot.state = McpConnectionState::Connected;
         slot.peer = Some(peer);
         slot.roots_served = Arc::clone(&live.roots_served);
+        slot.serves_tools = has_tools;
+        slot.serves_resources = has_resources;
         slot.tools = tools;
         // A fresh connection is a new server identity, so an unanswered
         // resource listing starts empty rather than carrying the previous
@@ -358,7 +421,7 @@ impl McpConnections {
         &self,
         name: &str,
         live: &mut LaunchedMcpServer,
-        wake: &mut mpsc::UnboundedReceiver<()>,
+        wake: &mut watch::Receiver<u64>,
     ) -> ServeEnd {
         let mut pending: BTreeSet<NoticeKind> = BTreeSet::new();
         let mut window = None;
@@ -367,7 +430,13 @@ impl McpConnections {
             tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => return ServeEnd::Shutdown,
-                _ = wake.recv() => return ServeEnd::Wake,
+                changed = wake.changed() => {
+                    if changed.is_ok() {
+                        wake.borrow_and_update();
+                        return ServeEnd::Wake;
+                    }
+                    return ServeEnd::Shutdown;
+                }
                 _ = sleep_until_deadline(window, deadline), if window.is_some() => {
                     self.refetch(name, live, &pending).await;
                     pending.clear();
@@ -379,10 +448,12 @@ impl McpConnections {
                     }
                 }
                 event = live.events.recv() => match event {
-                    Some(kind) => {
-                        pending.insert(NoticeKind::from(kind));
-                        if window.is_none() {
-                            window = Some(Instant::now() + self.timings.notice_window);
+                    Some(event) => {
+                        if let Some(kind) = NoticeKind::from_event(event) {
+                            pending.insert(kind);
+                            if window.is_none() {
+                                window = Some(Instant::now() + self.timings.notice_window);
+                            }
                         }
                     }
                     None => return ServeEnd::Closed,
@@ -398,8 +469,18 @@ impl McpConnections {
         live: &mut LaunchedMcpServer,
         pending: &BTreeSet<NoticeKind>,
     ) {
-        let want_tools = pending.contains(&NoticeKind::Tools);
-        let want_resources = pending.contains(&NoticeKind::Resources);
+        let (serves_tools, serves_resources) = {
+            let slots = self.slots.read().await;
+            let Some(slot) = slots.get(name) else {
+                return;
+            };
+            if !slot.enabled {
+                return;
+            }
+            (slot.serves_tools, slot.serves_resources)
+        };
+        let want_tools = serves_tools && pending.contains(&NoticeKind::Tools);
+        let want_resources = serves_resources && pending.contains(&NoticeKind::Resources);
         if !want_tools && !want_resources {
             return;
         }
@@ -410,16 +491,13 @@ impl McpConnections {
                 if !want_tools {
                     return None;
                 }
-                match timeout(budget, peer.list_tools(None)).await {
-                    Ok(Ok(result)) => Some(result.tools),
-                    _ => None,
-                }
+                list_all_tools_bounded(&peer, budget).await
             };
             let resources = async {
                 if !want_resources {
                     return None;
                 }
-                resources_of(&peer, budget).await
+                list_all_resources_bounded(&peer, budget).await
             };
             tokio::join!(tools, resources)
         };
@@ -433,6 +511,12 @@ impl McpConnections {
         let mut changed = false;
         let mut slots = self.slots.write().await;
         if let Some(slot) = slots.get_mut(name) {
+            // A disable that landed while the refetch ran already cleared the
+            // slot; publishing stale results over it would re-expose tools or
+            // resources the user turned off.
+            if !slot.enabled {
+                return;
+            }
             if let Some(tools) = tools {
                 slot.tools = tools;
                 changed = true;
@@ -462,49 +546,28 @@ impl McpConnections {
         self.announce_change();
     }
 
-    async fn wait_wake(&self, wake: &mut mpsc::UnboundedReceiver<()>) -> bool {
+    async fn wait_wake(&self, wake: &mut watch::Receiver<u64>) -> bool {
         tokio::select! {
             biased;
             _ = self.cancel.cancelled() => false,
-            result = wake.recv() => result.is_some(),
+            result = wake.changed() => {
+                if result.is_ok() {
+                    wake.borrow_and_update();
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
-    async fn slot_config(&self, name: &str) -> Option<ScopedMcpServerConfig> {
-        self.slots
-            .read()
-            .await
-            .get(name)
-            .map(|slot| slot.config.clone())
-    }
-
-    async fn set_state(&self, name: &str, state: McpConnectionState) {
+    async fn set_state_if_enabled(&self, name: &str, state: McpConnectionState) {
         let mut slots = self.slots.write().await;
-        if let Some(slot) = slots.get_mut(name) {
+        if let Some(slot) = slots.get_mut(name)
+            && slot.enabled
+        {
             slot.state = state;
         }
-    }
-
-    /// Whether a server asked this session which directories it works in.
-    /// False for a name the manager does not hold, and false for a
-    /// connection that has not served the request: the answer is what the
-    /// connection observed, never an assumption.
-    pub async fn roots_served(&self, name: &str) -> bool {
-        self.slots
-            .read()
-            .await
-            .get(name)
-            .is_some_and(|slot| slot.roots_served.load(Ordering::Relaxed))
-    }
-
-    /// How long one call on this server may run.
-    pub(crate) async fn call_timeout_of(&self, name: &str) -> Duration {
-        self.slots
-            .read()
-            .await
-            .get(name)
-            .map(|slot| Duration::from_millis(slot.config.tool_timeout_ms))
-            .unwrap_or(Duration::from_secs(60))
     }
 
     /// A token that fires when the manager shuts down. It is a child of the
@@ -513,110 +576,34 @@ impl McpConnections {
     pub(crate) fn watch_stop(&self) -> CancellationToken {
         self.cancel.child_token()
     }
+}
 
-    /// One server's peer, for the tool adapter to call through.
-    pub(crate) async fn peer_of(&self, name: &str) -> Option<Peer<RoleClient>> {
-        self.slots
-            .read()
-            .await
-            .get(name)
-            .and_then(|slot| slot.peer.clone())
-    }
-
-    /// The tools every connected server reports, ordered by server name then
-    /// tool name, so the exposed list is stable across handshake order.
-    pub(crate) async fn tools_snapshot(&self) -> Vec<(String, Tool)> {
-        let slots = self.slots.read().await;
-        let mut all = Vec::new();
-        for slot in slots.values() {
-            if !matches!(slot.state, McpConnectionState::Connected) {
-                continue;
-            }
-            let mut tools = slot.tools.clone();
-            tools.sort_by(|a, b| a.name.cmp(&b.name));
-            for tool in tools {
-                all.push((slot.config.name.clone(), tool));
-            }
+/// All pages of tools one server lists, bounded by the handshake window.
+/// None means the listing failed or timed out, so a refresh keeps what the
+/// slot already knows.
+async fn list_all_tools_bounded(peer: &Peer<RoleClient>, budget: Duration) -> Option<Vec<Tool>> {
+    match timeout(budget, peer.list_all_tools()).await {
+        Ok(Ok(tools)) => Some(tools),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "a server's tool listing failed; the known list is kept");
+            None
         }
-        all
-    }
-
-    /// The resources every connected server lists, ordered by server name
-    /// then resource name. One server may be named to narrow the view; a name
-    /// the manager does not hold, or holds without a connection, is an error
-    /// rather than an empty listing.
-    pub(crate) async fn resources_for(
-        &self,
-        server: Option<&str>,
-    ) -> Result<Vec<(String, Resource)>, String> {
-        let slots = self.slots.read().await;
-        if let Some(only) = server {
-            let slot = slots
-                .get(only)
-                .ok_or_else(|| format!("no server named {only} is configured"))?;
-            if !matches!(slot.state, McpConnectionState::Connected) {
-                return Err(format!("{only} is not connected"));
-            }
-            return Ok(sorted_resources(once(slot)));
+        Err(_) => {
+            tracing::warn!("a server's tool listing timed out; the known list is kept");
+            None
         }
-        Ok(sorted_resources(slots.values().filter(|slot| {
-            matches!(slot.state, McpConnectionState::Connected)
-        })))
-    }
-
-    /// Read one resource from one connected server, inside that server's call
-    /// budget.
-    pub(crate) async fn read_resource(
-        &self,
-        server: &str,
-        uri: &str,
-    ) -> Result<Vec<ResourceContents>, String> {
-        let (peer, budget) = {
-            let slots = self.slots.read().await;
-            let slot = slots
-                .get(server)
-                .ok_or_else(|| format!("no server named {server} is configured"))?;
-            if !matches!(slot.state, McpConnectionState::Connected) {
-                return Err(format!("{server} is not connected"));
-            }
-            (
-                slot.peer.clone(),
-                Duration::from_millis(slot.config.tool_timeout_ms),
-            )
-        };
-        let peer = peer.ok_or_else(|| format!("{server} has no live connection"))?;
-        let answer = timeout(
-            budget,
-            peer.read_resource(ReadResourceRequestParams::new(uri)),
-        )
-        .await
-        .map_err(|_| format!("{server} did not answer inside its budget"))?;
-        let result = answer.map_err(|error| format!("{server} refused the read: {error}"))?;
-        Ok(result.contents)
     }
 }
 
-/// Every resource of the given slots, ordered by server name then resource
-/// name.
-fn sorted_resources<'a>(slots: impl Iterator<Item = &'a ServerSlot>) -> Vec<(String, Resource)> {
-    let mut all = Vec::new();
-    for slot in slots {
-        let mut resources = slot.resources.clone();
-        resources.sort_by(|a, b| a.name.cmp(&b.name));
-        for resource in resources {
-            all.push((slot.config.name.clone(), resource));
-        }
-    }
-    all.sort_by(|a, b| a.0.cmp(&b.0));
-    all
-}
-
-/// The resources one server lists, bounded by the handshake window. None
-/// means the server did not answer, which is not the same as an empty list:
-/// a refresh that gets None keeps what the slot already knows.
-async fn resources_of(peer: &Peer<RoleClient>, budget: Duration) -> Option<Vec<Resource>> {
-    match timeout(budget, peer.list_resources(None)).await {
-        Ok(Ok(result)) => Some(result.resources),
+/// All pages of resources one server lists, bounded by the handshake window.
+/// None means the server did not answer, which is not the same as an empty
+/// list: a refresh that gets None keeps what the slot already knows.
+async fn list_all_resources_bounded(
+    peer: &Peer<RoleClient>,
+    budget: Duration,
+) -> Option<Vec<Resource>> {
+    match timeout(budget, peer.list_all_resources()).await {
+        Ok(Ok(resources)) => Some(resources),
         Ok(Err(error)) => {
             tracing::warn!(%error, "a server's resource listing failed; the known list is kept");
             None
@@ -638,20 +625,20 @@ enum ServeEnd {
     Closed,
 }
 
-/// What one notice asked to refresh.
+/// What one notice asked to refresh. Prompt-list changes are ignored until
+/// prompt forwarding is wired, so they do not open an empty refetch window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum NoticeKind {
     Tools,
     Resources,
-    Prompts,
 }
 
-impl From<ClientEvent> for NoticeKind {
-    fn from(event: ClientEvent) -> Self {
+impl NoticeKind {
+    fn from_event(event: ClientEvent) -> Option<Self> {
         match event {
-            ClientEvent::ToolListChanged => Self::Tools,
-            ClientEvent::ResourceListChanged => Self::Resources,
-            ClientEvent::PromptListChanged => Self::Prompts,
+            ClientEvent::ToolListChanged => Some(Self::Tools),
+            ClientEvent::ResourceListChanged => Some(Self::Resources),
+            ClientEvent::PromptListChanged => None,
         }
     }
 }

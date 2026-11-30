@@ -254,7 +254,10 @@ fn peer_reply(method: &str, id: Option<serde_json::Value>) -> Option<serde_json:
             "id": id,
             "result": {
                 "protocolVersion": "2025-06-18",
-                "capabilities": {"tools": {"listChanged": true}},
+                "capabilities": {
+                    "tools": {"listChanged": true},
+                    "resources": {"listChanged": true}
+                },
                 "serverInfo": {"name": "canned", "version": "1.0"}
             }
         })),

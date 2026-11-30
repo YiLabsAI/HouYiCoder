@@ -22,9 +22,11 @@ use rmcp::model::Tool as DeclaredTool;
 use rmcp::model::ToolAnnotations;
 use serde_json::Map;
 use serde_json::Value;
-use tokio::io::duplex;
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::sleep;
+use tokio::time::timeout;
 
 use super::*;
 use crate::mcp::ListMcpResourcesTool;
@@ -251,6 +253,8 @@ async fn test_source_exposes_tools() {
                 wake: None,
                 enabled: true,
                 locked: false,
+                serves_tools: true,
+                serves_resources: true,
                 roots_served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             },
         );
@@ -292,6 +296,8 @@ fn slot(name: &str, state: McpConnectionState, instructions: &str) -> super::Ser
         wake: None,
         enabled: true,
         locked: false,
+        serves_tools: true,
+        serves_resources: true,
         roots_served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }
 }
@@ -875,4 +881,331 @@ async fn test_roots_served_follows_request() {
     manager.shutdown().await;
     peer_task.abort();
     drop(live.service.cancel());
+}
+
+/// Drive a canned in-memory peer over a duplex channel, answering each
+/// incoming JSON-RPC frame through the provided handler.
+fn canned_peer(
+    mut reader: DuplexStream,
+    mut writer: DuplexStream,
+    mut respond: impl FnMut(&str, Option<Value>, Option<&Value>) -> Option<Value> + Send + 'static,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut pending = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            pending.extend_from_slice(&chunk[..n]);
+            while let Some(at) = pending.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=at).collect();
+                let Ok(text) = String::from_utf8(line) else {
+                    continue;
+                };
+                let Ok(frame) = serde_json::from_str::<Value>(text.trim()) else {
+                    continue;
+                };
+                let id = frame.get("id").cloned();
+                let method = frame.get("method").and_then(Value::as_str).unwrap_or("");
+                let params = frame.get("params");
+                if let Some(reply) = respond(method, id, params) {
+                    let mut out = serde_json::to_string(&reply).expect("reply serializes");
+                    out.push('\n');
+                    if writer.write_all(out.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// A refresh that finishes after the user disabled the server does not write
+/// tools or resources back into the disabled slot.
+#[tokio::test]
+async fn test_refetch_skips_disabled() {
+    const BUF: usize = 8192;
+    let (client_read, server_write) = duplex(BUF);
+    let (server_read, client_write) = duplex(BUF);
+    let (roots_seen, _roots_rx) = unbounded_channel::<String>();
+    let peer_task = fake_peer(server_read, server_write, roots_seen);
+    let (service, events, roots_served) =
+        serve_over(client_read, client_write, Arc::from(Path::new("/work")))
+            .await
+            .expect("the handshake completes");
+    let manager = Arc::new(McpConnections::new(
+        Arc::new(NoSpawn),
+        Arc::from(Path::new("/work")),
+        McpTimings::default(),
+    ));
+    {
+        let mut slots = manager.slots.write().await;
+        slots.insert(
+            "srv".into(),
+            slot("srv", McpConnectionState::Pending, "use it"),
+        );
+    }
+    let mut live = LaunchedMcpServer {
+        service,
+        child: None,
+        stderr: StderrTail::default(),
+        events,
+        roots_served,
+    };
+    manager.mark_connected("srv", &mut live).await;
+    manager
+        .set_enabled("srv", false)
+        .await
+        .expect("the disable applies");
+    let notice = BTreeSet::from([NoticeKind::Tools, NoticeKind::Resources]);
+    manager.refetch("srv", &mut live, &notice).await;
+    let statuses = manager.statuses().await;
+    assert!(matches!(
+        statuses[0].state,
+        McpConnectionState::Disabled { .. }
+    ));
+    assert_eq!(statuses[0].tool_count, 0);
+    assert_eq!(statuses[0].resource_count, 0);
+    manager.shutdown().await;
+    drop(live.service.cancel());
+    peer_task.abort();
+}
+
+/// Tool and resource listings follow nextCursor across pages so items beyond
+/// the first page are never silently dropped.
+#[tokio::test]
+async fn test_listing_merges_pages() {
+    const BUF: usize = 8192;
+    let (client_read, server_write) = duplex(BUF);
+    let (server_read, client_write) = duplex(BUF);
+    let peer_task = canned_peer(server_read, server_write, |method, id, params| {
+        let cursor = params.and_then(|p| p.get("cursor")).and_then(Value::as_str);
+        match method {
+            "initialize" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}, "resources": {}},
+                    "serverInfo": {"name": "paged", "version": "1.0"}
+                }
+            })),
+            "tools/list" if cursor.is_none() => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "tools": [{"name": "alpha", "inputSchema": {"type": "object"}}],
+                    "nextCursor": "p2"
+                }
+            })),
+            "tools/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "tools": [{"name": "beta", "inputSchema": {"type": "object"}}]
+                }
+            })),
+            "resources/list" if cursor.is_none() => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "resources": [{"uri": "file:///a", "name": "first"}],
+                    "nextCursor": "r2"
+                }
+            })),
+            "resources/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "resources": [{"uri": "file:///b", "name": "second"}]
+                }
+            })),
+            _ => None,
+        }
+    });
+    let (service, events, roots_served) =
+        serve_over(client_read, client_write, Arc::from(Path::new("/work")))
+            .await
+            .expect("the handshake completes");
+    let manager = Arc::new(McpConnections::new(
+        Arc::new(NoSpawn),
+        Arc::from(Path::new("/work")),
+        McpTimings::default(),
+    ));
+    {
+        let mut slots = manager.slots.write().await;
+        slots.insert("srv".into(), slot("srv", McpConnectionState::Pending, ""));
+    }
+    let mut live = LaunchedMcpServer {
+        service,
+        child: None,
+        stderr: StderrTail::default(),
+        events,
+        roots_served,
+    };
+    manager.mark_connected("srv", &mut live).await;
+    let tools: Vec<String> = manager
+        .tools_snapshot()
+        .await
+        .into_iter()
+        .map(|(_, tool)| tool.name.into_owned())
+        .collect();
+    assert_eq!(tools, vec!["alpha".to_string(), "beta".to_string()]);
+    let resources: Vec<String> = manager
+        .resources_for(None)
+        .await
+        .expect("listed")
+        .into_iter()
+        .map(|(_, resource)| resource.name)
+        .collect();
+    assert_eq!(resources, vec!["first".to_string(), "second".to_string()]);
+    manager.shutdown().await;
+    drop(live.service.cancel());
+    peer_task.abort();
+}
+
+/// A server that declares no resources capability connects immediately instead
+/// of waiting out the handshake timeout on an unanswered resources/list.
+#[tokio::test]
+async fn test_undeclared_resources_skipped() {
+    const BUF: usize = 8192;
+    let (client_read, server_write) = duplex(BUF);
+    let (server_read, client_write) = duplex(BUF);
+    let peer_task = canned_peer(
+        server_read,
+        server_write,
+        |method, id, _params| match method {
+            "initialize" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "tools-only", "version": "1.0"}
+                }
+            })),
+            "tools/list" => Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "tools": [{"name": "probe", "inputSchema": {"type": "object"}}]
+                }
+            })),
+            _ => None,
+        },
+    );
+    let (service, events, roots_served) =
+        serve_over(client_read, client_write, Arc::from(Path::new("/work")))
+            .await
+            .expect("the handshake completes");
+    let timings = McpTimings {
+        handshake_timeout: Duration::from_secs(5),
+        ..McpTimings::default()
+    };
+    let manager = Arc::new(McpConnections::new(
+        Arc::new(NoSpawn),
+        Arc::from(Path::new("/work")),
+        timings,
+    ));
+    {
+        let mut slots = manager.slots.write().await;
+        slots.insert("srv".into(), slot("srv", McpConnectionState::Pending, ""));
+    }
+    let mut live = LaunchedMcpServer {
+        service,
+        child: None,
+        stderr: StderrTail::default(),
+        events,
+        roots_served,
+    };
+    timeout(
+        Duration::from_millis(500),
+        manager.mark_connected("srv", &mut live),
+    )
+    .await
+    .expect("connecting skips resources/list when undeclared");
+    assert_eq!(manager.tools_snapshot().await.len(), 1);
+    let notices = BTreeSet::from([NoticeKind::Tools, NoticeKind::Resources]);
+    timeout(
+        Duration::from_millis(500),
+        manager.refetch("srv", &mut live, &notices),
+    )
+    .await
+    .expect("refetch skips resources/list when undeclared");
+    assert!(NoticeKind::from_event(ClientEvent::PromptListChanged).is_none());
+    manager.shutdown().await;
+    drop(live.service.cancel());
+    peer_task.abort();
+}
+
+/// Reconnect backoff interrupts immediately on a control signal or shutdown,
+/// and exhausting retries transitions the slot to Failed until woken.
+#[tokio::test]
+async fn test_backoff_wakes_and_stops() {
+    let timings = McpTimings {
+        restart: RestartPolicy::new(Duration::from_secs(30), Duration::from_secs(30), 1),
+        ..McpTimings::default()
+    };
+    let manager = Arc::new(McpConnections::new(
+        Arc::new(NoSpawn),
+        Arc::from(Path::new("/work")),
+        timings,
+    ));
+    let (wake_tx, mut wake_rx) = watch::channel(0u64);
+    {
+        let mut slots = manager.slots.write().await;
+        let mut entry = slot("srv", McpConnectionState::Pending, "");
+        entry.wake = Some(wake_tx.clone());
+        slots.insert("srv".into(), entry);
+    }
+    let mut attempt = 1u32;
+    let trigger = wake_tx.clone();
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(5)).await;
+        trigger.send_modify(|seq| *seq += 1);
+    });
+    let continued = timeout(
+        Duration::from_millis(500),
+        manager.wait_restart("srv", &mut attempt, &mut wake_rx),
+    )
+    .await
+    .expect("wake interrupts backoff");
+    assert!(continued);
+    assert_eq!(attempt, 0, "a control signal resets the retry count");
+
+    // Exhausted retries mark the slot Failed and wake on a control signal.
+    let mut exhausted = 2u32;
+    let trigger = wake_tx.clone();
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(5)).await;
+        trigger.send_modify(|seq| *seq += 1);
+    });
+    let resumed = timeout(
+        Duration::from_millis(500),
+        manager.wait_restart("srv", &mut exhausted, &mut wake_rx),
+    )
+    .await
+    .expect("wake resumes after retries exhaust");
+    assert!(resumed);
+    assert_eq!(exhausted, 0);
+    assert!(matches!(
+        manager.statuses().await[0].state,
+        McpConnectionState::Failed { .. }
+    ));
+
+    // Shutdown interrupts backoff immediately and returns false.
+    let mut stopping = 1u32;
+    let cancel_mgr = Arc::clone(&manager);
+    tokio::spawn(async move {
+        sleep(Duration::from_millis(5)).await;
+        cancel_mgr.shutdown().await;
+    });
+    let keep_going = timeout(
+        Duration::from_millis(500),
+        manager.wait_restart("srv", &mut stopping, &mut wake_rx),
+    )
+    .await
+    .expect("shutdown interrupts backoff");
+    assert!(!keep_going);
 }

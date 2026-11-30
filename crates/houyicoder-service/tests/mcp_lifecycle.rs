@@ -372,3 +372,45 @@ async fn test_disable_during_listing_sticks() {
     );
     manager.shutdown().await;
 }
+
+/// A shutdown during reconnect backoff ends the supervisor immediately instead
+/// of waiting out the full backoff delay.
+#[tokio::test]
+async fn test_shutdown_interrupts_backoff() {
+    let timings = McpTimings {
+        restart: RestartPolicy::new(Duration::from_secs(30), Duration::from_secs(30), 2),
+        ..fast_timings()
+    };
+    let (manager, _counters) = manager_with(vec![Behavior::CloseNow], timings);
+    manager.start_all(vec![config("flaky", false)], true).await;
+    assert!(
+        status_is(&manager, |state| matches!(
+            state,
+            McpConnectionState::Reconnecting { attempt: 1 }
+        ))
+        .await,
+        "the supervisor entered reconnect backoff"
+    );
+    timeout(Duration::from_millis(500), manager.shutdown())
+        .await
+        .expect("shutdown interrupts backoff instead of waiting out the delay");
+}
+
+/// A shutdown while initial tool discovery is hung ends the supervisor inside
+/// a short bound instead of waiting out the full handshake window.
+#[tokio::test]
+async fn test_shutdown_interrupts_listing() {
+    let timings = McpTimings {
+        handshake_timeout: Duration::from_secs(30),
+        ..fast_timings()
+    };
+    let (manager, counters) = manager_with(vec![Behavior::HangList], timings);
+    manager.start_all(vec![config("slow", false)], true).await;
+    assert!(
+        eventually(|| counters.tool_lists.load(Ordering::SeqCst) == 1).await,
+        "the listing request reached the server"
+    );
+    timeout(Duration::from_millis(500), manager.shutdown())
+        .await
+        .expect("shutdown interrupts initial tool listing");
+}

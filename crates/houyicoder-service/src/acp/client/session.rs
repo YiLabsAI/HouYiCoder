@@ -21,8 +21,8 @@ use houyicoder_core::agent::multi_agent::bus_types::{
 use houyicoder_core::agent::multi_agent::registry::{ExternalAcpSpec, child_environment};
 use houyicoder_permission::ModeGate;
 use houyicoder_protocol::acp_wire::{
-    AcpNotification, AcpRequest, AcpRequestId, AcpResponse, InitializeResponse, NewSessionRequest,
-    NewSessionResponse, PermissionOptionKind, PromptRequest, PromptResponse,
+    AcpErrorCode, AcpNotification, AcpRequest, AcpRequestId, AcpResponse, InitializeResponse,
+    NewSessionRequest, NewSessionResponse, PermissionOptionKind, PromptRequest, PromptResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome,
 };
@@ -261,7 +261,15 @@ impl AcpChildSession {
         let result = tokio::select! {
             biased;
             _ = &mut cancel_fut => {
-                self.send_notification("session/cancel", &serde_json::json!({})).await?;
+                if let Err(error) = self
+                    .send_notification(
+                        "session/cancel",
+                        &serde_json::json!({"sessionId": session.to_string()}),
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "could not send session/cancel; draining remaining output");
+                }
                 match timeout(self.cancel_grace, self.recv_until_prompt(prompt_id, &mut fold, fence)).await {
                     Ok(Ok(stop)) => Ok(stop),
                     _ => Err(AcpClientError::ChildExited("cancelled and killed".into())),
@@ -320,15 +328,34 @@ impl AcpChildSession {
                     }
                 }
                 InboundFrame::Request(req) => {
-                    if req.method == "session/request_permission"
-                        && let Some(fence) = fence
-                    {
-                        self.answer_child_permission(&req, fence).await?;
+                    if req.method == "session/request_permission" {
+                        if let Some(fence) = fence {
+                            self.answer_child_permission(&req, fence).await?;
+                        } else {
+                            // Fail closed with an explicit cancelled response so
+                            // a child without a parent fence never hangs on its
+                            // request id.
+                            let cancelled = RequestPermissionResponse {
+                                outcome: RequestPermissionOutcome::Cancelled,
+                                meta: None,
+                            };
+                            let result = serde_json::to_value(&cancelled).map_err(|e| {
+                                AcpClientError::Protocol(protocol_err(format!("ask resp: {e}")))
+                            })?;
+                            self.send_response_frame(&AcpResponse::ok(req.id.clone(), result))
+                                .await?;
+                        }
                     } else {
                         tracing::warn!(
                             method = %req.method,
-                            "external child sent an unexpected reverse request; ignoring"
+                            "external child sent an unsupported reverse request; refusing"
                         );
+                        let err = AcpResponse::err(
+                            req.id.clone(),
+                            AcpErrorCode::MethodNotFound,
+                            format!("unsupported reverse request: {}", req.method),
+                        );
+                        self.send_response_frame(&err).await?;
                     }
                 }
                 InboundFrame::Unparseable(line) => {
@@ -351,7 +378,13 @@ impl AcpChildSession {
             Some(p) => serde_json::from_value(p.clone())
                 .map_err(|e| AcpClientError::Protocol(protocol_err(format!("bad ask: {e}"))))?,
             None => {
-                tracing::warn!("child permission ask carried no params; cancelling");
+                tracing::warn!("child permission ask carried no params; refusing");
+                let err = AcpResponse::err(
+                    req.id.clone(),
+                    AcpErrorCode::InvalidParams,
+                    "missing permission request params",
+                );
+                self.send_response_frame(&err).await?;
                 return Ok(());
             }
         };
@@ -366,9 +399,13 @@ impl AcpChildSession {
         // The reply carries the id the child sent, in its own spelling: a
         // stock ACP client may issue a string id, and any other answer leaves
         // that child waiting forever.
-        let resp_frame = AcpResponse::ok(req.id.clone(), params);
-        let frame = encode(&resp_frame)
-            .map_err(|e| AcpClientError::Protocol(protocol_err(e.to_string())))?;
+        self.send_response_frame(&AcpResponse::ok(req.id.clone(), params))
+            .await
+    }
+
+    async fn send_response_frame(&mut self, resp: &AcpResponse) -> Result<(), AcpClientError> {
+        let frame =
+            encode(resp).map_err(|e| AcpClientError::Protocol(protocol_err(e.to_string())))?;
         self.pump.send_frame(frame).await?;
         Ok(())
     }
@@ -541,6 +578,16 @@ impl AcpChildSession {
                                 return Err(AcpClientError::Protocol(protocol_err(
                                     "too many non-JSON lines during handshake",
                                 )));
+                            }
+                        }
+                        Some(InboundFrame::Request(req)) => {
+                            let err = AcpResponse::err(
+                                req.id.clone(),
+                                AcpErrorCode::MethodNotFound,
+                                format!("unsupported handshake request: {}", req.method),
+                            );
+                            if let Err(error) = self.send_response_frame(&err).await {
+                                tracing::warn!(%error, method = %req.method, "could not refuse handshake request");
                             }
                         }
                         Some(_) => {}

@@ -3,14 +3,25 @@
 //! instruction block a prompt carries. None of it changes a connection.
 
 use std::collections::BTreeMap;
+use std::iter::once;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use houyicoder_protocol::mcp::McpConnectionState;
 use houyicoder_protocol::mcp::McpServerDetailView;
 use houyicoder_protocol::mcp::McpServerStatusView;
 use houyicoder_protocol::mcp::McpToolSummary;
+use rmcp::RoleClient;
+use rmcp::model::ReadResourceRequestParams;
+use rmcp::model::Resource;
+use rmcp::model::ResourceContents;
+use rmcp::model::Tool;
+use rmcp::service::Peer;
+use tokio::time::timeout;
 
 use super::McpConnections;
 use super::STDERR_TAIL_LINES;
+use super::ServerSlot;
 use crate::mcp::tools::interpret_hints;
 
 /// How many characters of a server's instructions the detail preview carries.
@@ -94,12 +105,130 @@ impl McpConnections {
         }
         sections
     }
+
+    /// Whether a server asked this session which directories it works in.
+    /// False for a name the manager does not hold, and false for a
+    /// connection that has not served the request: the answer is what the
+    /// connection observed, never an assumption.
+    pub async fn roots_served(&self, name: &str) -> bool {
+        self.slots
+            .read()
+            .await
+            .get(name)
+            .is_some_and(|slot| slot.roots_served.load(Ordering::Relaxed))
+    }
+
+    /// How long one call on this server may run.
+    pub(crate) async fn call_timeout_of(&self, name: &str) -> Duration {
+        self.slots
+            .read()
+            .await
+            .get(name)
+            .map(|slot| Duration::from_millis(slot.config.tool_timeout_ms))
+            .unwrap_or(Duration::from_secs(60))
+    }
+
+    /// One server's peer, for the tool adapter to call through.
+    pub(crate) async fn peer_of(&self, name: &str) -> Option<Peer<RoleClient>> {
+        self.slots
+            .read()
+            .await
+            .get(name)
+            .and_then(|slot| slot.peer.clone())
+    }
+
+    /// The tools every connected server reports, ordered by server name then
+    /// tool name, so the exposed list is stable across handshake order.
+    pub(crate) async fn tools_snapshot(&self) -> Vec<(String, Tool)> {
+        let slots = self.slots.read().await;
+        let mut all = Vec::new();
+        for slot in slots.values() {
+            if !matches!(slot.state, McpConnectionState::Connected) {
+                continue;
+            }
+            let mut tools = slot.tools.clone();
+            tools.sort_by(|a, b| a.name.cmp(&b.name));
+            for tool in tools {
+                all.push((slot.config.name.clone(), tool));
+            }
+        }
+        all
+    }
+
+    /// The resources every connected server lists, ordered by server name
+    /// then resource name. One server may be named to narrow the view; a name
+    /// the manager does not hold, or holds without a connection, is an error
+    /// rather than an empty listing.
+    pub(crate) async fn resources_for(
+        &self,
+        server: Option<&str>,
+    ) -> Result<Vec<(String, Resource)>, String> {
+        let slots = self.slots.read().await;
+        if let Some(only) = server {
+            let slot = slots
+                .get(only)
+                .ok_or_else(|| format!("no server named {only} is configured"))?;
+            if !matches!(slot.state, McpConnectionState::Connected) {
+                return Err(format!("{only} is not connected"));
+            }
+            return Ok(sorted_resources(once(slot)));
+        }
+        Ok(sorted_resources(slots.values().filter(|slot| {
+            matches!(slot.state, McpConnectionState::Connected)
+        })))
+    }
+
+    /// Read one resource from one connected server, inside that server's call
+    /// budget.
+    pub(crate) async fn read_resource(
+        &self,
+        server: &str,
+        uri: &str,
+    ) -> Result<Vec<ResourceContents>, String> {
+        let (peer, budget) = {
+            let slots = self.slots.read().await;
+            let slot = slots
+                .get(server)
+                .ok_or_else(|| format!("no server named {server} is configured"))?;
+            if !matches!(slot.state, McpConnectionState::Connected) {
+                return Err(format!("{server} is not connected"));
+            }
+            (
+                slot.peer.clone(),
+                Duration::from_millis(slot.config.tool_timeout_ms),
+            )
+        };
+        let peer = peer.ok_or_else(|| format!("{server} has no live connection"))?;
+        let answer = timeout(
+            budget,
+            peer.read_resource(ReadResourceRequestParams::new(uri)),
+        )
+        .await
+        .map_err(|_| format!("{server} did not answer inside its budget"))?;
+        let result = answer.map_err(|error| format!("{server} refused the read: {error}"))?;
+        Ok(result.contents)
+    }
+}
+
+/// Every resource of the given slots, ordered by server name then resource
+/// name.
+fn sorted_resources<'a>(slots: impl Iterator<Item = &'a ServerSlot>) -> Vec<(String, Resource)> {
+    let mut all = Vec::new();
+    for slot in slots {
+        let mut resources = slot.resources.clone();
+        resources.sort_by(|a, b| a.name.cmp(&b.name));
+        for resource in resources {
+            all.push((slot.config.name.clone(), resource));
+        }
+    }
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
 }
 
 /// Build one slot's detail page view. Header values are dropped on this
 /// side of the boundary: only the names cross, because anything that
 /// renders a value is a place a configured secret can leak from.
-fn detail_view(slot: &super::ServerSlot) -> McpServerDetailView {
+fn detail_view(slot: &ServerSlot) -> McpServerDetailView {
     let mut tools = Vec::with_capacity(slot.tools.len());
     for tool in &slot.tools {
         tools.push(McpToolSummary {

@@ -133,86 +133,102 @@ fn serve_fake(
         };
         let id = frame.get("id").cloned();
         let method = frame.get("method").and_then(|m| m.as_str()).unwrap_or("");
-        let reply = match method {
-            "initialize" => Some(serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {"tools": {"listChanged": true}},
-                    "serverInfo": {"name": "fake", "version": "1.0"},
-                    "instructions": "use probe"
-                }
-            })),
-            "tools/list" => {
-                counters.tool_lists.fetch_add(1, Ordering::SeqCst);
-                if behavior == Behavior::HangList {
-                    None
-                } else {
-                    Some(serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {"tools": [
-                            {
-                                "name": "probe",
-                                "description": "a probe",
-                                "inputSchema": {"type": "object"},
-                                "annotations": {"readOnlyHint": true}
-                            },
-                            {
-                                "name": "wipe",
-                                "description": "wipes everything",
-                                "inputSchema": {"type": "object"}
-                            }
-                        ]}
-                    }))
-                }
+        if method == "notifications/initialized" {
+            if !after_init(&mut stream, behavior) {
+                return;
             }
-            "tools/call" => {
-                counters.tool_calls.fetch_add(1, Ordering::SeqCst);
-                if behavior == Behavior::HangCall {
-                    None
-                } else {
-                    let text = call_text
-                        .lock()
-                        .map(|text| text.clone())
-                        .unwrap_or_default();
-                    Some(serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": {"content": [{"type": "text", "text": text}]}
-                    }))
-                }
-            }
-            "notifications/initialized" => {
-                match behavior {
-                    Behavior::Burst => {
-                        let mut frames = String::new();
-                        for _ in 0..100 {
-                            frames.push_str(
-                                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n",
-                            );
-                        }
-                        if stream.write_all(frames.as_bytes()).is_err() {
-                            return;
-                        }
-                        if stream.flush().is_err() {
-                            return;
-                        }
-                    }
-                    Behavior::CloseNow => return,
-                    Behavior::Calm | Behavior::HangCall | Behavior::HangList => {}
-                }
-                None
-            }
-            _ => None,
-        };
-        if let Some(reply) = reply {
+            continue;
+        }
+        if let Some(reply) = fake_reply(method, id, &counters, &call_text, behavior) {
             let mut text = serde_json::to_string(&reply).expect("serializes");
             text.push('\n');
             if stream.write_all(text.as_bytes()).is_err() || stream.flush().is_err() {
                 return;
             }
         }
+    }
+}
+
+fn after_init(stream: &mut TcpStream, behavior: Behavior) -> bool {
+    match behavior {
+        Behavior::Burst => {
+            let mut frames = String::new();
+            for _ in 0..100 {
+                frames.push_str(
+                    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n",
+                );
+            }
+            stream.write_all(frames.as_bytes()).is_ok() && stream.flush().is_ok()
+        }
+        Behavior::CloseNow => false,
+        Behavior::Calm | Behavior::HangCall | Behavior::HangList => true,
+    }
+}
+
+fn fake_reply(
+    method: &str,
+    id: Option<serde_json::Value>,
+    counters: &Counters,
+    call_text: &Mutex<String>,
+    behavior: Behavior,
+) -> Option<serde_json::Value> {
+    match method {
+        "initialize" => Some(serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"tools": {"listChanged": true}},
+                "serverInfo": {"name": "fake", "version": "1.0"},
+                "instructions": "use probe"
+            }
+        })),
+        "tools/list" => {
+            counters.tool_lists.fetch_add(1, Ordering::SeqCst);
+            if behavior == Behavior::HangList {
+                None
+            } else {
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"tools": [
+                        {
+                            "name": "probe",
+                            "description": "a probe",
+                            "inputSchema": {"type": "object"},
+                            "annotations": {"readOnlyHint": true}
+                        },
+                        {
+                            "name": "wipe",
+                            "description": "wipes everything",
+                            "inputSchema": {"type": "object"}
+                        }
+                    ]}
+                }))
+            }
+        }
+        "tools/call" => {
+            counters.tool_calls.fetch_add(1, Ordering::SeqCst);
+            if behavior == Behavior::HangCall {
+                None
+            } else {
+                let text = call_text
+                    .lock()
+                    .map(|text| text.clone())
+                    .unwrap_or_default();
+                Some(serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"content": [{"type": "text", "text": text}]}
+                }))
+            }
+        }
+        _ => id.map(|req_id| {
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": format!("unsupported method {method}")}
+            })
+        }),
     }
 }
