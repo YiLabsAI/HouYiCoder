@@ -275,3 +275,62 @@ fn test_recap_keeps_scrolled_reader() {
         "the top of the screen is the same row it was"
     );
 }
+
+/// Multi-paragraph or indented recap payloads — including historical entries
+/// replayed from disk — collapse into one compact notice block without blank
+/// separator rows, joining adjacent wide CJK characters without inserting
+/// spurious spaces.
+#[test]
+fn test_recap_collapses_whitespace() {
+    let mut en = working_app(vec![
+        TranscriptLine::User("hi".to_string()),
+        recap_line("Fixing the build.\n\n         Next: rerun the test."),
+    ]);
+    let out = render_text(&en, 80, 24);
+    assert!(
+        out.contains(&format!(
+            "{}Fixing the build. Next: rerun the test.",
+            recap_marker()
+        )),
+        "blank lines and indentation collapse to single spaces:\n{out}"
+    );
+    let drawn = en.whole_scroll().total.get();
+    en.active_scroll_mut().total.set(0);
+    assert_eq!(en.fold_aware_rows(None), drawn);
+
+    let zh = working_app(vec![
+        TranscriptLine::User("hi".to_string()),
+        recap_line("目标：修复通信公式。\n\n   下一步：运行测试。"),
+    ]);
+    let zh_out = render_text(&zh, 80, 24);
+    let zh_glyphs: String = zh_out.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        zh_glyphs.contains("目标：修复通信公式。下一步：运行测试。"),
+        "wide CJK text collapses into one row:\n{zh_out}"
+    );
+    let zh_buf = render_buffer(&zh, 80, 24);
+    let (period_x, recap_row) = (0..24u16)
+        .find_map(|y| {
+            (0..80u16)
+                .find(|x| zh_buf.cell((*x, y)).map(|c| c.symbol()) == Some("。"))
+                .map(|x| (x, y))
+        })
+        .expect("fullwidth period cell");
+    // A wide character occupies two cells (the glyph cell and its continuation
+    // cell), so the next character sits at +2 when no ASCII space was inserted.
+    assert_eq!(
+        zh_buf.cell((period_x + 2, recap_row)).map(|c| c.symbol()),
+        Some("下"),
+        "no ASCII space cell between adjacent wide CJK characters"
+    );
+
+    let mixed = working_app(vec![
+        TranscriptLine::User("hi".to_string()),
+        recap_line("排查 Ring AllReduce\n\n   通信量公式"),
+    ]);
+    let mixed_out = render_text(&mixed, 80, 24);
+    assert!(
+        mixed_out.contains("Ring AllReduce 通"),
+        "space between narrow ASCII and wide CJK is preserved:\n{mixed_out}"
+    );
+}

@@ -47,6 +47,7 @@ use crate::records::{ToolOutcome, TranscriptLine};
 use crate::row_id::RowId;
 use crate::transcript::frame::payload::chunk_text;
 use crate::transcript::rows::NamedRows;
+use crate::view::line_wrap::collapse_whitespace;
 
 mod call_rows;
 pub mod snapshot;
@@ -558,13 +559,10 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
                 // transcript spent the whole screen on it.
                 self.push_compaction_summary(text, id);
             }
-            // The answer is model text, so it reaches the terminal only after
-            // control sequences are removed: a summary that carries one could
-            // move the cursor or repaint the frame. The text is trimmed before
-            // it is stored, so surrounding blank lines cannot draw a row that
-            // holds only the marker, and a payload that trims to nothing draws
-            // no row at all: an empty recap line would claim the host
-            // summarized the work and then said nothing.
+            // The answer is model text, so control sequences are removed and
+            // whitespace runs are collapsed into one compact block before
+            // reaching the terminal; a payload that collapses to nothing draws
+            // no row at all.
             AcpxMethod::ContextRecap => {
                 let notice = match serde_json::from_value::<RecapNotice>(n.params.clone()) {
                     Ok(notice) => notice,
@@ -573,12 +571,11 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
                         return;
                     }
                 };
-                let text = strip_ansi(&notice.text);
-                let text = text.trim();
+                let text = collapse_whitespace(&strip_ansi(&notice.text));
                 if text.is_empty() {
                     return;
                 }
-                self.out.push(TranscriptLine::Recap(text.to_string()));
+                self.out.push(TranscriptLine::Recap(text));
                 self.ids.push(id);
             }
             // The meta-user nudge is a control message the runner injects and

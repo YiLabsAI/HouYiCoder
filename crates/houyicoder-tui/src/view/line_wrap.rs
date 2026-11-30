@@ -466,5 +466,30 @@ pub(crate) fn cursor_window_offset(selected: usize, rows: usize, height: u16) ->
     u16::try_from(offset).unwrap_or(u16::MAX)
 }
 
+/// Collapse internal newlines and whitespace runs into single spaces so a
+/// single-paragraph notice never draws blank-separated indented blocks, while
+/// joining adjacent wide CJK characters without inserting ASCII spaces.
+pub(crate) fn collapse_whitespace(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_wide = false;
+    for word in raw.split_whitespace() {
+        let first_wide = word
+            .chars()
+            .next()
+            .and_then(UnicodeWidthChar::width)
+            .is_some_and(|w| w == 2);
+        if !out.is_empty() && (!prev_wide || !first_wide) {
+            out.push(' ');
+        }
+        out.push_str(word);
+        prev_wide = word
+            .chars()
+            .last()
+            .and_then(UnicodeWidthChar::width)
+            .is_some_and(|w| w == 2);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests;
