@@ -4,6 +4,7 @@ use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_protocol::llm::Usage;
 use tokio_util::sync::CancellationToken;
 
+use crate::agent::append::cache_break::CacheBreakBaseline;
 use crate::agent::append::new_event;
 use crate::agent::cache_liveness::CachedPrefixState;
 use crate::agent::context::cas_views::CasViewState;
@@ -106,7 +107,7 @@ impl Runner {
             workspace_probe: None,
             compaction_suppression: AtomicU8::new(0),
             compaction_transient_failures: AtomicU32::new(0),
-            cache_prev_read: Mutex::new(None),
+            cache_break_baseline: Mutex::new(CacheBreakBaseline::default()),
             cache_compact_flag: AtomicBool::new(false),
             cache_model_switch_flag: AtomicBool::new(false),
             cache_prev_prefix: Mutex::new(None),

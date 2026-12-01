@@ -12,6 +12,7 @@
 
 pub(crate) mod obs_wire;
 pub(crate) mod redundancy;
+mod seed;
 
 use std::sync::{Arc, Mutex};
 
@@ -22,7 +23,6 @@ use crate::agent::ContextMeasurement;
 use crate::agent::RunError;
 use crate::agent::Runner;
 use crate::agent::append::new_event;
-use crate::agent::context::cache_liveness::CachedPrefixState;
 use crate::agent::hook::registry::HookEntry;
 use crate::agent::memory::MemoryGateState;
 use crate::agent::model_window::resolve_capabilities;
@@ -39,6 +39,7 @@ use houyicoder_api::session::last_clear_index;
 use houyicoder_api::session::recorded_turn_usage;
 use houyicoder_api::skill::SkillSnapshot;
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
+use seed::SeedState;
 use std::mem::take;
 use std::time::Duration;
 use tokio::task::spawn_blocking;
@@ -264,65 +265,6 @@ impl Default for UsageAccumulator {
 /// reads from status_snapshot (reader).
 pub(crate) type SharedUsage = Arc<Mutex<UsageAccumulator>>;
 
-/// The running facts one log walk needs to restore the cache state.
-#[derive(Default)]
-struct SeedState {
-    first_ts: Option<u64>,
-    epoch_ts: Option<u64>,
-    last_model: Option<String>,
-}
-
-impl SeedState {
-    /// Fold one durable event into the seed state.
-    fn fold(
-        &mut self,
-        entry: &SessionLogEntry,
-        cached: &CachedPrefixState,
-        prev_read: &Mutex<Option<u64>>,
-    ) {
-        self.first_ts.get_or_insert(entry.ts);
-        match &entry.event {
-            SessionEvent::ContextCleared { .. } | SessionEvent::CompactionBoundary { .. } => {
-                cached.clear_decisions();
-            }
-            SessionEvent::TurnUsage {
-                model,
-                cache_read_input_tokens,
-                cache_read_reported,
-                ..
-            } => {
-                if self
-                    .last_model
-                    .as_deref()
-                    .is_some_and(|previous| previous != model)
-                {
-                    cached.clear_decisions();
-                }
-                self.last_model = Some(model.clone());
-                cached.seed_turn(
-                    entry.ts,
-                    cache_read_reported.then_some(*cache_read_input_tokens),
-                );
-                if *cache_read_reported && let Ok(mut slot) = prev_read.lock() {
-                    *slot = Some(*cache_read_input_tokens);
-                }
-            }
-            SessionEvent::CacheDecisions { decisions, model } => {
-                if model.is_empty() || self.last_model.as_deref() == Some(model.as_str()) {
-                    cached.replace_decisions(decisions);
-                } else {
-                    cached.clear_decisions();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn finish(self) -> Option<u64> {
-        self.epoch_ts.or(self.first_ts)
-    }
-}
-
 impl Runner {
     /// Seed the usage tallies, the cached-prefix state, and the prompt epoch
     /// from the session's durable log. One pass: a reopened session must report
@@ -345,7 +287,7 @@ impl Runner {
                 state.epoch_ts = Some(page.events[index].ts);
             }
             for entry in &page.events {
-                state.fold(entry, &self.cached_prefix, &self.cache_prev_read);
+                state.fold(entry, &self.cached_prefix, &self.cache_break_baseline);
             }
         }
         if let Some(ts) = state.finish() {

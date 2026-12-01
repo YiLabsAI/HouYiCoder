@@ -87,6 +87,7 @@ use houyicoder_resilience::resource_breaker::ResourceBreaker;
 use status::SharedUsage;
 
 use append::PromptRecorder;
+use append::cache_break::CacheBreakBaseline;
 use append::new_event;
 use call::accumulate_usage;
 use fallback::FallbackToolOutcome;
@@ -308,8 +309,8 @@ pub struct Runner {
     /// Consecutive transient auto-compaction failures. Repeated failures
     /// become sticky to stop retry churn. Reset by success or budget changes.
     compaction_transient_failures: AtomicU32,
-    /// Previous turn's cache_read for break detection (None before first turn).
-    cache_prev_read: Mutex<Option<u64>>,
+    /// Previous call's input and cache-read baseline for break detection.
+    cache_break_baseline: Mutex<CacheBreakBaseline>,
     /// Flag: compaction ran since the previous provider response.
     cache_compact_flag: AtomicBool,
     /// Flag: model switched since the previous provider response.

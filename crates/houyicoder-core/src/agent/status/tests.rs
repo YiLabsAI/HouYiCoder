@@ -6,6 +6,7 @@ use houyicoder_session::SessionStore;
 
 use crate::agent::Runner;
 use crate::agent::ToolRegistry;
+use crate::agent::append::cache_break::CacheBreakBaseline;
 use crate::agent::append::new_event;
 use crate::agent::cache_liveness::{CACHE_TTL_MS, CacheLivenessRetentionPolicy};
 use crate::agent::context::prompt::date::{now_millis, utc_date_line_at};
@@ -776,8 +777,15 @@ async fn test_seed_restores_cached_prefix() {
     assert_eq!(rows[0].decision, "materialize");
     assert_eq!(rows[1].decision, "summarize");
     assert_eq!(
-        *runner.cache_prev_read.lock().expect("prev read lock"),
-        Some(7_200),
+        *runner
+            .cache_break_baseline
+            .lock()
+            .expect("break baseline lock"),
+        CacheBreakBaseline {
+            prev_input: Some(9_000),
+            prev_cache_read: Some(7_200),
+            has_seen_hit: true,
+        },
         "the break detector starts from the last reported reading"
     );
     assert_eq!(runner.context_builder.epoch_start_ms(), epoch);
@@ -935,9 +943,14 @@ async fn test_resume_names_idle_break() {
         RunnerConfig::default(),
     );
     let old = now_millis().saturating_sub(CACHE_TTL_MS + 1_000);
-    runner.cached_prefix().seed_turn(old, Some(800));
-    *runner.cache_prev_read.lock().expect("prev read lock") = Some(800);
+    runner.cached_prefix().seed_turn(old, Some(5_000));
+    runner
+        .cache_break_baseline
+        .lock()
+        .expect("break baseline lock")
+        .record(5_000, 5_000);
     let zero = Usage {
+        input_tokens: 5_000,
         provenance: UsageProvenance {
             input_reported: true,
             cache_read_reported: true,
@@ -971,6 +984,7 @@ async fn test_break_sees_seeded_clock() {
             text: "done".into(),
         }],
         usage: Usage {
+            input_tokens: 5_000,
             provenance: UsageProvenance {
                 input_reported: true,
                 cache_read_reported: true,
@@ -987,8 +1001,12 @@ async fn test_break_sees_seeded_clock() {
         RunnerConfig::default(),
     );
     let old = now_millis().saturating_sub(CACHE_TTL_MS + 1_000);
-    runner.cached_prefix().seed_turn(old, Some(800));
-    *runner.cache_prev_read.lock().expect("prev read lock") = Some(800);
+    runner.cached_prefix().seed_turn(old, Some(5_000));
+    runner
+        .cache_break_baseline
+        .lock()
+        .expect("break baseline lock")
+        .record(5_000, 5_000);
     runner.run(session, "hello".into()).await.expect("the run");
     let events = store.replay(session).await.expect("the log replays");
     assert!(

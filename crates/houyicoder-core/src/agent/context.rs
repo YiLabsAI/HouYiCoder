@@ -365,7 +365,7 @@ impl ContextBuilder {
         let memory_tokens = block_tokens + recall_tokens;
 
         let skills = self.skill_cost(&filtered, input.announced_skills, input.discovered_skills);
-        self.record_prompt_hash(&prompt.text, input.tool_defs);
+        self.record_prompt_hash(&prompt, input.tool_defs);
 
         // Tool schemas consume context despite traveling outside messages.
         let tool_tokens: u32 = input

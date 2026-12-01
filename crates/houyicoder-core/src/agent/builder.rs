@@ -384,6 +384,7 @@ impl Runner {
         // of the new session epoch.
         self.context_builder.set_epoch_start_ms(now_millis());
         self.context_builder.reset_frozen_prompt();
+        self.reset_cache_break_baseline();
     }
 
     /// Override the default heuristic summarizer with an LLM-backed one. The

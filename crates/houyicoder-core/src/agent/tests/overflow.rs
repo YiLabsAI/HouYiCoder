@@ -362,6 +362,7 @@ async fn test_cache_break_compact_attribution() {
     runner.cache_compact_flag.store(true, Ordering::Relaxed);
     // Next turn: cache_read dropped to 0 (the compact rewrote the prefix).
     let zero = Usage {
+        input_tokens: 5000,
         provenance: UsageProvenance {
             input_reported: true,
             cache_read_reported: true,
@@ -416,6 +417,7 @@ async fn test_cache_break_model_switch() {
         .cache_model_switch_flag
         .store(true, Ordering::Relaxed);
     let zero = Usage {
+        input_tokens: 8000,
         provenance: UsageProvenance {
             input_reported: true,
             cache_read_reported: true,
@@ -500,6 +502,7 @@ async fn test_cache_break_unknown() {
         .unwrap();
     // Next turn: cache_read dropped to 0, no flag set since the last response.
     let zero = Usage {
+        input_tokens: 8000,
         provenance: UsageProvenance {
             input_reported: true,
             cache_read_reported: true,
@@ -761,6 +764,7 @@ async fn test_break_names_prefix_half() {
         ..Usage::default()
     };
     let zero = Usage {
+        input_tokens: 8000,
         provenance: prov,
         ..Usage::default()
     };
@@ -842,7 +846,7 @@ async fn test_break_names_prefix_half() {
     assert_eq!(
         causes,
         vec![
-            "system-prompt-changed".to_string(),
+            "system-project-context-changed".to_string(),
             "tools-changed".to_string(),
             "ttl-expired".to_string(),
         ],
@@ -874,6 +878,7 @@ async fn test_cache_break_retention_demoted() {
         .unwrap();
     runner.cached_prefix().mark_retention_demoted();
     let zero = Usage {
+        input_tokens: 8_000,
         provenance: UsageProvenance {
             input_reported: true,
             cache_read_reported: true,

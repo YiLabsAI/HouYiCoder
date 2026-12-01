@@ -479,13 +479,18 @@ pub enum SessionEvent {
     },
     /// A prompt-cache break detected at the agent loop (after a provider
     /// response). Carries the attributed cause: "compact", "model-switch",
-    /// "system-prompt-changed", "tools-changed", "retention-demoted",
-    /// "ttl-expired", or "unknown". Recorded when cache_read dropped sharply
-    /// vs the previous turn. Provider-agnostic (runs in the agent loop, not
-    /// in a provider-specific adapter), surfacing the attribution to the user
-    /// via /trajectory rather than keeping it internal. A resumed session can
-    /// name only the idle gap until its first response records a prefix hash
-    /// in this process.
+    /// a per-section system-prompt cause ("system-static-changed",
+    /// "system-active-rules-changed", "system-memory-index-changed",
+    /// "system-project-context-changed", "system-agent-directory-changed",
+    /// "system-mcp-instructions-changed", "system-date-changed", or the
+    /// fallback "system-prompt-changed"), "tools-changed",
+    /// "retention-demoted", "ttl-expired", or "unknown". Recorded when
+    /// cache_read falls materially below the expected shared prefix
+    /// min(previous input, current input). Provider-agnostic (runs in the
+    /// agent loop, not in a provider-specific adapter), surfacing the
+    /// attribution to the user via /trajectory rather than keeping it
+    /// internal. A resumed session can name only the idle gap until its
+    /// first response records a prefix hash in this process.
     CacheBreak {
         cause: String,
     },

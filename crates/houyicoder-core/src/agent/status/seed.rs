@@ -1,0 +1,79 @@
+//! Session-log fold state for restoring cache liveness, break baselines,
+//! and prompt epoch on reopen.
+
+use std::sync::Mutex;
+
+use houyicoder_context::{SessionEvent, SessionLogEntry};
+
+use crate::agent::append::cache_break::CacheBreakBaseline;
+use crate::agent::context::cache_liveness::CachedPrefixState;
+
+/// The running facts one log walk needs to restore the cache state.
+#[derive(Default)]
+pub(super) struct SeedState {
+    pub(super) first_ts: Option<u64>,
+    pub(super) epoch_ts: Option<u64>,
+    pub(super) last_model: Option<String>,
+}
+
+impl SeedState {
+    /// Fold one durable event into the seed state.
+    pub(super) fn fold(
+        &mut self,
+        entry: &SessionLogEntry,
+        cached: &CachedPrefixState,
+        break_baseline: &Mutex<CacheBreakBaseline>,
+    ) {
+        self.first_ts.get_or_insert(entry.ts);
+        match &entry.event {
+            SessionEvent::ContextCleared { .. } => {
+                cached.clear_decisions();
+                if let Ok(mut slot) = break_baseline.lock() {
+                    *slot = CacheBreakBaseline::default();
+                }
+            }
+            SessionEvent::CompactionBoundary { .. } => {
+                cached.clear_decisions();
+            }
+            SessionEvent::TurnUsage {
+                model,
+                input_tokens,
+                cache_read_input_tokens,
+                input_reported,
+                cache_read_reported,
+                ..
+            } => {
+                if self
+                    .last_model
+                    .as_deref()
+                    .is_some_and(|previous| previous != model)
+                {
+                    cached.clear_decisions();
+                }
+                self.last_model = Some(model.clone());
+                cached.seed_turn(
+                    entry.ts,
+                    cache_read_reported.then_some(*cache_read_input_tokens),
+                );
+                if *input_reported
+                    && *cache_read_reported
+                    && let Ok(mut slot) = break_baseline.lock()
+                {
+                    slot.record(*input_tokens, *cache_read_input_tokens);
+                }
+            }
+            SessionEvent::CacheDecisions { decisions, model } => {
+                if model.is_empty() || self.last_model.as_deref() == Some(model.as_str()) {
+                    cached.replace_decisions(decisions);
+                } else {
+                    cached.clear_decisions();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn finish(self) -> Option<u64> {
+        self.epoch_ts.or(self.first_ts)
+    }
+}

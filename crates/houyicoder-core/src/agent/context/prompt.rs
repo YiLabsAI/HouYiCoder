@@ -18,6 +18,7 @@ pub(crate) mod extract;
 pub(crate) mod memory_behavior;
 pub(crate) mod reward_lesson;
 
+use cache::SystemPromptHashes;
 use std::fs::read_to_string;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +70,8 @@ pub struct SystemPrompt {
     /// before this is byte-stable across turns and sessions; from here onward
     /// the bytes can change between sessions. A cache policy splits here.
     pub dynamic_boundary: usize,
+    /// Per-section digests used for in-process cache-break attribution.
+    pub(crate) section_hashes: SystemPromptHashes,
 }
 
 impl SystemPrompt {
@@ -149,8 +152,22 @@ impl SystemPrompt {
         // change between sessions. Record the offset so a cache policy can
         // split here.
         let dynamic_boundary = text.len();
+        let active_rules_slice = active_rules.filter(|s| !s.is_empty());
+        let index_slice = index.filter(|s| !s.is_empty());
+        let project_block = project_memory.map(project_context_block);
+        let agent_dir_slice = agent_directory.filter(|s| !s.is_empty());
+        let mcp_slice = mcp_instructions.map(str::trim).filter(|s| !s.is_empty());
+        let section_hashes = SystemPromptHashes {
+            static_prefix: SystemPromptHashes::digest_section(Some(&text[..dynamic_boundary])),
+            active_rules: SystemPromptHashes::digest_section(active_rules_slice),
+            memory_index: SystemPromptHashes::digest_section(index_slice),
+            project_context: SystemPromptHashes::digest_section(project_block.as_deref()),
+            agent_directory: SystemPromptHashes::digest_section(agent_dir_slice),
+            mcp_instructions: SystemPromptHashes::digest_section(mcp_slice),
+            date_line: SystemPromptHashes::digest_section(Some(freeze.date_line())),
+        };
 
-        let rules_block = active_rules.filter(|s| !s.is_empty()).map(|rules| {
+        let rules_block = active_rules_slice.map(|rules| {
             text.push_str("\n\n# Active Rules\n\n");
             text.push_str(rules);
             MemoryBlock {
@@ -167,7 +184,7 @@ impl SystemPrompt {
         // The index changes whenever a memory lands or the store rebuilds, so
         // it rides the session-scoped suffix. Carried in the prefix it would
         // miss the cross-project cache on every project on the machine.
-        let index_block = index.filter(|s| !s.is_empty()).map(|idx| {
+        let index_block = index_slice.map(|idx| {
             text.push_str("\n\n## Memory index\n\n");
             text.push_str(idx);
             MemoryBlock {
@@ -183,16 +200,16 @@ impl SystemPrompt {
 
         // Dynamic suffix — not byte-stable across sessions, appended after the
         // boundary so the static prefix stays a clean cacheable prefix.
-        if let Some(project) = project_memory {
+        if let Some(block) = &project_block {
             text.push_str("\n\n");
-            text.push_str(&project_context_block(project));
+            text.push_str(block);
         }
 
         // Agent directory (session-stable: the registry is fixed for the
         // session, no hot reload). Sits in the dynamic suffix so the static
         // prefix stays cross-session cacheable; the section itself is
         // turn-stable within a session.
-        if let Some(dir) = agent_directory.filter(|s| !s.is_empty()) {
+        if let Some(dir) = agent_dir_slice {
             text.push_str("\n\n");
             text.push_str(dir);
         }
@@ -202,9 +219,9 @@ impl SystemPrompt {
         // configuration, so they ride the dynamic suffix: above the boundary
         // the shared prefix would differ per workspace. Within a session they
         // change only on a reconnect, so multi-turn caching still reaches them.
-        if let Some(instructions) = mcp_instructions.filter(|s| !s.trim().is_empty()) {
+        if let Some(instructions) = mcp_slice {
             text.push_str("\n\n");
-            text.push_str(instructions.trim());
+            text.push_str(instructions);
         }
 
         // The run's current date, last so a day roll-over costs only this
@@ -232,6 +249,7 @@ impl SystemPrompt {
             text,
             memory_blocks,
             dynamic_boundary,
+            section_hashes,
         }
     }
 }

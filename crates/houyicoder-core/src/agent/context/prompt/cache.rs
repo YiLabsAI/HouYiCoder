@@ -15,13 +15,63 @@ use houyicoder_protocol::llm::ToolDef;
 
 use super::super::ContextBuilder;
 use super::FrozenPrompt;
+use super::SystemPrompt;
 use super::date::now_millis;
 
-/// A digest of the two halves of the cached prefix. Equality means the bytes
-/// the provider saw last turn are the bytes it will see now.
+/// Per-section digests of the system prompt in prefix order. Comparing them
+/// lets a cache break name the earliest section whose bytes moved instead of
+/// reporting an undifferentiated system-prompt change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SystemPromptHashes {
+    pub(crate) static_prefix: u64,
+    pub(crate) active_rules: u64,
+    pub(crate) memory_index: u64,
+    pub(crate) project_context: u64,
+    pub(crate) agent_directory: u64,
+    pub(crate) mcp_instructions: u64,
+    pub(crate) date_line: u64,
+}
+
+impl SystemPromptHashes {
+    /// Digest an optional section body; presence vs absence carries a distinct
+    /// discriminant so an empty or omitted section is never confused with a
+    /// populated one.
+    pub(crate) fn digest_section(section: Option<&str>) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        section.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Name the earliest section in prefix order whose digest differs from
+    /// previous, or the generic system-prompt cause when only outer framing moved.
+    pub(crate) fn diff_cause(self, previous: Self) -> &'static str {
+        if self.static_prefix != previous.static_prefix {
+            "system-static-changed"
+        } else if self.active_rules != previous.active_rules {
+            "system-active-rules-changed"
+        } else if self.memory_index != previous.memory_index {
+            "system-memory-index-changed"
+        } else if self.project_context != previous.project_context {
+            "system-project-context-changed"
+        } else if self.agent_directory != previous.agent_directory {
+            "system-agent-directory-changed"
+        } else if self.mcp_instructions != previous.mcp_instructions {
+            "system-mcp-instructions-changed"
+        } else if self.date_line != previous.date_line {
+            "system-date-changed"
+        } else {
+            "system-prompt-changed"
+        }
+    }
+}
+
+/// A digest of the two halves of the cached prefix plus per-section system
+/// digests. Equality means the bytes the provider saw last turn are the bytes
+/// it will see now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PromptHash {
     pub(crate) system: u64,
+    pub(crate) sections: SystemPromptHashes,
     pub(crate) tools: u64,
 }
 
@@ -86,10 +136,11 @@ impl ContextBuilder {
     }
 
     /// Digest the prefix this assembly produced, so a later cache break can
-    /// name which half of it moved.
-    pub(crate) fn record_prompt_hash(&self, system: &str, tool_defs: &[ToolDef]) {
+    /// name which half or section of it moved.
+    pub(crate) fn record_prompt_hash(&self, prompt: &SystemPrompt, tool_defs: &[ToolDef]) {
         let hash = PromptHash {
-            system: digest(system),
+            system: digest(&prompt.text),
+            sections: prompt.section_hashes,
             tools: tool_defs.iter().fold(0u64, |acc, td| {
                 acc.wrapping_mul(31)
                     .wrapping_add(digest(&serde_json::to_string(td).unwrap_or_default()))

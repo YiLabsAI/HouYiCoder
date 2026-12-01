@@ -4,7 +4,7 @@
 
 pub(crate) mod reducer;
 
-mod cache_break;
+pub(crate) mod cache_break;
 mod cache_decisions;
 mod cas_events;
 use cache_break::now_millis;
@@ -530,32 +530,11 @@ impl Runner {
                 },
             ))
             .await?;
-        // Cache-break detection: compare cache_read vs the previous turn.
-        // A sharp drop (current < prev / 2) is attributed to compact /
-        // model-switch / unknown based on flags set since the previous
-        // response. Provider-agnostic (runs in the agent loop, not in a
-        // provider adapter). Records a durable event (not internal-only
-        // telemetry) so /trajectory can surface it.
-        let current = usage.cache_read_input_tokens as u64;
-        // An unreported cache-read count is unknown — the 0 must not
-        // trigger a break against a previously reported hit.
-        let cause = if usage.provenance.cache_read_reported {
-            match self.cache_prev_read.lock() {
-                Ok(mut prev) => {
-                    let p = *prev;
-                    let cause = if p.is_some_and(|v| v > 0 && current < v / 2) {
-                        self.cache_break_cause()
-                    } else {
-                        None
-                    };
-                    *prev = Some(current);
-                    cause
-                }
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
+        // Cache-break detection: compare cache_read against the expected shared
+        // prefix min(prev_input, current_input). Provider-agnostic (runs in the
+        // agent loop, not in a provider adapter) and records a durable event so
+        // /trajectory can surface it.
+        let cause = self.detect_cache_break(usage);
         self.cache_compact_flag.store(false, Ordering::Relaxed);
         self.cache_model_switch_flag.store(false, Ordering::Relaxed);
         if let Some(c) = cause {
