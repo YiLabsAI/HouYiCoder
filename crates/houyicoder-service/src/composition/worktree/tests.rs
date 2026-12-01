@@ -6,6 +6,7 @@
 use super::*;
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::DefaultModeGate;
+use std::io::ErrorKind;
 
 /// The slug tests need a real repo, so they skip when git is absent.
 fn git_available() -> bool {
@@ -19,13 +20,16 @@ fn git_available() -> bool {
 
 fn copy_tree(from: &Path, to: &Path) {
     create_dir_all(to).expect("dir creatable");
-    if let Ok(entries) = read_dir(from) {
-        for entry in entries.flatten() {
-            let target = to.join(entry.file_name());
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                copy_tree(&entry.path(), &target);
-            } else {
-                drop(copy(entry.path(), &target));
+    for entry in read_dir(from).expect("read template dir") {
+        let entry = entry.expect("template entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("template file type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            match copy(entry.path(), &target) {
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => panic!("copy template file: {error}"),
             }
         }
     }

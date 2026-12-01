@@ -194,6 +194,19 @@ def main() -> int:
     if "--lib" in cmd or "--test" not in cmd or "--bins" not in cmd:
         failures.append(f"integration cmd wrong: {cmd!r}")
 
+    # Combined compile+test runs (e.g. llvm-cov) keep a 120s compile timeout
+    # while preserving the 25s unit execution gate on parsed binary durations.
+    if run_tests.resolve_gates(heavy=False, has_pre_cmd=False, env_gate=None) != (120.0, 25.0):
+        failures.append("llvm-cov unit gate must allow 120s compile with 25s exec ceiling")
+    if run_tests.resolve_gates(heavy=False, has_pre_cmd=True, env_gate=None) != (25.0, 25.0):
+        failures.append("pre-compiled unit gate must keep 25s timeout and exec ceiling")
+    if run_tests.resolve_gates(heavy=False, has_pre_cmd=False, env_gate="0.5") != (0.5, 0.5):
+        failures.append("explicit GATE_SECS must override compile timeout")
+    if run_tests.check_exec_gate([("core", 15.0), ("service", 12.0)], 25.0, "unit"):
+        failures.append("check_exec_gate must reject parsed test durations over exec_gate")
+    if not run_tests.check_exec_gate([("core", 5.0), ("service", 2.0)], 25.0, "unit"):
+        failures.append("check_exec_gate must allow parsed test durations under exec_gate")
+
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)

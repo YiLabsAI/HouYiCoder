@@ -4,6 +4,7 @@
 
 use std::env::temp_dir;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, id};
 use std::sync::Arc;
@@ -64,13 +65,16 @@ impl SandboxSession for StubSandbox {
 
 fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("dir creatable");
-    if let Ok(entries) = fs::read_dir(from) {
-        for entry in entries.flatten() {
-            let target = to.join(entry.file_name());
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                copy_tree(&entry.path(), &target);
-            } else {
-                drop(fs::copy(entry.path(), &target));
+    for entry in fs::read_dir(from).expect("read template dir") {
+        let entry = entry.expect("template entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("template file type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            match fs::copy(entry.path(), &target) {
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => panic!("copy template file: {error}"),
             }
         }
     }

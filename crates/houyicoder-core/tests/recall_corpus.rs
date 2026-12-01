@@ -91,7 +91,8 @@ pub fn shared_seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) 
     corpus.entries.len().hash(&mut hasher);
     for entry in &corpus.entries {
         entry.key.hash(&mut hasher);
-        entry.body.len().hash(&mut hasher);
+        entry.description.hash(&mut hasher);
+        entry.body.hash(&mut hasher);
     }
     let hash = hasher.finish();
     let root = temp_dir().join(format!("houyi-recall-shared-{hash:016x}"));

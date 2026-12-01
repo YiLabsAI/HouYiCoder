@@ -267,6 +267,37 @@ def build_commands(
     return pre_cmd, cmd, label
 
 
+def resolve_gates(heavy: bool, has_pre_cmd: bool, env_gate: str | None) -> tuple[float, float]:
+    """Return (subprocess_timeout, test_exec_gate).
+
+    When a pre-compile pass runs ungated, the subprocess timeout equals the
+    test execution gate. When compile and execution share one command (such
+    as cargo llvm-cov), allow cold compilation up to 120s unless GATE_SECS
+    was explicitly pinned, while keeping the 25s unit execution ceiling on
+    parsed test durations.
+    """
+    exec_gate = float(env_gate) if env_gate is not None else (120.0 if heavy else 25.0)
+    cmd_timeout = exec_gate if (has_pre_cmd or env_gate is not None) else max(exec_gate, 120.0)
+    return cmd_timeout, exec_gate
+
+
+def check_exec_gate(
+    timings: list[tuple[str, float]], exec_gate: float, suite_kind: str
+) -> bool:
+    """Enforce the execution ceiling against parsed binary durations."""
+    if not timings:
+        return True
+    total_exec = sum(secs for _, secs in timings)
+    if total_exec > exec_gate:
+        print(
+            f"error: test execution {total_exec:.2f}s exceeded {exec_gate:g}s gate "
+            f"(running {suite_kind} suite)",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
 def main() -> int:
     integration = "--integration" in sys.argv
     full = "--full" in sys.argv
@@ -288,8 +319,7 @@ def main() -> int:
         cov_dir=cov_dir,
         lcov_out=lcov_out,
     )
-    default_gate = "120" if (heavy or pre_cmd is None) else "25"
-    gate = float(os.environ.get("GATE_SECS", default_gate))
+    gate, exec_gate = resolve_gates(heavy, pre_cmd is not None, os.environ.get("GATE_SECS"))
 
     runtime_dir = Path(tempfile.mkdtemp(prefix="houyi-runtime-"))
     atexit.register(shutil.rmtree, runtime_dir, ignore_errors=True)
@@ -383,6 +413,10 @@ def main() -> int:
         )
         for line in tail:
             print(f"  {line}", file=sys.stderr)
+    if result.returncode == 0 and pre_cmd is None:
+        suite_kind = "integration" if integration else ("full" if full else "unit")
+        if not check_exec_gate(timings, exec_gate, suite_kind):
+            return 1
     return result.returncode
 
 
