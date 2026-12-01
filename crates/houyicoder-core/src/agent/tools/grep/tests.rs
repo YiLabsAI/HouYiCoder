@@ -1,10 +1,3 @@
-// Test-only direct spawns (git init for the gitignore fixture, mkfifo for
-// the kill-on-cancel fixture, pgrep to assert no orphan) bypass the launcher
-// port. They are test scaffolding, not engine spawns, so the fence and audit
-// policy does not apply; allow-flagged here so the spawn-chokepoint gate stays
-// honest about its scope.
-#![allow(clippy::disallowed_methods)]
-
 use super::GrepTool;
 use super::Tool;
 use super::input::{DEFAULT_HEAD_LIMIT, GrepOptions, OutputMode, as_number};
@@ -18,17 +11,13 @@ use std::env::temp_dir;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
 use std::process::id;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use std::thread::sleep;
 use std::time::Duration;
-#[cfg(unix)]
-use std::time::Instant;
 use std::time::SystemTime;
-#[cfg(unix)]
-use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 fn test_dir() -> PathBuf {
@@ -161,7 +150,7 @@ fn test_head_limit_keeps_newest() {
     for i in 0..5 {
         touch(&dir, &format!("old{i}.rs"), "match\n");
     }
-    std::thread::sleep(Duration::from_millis(20));
+    sleep(Duration::from_millis(20));
     touch(&dir, "new.rs", "match\n");
     let mut o = opts("match");
     o.head_limit = 3;
@@ -310,7 +299,7 @@ fn test_type_filter_rust() {
 fn test_sort_mtime_desc() {
     let dir = test_dir();
     touch(&dir, "old.rs", "match\n");
-    std::thread::sleep(Duration::from_millis(20));
+    sleep(Duration::from_millis(20));
     touch(&dir, "new.rs", "match\n");
     let out = run_grep(&dir, &[], &opts("match")).unwrap();
     assert_eq!(out.filenames.len(), 2);
@@ -528,16 +517,10 @@ async fn test_execute_respects_gitignore() {
     touch(&dir, "keep.rs", "match\n");
     touch(&dir, "ignore.log", "match\n");
     fs::write(dir.join(".gitignore"), "ignore.log\n").unwrap();
-    // rg only reads .gitignore inside a git repository, so initialize one in
-    // the temp dir. Without this rg treats .gitignore as a plain file and
-    // the gitignore-aware behavior under test would not engage.
-    let git_init = Command::new("git")
-        .arg("init")
-        .arg("-q")
-        .current_dir(&dir)
-        .status()
-        .expect("git init");
-    assert!(git_init.success(), "git init failed in test dir");
+    // rg only reads .gitignore inside a git repository, so create a .git
+    // directory in the temp dir. Without this rg treats .gitignore as a plain
+    // file and the gitignore-aware behavior under test would not engage.
+    fs::create_dir_all(dir.join(".git")).unwrap();
     let session = Arc::new(StubSession { root: dir.clone() }) as Arc<dyn SandboxSession>;
     let tool = GrepTool::new(session);
     let out = tool
@@ -609,130 +592,6 @@ async fn test_subprocess_content_uniform_format() {
     assert!(
         !content.contains("/Users/"),
         "no absolute path leakage: {content}"
-    );
-    fs::remove_dir_all(&dir).ok();
-}
-
-/// A mid-run cancel kills the rg child immediately so CPU stops, instead of
-/// the spawn_blocking orphan running to completion. The rg child is pointed
-/// at a FIFO with no writer, so it blocks on read forever and would never
-/// return on its own; after cancel the child must be dead (no orphan pgrep
-/// match) and the execute must resolve within 2s with an interrupted error.
-/// This discriminates a subprocess impl that wires cancel to child.kill()
-/// from one that does not. Requires the rg binary on PATH.
-#[cfg(unix)]
-#[tokio::test]
-async fn test_stop_subprocess_on_cancel() {
-    if find_rg().is_none() {
-        eprintln!("stop_subprocess_on_cancel: rg not on PATH; skipping");
-        return;
-    }
-    let dir = test_dir();
-    // A FIFO target with no writer blocks rg on read forever, so a non-killed
-    // child would linger — the discriminator for kill-on-cancel.
-    let fifo = dir.join("blocker.fifo");
-    let mk = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
-    assert!(mk.success(), "mkfifo failed");
-    let session = Arc::new(StubSession { root: dir.clone() }) as Arc<dyn SandboxSession>;
-    let tool = GrepTool::new(session);
-    let token = CancellationToken::new();
-    let ctx = ToolCtx::new("c1").with_cancel(token.clone());
-    let handle = tokio::spawn(async move {
-        tool.execute(
-            ctx,
-            serde_json::json!({"pattern": "match", "path": "blocker.fifo"}),
-        )
-        .await
-    });
-    // Give rg time to spawn and block on the FIFO read.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let started = Instant::now();
-    token.cancel();
-    let res = timeout(Duration::from_secs(2), handle).await;
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "execute did not resolve promptly after cancel: {elapsed:?}"
-    );
-    let inner = res.expect("execute did not resolve within 2s after cancel");
-    let err = inner
-        .expect("execute task panicked")
-        .expect_err("expected interrupted error");
-    assert!(err.to_string().contains("interrupted"), "{err}");
-    // No orphan rg process should linger for our FIFO target. pgrep -f matches
-    // the full command line; the FIFO path is unique per test, so only a
-    // non-killed rg child would match.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let out = Command::new("pgrep")
-        .args(["-f", &fifo.to_string_lossy()])
-        .output()
-        .expect("pgrep");
-    assert!(
-        out.stdout.is_empty(),
-        "orphan rg still running for {}: {}",
-        fifo.display(),
-        String::from_utf8_lossy(&out.stdout)
-    );
-    fs::remove_dir_all(&dir).ok();
-}
-
-/// The caller's select! can drop the tool future before its own cancel-branch
-/// child.kill await is ever polled: an Esc fires the loop's cancelled branch
-/// at once, and the tool future is dropped in the same cycle it would have
-/// observed the token. Without kill_on_drop the Child handle detaches on drop
-/// and rg keeps running — the exact CPU leak this fix closes. This test
-/// matches that drop path: race the execute in a select! whose cancel branch
-/// wins and drops the future, then assert no orphan rg lingers. Requires rg.
-#[cfg(unix)]
-#[tokio::test]
-async fn test_stop_subprocess_on_drop() {
-    if find_rg().is_none() {
-        eprintln!("stop_subprocess_on_drop: rg not on PATH; skipping");
-        return;
-    }
-    let dir = test_dir();
-    let fifo = dir.join("dropper.fifo");
-    let mk = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
-    assert!(mk.success(), "mkfifo failed");
-    let session = Arc::new(StubSession { root: dir.clone() }) as Arc<dyn SandboxSession>;
-    let tool = GrepTool::new(session);
-    let token = CancellationToken::new();
-    let ctx = ToolCtx::new("c1").with_cancel(token.clone());
-    let exec_fut = tool.execute(
-        ctx,
-        serde_json::json!({"pattern": "match", "path": "dropper.fifo"}),
-    );
-    // Pin the future so we can re-poll it inside the racing select!.
-    tokio::pin!(exec_fut);
-    // Let rg spawn and settle onto the FIFO read.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let started = Instant::now();
-    // Cancel, then race: the cancelled branch is ready on the first poll,
-    // while exec_fut still needs several cycles to run its internal
-    // child.kill + wait + drain. So cancelled wins and drops exec_fut
-    // mid-cleanup — the path that leaks an orphan without kill_on_drop.
-    token.cancel();
-    tokio::select! {
-        _ = token.cancelled() => (),
-        _ = &mut exec_fut => (),
-    };
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "select! did not resolve promptly: {elapsed:?}"
-    );
-    // Without kill_on_drop, the dropped Child detaches and rg keeps blocking
-    // on the FIFO; the unique path means only an orphan would match pgrep.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let out = Command::new("pgrep")
-        .args(["-f", &fifo.to_string_lossy()])
-        .output()
-        .expect("pgrep");
-    assert!(
-        out.stdout.is_empty(),
-        "orphan rg survived future drop for {}: {}",
-        fifo.display(),
-        String::from_utf8_lossy(&out.stdout)
     );
     fs::remove_dir_all(&dir).ok();
 }

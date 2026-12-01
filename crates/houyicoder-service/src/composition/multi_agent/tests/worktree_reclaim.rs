@@ -62,6 +62,20 @@ impl SandboxSession for StubSandbox {
     }
 }
 
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("dir creatable");
+    if let Ok(entries) = fs::read_dir(from) {
+        for entry in entries.flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                copy_tree(&entry.path(), &target);
+            } else {
+                drop(fs::copy(entry.path(), &target));
+            }
+        }
+    }
+}
+
 /// A disposable git repo with one commit, so a per-child worktree can be
 /// linked and cleanly reclaimed against it.
 #[expect(
@@ -71,12 +85,17 @@ impl SandboxSession for StubSandbox {
 fn make_repo(tag: u64) -> PathBuf {
     let dir = temp_dir().join(format!("houyi-multiagent-wt-{}-{tag}", id()));
     drop(fs::remove_dir_all(&dir));
+    let template = temp_dir().join("houyi-wt-template-shared");
+    if template.join(".git").join(".ready").exists() {
+        copy_tree(&template, &dir);
+        return dir;
+    }
     fs::create_dir_all(&dir).expect("repo dir");
     drop(
         Command::new("git")
             .arg("-C")
             .arg(&dir)
-            .args(["init", "-q"])
+            .args(["-c", "init.templateDir=", "init", "-q"])
             .status(),
     );
     drop(

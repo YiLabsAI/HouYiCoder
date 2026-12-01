@@ -1,9 +1,10 @@
 //! A throwaway git repository for the worktree tests.
 //!
-//! One template repository is built per test binary, and each test takes a
-//! file copy of it instead of running four git commands. Process creation is
-//! the expensive part of the fixture on hosts where it is slow, and it cost
-//! more than the code under test in every one of these tests.
+//! One template repository is built once per host temp directory and shared
+//! across test processes; each test takes a file copy of it instead of running
+//! four git commands. Process creation is the expensive part of the fixture on
+//! hosts where it is slow, and it cost more than the code under test in every
+//! one of these tests.
 
 use std::env::temp_dir;
 use std::fmt::Display;
@@ -28,16 +29,24 @@ use std::sync::atomic::Ordering;
 fn template() -> &'static Path {
     static TEMPLATE: OnceLock<PathBuf> = OnceLock::new();
     TEMPLATE.get_or_init(|| {
-        let dir = temp_dir().join(format!("houyi-wt-template-{}", id()));
-        drop(fs::remove_dir_all(&dir));
-        fs::create_dir_all(&dir).expect("create the template dir");
-        for args in [
-            ["-c", "init.templateDir=", "init", "-q"].as_slice(),
-            ["config", "user.email", "t@x"].as_slice(),
-            ["config", "user.name", "t"].as_slice(),
-            ["commit", "--allow-empty", "-m", "init", "-q"].as_slice(),
-        ] {
-            git(&dir, args);
+        let dir = temp_dir().join("houyi-wt-template-shared");
+        let ready = dir.join(".git").join(".ready");
+        if !ready.exists() {
+            let tmp = temp_dir().join(format!("houyi-wt-template-tmp-{}", id()));
+            drop(fs::remove_dir_all(&tmp));
+            fs::create_dir_all(&tmp).expect("create the template dir");
+            for args in [
+                ["-c", "init.templateDir=", "init", "-q"].as_slice(),
+                ["config", "user.email", "t@x"].as_slice(),
+                ["config", "user.name", "t"].as_slice(),
+                ["commit", "--allow-empty", "-m", "init", "-q"].as_slice(),
+            ] {
+                git(&tmp, args);
+            }
+            drop(fs::write(tmp.join(".git").join(".ready"), b"ok"));
+            if fs::rename(&tmp, &dir).is_err() {
+                drop(fs::remove_dir_all(&tmp));
+            }
         }
         dir
     })

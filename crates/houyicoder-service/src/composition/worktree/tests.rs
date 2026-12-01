@@ -17,6 +17,20 @@ fn git_available() -> bool {
         .is_ok()
 }
 
+fn copy_tree(from: &Path, to: &Path) {
+    create_dir_all(to).expect("dir creatable");
+    if let Ok(entries) = read_dir(from) {
+        for entry in entries.flatten() {
+            let target = to.join(entry.file_name());
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                copy_tree(&entry.path(), &target);
+            } else {
+                drop(copy(entry.path(), &target));
+            }
+        }
+    }
+}
+
 /// A repo whose dir name is exactly the given name, under a pid- and
 /// seq-unique parent so parallel runs do not collide. One empty commit, so a
 /// linked worktree has a HEAD to branch from.
@@ -27,11 +41,16 @@ fn temp_git_repo(name: &str) -> PathBuf {
     drop(remove_dir_all(&parent));
     create_dir_all(&parent).expect("mkdir parent");
     let dir = parent.join(name);
+    let template = temp_dir().join("houyi-wt-template-shared");
+    if template.join(".git").join(".ready").exists() {
+        copy_tree(&template, &dir);
+        return dir;
+    }
     create_dir_all(&dir).expect("mkdir repo");
     Command::new("git")
         .arg("-C")
         .arg(&dir)
-        .arg("init")
+        .args(["-c", "init.templateDir=", "init"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()

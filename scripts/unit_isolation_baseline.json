@@ -5,7 +5,7 @@
   "command_spawn_in_src": {
     "houyicoder-api": 1,
     "houyicoder-cli": 3,
-    "houyicoder-core": 10,
+    "houyicoder-core": 9,
     "houyicoder-platform": 3,
     "houyicoder-sandbox": 4,
     "houyicoder-service": 3,

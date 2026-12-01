@@ -21,7 +21,11 @@ use houyicoder_session::SessionStore;
 #[cfg(test)]
 use std::env::temp_dir;
 #[cfg(test)]
+use std::fs::copy;
+#[cfg(test)]
 use std::fs::create_dir_all;
+#[cfg(test)]
+use std::fs::read_dir;
 #[cfg(test)]
 use std::fs::remove_dir_all;
 use std::process::Command;

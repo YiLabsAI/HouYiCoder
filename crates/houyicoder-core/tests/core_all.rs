@@ -17,6 +17,9 @@ mod cas_records;
 mod compaction_pipeline;
 #[path = "concurrent_snapshots.rs"]
 mod concurrent_snapshots;
+#[cfg(unix)]
+#[path = "grep_subprocess.rs"]
+mod grep_subprocess;
 #[path = "loop_with_sandbox.rs"]
 mod loop_with_sandbox;
 #[path = "memory_loop.rs"]
