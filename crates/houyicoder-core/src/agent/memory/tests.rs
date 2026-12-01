@@ -193,8 +193,11 @@ async fn test_gate_off_skips_reconcile() {
     drop(remove_dir_all(&root));
 }
 
+/// Background scope promotion and primary-agent saves keep the active-rules
+/// snapshot frozen until an explicit clear or compaction boundary so ordinary
+/// turns preserve their prompt cache prefix.
 #[tokio::test]
-async fn test_reconcile_invalidates_rules() {
+async fn test_reconcile_keeps_rules_frozen() {
     let (root, provider) = temp_roots("active-inval");
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let runtime = MemoryRuntime::from_parts(
@@ -223,17 +226,22 @@ async fn test_reconcile_invalidates_rules() {
         .await;
     runtime.join_background(Duration::from_secs(1)).await;
 
-    // After reconcile_scopes promotes the rule, the cached snapshot must have been invalidated
+    // Background reconcile must keep the session snapshot frozen until clear or compact.
+    assert!(
+        runtime.format_active_rules().is_none(),
+        "promoted rule must wait for clear/compact instead of breaking the prompt prefix"
+    );
+    runtime.before_clear(SessionId::new()).await;
     let rules = runtime
         .format_active_rules()
-        .expect("active rules must be populated after reconcile");
+        .expect("active rules must be populated after clear");
     assert!(
         rules.contains("- [hot-rule] Must format clean."),
-        "promoted rule must be present without manual /clear:\n{rules}"
+        "promoted rule appears after clear boundary:\n{rules}"
     );
 
-    // Primary recorder: an auto-scope save preserves the snapshot, whereas an
-    // explicit-scope save invalidates it immediately.
+    // Primary recorder: neither auto nor explicit-scope saves break the frozen
+    // snapshot mid-session; both surface after a clear boundary.
     let mut primary_runtime = MemoryRuntime::from_parts(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
         Some(Arc::clone(&provider) as Arc<dyn MemoryProvider>),
@@ -264,12 +272,18 @@ async fn test_reconcile_invalidates_rules() {
         MemoryScope::User,
     );
     primary_runtime.drain_primary_changes();
+    assert_eq!(
+        primary_runtime.format_active_rules().as_deref(),
+        Some(before.as_str()),
+        "explicit-scope primary saves also keep the prompt snapshot stable mid-session"
+    );
+    primary_runtime.before_clear(SessionId::new()).await;
     let refreshed = primary_runtime
         .format_active_rules()
-        .expect("refreshed active rules");
+        .expect("refreshed active rules after clear");
     assert!(
         refreshed.contains("- [fresh-user-rule] Direct user rule."),
-        "explicit-scope primary saves invalidate the snapshot immediately:\n{refreshed}"
+        "explicit-scope primary saves appear after clear:\n{refreshed}"
     );
     drop(remove_dir_all(&root));
 }

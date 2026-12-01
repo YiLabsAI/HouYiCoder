@@ -479,7 +479,6 @@ impl MemoryRuntime {
         let wait_extractor = self.background.extractor.clone();
         let track_extractor = extractor.clone();
         let serial = Arc::clone(&self.background_lock);
-        let snapshot_cache = Arc::clone(&self.index_snapshot);
         let handler = self.memory_changed.lock().expect("memory_changed").clone();
         let handle = tokio::spawn(async move {
             let _serial = serial.lock().await;
@@ -503,13 +502,6 @@ impl MemoryRuntime {
                 false
             };
             let changes = pipeline_log.take_merged();
-            let scope_changed = reconciled
-                || changes
-                    .iter()
-                    .any(|c| matches!(c.scope, MemoryScope::User | MemoryScope::Project));
-            if scope_changed && let Ok(mut snap) = snapshot_cache.lock() {
-                *snap = CachedPromptMemory::default();
-            }
             emit_background_changes(
                 handler.as_deref(),
                 changes,
@@ -582,12 +574,6 @@ impl MemoryRuntime {
         let changes = recorder.take();
         if changes.is_empty() {
             return;
-        }
-        if changes
-            .iter()
-            .any(|c| matches!(c.scope, MemoryScope::User | MemoryScope::Project))
-        {
-            self.invalidate_index_snapshot();
         }
         let handler = self.memory_changed.lock().expect("memory_changed").clone();
         if let Some(handler) = handler {
