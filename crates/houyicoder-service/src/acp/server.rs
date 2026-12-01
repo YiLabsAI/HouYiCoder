@@ -1,9 +1,11 @@
 //! The full ACP server: owns the runner + session and drives a turn end to
 //! end over the ACP base JSON-RPC dialect. The adapter handles the stateless
-//! methods (initialize, session/new, session/load, takeControl,
-//! session/cancel); this server owns the stateful one — session/prompt —
-//! which runs the engine, streams session/update notifications, and surfaces
-//! mid-turn permission asks as session/request_permission reverse requests.
+//! methods (initialize, session/new, session/takeControl, session/cancel);
+//! this server owns the stateful ones — session/prompt, which runs the
+//! engine and streams session/update notifications with mid-turn permission
+//! asks as session/request_permission reverse requests, and session/load,
+//! which replays the durable history and reports the session's modes and
+//! config options.
 //!
 //! The half-live turn state machine mirrors the frontend Server: a run that
 //! returns Interruption does NOT end — the server sends one reverse request
@@ -231,6 +233,7 @@ impl AcpServer {
                                 self.note_client_acpx(&req);
                                 self.send_response(pump, &resp).await?;
                             }
+                            "session/load" => self.handle_load(pump, &req).await?,
                             _ => {
                                 let resp = self.adapter.handle(&req).await;
                                 self.send_response(pump, &resp).await?;
@@ -609,6 +612,7 @@ impl AcpServer {
 }
 
 mod config;
+mod load_session;
 mod permission;
 mod progress;
 mod prompt;

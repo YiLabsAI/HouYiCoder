@@ -8,43 +8,54 @@ use std::error::Error;
 use std::io::BufReader;
 use std::io::stdin;
 use std::io::stdout;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
 
 use houyicoder_context::SessionId;
-use houyicoder_core::agent::Runner;
-use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
-use houyicoder_permission::ModeGate;
+use houyicoder_context::session_class::{LOG_FILE, session_dir};
+use houyicoder_permission::FileRuleStore;
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
-use houyicoder_protocol::acp_wire::NewSessionRequest;
+use houyicoder_protocol::acp_wire::LoadSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
 use houyicoder_protocol::framing::encode;
 use houyicoder_service::acp::adapter::AcpAdapter;
-use houyicoder_service::acp::adapter::SessionFacts;
-use houyicoder_service::acp::adapter::SessionView;
-use houyicoder_service::acp::adapter::session_config_options;
-use houyicoder_service::acp::adapter::session_modes;
 use houyicoder_service::acp::pump::AcpDuplexPump;
 use houyicoder_service::acp::pump::InboundFrame;
 use houyicoder_service::acp::pump::spawn_pump;
 use houyicoder_service::acp::server::AcpServer;
-use houyicoder_service::composition::background_tasks::BackgroundTasks;
-use houyicoder_service::composition::build_runner;
+use houyicoder_service::composition::build_runner_for_resume_sid;
 use houyicoder_service::composition::resolve_provider;
 use houyicoder_service::composition::session_log_root;
 use houyicoder_service::lifecycle::SessionLeaseStore;
-use houyicoder_service::lsp::LspConnections;
-use houyicoder_service::mcp::McpConnections;
-use houyicoder_service::turn_events::TurnEvents;
 use tokio::runtime::Builder;
-use tokio::runtime::Handle;
+use tokio::task::block_in_place;
+use tokio::time::sleep;
 
-use crate::production_runner;
+mod session;
+
+use crate::detach;
+use crate::session::admission::admit_existing_sid;
 use crate::session::housekeeping::fire_after_bundle;
 use crate::session::lock::SessionLock;
-use crate::session::lock::StoreIdentity;
+
+use self::session::AcpSessionParts;
+use self::session::build_acp_session;
+use self::session::finish_acp_session;
+use self::session::shutdown_parts;
+use self::session::workspace_for;
+
+/// How long a load retries a session lock a closing process still holds
+/// before it gives up. The peer is a previous agent process for the same
+/// session that has not finished exiting; it releases the lock as it exits,
+/// and the budget bounds that wait.
+const LOAD_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(1);
+
+/// The interval between lock retries while that budget runs out.
+const LOAD_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Run the ACP server over stdin and stdout until the client closes the
 /// stream.
@@ -58,193 +69,249 @@ pub(crate) fn run_acp_stdio(
     let runtime = Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {
         let mut pump = spawn_pump(BufReader::new(stdin()), stdout());
-        // The handshake is answered before any session exists. Its one
-        // significant frame is session/new: the workspace it names decides
-        // the fence, the tools, and the session log, so the runner is built
-        // once that request arrives rather than from the launch directory.
-        let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+        // The handshake is answered before any session exists. Two frames
+        // matter: session/new decides the workspace for a fresh session, and
+        // session/load reattaches one from disk. Either builds the runner
+        // once the request arrives rather than from the launch directory.
+        let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
+            .with_load_session(true);
         loop {
             let Some(frame) = pump.next_frame().await else {
                 pump.close().await;
                 return Ok(());
             };
             let request = match frame {
-                InboundFrame::Request(request) if request.method == "session/new" => request,
-                InboundFrame::Request(request) => {
+                InboundFrame::Request(request) => request,
+                _ => continue,
+            };
+            match request.method.as_str() {
+                "session/new" => {
+                    let workspace = match workspace_for(&request, project.as_deref()) {
+                        Ok(workspace) => workspace,
+                        Err(message) => {
+                            let response = AcpResponse::err(
+                                request.id.clone(),
+                                AcpErrorCode::InvalidParams,
+                                message,
+                            );
+                            send_acp_frame(&mut pump, &response).await?;
+                            continue;
+                        }
+                    };
+                    let parts = match build_acp_session(workspace, model_override.as_deref()) {
+                        Ok(parts) => parts,
+                        Err(e) => {
+                            let response = AcpResponse::err(
+                                request.id.clone(),
+                                AcpErrorCode::InternalError,
+                                format!("{e}"),
+                            );
+                            send_acp_frame(&mut pump, &response).await?;
+                            continue;
+                        }
+                    };
+                    // Answer session/new through the same binding the server
+                    // will use, so the id and modes the client receives are
+                    // the ones the running session drives.
+                    let reply = parts.adapter.handle(&request).await;
+                    send_acp_frame(&mut pump, &reply).await?;
+                    fire_after_bundle(parts.session);
+                    let server = AcpServer::new(
+                        Arc::clone(&parts.adapter),
+                        Arc::clone(&parts.runner),
+                        Arc::clone(&parts.gate),
+                        parts.session,
+                    )
+                    .with_events(parts.events.subscribe())
+                    .with_model_options(parts.model_options.clone())
+                    .with_bus(parts.bus.clone());
+                    drop(server.serve(&mut pump).await);
+                    teardown(pump, parts).await;
+                    return Ok(());
+                }
+                "session/load" => {
+                    if handle_load_stdio(&mut pump, &request, project.as_deref()).await? {
+                        // The load built a runner and served the session to
+                        // its end, and already released its lock and servers.
+                        // Closing the pump flushes the last reply.
+                        pump.close().await;
+                        return Ok(());
+                    }
+                    // A failed load replies an error and keeps the loop
+                    // alive, so the client can still send session/new.
+                    continue;
+                }
+                _ => {
                     let response = handshake.handle(&request).await;
                     send_acp_frame(&mut pump, &response).await?;
                     continue;
                 }
-                _ => continue,
-            };
-            let workspace = match workspace_for(&request, project.as_deref()) {
-                Ok(workspace) => workspace,
-                Err(message) => {
-                    let response =
-                        AcpResponse::err(request.id.clone(), AcpErrorCode::InvalidParams, message);
-                    send_acp_frame(&mut pump, &response).await?;
-                    continue;
-                }
-            };
-            let parts = build_acp_session(workspace, model_override.as_deref())?;
-            // Answer session/new through the same binding the server will
-            // use, so the id and modes the client receives are the ones the
-            // running session drives.
-            let reply = parts.adapter.handle(&request).await;
-            send_acp_frame(&mut pump, &reply).await?;
-            fire_after_bundle(parts.session);
-            let server = AcpServer::new(parts.adapter, parts.runner, parts.gate, parts.session)
-                .with_events(parts.events.subscribe())
-                .with_model_options(parts.model_options)
-                .with_bus(parts.bus);
-            drop(server.serve(&mut pump).await);
-            parts.background_tasks.shutdown();
-            // The session is over, so its external tool servers end here
-            // rather than at process exit.
-            if let Some(manager) = parts.mcp {
-                manager.shutdown().await;
             }
-            // The language servers are bound to the same session lifetime.
-            if let Some(manager) = parts.lsp {
-                manager.shutdown().await;
-            }
-            // serve returns when the client closes stdin; close waits for the
-            // writer to flush the last reply before the process exits.
-            pump.close().await;
-            return Ok(());
         }
     })
 }
 
-/// The workspace a session/new request names, or the launch directory when
-/// the request carries none. A relative path is not a workspace a fence can
-/// pin to, so it falls back the same way.
-fn workspace_for(request: &AcpRequest, project: Option<&str>) -> Result<Option<String>, String> {
-    let params: NewSessionRequest = request
-        .params
-        .as_ref()
-        .ok_or_else(|| "session/new carries no params".to_string())
-        .and_then(|value| serde_json::from_value(value.clone()).map_err(|e| e.to_string()))?;
-    if PathBuf::from(&params.cwd).is_absolute() {
-        return Ok(Some(params.cwd));
+/// Answer one session/load request. On success it rebuilds the runner from
+/// disk, replays history, serves the session to its end, and returns true so
+/// the caller ends the connection. Any failure replies an error and returns
+/// false, leaving the loop able to open a new session instead.
+async fn handle_load_stdio(
+    pump: &mut AcpDuplexPump,
+    request: &AcpRequest,
+    project: Option<&str>,
+) -> Result<bool, Box<dyn Error>> {
+    let params: LoadSessionRequest = match request.params.as_ref() {
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(p) => p,
+            Err(e) => {
+                return refuse(
+                    pump,
+                    request,
+                    AcpErrorCode::InvalidParams,
+                    format!("bad params: {e}"),
+                )
+                .await;
+            }
+        },
+        None => {
+            return refuse(
+                pump,
+                request,
+                AcpErrorCode::InvalidParams,
+                "missing params".to_string(),
+            )
+            .await;
+        }
+    };
+    let Some(sid) = SessionId::from_display_string(&params.session_id) else {
+        return refuse(
+            pump,
+            request,
+            AcpErrorCode::InvalidParams,
+            "bad session id".to_string(),
+        )
+        .await;
+    };
+    let root = session_log_root();
+    if !session_dir(&root, sid).join(LOG_FILE).exists() {
+        return refuse(
+            pump,
+            request,
+            AcpErrorCode::ResourceNotFound,
+            format!("no session log for {sid}"),
+        )
+        .await;
     }
-    tracing::warn!(cwd = %params.cwd, "session/new cwd is not absolute; keeping the launch workspace");
-    Ok(project.map(str::to_string).or_else(|| {
+    let lease = match acquire_load_lock(sid, &root).await {
+        Ok(lease) => lease,
+        Err(message) => {
+            return refuse(pump, request, AcpErrorCode::InternalError, message).await;
+        }
+    };
+    let cwd = load_workspace(&params, project);
+    let additional = params.additional_directories.clone();
+    let project_opt = cwd.clone();
+    let resumed = match block_in_place(|| {
+        build_runner_for_resume_sid(
+            sid,
+            &root,
+            project_opt,
+            Some(Arc::new(FileRuleStore::default_paths())),
+            resolve_provider(cwd.as_deref()),
+        )
+    }) {
+        Ok(resumed) => resumed,
+        Err(e) => {
+            drop(lease);
+            return refuse(pump, request, AcpErrorCode::InternalError, format!("{e}")).await;
+        }
+    };
+    let parts = finish_acp_session(resumed.assembled, lease, cwd, additional);
+    let mut server = AcpServer::new(
+        Arc::clone(&parts.adapter),
+        Arc::clone(&parts.runner),
+        Arc::clone(&parts.gate),
+        parts.session,
+    )
+    .with_events(parts.events.subscribe())
+    .with_model_options(parts.model_options.clone())
+    .with_bus(parts.bus.clone());
+    // Replay history and reply to the load before the session starts
+    // serving, so every session/update the client receives precedes the
+    // reply it is waiting on. A replay failure tears the session down and
+    // ends the connection rather than leaving a half-built session live.
+    if let Err(e) = server.handle_load(pump, request).await {
+        shutdown_parts(parts).await;
+        return Err(Box::new(e));
+    }
+    fire_after_bundle(parts.session);
+    drop(server.serve(pump).await);
+    shutdown_parts(parts).await;
+    Ok(true)
+}
+
+/// Reply an error to a load request and report the session was not opened.
+async fn refuse(
+    pump: &mut AcpDuplexPump,
+    request: &AcpRequest,
+    code: AcpErrorCode,
+    message: String,
+) -> Result<bool, Box<dyn Error>> {
+    let response = AcpResponse::err(request.id.clone(), code, message);
+    send_acp_frame(pump, &response).await?;
+    Ok(false)
+}
+
+/// Acquire the session lock a load needs, retrying while a closing agent
+/// process still holds it (the client reload handoff: the old process exits
+/// and releases the lock within the budget). A session a live detached process
+/// owns has no such handoff, so it is refused at once rather than retried.
+/// Returns the lock or the refusal message.
+async fn acquire_load_lock(sid: SessionId, root: &Path) -> Result<SessionLock, String> {
+    if detach::is_session_live(&sid.to_string()) {
+        // A detached process owns this session with no reload handoff coming.
+        // Take the lock if it is somehow free; otherwise surface the admission
+        // refusal, keeping a lock the check happened to win rather than
+        // discarding it.
+        return admit_existing_sid(&sid, root).map_err(|e| e.to_string());
+    }
+    let deadline = Instant::now() + LOAD_LOCK_RETRY_BUDGET;
+    loop {
+        match admit_existing_sid(&sid, root) {
+            Ok(lock) => return Ok(lock),
+            Err(e) => {
+                let message = e.to_string();
+                if Instant::now() >= deadline {
+                    return Err(message);
+                }
+                sleep(LOAD_LOCK_RETRY_INTERVAL).await;
+            }
+        }
+    }
+}
+
+/// The workspace a load request runs in: its absolute cwd when it names one,
+/// else the launch project or the launch directory, the same fallback
+/// session/new takes.
+fn load_workspace(params: &LoadSessionRequest, project: Option<&str>) -> Option<String> {
+    if Path::new(&params.cwd).is_absolute() {
+        return Some(params.cwd.clone());
+    }
+    project.map(str::to_string).or_else(|| {
         env::current_dir()
             .ok()
             .map(|dir| dir.to_string_lossy().into_owned())
-    }))
-}
-
-/// The pieces one ACP session needs, built for the workspace the client named.
-struct AcpSessionParts {
-    adapter: Arc<AcpAdapter>,
-    runner: Arc<Runner>,
-    gate: Arc<dyn ModeGate>,
-    session: SessionId,
-    events: TurnEvents,
-    model_options: Vec<String>,
-    background_tasks: Arc<BackgroundTasks>,
-    bus: Option<Arc<AgentBus>>,
-    /// The session's external tool servers, ended when the client closes.
-    mcp: Option<Arc<McpConnections>>,
-    /// The session's language servers, ended with the same close: a client
-    /// disconnect must not leave their children behind.
-    lsp: Option<Arc<LspConnections>>,
-}
-
-/// Build the runner, fences, and adapter for one workspace. The session log,
-/// the sandbox, and the file tools are all rooted at this directory.
-fn build_acp_session(
-    workspace: Option<String>,
-    model_override: Option<&str>,
-) -> Result<AcpSessionParts, Box<dyn Error>> {
-    let provider = resolve_provider(workspace.as_deref());
-    let mut options = production_runner(workspace, provider);
-    // This entry assembles inside its own runtime's block_on, so the tool
-    // servers start on that runtime rather than on a second pool.
-    options.runtime = Handle::try_current().ok();
-    let mut bundle = build_runner(options);
-    if let Some(model) = model_override {
-        bundle.runner.set_model(model.to_string());
-    }
-    // The ACP server records this session for as long as it runs, so it holds
-    // the session lock, as the detached server does.
-    let lease = SessionLock::acquire(&bundle.session.to_string(), &session_log_root())?;
-    if let Some(store) = bundle.runner.descriptor_store() {
-        lease.bind(StoreIdentity::of(store.as_ref()));
-    }
-    let session = bundle.session;
-    let gate: Arc<dyn ModeGate> = bundle.gate;
-    // Route the run's live events before the runner is shared, so each
-    // response delta, tool progress snapshot, and user notice reaches the
-    // serve loop as a session/update instead of only the assembled message at
-    // turn end.
-    let events = TurnEvents::new();
-    events.install_on(&mut bundle.runner);
-    let model_options = acp_model_options(&bundle.runner);
-    let runner = Arc::new(bundle.runner);
-    // The ACP server has no frontend event stream to publish a task's state
-    // into, but a command moved to the background still ends after the call
-    // that started it: the runner is how its ending reaches the model.
-    bundle.background_tasks.attach(None, &runner);
-    // The binding a session/new call resolves through. It answers with the
-    // runner's own session id and moves the context onto the workspace the
-    // client named. Directory grants the fence cannot take are logged, not
-    // fatal: the session stays usable and the denial is visible to a
-    // developer reading the debug log.
-    let binding_runner = Arc::clone(&runner);
-    let binding = Arc::new(move |params: &NewSessionRequest| {
-        let cwd = PathBuf::from(&params.cwd);
-        if cwd.is_absolute() {
-            binding_runner.switch_cwd(cwd.clone());
-        } else {
-            tracing::warn!(cwd = %params.cwd, "session/new cwd is not absolute; keeping the built workspace");
-        }
-        if let Some(sandbox) = binding_runner.sandbox_session() {
-            for dir in &params.additional_directories {
-                let path = PathBuf::from(dir);
-                if !path.is_absolute() {
-                    tracing::warn!(dir = %dir, "additional directory is not absolute; skipped");
-                    continue;
-                }
-                match sandbox.add_working_dir(&path.to_string_lossy()) {
-                    Ok(()) => {}
-                    Err(e) => {
-                        tracing::warn!(dir = %dir, error = %e, "additional directory not granted");
-                    }
-                }
-            }
-        }
-        session
-    });
-    let facts_runner = Arc::clone(&runner);
-    let facts_gate = Arc::clone(&gate);
-    let facts_models = model_options.clone();
-    let facts: SessionFacts = Arc::new(move || SessionView {
-        modes: session_modes(facts_gate.as_ref()),
-        config_options: session_config_options(facts_runner.as_ref(), &facts_models),
-    });
-    let adapter = Arc::new(
-        AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
-            .with_session_binding(binding)
-            .with_session_facts(facts),
-    );
-    Ok(AcpSessionParts {
-        adapter,
-        runner,
-        gate,
-        session,
-        events,
-        model_options,
-        background_tasks: bundle.background_tasks,
-        bus: bundle.bus,
-        mcp: bundle
-            .mcp
-            .take()
-            .map(|runtime| Arc::clone(&runtime.manager)),
-        lsp: bundle.lsp,
     })
+}
+
+/// End one session and close the connection: release the session's resources,
+/// then flush and close the pump. The lock lives in parts, so this session
+/// holds it until shutdown_parts drops it.
+async fn teardown(pump: AcpDuplexPump, parts: AcpSessionParts) {
+    shutdown_parts(parts).await;
+    // serve returns when the client closes stdin; close waits for the writer
+    // to flush the last reply before the process exits.
+    pump.close().await;
 }
 
 /// Write one reply frame to the client.
@@ -255,18 +322,4 @@ async fn send_acp_frame(
     let frame = encode(response)?;
     pump.send_frame(frame).await?;
     Ok(())
-}
-
-/// The model ids a client may switch to through session/set_config_option:
-/// the settings catalog plus the runner's active model, so a resumed
-/// session whose model is not in the catalog still has a row.
-fn acp_model_options(runner: &Runner) -> Vec<String> {
-    let (section, _) =
-        houyicoder_config::load_model_section_from(&houyicoder_config::settings_path());
-    let mut ids: Vec<String> = section.catalog.into_iter().map(|e| e.id).collect();
-    let active = runner.active_model();
-    if !ids.iter().any(|m| m == &active) {
-        ids.push(active);
-    }
-    ids
 }

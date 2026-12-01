@@ -14,12 +14,16 @@ use crate::protocol_adapter::{
 };
 use crate::turn_events::{TurnEventSubscriber, TurnStreamEvent};
 use houyicoder_api::agent_event::{ResponseStreamEvent, ToolExecutionEvent, UserNoticeEvent};
-use houyicoder_api::session::TrajectoryPages;
+use houyicoder_api::session::{TrajectoryPages, TrajectoryPosition};
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_protocol::acp_wire::AcpNotification;
 use houyicoder_protocol::acpx::AcpxMethod;
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
-use houyicoder_protocol::frontend::session_update::SessionUpdate;
+use houyicoder_protocol::framing::encode;
+use houyicoder_protocol::frontend::ContentBlock;
+use houyicoder_protocol::frontend::session_update::{
+    ContentChunk, SessionUpdate, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+};
 
 /// A session/update notification in the envelope the base protocol defines:
 /// the session it belongs to, and the update nested under its own key. A
@@ -88,6 +92,148 @@ impl AcpServer {
             self.push_durable_event(io, ev).await?;
         }
         Ok(())
+    }
+
+    /// Replay the whole durable history of this session to a client that just
+    /// reattached. Each page is read from the durable log and its records are
+    /// mapped the way the live push maps a durable record: UserInput is sent
+    /// (the reattaching client has none), a ToolCall carries its title, and
+    /// text is never suppressed by streamed_text because nothing streamed it
+    /// this connection. The pushed cursor advances to the last page read, so
+    /// the next push_pending resumes past the history rather than resending
+    /// it. A record too wide to encode is replaced by a short notice so one
+    /// oversized row does not abort the replay. A trailing ToolCall with no
+    /// result (a turn cut off mid-call) is closed as failed so the client does
+    /// not wait on a call that will never finish.
+    pub(super) async fn replay_history(
+        &mut self,
+        io: &mut AcpDuplexPump,
+    ) -> Result<(), ProtocolError> {
+        let mut open_calls: Vec<String> = Vec::new();
+        let store = self.runner.store();
+        let pages = TrajectoryPages::new(store.as_ref(), self.session, TrajectoryPosition::start());
+        for page in pages {
+            let page = match page {
+                Ok(page) => page,
+                Err(e) => {
+                    tracing::warn!("history replay for session {} stopped: {e}", self.session);
+                    break;
+                }
+            };
+            for ev in &page.events {
+                self.replay_record(io, ev, &mut open_calls).await?;
+            }
+            // Never move the cursor backward: a second load on the same
+            // connection that stops mid-page must not rewind past records an
+            // earlier pass already pushed.
+            if page.next.index > self.pushed_through.index {
+                self.pushed_through = page.next;
+            }
+        }
+        self.fail_open_calls(io, &open_calls).await?;
+        Ok(())
+    }
+
+    /// Map one durable record to its session/update and send it, tracking
+    /// tool calls so a call with no result can be closed at the end. A frame
+    /// too large to encode becomes a short agent notice instead of aborting
+    /// the replay, since a later page may still hold records the client wants.
+    async fn replay_record(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        ev: &SessionLogEntry,
+        open_calls: &mut Vec<String>,
+    ) -> Result<(), ProtocolError> {
+        if let SessionEvent::ToolCall { call_id, .. } = &ev.event {
+            open_calls.push(call_id.clone());
+        }
+        if let SessionEvent::ToolResult { call_id, .. } = &ev.event
+            && let Some(pos) = open_calls.iter().position(|id| id == call_id)
+        {
+            open_calls.remove(pos);
+        }
+        let Some(mut update) = map_session_update(&ev.event) else {
+            return Ok(());
+        };
+        if let (SessionEvent::ToolCall { tool, input, .. }, SessionUpdate::ToolCall(call)) =
+            (&ev.event, &mut update)
+        {
+            call.title = tool_title(tool, Some(input));
+        }
+        let notification = session_notification(self.session, &update)?;
+        // A tool result's update carries the call's raw output, which can be
+        // wider than one frame. That one record must still mark the call
+        // complete, or its card spins forever, so it degrades to a completion
+        // without the output rather than to a text notice.
+        if let SessionEvent::ToolResult { call_id, .. } = &ev.event {
+            return self.send_tool_completion(io, call_id, &notification).await;
+        }
+        self.send_or_placeholder(io, &notification).await
+    }
+
+    /// Send a tool result's completion update, dropping the raw output when
+    /// the frame exceeds the per-message bound so the call still ends removed
+    /// from progress rather than left open.
+    async fn send_tool_completion(
+        &self,
+        io: &mut AcpDuplexPump,
+        call_id: &str,
+        notification: &AcpNotification,
+    ) -> Result<(), ProtocolError> {
+        match encode(notification).map_err(ProtocolError::from) {
+            Ok(frame) => io.send_frame(frame).await,
+            Err(e) if e.category == ErrorCategory::MessageTooLarge => {
+                let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                    call_id.to_string(),
+                    ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+                ));
+                let notification = session_notification(self.session, &update)?;
+                self.send_typed(io, &notification).await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Close every tool call still open at the end of replay as failed, so a
+    /// client stops spinning on a call whose turn was cut off before its
+    /// result was appended.
+    async fn fail_open_calls(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        open_calls: &[String],
+    ) -> Result<(), ProtocolError> {
+        for call_id in open_calls {
+            let update = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                call_id.clone(),
+                ToolCallUpdateFields::new().status(ToolCallStatus::Failed),
+            ));
+            let notification = session_notification(self.session, &update)?;
+            self.send_or_placeholder(io, &notification).await?;
+        }
+        Ok(())
+    }
+
+    /// Send one notification, or a short agent notice when the frame exceeds
+    /// the per-message bound. A record that cannot be encoded is one row the
+    /// client does not get; replacing it with a notice keeps the rest of the
+    /// replay flowing rather than failing the whole load on it.
+    async fn send_or_placeholder(
+        &self,
+        io: &mut AcpDuplexPump,
+        notification: &AcpNotification,
+    ) -> Result<(), ProtocolError> {
+        match encode(notification).map_err(ProtocolError::from) {
+            Ok(frame) => io.send_frame(frame).await,
+            Err(e) if e.category == ErrorCategory::MessageTooLarge => {
+                let notice =
+                    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text {
+                        text: "[a recorded message was too large to replay]".into(),
+                    }));
+                let notification = session_notification(self.session, &notice)?;
+                self.send_typed(io, &notification).await
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Echo the prompt the client just sent as a user message chunk, so the

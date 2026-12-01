@@ -6,6 +6,7 @@
 #![cfg(test)]
 
 mod card_notice;
+mod load;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};

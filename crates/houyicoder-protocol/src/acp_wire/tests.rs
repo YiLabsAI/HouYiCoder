@@ -172,3 +172,77 @@ fn test_ext_request_prefixes_method() {
     assert!(j.contains(r#""method":"_acpx/session/takeControl""#), "{j}");
     assert!(j.contains(r#""params":{"force":true}"#), "{j}");
 }
+
+/// The load-session response carries the same typed mode state and config
+/// option list session/new reports, so a reattaching client learns what it may
+/// switch from the load reply as well. The wire field names stay modes and
+/// configOptions; only the representation is typed rather than raw JSON.
+#[test]
+fn test_load_response_serializes() {
+    let resp = LoadSessionResponse {
+        modes: Some(SessionModeState {
+            current_mode_id: "auto".into(),
+            available_modes: vec![SessionMode {
+                id: "auto".into(),
+                name: "Auto".into(),
+                description: None,
+                meta: None,
+            }],
+            meta: None,
+        }),
+        config_options: Some(vec![SessionConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            description: None,
+            category: Some("model".into()),
+            kind: SessionConfigKind::Select {
+                current_value: "m1".into(),
+                options: vec![SessionConfigSelectOption {
+                    value: "m1".into(),
+                    name: "m1".into(),
+                    description: None,
+                    meta: None,
+                }],
+            },
+            meta: None,
+        }]),
+        meta: None,
+    };
+    let j = serde_json::to_string(&resp).unwrap();
+    assert!(j.contains(r#""modes":{"currentModeId":"auto""#), "{j}");
+    assert!(j.contains(r#""configOptions"#), "{j}");
+    assert!(j.contains(r#""id":"model""#), "{j}");
+    let back: LoadSessionResponse = serde_json::from_str(&j).unwrap();
+    assert_eq!(
+        back.modes.as_ref().map(|m| m.current_mode_id.as_str()),
+        Some("auto")
+    );
+    assert_eq!(back.config_options.as_ref().map(Vec::len), Some(1));
+}
+
+/// A load response written by the earlier scaffold carried modes and
+/// configOptions as raw JSON with the same wire field names. The typed form
+/// must still read that payload, so a response in flight across an upgrade
+/// does not fail to decode.
+#[test]
+fn test_load_response_reads_legacy() {
+    let legacy = r#"{
+        "modes": {
+            "currentModeId": "manual",
+            "availableModes": [{"id": "manual", "name": "Manual"}]
+        },
+        "configOptions": [{
+            "id": "model",
+            "name": "Model",
+            "type": "select",
+            "currentValue": "m1",
+            "options": [{"value": "m1", "name": "m1"}]
+        }]
+    }"#;
+    let back: LoadSessionResponse = serde_json::from_str(legacy).expect("legacy payload decodes");
+    assert_eq!(
+        back.modes.as_ref().map(|m| m.current_mode_id.as_str()),
+        Some("manual")
+    );
+    assert_eq!(back.config_options.as_ref().map(Vec::len), Some(1));
+}

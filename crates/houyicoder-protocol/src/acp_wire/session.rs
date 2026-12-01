@@ -244,15 +244,16 @@ pub struct LoadSessionRequest {
     pub meta: Option<Meta>,
 }
 
-/// The load-session response: the reattach is acknowledged by the meta-only
-/// shape; a full implementation may carry mode state and config options.
+/// The load-session response: the reattached session id the client already
+/// holds, plus the mode state and config options the session offers now, the
+/// same shapes session/new reports.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadSessionResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modes: Option<serde_json::Value>,
+    pub modes: Option<SessionModeState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_options: Option<serde_json::Value>,
+    pub config_options: Option<Vec<SessionConfigOption>>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
     pub meta: Option<Meta>,
 }

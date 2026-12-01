@@ -146,6 +146,12 @@ pub struct AcpAdapter {
     /// client learns at session/new. None leaves the response's modes and
     /// config_options absent, which serves a test or example with no gate.
     session_facts: Option<SessionFacts>,
+    /// Whether initialize advertises loadSession. None keeps the capability
+    /// block's own detach flag, so an adapter that never opts in reports what
+    /// its caps say; Some(true) advertises load even when caps.detach is off,
+    /// which the stdio entry sets because it rebuilds a runner from disk on
+    /// session/load.
+    load_session: Option<bool>,
 }
 
 impl AcpAdapter {
@@ -158,6 +164,7 @@ impl AcpAdapter {
             store,
             session_binding: None,
             session_facts: None,
+            load_session: None,
         }
     }
 
@@ -174,6 +181,23 @@ impl AcpAdapter {
     pub fn with_session_facts(mut self, facts: SessionFacts) -> Self {
         self.session_facts = Some(facts);
         self
+    }
+
+    /// Advertise loadSession at initialize. None (the default) keeps the
+    /// capability block's own detach flag; Some(true) advertises load even
+    /// when caps.detach is off, which the stdio entry sets because it
+    /// rebuilds the runner from disk and replays history on session/load.
+    pub fn with_load_session(mut self, advertise: bool) -> Self {
+        self.load_session = Some(advertise);
+        self
+    }
+
+    /// The session view the facts closure currently reports, if one is
+    /// attached. The ACP server reads it to build the session/load response
+    /// after replaying history, so the modes and config options it sends match
+    /// what session/new reports for the same live gate and runner.
+    pub fn session_view(&self) -> Option<SessionView> {
+        self.session_facts.as_ref().map(|facts| facts())
     }
 
     /// Route one inbound request to its handler. Unknown methods reply
@@ -219,7 +243,7 @@ impl AcpAdapter {
         let resp = InitializeResponse {
             protocol_version: self.protocol_version,
             agent_capabilities: AgentCapabilities {
-                load_session: self.caps.detach,
+                load_session: self.load_session.unwrap_or(self.caps.detach),
                 // The engine run takes plain text today, so the agent tells
                 // the client at handshake that image, audio, and embedded
                 // context are not accepted; a stock client then withholds
@@ -333,11 +357,30 @@ impl AcpAdapter {
         let store = &self.store;
         Box::pin(async move {
             match store.load_session(sid).await {
-                Ok(_) => AcpResponse::ok(
-                    req.id.clone(),
-                    serde_json::to_value(LoadSessionResponse::default())
-                        .expect("load_session response serialize"),
-                ),
+                Ok(_) => {
+                    // Report the modes and config options the live gate and
+                    // runner offer now, the same view session/new sends, so a
+                    // reattaching client can switch them without another
+                    // round trip. An empty config set is filtered as it is for
+                    // session/new, so a build with no catalog carries none.
+                    let (modes, config_options) = match &self.session_facts {
+                        Some(facts) => {
+                            let view = facts();
+                            (Some(view.modes), Some(view.config_options))
+                        }
+                        None => (None, None),
+                    };
+                    let config_options = config_options.filter(|v| !v.is_empty());
+                    let resp = LoadSessionResponse {
+                        modes,
+                        config_options,
+                        ..Default::default()
+                    };
+                    AcpResponse::ok(
+                        req.id.clone(),
+                        serde_json::to_value(resp).expect("load_session response serialize"),
+                    )
+                }
                 Err(_) => AcpResponse::err(
                     req.id.clone(),
                     AcpErrorCode::ResourceNotFound,

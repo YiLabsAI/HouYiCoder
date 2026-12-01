@@ -46,6 +46,33 @@ fn test_initialize_replies_acpx_caps() {
 }
 
 #[test]
+fn test_load_capability_enabled() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
+        .with_load_session(true);
+    let resp = block_on(adapter.handle(&req("initialize", 5)));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let s = result.to_string();
+            assert!(s.contains(r#""loadSession":true"#), "{s}");
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
+fn test_load_capability_disabled() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let resp = block_on(adapter.handle(&req("initialize", 5)));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let s = result.to_string();
+            assert!(s.contains(r#""loadSession":false"#), "{s}");
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
 fn test_unknown_method_not_found() {
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
     let resp = block_on(adapter.handle(&req("bogus", 9)));
@@ -383,4 +410,53 @@ fn test_new_session_reports_view() {
     assert!(s.contains(r#""configOptions""#), "{s}");
     assert!(s.contains(r#""id":"model""#), "{s}");
     assert!(s.contains(r#""currentValue":"m1""#), "{s}");
+}
+
+/// A load of a known session answers with the modes and config options the
+/// facts closure reports, the same view session/new sends, so a reattaching
+/// client learns what it may switch from the load reply.
+#[test]
+fn test_load_reports_view() {
+    let store = SessionLeaseStore::new();
+    let sid = SessionId::new();
+    store.insert(SessionRecord {
+        session_id: sid,
+        event_cursor: EventId::new(),
+        pending: None,
+        runner_checkpoint: Vec::new(),
+        lease_holder: None,
+    });
+    let facts: SessionFacts = Arc::new(|| SessionView {
+        modes: SessionModeState {
+            current_mode_id: "manual".into(),
+            available_modes: Vec::new(),
+            meta: None,
+        },
+        config_options: vec![SessionConfigOption {
+            id: "model".into(),
+            name: "Model".into(),
+            description: None,
+            category: None,
+            kind: SessionConfigKind::Select {
+                current_value: "m1".into(),
+                options: Vec::new(),
+            },
+            meta: None,
+        }],
+    });
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store).with_session_facts(facts);
+    let req = AcpRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        id: AcpRequestId::Number(6),
+        method: "session/load".into(),
+        params: Some(serde_json::json!({"sessionId": sid.to_string(), "cwd": "/tmp"})),
+    };
+    let resp = block_on(adapter.handle(&req));
+    let result = match resp {
+        AcpResponse::Result { result, .. } => result,
+        AcpResponse::Error { .. } => panic!("load must succeed"),
+    };
+    let s = result.to_string();
+    assert!(s.contains(r#""currentModeId":"manual""#), "{s}");
+    assert!(s.contains(r#""id":"model""#), "{s}");
 }
