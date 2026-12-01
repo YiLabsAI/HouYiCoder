@@ -47,7 +47,7 @@ fn test_esc_exits_idle_view() {
 #[ignore]
 fn test_esc_busy_interrupts_run() {
     let script = r#"[[{"type":"Text","text":"should not finish"}]]"#;
-    let mut s = common::pty_session_slow_scripted(3000, script);
+    let mut s = common::pty_session_slow_scripted(600, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("go");
     s.send_str("\r");
@@ -71,7 +71,7 @@ fn test_esc_busy_interrupts_run() {
 #[ignore]
 fn test_esc_interrupt_then_edit() {
     let script = r#"[[{"type":"Text","text":"slow reply"}]]"#;
-    let mut s = common::pty_session_slow_scripted(3000, script);
+    let mut s = common::pty_session_slow_scripted(600, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("go");
     s.send_str("\r");
@@ -175,7 +175,7 @@ fn test_slash_esc_closes_palette() {
 #[ignore]
 fn test_esc_interrupt_clears_busy() {
     let script = r#"[[{"type":"Text","text":"slow reply"}]]"#;
-    let mut s = common::pty_session_slow_scripted(3000, script);
+    let mut s = common::pty_session_slow_scripted(600, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("go");
     s.send_str("\r");
@@ -204,7 +204,7 @@ fn test_esc_clears_child_strip() {
         [{"type":"Text","text":"auth in src/auth"}],
         [{"type":"Text","text":"done"}]
     ]"#;
-    let mut s = common::pty_session_slow_scripted(3000, script);
+    let mut s = common::pty_session_slow_scripted(600, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");

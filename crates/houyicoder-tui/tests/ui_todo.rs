@@ -45,7 +45,7 @@ fn test_todo_write_no_leak() {
 #[test]
 #[ignore]
 fn test_todo_interrupt_no_leak() {
-    let mut s = pty_session_slow_scripted(3000, TODO_THEN_DONE);
+    let mut s = pty_session_slow_scripted(1000, TODO_THEN_DONE);
     s.send_str("track this task");
     s.send_key(&Key::Enter);
     // Wait until the todo_write executed and its checklist rendered, then

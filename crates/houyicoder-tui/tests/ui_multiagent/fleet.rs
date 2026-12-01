@@ -140,11 +140,11 @@ fn test_strip_running_verb_inflight() {
         [{"type":"Text","text":"auth in src/auth"}],
         [{"type":"Text","text":"done"}]
     ]"#;
-    let mut s = common::pty_session_slow_scripted(2000, script);
+    let mut s = common::pty_session_slow_scripted(500, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    // While the child is in-flight (2s delay), the strip shows the running
+    // While the child is running, the strip shows the running
     // row's hollow circle before the finished row replaces it. The type + verb
     // text is not a latch: the fold-group head renders it at completion too.
     assert!(
@@ -197,7 +197,7 @@ fn test_strip_running_glyph() {
         [{"type":"Text","text":"auth in src/auth"}],
         [{"type":"Text","text":"done"}]
     ]"#;
-    let mut s = common::pty_session_slow_scripted(2000, script);
+    let mut s = common::pty_session_slow_scripted(500, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
@@ -310,7 +310,7 @@ fn test_strip_enter_running_child() {
         [{"type":"Text","text":"ok"}],
         [{"type":"Text","text":"ok"}]
     ]"#;
-    let mut s = common::pty_session_slow_scripted(2000, script);
+    let mut s = common::pty_session_slow_scripted(600, script);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find the auth module");
     s.send_str("\r");
