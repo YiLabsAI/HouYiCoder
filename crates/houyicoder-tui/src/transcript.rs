@@ -189,6 +189,18 @@ pub fn transcript_from_frames_at(
     newest_open: bool,
     carried: Option<TurnCheckpoint>,
 ) -> (NamedRows, TurnCheckpoint) {
+    let (rows, exit, _) =
+        transcript_from_frames_with_suffix(log, abs_base, window, newest_open, carried);
+    (rows, exit)
+}
+
+pub(crate) fn transcript_from_frames_with_suffix(
+    log: &[SequencedFrame],
+    abs_base: usize,
+    window: Range<usize>,
+    newest_open: bool,
+    carried: Option<TurnCheckpoint>,
+) -> (NamedRows, TurnCheckpoint, usize) {
     walk_window(
         log,
         RowNames::Live { log, abs_base },
@@ -231,13 +243,14 @@ pub fn transcript_from_named_frames<F: AsRef<TranscriptFrame>>(
         "row names must run parallel to the frame log"
     );
     let end = window.end.min(log.len());
-    walk_window(
+    let (rows, exit, _) = walk_window(
         log,
         RowNames::EventName(names),
         window.start..end,
         newest_open,
         carried,
-    )
+    );
+    (rows, exit)
 }
 
 /// The shared walk behind every entry that derives rows from a frame log:
@@ -250,7 +263,7 @@ fn walk_window<'a, F: AsRef<TranscriptFrame>>(
     window: Range<usize>,
     newest_open: bool,
     carried: Option<TurnCheckpoint>,
-) -> (NamedRows, TurnCheckpoint) {
+) -> (NamedRows, TurnCheckpoint, usize) {
     let frames = &log[window.clone()];
     let (updates, tools) = collect_tool_updates(frames);
     let mut p = LineBuilder {
@@ -264,6 +277,7 @@ fn walk_window<'a, F: AsRef<TranscriptFrame>>(
         late_results: Vec::new(),
         open_compactions: Vec::new(),
         fold: TurnFold::new(log, window, names, carried),
+        suffix_rows: 0,
     };
     p.run(frames);
     // The reposition pass runs before the trailing close so a result row it
@@ -278,7 +292,7 @@ fn walk_window<'a, F: AsRef<TranscriptFrame>>(
     // the read that continues the log must summarize.
     let exit = p.fold.checkpoint();
     p.close_trailing_turn();
-    (NamedRows::from_parts(p.out, p.ids), exit)
+    (NamedRows::from_parts(p.out, p.ids), exit, p.suffix_rows)
 }
 
 /// A result the walk set aside rather than place where it arrived: the
@@ -312,6 +326,7 @@ struct LineBuilder<'a, F: AsRef<TranscriptFrame>> {
     /// the oldest unanswered boundary owns the next digest.
     open_compactions: Vec<usize>,
     fold: TurnFold<'a, F>,
+    suffix_rows: usize,
 }
 
 impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
@@ -342,6 +357,7 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
         {
             self.out.push(row);
             self.ids.push(id);
+            self.suffix_rows += 1;
         }
     }
 
@@ -679,23 +695,14 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
                     break;
                 }
             }
-            // No call row to sit under: a call whose frames left the view is
-            // answered where the result arrives, so this is a call that draws
-            // no row of its own.
+            let line = tool_result_line(&late.call_id, &late.tool_name, &late.output, None);
             if let Some(pos) = insert_at {
-                self.out.insert(
-                    pos,
-                    tool_result_line(&late.call_id, &late.tool_name, &late.output, None),
-                );
+                self.out.insert(pos, line);
                 self.ids.insert(pos, late.row);
             } else {
-                self.out.push(tool_result_line(
-                    &late.call_id,
-                    &late.tool_name,
-                    &late.output,
-                    None,
-                ));
+                self.out.push(line);
                 self.ids.push(late.row);
+                self.suffix_rows += 1;
             }
         }
     }

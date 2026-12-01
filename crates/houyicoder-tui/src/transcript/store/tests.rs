@@ -1,6 +1,8 @@
 use super::*;
-use crate::records::ToolOutcome;
+use crate::composition;
+use crate::records::{SubagentFinished, SubagentOutcome, ToolOutcome};
 use crate::scroll::VIEWABLE_SCROLLBACK_CAP;
+use crate::session::run_state::RunState;
 use crate::transcript::frame::payload::chunk_text;
 use houyicoder_protocol::envelope::DurableEventId;
 use houyicoder_protocol::frontend::run::ContentBlock;
@@ -495,5 +497,152 @@ fn test_echo_dropped_after_row() {
         1,
         "the message renders once: {:?}",
         app.sessions.current.transcript.lines()
+    );
+}
+
+type TranscriptSnapshot = (
+    Vec<String>,
+    Vec<RowId>,
+    Vec<String>,
+    Vec<(std::ops::Range<usize>, Vec<String>)>,
+);
+
+fn snapshot_transcript(t: &Transcript) -> TranscriptSnapshot {
+    let lines = t.lines().iter().map(|l| format!("{l:?}")).collect();
+    let ids = t.row_ids().to_vec();
+    let groups = t.fold_groups().iter().map(|g| format!("{g:?}")).collect();
+    let blocks = t
+        .blocks()
+        .blocks()
+        .iter()
+        .map(|b| {
+            (
+                b.frame_range.clone(),
+                b.rows.lines().iter().map(|l| format!("{l:?}")).collect(),
+            )
+        })
+        .collect();
+    (lines, ids, groups, blocks)
+}
+
+#[test]
+fn test_tail_frontend_matches_rebuild() {
+    let mut app = crate::composition::app();
+    app.start_run_for_test(0);
+    app.push_transcript_line(TranscriptLine::User("hello".into()));
+    app.sessions
+        .current
+        .transcript
+        .push_frame(user_frame("hello"));
+    app.rebuild_transcript();
+    // The first frontend row after a user frame opens the active tail block;
+    // every subsequent non-boundary row extends that block in O(1).
+    app.raise_frontend_row(FrontendRow::System("opening-notice".into()));
+    for i in 0..50 {
+        assert!(
+            app.try_append_tail_frontend(FrontendRow::System(format!("notice-{i}")))
+                .is_ok()
+        );
+    }
+    assert!(
+        app.try_append_tail_frontend(FrontendRow::InputRestored)
+            .is_ok()
+    );
+    assert!(
+        app.try_append_tail_frontend(FrontendRow::Context(Box::new(composition::context_view())))
+            .is_ok()
+    );
+    assert!(
+        app.try_append_tail_frontend(FrontendRow::SubagentFinished(SubagentFinished {
+            child_sid: "c1".into(),
+            description: "explore auth".into(),
+            subagent_type: "explore".into(),
+            outcome: SubagentOutcome::Finished,
+            duration_ms: Some(1_000),
+            tool_uses: 2,
+        }))
+        .is_ok()
+    );
+    let fast = snapshot_transcript(&app.sessions.current.transcript);
+    app.rebuild_transcript();
+    assert_eq!(snapshot_transcript(&app.sessions.current.transcript), fast);
+    assert!(
+        app.try_append_tail_frontend(FrontendRow::Echo("x".into()))
+            .is_err()
+    );
+    assert!(
+        app.try_append_tail_frontend(FrontendRow::Interrupted)
+            .is_err()
+    );
+}
+
+#[test]
+fn test_tail_frontend_fallbacks() {
+    // Open turn + idle run: trailing ThoughtFor sits after any newly raised
+    // frontend row on rebuild, so the fast path must fall back rather than
+    // append past the summary row.
+    let mut app = composition::app();
+    app.start_run_for_test(0);
+    app.sessions.current.transcript.push_frame(user_frame("go"));
+    app.sessions
+        .current
+        .transcript
+        .push_frame(TranscriptFrame::Session(SessionUpdate::AgentThoughtChunk(
+            ContentChunk::new(ContentBlock::Text {
+                text: "thinking".into(),
+            }),
+        )));
+    app.rebuild_transcript();
+    app.sessions.current.run = RunState::Idle;
+    assert!(
+        app.try_append_tail_frontend(FrontendRow::System("agent error".into()))
+            .is_err(),
+        "open-turn-idle must fall back so ThoughtFor stays after the notice"
+    );
+    app.raise_frontend_row(FrontendRow::System("agent error".into()));
+    let lines = app.sessions.current.transcript.lines();
+    assert!(matches!(
+        lines.last(),
+        Some(TranscriptLine::ThoughtFor { .. })
+    ));
+
+    // Loaded disk rows, byte-budget overflow, and active fold groups must
+    // each fall back cleanly.
+    let mut disk_app = composition::app();
+    disk_app
+        .sessions
+        .current
+        .transcript
+        .push_frame(user_frame("go"));
+    disk_app.rebuild_transcript();
+    disk_app.raise_frontend_row(FrontendRow::System("seed".into()));
+    disk_app.sessions.current.transcript.prepend_disk_rows(
+        NamedRows::from_lines(vec![TranscriptLine::System("older".into())]),
+        0,
+        0,
+    );
+    assert!(
+        disk_app
+            .try_append_tail_frontend(FrontendRow::System("after-disk".into()))
+            .is_err()
+    );
+
+    let mut budget_app = composition::app();
+    budget_app
+        .sessions
+        .current
+        .transcript
+        .push_frame(user_frame("go"));
+    budget_app.rebuild_transcript();
+    budget_app.raise_frontend_row(FrontendRow::System("seed".into()));
+    budget_app
+        .sessions
+        .current
+        .transcript
+        .set_resident_byte_budget(1);
+    assert!(
+        budget_app
+            .try_append_tail_frontend(FrontendRow::System("over-budget".into()))
+            .is_err()
     );
 }

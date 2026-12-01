@@ -57,6 +57,7 @@ pub(crate) struct Block {
     /// with them, but the log holds no row of its own to match: a read that
     /// finds where the view begins in the log starts below them.
     pub stand_in_rows: usize,
+    pub suffix_rows: usize,
     pub revision: u64,
     pub checkpoint: TurnCheckpoint,
 }
@@ -134,6 +135,14 @@ impl TranscriptBlocks {
             id @ RowId::Durable { .. } => BlockAnchor::Durable(id),
             RowId::Local(LocalEntryId(n)) => BlockAnchor::Local(n),
         })
+    }
+
+    pub(crate) fn extend_tail_row(&mut self, line: TranscriptLine, id: RowId) {
+        if let Some(last) = self.blocks.last_mut() {
+            last.frame_range.end += 1;
+            last.rows.push(line, id);
+            last.revision = last.revision.wrapping_add(1);
+        }
     }
 
     /// Apply a change set to the block list. ReplaceBlock migrates fetched

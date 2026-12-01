@@ -1170,7 +1170,12 @@ pub fn run_slash_command(s: &mut PtySession, cmd: &str) {
     // exists, and the pane it should open never appears.
     let _ = s.wait_for_screen("/ commands", RENDER_TIMEOUT);
     s.send_str(cmd);
-    let _ = s.wait_for_screen(&format!("/{cmd}"), RENDER_TIMEOUT);
+    let prefix: String = cmd
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .take(24)
+        .collect();
+    let _ = s.wait_for_screen(&format!("filter: {prefix}"), RENDER_TIMEOUT);
     s.send_key(&Key::Enter);
 }
 

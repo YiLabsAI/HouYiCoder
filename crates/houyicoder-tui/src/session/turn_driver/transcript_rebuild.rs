@@ -20,7 +20,7 @@ use crate::transcript::frame::TranscriptFrame;
 use crate::transcript::rows::NamedRows;
 use crate::transcript::{
     TurnCheckpoint, delivered_marker_at, starts_inside_turn, transcript_from_frames_at,
-    turn_state_from_frames_at,
+    transcript_from_frames_with_suffix, turn_state_from_frames_at,
 };
 use houyicoder_protocol::acpx::AcpxMethod;
 use houyicoder_protocol::frontend::permission::PermissionDecisionEntry;
@@ -247,7 +247,7 @@ impl App {
                 cur_idx += 1;
                 continue;
             }
-            let (mut rows, checkpoint) = transcript_from_frames_at(
+            let (mut rows, checkpoint, suffix_rows) = transcript_from_frames_with_suffix(
                 self.sessions.current.transcript.frames(),
                 base,
                 range.clone(),
@@ -274,6 +274,7 @@ impl App {
                 frame_range: range.clone(),
                 rows,
                 stand_in_rows: stand_in,
+                suffix_rows,
                 revision,
                 checkpoint,
             };
@@ -671,6 +672,7 @@ impl App {
 }
 
 mod read_pump;
+mod tail_append;
 
 #[cfg(test)]
 mod tests;

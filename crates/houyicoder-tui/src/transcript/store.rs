@@ -401,6 +401,11 @@ impl Transcript {
         }
     }
 
+    pub(crate) fn append_tail_block_row(&mut self, line: TranscriptLine, id: RowId) {
+        self.blocks.extend_tail_row(line.clone(), id.clone());
+        self.rows.push(line, id);
+    }
+
     /// Append a row the frontend raised with no frame behind it, named as it
     /// enters. The name is local and comes from a sequence of its own, which
     /// no frame-derived row can reach. A rebuild assembles the list from the
@@ -651,15 +656,12 @@ impl App {
     pub fn push_unanswered_echo(&mut self, text: String) {
         self.raise_frontend_row(FrontendRow::Echo(text));
     }
-    /// Append a row the frontend raises to the frame log, then rebuild so the
-    /// row renders where its frame now sits. Every such append ends here: a
-    /// frame the fold has not seen is a row the transcript is missing.
     pub(crate) fn raise_frontend_row(&mut self, row: FrontendRow) {
-        self.sessions
-            .current
-            .transcript
-            .push_frame(TranscriptFrame::Frontend(row));
-        self.rebuild_transcript();
+        if let Err(row) = self.try_append_tail_frontend(row) {
+            let frame = TranscriptFrame::Frontend(row);
+            self.sessions.current.transcript.push_frame(frame);
+            self.rebuild_transcript();
+        }
     }
     /// Drop the tentative command echo raised for an input that turned out
     /// not to be a command, so the message path below raises it once as a
