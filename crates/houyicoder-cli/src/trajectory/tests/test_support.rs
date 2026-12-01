@@ -13,7 +13,7 @@ use houyicoder_context::{
     CheckpointId, CheckpointManifest, ContextBackend, ContextError, EventId, LogRangeRead,
     ReverseRead, SessionId, SessionLogEntry,
 };
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use std::path::PathBuf;
 use std::pin::Pin;
 
@@ -43,7 +43,7 @@ pub(super) fn gated_range_backend(
     let (entered_tx, entered_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let backend = GatedRangeBackend {
-        inner: LocalFileBackend::new(root),
+        inner: LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
         entered: entered_tx,
         release: Mutex::new(release_rx),
         held: AtomicBool::new(false),

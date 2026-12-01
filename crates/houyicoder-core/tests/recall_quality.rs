@@ -15,13 +15,13 @@ use std::time::Instant;
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_context::MemoryRankHit;
 use houyicoder_memory::MarkdownMemoryProvider;
-use recall_corpus::{Corpus, CorpusPair, load_corpus, seed_corpus};
+use recall_corpus::{Corpus, CorpusPair, load_corpus, shared_seed_corpus};
 
 fn shared_corpus() -> &'static (Corpus, MarkdownMemoryProvider, PathBuf) {
     static CORPUS: OnceLock<(Corpus, MarkdownMemoryProvider, PathBuf)> = OnceLock::new();
     CORPUS.get_or_init(|| {
         let corpus = load_corpus();
-        let (provider, root) = seed_corpus(&corpus);
+        let (provider, root) = shared_seed_corpus(&corpus);
         (corpus, provider, root)
     })
 }

@@ -12,7 +12,7 @@ naming convention calls a test. A #[cfg(test)] helper module carries no
 such name, and that is exactly where the host assembly came back last
 time.
 
-One rule fails outright, and three ratchets hold the existing stock:
+One rule fails outright, and six ratchets hold the existing stock:
 
   1. A crate that does not own the composition root may not assemble the
      host: no houyicoder_service reference together with a build_runner
@@ -25,6 +25,12 @@ One rule fails outright, and three ratchets hold the existing stock:
      pinned count.
   4. A crate's src/ may reference a workspace crate outside its runtime
      dependency whitelist only up to the pinned count.
+  5. A crate's src/ business files may call the ambient settings path only
+     up to the pinned count.
+  6. A crate's src/ test files may spawn direct Command::new subprocesses
+     only up to the pinned count.
+  7. Non-storage crates may construct unconfigured fsync-defaulting
+     LocalFileBackend instances in unit tests only up to the pinned count.
 
 A count at the pin passes and one past it fails, so the stock is removed
 incrementally and never grows. The baseline is lowered in the change that
@@ -45,7 +51,7 @@ BASELINE = Path(__file__).resolve().parent / "unit_isolation_baseline.json"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_dep_graph import WHITELIST  # noqa: E402
-from rules.paths import rs_source_files  # noqa: E402
+from rules.paths import is_test_file, rs_source_files  # noqa: E402
 
 # Crates whose test doubles are the sanctioned way to mock the bottom: an
 # in-memory backend, a scripted provider, a session store over that backend.
@@ -86,6 +92,19 @@ LOCAL_FILE_PROD_OWNERS = frozenset(
         "crates/houyicoder-service/src/lifecycle/reclaim.rs",
     }
 )
+
+
+def has_unconfigured_fsync(text: str) -> bool:
+    for m in LOCAL_FILE_NEW.finditer(text):
+        rest = text[m.start():]
+        semi = rest.find(";")
+        window = rest[:semi] if semi != -1 else rest[:150]
+        next_call = rest.find("LocalFileBackend::new", 1)
+        if next_call != -1 and next_call < len(window):
+            window = rest[:next_call]
+        if "with_sync_policy" not in window:
+            return True
+    return False
 
 # An ambient settings lookup reads the user config path directly instead of
 # receiving the path the server was built with. A business file that calls it
@@ -164,15 +183,14 @@ def scan(root: Path = ROOT) -> tuple[list[str], dict[str, dict[str, int]]]:
             counts["ambient_settings_files"][crate] = (
                 counts["ambient_settings_files"].get(crate, 0) + 1
             )
-        if COMMAND_SPAWN.search(text):
+        if is_test_file(rel) and COMMAND_SPAWN.search(text):
             counts["command_spawn_in_src"][crate] = (
                 counts["command_spawn_in_src"].get(crate, 0) + 1
             )
         if (
             crate != "houyicoder-memory"
             and rel not in LOCAL_FILE_PROD_OWNERS
-            and LOCAL_FILE_NEW.search(text)
-            and not SYNC_POLICY_NONE.search(text)
+            and has_unconfigured_fsync(text)
         ):
             counts["fsync_disk_in_unit_tests"][crate] = (
                 counts["fsync_disk_in_unit_tests"].get(crate, 0) + 1

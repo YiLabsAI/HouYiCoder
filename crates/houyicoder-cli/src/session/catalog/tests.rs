@@ -5,7 +5,7 @@ use houyicoder_context::{
     EventId, NameSource, PromptCoverage, PromptRecord, SessionDescriptor, SessionDescriptorStore,
     SessionEvent, SessionId, SessionLogEntry, SessionProvenance,
 };
-use houyicoder_memory::{FileDescriptorStore, LocalFileBackend};
+use houyicoder_memory::{FileDescriptorStore, LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::env::var;
@@ -136,7 +136,9 @@ async fn test_catalog_titles_from_record() {
         ),
     );
     write_descriptor(&root, cur, &base("/repo/c", 1));
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     append_log(&store, older, "hello world prompt").await;
     append_log(&store, newer, "named session prompt").await;
     // Pin distinct whole-second log mtimes: older newest (sorts first),
@@ -178,7 +180,9 @@ async fn test_catalog_keeps_prompt_text() {
     let root = temp_root();
     let sid = SessionId::new();
     write_descriptor(&root, sid, &says(base("/repo", 1), PROMPT, PROMPT));
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     append_log(&store, sid, PROMPT).await;
     age(&root.join(sid.to_string()).join("log.jsonl"), 100);
     let catalog = DescriptorSessionCatalog::new(root.clone());
@@ -196,7 +200,9 @@ async fn test_catalog_placeholder_without_prompt() {
     let root = temp_root();
     let sid = SessionId::new();
     write_descriptor(&root, sid, &base("/repo", 1));
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     // Append an empty UserInput so the session has a log (resumable +
     // listed) but states no task -- the title stays the sid placeholder,
     // the property under test.
@@ -233,7 +239,9 @@ async fn test_catalog_keeps_duplicate_rows() {
         c,
         &named(base("/repo", 1), "unique", NameSource::User),
     );
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     append_log(&store, a, "a prompt").await;
     append_log(&store, b, "b prompt").await;
     append_log(&store, c, "c prompt").await;
@@ -319,7 +327,9 @@ async fn test_catalog_marks_held() {
     let held = SessionId::new();
     write_descriptor(&root, free, &base("/repo/free", 1));
     write_descriptor(&root, held, &base("/repo/held", 1));
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     append_log(&store, free, "free prompt").await;
     append_log(&store, held, "held prompt").await;
     age(&root.join(free.to_string()).join("log.jsonl"), 100);

@@ -26,8 +26,7 @@ use houyicoder_core::agent::Runner;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::snapshot::file_transaction::FileTransaction;
-use houyicoder_memory::InMemoryBackend;
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::envelope::RequestEnvelope;
 use houyicoder_protocol::envelope::RequestId;
@@ -119,8 +118,9 @@ impl Scenario {
     }
 
     fn journal(&self) -> Arc<FileTransaction> {
-        let backend: Arc<dyn ContextBackend> =
-            Arc::new(LocalFileBackend::new(self.sessions.clone()));
+        let backend: Arc<dyn ContextBackend> = Arc::new(
+            LocalFileBackend::new(self.sessions.clone()).with_sync_policy(SyncPolicy::None),
+        );
         Arc::new(FileTransaction::new(backend))
     }
 

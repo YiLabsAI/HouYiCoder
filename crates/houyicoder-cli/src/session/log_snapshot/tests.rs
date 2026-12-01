@@ -1527,7 +1527,7 @@ struct StallingRangeReads {
 impl StallingRangeReads {
     fn new(root: PathBuf, stall: Arc<AtomicBool>, stalled: Arc<AtomicUsize>) -> Self {
         Self {
-            inner: LocalFileBackend::new(root),
+            inner: LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
             stall,
             stalled,
             passes: AtomicUsize::new(0),

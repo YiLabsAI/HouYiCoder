@@ -574,7 +574,9 @@ async fn test_orphan_skips_unreadable_id() {
 #[tokio::test]
 async fn test_orphan_survives_restart() {
     let root = temp_dir().join(format!("houyi-orphan-{}", SessionId::new()));
-    let first = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let first = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let parent_sid = SessionId::new();
     let dead = SessionId::new();
     first
@@ -594,7 +596,7 @@ async fn test_orphan_survives_restart() {
     drop(first);
 
     let (runtime, store, _) = runtime_with_backend(
-        Box::new(LocalFileBackend::new(root.clone())),
+        Box::new(LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None)),
         Arc::new(FakeProvider::text("kept")),
         None,
         ToolRegistry::new(),

@@ -10,7 +10,7 @@ use super::view::{ev, usage_ev, usage_ev_unreported};
 use houyicoder_context::{
     EventId, RecapSource, RecapUsage, SessionEvent, SessionId, SessionLogEntry,
 };
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use houyicoder_tui::view::trajectory_pane::{TrajectoryRow, TrajectoryTurn, TrajectoryView};
 use std::env::temp_dir;
@@ -566,9 +566,9 @@ fn disk_usage_reader(
 ) -> SessionLogTrajectory {
     let root = temp_dir().join(format!("houyi_disk_usage_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
-    let store = Arc::new(SessionStore::new(Box::new(LocalFileBackend::new(
-        root.clone(),
-    ))));
+    let store = Arc::new(SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    )));
     let sid = SessionId::new();
     let rt = Runtime::new().expect("test runtime");
     for entry in build(sid) {

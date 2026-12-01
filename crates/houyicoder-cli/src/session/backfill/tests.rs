@@ -12,7 +12,7 @@ use houyicoder_context::{
     PromptCoverage, PromptRecord, ReverseRead, SessionDescriptor, SessionDescriptorStore,
     SessionEvent, SessionId, SessionLogEntry, SessionProvenance,
 };
-use houyicoder_memory::{FileDescriptorStore, LocalFileBackend};
+use houyicoder_memory::{FileDescriptorStore, LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
@@ -27,6 +27,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
+
+fn test_store(root: PathBuf) -> SessionStore {
+    SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ))
+}
 
 fn temp_root(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -47,7 +53,7 @@ fn legacy() -> SessionDescriptor {
 /// by a version that recorded no prompt.
 async fn seed_recordless(root: &Path, text: &str) -> SessionId {
     let sid = SessionId::new();
-    let log = SessionStore::new(Box::new(LocalFileBackend::new(root.to_path_buf())));
+    let log = test_store(root.to_path_buf());
     log.append(SessionLogEntry {
         id: EventId::new(),
         session: sid,
@@ -73,7 +79,7 @@ fn running() -> AtomicBool {
 async fn test_pass_fills_recordless() {
     let root = temp_root("fill");
     let sid = seed_recordless(&root, "fix the login test").await;
-    let log = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let log = test_store(root.clone());
     let descriptors = FileDescriptorStore::new(root.clone());
     let report = run_pass(
         &root,
@@ -117,7 +123,7 @@ async fn test_pass_fills_failed_write() {
         .expect("write record");
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -155,7 +161,7 @@ async fn test_pass_retries_unread_tail() {
         .expect("write record");
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -192,7 +198,7 @@ async fn test_pass_skips_recorded() {
         .expect("write record");
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -218,7 +224,7 @@ async fn test_pass_skips_child() {
         PromptCoverage::Unknown,
     );
     let sid = SessionId::new();
-    SessionStore::new(Box::new(LocalFileBackend::new(root.clone())))
+    test_store(root.clone())
         .append(SessionLogEntry {
             id: EventId::new(),
             session: sid,
@@ -236,7 +242,7 @@ async fn test_pass_skips_child() {
         .expect("write record");
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -263,7 +269,7 @@ async fn test_pass_resumes_below_cursor() {
     for text in ["first task", "second task", "third task"] {
         sids.push(seed_recordless(&root, text).await);
     }
-    let log = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let log = test_store(root.clone());
     let descriptors = FileDescriptorStore::new(root.clone());
     let bounds = PassBounds {
         page: 2,
@@ -311,7 +317,7 @@ async fn test_pass_stops_when_cancelled() {
     let descriptors = FileDescriptorStore::new(root.clone());
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -337,7 +343,7 @@ async fn test_pass_cancel_keeps_cursor() {
     let descriptors = FileDescriptorStore::new(root.clone());
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         Some(before),
         PassBounds::default(),
@@ -367,7 +373,7 @@ async fn test_pass_retries_partial_blank() {
         .expect("write record");
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -399,7 +405,7 @@ async fn test_pass_retries_interrupted_session() {
     let interrupted = order[1].sid;
     let cancelled = Arc::new(AtomicBool::new(false));
     let log = SessionStore::new(Box::new(StopOnRead {
-        inner: LocalFileBackend::new(root.clone()),
+        inner: LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
         target: interrupted,
         cancelled: Arc::clone(&cancelled),
     }));
@@ -431,7 +437,7 @@ async fn test_pass_retries_interrupted_session() {
     );
     let second = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         first.next_cursor,
         bounds,
@@ -465,7 +471,7 @@ async fn test_early_stop_keeps_cursor() {
     let order = session_page(&root, None, 10);
     let cancelled = Arc::new(AtomicBool::new(false));
     let log = SessionStore::new(Box::new(StopOnRead {
-        inner: LocalFileBackend::new(root.clone()),
+        inner: LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
         target: order[1].sid,
         cancelled: Arc::clone(&cancelled),
     }));
@@ -502,7 +508,7 @@ async fn test_last_cancel_keeps_cursor() {
     let order = session_page(&root, None, 10);
     let cancelled = Arc::new(AtomicBool::new(false));
     let log = SessionStore::new(Box::new(StopOnRead {
-        inner: LocalFileBackend::new(root.clone()),
+        inner: LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
         target: order[1].sid,
         cancelled: Arc::clone(&cancelled),
     }));
@@ -538,7 +544,7 @@ async fn test_budget_stop_keeps_cursor() {
         sids.push(seed_recordless(&root, text).await);
     }
     let order = session_page(&root, None, 10);
-    let log = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let log = test_store(root.clone());
     let descriptors = FileDescriptorStore::new(root.clone());
     let bounds = PassBounds {
         page: 4,
@@ -594,7 +600,7 @@ async fn test_pass_skips_foreign_lock() {
     let descriptors = FileDescriptorStore::new(root.clone());
     let first = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -612,7 +618,7 @@ async fn test_pass_skips_foreign_lock() {
     drop(held);
     let second = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -630,7 +636,7 @@ async fn test_pass_skips_foreign_lock() {
 fn test_scan_skips_vanished_session() {
     let root = temp_root("vanished");
     let sid = SessionId::new();
-    let log = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let log = test_store(root.clone());
     let descriptors = FileDescriptorStore::new(root.clone());
     let scanned = scan_with_session_lock(&root, &log, &descriptors, sid, &running());
     assert!(
@@ -656,7 +662,7 @@ async fn test_pass_fills_own_lock() {
     held.bind(StoreIdentity::of(&descriptors));
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &descriptors,
         None,
         PassBounds::default(),
@@ -689,7 +695,7 @@ async fn test_pass_skips_stale_store() {
     let older = FileDescriptorStore::new(root.clone());
     let report = run_pass(
         &root,
-        &SessionStore::new(Box::new(LocalFileBackend::new(root.clone()))),
+        &test_store(root.clone()),
         &older,
         None,
         PassBounds::default(),

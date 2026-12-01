@@ -8,6 +8,7 @@ use serde_json::json;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::read_to_string;
+use std::fs::remove_dir_all;
 use std::io::BufRead;
 use std::io::BufReader;
 use std::io::Write;
@@ -31,6 +32,7 @@ const SCRIPT: &str = r#"[
 
 fn scratch(name: &str) -> PathBuf {
     let dir = temp_dir().join(format!("houyi-acp-{name}-{}", std::process::id()));
+    remove_dir_all(&dir).ok();
     create_dir_all(&dir).expect("scratch dir");
     dir
 }
@@ -176,6 +178,7 @@ fn test_session_cwd_roots_tools() {
 
     drop(child.stdin.take());
     drop(child.wait());
+    remove_dir_all(&base).ok();
 }
 
 /// A request that names the launch directory itself still opens a session,
@@ -200,6 +203,7 @@ fn test_launch_dir_defaults() {
 
     drop(child.stdin.take());
     drop(child.wait());
+    remove_dir_all(&base).ok();
 }
 
 fn run_bash_turn(
@@ -294,9 +298,10 @@ fn test_once_asks_after_restart() {
     );
     let second = run_bash_turn(&launch, &base, &project, script, "allow_once");
     assert_eq!(second.len(), 1, "allow_once must ask again after restart");
+    remove_dir_all(&base).ok();
 }
 
-/// Selecting allow_always persists the local rule for that workspace across
+/// Selecting allow_always persists the workspace rule for that project across
 /// ACP process restarts while leaving other workspaces prompted.
 #[test]
 fn test_always_persists_per_workspace() {
@@ -324,6 +329,7 @@ fn test_always_persists_per_workspace() {
         1,
         "different workspace still asks after restart"
     );
+    remove_dir_all(&base).ok();
 }
 
 /// Selecting allow_always on a session-scoped command grants this process
@@ -355,4 +361,5 @@ fn test_session_drops_on_restart() {
         1,
         "session-scoped grant must not survive ACP process restart"
     );
+    remove_dir_all(&base).ok();
 }

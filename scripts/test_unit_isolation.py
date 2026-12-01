@@ -112,9 +112,15 @@ def test_ambient_settings_owners_pass() -> None:
 
 
 def test_command_spawn_counts() -> None:
-    """A src/ file calling Command::new is counted against the spawn ratchet."""
+    """A src/ test file calling Command::new is counted against the spawn ratchet."""
     _, counts = probe("tests.rs", 'fn f() { let _ = Command::new("git"); }\n')
     assert counts["command_spawn_in_src"].get("houyicoder-tui") == 1, counts
+
+
+def test_prod_command_spawn_ignored() -> None:
+    """A production src/ file calling Command::new is not counted as a unit-test spawn."""
+    _, counts = probe("launcher.rs", 'fn f() { let _ = Command::new("sh"); }\n')
+    assert counts["command_spawn_in_src"] == {}, counts
 
 
 def test_fsync_disk_counts_and_skips_fast_policy() -> None:

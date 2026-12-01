@@ -271,7 +271,6 @@ def main() -> int:
     integration = "--integration" in sys.argv
     full = "--full" in sys.argv
     heavy = full or integration
-    gate = float(os.environ.get("GATE_SECS", "120" if heavy else "25"))
     use_nextest = os.environ.get("NEXTEST") == "1"
     use_cov = shutil.which("cargo-llvm-cov") is not None and not use_nextest and not integration
     cov_dir = cov_target_dir()
@@ -289,6 +288,8 @@ def main() -> int:
         cov_dir=cov_dir,
         lcov_out=lcov_out,
     )
+    default_gate = "120" if (heavy or pre_cmd is None) else "25"
+    gate = float(os.environ.get("GATE_SECS", default_gate))
 
     runtime_dir = Path(tempfile.mkdtemp(prefix="houyi-runtime-"))
     atexit.register(shutil.rmtree, runtime_dir, ignore_errors=True)

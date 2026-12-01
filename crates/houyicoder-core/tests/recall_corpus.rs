@@ -7,8 +7,10 @@
 //! the rank breaks score ties by recency and files written inside one second
 //! would tie in filesystem-hash order, making the candidate window unstable.
 
-use std::env;
+use std::collections::hash_map::DefaultHasher;
+use std::env::{self, temp_dir};
 use std::fs::{self, FileTimes};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -64,6 +66,7 @@ pub fn load_corpus() -> Corpus {
 /// Seed every entry under a fresh root and return the provider over it plus
 /// the root for cleanup. The description travels as the record's own summary,
 /// so the corpus measures the write path a caller actually uses.
+#[allow(dead_code)]
 pub fn seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) {
     let root = unique_root("recall-corpus");
     fs::create_dir_all(&root).expect("corpus root creatable");
@@ -78,6 +81,40 @@ pub fn seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) {
     }
     pin_recency(&root, corpus);
     (provider, root)
+}
+
+/// Seed the corpus once under a shared cache directory, reusing it across tests
+/// so multi-process test runners avoid writing hundreds of files repeatedly.
+#[allow(dead_code)]
+pub fn shared_seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) {
+    let mut hasher = DefaultHasher::new();
+    corpus.entries.len().hash(&mut hasher);
+    for entry in &corpus.entries {
+        entry.key.hash(&mut hasher);
+        entry.body.len().hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    let root = temp_dir().join(format!("houyi-recall-shared-{hash:016x}"));
+    let ready = root.join(".ready");
+    if !ready.exists() {
+        let tmp = unique_root("recall-shared-tmp");
+        fs::create_dir_all(&tmp).expect("corpus tmp creatable");
+        let provider = MarkdownMemoryProvider::new(tmp.clone());
+        for entry in &corpus.entries {
+            provider
+                .add(
+                    MemoryEntry::new(entry.key.as_str(), entry.body.clone(), MemoryType::Project)
+                        .with_meta(entry.description.clone(), 0),
+                )
+                .expect("corpus entry seeds");
+        }
+        pin_recency(&tmp, corpus);
+        drop(fs::write(tmp.join(".ready"), b"ok"));
+        if fs::rename(&tmp, &root).is_err() {
+            drop(fs::remove_dir_all(&tmp));
+        }
+    }
+    (MarkdownMemoryProvider::new(root.clone()), root)
 }
 
 /// Best-effort cleanup of a seeded root.
@@ -106,8 +143,10 @@ fn pin_recency(root: &Path, corpus: &Corpus) {
     }
 }
 
+#[allow(dead_code)]
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
+#[allow(dead_code)]
 fn unique_root(tag: &str) -> PathBuf {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()

@@ -3,23 +3,20 @@
     "houyicoder-service": 1
   },
   "command_spawn_in_src": {
-    "houyicoder-api": 2,
+    "houyicoder-api": 1,
     "houyicoder-cli": 3,
-    "houyicoder-core": 13,
-    "houyicoder-platform": 7,
-    "houyicoder-sandbox": 10,
-    "houyicoder-service": 4,
-    "houyicoder-tui": 2
+    "houyicoder-core": 10,
+    "houyicoder-platform": 3,
+    "houyicoder-sandbox": 4,
+    "houyicoder-service": 3,
+    "houyicoder-tui": 1
   },
   "cross_layer_files": {
     "houyicoder-service": 4,
     "houyicoder-tui": 9
   },
   "fsync_disk_in_unit_tests": {
-    "houyicoder-cli": 4,
-    "houyicoder-core": 1,
-    "houyicoder-service": 2,
-    "houyicoder-session": 2
+    "houyicoder-session": 1
   },
   "host_in_src": {
     "houyicoder-tui": 1

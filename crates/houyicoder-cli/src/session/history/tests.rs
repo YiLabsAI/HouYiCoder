@@ -928,7 +928,9 @@ fn page_records(page: &TurnPage) -> Vec<(u64, SessionLogEntry)> {
 /// A reader over a store that has seen none of the log: what the next launch
 /// finds, which is when a sidecar damaged since it was written is met.
 fn reader_over(root: &Path, session: SessionId) -> SessionHistory {
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.to_path_buf())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.to_path_buf()).with_sync_policy(SyncPolicy::None),
+    ));
     SessionHistory::new(Arc::new(store), session)
 }
 
@@ -1229,7 +1231,9 @@ impl ScanStateRun {
     /// queries answer; later chunks are the epoch scan alone.
     fn measure(root: &Path, sid: SessionId, target: u64) -> Self {
         let (log_bytes, event_count) = seed_measurement_log(root, sid, target);
-        let store = SessionStore::new(Box::new(LocalFileBackend::new(root.to_path_buf())));
+        let store = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.to_path_buf()).with_sync_policy(SyncPolicy::None),
+        ));
         let history = SessionHistory::new(Arc::new(store), sid);
 
         let rss_before_kb = self_rss_kb();

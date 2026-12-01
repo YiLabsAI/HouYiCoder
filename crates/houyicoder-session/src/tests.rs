@@ -232,10 +232,14 @@ async fn test_subagent_usage_restores() {
     create_dir_all(&root).expect("mkdir root");
     let session = SessionId::new();
     {
-        let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let store = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         appended_event(&store, session, child_return(200, 30, 120)).await;
     }
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     assert_eq!(
         store.trajectory_head(session).summary.usage.subagent.calls,
         0,
@@ -397,7 +401,9 @@ async fn test_restore_respects_last_clear() {
     create_dir_all(&root).expect("mkdir root");
     let session = SessionId::new();
     {
-        let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let store = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         appended_event(
             &store,
             session,
@@ -459,7 +465,9 @@ async fn test_restore_respects_last_clear() {
         )
         .await;
     }
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     assert_eq!(store.restore_trajectory(session).await.unwrap(), 3);
     let head = store.trajectory_head(session);
     assert_eq!(head.summary.total_turns, 1, "only the turn after the clear");
@@ -695,7 +703,9 @@ async fn test_last_user_input_restores() {
     let session = SessionId::new();
     let restored;
     {
-        let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+        let store = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
         appended_event(
             &store,
             session,
@@ -709,7 +719,9 @@ async fn test_last_user_input_restores() {
         )
         .await;
     }
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root)));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
     assert_eq!(
         store.last_user_input_id(session),
         None,
@@ -986,7 +998,9 @@ async fn test_seed_roundtrip_preserves_history() {
 async fn test_read_child_result() {
     let root = temp_dir().join(format!("child-result-unit-{}", id()));
     create_dir_all(&root).expect("mkdir");
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let child = SessionId::new();
     store
         .append(evt(
@@ -1017,7 +1031,9 @@ async fn test_prev_hash_reads_raw() {
             .as_nanos()
     ));
     create_dir_all(&root).unwrap();
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     drop(appended_event(&store, sid, SessionEvent::UserInput { text: "a".into() }).await);
     let e2 = appended_event(
@@ -1064,7 +1080,9 @@ async fn test_prev_hash_survives_drift() {
             .as_nanos()
     ));
     create_dir_all(&root).unwrap();
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     drop(appended_event(&store, sid, SessionEvent::UserInput { text: "a".into() }).await);
     let rr = store
@@ -1110,7 +1128,9 @@ async fn test_wide_last_line_hash() {
             .as_nanos()
     ));
     create_dir_all(&root).unwrap();
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     drop(appended_event(&store, sid, SessionEvent::UserInput { text: "a".into() }).await);
     // Wider than the 64 KB the reverse read walks per chunk.
@@ -1166,7 +1186,9 @@ async fn test_wide_over_budget_hash() {
             .as_nanos()
     ));
     create_dir_all(&root).unwrap();
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     drop(appended_event(&store, sid, SessionEvent::UserInput { text: "a".into() }).await);
     // Wider than the 1 MiB the cold path reads.
@@ -1211,7 +1233,9 @@ async fn test_torn_tail_hash() {
             .as_nanos()
     ));
     create_dir_all(&root).unwrap();
-    let store = SessionStore::new(Box::new(LocalFileBackend::new(root.clone())));
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
     let sid = SessionId::new();
     drop(
         appended_event(

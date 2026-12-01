@@ -557,8 +557,10 @@ fn test_load_boundary_keeps_draining() {
     app.transcript_mut().set_resident_byte_budget(128 * 1024);
     let text = "x".repeat(100);
     for i in 0..600 {
-        pump(&mut app, user_msg(&format!("{i} {text}")));
+        app.transcript_mut()
+            .push_frame(user_msg(&format!("{i} {text}")));
     }
+    app.rebuild_transcript();
     assert_eq!(
         app.transcript().frame_window_start(),
         0,
@@ -574,8 +576,10 @@ fn test_load_boundary_keeps_draining() {
         app.sessions.current.loaded_from_frame.get()
     );
     for i in 600..1000 {
-        pump(&mut app, user_msg(&format!("{i} {text}")));
+        app.transcript_mut()
+            .push_frame(user_msg(&format!("{i} {text}")));
     }
+    app.rebuild_transcript();
     let base = app.transcript().frame_window_start();
     let bytes = app.transcript().resident_bytes();
     let budget = app.transcript().resident_byte_budget() as u64;

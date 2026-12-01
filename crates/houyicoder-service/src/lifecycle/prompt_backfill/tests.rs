@@ -484,7 +484,7 @@ async fn test_tail_failure_omits_newest() {
         append_input(&store, sid, &filler).await;
     }
     let unreadable = SessionStore::new(Box::new(TailFails {
-        inner: LocalFileBackend::new(root.clone()),
+        inner: LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
     }));
     let log: &dyn SessionLog = &unreadable;
     let ScanOutcome::Scanned(scan) = scan_prompts(log, sid, &running()) else {

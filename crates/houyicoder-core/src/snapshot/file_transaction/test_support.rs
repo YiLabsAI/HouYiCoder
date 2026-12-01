@@ -15,7 +15,7 @@ use houyicoder_context::session_class::{FILE_TRANSACTION_DIR, session_dir};
 use houyicoder_context::{
     BlockHash, ContextBackend, ExecConfig, ExecResult, SandboxError, SessionId,
 };
-use houyicoder_memory::LocalFileBackend;
+use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use serde_json::Value;
 use tokio::task::yield_now;
 
@@ -48,7 +48,7 @@ impl Scratch {
     }
 
     pub(super) fn backend(&self) -> Arc<dyn ContextBackend> {
-        Arc::new(LocalFileBackend::new(self.sessions.clone()))
+        Arc::new(LocalFileBackend::new(self.sessions.clone()).with_sync_policy(SyncPolicy::None))
     }
 
     pub(super) fn stub(&self) -> Arc<Stub> {

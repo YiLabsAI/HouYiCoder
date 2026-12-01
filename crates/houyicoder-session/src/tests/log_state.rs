@@ -35,7 +35,7 @@ fn temp_root() -> PathBuf {
 /// A store over a fresh log root whose window is bounded by BUDGET_BYTES.
 fn bounded_store(root: &Path) -> SessionStore {
     SessionStore::with_resident_budget(
-        Box::new(LocalFileBackend::new(root.to_path_buf())),
+        Box::new(LocalFileBackend::new(root.to_path_buf()).with_sync_policy(SyncPolicy::None)),
         BUDGET_BYTES,
     )
 }
@@ -104,8 +104,10 @@ fn test_budget_env_matches_config() {
 #[tokio::test]
 async fn test_zero_budget_keeps_newest() {
     let root = temp_root();
-    let store =
-        SessionStore::with_resident_budget(Box::new(LocalFileBackend::new(root.clone())), 0);
+    let store = SessionStore::with_resident_budget(
+        Box::new(LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None)),
+        0,
+    );
     let session = SessionId::new();
     let first = append_event(&store, session, SessionEvent::UserInput { text: body() }).await;
     let second = append_event(&store, session, SessionEvent::UserInput { text: body() }).await;
@@ -138,8 +140,10 @@ async fn test_zero_budget_survives_fold() {
         second = append_event(&writer, session, SessionEvent::UserInput { text: body() }).await;
     }
 
-    let store =
-        SessionStore::with_resident_budget(Box::new(LocalFileBackend::new(root.clone())), 0);
+    let store = SessionStore::with_resident_budget(
+        Box::new(LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None)),
+        0,
+    );
     assert_eq!(
         store.restore_trajectory(session).await.unwrap(),
         2,
