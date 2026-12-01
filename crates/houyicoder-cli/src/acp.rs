@@ -14,7 +14,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use houyicoder_context::SessionId;
-use houyicoder_context::session_class::{LOG_FILE, session_dir};
+use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, session_dir};
 use houyicoder_permission::FileRuleStore;
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
@@ -44,6 +44,7 @@ use crate::session::lock::SessionLock;
 
 use self::session::AcpSessionParts;
 use self::session::build_acp_session;
+use self::session::build_fresh_runner;
 use self::session::finish_acp_session;
 use self::session::shutdown_parts;
 use self::session::workspace_for;
@@ -130,7 +131,14 @@ pub(crate) fn run_acp_stdio(
                     return Ok(());
                 }
                 "session/load" => {
-                    if handle_load_stdio(&mut pump, &request, project.as_deref()).await? {
+                    if handle_load_stdio(
+                        &mut pump,
+                        &request,
+                        project.as_deref(),
+                        model_override.as_deref(),
+                    )
+                    .await?
+                    {
                         // The load built a runner and served the session to
                         // its end, and already released its lock and servers.
                         // Closing the pump flushes the last reply.
@@ -159,6 +167,7 @@ async fn handle_load_stdio(
     pump: &mut AcpDuplexPump,
     request: &AcpRequest,
     project: Option<&str>,
+    model_override: Option<&str>,
 ) -> Result<bool, Box<dyn Error>> {
     let params: LoadSessionRequest = match request.params.as_ref() {
         Some(v) => match serde_json::from_value(v.clone()) {
@@ -193,7 +202,10 @@ async fn handle_load_stdio(
         .await;
     };
     let root = session_log_root();
-    if !session_dir(&root, sid).join(LOG_FILE).exists() {
+    let dir = session_dir(&root, sid);
+    // An unprompted session created via session/new has its lock file on disk
+    // and no log file until its first turn appends; an unknown id has neither.
+    if !dir.join(LOG_FILE).exists() && !dir.join(LOCK_FILE).exists() {
         return refuse(
             pump,
             request,
@@ -210,23 +222,29 @@ async fn handle_load_stdio(
     };
     let cwd = load_workspace(&params, project);
     let additional = params.additional_directories.clone();
-    let project_opt = cwd.clone();
-    let resumed = match block_in_place(|| {
-        build_runner_for_resume_sid(
-            sid,
-            &root,
-            project_opt,
-            Some(Arc::new(FileRuleStore::default_paths())),
-            resolve_provider(cwd.as_deref()),
-        )
-    }) {
-        Ok(resumed) => resumed,
-        Err(e) => {
-            drop(lease);
-            return refuse(pump, request, AcpErrorCode::InternalError, format!("{e}")).await;
+    // Re-check for the log after taking the lock, so a closing peer that
+    // flushed its first turn right before releasing is seen as durable.
+    let assembled = if dir.join(LOG_FILE).exists() {
+        let project_opt = cwd.clone();
+        match block_in_place(|| {
+            build_runner_for_resume_sid(
+                sid,
+                &root,
+                project_opt,
+                Some(Arc::new(FileRuleStore::default_paths())),
+                resolve_provider(cwd.as_deref()),
+            )
+        }) {
+            Ok(resumed) => resumed.assembled,
+            Err(e) => {
+                drop(lease);
+                return refuse(pump, request, AcpErrorCode::InternalError, format!("{e}")).await;
+            }
         }
+    } else {
+        build_fresh_runner(Some(sid), cwd.clone(), model_override)
     };
-    let parts = finish_acp_session(resumed.assembled, lease, cwd, additional);
+    let parts = finish_acp_session(assembled, lease, cwd, additional);
     let mut server = AcpServer::new(
         Arc::clone(&parts.adapter),
         Arc::clone(&parts.runner),

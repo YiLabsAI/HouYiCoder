@@ -56,14 +56,16 @@ pub(crate) struct AcpSessionParts {
     pub(crate) lease: SessionLock,
 }
 
-/// Build the runner for a fresh session at the named workspace. The session
-/// log, the sandbox, and the file tools are all rooted at this directory.
-pub(crate) fn build_acp_session(
+/// Build a runner over the disk store, either minting a fresh session id or
+/// reusing one whose session directory was opened with no prompt yet.
+pub(crate) fn build_fresh_runner(
+    session: Option<SessionId>,
     workspace: Option<String>,
     model_override: Option<&str>,
-) -> Result<AcpSessionParts, Box<dyn Error>> {
+) -> AssembledRunner {
     let provider = resolve_provider(workspace.as_deref());
     let mut options = production_runner(workspace, provider);
+    options.session = session;
     // This entry assembles inside its own runtime's block_on, so the tool
     // servers start on that runtime rather than on a second pool.
     options.runtime = Handle::try_current().ok();
@@ -71,6 +73,16 @@ pub(crate) fn build_acp_session(
     if let Some(model) = model_override {
         bundle.runner.set_model(model.to_string());
     }
+    bundle
+}
+
+/// Build the runner for a fresh session at the named workspace. The session
+/// log, the sandbox, and the file tools are all rooted at this directory.
+pub(crate) fn build_acp_session(
+    workspace: Option<String>,
+    model_override: Option<&str>,
+) -> Result<AcpSessionParts, Box<dyn Error>> {
+    let bundle = build_fresh_runner(None, workspace, model_override);
     let lease = SessionLock::acquire(&bundle.session.to_string(), &session_log_root())?;
     // A fresh session's binding moves the context onto the workspace the
     // client names when session/new runs, so finish installs the binding and

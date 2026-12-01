@@ -25,6 +25,7 @@ mod reloader;
 mod resume;
 mod retention_notice;
 mod session_descriptor;
+pub use session_descriptor::{disk_descriptor_store, disk_descriptor_store_at};
 mod skill;
 pub use skill::SkillRegistryImpl;
 mod startup_warnings;
@@ -208,6 +209,10 @@ pub struct BuildRunnerOptions {
     /// usually happens on a plain thread, so no ambient handle exists; a
     /// caller that leaves this None gets no servers and a diagnostic.
     pub runtime: Option<Handle>,
+    /// Pin the assembled runner to an existing session id instead of minting a
+    /// fresh one. Used when reattaching to an opened session that has not yet
+    /// materialized a durable log record.
+    pub session: Option<SessionId>,
 }
 
 impl BuildRunnerOptions {
@@ -231,18 +236,9 @@ impl BuildRunnerOptions {
             no_sandbox: false,
             home: None,
             runtime: None,
+            session: None,
         }
     }
-}
-
-/// Build a descriptor store at the configured sessions root.
-pub fn disk_descriptor_store() -> Arc<dyn SessionDescriptorStore> {
-    Arc::new(FileDescriptorStore::new(session_log_root()))
-}
-
-/// Build a descriptor store at an explicit sessions root.
-pub fn disk_descriptor_store_at(root: PathBuf) -> Arc<dyn SessionDescriptorStore> {
-    Arc::new(FileDescriptorStore::new(root))
 }
 
 /// Build the Runner plus the handles the host needs to render host-side
@@ -261,7 +257,7 @@ pub fn build_runner(options: BuildRunnerOptions) -> AssembledRunner {
     let backend = options
         .backend
         .unwrap_or_else(|| Box::new(InMemoryBackend::new()));
-    let session = SessionId::new();
+    let session = options.session.unwrap_or_default();
     let model_selection = resolve_model_selection_from(&settings_path());
     let model = model_selection.model.clone();
     let descriptor_store = options

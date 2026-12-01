@@ -7,6 +7,16 @@ use houyicoder_context::{
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+/// Build a descriptor store at the configured sessions root.
+pub fn disk_descriptor_store() -> Arc<dyn SessionDescriptorStore> {
+    Arc::new(FileDescriptorStore::new(session_log_root()))
+}
+
+/// Build a descriptor store at an explicit sessions root.
+pub fn disk_descriptor_store_at(root: PathBuf) -> Arc<dyn SessionDescriptorStore> {
+    Arc::new(FileDescriptorStore::new(root))
+}
+
 /// Build the descriptor for a fresh session.
 pub(crate) fn build_initial_descriptor(model: &str, project: Option<&str>) -> SessionDescriptor {
     let cwd = workspace_cwd(project.map(str::to_string));

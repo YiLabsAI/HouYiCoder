@@ -383,3 +383,19 @@ fn test_build_runner_no_sandbox() {
     houyicoder_sandbox::set_unfenced(false);
     drop(remove_dir_all(&home));
 }
+
+/// Pinning a session id on BuildRunnerOptions preserves that id instead of
+/// minting a fresh one, so an unprompted session keeps its id across reload.
+#[test]
+fn test_build_runner_pins_session() {
+    let home = temp_dir().join(format!("houyi-pin-sid-home-{}-{}", id(), line!()));
+    let pinned = SessionId::new();
+    let options = BuildRunnerOptions {
+        home: Some(home.clone()),
+        session: Some(pinned),
+        ..Default::default()
+    };
+    let assembled = super::build_runner(options);
+    assert_eq!(assembled.session, pinned);
+    drop(remove_dir_all(&home));
+}

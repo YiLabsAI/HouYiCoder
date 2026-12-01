@@ -352,3 +352,99 @@ fn test_load_acquires_after_close() {
     drop(loader.wait());
     remove_dir_all(&base).ok();
 }
+
+/// A session opened via session/new with no prompt yet has its lock file on
+/// disk and no log file yet. Loading that session succeeds with empty history,
+/// materializes the log on the first prompt, and replays on a later load.
+#[test]
+fn test_load_empty_session() {
+    let base = scratch("load-empty");
+    let launch = base.join("launch");
+    let project = base.join("project");
+    create_dir_all(&launch).expect("launch dir");
+    create_dir_all(&project).expect("project dir");
+
+    // Process A opens a session and exits before any prompt is sent.
+    let (mut opener, rx_a) = spawn_agent(&launch, &base, &first_script("unused"));
+    initialize(&mut opener, &rx_a);
+    send(
+        &mut opener,
+        json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/new",
+            "params": {"cwd": project.to_string_lossy(), "mcpServers": []},
+        }),
+    );
+    let opened = reply_to(&mut opener, &rx_a, 2);
+    let sid = opened["result"]["sessionId"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+    drop(opener.stdin.take());
+    drop(opener.wait());
+
+    // Process B reloads that empty session, then runs its first prompt.
+    let (mut loader, rx_b) = spawn_agent(&launch, &base, &first_script("first answer"));
+    initialize(&mut loader, &rx_b);
+    send(
+        &mut loader,
+        json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/load",
+            "params": {"sessionId": sid, "cwd": project.to_string_lossy()},
+        }),
+    );
+    let (updates, loaded) = collect_until_reply(&rx_b, 2);
+    assert!(
+        loaded.get("result").is_some(),
+        "an unprompted session still loads: {loaded}"
+    );
+    assert!(
+        updates.is_empty(),
+        "an unprompted session replays no updates: {updates:?}"
+    );
+    assert!(
+        loaded["result"]["modes"].is_object(),
+        "the load reply carries modes: {loaded}"
+    );
+    assert!(
+        loaded["result"]["configOptions"].is_array(),
+        "the load reply carries config options: {loaded}"
+    );
+
+    send(
+        &mut loader,
+        json!({
+            "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+            "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "first question"}]},
+        }),
+    );
+    let replied = reply_to(&mut loader, &rx_b, 3);
+    assert_eq!(
+        replied["result"]["stopReason"].as_str(),
+        Some("end_turn"),
+        "{replied}"
+    );
+    drop(loader.stdin.take());
+    drop(loader.wait());
+
+    // Process C loads again and receives the history written by Process B.
+    let (mut verifier, rx_c) = spawn_agent(&launch, &base, &first_script("second answer"));
+    initialize(&mut verifier, &rx_c);
+    send(
+        &mut verifier,
+        json!({
+            "jsonrpc": "2.0", "id": 2, "method": "session/load",
+            "params": {"sessionId": sid, "cwd": project.to_string_lossy()},
+        }),
+    );
+    let (replayed, reloaded) = collect_until_reply(&rx_c, 2);
+    assert!(reloaded.get("result").is_some(), "{reloaded}");
+    assert!(
+        replayed
+            .iter()
+            .any(|(kind, text)| kind == "user_message_chunk" && text.contains("first question")),
+        "the prompt sent after empty reload is durable: {replayed:?}"
+    );
+    drop(verifier.stdin.take());
+    drop(verifier.wait());
+    remove_dir_all(&base).ok();
+}
