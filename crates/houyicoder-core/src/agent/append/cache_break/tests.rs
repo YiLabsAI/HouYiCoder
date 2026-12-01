@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
@@ -100,19 +101,29 @@ async fn test_secondary_drop_breaks() {
     );
 }
 
-/// A session that never observed a cache hit emits no break on zero reads.
+/// A session that never observed a cache hit emits no break on zero reads,
+/// even when an explicit attribution flag fires between turns.
 #[tokio::test]
 async fn test_never_hit_silent() {
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let runner = test_runner(store.clone());
     let session = SessionId::new();
 
-    for input in [10_000, 20_000, 30_000] {
-        runner
-            .append_turn_usage(session, "m", &reported_usage(input, 0), false, None)
-            .await
-            .expect("append");
-    }
+    runner
+        .append_turn_usage(session, "m", &reported_usage(10_000, 0), false, None)
+        .await
+        .expect("append");
+    runner
+        .cache_model_switch_flag
+        .store(true, Ordering::Relaxed);
+    runner
+        .append_turn_usage(session, "m", &reported_usage(20_000, 0), false, None)
+        .await
+        .expect("append");
+    runner
+        .append_turn_usage(session, "m", &reported_usage(30_000, 0), false, None)
+        .await
+        .expect("append");
 
     let events = store.replay(session).await.expect("replay");
     assert!(
