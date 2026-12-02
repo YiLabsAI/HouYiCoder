@@ -29,6 +29,11 @@ fn test_session_constructs_workspace() {
     let session = WindowsJobSession::new().expect("session");
     assert!(session.workspace.exists());
     assert!(session.workspace.is_dir());
+    assert_eq!(
+        session.workspace,
+        dunce::canonicalize(&session.workspace).expect("canonicalize workspace"),
+        "the workspace must be canonicalized at construction"
+    );
 }
 
 #[test]

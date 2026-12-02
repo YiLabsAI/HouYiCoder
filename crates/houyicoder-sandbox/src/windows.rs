@@ -88,6 +88,8 @@ impl WindowsJobSession {
                 .unwrap_or(0)
         ));
         create_dir_all(&workspace)?;
+        let workspace = dunce::canonicalize(&workspace)
+            .map_err(|e| SandboxError::Io(format!("temp workspace canonicalize: {e}")))?;
         let fence = apply_fence();
         Ok(Self {
             workspace,
