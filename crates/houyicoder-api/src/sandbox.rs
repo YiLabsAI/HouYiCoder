@@ -14,8 +14,7 @@
 //! kill, plus resource caps where the platform has a per-tree primitive) is
 //! enforced per-call by the backend; a Tool overrides the per-call ExecConfig.
 
-use crate::capture::RawOutputReceiver;
-use crate::shell::Shell;
+use crate::{capture::RawOutputReceiver, path::normalize_host_path, shell::Shell};
 use houyicoder_async::PFut;
 use houyicoder_context::{DirEntry, ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::text::{OutputEncoding, output_encoding_for_shell};
@@ -636,13 +635,13 @@ pub trait SandboxSession: Send + Sync {
     /// override to admit absolute paths landing in an allowed root.
     fn resolve(&self, path: &str) -> Result<PathBuf, SandboxError> {
         let workspace = self.workspace_root();
-        let p = Path::new(path);
+        let p = normalize_host_path(path);
         if p.is_absolute() {
             return Err(SandboxError::PathTraversal(format!(
                 "path must be workspace-relative, got absolute: {path}"
             )));
         }
-        let joined = workspace.join(path);
+        let joined = workspace.join(&p);
         let canonical = joined
             .parent()
             .filter(|p| p.exists())

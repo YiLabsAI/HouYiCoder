@@ -151,8 +151,23 @@ fn test_posix_drive_translated() {
     );
     assert_eq!(
         translate_posix_drive("/c"),
-        Some(r"C:".to_string()),
-        "a drive alone keeps its bare form"
+        Some(r"C:\".to_string()),
+        "a drive alone becomes its absolute root"
+    );
+    assert_eq!(
+        translate_posix_drive("/D/workspace/Houyicoder"),
+        Some(r"D:\workspace\Houyicoder".to_string()),
+        "uppercase single-slash drive paths translate cleanly"
+    );
+    assert_eq!(
+        translate_posix_drive("/CYGDRIVE/d/work"),
+        Some(r"D:\work".to_string()),
+        "uppercase cygdrive mount translates cleanly"
+    );
+    assert_eq!(
+        translate_posix_drive("/d\\workspace\\a.txt"),
+        Some(r"D:\workspace\a.txt".to_string()),
+        "mixed separators translate cleanly"
     );
 }
 
@@ -168,6 +183,16 @@ fn test_non_drive_not_translated() {
         translate_posix_drive(r"C:\already\windows"),
         None,
         "a windows path is not translated"
+    );
+    assert_eq!(
+        translate_posix_drive("/cygdrive/data/a.txt"),
+        None,
+        "a multi-letter name under cygdrive is not a drive"
+    );
+    assert_eq!(
+        translate_posix_drive("//server/share/a.txt"),
+        None,
+        "a UNC path is not a drive"
     );
 }
 

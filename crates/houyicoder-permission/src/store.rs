@@ -46,7 +46,7 @@ use serde_json::Map;
 use serde_json::Value;
 
 use crate::rule::Rule;
-use houyicoder_api::path::{expand_home, home_directory};
+use houyicoder_api::path::{expand_home, home_directory, normalize_host_path};
 
 /// The persistence scopes, ordered by ascending authority breadth. User is
 /// the broadest (one home file shared across projects); Local is the
@@ -683,7 +683,11 @@ fn same_dir(stored: &Path, target: &Path) -> bool {
 /// the stored spelling has to be the expanded one: a tilde kept as typed
 /// names a directory the removal can never match.
 fn canonical_dir(dir: &Path) -> PathBuf {
-    let expanded = expand_home(dir, home_directory().as_deref());
+    let normalized = dir
+        .to_str()
+        .map(normalize_host_path)
+        .unwrap_or_else(|| dir.to_path_buf());
+    let expanded = expand_home(&normalized, home_directory().as_deref());
     if let Ok(canonical) = dunce::canonicalize(&expanded) {
         return canonical;
     }

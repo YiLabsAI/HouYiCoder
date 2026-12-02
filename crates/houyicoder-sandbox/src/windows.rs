@@ -10,6 +10,7 @@ use crate::runtime_dirs::RuntimeDirs;
 use crate::shell_selection::ShellProgram;
 use crate::timeout::message;
 use houyicoder_api::capture::RawOutputReceiver;
+use houyicoder_api::path::join_host_path;
 use houyicoder_api::sandbox::{
     Containment, Coverage, FenceStatus, NetworkPolicy, SandboxSession, SideEffect,
     normalize_tool_path,
@@ -121,12 +122,7 @@ impl WindowsJobSession {
     }
 
     fn resolve_path(&self, path: &str, include_read_only: bool) -> Result<PathBuf, SandboxError> {
-        let supplied = Path::new(path);
-        let base = if supplied.is_absolute() {
-            supplied.to_path_buf()
-        } else {
-            self.workspace.join(path)
-        };
+        let base = join_host_path(&self.workspace, path);
         let canonical = normalize_tool_path(&base).unwrap_or(base);
         if canonical.starts_with(&self.workspace) {
             return Ok(canonical);

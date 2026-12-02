@@ -76,6 +76,25 @@ fn test_coverage_unfenced() {
     let _cleanup = remove_dir_all(&granted);
 }
 
+/// A POSIX drive path (/d/...) naming a file inside the Windows workspace
+/// resolves directly under the workspace instead of duplicating the drive
+/// letter into D:\d\... and tripping traversal.
+#[cfg(windows)]
+#[test]
+fn test_posix_drive_path_resolves() {
+    let session = WindowsJobSession::new().expect("session");
+    let ws = session.workspace.to_string_lossy().into_owned();
+    let mut chars = ws.chars();
+    let drive = chars.next().expect("drive letter").to_ascii_lowercase();
+    assert_eq!(chars.next(), Some(':'));
+    let rest = chars.as_str().replace('\\', "/");
+    let posix = format!("/{drive}{rest}/note.txt");
+    let resolved = session
+        .resolve_write(&posix)
+        .expect("POSIX drive path inside workspace resolves");
+    assert_eq!(resolved, session.workspace.join("note.txt"));
+}
+
 /// A session the no-sandbox flag disables reports not enforced, so the
 /// status a user reads names the run they actually get. The global override
 /// is restored even when an assertion fails, so later tests see the cleared

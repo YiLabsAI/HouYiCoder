@@ -4,7 +4,7 @@
 //! from this state at the next spawn (macOS profile render, Linux fence
 //! argv) or admits paths against it (Windows resolver).
 
-use houyicoder_api::path::{expand_home, home_directory};
+use houyicoder_api::path::{expand_home, home_directory, normalize_host_path};
 use houyicoder_context::SandboxError;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -146,5 +146,6 @@ fn remove_supplied(target: &Mutex<Vec<PathBuf>>, path: &str) -> bool {
 /// spelling for the home directory, and the kernel resolves it as a literal
 /// name, so the grant has to expand it before the file system is asked.
 fn resolve_supplied(path: &str) -> PathBuf {
-    expand_home(Path::new(path), home_directory().as_deref())
+    let normalized = normalize_host_path(path);
+    expand_home(&normalized, home_directory().as_deref())
 }

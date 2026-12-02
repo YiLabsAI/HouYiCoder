@@ -1,6 +1,6 @@
 //! The spellings a typed path takes before it is compared with a stored one.
 
-use super::{expand_home, preferred_home};
+use super::{expand_home, join_host_path, preferred_home};
 use std::path::{Path, PathBuf};
 
 fn home() -> PathBuf {
@@ -106,4 +106,31 @@ fn test_plain_path_unchanged() {
 #[test]
 fn test_empty_path_unchanged() {
     assert_eq!(expand_home(Path::new(""), Some(&home())), PathBuf::new());
+}
+
+/// Joining a relative path stays under the workspace root while an absolute
+/// host path replaces it; on Windows a POSIX drive mount translates first so
+/// the drive letter is never duplicated as D:\d\...
+#[test]
+fn test_join_host_resolves_root() {
+    let root = if cfg!(windows) {
+        Path::new(r"D:\workspace\Houyicoder")
+    } else {
+        Path::new("/workspace/Houyicoder")
+    };
+    assert_eq!(
+        join_host_path(root, "src/main.rs"),
+        root.join("src/main.rs")
+    );
+    if cfg!(windows) {
+        assert_eq!(
+            join_host_path(root, "/d/workspace/Houyicoder/src/main.rs"),
+            PathBuf::from(r"D:\workspace\Houyicoder\src\main.rs")
+        );
+    } else {
+        assert_eq!(
+            join_host_path(root, "/other/file.rs"),
+            PathBuf::from("/other/file.rs")
+        );
+    }
 }

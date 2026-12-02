@@ -1,3 +1,4 @@
+use super::super::boundary::glob_pattern_dir;
 use super::super::{
     BoundaryAccess, Containment, Coverage, FenceAxis, FenceCapability, SideEffect,
     WorktreeFenceGuard, boundary_grants_for, normalize_tool_path, path_args_for_boundary,
@@ -224,6 +225,19 @@ fn test_write_tools_grant_parent() {
     );
     assert_eq!(read[0].directory, parent, "a read authorizes its parent");
     fs::remove_dir_all(base).ok();
+}
+
+/// Glob pattern prefixes split on backslashes under Windows rules (including
+/// bare drive roots like D:\*.rs) while leaving backslashes literal on Unix.
+#[test]
+fn test_glob_pattern_backslash() {
+    assert_eq!(
+        glob_pattern_dir(r"D:\other\dir\foo*.rs", true),
+        r"D:\other\dir"
+    );
+    assert_eq!(glob_pattern_dir(r"D:\*.rs", true), r"D:\");
+    assert_eq!(glob_pattern_dir("/data/b/**/*.rs", false), "/data/b");
+    assert_eq!(glob_pattern_dir(r"/data/a\b/*.rs", false), r"/data/a\b");
 }
 
 /// The fence guard runs the restore closure on explicit restore(), and

@@ -4,8 +4,9 @@
 //! destination is resolved on disk: a command that moves anywhere else is a
 //! different authorization and does not inherit a rule made for the root.
 
+use houyicoder_api::path::join_host_path;
 use houyicoder_api::sandbox::normalize_tool_path;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::compound::split_compound;
 
@@ -51,11 +52,7 @@ fn literal_move_target(segment: &str) -> Option<&str> {
 /// through the same resolver, so a symlink or a dot-dot spelling is compared
 /// by where it lands rather than by how it is written.
 fn resolves_to(target: &str, root: &Path) -> bool {
-    let candidate = if Path::new(target).is_absolute() {
-        PathBuf::from(target)
-    } else {
-        root.join(target)
-    };
+    let candidate = join_host_path(root, target);
     match (normalize_tool_path(&candidate), normalize_tool_path(root)) {
         (Some(candidate), Some(root)) => candidate == root,
         _ => false,

@@ -8,6 +8,8 @@
 use std::env::var_os;
 use std::path::{Path, PathBuf};
 
+pub use houyicoder_platform::host::fs::normalize_host_path;
+
 /// The home directory a typed tilde expands against, read from the variables
 /// the platform sets.
 ///
@@ -62,6 +64,17 @@ pub fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
         home.to_path_buf()
     } else {
         home.join(rest)
+    }
+}
+
+/// Resolve a supplied path against a workspace root after host normalization.
+/// An absolute host path replaces the root; a relative path joins beneath it.
+pub fn join_host_path(root: &Path, raw: &str) -> PathBuf {
+    let supplied = normalize_host_path(raw);
+    if supplied.is_absolute() {
+        supplied
+    } else {
+        root.join(supplied)
     }
 }
 

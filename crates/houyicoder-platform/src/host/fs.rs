@@ -9,7 +9,7 @@
 
 use std::fs::OpenOptions;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 #[cfg(not(target_os = "windows"))]
 use std::{
@@ -26,6 +26,22 @@ pub const OWNER_ONLY_FILE_MODE: u32 = 0o600;
 /// The mode a newly created file lands at when its readers include
 /// teammates working from the same checkout.
 pub const SHARED_FILE_MODE: u32 = 0o644;
+
+/// Whether the host file system treats backslash as a path separator. Upper
+/// layers query this constant instead of scattering OS conditionals.
+pub const BACKSLASH_SEPARATOR: bool = cfg!(target_os = "windows");
+
+/// Translate a supplied path string into a native host path. On Windows,
+/// translates POSIX drive mounts (/d/work, /cygdrive/d/work) into native drive
+/// paths so joining against a drive-rooted workspace never duplicates the
+/// drive letter (D:\d\work). On Unix every spelling stays unchanged.
+pub fn normalize_host_path(raw: &str) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    if let Some(native) = translate_posix_drive(raw) {
+        return PathBuf::from(native);
+    }
+    PathBuf::from(raw)
+}
 
 /// Ask the host for the creation mode of a file this writer opens. A posix
 /// host honors the mode; a host without file modes ignores it, so an upper
@@ -96,9 +112,15 @@ pub fn translate_posix_drive(path: &str) -> Option<String> {
     {
         return Some(drive_path(bytes[1], &path[2..]));
     }
-    if let Some(rest) = path.strip_prefix("/cygdrive/") {
+    if let Some(rest) = path
+        .strip_prefix("/cygdrive/")
+        .or_else(|| path.strip_prefix("/CYGDRIVE/"))
+    {
         let bytes = rest.as_bytes();
-        if !bytes.is_empty() && bytes[0].is_ascii_alphabetic() {
+        if !bytes.is_empty()
+            && bytes[0].is_ascii_alphabetic()
+            && (bytes.len() == 1 || bytes[1] == b'/' || bytes[1] == b'\\')
+        {
             return Some(drive_path(bytes[0], &rest[1..]));
         }
     }
@@ -205,10 +227,9 @@ fn is_reserved_device(component: &str) -> bool {
 fn drive_path(letter: u8, rest: &str) -> String {
     let upper = letter.to_ascii_uppercase();
     let mut out = String::from(upper as char);
-    out.push(':');
+    out.push_str(":\\");
     let rest = rest.trim_start_matches(['/', '\\']).replace('/', "\\");
     if !rest.is_empty() {
-        out.push('\\');
         out.push_str(&rest);
     }
     out

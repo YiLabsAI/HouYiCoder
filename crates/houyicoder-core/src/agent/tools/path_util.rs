@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use houyicoder_api::path::join_host_path;
 use houyicoder_api::sandbox::is_within_bounds;
 use houyicoder_protocol::extension::ToolError;
 #[cfg(test)]
@@ -40,7 +41,7 @@ pub(crate) fn confine_path(
     additional: &[String],
     p: &str,
 ) -> Result<PathBuf, ToolError> {
-    let candidate = root.join(p);
+    let candidate = join_host_path(root, p);
     let croot = canonical_root(root)?;
     // Granted dirs beyond the root. canonicalize so symlinks + the macOS
     // /var -> /private/var prefix compare cleanly with the canonical

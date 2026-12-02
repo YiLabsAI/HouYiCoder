@@ -4,8 +4,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use houyicoder_platform::host::fs::BACKSLASH_SEPARATOR;
 use serde_json::Value;
 
+use crate::path::join_host_path;
 use crate::tool::writes_files;
 
 /// A canonical candidate is in bounds when it is under the workspace root or
@@ -118,7 +120,7 @@ pub fn boundary_grants_for(
     };
     let mut grants = Vec::new();
     for supplied in path_args_for_boundary(tool_name, input) {
-        let candidate = root.join(supplied);
+        let candidate = join_host_path(root, &supplied);
         // A path through a temporary directory an earlier process left behind
         // is re-rooted onto the one this session owns, so it reads as in bounds
         // rather than as an escape that needs a capability.
@@ -185,21 +187,39 @@ pub fn path_args_for_boundary(tool_name: &str, input: Option<&Value>) -> Vec<Str
                 paths.push(path.to_string());
             }
             if let Some(pattern) = value.get("pattern").and_then(Value::as_str) {
-                let prefix = match pattern.find(['*', '?', '[']) {
-                    Some(position) => &pattern[..position],
-                    None => pattern,
-                };
-                let directory = prefix
-                    .rfind('/')
-                    .map(|index| &prefix[..index])
-                    .unwrap_or(prefix)
-                    .trim_end_matches('/');
+                let directory = glob_pattern_dir(pattern, BACKSLASH_SEPARATOR);
                 if !directory.is_empty() {
-                    paths.push(directory.to_string());
+                    paths.push(directory);
                 }
             }
             paths
         }
         _ => Vec::new(),
+    }
+}
+
+/// Extract the fixed directory prefix before the first glob wildcard.
+/// Backslashes act as separators only on Windows; on Unix a backslash is an
+/// ordinary file-name character. A bare Windows drive root (D:\) keeps its
+/// trailing separator so it remains absolute rather than drive-relative (D:).
+pub(crate) fn glob_pattern_dir(pattern: &str, windows_style: bool) -> String {
+    let prefix = match pattern.find(['*', '?', '[']) {
+        Some(position) => &pattern[..position],
+        None => pattern,
+    };
+    let is_separator = |c: char| c == '/' || (windows_style && c == '\\');
+    let directory = prefix
+        .rfind(is_separator)
+        .map(|index| &prefix[..index])
+        .unwrap_or(prefix)
+        .trim_end_matches(is_separator);
+    if windows_style
+        && directory.len() == 2
+        && directory.as_bytes()[0].is_ascii_alphabetic()
+        && directory.as_bytes()[1] == b':'
+    {
+        format!("{directory}\\")
+    } else {
+        directory.to_string()
     }
 }
