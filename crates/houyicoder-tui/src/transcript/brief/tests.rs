@@ -85,8 +85,8 @@ fn test_search_memory_labels() {
 }
 
 #[test]
-fn test_memory_scope_flow_labels() {
-    // The scope-flow and read tools collapse to a human label naming the
+fn test_memory_lifecycle_labels() {
+    // The memory lifecycle and read tools collapse to a human label naming the
     // topic; the raw JSON (promoted/demoted/key) stays out of the
     // transcript body, mirroring save/delete. An empty key must not emit
     // a misleading label — it falls back to None so the caller keeps the

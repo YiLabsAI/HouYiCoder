@@ -1,8 +1,7 @@
-//! Tests for the scope-flow operations: add_in_scope, promote_memory, and
-//! demote_memory. Verifies the file-op sequence the design pins (topic move
-//! + carrier merge / strip + index rebuild), idempotency, and the
-//!   MED-1 closure (a project-scope refresh no longer shadows the explicit
-//!   entry with a competing auto copy).
+//! Tests for memory lifecycle operations across scopes: add_in_scope,
+//! promote_memory, and demote_memory. Verifies the file-op sequence (topic move
+//! plus index rebuild), idempotency, and that a project-scope refresh never
+//! leaves a competing auto copy behind.
 
 use super::super::*;
 use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};

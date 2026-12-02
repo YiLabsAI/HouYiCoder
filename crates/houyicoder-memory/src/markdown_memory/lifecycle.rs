@@ -1,7 +1,7 @@
-//! Scope changes for the markdown memory provider: promoting a topic into
-//! the explicit project scope and demoting it back into the automatic scope.
-//! Both move the record between roots and rebuild the derived indexes inside
-//! one critical section held across processes.
+//! Memory lifecycle operations for the markdown memory provider: promoting,
+//! demoting, replacing, archiving, restoring, deleting, and reconciling topic
+//! records across scopes, keeping derived indexes consistent under cross-process
+//! root locks.
 
 use std::collections::HashSet;
 use std::fs;

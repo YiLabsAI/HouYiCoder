@@ -25,9 +25,9 @@ use houyicoder_context::{
 
 mod index_health;
 mod io;
+mod lifecycle;
 mod lock;
 mod roots;
-mod scope_flow;
 mod stats;
 use crate::secret_scan::first_match;
 use io::{
