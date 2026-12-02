@@ -14,7 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use houyicoder_api::sandbox::{BoundaryAccess, BoundaryGrant, SandboxSession};
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::skill::{SkillRegistry, SkillScriptRef};
-use houyicoder_context::{EventId, PermissionVerdict, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    EventId, PermissionVerdict, SandboxError, SessionEvent, SessionId, SessionLogEntry,
+};
 use houyicoder_core::agent::ApprovalRequest as EngineApprovalRequest;
 use houyicoder_permission::ModeGate;
 use houyicoder_protocol::acp_wire::PermissionOption;
@@ -152,7 +154,8 @@ impl ConsentPolicy {
                     self.record_verdict(planned, &refused, ApprovalScope::Once)
                         .await;
                     notices.push(format!(
-                        "The approved call did not run because the directory it needs could not be added. {error}"
+                        "The approved call did not run because the directory it needs could not be added: {}",
+                        grant_failure_detail(&error)
                     ));
                     return Ok(SettledConsent {
                         wire_decision: refused,
@@ -234,6 +237,17 @@ pub(crate) struct PlannedAsk {
     pub(crate) grant: DurableGrant,
     pub(crate) options: Vec<PermissionOption>,
     pub(crate) fence: CardFence,
+}
+
+/// Human-readable reason for a directory-grant failure. A missing directory
+/// drops the generic sandbox-not-found prefix so platforms without a
+/// filesystem sandbox still state clearly why the directory could not be
+/// added.
+pub(crate) fn grant_failure_detail(error: &SandboxError) -> String {
+    match error {
+        SandboxError::NotFound(reason) => reason.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// The user's answer, in protocol-agnostic form.

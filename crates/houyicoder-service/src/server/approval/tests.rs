@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::composition::SkillRegistryImpl;
+use crate::consent::grant_failure_detail;
 use crate::protocol_adapter::{CardFence, FENCED};
 use crate::server::tests::NoticeLog;
 use futures::channel::mpsc;
@@ -1721,6 +1722,20 @@ async fn test_uninstallable_grant_keeps_session() {
         told[0].contains("did not run"),
         "the notice says the call did not run: {}",
         told[0]
+    );
+    assert!(
+        told[0].contains("authorized directory does not exist"),
+        "the notice names the missing directory reason: {}",
+        told[0]
+    );
+    assert!(
+        !told[0].contains("sandbox not found"),
+        "the notice omits the misleading sandbox prefix: {}",
+        told[0]
+    );
+    assert_eq!(
+        grant_failure_detail(&SandboxError::Unsupported("no fence".into())),
+        "sandbox unsupported: no fence"
     );
     drop(fs::remove_dir_all(&root));
 }
