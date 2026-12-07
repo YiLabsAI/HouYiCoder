@@ -71,6 +71,7 @@ impl OverflowThenSucceedProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
             caps: ModelCapabilities::default(),
         }
@@ -568,6 +569,7 @@ impl ModelProvider for FakeStreamProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             });
         Box::pin(async move { Ok(resp) })
     }
@@ -639,6 +641,7 @@ async fn test_resume_then_overflow_recovers() {
             }],
             usage: Usage::default(),
             model: "stub-overflow-test".into(),
+            finish_reason: None,
         }),
         FakeStreamItem::Overflow,
         FakeStreamItem::Response(CompletionResponse {
@@ -647,6 +650,7 @@ async fn test_resume_then_overflow_recovers() {
             }],
             usage: Usage::default(),
             model: "stub-overflow-test".into(),
+            finish_reason: None,
         }),
     ]));
     let mut tools = ToolRegistry::new();

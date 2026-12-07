@@ -128,6 +128,7 @@ async fn test_reverse_request_permission_flow() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -135,6 +136,7 @@ async fn test_reverse_request_permission_flow() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();
@@ -250,6 +252,7 @@ async fn test_mid_ask_survives_status() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -257,6 +260,7 @@ async fn test_mid_ask_survives_status() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();
@@ -379,6 +383,7 @@ async fn test_mid_ask_cancel_exits() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -386,6 +391,7 @@ async fn test_mid_ask_cancel_exits() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();
@@ -503,6 +509,7 @@ async fn test_mid_cancel_multi_approval() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -510,6 +517,7 @@ async fn test_mid_cancel_multi_approval() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();

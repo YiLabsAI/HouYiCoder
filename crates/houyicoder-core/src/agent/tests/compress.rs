@@ -145,6 +145,7 @@ impl SmallWindowProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
             caps: ModelCapabilities {
                 streaming: true,
@@ -443,6 +444,7 @@ impl CannedSaver {
                 ],
                 usage: Usage::default(),
                 model: "test".to_string(),
+                finish_reason: None,
             }
         } else {
             CompletionResponse {
@@ -451,6 +453,7 @@ impl CannedSaver {
                 }],
                 usage: Usage::default(),
                 model: "test".to_string(),
+                finish_reason: None,
             }
         }
     }
@@ -704,6 +707,7 @@ async fn test_run_max_turns_reached() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();

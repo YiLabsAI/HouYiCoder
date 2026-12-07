@@ -53,6 +53,7 @@ fn response() -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".to_string(),
+        finish_reason: None,
     }
 }
 

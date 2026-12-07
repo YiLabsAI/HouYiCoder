@@ -46,6 +46,7 @@ fn response(output: Vec<OutputItem>) -> CompletionResponse {
         output,
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -251,6 +252,7 @@ async fn test_spans_reach_the_event() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }]));
     let session = SessionId::new();
     runner

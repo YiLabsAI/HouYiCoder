@@ -51,6 +51,7 @@ impl RecordingProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".to_string(),
+                finish_reason: None,
             },
             seen,
         }
@@ -209,6 +210,7 @@ async fn test_loop_uses_assembled_messages() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -216,6 +218,7 @@ async fn test_loop_uses_assembled_messages() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let provider = Arc::new(InputRecordingProvider::new(responses, seen.clone()));
@@ -305,6 +308,7 @@ async fn test_loop_applies_manifest() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider = Arc::new(InputRecordingProvider::new(vec![response], seen.clone()));
     let runner = Runner::new(
@@ -464,6 +468,7 @@ async fn test_cache_policy_applied_live() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         seen: seen.clone(),
     });
@@ -538,6 +543,7 @@ async fn test_no_cache_drops_breakpoints() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         seen: seen.clone(),
     });

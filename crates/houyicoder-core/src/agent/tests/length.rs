@@ -42,6 +42,7 @@ impl ModelProvider for RawProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -83,6 +84,7 @@ impl ModelProvider for ScriptRawProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -341,6 +343,7 @@ impl ModelProvider for CutThenHangingProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }

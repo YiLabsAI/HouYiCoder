@@ -179,6 +179,7 @@ async fn test_ceiling_spares_the_turn() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }],
         5_000,
     ));
@@ -217,6 +218,7 @@ async fn test_detached_child_respects_ceiling() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }],
         5_000,
     ));

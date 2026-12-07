@@ -87,6 +87,7 @@ fn delayed_server(session: EngineSessionId, delay_ms: u64) -> (Server, Arc<Runne
                 }],
                 usage: Default::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
             CompletionResponse {
                 output: vec![OutputItem::Text {
@@ -94,6 +95,7 @@ fn delayed_server(session: EngineSessionId, delay_ms: u64) -> (Server, Arc<Runne
                 }],
                 usage: Default::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
         ],
         delay_ms,

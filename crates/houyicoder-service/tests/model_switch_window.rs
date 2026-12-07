@@ -56,6 +56,7 @@ impl WindowlessProvider {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     }
 }

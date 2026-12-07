@@ -56,6 +56,7 @@ fn runner_with_reserved_hook() -> (Runner, Arc<Mutex<Vec<HookEvent>>>) {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     )
@@ -71,6 +72,7 @@ fn runner_no_hooks() -> Runner {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     )

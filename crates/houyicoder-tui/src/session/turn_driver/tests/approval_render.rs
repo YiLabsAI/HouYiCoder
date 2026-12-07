@@ -94,6 +94,7 @@ fn multiline_call_then_reply() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -101,6 +102,7 @@ fn multiline_call_then_reply() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]
 }

@@ -81,6 +81,7 @@ async fn test_abort_in_tool_dispatch() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -217,6 +218,7 @@ async fn test_abort_stops_approved_batch() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let started = Arc::new(Notify::new());
@@ -336,6 +338,7 @@ async fn test_parallel_batch_streams() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let resp2 = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -343,6 +346,7 @@ async fn test_parallel_batch_streams() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp1, resp2]));
     let mut tools = ToolRegistry::new();

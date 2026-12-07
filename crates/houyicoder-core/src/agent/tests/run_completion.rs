@@ -543,6 +543,7 @@ async fn test_stopped_run_records_end() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let started = Arc::new(Notify::new());
     let mut tools = ToolRegistry::new();
@@ -592,6 +593,7 @@ async fn test_incomplete_todos_continue() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let resp2 = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -599,6 +601,7 @@ async fn test_incomplete_todos_continue() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let resp3 = CompletionResponse {
         output: vec![OutputItem::ToolCall {
@@ -613,6 +616,7 @@ async fn test_incomplete_todos_continue() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let resp4 = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -620,6 +624,7 @@ async fn test_incomplete_todos_continue() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
 
     let mut tools = ToolRegistry::new();

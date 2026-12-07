@@ -105,6 +105,7 @@ pub fn runner_and_host() -> (Arc<Runner>, SessionId, Arc<SessionHost>) {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -112,6 +113,7 @@ pub fn runner_and_host() -> (Arc<Runner>, SessionId, Arc<SessionHost>) {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();
@@ -394,6 +396,7 @@ async fn test_reconnect_batch_preserves_decided() {
             .collect::<Vec<_>>(),
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -401,6 +404,7 @@ async fn test_reconnect_batch_preserves_decided() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();
@@ -577,6 +581,7 @@ fn runner_with_noop() -> (Arc<Runner>, SessionId, Arc<SessionHost>) {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -584,6 +589,7 @@ fn runner_with_noop() -> (Arc<Runner>, SessionId, Arc<SessionHost>) {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();
@@ -718,6 +724,7 @@ async fn test_during_run_inject_caught() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -725,6 +732,7 @@ async fn test_during_run_inject_caught() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let mut tools = ToolRegistry::new();

@@ -336,6 +336,7 @@ fn one_tool_call_response(call_id: &str, tool: &str) -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -344,6 +345,7 @@ fn one_text_response(text: &str) -> CompletionResponse {
         output: vec![OutputItem::Text { text: text.into() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -716,6 +718,7 @@ async fn test_completion_record_precedes_response() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }],
     )
     .await;

@@ -378,6 +378,7 @@ async fn test_pending_edit_skips_bash() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first]));
     let runner = runner_with(provider, tools);
@@ -422,6 +423,7 @@ async fn test_unrunnable_edit_skips_bash() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -429,6 +431,7 @@ async fn test_unrunnable_edit_skips_bash() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let runner = runner_with(provider, tools);
@@ -468,6 +471,7 @@ async fn test_blocked_edit_skips_bash() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -475,6 +479,7 @@ async fn test_blocked_edit_skips_bash() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -518,6 +523,7 @@ async fn test_pending_edit_raises_both() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -525,6 +531,7 @@ async fn test_pending_edit_raises_both() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let runner = runner_with(provider, tools);
@@ -591,6 +598,7 @@ async fn test_unknown_edit_skips_bash() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -598,6 +606,7 @@ async fn test_unknown_edit_skips_bash() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let runner = runner_with(provider, tools);
@@ -637,6 +646,7 @@ async fn test_failed_edit_drops_check() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -644,6 +654,7 @@ async fn test_failed_edit_drops_check() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let runner = runner_with(provider, tools);

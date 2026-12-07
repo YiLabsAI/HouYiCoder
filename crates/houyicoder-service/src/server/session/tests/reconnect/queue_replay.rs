@@ -19,6 +19,7 @@ async fn test_reconnect_replays_queued_input() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::ToolCall {
@@ -28,6 +29,7 @@ async fn test_reconnect_replays_queued_input() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -35,6 +37,7 @@ async fn test_reconnect_replays_queued_input() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let mut tools = ToolRegistry::new();

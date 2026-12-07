@@ -74,6 +74,7 @@ fn response(output: Vec<OutputItem>) -> CompletionResponse {
         output,
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 

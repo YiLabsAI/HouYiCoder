@@ -169,6 +169,7 @@ fn edit_then_check() -> CompletionResponse {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -180,6 +181,7 @@ fn done() -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 

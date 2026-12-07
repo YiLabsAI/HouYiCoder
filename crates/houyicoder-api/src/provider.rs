@@ -53,6 +53,10 @@ pub fn stream_from_response(
     resp: CompletionResponse,
 ) -> PStream<'static, Result<LlmEvent, ProviderError>> {
     let usage = resp.usage;
+    // Carry the provider's own stop reason through to the synthesized finish
+    // events. An omitted reason is read as a natural stop, so a provider that
+    // reports nothing produces the same finish stream as an explicit stop.
+    let reason = resp.finish_reason.unwrap_or_else(|| "stop".into());
     // Test affordance: an inter-chunk delay so the stub run stays in-flight
     // long enough for PTY UI tests to drive mid-run keys (e.g. a Shift+Tab
     // mode cycle while agent_busy). Only active when the stub delay env is
@@ -105,11 +109,11 @@ pub fn stream_from_response(
         }
         yield Ok(LlmEvent::StepFinish {
             index: 0,
-            reason: "stop".into(),
+            reason: reason.clone(),
             usage: None,
         });
         yield Ok(LlmEvent::Finish {
-            reason: "stop".into(),
+            reason,
             usage: Some(usage),
         });
     };

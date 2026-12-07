@@ -72,6 +72,7 @@ async fn test_llm_summarizer_produces_summary() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![resp]));
     let summarizer = LlmSummarizer::new(provider, "test".into());
@@ -102,6 +103,7 @@ impl CaptureProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
         }
     }
@@ -233,6 +235,7 @@ async fn test_llm_fallback_no_text() {
         output: vec![],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![resp]));
     let summarizer = LlmSummarizer::new(provider, "test".into());

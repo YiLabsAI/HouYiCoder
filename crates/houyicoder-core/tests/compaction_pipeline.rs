@@ -41,6 +41,7 @@ impl ModelProvider for CannedProvider {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         };
         Box::pin(async move { Ok(resp) })
     }
@@ -49,6 +50,7 @@ impl ModelProvider for CannedProvider {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         };
         stream_from_response(resp)
     }
@@ -456,6 +458,7 @@ impl ModelProvider for SmallWindowProvider {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         };
         Box::pin(async move { Ok(resp) })
     }
@@ -466,6 +469,7 @@ impl ModelProvider for SmallWindowProvider {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         };
         stream_from_response(resp)
     }

@@ -309,6 +309,7 @@ impl ModelProvider for GateProvider {
                 }],
                 usage: Usage::default(),
                 model: "stub".to_string(),
+                finish_reason: None,
             })
         })
     }

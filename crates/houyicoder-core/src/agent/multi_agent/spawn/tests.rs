@@ -362,6 +362,7 @@ async fn test_spawn_publishes_progress() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let resp2 = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -373,6 +374,7 @@ async fn test_spawn_publishes_progress() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![resp1, resp2]));
     let mut req = req_at_depth(parent_sid, store, provider, 0);
@@ -489,6 +491,7 @@ async fn test_inbox_drained_at_boundary() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let turn2 = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -496,6 +499,7 @@ async fn test_inbox_drained_at_boundary() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![turn1, turn2]));
     let mut req = req_at_depth(parent_sid, store.clone(), provider, 0);

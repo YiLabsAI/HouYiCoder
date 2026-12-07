@@ -60,6 +60,7 @@ impl ModelProvider for StubGateProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -73,6 +74,7 @@ impl ModelProvider for StubGateProvider {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         })
     }
     fn capabilities(&self) -> ModelCapabilities {

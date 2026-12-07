@@ -6,18 +6,10 @@
 use houyicoder_context::TruncationSignal;
 use houyicoder_protocol::llm::Usage;
 
-/// Whether a provider finish reason means the reply was cut at the output
-/// token cap. Providers spell it differently: OpenAI-compatible endpoints
-/// say length, Anthropic-shaped replies say max_tokens, Gemini says
-/// MAX_TOKENS (with variants like max_output_tokens seen from gateways).
-/// Matched case-insensitively so the recovery loop keys on the meaning, not
-/// one provider's spelling.
-pub(crate) fn is_length_reason(reason: &str) -> bool {
-    matches!(
-        reason.to_ascii_lowercase().as_str(),
-        "length" | "max_tokens" | "max_output_tokens" | "model_length"
-    )
-}
+/// The length-reason predicate is defined once in the protocol crate and
+/// reused here, so the streaming and non-streaming paths agree on what a
+/// truncated finish looks like.
+pub(crate) use houyicoder_protocol::llm::is_length_reason;
 
 /// Which silent-truncation signal fired for the folded turn state, or None
 /// when no signal fired. Computed once so the drive loop both synthesizes

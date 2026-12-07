@@ -319,6 +319,7 @@ fn text_response(text: &str) -> CompletionResponse {
         output: vec![OutputItem::Text { text: text.into() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -331,6 +332,7 @@ fn tool_call_response(name: &str, input: Value) -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 

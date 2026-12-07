@@ -132,6 +132,7 @@ fn scripted(n: usize, quote: &str) -> CompletionResponse {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     } else {
         CompletionResponse {
@@ -140,6 +141,7 @@ fn scripted(n: usize, quote: &str) -> CompletionResponse {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     }
 }
@@ -158,6 +160,7 @@ impl ModelProvider for ErrorProvider {
             output: vec![],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         })
     }
     fn capabilities(&self) -> ModelCapabilities {
@@ -216,6 +219,7 @@ fn scripted_main(n: usize, quote: &str) -> CompletionResponse {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     } else {
         CompletionResponse {
@@ -224,6 +228,7 @@ fn scripted_main(n: usize, quote: &str) -> CompletionResponse {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     }
 }
@@ -984,6 +989,7 @@ impl ModelProvider for RecordingProvider {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         })
     }
     fn complete(
@@ -997,6 +1003,7 @@ impl ModelProvider for RecordingProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -1203,6 +1210,7 @@ fn probe_response(n: usize) -> CompletionResponse {
         output,
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -1378,6 +1386,7 @@ impl SeqPipelineProvider {
                 }],
                 usage: Usage::default(),
                 model: "seq".into(),
+                finish_reason: None,
             },
             3 => {
                 if format!("{:?}", req.input).contains("extracted-rule") {
@@ -1396,6 +1405,7 @@ impl SeqPipelineProvider {
                     }],
                     usage: Usage::default(),
                     model: "seq".into(),
+                    finish_reason: None,
                 }
             }
             _ => CompletionResponse {
@@ -1404,6 +1414,7 @@ impl SeqPipelineProvider {
                 }],
                 usage: Usage::default(),
                 model: "seq".into(),
+                finish_reason: None,
             },
         }
     }

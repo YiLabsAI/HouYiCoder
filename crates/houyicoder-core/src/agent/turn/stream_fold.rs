@@ -64,6 +64,7 @@ impl StreamFold {
             output,
             usage: self.usage,
             model,
+            finish_reason: self.finish_reason,
         }
     }
 }

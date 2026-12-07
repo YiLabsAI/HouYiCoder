@@ -99,6 +99,7 @@ fn scripted_response(n: usize) -> CompletionResponse {
             ],
             usage: Usage::default(),
             model: "test".to_string(),
+            finish_reason: None,
         }
     } else {
         CompletionResponse {
@@ -107,6 +108,7 @@ fn scripted_response(n: usize) -> CompletionResponse {
             }],
             usage: Usage::default(),
             model: "test".to_string(),
+            finish_reason: None,
         }
     }
 }

@@ -44,6 +44,7 @@ impl ModelProvider for CapturingChildProvider {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         };
         Box::pin(async move { Ok(resp) })
     }
@@ -55,6 +56,7 @@ impl ModelProvider for CapturingChildProvider {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         })
     }
     fn capabilities(&self) -> ModelCapabilities {

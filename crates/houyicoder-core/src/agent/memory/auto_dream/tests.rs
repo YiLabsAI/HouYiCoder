@@ -484,6 +484,7 @@ fn scripted(n: usize) -> CompletionResponse {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     } else {
         CompletionResponse {
@@ -492,6 +493,7 @@ fn scripted(n: usize) -> CompletionResponse {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     }
 }

@@ -993,6 +993,7 @@ async fn test_break_sees_seeded_clock() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let runner = Runner::new(
         store.clone(),

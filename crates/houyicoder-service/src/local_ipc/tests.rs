@@ -226,6 +226,7 @@ impl ModelProvider for StreamingProvider {
                 output: vec![OutputItem::Text { text }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }

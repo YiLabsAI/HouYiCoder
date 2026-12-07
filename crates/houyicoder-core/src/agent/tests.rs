@@ -126,6 +126,7 @@ async fn test_run_tool_then_final() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -133,6 +134,7 @@ async fn test_run_tool_then_final() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));
@@ -172,6 +174,7 @@ async fn test_run_budget_stops_turn() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -213,6 +216,7 @@ async fn test_budget_scoped_to_run() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -247,6 +251,7 @@ async fn test_run_unknown_tool_error() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![
         resp,
@@ -254,6 +259,7 @@ async fn test_run_unknown_tool_error() {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let runner = runner_with(p, ToolRegistry::new());
@@ -274,6 +280,7 @@ async fn test_empty_turn_runs_again() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -281,6 +288,7 @@ async fn test_empty_turn_runs_again() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));
@@ -308,6 +316,7 @@ async fn test_resume_preserves_turn_budget() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -355,6 +364,7 @@ async fn test_max_turns_resets() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -406,6 +416,7 @@ async fn test_max_turns_scope() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let tool = CompletionResponse {
         output: vec![OutputItem::ToolCall {
@@ -415,6 +426,7 @@ async fn test_max_turns_scope() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![text, tool]));
     let mut tools = ToolRegistry::new();
@@ -461,6 +473,7 @@ async fn test_resume_appends_rejection() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -468,6 +481,7 @@ async fn test_resume_appends_rejection() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));
@@ -515,6 +529,7 @@ pub(crate) fn guarded_runner(store: Arc<SessionStore>) -> Runner {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let mut tools = ToolRegistry::new();
     tools.register(Arc::new(GuardedTool::new()));
@@ -627,6 +642,7 @@ async fn test_resume_partial_interrupts() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -688,6 +704,7 @@ async fn test_resume_emits_final_completion() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -695,6 +712,7 @@ async fn test_resume_emits_final_completion() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));
@@ -778,6 +796,7 @@ async fn test_resume_empty_interrupts() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -824,6 +843,7 @@ async fn test_resume_drains_queue() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -831,6 +851,7 @@ async fn test_resume_drains_queue() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));
@@ -987,6 +1008,7 @@ impl ModelProvider for HangingProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -1150,6 +1172,7 @@ async fn test_parent_keeps_turn_budget() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let runner = Runner::new(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),

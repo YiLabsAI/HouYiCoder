@@ -41,6 +41,7 @@ async fn test_ask_question_resume_answer() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -48,6 +49,7 @@ async fn test_ask_question_resume_answer() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));

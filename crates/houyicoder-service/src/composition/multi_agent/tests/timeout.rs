@@ -30,6 +30,7 @@ async fn test_runtime_floors_short_timeout() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }],
         1_100,
     ));
@@ -73,6 +74,7 @@ async fn test_ceiling_stops_child() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }],
         5_000,
     ));
@@ -218,6 +220,7 @@ async fn test_stalled_tool_wraps_up() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::ToolCall {
@@ -227,6 +230,7 @@ async fn test_stalled_tool_wraps_up() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -234,6 +238,7 @@ async fn test_stalled_tool_wraps_up() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let mut tools = ToolRegistry::new();
@@ -316,6 +321,7 @@ async fn test_silent_progress_tool_survives() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -323,6 +329,7 @@ async fn test_silent_progress_tool_survives() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let mut tools = ToolRegistry::new();
@@ -403,6 +410,7 @@ async fn test_subagent_return_records_metrics() {
                 provenance: UsageProvenance::ALL_REPORTED,
             },
             model: "test".into(),
+            finish_reason: None,
         }]));
     run_for_metrics(
         Arc::clone(&store),
@@ -422,6 +430,7 @@ async fn test_subagent_return_records_metrics() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -429,6 +438,7 @@ async fn test_subagent_return_records_metrics() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let mut tools = ToolRegistry::new();
@@ -537,6 +547,7 @@ async fn test_rescue_requires_new_text() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }]));
     let mut tools = ToolRegistry::new();
     tools.register(Arc::new(HungTool));

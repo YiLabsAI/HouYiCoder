@@ -115,6 +115,7 @@ async fn test_unknown_tool_error_object() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![
         resp,
@@ -122,6 +123,7 @@ async fn test_unknown_tool_error_object() {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let runner = runner_with(p, ToolRegistry::new());
@@ -148,6 +150,7 @@ async fn test_baseline_error_carries_prefix() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![
         resp,
@@ -155,6 +158,7 @@ async fn test_baseline_error_carries_prefix() {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let mut tools = ToolRegistry::new();
@@ -183,11 +187,13 @@ async fn test_baseline_rejected_approval() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text { text: "ok".into() }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));

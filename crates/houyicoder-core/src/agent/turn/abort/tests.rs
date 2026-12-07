@@ -17,6 +17,7 @@ fn stub_runner() -> Runner {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     )

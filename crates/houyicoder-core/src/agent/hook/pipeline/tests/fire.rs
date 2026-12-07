@@ -125,6 +125,7 @@ fn deny_runner() -> (Runner, SessionId, Arc<AtomicU8>) {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -132,6 +133,7 @@ fn deny_runner() -> (Runner, SessionId, Arc<AtomicU8>) {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -258,6 +260,7 @@ async fn test_pre_tool_use_observe() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -265,6 +268,7 @@ async fn test_pre_tool_use_observe() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -301,6 +305,7 @@ async fn test_no_registry_no_fire() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -308,6 +313,7 @@ async fn test_no_registry_no_fire() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let runner = runner_with(provider, tools);
@@ -407,6 +413,7 @@ async fn test_pre_tool_use_feedback() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -414,6 +421,7 @@ async fn test_pre_tool_use_feedback() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -475,6 +483,7 @@ async fn test_pre_tool_use_ask() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -482,6 +491,7 @@ async fn test_pre_tool_use_ask() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -535,6 +545,7 @@ async fn test_post_tool_use_fires() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -542,6 +553,7 @@ async fn test_post_tool_use_fires() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -578,6 +590,7 @@ async fn test_recover_turn_not_reexecute() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider = Arc::new(FakeProvider::new(vec![final_text]));
     let runner = runner_with(provider, tools);
@@ -665,6 +678,7 @@ async fn test_recover_reply_not_reexecute() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider = Arc::new(FakeProvider::new(vec![final_text]));
     let runner = runner_with(provider, tools);
@@ -792,6 +806,7 @@ async fn test_deny_records_gate_violation() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -799,6 +814,7 @@ async fn test_deny_records_gate_violation() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();
@@ -887,6 +903,7 @@ async fn test_rule_key_skips_prose() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -894,6 +911,7 @@ async fn test_rule_key_skips_prose() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
     let registry = HookRegistry::new();

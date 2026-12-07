@@ -399,3 +399,97 @@ fn test_error_display_sentence() {
         );
     }
 }
+
+#[test]
+fn test_length_reason_variants() {
+    for reason in [
+        "length",
+        "max_tokens",
+        "MAX_TOKENS",
+        "max_output_tokens",
+        "model_length",
+    ] {
+        assert!(
+            is_length_reason(reason),
+            "expected a length reason: {reason}"
+        );
+    }
+    for reason in ["stop", "tool_calls", "end_turn"] {
+        assert!(!is_length_reason(reason), "not a length reason: {reason}");
+    }
+}
+
+#[test]
+fn test_missing_reason_defaults() {
+    // A response logged before the field existed carries no finish_reason
+    // key; it must deserialize with finish_reason None rather than fail.
+    let json = r#"{"output":[],"usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0,"non_cached_input_tokens":0,"cache_read_input_tokens":0,"cache_write_input_tokens":0,"reasoning_tokens":0},"model":"m"}"#;
+    let resp: CompletionResponse = serde_json::from_str(json).unwrap();
+    assert_eq!(resp.finish_reason, None);
+}
+
+#[test]
+fn test_truncated_explicit_length() {
+    let resp = CompletionResponse {
+        finish_reason: Some("length".into()),
+        ..Default::default()
+    };
+    assert!(resp.is_truncated(Some(256)));
+}
+
+#[test]
+fn test_stop_overrides_cap() {
+    // An explicit natural stop wins even when the output count reaches the
+    // requested cap: the provider told us it finished, so trust it.
+    let mut resp = CompletionResponse {
+        finish_reason: Some("stop".into()),
+        ..Default::default()
+    };
+    resp.usage.output_tokens = 256;
+    assert!(!resp.is_truncated(Some(256)));
+}
+
+#[test]
+fn test_cap_detects_truncation() {
+    let mut at_cap = CompletionResponse::default();
+    at_cap.usage.output_tokens = 256;
+    assert!(at_cap.is_truncated(Some(256)));
+
+    let mut one_below = CompletionResponse::default();
+    one_below.usage.output_tokens = 255;
+    assert!(!one_below.is_truncated(Some(256)));
+
+    let mut under_cap = CompletionResponse::default();
+    under_cap.usage.output_tokens = 10;
+    assert!(!under_cap.is_truncated(Some(256)));
+}
+
+#[test]
+fn test_zero_cap_never_truncates() {
+    // A zero ceiling means "no cap requested", so even a full-looking count
+    // must not read as a cut.
+    let mut resp = CompletionResponse::default();
+    resp.usage.output_tokens = 500;
+    assert!(!resp.is_truncated(Some(0)));
+}
+
+#[test]
+fn test_empty_reason_not_truncated() {
+    // The parser strips an empty provider string to None, so this shape never
+    // reaches production. If one is built by hand it reads as an explicit
+    // non-length reason and the cap check does not fire, matching how any
+    // explicit stop reason suppresses the fallback.
+    let mut resp = CompletionResponse {
+        finish_reason: Some(String::new()),
+        ..Default::default()
+    };
+    resp.usage.output_tokens = 256;
+    assert!(!resp.is_truncated(Some(256)));
+}
+
+#[test]
+fn test_no_cap_never_truncates() {
+    let mut resp = CompletionResponse::default();
+    resp.usage.output_tokens = 1000;
+    assert!(!resp.is_truncated(None));
+}

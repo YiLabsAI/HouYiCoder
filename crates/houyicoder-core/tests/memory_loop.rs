@@ -156,6 +156,7 @@ impl ModelProvider for FinalResponseProvider {
             }],
             usage: Usage::default(),
             model: "test".to_string(),
+            finish_reason: None,
         };
         Box::pin(async move { Ok(resp) })
     }
@@ -168,6 +169,7 @@ impl ModelProvider for FinalResponseProvider {
             }],
             usage: Usage::default(),
             model: "test".to_string(),
+            finish_reason: None,
         })
     }
 
@@ -505,6 +507,7 @@ impl FailureStepModel {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             }
         } else {
             CompletionResponse {
@@ -513,6 +516,7 @@ impl FailureStepModel {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             }
         }
     }

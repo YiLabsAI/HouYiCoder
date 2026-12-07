@@ -51,6 +51,7 @@ fn server_with_bus() -> (Server, Arc<AgentBus>, EngineSessionId) {
             }],
             usage: Default::default(),
             model: "test".into(),
+            finish_reason: None,
         }],
         1500,
     );

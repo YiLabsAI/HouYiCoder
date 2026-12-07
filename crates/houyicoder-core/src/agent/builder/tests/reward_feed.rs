@@ -147,6 +147,7 @@ fn shipped_memory_runner(store: Arc<SessionStore>) -> Runner {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let responses = vec![
         call("c1", "guarded", serde_json::json!({})),
@@ -166,6 +167,7 @@ fn shipped_memory_runner(store: Arc<SessionStore>) -> Runner {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     Runner::new(

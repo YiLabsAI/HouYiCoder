@@ -32,6 +32,7 @@ fn test_reasoning_streams_and_persists() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
@@ -87,6 +88,7 @@ fn test_run_row_from_record() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
@@ -141,6 +143,7 @@ fn test_streamed_tail_survives_done() {
         output: vec![OutputItem::Text { text: full.clone() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
@@ -670,6 +673,7 @@ fn test_batch_keeps_tail() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -677,6 +681,7 @@ fn test_batch_keeps_tail() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let mut tools = ToolRegistry::new();
@@ -737,6 +742,7 @@ fn test_batch_delivers_via_drain() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let done = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -744,6 +750,7 @@ fn test_batch_delivers_via_drain() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider = Arc::new(FakeProvider::new_with_delay(
         vec![tool_call("c1"), tool_call("c2"), done],

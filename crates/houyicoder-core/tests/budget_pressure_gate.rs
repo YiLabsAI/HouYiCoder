@@ -85,6 +85,7 @@ async fn test_injected_messages_no_pressure() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         });
     }
     responses.push(CompletionResponse {
@@ -93,6 +94,7 @@ async fn test_injected_messages_no_pressure() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     });
 
     let provider = Arc::new(ScriptCapturingProvider::new(responses, seen.clone()));

@@ -324,6 +324,7 @@ async fn test_runner_gate_skips_interrupt() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();

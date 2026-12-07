@@ -32,6 +32,7 @@ fn usage_response() -> CompletionResponse {
             ..Default::default()
         },
         model: "stub-model".into(),
+        finish_reason: None,
     }
 }
 
@@ -146,6 +147,7 @@ async fn test_usage_one_per_turn() {
             ..Default::default()
         },
         model: "stub-model".into(),
+        finish_reason: None,
     };
     let final_turn = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -162,6 +164,7 @@ async fn test_usage_one_per_turn() {
             ..Default::default()
         },
         model: "stub-model".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![tool_turn, final_turn]));
     let mut tools = ToolRegistry::new();
@@ -376,6 +379,7 @@ fn guarded_then_answer() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "stub-model".into(),
+            finish_reason: None,
         },
         usage_response(),
     ]

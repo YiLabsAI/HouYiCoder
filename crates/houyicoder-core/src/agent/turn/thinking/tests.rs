@@ -78,6 +78,7 @@ async fn test_thinking_persists_with_reasoning() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }]));
     let runner = runner(p);
     let session = SessionId::new();

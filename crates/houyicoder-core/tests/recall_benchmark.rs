@@ -105,6 +105,7 @@ fn done_response() -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "stub".to_string(),
+        finish_reason: None,
     }
 }
 

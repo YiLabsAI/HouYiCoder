@@ -111,6 +111,7 @@ async fn test_loop_bash() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -118,6 +119,7 @@ async fn test_loop_bash() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let provider = Arc::new(FakeProvider::new(responses));
@@ -218,6 +220,7 @@ async fn test_abort_kills_bash() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }];
     let provider = Arc::new(FakeProvider::new(responses));
     let session: Arc<dyn SandboxSession> = Arc::new(MacSeatbeltSession::new().expect("seatbelt"));

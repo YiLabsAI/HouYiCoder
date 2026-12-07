@@ -213,6 +213,7 @@ fn boom_call_then_reply() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -220,6 +221,7 @@ fn boom_call_then_reply() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]
 }
@@ -585,6 +587,7 @@ fn test_spawn_run_interruption() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut tools = ToolRegistry::new();
@@ -660,6 +663,7 @@ fn test_resume_after_approval() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -667,6 +671,7 @@ fn test_resume_after_approval() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));

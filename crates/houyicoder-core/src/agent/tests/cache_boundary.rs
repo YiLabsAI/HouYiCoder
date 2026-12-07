@@ -33,6 +33,7 @@ impl BoundaryCapture {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     }
 }

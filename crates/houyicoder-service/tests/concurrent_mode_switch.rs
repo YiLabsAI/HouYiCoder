@@ -70,6 +70,7 @@ impl ModelProvider for BlockingProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -83,6 +84,7 @@ impl ModelProvider for BlockingProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             };
             stream_from_response(resp)
         })
@@ -143,6 +145,7 @@ impl ModelProvider for TwoPhaseProvider {
                     }],
                     usage: Usage::default(),
                     model: "test".into(),
+                    finish_reason: None,
                 })
             })
         } else {
@@ -155,6 +158,7 @@ impl ModelProvider for TwoPhaseProvider {
                     }],
                     usage: Usage::default(),
                     model: "test".into(),
+                    finish_reason: None,
                 })
             })
         }
@@ -170,6 +174,7 @@ impl ModelProvider for TwoPhaseProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             };
             stream_from_response(resp)
         } else {
@@ -182,6 +187,7 @@ impl ModelProvider for TwoPhaseProvider {
                     }],
                     usage: Usage::default(),
                     model: "test".into(),
+                    finish_reason: None,
                 };
                 stream_from_response(resp)
             })

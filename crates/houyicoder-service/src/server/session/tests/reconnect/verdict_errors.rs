@@ -179,6 +179,7 @@ async fn test_reemit_wrong_payload_fails() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -186,6 +187,7 @@ async fn test_reemit_wrong_payload_fails() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let mut tools = ToolRegistry::new();
@@ -245,6 +247,7 @@ async fn test_client_closed_during_resume() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::ToolCall {
@@ -254,6 +257,7 @@ async fn test_client_closed_during_resume() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -261,6 +265,7 @@ async fn test_client_closed_during_resume() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let mut tools = ToolRegistry::new();

@@ -573,6 +573,7 @@ fn tool_call_response(tool: &str) -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -583,6 +584,7 @@ fn final_response() -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 

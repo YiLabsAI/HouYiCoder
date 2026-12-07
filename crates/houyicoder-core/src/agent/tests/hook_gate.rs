@@ -85,6 +85,7 @@ fn call_then_answer() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -92,6 +93,7 @@ fn call_then_answer() -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]
 }

@@ -51,6 +51,7 @@ impl ModelProvider for GateProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".to_string(),
+                finish_reason: None,
             })
         })
     }

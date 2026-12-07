@@ -63,6 +63,7 @@ fn test_one_at_a_time() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -70,6 +71,7 @@ fn test_one_at_a_time() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let p = Arc::new(FakeProvider::new(responses));
@@ -289,6 +291,7 @@ fn test_approval_pretext_survives_rebuild() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }];
     let p = Arc::new(FakeProvider::new(responses));
     let mut tools = ToolRegistry::new();
@@ -340,6 +343,7 @@ fn test_status_snapshot_accumulates_live() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
@@ -1133,6 +1137,7 @@ fn test_clear_drops_context_cache() {
             ..Usage::default()
         },
         model: "test".into(),
+        finish_reason: None,
     };
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());

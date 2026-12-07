@@ -197,6 +197,7 @@ fn text_response(text: &str) -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -361,6 +362,7 @@ fn test_delegation_displaces_child() {
                 output: vec![agent_tool_call("ag1", "explore", SUB_TASK, "auth audit")],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
             text_response("done"),
             text_response("summary"),
@@ -452,6 +454,7 @@ fn test_gate_catches_undisplaced() {
                 output: vec![agent_tool_call("ag1", "explore", SUB_TASK, "auth audit")],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
             text_response("done"),
             text_response("summary"),
@@ -485,6 +488,7 @@ fn test_gate_catches_missing_result() {
                 output: vec![agent_tool_call("ag1", "explore", SUB_TASK, "auth audit")],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             },
             text_response("done"),
             text_response("summary"),

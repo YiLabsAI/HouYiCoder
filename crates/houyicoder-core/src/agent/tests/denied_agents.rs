@@ -103,6 +103,7 @@ fn two_response_script() -> Arc<dyn ModelProvider> {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -110,6 +111,7 @@ fn two_response_script() -> Arc<dyn ModelProvider> {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     Arc::new(FakeProvider::new(vec![first, second]))
 }

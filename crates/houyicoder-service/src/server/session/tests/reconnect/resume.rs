@@ -19,6 +19,7 @@ async fn test_reconnect_resumes_interruption() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let final_text = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -26,6 +27,7 @@ async fn test_reconnect_resumes_interruption() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let responses = vec![tool_call("toolu_1"), tool_call("toolu_2"), final_text];
     let mut tools = ToolRegistry::new();
@@ -117,6 +119,7 @@ async fn test_unanswered_reemit_counts_card() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let responses = vec![tool_call("toolu_1"), tool_call("toolu_2")];
     let mut tools = ToolRegistry::new();
@@ -183,6 +186,7 @@ async fn test_deny_verdict_completes_run() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -190,6 +194,7 @@ async fn test_deny_verdict_completes_run() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let mut tools = ToolRegistry::new();
     tools.register(Arc::new(ApprovableTool));

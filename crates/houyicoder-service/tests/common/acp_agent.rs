@@ -97,6 +97,7 @@ impl ModelProvider for HangingProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }

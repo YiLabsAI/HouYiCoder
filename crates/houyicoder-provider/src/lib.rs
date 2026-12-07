@@ -110,6 +110,7 @@ impl FakeProvider {
             }],
             usage: Usage::default(),
             model: "test".to_string(),
+            finish_reason: None,
         }])
     }
 
@@ -123,6 +124,7 @@ impl FakeProvider {
                 output,
                 usage: Usage::default(),
                 model: "test".to_string(),
+                finish_reason: None,
             })
             .collect();
         Self::new(responses)

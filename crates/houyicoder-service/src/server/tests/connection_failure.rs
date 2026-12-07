@@ -221,6 +221,7 @@ fn serve_loop_tool_call(id: &str, name: &str) -> CompletionResponse {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -230,6 +231,7 @@ fn serve_loop_text(text: &str) -> CompletionResponse {
         output: vec![OutputItem::Text { text: text.into() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 

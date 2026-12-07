@@ -47,6 +47,7 @@ fn delayed_runner(delay_ms: u64) -> Arc<Runner> {
         output: vec![OutputItem::Text { text: "ok".into() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     Arc::new(Runner::new(
         store,

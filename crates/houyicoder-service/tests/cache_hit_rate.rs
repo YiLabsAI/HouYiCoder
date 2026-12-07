@@ -1250,6 +1250,7 @@ fn tool_call_response(model: &str, files: &[&str]) -> CompletionResponse {
             ..Default::default()
         },
         model: model.to_string(),
+        finish_reason: None,
     }
 }
 

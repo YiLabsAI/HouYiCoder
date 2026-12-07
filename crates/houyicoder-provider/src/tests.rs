@@ -39,6 +39,7 @@ fn test_has_tool_calls_detects() {
         ],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     assert!(resp.has_tool_calls());
 }

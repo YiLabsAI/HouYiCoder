@@ -51,6 +51,7 @@ async fn test_child_turn_cap_wins() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![
         call(1),
@@ -122,6 +123,7 @@ async fn test_turn_cap_wraps_up() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::ToolCall {
@@ -131,6 +133,7 @@ async fn test_turn_cap_wraps_up() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -138,6 +141,7 @@ async fn test_turn_cap_wraps_up() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
@@ -212,6 +216,7 @@ async fn test_single_turn_cap_wraps() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -219,6 +224,7 @@ async fn test_single_turn_cap_wraps() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]));
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));

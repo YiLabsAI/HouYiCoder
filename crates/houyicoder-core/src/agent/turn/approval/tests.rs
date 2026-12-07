@@ -149,6 +149,7 @@ async fn test_resume_runs_translation() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let answer = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -156,6 +157,7 @@ async fn test_resume_runs_translation() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let ran = Arc::new(Mutex::new(Vec::new()));
     let mut tools = ToolRegistry::new();

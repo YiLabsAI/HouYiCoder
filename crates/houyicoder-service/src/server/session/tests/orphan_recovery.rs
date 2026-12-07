@@ -78,6 +78,7 @@ async fn test_disconnect_orphan_repaired() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let final_text = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -85,6 +86,7 @@ async fn test_disconnect_orphan_repaired() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let provider: Arc<dyn ModelProvider> =
         Arc::new(FakeProvider::new(vec![tool_call("c1"), final_text]));

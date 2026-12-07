@@ -84,6 +84,7 @@ async fn test_inject_cancel_run_clear() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let run2_second = CompletionResponse {
         output: vec![OutputItem::Text {
@@ -91,6 +92,7 @@ async fn test_inject_cancel_run_clear() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let entered = Arc::new(Notify::new());
     let provider: Arc<dyn ModelProvider> = Arc::new(HangFirstThenScript::new(

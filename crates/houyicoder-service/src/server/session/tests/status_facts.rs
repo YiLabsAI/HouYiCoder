@@ -18,6 +18,7 @@ async fn test_reattach_reports_host_facts() {
         output: vec![OutputItem::Text { text: "ok".into() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }]));
     let mut runner = Runner::new(
         store,

@@ -741,6 +741,35 @@ fn test_parse_response_no_choices() {
 }
 
 #[test]
+fn test_parse_carries_finish_reason() {
+    // The raw stop reason lands on the response so the loop can tell a
+    // natural stop from a length cut without re-deriving it from usage.
+    for reason in ["length", "stop"] {
+        let json = json!({
+            "choices": [{
+                "message": {"role": "assistant", "content": "hi"},
+                "finish_reason": reason
+            }],
+        });
+        let resp = parse_response(&json, "m").unwrap();
+        assert_eq!(resp.finish_reason.as_deref(), Some(reason));
+    }
+}
+
+#[test]
+fn test_parse_null_reason_omits() {
+    // A null finish_reason reads as omitted, not as the string "null".
+    let json = json!({
+        "choices": [{
+            "message": {"role": "assistant", "content": "hi"},
+            "finish_reason": null
+        }],
+    });
+    let resp = parse_response(&json, "m").unwrap();
+    assert_eq!(resp.finish_reason, None);
+}
+
+#[test]
 fn test_classify_status_retryable_split() {
     // 429 → RateLimit (retryable); 5xx → ProviderInternal (retryable);
     // 408 → Network (retryable). 401 → Auth (not). 413 → ContextOverflow

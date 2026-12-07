@@ -509,14 +509,28 @@ pub enum OutputItem {
     },
 }
 
+/// Whether a provider finish reason means generation stopped at the output
+/// token ceiling rather than completing naturally. Different gateways spell
+/// the ceiling differently, so callers match through this predicate instead
+/// of checking a single provider string.
+pub fn is_length_reason(reason: &str) -> bool {
+    matches!(
+        reason.to_ascii_lowercase().as_str(),
+        "length" | "max_tokens" | "max_output_tokens" | "model_length"
+    )
+}
+
 /// A complete model response: the output items plus usage. The loop inspects
 /// the output for tool calls (has_tools_or_approvals_to_run → run_again,
 /// the run_again rule) and appends a SessionLogEntry to the session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CompletionResponse {
     pub output: Vec<OutputItem>,
     pub usage: Usage,
     pub model: String,
+    /// Raw stop reason reported by the provider, or None when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
 }
 
 impl CompletionResponse {
@@ -527,6 +541,29 @@ impl CompletionResponse {
         self.output
             .iter()
             .any(|o| matches!(o, OutputItem::ToolCall { .. }))
+    }
+
+    /// Whether the response hit the output token ceiling, either via an
+    /// explicit provider length reason or by exhausting the requested cap
+    /// when the provider omitted finish_reason.
+    ///
+    /// This serves the non-streaming callers (a recap, a rerank), where an
+    /// explicit stop is trusted even at the cap: the provider said it
+    /// finished. The streaming drive loop reads its own near-cap signal
+    /// separately and may flag a stop reason at the cap as truncation, so the
+    /// two are not meant to agree and should not be merged.
+    pub fn is_truncated(&self, max_output_tokens: Option<u32>) -> bool {
+        if self.finish_reason.as_deref().is_some_and(is_length_reason) {
+            return true;
+        }
+        if self.finish_reason.is_none()
+            && let Some(cap) = max_output_tokens
+            && cap > 0
+            && self.usage.output_tokens >= cap
+        {
+            return true;
+        }
+        false
     }
 }
 

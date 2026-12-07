@@ -92,6 +92,7 @@ fn text_response(text: &str) -> CompletionResponse {
         output: vec![OutputItem::Text { text: text.into() }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -108,6 +109,7 @@ fn tool_call_with_input(id: &str, name: &str, input: Value) -> CompletionRespons
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     }
 }
 
@@ -1063,6 +1065,7 @@ impl ModelProvider for StreamingProvider {
                 output: vec![OutputItem::Text { text }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -1423,6 +1426,7 @@ async fn test_lag_keeps_first_step() {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         text_response("second"),
     ]));

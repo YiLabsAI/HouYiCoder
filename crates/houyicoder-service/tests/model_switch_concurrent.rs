@@ -107,6 +107,7 @@ impl ModelProvider for RecordingProvider {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -139,6 +140,7 @@ impl ModelProvider for RecordingProvider {
                 output,
                 usage: Usage::default(),
                 model,
+                finish_reason: None,
             })
         })
         .flatten();

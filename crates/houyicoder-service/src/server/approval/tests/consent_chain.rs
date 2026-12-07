@@ -78,6 +78,7 @@ fn edit_completions(target: &Path) -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -85,6 +86,7 @@ fn edit_completions(target: &Path) -> Vec<CompletionResponse> {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         },
     ]
 }

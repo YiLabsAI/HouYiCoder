@@ -131,6 +131,7 @@ fn scripted_capture(n: usize, tool_name: &str) -> CompletionResponse {
             ],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     } else {
         CompletionResponse {
@@ -139,6 +140,7 @@ fn scripted_capture(n: usize, tool_name: &str) -> CompletionResponse {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }
     }
 }
@@ -268,6 +270,7 @@ async fn test_run_repairs_orphan_call() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     ));
@@ -673,6 +676,7 @@ async fn test_reconcile_noop_clean_log() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     ));

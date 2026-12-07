@@ -118,6 +118,7 @@ impl ModelProvider for FakeRawProvider {
                 output: vec![],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             })
         })
     }
@@ -228,6 +229,7 @@ async fn test_trace_substrate_pairs_calls() {
                 ..Default::default()
             },
             model: "test".into(),
+            finish_reason: None,
         },
         CompletionResponse {
             output: vec![OutputItem::Text {
@@ -242,6 +244,7 @@ async fn test_trace_substrate_pairs_calls() {
                 ..Default::default()
             },
             model: "test".into(),
+            finish_reason: None,
         },
     ];
     let provider = Arc::new(FakeProvider::new(responses));

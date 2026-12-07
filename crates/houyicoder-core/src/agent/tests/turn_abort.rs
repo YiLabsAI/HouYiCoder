@@ -81,6 +81,7 @@ async fn test_per_turn_abort_continues() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let inner = Arc::new(FakeProvider::new(vec![finish]));
     let provider = Arc::new(StallOnceProvider::new(inner));
@@ -181,6 +182,7 @@ async fn test_mid_stream_abort() {
         }],
         usage: Usage::default(),
         model: "test".into(),
+        finish_reason: None,
     };
     let inner = Arc::new(FakeProvider::new(vec![finish]));
     let provider = Arc::new(StallMidStreamProvider::new(inner));

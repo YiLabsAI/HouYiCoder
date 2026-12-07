@@ -30,6 +30,7 @@ async fn test_append_signals_cover_verdicts() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     );
@@ -175,6 +176,7 @@ async fn test_observe_error_warn_user() {
             }],
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         }])),
         ToolRegistry::new(),
     );

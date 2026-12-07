@@ -747,10 +747,16 @@ fn parse_response(json: &Value, model: &str) -> Result<CompletionResponse, Provi
         }
     }
     let usage = parse_usage(json.get("usage"));
+    let finish_reason = choice
+        .get("finish_reason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     Ok(CompletionResponse {
         output,
         usage,
         model: model.to_string(),
+        finish_reason,
     })
 }
 

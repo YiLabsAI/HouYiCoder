@@ -120,6 +120,7 @@ impl ModelProvider for RecapProvider {
                     ..Usage::default()
                 },
                 model: "small".to_string(),
+                finish_reason: None,
             })
         })
     }
