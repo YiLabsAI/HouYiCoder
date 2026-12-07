@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use houyicoder_api::memory::MemoryWriteOutcome;
+use houyicoder_context::MemoryOrigin;
 use houyicoder_context::MemoryRecallStats;
 
 use super::MarkdownMemoryProvider;
@@ -14,6 +15,25 @@ use super::lock::RootLock;
 
 /// Advisory recall-frequency sidecar filename in the write root.
 pub(super) const STATS_FILE: &str = ".stats.json";
+
+/// How many session ids each dedup list retains. The lists exist to stop
+/// one session from counting twice, not to record history, so the oldest
+/// entries fall off past the window.
+pub(super) const SESSION_DEDUP_WINDOW: usize = 16;
+
+/// Add a session id to a dedup list and report whether the count should
+/// grow. A session already in the list adds nothing; a new one appends and
+/// trims the oldest past the window.
+pub(super) fn push_session(list: &mut Vec<String>, session: &str) -> bool {
+    if list.iter().any(|s| s == session) {
+        return false;
+    }
+    list.push(session.to_string());
+    if list.len() > SESSION_DEDUP_WINDOW {
+        list.remove(0);
+    }
+    true
+}
 
 impl MarkdownMemoryProvider {
     pub(super) fn stats_path(&self) -> PathBuf {
@@ -36,15 +56,44 @@ impl MarkdownMemoryProvider {
         }
     }
 
-    pub(super) fn record_occurrence(&self, key: &str, outcome: MemoryWriteOutcome) {
+    /// Count one write toward the occurrence total. An extractor or primary
+    /// agent write counts once per user session: the creation records its
+    /// session, and an update from a session the list already holds adds
+    /// nothing. A dream or user write never grows the count, only floors it
+    /// at one. None means the caller has no session context, so an update
+    /// grows the count.
+    pub(super) fn record_occurrence(
+        &self,
+        key: &str,
+        outcome: MemoryWriteOutcome,
+        origin: MemoryOrigin,
+        session_id: Option<&str>,
+    ) {
         if !outcome.changed() {
             return;
         }
+        let counts_per_session =
+            matches!(origin, MemoryOrigin::Extractor | MemoryOrigin::PrimaryAgent);
         let mut stats = self.load_stats();
         let stat = stats.entry(key.to_string()).or_default();
         match outcome {
-            MemoryWriteOutcome::Created => stat.occurrences = stat.occurrences.max(1),
-            MemoryWriteOutcome::Updated => stat.occurrences = stat.occurrences.saturating_add(1),
+            MemoryWriteOutcome::Created => {
+                stat.occurrences = stat.occurrences.max(1);
+                if counts_per_session && let Some(session) = session_id {
+                    push_session(&mut stat.occurrence_sessions, session);
+                }
+            }
+            MemoryWriteOutcome::Updated => {
+                if !counts_per_session {
+                    stat.occurrences = stat.occurrences.max(1);
+                } else if let Some(session) = session_id {
+                    if push_session(&mut stat.occurrence_sessions, session) {
+                        stat.occurrences = stat.occurrences.max(1).saturating_add(1);
+                    }
+                } else {
+                    stat.occurrences = stat.occurrences.max(1).saturating_add(1);
+                }
+            }
             MemoryWriteOutcome::Unchanged => {}
         }
         self.save_stats(&stats);
@@ -63,7 +112,9 @@ impl MarkdownMemoryProvider {
             .collect()
     }
 
-    pub(super) fn record_recall_hits_impl(&self, keys: &[String], _session_id: Option<&str>) {
+    /// Count one recall toward the hit total. Hits from one user session
+    /// count once; None means no session context, so the count grows.
+    pub(super) fn record_recall_hits_impl(&self, keys: &[String], session_id: Option<&str>) {
         if keys.is_empty() {
             return;
         }
@@ -89,7 +140,14 @@ impl MarkdownMemoryProvider {
         let mut stats = self.load_stats();
         for key in keys {
             let r = stats.entry(key.clone()).or_default();
-            r.recall_hits = r.recall_hits.saturating_add(1);
+            match session_id {
+                Some(session) => {
+                    if push_session(&mut r.recall_sessions, session) {
+                        r.recall_hits = r.recall_hits.saturating_add(1);
+                    }
+                }
+                None => r.recall_hits = r.recall_hits.saturating_add(1),
+            }
             r.last_access_ts = now;
         }
         self.save_stats(&stats);

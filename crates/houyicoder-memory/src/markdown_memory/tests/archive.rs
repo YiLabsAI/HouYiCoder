@@ -178,7 +178,10 @@ fn test_replace_preserves_scope() {
         .expect("merged stats");
     assert_eq!(merged.recall_hits, 1);
     assert_eq!(merged.gate_violations, 1);
-    assert_eq!(merged.occurrences, 2);
+    assert_eq!(
+        merged.occurrences, 1,
+        "a dream merge inherits the count without adding one"
+    );
 }
 
 #[test]

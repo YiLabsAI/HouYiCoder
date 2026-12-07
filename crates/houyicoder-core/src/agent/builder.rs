@@ -183,13 +183,12 @@ impl Runner {
         provider: Arc<dyn MemoryProvider>,
         recorder: Arc<MutationLog>,
         evidence: Arc<[houyicoder_context::SessionLogEntry]>,
+        source_session: houyicoder_context::SessionId,
     ) -> Self {
-        self.tools
-            .register(Arc::new(MemoryWriteTool::new_extraction(
-                provider.clone(),
-                recorder,
-                evidence,
-            )));
+        self.tools.register(Arc::new(
+            MemoryWriteTool::new_extraction(provider.clone(), recorder, evidence)
+                .with_source_session(source_session.to_string()),
+        ));
         self.memory.install_provider(provider);
         self
     }

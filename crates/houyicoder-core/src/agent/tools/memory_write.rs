@@ -28,6 +28,7 @@ pub struct MemoryWriteTool {
     scope: Option<MemoryScope>,
     requires_evidence: bool,
     evidence: Arc<[SessionLogEntry]>,
+    source_session: Option<String>,
 }
 
 impl MemoryWriteTool {
@@ -41,6 +42,7 @@ impl MemoryWriteTool {
             scope: None,
             requires_evidence: false,
             evidence: Arc::from(Vec::new()),
+            source_session: None,
         }
     }
 
@@ -61,6 +63,7 @@ impl MemoryWriteTool {
             scope: Some(MemoryScope::Auto),
             requires_evidence: true,
             evidence,
+            source_session: None,
         }
     }
 
@@ -87,6 +90,14 @@ impl MemoryWriteTool {
     /// tool construction (primary agent / extractor / dream each inject one).
     pub fn with_origin(mut self, origin: MemoryOrigin) -> Self {
         self.origin = origin;
+        self
+    }
+
+    /// Pin the user session every save counts for. The extraction runner
+    /// passes the session that triggered the extraction, not the fork's
+    /// ephemeral session, so occurrence counts dedup on the real session.
+    pub(crate) fn with_source_session(mut self, session: String) -> Self {
+        self.source_session = Some(session);
         self
     }
 }
@@ -185,7 +196,7 @@ impl Tool for MemoryWriteTool {
         }
         schema
     }
-    fn execute(&self, _ctx: ToolCtx, input: Value) -> PFut<'_, Result<Value, ToolError>> {
+    fn execute(&self, ctx: ToolCtx, input: Value) -> PFut<'_, Result<Value, ToolError>> {
         let provider = Arc::clone(&self.provider);
         let recorder = self.recorder.clone();
         Box::pin(async move {
@@ -208,13 +219,17 @@ impl Tool for MemoryWriteTool {
             let entry = MemoryEntry::new(key.clone(), content, memory_type)
                 .with_meta(description, now_secs)
                 .with_origin(self.origin);
+            // The session the occurrence counts for: the pinned source
+            // session first, then the dispatch context, then no session.
+            let session_id = self
+                .source_session
+                .clone()
+                .or_else(|| ctx.session_id.as_ref().map(|s| s.to_string()));
+            let session_id = session_id.as_deref();
             let save = if !replaces.is_empty() {
-                provider.replace_in_scope(entry, scope, &replaces, None)
+                provider.replace_in_scope(entry, scope, &replaces, session_id)
             } else {
-                match scope {
-                    MemoryScope::Auto => provider.write_in_scope(entry, MemoryScope::Auto, None),
-                    other => provider.write_in_scope(entry, other, None),
-                }
+                provider.write_in_scope(entry, scope, session_id)
             };
             match save {
                 Ok(outcome) => {

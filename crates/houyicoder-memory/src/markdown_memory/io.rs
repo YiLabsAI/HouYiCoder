@@ -55,6 +55,14 @@ pub(super) struct StatRecord {
     pub(super) occurrences: u64,
     #[serde(default)]
     pub(super) last_access_ts: u64,
+    /// The user sessions whose writes counted toward occurrences, newest
+    /// last. A session that already counted is not counted again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) occurrence_sessions: Vec<String>,
+    /// The user sessions whose recalls counted toward recall_hits, newest
+    /// last. A session that already counted is not counted again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) recall_sessions: Vec<String>,
 }
 
 fn default_occurrences() -> u64 {

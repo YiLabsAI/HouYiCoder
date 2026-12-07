@@ -4,13 +4,17 @@ use super::*;
 use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_async::{PFut, PStream};
-use houyicoder_context::{EventId, MemoryEntry, MemoryType, SessionEvent, SessionLogEntry};
+use houyicoder_context::{
+    EventId, MemoryEntry, MemoryError, MemoryScope, MemoryType, SessionEvent, SessionId,
+    SessionLogEntry,
+};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, OutputItem, ProviderError,
     Usage,
 };
 use houyicoder_session::SessionStore;
+use std::path::Path;
 use std::sync::Mutex;
 
 use crate::agent::{MemoryRuntime, RunOutcome};
@@ -32,9 +36,9 @@ impl MemoryProvider for RecordingMemory {
     fn write_in_scope(
         &self,
         entry: MemoryEntry,
-        _scope: houyicoder_context::MemoryScope,
+        _scope: MemoryScope,
         _session_id: Option<&str>,
-    ) -> Result<MemoryWriteOutcome, houyicoder_context::MemoryError> {
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.written.lock().expect("written").push(entry);
         Ok(MemoryWriteOutcome::Created)
     }
@@ -178,17 +182,17 @@ async fn test_forked_extract_writes_memory() {
         ExactExtractionWindow::unconsumed(&prefix, None).expect("fresh cursor locates"),
     )
     .expect("a turn is present");
-    let result = run_forked_extract(
-        ephemeral,
+    let setup = ForkedExtractDeps {
+        store: ephemeral,
         provider,
-        Arc::clone(&memory) as Arc<dyn MemoryProvider>,
-        &cwd,
-        config(),
-        &window,
+        memory: Arc::clone(&memory) as Arc<dyn MemoryProvider>,
+        cwd: cwd.clone(),
+        config: config(),
         recorder,
-    )
-    .await
-    .expect("forked run must not error");
+    };
+    let result = run_forked_extract(setup, &window)
+        .await
+        .expect("forked run must not error");
 
     assert!(
         matches!(result.outcome, RunOutcome::FinalOutput(t) if t == "done"),
@@ -242,17 +246,17 @@ async fn test_forked_extract_clones_prefix() {
         ExactExtractionWindow::unconsumed(&prefix, None).expect("fresh cursor locates"),
     )
     .expect("a turn is present");
-    let result = run_forked_extract(
-        ephemeral,
+    let setup = ForkedExtractDeps {
+        store: ephemeral,
         provider,
-        Arc::clone(&memory) as Arc<dyn MemoryProvider>,
-        &cwd,
-        config(),
-        &window,
+        memory: Arc::clone(&memory) as Arc<dyn MemoryProvider>,
+        cwd: cwd.clone(),
+        config: config(),
         recorder,
-    )
-    .await
-    .expect("forked run must not error");
+    };
+    let result = run_forked_extract(setup, &window)
+        .await
+        .expect("forked run must not error");
     assert!(matches!(result.outcome, RunOutcome::FinalOutput(_)));
     assert_eq!(
         memory.written_entries().len(),
@@ -309,15 +313,14 @@ fn test_extract_tool_hides_scope() {
     let memory = Arc::new(RecordingMemory {
         written: Mutex::new(Vec::new()),
     });
-    let runner = build_forked_extract_runner(
+    let runner = build_forked_extract_runner(ForkedExtractDeps {
         store,
         provider,
-        Arc::clone(&memory) as Arc<dyn MemoryProvider>,
-        Path::new("."),
-        config(),
-        Arc::new(MutationLog::new()),
-        Arc::from(Vec::new()),
-    );
+        memory: Arc::clone(&memory) as Arc<dyn MemoryProvider>,
+        cwd: Path::new(".").to_path_buf(),
+        config: config(),
+        recorder: Arc::new(MutationLog::new()),
+    });
     let tool = runner
         .tools()
         .get("memory_write")
@@ -331,4 +334,90 @@ fn test_extract_tool_hides_scope() {
         !props.contains_key("scope"),
         "the extraction schema must not offer a scope choice"
     );
+}
+
+/// A memory that records the session each write counted for, so a test can
+/// tell the triggering session from the fork's ephemeral one.
+struct SessionMemory {
+    sessions: Mutex<Vec<Option<String>>>,
+}
+
+impl MemoryProvider for SessionMemory {
+    fn write_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        self.sessions
+            .lock()
+            .expect("sessions")
+            .push(session_id.map(str::to_string));
+        Ok(MemoryWriteOutcome::Created)
+    }
+    fn replace_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _replaces: &[String],
+        session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        self.sessions
+            .lock()
+            .expect("sessions")
+            .push(session_id.map(str::to_string));
+        Ok(MemoryWriteOutcome::Updated)
+    }
+}
+
+/// The extractor's writes count for the user session that triggered the
+/// extraction, not the fork's ephemeral session.
+#[tokio::test]
+async fn test_extract_counts_user_session() {
+    let memory = Arc::new(SessionMemory {
+        sessions: Mutex::new(Vec::new()),
+    });
+    let provider = Arc::new(ForkedAgentProvider {
+        calls: Mutex::new(0),
+        seen: Arc::new(Mutex::new(Vec::new())),
+    });
+    let ephemeral: Arc<dyn SessionLog> =
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+
+    let cwd = temp_dir().join(format!("fork-session-{}", id()));
+    create_dir_all(&cwd).expect("mkdir cwd");
+
+    let prefix = main_prefix();
+    let triggering = prefix[0].session;
+    let recorder = Arc::new(MutationLog::new());
+    let window = ExactExtractionWindow::from_unconsumed(
+        ExactExtractionWindow::unconsumed(&prefix, None).expect("fresh cursor locates"),
+    )
+    .expect("a turn is present");
+    let setup = ForkedExtractDeps {
+        store: ephemeral,
+        provider,
+        memory: Arc::clone(&memory) as Arc<dyn MemoryProvider>,
+        cwd: cwd.clone(),
+        config: config(),
+        recorder,
+    };
+    let result = run_forked_extract(setup, &window)
+        .await
+        .expect("forked run must not error");
+
+    assert!(
+        matches!(result.outcome, RunOutcome::FinalOutput(t) if t == "done"),
+        "forked run must reach final output"
+    );
+
+    let sessions = memory.sessions.lock().expect("sessions").clone();
+    assert_eq!(sessions.len(), 1, "exactly one memory write happened");
+    assert_eq!(
+        sessions[0].as_deref(),
+        Some(triggering.to_string().as_str()),
+        "the write counts for the triggering user session, not the fork session"
+    );
+
+    remove_dir_all(&cwd).ok();
 }

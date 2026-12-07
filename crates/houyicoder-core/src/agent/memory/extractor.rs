@@ -22,6 +22,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use crate::agent::extract::ForkedExtractDeps;
 use crate::agent::extract::run_forked_extract;
 use crate::agent::memory::MutationLog;
 use crate::agent::{RunError, RunResult, RunnerConfig};
@@ -240,16 +241,15 @@ impl MemoryExtractor {
             "cut the extraction window"
         );
         let recorder = Arc::new(MutationLog::new());
-        let result = run_forked_extract(
-            Arc::clone(&self.logs.fork),
-            Arc::clone(&self.provider),
-            Arc::clone(&self.memory),
-            &self.cwd,
-            self.config.clone(),
-            &window,
-            Arc::clone(&recorder),
-        )
-        .await;
+        let setup = ForkedExtractDeps {
+            store: Arc::clone(&self.logs.fork),
+            provider: Arc::clone(&self.provider),
+            memory: Arc::clone(&self.memory),
+            cwd: self.cwd.clone(),
+            config: self.config.clone(),
+            recorder: Arc::clone(&recorder),
+        };
+        let result = run_forked_extract(setup, &window).await;
         if result.is_ok() {
             advance_cursor(&self.cursor, messages);
             let causality = self.causality_for(window.session(), window.trigger_user_event());

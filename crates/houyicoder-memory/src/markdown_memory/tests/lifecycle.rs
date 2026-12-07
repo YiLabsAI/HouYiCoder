@@ -4,7 +4,7 @@
 //! leaves a competing auto copy behind.
 
 use super::super::*;
-use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType};
 use std::collections::HashMap;
 use std::env::temp_dir;
 use std::fs::OpenOptions;
@@ -16,6 +16,7 @@ use std::fs::remove_dir_all;
 use std::fs::rename;
 use std::process::id;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::sleep;
 use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -488,5 +489,205 @@ fn test_scope_beats_newer_auto() {
         shown_explicit.content.contains("Promoted rule sentence."),
         "newer explicit Project copy beats older explicit User copy: {}",
         shown_explicit.content
+    );
+}
+
+/// A merge that accumulates more sessions than the dedup window allows
+/// drops the oldest sessions from the head, not the alphabetically
+/// smallest. The window keeps the most recent sessions regardless of their
+/// lexicographic order.
+#[test]
+fn test_merged_window_drops_oldest() {
+    let fx = ThreeScopeFixture::new();
+    // Seed the target with sixteen sessions so the list is at the window.
+    for i in 0..16 {
+        let session = format!("sess-{i:02}");
+        let body = format!("body {i}");
+        fx.provider
+            .write_in_scope(
+                MemoryEntry::new("target", &body, MemoryType::Feedback)
+                    .with_origin(MemoryOrigin::Extractor),
+                MemoryScope::Auto,
+                Some(&session),
+            )
+            .expect("seed target session");
+    }
+    // Seed an archived entry with two more sessions that are alphabetically
+    // earlier than every target session, so a sort-based truncation would
+    // keep them and drop target sessions instead.
+    for i in 0..2 {
+        let session = format!("aaa-{i}");
+        let body = format!("archived {i}");
+        fx.provider
+            .write_in_scope(
+                MemoryEntry::new("archived", &body, MemoryType::Feedback)
+                    .with_origin(MemoryOrigin::Extractor),
+                MemoryScope::Auto,
+                Some(&session),
+            )
+            .expect("seed archived session");
+    }
+    fx.provider
+        .replace_in_scope(
+            MemoryEntry::new("target", "merged body", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Dream),
+            MemoryScope::Auto,
+            &["archived".to_string()],
+            None,
+        )
+        .expect("merge archives the old entry");
+    let stats_text = read_to_string(fx.auto_root.join(".stats.json")).expect("sidecar");
+    let record: serde_json::Value = serde_json::from_str(&stats_text).expect("json");
+    let list = record["target"]["occurrence_sessions"]
+        .as_array()
+        .expect("session list");
+    assert_eq!(
+        list.len(),
+        16,
+        "the window keeps sixteen sessions after the merge"
+    );
+    let sessions: Vec<String> = list
+        .iter()
+        .map(|v| v.as_str().expect("string").to_string())
+        .collect();
+    assert!(
+        sessions.contains(&"aaa-0".to_string()),
+        "a recent alphabetically-early session is kept"
+    );
+    assert!(
+        sessions.contains(&"aaa-1".to_string()),
+        "a recent alphabetically-early session is kept"
+    );
+    assert!(
+        !sessions.contains(&"sess-00".to_string()),
+        "the oldest target session is dropped despite being alphabetically later"
+    );
+}
+
+/// One archived memory with a count of one merges into a new key: the new
+/// key carries one occurrence, and a dream merge adds nothing on top.
+#[test]
+fn test_single_merge_inherits_count() {
+    let fx = ThreeScopeFixture::new();
+    fx.provider
+        .write_in_scope(
+            MemoryEntry::new("old-one", "Old lesson.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            None,
+        )
+        .expect("seed auto");
+    fx.provider
+        .replace_in_scope(
+            MemoryEntry::new("merged", "Merged body.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Dream),
+            MemoryScope::Auto,
+            &["old-one".to_string()],
+            None,
+        )
+        .expect("merge");
+    let stats = fx.provider.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "merged").expect("stats");
+    assert_eq!(s.occurrences, 1, "the merged key inherits the single count");
+}
+
+/// Two archived memories each counted once merge into one key: the result
+/// holds two occurrences, and a dream merge adds nothing on top.
+#[test]
+fn test_two_merge_sums_count() {
+    let fx = ThreeScopeFixture::new();
+    for key in ["old-a", "old-b"] {
+        fx.provider
+            .write_in_scope(
+                MemoryEntry::new(key, "Old lesson.", MemoryType::Feedback)
+                    .with_origin(MemoryOrigin::Extractor),
+                MemoryScope::Auto,
+                None,
+            )
+            .expect("seed auto");
+    }
+    fx.provider
+        .replace_in_scope(
+            MemoryEntry::new("merged", "Merged body.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Dream),
+            MemoryScope::Auto,
+            &["old-a".to_string(), "old-b".to_string()],
+            None,
+        )
+        .expect("merge");
+    let stats = fx.provider.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "merged").expect("stats");
+    assert_eq!(s.occurrences, 2, "the merged key sums the archived counts");
+}
+
+/// Promotion keeps the file's own modification time, so the next
+/// count-new-since pass after the promotion reports nothing new.
+#[test]
+fn test_promote_keeps_mtime() {
+    let fx = ThreeScopeFixture::new();
+    fx.provider
+        .write_in_scope(
+            MemoryEntry::new("mtime-rule", "Rule body.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            None,
+        )
+        .expect("seed auto");
+    let before = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .expect("now");
+    sleep(Duration::from_millis(20));
+    fx.provider.promote_memory("mtime-rule").expect("promote");
+    sleep(Duration::from_millis(20));
+    let new_since = fx.provider.count_new_since(before);
+    assert_eq!(new_since, 0, "promotion stamps no fresh modification time");
+}
+
+/// A project copy older than its auto twin still wins the read, because a
+/// same-key collision resolves by scope rank rather than by time.
+#[test]
+fn test_project_wins_older_mtime() {
+    let fx = ThreeScopeFixture::new();
+    fx.provider
+        .write_in_scope(
+            MemoryEntry::new("rank-rule", "Project sentence.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::User),
+            MemoryScope::Project,
+            None,
+        )
+        .expect("seed project");
+    fx.provider
+        .write_in_scope(
+            MemoryEntry::new("rank-rule", "Auto sentence.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            None,
+        )
+        .expect("seed auto");
+    let project_path = fx.project_root.join("rank-rule.md");
+    let older = SystemTime::now() - Duration::from_secs(3600);
+    OpenOptions::new()
+        .write(true)
+        .open(&project_path)
+        .expect("open project copy")
+        .set_modified(older)
+        .expect("stamp project copy older than auto copy");
+    let shown = fx.provider.show_memory("rank-rule").expect("body");
+    assert!(
+        shown.content.contains("Project sentence."),
+        "the project copy wins on scope rank despite the older time: {}",
+        shown.content
+    );
+    let listed: Vec<String> = fx
+        .provider
+        .list_memories()
+        .into_iter()
+        .filter(|s| s.key == "rank-rule")
+        .map(|s| s.description)
+        .collect();
+    assert!(
+        listed.iter().all(|d| d.contains("Project")),
+        "the listing also carries the project copy: {listed:?}"
     );
 }

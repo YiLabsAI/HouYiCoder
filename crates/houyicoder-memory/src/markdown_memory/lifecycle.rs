@@ -3,6 +3,7 @@
 //! records across scopes, keeping derived indexes consistent under cross-process
 //! root locks.
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::fs::OpenOptions;
@@ -21,8 +22,20 @@ use super::io::{
     StatRecord, list_memories_impl, relocate_record, sanitize_key, stored_origin_at,
     validate_index_key,
 };
+use super::stats::{SESSION_DEDUP_WINDOW, push_session};
 
 const ARCHIVE_DIR: &str = "archive";
+
+/// The counts taken from the records a merge archived, plus the session
+/// lists they carried, accumulated across the archived keys.
+#[derive(Default)]
+struct ArchivedBatch {
+    hits: u64,
+    violations: u64,
+    occurrences: u64,
+    sessions: Vec<String>,
+    archived_any: bool,
+}
 
 fn move_topic(src: &Path, dst: &Path) -> Result<(), MemoryError> {
     if fs::rename(src, dst).is_err() {
@@ -106,12 +119,11 @@ impl MarkdownMemoryProvider {
             // before removing the source.
             relocate_record(&src_topic, &dst_topic)?;
         }
-        // A promoted topic is explicit from now on. Its modification time is
-        // stamped so the promotion itself is the newest edit, which keeps the
-        // project copy ahead of any auto copy a later dream would write.
-        touch_file(&dst_topic);
         // Regenerate both indexes under the same lock, so the auto root loses
-        // the pointer and the project root gains it.
+        // the pointer and the project root gains it. The project copy does
+        // not need a fresh modification time to win the dedup: a same-key
+        // collision resolves by scope rank, and the project scope outranks
+        // the auto scope.
         drop(self.rebuild_index_impl_locked());
         Ok(())
     }
@@ -323,7 +335,7 @@ impl MarkdownMemoryProvider {
         mut entry: MemoryEntry,
         scope: MemoryScope,
         replaces: &[String],
-        _session_id: Option<&str>,
+        session_id: Option<&str>,
     ) -> Result<MemoryWriteOutcome, MemoryError> {
         let _guard = self.write_lock.lock().expect("write lock poisoned");
         entry.key = sanitize_key(&entry.key)?;
@@ -336,9 +348,34 @@ impl MarkdownMemoryProvider {
         let target_root = self.root_for_scope(scope).to_path_buf();
         let outcome = self.write_in_root(&target_root, &entry)?;
         if replaces.is_empty() {
+            self.record_occurrence(&entry.key, outcome, entry.origin, session_id);
             return Ok(outcome);
         }
         let _root_locks = self.lock_roots()?;
+        let mut stats = self.load_stats();
+        let prior_sessions = stats
+            .get(&entry.key)
+            .map_or(Vec::new(), |s| s.occurrence_sessions.clone());
+        let batch = self.archive_superseded(&entry, scope, replaces, &mut stats);
+        if batch.archived_any {
+            self.absorb_archived_stats(&entry, &mut stats, batch, prior_sessions, session_id);
+            drop(self.rebuild_index_impl_locked());
+        } else {
+            self.record_occurrence(&entry.key, outcome, entry.origin, session_id);
+        }
+        Ok(outcome)
+    }
+
+    /// Archive every superseded key the replacement list names, moving its
+    /// record into the archive directory and taking its stats out of the
+    /// map for the caller to absorb.
+    fn archive_superseded(
+        &self,
+        entry: &MemoryEntry,
+        scope: MemoryScope,
+        replaces: &[String],
+        stats: &mut HashMap<String, StatRecord>,
+    ) -> ArchivedBatch {
         let allowed_scopes: &[MemoryScope] = if entry.origin.is_background() {
             if scope == MemoryScope::Project {
                 &[MemoryScope::Project, MemoryScope::Auto]
@@ -352,11 +389,7 @@ impl MarkdownMemoryProvider {
                 MemoryScope::Auto => &[MemoryScope::Auto],
             }
         };
-        let mut stats = self.load_stats();
-        let mut acc_hits = 0u64;
-        let mut acc_violations = 0u64;
-        let mut acc_occurrences = 0u64;
-        let mut archived_any = false;
+        let mut batch = ArchivedBatch::default();
         let mut seen = HashSet::new();
         for old in replaces {
             let Ok(clean) = sanitize_key(old) else {
@@ -393,32 +426,70 @@ impl MarkdownMemoryProvider {
                     drop(Self::mark_index_dirty(&cand_root));
                     if move_topic(&cand_path, &archive_dir.join(format!("{clean}.md"))).is_ok() {
                         moved_this_key = true;
-                        archived_any = true;
+                        batch.archived_any = true;
                     }
                 }
             }
             if moved_this_key {
-                let st = stats.remove(&clean);
-                acc_hits = acc_hits.saturating_add(st.as_ref().map_or(0, |s| s.recall_hits));
-                acc_violations =
-                    acc_violations.saturating_add(st.as_ref().map_or(0, |s| s.gate_violations));
-                acc_occurrences =
-                    acc_occurrences.saturating_add(st.as_ref().map_or(1, |s| s.occurrences.max(1)));
+                if let Some(st) = stats.remove(&clean) {
+                    batch.hits = batch.hits.saturating_add(st.recall_hits);
+                    batch.violations = batch.violations.saturating_add(st.gate_violations);
+                    batch.occurrences = batch.occurrences.saturating_add(st.occurrences.max(1));
+                    batch.sessions.extend(st.occurrence_sessions);
+                } else {
+                    batch.occurrences = batch.occurrences.saturating_add(1);
+                }
             }
         }
-        if acc_hits > 0 || acc_violations > 0 || acc_occurrences > 0 {
-            let target_stat = stats.entry(entry.key.clone()).or_default();
-            target_stat.occurrences = target_stat.occurrences.max(1);
-            target_stat.recall_hits = target_stat.recall_hits.saturating_add(acc_hits);
-            target_stat.gate_violations =
-                target_stat.gate_violations.saturating_add(acc_violations);
-            target_stat.occurrences = target_stat.occurrences.saturating_add(acc_occurrences);
-            self.save_stats(&stats);
+        batch
+    }
+
+    /// Fold the archived counts into the merged target's stats, keeping the
+    /// prior session list and the dedup window intact.
+    fn absorb_archived_stats(
+        &self,
+        entry: &MemoryEntry,
+        stats: &mut HashMap<String, StatRecord>,
+        batch: ArchivedBatch,
+        prior_sessions: Vec<String>,
+        session_id: Option<&str>,
+    ) {
+        let prior_occurrences = stats.get(&entry.key).map_or(0, |s| s.occurrences);
+        let target_stat = stats.entry(entry.key.clone()).or_default();
+        target_stat.occurrences = prior_occurrences.saturating_add(batch.occurrences).max(1);
+        target_stat.recall_hits = target_stat.recall_hits.saturating_add(batch.hits);
+        target_stat.gate_violations = target_stat.gate_violations.saturating_add(batch.violations);
+        let mut merged = prior_sessions;
+        merged.extend(batch.sessions);
+        // Dedup keeping the last occurrence of each session, then drop the
+        // oldest from the head so the window holds the most recent sessions.
+        let mut seen = HashSet::new();
+        let mut deduped: Vec<String> = Vec::with_capacity(merged.len());
+        for s in merged.iter().rev() {
+            if seen.insert(s.clone()) {
+                deduped.push(s.clone());
+            }
         }
-        if archived_any {
-            drop(self.rebuild_index_impl_locked());
+        deduped.reverse();
+        if deduped.len() > SESSION_DEDUP_WINDOW {
+            deduped.drain(..deduped.len() - SESSION_DEDUP_WINDOW);
         }
-        Ok(outcome)
+        merged = deduped;
+        // A merged write by the dream never adds a session count: the
+        // archived keys already carried their counts. An extractor or
+        // primary agent merge counts once for a session the merged list
+        // does not already hold.
+        if let Some(session) = session_id
+            && matches!(
+                entry.origin,
+                MemoryOrigin::Extractor | MemoryOrigin::PrimaryAgent
+            )
+            && push_session(&mut merged, session)
+        {
+            target_stat.occurrences = target_stat.occurrences.saturating_add(1);
+        }
+        target_stat.occurrence_sessions = merged;
+        self.save_stats(stats);
     }
 
     /// Single-pass deterministic scope promotion, demotion, decay archival, and
@@ -510,7 +581,10 @@ impl MarkdownMemoryProvider {
                     move_topic(&src, &dst).is_ok()
                 };
                 if moved {
-                    touch_file(&dst);
+                    // The moved file keeps its own modification time. The
+                    // promotion decision comes from the counts, and a same-key
+                    // collision later resolves by scope rank, so a stamped
+                    // time would only fake evidence of a fresh write.
                     return Some(MemoryChange {
                         key: s.key.clone(),
                         operation: MemoryOperation::Promoted,

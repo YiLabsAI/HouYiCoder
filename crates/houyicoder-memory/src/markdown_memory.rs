@@ -574,7 +574,7 @@ impl MemoryProvider for MarkdownMemoryProvider {
         &self,
         mut entry: MemoryEntry,
         scope: MemoryScope,
-        _session_id: Option<&str>,
+        session_id: Option<&str>,
     ) -> Result<MemoryWriteOutcome, MemoryError> {
         let _guard = self.write_lock.lock().expect("write lock poisoned");
         entry.key = sanitize_key(&entry.key)?;
@@ -585,7 +585,9 @@ impl MemoryProvider for MarkdownMemoryProvider {
             ));
         }
         let root = self.root_for_scope(scope).to_path_buf();
-        self.write_in_root(&root, &entry)
+        let outcome = self.write_in_root(&root, &entry)?;
+        self.record_occurrence(&entry.key, outcome, entry.origin, session_id);
+        Ok(outcome)
     }
 
     /// Promote a topic into the project scope; idempotent.
@@ -639,8 +641,9 @@ impl MemoryProvider for MarkdownMemoryProvider {
 }
 
 impl MarkdownMemoryProvider {
-    /// Compare and land one topic plus its index under the caller-held
-    /// in-process lock and this root's cross-process lock.
+    /// Land one topic plus its index under the caller-held in-process lock
+    /// and this root's cross-process lock, reporting Unchanged when the
+    /// durable content already matches.
     ///
     /// The topic is the source of truth, so a failed index write is reported
     /// as drift rather than undone: the next rebuild regenerates the index
@@ -698,7 +701,6 @@ impl MarkdownMemoryProvider {
                 topic_path.display()
             ),
         }
-        self.record_occurrence(&entry.key, outcome);
         Ok(outcome)
     }
 }

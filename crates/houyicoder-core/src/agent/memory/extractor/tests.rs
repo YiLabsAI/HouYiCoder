@@ -1,4 +1,6 @@
 use super::*;
+use crate::agent::extract::ForkedExtractDeps;
+use crate::agent::extract::run_forked_extract;
 use crate::agent::memory::{MemoryGates, MemoryRuntime, MutationLog};
 use crate::agent::reward_snapshot::RewardSnapshot;
 use crate::agent::{Runner, ToolRegistry};
@@ -6,7 +8,7 @@ use houyicoder_api::agent_event::{
     AgentEventHandlers, MemoryChangeCausality, MemoryChangeOrigin, MemoryChangedEvent,
 };
 use houyicoder_api::memory::MemoryWriteOutcome;
-use houyicoder_context::{MemoryEntry, MemorySummary, SessionId};
+use houyicoder_context::{MemoryEntry, MemoryError, MemorySummary, SessionId};
 use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
 use houyicoder_protocol::llm::{
@@ -37,9 +39,9 @@ impl MemoryProvider for RecordingMemory {
     fn write_in_scope(
         &self,
         e: MemoryEntry,
-        _scope: houyicoder_context::MemoryScope,
+        _scope: MemoryScope,
         _session_id: Option<&str>,
-    ) -> Result<MemoryWriteOutcome, houyicoder_context::MemoryError> {
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.written.lock().expect("w").push(e);
         Ok(MemoryWriteOutcome::Created)
     }
@@ -967,9 +969,9 @@ impl MemoryProvider for SeededMemory {
     fn write_in_scope(
         &self,
         e: MemoryEntry,
-        _scope: houyicoder_context::MemoryScope,
+        _scope: MemoryScope,
         _session_id: Option<&str>,
-    ) -> Result<MemoryWriteOutcome, houyicoder_context::MemoryError> {
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.written.lock().expect("w").push(e);
         Ok(MemoryWriteOutcome::Created)
     }
@@ -1060,16 +1062,15 @@ async fn test_forked_extract_receives_manifest() {
         ExactExtractionWindow::unconsumed(&prefix, None).expect("fresh cursor locates"),
     )
     .expect("a turn is present");
-    let result = run_forked_extract(
+    let setup = ForkedExtractDeps {
         store,
-        provider.clone(),
-        Arc::clone(&memory) as Arc<dyn MemoryProvider>,
-        &cwd,
+        provider: provider.clone(),
+        memory: Arc::clone(&memory) as Arc<dyn MemoryProvider>,
+        cwd,
         config,
-        &window,
-        Arc::new(MutationLog::new()),
-    )
-    .await;
+        recorder: Arc::new(MutationLog::new()),
+    };
+    let result = run_forked_extract(setup, &window).await;
     assert!(result.is_ok(), "forked run completes");
     let reqs = provider.requests.lock().expect("r").clone();
     assert!(

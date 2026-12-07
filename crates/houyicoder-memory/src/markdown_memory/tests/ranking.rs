@@ -5,7 +5,8 @@ use super::super::io::Frontmatter;
 use super::super::io::INDEX_BYTE_CAP;
 use super::super::io::MAX_KEY_BYTES;
 use super::super::*;
-use houyicoder_context::{MemoryOrigin, MemoryScope, MemoryType};
+use houyicoder_api::memory::MemoryWriteOutcome;
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType};
 use std::collections::HashMap;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
@@ -221,7 +222,7 @@ fn test_identical_add_is_unchanged() {
                     .with_meta("same description", 0)
                     .with_origin(MemoryOrigin::Extractor),
                 MemoryScope::Auto,
-                None
+                None,
             )
             .unwrap(),
         MemoryWriteOutcome::Updated
@@ -1015,6 +1016,54 @@ fn test_stats_round_trip_accumulates() {
     remove_dir_all(&root).ok();
 }
 
+/// A sidecar written before the session lists existed still loads: the four
+/// legacy fields parse and the lists arrive empty. A later write from a new
+/// session starts from the legacy count, and a second session is the one
+/// that grows it.
+#[test]
+fn test_legacy_stats_read_back() {
+    let root = temp_root();
+    let legacy = r#"{"lesson-a":{"recall_hits":1,"gate_violations":1,"occurrences":2}}"#;
+    write(root.join(".stats.json"), legacy).expect("seed legacy sidecar");
+    let p = MarkdownMemoryProvider::new(root.clone());
+    let stats = p.read_recall_stats();
+    let s = stats
+        .iter()
+        .find(|s| s.key == "lesson-a")
+        .expect("legacy row");
+    assert_eq!(s.recall_hits, 1);
+    assert_eq!(s.gate_violations, 1);
+    assert_eq!(s.occurrences, 2);
+    p.write_in_scope(
+        entry("lesson-a", "first body", MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+        MemoryScope::Auto,
+        Some("sess-one"),
+    )
+    .expect("create lands");
+    p.write_in_scope(
+        entry("lesson-a", "second body", MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+        MemoryScope::Auto,
+        Some("sess-one"),
+    )
+    .expect("same session updates");
+    let after = p.read_recall_stats();
+    let s = after.iter().find(|s| s.key == "lesson-a").expect("row");
+    assert_eq!(
+        s.occurrences, 2,
+        "the creating session counts nothing on top of the legacy total"
+    );
+    p.write_in_scope(
+        entry("lesson-a", "third body", MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+        MemoryScope::Auto,
+        Some("sess-two"),
+    )
+    .expect("second session updates");
+    let after = p.read_recall_stats();
+    let s = after.iter().find(|s| s.key == "lesson-a").expect("row");
+    assert_eq!(s.occurrences, 3, "a second session is new evidence");
+    remove_dir_all(&root).ok();
+}
+
 /// The stats sidecar is advisory: a missing sidecar yields empty stats
 /// (cold restart), and a corrupt sidecar yields empty too — never a panic.
 /// This is the no-self-heal/no-invariant contract.
@@ -1165,5 +1214,125 @@ fn test_rank_skips_corrupt_topic() {
     let hits = p.rank_candidates("alpha", &HashSet::new());
     assert_eq!(hits.len(), 1, "the corrupt file is skipped");
     assert_eq!(hits[0].key, "good");
+    remove_dir_all(&root).ok();
+}
+
+/// A dream update after an extractor write keeps the occurrence count at
+/// one, so the dream's rewrite does not fake a second user session.
+#[test]
+fn test_dream_update_keeps_count() {
+    let root = temp_root();
+    let p = MarkdownMemoryProvider::new(root.clone());
+    p.write_in_scope(
+        entry("lesson", "first body", MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("extractor creates");
+    p.write_in_scope(
+        entry("lesson", "dream body", MemoryType::Feedback).with_origin(MemoryOrigin::Dream),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("dream updates");
+    let stats = p.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "lesson").expect("stats");
+    assert_eq!(s.occurrences, 1, "a dream rewrite never grows the count");
+    remove_dir_all(&root).ok();
+}
+
+/// Writes from one user session count once, however many times the
+/// extractor refreshes the same topic inside that session.
+#[test]
+fn test_same_session_counts_once() {
+    let root = temp_root();
+    let p = MarkdownMemoryProvider::new(root.clone());
+    for body in ["a", "b", "c"] {
+        p.replace_in_scope(
+            entry("lesson", body, MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            &[],
+            Some("sess-a"),
+        )
+        .expect("extractor update");
+    }
+    let stats = p.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "lesson").expect("stats");
+    assert_eq!(s.occurrences, 1, "one session counts once");
+    remove_dir_all(&root).ok();
+}
+
+/// Sessions alternate and the count follows the distinct sessions, not
+/// the number of writes.
+#[test]
+fn test_interleaved_sessions_dedup() {
+    let root = temp_root();
+    let p = MarkdownMemoryProvider::new(root.clone());
+    for (body, session) in [("a", "sess-a"), ("b", "sess-b"), ("c", "sess-a")] {
+        p.replace_in_scope(
+            entry("lesson", body, MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            &[],
+            Some(session),
+        )
+        .expect("extractor update");
+    }
+    let stats = p.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "lesson").expect("stats");
+    assert_eq!(s.occurrences, 2, "two distinct sessions count twice");
+    remove_dir_all(&root).ok();
+}
+
+/// The dedup list holds only the newest window of sessions, so a long
+/// history cannot grow the sidecar without bound.
+#[test]
+fn test_session_window_bounded() {
+    let root = temp_root();
+    let p = MarkdownMemoryProvider::new(root.clone());
+    for i in 0..17 {
+        let session = format!("sess-{i}");
+        let body = format!("body {i}");
+        p.replace_in_scope(
+            entry("lesson", &body, MemoryType::Feedback).with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            &[],
+            Some(&session),
+        )
+        .expect("extractor update");
+    }
+    let stats = p.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "lesson").expect("stats");
+    assert_eq!(s.occurrences, 17, "each distinct session counted");
+    let text = read_to_string(root.join(".stats.json")).expect("sidecar");
+    let record: serde_json::Value = serde_json::from_str(&text).expect("json");
+    let list = record["lesson"]["occurrence_sessions"]
+        .as_array()
+        .expect("list");
+    assert_eq!(list.len(), 16, "the window keeps sixteen sessions");
+    remove_dir_all(&root).ok();
+}
+
+/// Recall hits count once per session: one session recalling ten times
+/// adds one hit; eight sessions each recalling once add eight.
+#[test]
+fn test_recall_counts_per_session() {
+    let root = temp_root();
+    let p = MarkdownMemoryProvider::new(root.clone());
+    p.write_in_scope(
+        entry("alpha", "body", MemoryType::Feedback),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("seed");
+    for _ in 0..10 {
+        p.record_recall_hits(&["alpha".to_string()], Some("sess-a"));
+    }
+    for i in 0..8 {
+        let session = format!("sess-{i}");
+        p.record_recall_hits(&["alpha".to_string()], Some(&session));
+    }
+    let stats = p.read_recall_stats();
+    let s = stats.iter().find(|s| s.key == "alpha").expect("stats");
+    assert_eq!(s.recall_hits, 9, "one per session, not per recall");
     remove_dir_all(&root).ok();
 }
