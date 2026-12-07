@@ -19,8 +19,8 @@ use crate::state::transcript::blocks::{
 use crate::transcript::frame::TranscriptFrame;
 use crate::transcript::rows::NamedRows;
 use crate::transcript::{
-    TurnCheckpoint, delivered_marker_at, starts_inside_turn, transcript_from_frames_at,
-    transcript_from_frames_with_suffix, turn_state_from_frames_at,
+    TurnCheckpoint, delivered_marker_at, starts_inside_turn, transcript_from_frames_with_suffix,
+    turn_state_from_frames_at,
 };
 use houyicoder_protocol::acpx::AcpxMethod;
 use houyicoder_protocol::frontend::permission::PermissionDecisionEntry;
@@ -389,7 +389,7 @@ impl App {
     /// boundary is not advanced here, otherwise an initially empty session
     /// would permanently disable the cap, and it never reaches below the
     /// resident front, whose frames are gone.
-    fn visible_frame_start(&self) -> usize {
+    pub(crate) fn visible_frame_start(&self) -> usize {
         self.capped_frame_start()
             .min(self.sessions.current.loaded_from_frame.get())
             .max(self.sessions.current.transcript.frame_window_start())
@@ -507,34 +507,13 @@ impl App {
         let batch_start = from
             .saturating_sub(PREPEND_BATCH)
             .max(self.sessions.current.transcript.frame_window_start());
-        // The batch's frames all precede the frames already loaded, and a row
-        // the frontend raised among them rides the batch's own fold. A batch
-        // that yields no lines lowered the boundary above all the same, so the
-        // walk reads further back next time; there are no rows to rebuild.
-        // The batch enters on the state the turn reached by its first frame:
-        // a batch that reaches the resident front opens inside the turn the
-        // drain carried past its frames, so the rows it derives belong to that
-        // turn rather than starting one the reader's view would have to invent.
-        let entry = self.turn_state_at(batch_start);
-        let prepended = transcript_from_frames_at(
-            self.sessions.current.transcript.frames(),
-            self.sessions.current.transcript.frame_window_start(),
-            batch_start..from,
-            self.sessions.current.run.is_active(),
-            entry,
-        )
-        .0
-        .len();
+        // from is past the resident front here, so batch_start < from and the
+        // batch always spans at least one frame. Lower the boundary and rebuild:
+        // the rebuild derives the rows the batch yields, trims, and bumps the
+        // version itself, so a separate dry-run to count the rows would only cost
+        // a second derivation of the same frames.
         self.sessions.current.loaded_from_frame.set(batch_start);
-        if prepended == 0 {
-            return;
-        }
-        // The lowered boundary moves the window's front, so the next rebuild
-        // re-derives the prefix rather than reusing it. The rebuild resolves
-        // the parked viewport afterwards, so the rows this batch adds above it
-        // move the viewport with their content.
         self.rebuild_transcript();
-        self.bump_transcript_version();
     }
 
     /// Return the first frame in the changing turn. If that boundary would

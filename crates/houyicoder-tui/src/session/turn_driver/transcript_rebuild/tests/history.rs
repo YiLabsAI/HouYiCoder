@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::turn_driver::MAX_REBUILD_FRAMES;
 use crate::test_harness::render_text;
 
 #[test]
@@ -133,6 +134,37 @@ fn test_prepend_survives_rebuild() {
         app.transcript()
             .iter()
             .any(|line| matches!(line, TranscriptLine::User(text) if text.contains("old 1")))
+    );
+}
+
+/// One scroll-to-top step loads a full batch the size of the rebuild cap, so a
+/// deep scroll crosses the resident window in cap-sized steps rather than
+/// 100-frame slivers that re-fold the prefix many times over the same span.
+#[test]
+fn test_prepend_loads_one_batch() {
+    let mut app = fresh_app();
+    app.ui.navigation.screen = Screen::Working;
+    for i in 0..1100 {
+        app.transcript_mut()
+            .push_frame(user_msg(&format!("msg {i}")));
+    }
+    app.rebuild_transcript();
+    let capped = app.visible_frame_start();
+    draw_transcript(&mut app);
+    app.park_scroll_at(0);
+    app.load_older_frames();
+    pump_history_read_blocking(&mut app, Duration::from_secs(5));
+    let after = app.sessions.current.loaded_from_frame.get();
+    assert_eq!(
+        capped.saturating_sub(after),
+        MAX_REBUILD_FRAMES,
+        "one step loads a full batch the size of the rebuild cap"
+    );
+    assert!(
+        app.transcript()
+            .iter()
+            .any(|line| matches!(line, TranscriptLine::User(t) if t.contains("msg "))),
+        "the loaded batch shows its rows"
     );
 }
 

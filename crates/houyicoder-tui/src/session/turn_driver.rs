@@ -23,7 +23,11 @@ use crate::transcript::frame::{FrontendRow, TranscriptFrame};
 use crate::transcript::is_user_frame;
 
 const MAX_REBUILD_FRAMES: usize = 500;
-const PREPEND_BATCH: usize = 100;
+// How many frames one scroll-to-top prepend loads. Sized to the rebuild cap so a
+// deep scroll steps in cap-sized batches rather than 100-frame slivers: each
+// batch re-folds the whole frozen prefix, so fewer, larger batches mean fewer
+// re-folds over the same span instead of one per small step.
+const PREPEND_BATCH: usize = MAX_REBUILD_FRAMES;
 const MAX_AGENT_MESSAGES_PER_POLL: usize = 4096;
 
 /// How many messages a poll may take past the batch cap when the cap lands
