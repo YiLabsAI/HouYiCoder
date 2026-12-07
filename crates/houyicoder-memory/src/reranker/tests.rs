@@ -256,10 +256,9 @@ impl ModelProvider for CappedProvider {
     }
 }
 
-/// A reply that looks like a valid key array but was cut at the ceiling must
-/// not be trusted: the tail of candidates may have been dropped, so the whole
-/// selection is reported malformed and the selector falls back to lexical
-/// order.
+/// A reply cut at the output ceiling is refused before JSON parsing, naming
+/// the token limit in the malformed reason rather than reporting a generic
+/// syntax error or trusting a cut response.
 #[tokio::test]
 async fn test_truncated_selection_reports_limit() {
     for provider in [

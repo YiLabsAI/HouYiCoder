@@ -528,7 +528,8 @@ pub struct CompletionResponse {
     pub output: Vec<OutputItem>,
     pub usage: Usage,
     pub model: String,
-    /// Raw stop reason reported by the provider, or None when omitted.
+    /// Stop reason recorded for the call (provider-reported on complete, or
+    /// normalized by the stream fold), or None when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish_reason: Option<String>,
 }

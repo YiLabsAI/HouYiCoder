@@ -119,3 +119,6 @@ pub fn stream_from_response(
     };
     Box::pin(stream)
 }
+
+#[cfg(test)]
+mod tests;

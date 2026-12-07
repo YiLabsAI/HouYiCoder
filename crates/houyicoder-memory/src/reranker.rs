@@ -121,10 +121,9 @@ fn parse_selection(
     candidate_keys: &[String],
     limit: usize,
 ) -> RerankOutcome {
-    // A reply cut at the output ceiling can look like valid JSON while its tail
-    // of candidate keys was dropped, so it is refused before parsing: the
-    // selector then falls back to the deterministic lexical order rather than
-    // trusting a partial selection.
+    // Refuse a reply cut at the output ceiling before JSON parsing so the
+    // fallback diagnostic names the token limit instead of a generic EOF
+    // parse error, and so a truncated selection is never trusted.
     if resp.is_truncated(Some(RERANK_OUTPUT_TOKENS)) {
         return RerankOutcome::Malformed(format!(
             "reply cut off at {RERANK_OUTPUT_TOKENS}-token limit"
