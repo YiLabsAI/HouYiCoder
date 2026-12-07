@@ -6,21 +6,12 @@
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::tasks::{BackgroundTaskSnapshot, BackgroundTaskStatus};
-use houyicoder_protocol::tool::strip_ansi;
 
 use crate::records::TranscriptLine;
 use crate::state::App;
 use crate::view::line_wrap::truncate_width;
 use crate::view::relative_time::format_span_secs;
 use crate::view::relative_time::summary_span_label;
-
-/// Seconds a call runs before its row starts reporting: a shorter one is over
-/// before a reader could look, and a row that appears and vanishes is noise.
-const PROGRESS_AFTER_SECS: u64 = 2;
-
-/// Output lines the running row previews. Enough to see that a long build is
-/// moving, few enough that the preview does not take the transcript over.
-const PREVIEW_LINES: usize = 5;
 
 /// The rows under a call chip that is still running in the foreground: the
 /// elapsed time with the call's own limit, then the tail of its output. Empty
@@ -43,12 +34,12 @@ pub(crate) fn running_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<
     let Some(progress) = app.run_progress().and_then(|p| p.tools.tick(call_id)) else {
         return Vec::new();
     };
-    if progress.elapsed_secs < PROGRESS_AFTER_SECS {
+    let Some((elapsed_secs, timeout_secs, preview)) = progress.visible_signature() else {
         return Vec::new();
-    }
-    let elapsed = format_span_secs(progress.elapsed_secs);
+    };
+    let elapsed = format_span_secs(elapsed_secs);
     let set = detect_glyph_set();
-    let head = match progress.timeout_secs {
+    let head = match timeout_secs {
         Some(limit) => format!(
             "  {}  Running{} ({elapsed} \u{00b7} timeout {})",
             set.result_gutter(),
@@ -62,15 +53,8 @@ pub(crate) fn running_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<
         ),
     };
     let mut rows = vec![truncate_width(&head, width as usize)];
-    let tail = progress
-        .tail
-        .iter()
-        .map(|line| strip_ansi(line))
-        .filter(|line| !line.trim().is_empty());
-    let preview: Vec<String> = tail.collect();
-    let first = preview.len().saturating_sub(PREVIEW_LINES);
-    for line in &preview[first..] {
-        let row = format!("     {}", line.trim_end());
+    for line in &preview {
+        let row = format!("     {}", line);
         rows.push(truncate_width(&row, width as usize));
     }
     rows

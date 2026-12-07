@@ -9,6 +9,7 @@ use std::time::Instant;
 use houyicoder_protocol::envelope::RequestId;
 
 use crate::state::BashProgress;
+use crate::state::PROGRESS_AFTER_SECS;
 use crate::state::enums::LiveBlock;
 use live_preview::LivePreview;
 use std::mem::replace;
@@ -92,20 +93,39 @@ impl ToolRuntime {
     /// duplicate result frame.
     pub(crate) fn finish(&mut self, call_id: &str) -> bool {
         let was_running = self.running.remove(call_id);
-        if self.bash.remove(call_id).is_some() {
+        // Bump only when the row was showing progress at removal: a call that
+        // ended before the report threshold had no visible tick, so its removal
+        // changes nothing on screen and a rebuild would be for nothing.
+        let was_visible = self
+            .bash
+            .get(call_id)
+            .is_some_and(|p| p.elapsed_secs >= PROGRESS_AFTER_SECS);
+        if self.bash.remove(call_id).is_some() && was_visible {
             self.revision = self.revision.wrapping_add(1);
         }
         was_running
     }
 
     /// Record a tick for a call that is still running. A tick for a call the
-    /// run no longer tracks is dropped rather than stored.
+    /// run no longer tracks is dropped rather than stored. The revision moves
+    /// only when the row this tick renders differs from what the last one
+    /// showed: a tick before the report threshold that follows another such,
+    /// or a tick whose visible time, limit, and preview tail all match, changes
+    /// nothing on screen, so bumping would rebuild slots for no visible change.
     pub(crate) fn note_tick(&mut self, call_id: String, progress: BashProgress) {
         if !self.running.contains(&call_id) {
             return;
         }
+        let changed = match self.bash.get(&call_id) {
+            Some(old) => old.visible_signature() != progress.visible_signature(),
+            // No prior tick: the row appears only if this one is already
+            // visible, so a young first tick draws nothing and is no change.
+            None => progress.visible_signature().is_some(),
+        };
         self.bash.insert(call_id, progress);
-        self.revision = self.revision.wrapping_add(1);
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// The ticker entry for one call, or None when it has none.

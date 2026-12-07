@@ -6,6 +6,7 @@
 use crate::agent_message::SessionMessage;
 #[cfg(test)]
 use crate::fold::compute_fold_groups;
+use houyicoder_protocol::tool::strip_ansi;
 use std::fmt;
 use std::time::Duration;
 use std::time::Instant;
@@ -48,6 +49,38 @@ pub struct BashProgress {
     pub elapsed_secs: u64,
     pub timeout_secs: Option<u64>,
     pub tail: Vec<String>,
+}
+
+/// Seconds a call runs before its row starts reporting: a shorter one is over
+/// before a reader could look, and a row that appears and vanishes is noise.
+pub(crate) const PROGRESS_AFTER_SECS: u64 = 2;
+
+/// Output lines the running row previews. Enough to see that a long build is
+/// moving, few enough that the preview does not take the transcript over.
+pub(crate) const PREVIEW_LINES: usize = 5;
+
+impl BashProgress {
+    /// What the running row shows for this tick, or None when it is too young
+    /// to report. Two ticks with the same signature render identical rows, so a
+    /// caller can skip a redraw when it does not change. One place computes it
+    /// so the ticker and the row cannot drift apart on what counts as visible.
+    pub(crate) fn visible_signature(&self) -> Option<(u64, Option<u64>, Vec<String>)> {
+        if self.elapsed_secs < PROGRESS_AFTER_SECS {
+            return None;
+        }
+        let mut preview: Vec<String> = self
+            .tail
+            .iter()
+            .map(|line| strip_ansi(line))
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let first = preview.len().saturating_sub(PREVIEW_LINES);
+        preview.drain(..first);
+        for line in &mut preview {
+            *line = line.trim_end().to_string();
+        }
+        Some((self.elapsed_secs, self.timeout_secs, preview))
+    }
 }
 
 #[derive(Default, Debug)]
