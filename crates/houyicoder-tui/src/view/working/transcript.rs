@@ -11,17 +11,12 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use houyicoder_platform::desktop::glyphs::detect_glyph_set;
-
 use super::command_state;
 use super::compaction_rows::push_compaction_rows;
 use super::delegation_rows::{Delegation, push_delegation_rows, push_finished_rows};
-use super::notice_rows::push_notice_rows;
 use super::shell_row::ShellRow;
 use super::shell_row::shell_command_line;
 use super::tail_rows::build_tail_rows;
-use crate::fold::DisplaySlot;
-use crate::fold::{display_slots, render_summary};
 use crate::records::TranscriptLine;
 use crate::rows::row_set::{Row, RowSet};
 use crate::rows::slots_key::SlotsKey;
@@ -34,7 +29,6 @@ use crate::state::enums::LiveBlock;
 use crate::toggle_hint::ToggleHint;
 use crate::ui::render_cache::{ToolCacheKey, resolve_pre};
 use crate::view::context_view;
-use crate::view::line_wrap::truncate_width;
 use crate::view::line_wrap::wrap_line;
 use crate::view::markers::{diff_row, styled_row};
 use crate::view::spinner::{spinner_line, stall_intensity, stall_intensity_reasoning};
@@ -51,17 +45,41 @@ mod jump_label;
 pub(super) use jump_label::draw as draw_jump_label;
 
 pub(crate) fn ensure_cached_slots(area: Rect, app: &App) {
-    // The slot rows depend on the source and its revisions, the wrap width,
-    // the mode flags, and the bash ticker. SlotsKey names those inputs and
-    // compares them one by one; the live text, spinner, and todos are
-    // appended after the slots and rebuilt every frame, so they are not part
-    // of it.
+    // The parent view caches its rows in two halves: a frozen prefix that only
+    // rebuilds when the lines before the current turn change, and an active
+    // tail that rebuilds on every append. A teammate or search view has no
+    // turn boundary of its own, so its whole set is one segment.
+    if !app.ui.transcript_view.search_active() && app.ui.teammate_view.is_none() {
+        let slots = &app.ui.renderer.slots;
+        let prefix_key = slots.prefix_key(app, area.width);
+        if !slots.holds_prefix(&prefix_key) {
+            // A new prefix is a new pair of scalars, so the tail rebuilds with
+            // it and its key is computed from the fresh build's outputs.
+            let (non_empty, notice_count) = {
+                let (rows, non_empty, notice_count, call_ids) =
+                    build_rows::build_prefix_rows(area, app);
+                slots.replace_prefix(prefix_key, rows, call_ids);
+                (non_empty, notice_count)
+            };
+            let rows = build_rows::build_active_rows(area, app, non_empty, notice_count);
+            let key = slots.active_key(app, area.width);
+            slots.replace_active(key, rows);
+            return;
+        }
+        let active_key = slots.active_key(app, area.width);
+        if !slots.holds_active(&active_key) {
+            let (non_empty, notice_count) = slots.prefix_summary();
+            let rows = build_rows::build_active_rows(area, app, non_empty, notice_count);
+            slots.replace_active(active_key, rows);
+        }
+        return;
+    }
     let key = SlotsKey::for_frame(app, area.width);
-    if !app.ui.renderer.slots.holds(&key) {
+    if !app.ui.renderer.slots.holds_single(&key) {
         app.ui
             .renderer
             .slots
-            .replace(key, build_slots_rows(area, app));
+            .replace_single(key, build_rows::build_slots_rows(area, app));
     }
 }
 
@@ -75,7 +93,7 @@ pub(super) fn draw_transcript(f: &mut Frame, area: Rect, app: &App) {
 
     // Every frame: combine cached slots rows + fresh live rows (live text,
     // spinner, todos). Live rows are cheap (a few rows at most).
-    let total_slots = app.ui.renderer.slots.with(|c| c.len());
+    let total_slots = app.ui.renderer.slots.len();
     let live = build_tail_rows(area, app, total_slots > 0);
 
     let cap = area.height as usize;
@@ -96,16 +114,16 @@ pub(super) fn draw_transcript(f: &mut Frame, area: Rect, app: &App) {
 
     // One traversal over (slots ++ live) slices the six arrays by the same
     // bounds, so the visible window stays in step by construction.
-    let visible = app.ui.renderer.slots.with(|c| c.visible(&live, top, cap));
+    let visible = app.ui.renderer.slots.visible(&live, top, cap);
     // Stash the full row set (slots + live) for selection/copy, with each
     // row's identity beside it: a selection resolves its ends through these
     // names, and a row set whose text and names came from different frames
     // would hand the ends the wrong rows.
     {
-        let mut all = app.ui.renderer.slots.with(|c| c.text_rows());
+        let mut all = app.ui.renderer.slots.text_rows();
         all.extend(live.text_rows());
         *app.ui.frame.layout.last_all_rows.borrow_mut() = all;
-        let mut ids = app.ui.renderer.slots.with(|c| c.row_ids().to_vec());
+        let mut ids = app.ui.renderer.slots.row_ids();
         ids.extend_from_slice(live.row_ids());
         *app.ui.frame.layout.last_all_ids.borrow_mut() = ids;
     }
@@ -314,7 +332,7 @@ pub(crate) fn push_line_rows(
     let grp_key: Option<String> = grp.map(|g| g.to_string());
     // A child row (the interrupt notice, a tool result) stays against its
     // parent: a blank line between them would read as a separate utterance.
-    if !sink.is_empty() && line.opens_block() {
+    if sink.has_rows_above() && line.opens_block() {
         sink.push(Row::spacer().group(grp_key.clone()));
     }
     if let TranscriptLine::Tool { name, call_id, .. } = line
@@ -627,83 +645,6 @@ pub(crate) fn refresh_wide_cells(f: &mut Frame, area: Rect) {
     }
 }
 
-fn fold_hint_row(hint: &str, width: u16) -> String {
-    let prefix = format!("  {}  ", detect_glyph_set().result_gutter());
-    let avail = (width as usize).saturating_sub(5);
-    let mut lines = hint.lines();
-    let first = lines.next().unwrap_or_default();
-    let preview = if lines.next().is_some() {
-        format!("{first}{}", detect_glyph_set().ellipsis())
-    } else {
-        first.to_string()
-    };
-    format!("{prefix}{}", truncate_width(&preview, avail))
-}
-
-fn build_slots_rows(area: Rect, app: &App) -> RowSet {
-    const FOLD: u8 = TAG_FOLD;
-
-    let mut sink = RowSet::default();
-
-    let groups = app.active_fold_groups();
-    let fold_groups = &app.ui.transcript_view.expanded.fold_groups;
-    let slots = display_slots(
-        app.active_transcript(),
-        groups.as_ref(),
-        fold_groups,
-        app.ui.verbose,
-    );
-    for slot in &slots {
-        match slot {
-            DisplaySlot::Summary(g) => {
-                if !g.has_summary() {
-                    continue;
-                }
-                // The group's rows stand for the lines inside it, the first of
-                // them by name: a viewport parked on one of those lines reads
-                // back to this row, which is where the group renders.
-                sink.begin_line(app.line_identity(g.start));
-                if !sink.is_empty() {
-                    sink.push(Row::spacer());
-                }
-                // A collapsed group's rows carry its key as the enclosing
-                // group only while expanded, so the block background paints
-                // the expanded region and not the collapsed handle.
-                let enclosing = fold_groups.contains(&g.key).then(|| g.key.clone());
-                let toggle = ToggleHint::for_group(g.active, enclosing.is_some());
-                let sr = render_summary(&g.stats, &g.git_ops, g.active, toggle);
-                sink.push(
-                    Row::new(FOLD, sr.plain)
-                        .fold_key(Some(g.key.clone()))
-                        .group(enclosing.clone())
-                        .pre(Some(sr.line)),
-                );
-                if let Some(hint) = g.hint.as_ref() {
-                    sink.push(
-                        Row::new(FOLD, fold_hint_row(hint, area.width))
-                            .fold_key(Some(g.key.clone()))
-                            .group(enclosing),
-                    );
-                }
-            }
-            DisplaySlot::NoticeCollapsed { key, idx } => {
-                sink.begin_line(app.line_identity(*idx));
-                push_notice_rows(app, *idx, key, false, area.width, &mut sink);
-            }
-            DisplaySlot::NoticeExpanded { key, idx } => {
-                sink.begin_line(app.line_identity(*idx));
-                push_notice_rows(app, *idx, key, true, area.width, &mut sink);
-            }
-            DisplaySlot::Line(i, grp) => {
-                sink.begin_line(app.line_identity(*i));
-                let line = &app.active_transcript()[*i];
-                push_line_rows(line, grp.as_deref(), area.width, app, &mut sink);
-            }
-        }
-    }
-
-    sink
-}
-
+mod build_rows;
 #[cfg(test)]
 mod tests;

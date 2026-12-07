@@ -7,7 +7,6 @@
 
 use crate::records::{ChildUnseenBaseline, child_activity_lines, child_agent_messages};
 use crate::row_id::RowId;
-use crate::rows::row_set::RowSet;
 use crate::scroll::{
     NewMessageCount, RowRelease, ScrollAnchor, ScrollTransition, TranscriptScroll,
 };
@@ -102,11 +101,29 @@ impl App {
     /// the rows an anchor resolves against. The transcript views keep theirs in
     /// the render cache, keyed by the view; a byte window builds its rows
     /// every frame, so the last build is what a step reads.
-    fn with_scroll_rows<R>(&self, read: impl FnOnce(&RowSet) -> R) -> R {
+    fn scroll_anchor_at(&self, row: usize) -> Option<ScrollAnchor> {
         if self.window_browsing() {
-            read(&self.ui.frame.layout.last_window_rows.borrow())
+            self.ui
+                .frame
+                .layout
+                .last_window_rows
+                .borrow()
+                .anchor_at(row)
         } else {
-            self.ui.renderer.slots.with(read)
+            self.ui.renderer.slots.anchor_at(row)
+        }
+    }
+
+    fn scroll_row_of(&self, anchor: &ScrollAnchor) -> Option<usize> {
+        if self.window_browsing() {
+            self.ui
+                .frame
+                .layout
+                .last_window_rows
+                .borrow()
+                .row_of(anchor, true)
+        } else {
+            self.ui.renderer.slots.row_of(anchor)
         }
     }
 
@@ -115,7 +132,7 @@ impl App {
     /// whose rows carry no name at all has no place to hold, so it keeps
     /// following the tail.
     fn park_at_row(&mut self, row: usize) {
-        match self.with_scroll_rows(|rows| rows.anchor_at(row)) {
+        match self.scroll_anchor_at(row) {
             Some(anchor) => {
                 let scroll = self.active_scroll_mut();
                 scroll.park(anchor);
@@ -253,7 +270,7 @@ impl App {
     /// The screen row this anchor stands on among the rows now resident, or
     /// None when no row carries its identity.
     fn resolved_row(&self, anchor: &ScrollAnchor) -> Option<usize> {
-        if let Some(row) = self.with_scroll_rows(|rows| rows.row_of(anchor)) {
+        if let Some(row) = self.scroll_row_of(anchor) {
             return Some(row);
         }
         // A collapsed group renders as its own row instead of the lines inside

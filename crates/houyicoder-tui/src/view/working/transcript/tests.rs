@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::session_update::{ContentChunk, SessionUpdate};
@@ -15,14 +17,16 @@ use crate::records::{
     SubagentFinished, SubagentOutcome, TeammateView, ToolOutcome, TranscriptLine,
 };
 use crate::rows::row_set::{PreRendered, RowSet};
-use crate::rows::slots_key::SlotsKey;
+use crate::scroll::ScrollAnchor;
 use crate::test_harness::{connect_session, render_buffer, render_text, working_app};
 use crate::transcript::frame::TranscriptFrame;
 use crate::view::SUCCESS_GREEN;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 use super::super::tail_rows::build_tail_rows;
+use super::build_rows::{build_active_rows, build_prefix_rows, build_slots_rows};
 use super::push_line_rows;
+use crate::state::BashProgress;
 
 fn bash_call(command: &str) -> TranscriptLine {
     TranscriptLine::Tool {
@@ -407,7 +411,7 @@ fn test_cache_version_stable_idle() {
     app.sessions.current.transcript.bump_revision();
     let out1 = render_text(&app, 80, 24);
     assert!(
-        app.ui.renderer.slots.holds(&SlotsKey::for_frame(&app, 80)),
+        !app.ui.renderer.slots.rebuilds_for(&app, 80),
         "the first render should build the cache"
     );
     let out2 = render_text(&app, 80, 24);
@@ -502,7 +506,7 @@ fn test_grep_summary_above_hint() {
     );
     assert_eq!(
         app.fold_aware_rows(None),
-        super::build_slots_rows(Rect::new(0, 0, 80, 24), &app).len(),
+        build_slots_rows(Rect::new(0, 0, 80, 24), &app).len(),
         "fold_aware_rows count must match rendered slots count"
     );
 }
@@ -536,7 +540,7 @@ fn test_empty_fold_group_skipped() {
     };
     *app.sessions.current.transcript.fold_groups_mut() = vec![empty_group];
 
-    let rows = super::build_slots_rows(Rect::new(0, 0, 80, 24), &app);
+    let rows = build_slots_rows(Rect::new(0, 0, 80, 24), &app);
     let gutter = detect_glyph_set().result_gutter();
     assert!(
         !rows.rows().iter().any(|r| r.1.contains(gutter)),
@@ -685,5 +689,294 @@ fn test_diff_row_expanded_subagent() {
     assert!(
         found_target,
         "rendered buffer contains the subagent diff row"
+    );
+}
+/// The lines the split-versus-whole test renders: a finished turn before the
+/// boundary (a collapsed tool group, a memory notice, and a thought row with a
+/// turn id) and a running turn after it (a hanging bash, a plain agent line, a
+/// memory notice, a thought row, and a finished delegation naming a traced
+/// child). Both halves carry a turn id, a fold group, a notice, and a
+/// pre-rendered row, so a split that dropped any of them would diverge.
+fn split_corpus() -> Vec<TranscriptLine> {
+    vec![
+        TranscriptLine::User("first turn".into()),
+        bash_call("make verify"),
+        bash_result(),
+        TranscriptLine::System("Memory saved from primary: 2 changes · /memory".into()),
+        TranscriptLine::ThoughtFor {
+            ms: Some(800),
+            reasoning: Some("first turn work".into()),
+            tool_summary: None,
+            turn_id: "t1".into(),
+        },
+        TranscriptLine::User("second turn".into()),
+        bash_call("sleep 100"),
+        TranscriptLine::Agent("working on it".into()),
+        TranscriptLine::System("Memory saved from primary: 1 change · /memory".into()),
+        TranscriptLine::ThoughtFor {
+            ms: Some(1_200),
+            reasoning: Some("checked the split".into()),
+            tool_summary: None,
+            turn_id: "t2".into(),
+        },
+        TranscriptLine::SubagentFinished(SubagentFinished {
+            child_sid: "c2".into(),
+            subagent_type: "explore".into(),
+            description: "audit".into(),
+            outcome: SubagentOutcome::Finished,
+            duration_ms: Some(2_000),
+            tool_uses: 3,
+        }),
+    ]
+}
+
+/// A split build produces exactly the rows a whole build does: the frozen
+/// prefix joined to the active tail renders the same text, identities, call
+/// ids, fold keys, groups, turn ids, traced children, and pre-rendered lines as
+/// one whole-range build over the same corpus.
+#[test]
+fn test_split_matches_whole() {
+    let mut app = working_app();
+    for line in split_corpus() {
+        app.sessions.current.transcript.push(line);
+    }
+    let boundary = 5;
+    app.sessions
+        .current
+        .transcript
+        .current_turn_mut()
+        .line_index = boundary;
+
+    let whole = build_slots_rows(Rect::new(0, 0, 80, 24), &app);
+    let (prefix, _, notice_count, _) = build_prefix_rows(Rect::new(0, 0, 80, 24), &app);
+    let active = build_active_rows(
+        Rect::new(0, 0, 80, 24),
+        &app,
+        !prefix.is_empty(),
+        notice_count,
+    );
+    let mut split = prefix;
+    split.append(active);
+
+    // The corpus must exercise the arrays it compares: a row carrying a turn
+    // id and a row naming a traced child on each side of the boundary, or the
+    // two assertions below pass on a corpus that never sets them.
+    assert!(
+        whole.turn_ids().iter().any(Option::is_some),
+        "the corpus carries a turn id for the split to preserve"
+    );
+    assert!(
+        whole.trace_children().iter().any(Option::is_some),
+        "the corpus names a traced child for the split to preserve"
+    );
+    assert!(
+        whole.pre_rendered().iter().any(|p| *p != PreRendered::None),
+        "the corpus pre-renders a row for the split to preserve"
+    );
+
+    assert_eq!(
+        whole.text_rows(),
+        split.text_rows(),
+        "the split build renders the same text as the whole build"
+    );
+    assert_eq!(
+        whole.row_ids(),
+        split.row_ids(),
+        "the split build names each row as the whole build does"
+    );
+    assert_eq!(
+        whole.callids(),
+        split.callids(),
+        "the split build keeps each row's call id"
+    );
+    assert_eq!(
+        whole.fold_keys(),
+        split.fold_keys(),
+        "the split build keeps each row's fold key, including the running bash"
+    );
+    assert_eq!(
+        whole.expanded_group(),
+        split.expanded_group(),
+        "the split build keeps each row's enclosing group"
+    );
+    assert_eq!(
+        whole.turn_ids(),
+        split.turn_ids(),
+        "the split build names each row's turn"
+    );
+    assert_eq!(
+        whole.trace_children(),
+        split.trace_children(),
+        "the split build keeps each row's traced child"
+    );
+    assert_eq!(
+        whole.pre_rendered(),
+        split.pre_rendered(),
+        "the split build pre-renders each row as the whole build does"
+    );
+}
+
+/// A running bash call whose row sits below the turn boundary keeps the prefix
+/// key sensitive to its ticker: the row's text moves with each tick, so the
+/// prefix must rebuild when the ticker advances.
+#[test]
+fn test_prefix_bash_follows_tick() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("first".into()));
+    app.sessions.current.transcript.push(bash_call("sleep 100"));
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("second".into()));
+    app.sessions
+        .current
+        .transcript
+        .current_turn_mut()
+        .line_index = 2;
+    app.start_run_for_test(0);
+    app.run_progress_mut()
+        .expect("a run is live")
+        .tools
+        .begin("c1".into());
+
+    let (_, _, _, prefix_call_ids) = build_prefix_rows(Rect::new(0, 0, 80, 24), &app);
+    let before = app.parent_slots_keys(80, false, 0, &prefix_call_ids).0;
+    app.run_progress_mut()
+        .expect("a run is live")
+        .tools
+        .note_tick(
+            "c1".into(),
+            BashProgress {
+                elapsed_secs: 5,
+                timeout_secs: None,
+                tail: vec!["tick".into()],
+            },
+        );
+    let after = app.parent_slots_keys(80, false, 0, &prefix_call_ids).0;
+    assert_ne!(
+        before, after,
+        "a tick for a running prefix row moves the prefix key"
+    );
+}
+
+/// A new frame that only extends the active turn leaves the prefix key still,
+/// so the frozen prefix rows are reused rather than rebuilt. The prefix
+/// revision moves only when a line before the turn boundary changes.
+#[test]
+fn test_active_append_keeps_prefix() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("first".into()));
+    app.sessions
+        .current
+        .transcript
+        .current_turn_mut()
+        .line_index = 1;
+    let before = app.parent_slots_keys(80, false, 0, &HashSet::new()).0;
+
+    // A frame lands in the active turn and the whole-list revision moves, but
+    // the lines before the boundary are untouched.
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::Agent("reply".into()));
+    app.sessions.current.transcript.bump_revision();
+    let after = app.parent_slots_keys(80, false, 0, &HashSet::new()).0;
+
+    assert_eq!(
+        before, after,
+        "an append past the turn boundary leaves the prefix key unchanged"
+    );
+}
+
+/// An anchor taken at any row of the split cache resolves back to that row,
+/// across the boundary between the frozen prefix and the active tail. A reader
+/// that parked at the boundary row reads the same screen row after the list is
+/// rebuilt, which is what keeps the viewport steady across an append.
+#[test]
+fn test_split_anchor_roundtrip() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("first".into()));
+    app.sessions.current.transcript.push(bash_call("make"));
+    app.sessions.current.transcript.push(bash_result());
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::Agent("reply".into()));
+    app.sessions
+        .current
+        .transcript
+        .current_turn_mut()
+        .line_index = 3;
+    app.sessions.current.transcript.bump_revision();
+
+    let _text = render_text(&app, 80, 24);
+    let cache = &app.ui.renderer.slots;
+    let total = cache.len();
+    assert!(total >= 2, "the corpus renders rows on both sides");
+    for row in 0..total {
+        let anchor = cache
+            .anchor_at(row)
+            .unwrap_or_else(|| panic!("row {row} of {total} has an anchor"));
+        assert_eq!(
+            cache.row_of(&anchor),
+            Some(row),
+            "row {row} resolves to itself across the split"
+        );
+    }
+}
+
+/// An anchor taken past the end of the frozen prefix's last line must clamp
+/// to that line's own last row, not stand into the active tail below it. A
+/// single row set clamps when a re-wrap or collapse shrinks the line; the split
+/// build must keep that clamp at the segment boundary.
+#[test]
+fn test_prefix_end_anchor_clamps() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("first".into()));
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("second".into()));
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("third".into()));
+    app.sessions
+        .current
+        .transcript
+        .current_turn_mut()
+        .line_index = 2;
+    app.sessions.current.transcript.bump_revision();
+
+    let _text = render_text(&app, 80, 24);
+    let cache = &app.ui.renderer.slots;
+    let prefix_len = app.ui.renderer.slots.prefix_len_for_test();
+    let last = cache
+        .anchor_at(prefix_len - 1)
+        .expect("the prefix's last row has an anchor");
+    let anchor = ScrollAnchor {
+        row: last.row,
+        char_offset: last.char_offset + 200,
+    };
+    let whole = build_slots_rows(Rect::new(0, 0, 80, 24), &app);
+    let split_row = cache.row_of(&anchor).expect("the anchor resolves");
+    let whole_row = whole
+        .row_of(&anchor, true)
+        .expect("the anchor resolves in the whole build");
+    assert_eq!(
+        split_row, whole_row,
+        "a prefix-end anchor resolves the same split as whole"
     );
 }

@@ -49,7 +49,7 @@ pub(crate) struct Row {
 /// cached tool block and its index among that block's diff rows, so a diff
 /// block's expensive syntax colour runs only when a row of it reaches the
 /// viewport, and once per block rather than once per frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PreRendered {
     None,
     Ready(Line<'static>),
@@ -165,6 +165,11 @@ pub(crate) struct RowSet {
     /// row separating it from the one above included, and every row of a call
     /// beside its result, which is what makes those rows one run.
     line_id: Option<RowId>,
+    /// Whether rows already exist above this set that this set does not hold:
+    /// true for the active tail of a split build whose prefix put rows above
+    /// it. The spacer checks read it so the tail's first block still separates
+    /// itself from the prefix, while len and is_empty stay pure.
+    rows_above: bool,
 }
 
 impl RowSet {
@@ -187,6 +192,18 @@ impl RowSet {
     /// emits all carry it.
     pub(crate) fn begin_line(&mut self, id: RowId) {
         self.line_id = Some(id);
+    }
+
+    /// Record that rows the caller already emitted sit above this set, so the
+    /// first block this set builds still leads with its separator.
+    pub(crate) fn set_rows_above(&mut self, above: bool) {
+        self.rows_above = above;
+    }
+
+    /// Whether a row pushed now would have another row above it, counting the
+    /// rows a caller emitted before this set and did not hand over.
+    pub(crate) fn has_rows_above(&self) -> bool {
+        self.rows_above || !self.rows.is_empty()
     }
 
     /// True while emitting the rows of an expanded delegation. Row builders
@@ -257,6 +274,19 @@ impl RowSet {
         &self.pre_rendered
     }
 
+    /// Append another set's rows and metadata onto this one, so two halves read
+    /// as one window without the arrays going out of step.
+    pub(crate) fn append(&mut self, mut other: RowSet) {
+        self.rows.append(&mut other.rows);
+        self.callids.append(&mut other.callids);
+        self.fold_keys.append(&mut other.fold_keys);
+        self.expanded_group.append(&mut other.expanded_group);
+        self.turn_ids.append(&mut other.turn_ids);
+        self.trace_children.append(&mut other.trace_children);
+        self.row_ids.append(&mut other.row_ids);
+        self.pre_rendered.append(&mut other.pre_rendered);
+    }
+
     /// The rows this set shows from top for cap rows, for a view that builds
     /// its rows fresh every frame and so has no cached half to join.
     pub(crate) fn slice(&self, top: usize, cap: usize) -> RowSet {
@@ -318,6 +348,7 @@ impl RowSet {
             pre_rendered: window(&self.pre_rendered, &live.pre_rendered, slots_at, live_at),
             in_subagent: false,
             line_id: None,
+            rows_above: false,
         }
     }
 
@@ -353,7 +384,7 @@ impl RowSet {
     /// None when no row here carries the anchor's identity: the line is either
     /// not resident, or inside a group whose rows the group's own row stands
     /// for.
-    pub(crate) fn row_of(&self, anchor: &ScrollAnchor) -> Option<usize> {
+    pub(crate) fn row_of(&self, anchor: &ScrollAnchor, is_last_segment: bool) -> Option<usize> {
         let start = self
             .row_ids
             .iter()
@@ -364,11 +395,12 @@ impl RowSet {
         if offset < width {
             return Some(self.row_in_run(start, end, offset));
         }
-        // Past the end of the line's text. The live tail when this is the last
-        // line; the line's own last row otherwise, since a collapsed or
-        // re-wrapped line holds fewer rows than the anchor was taken over and
-        // must not drift into the next line.
-        if end == self.row_ids.len() {
+        // Past the end of the line's text. Only the last segment of the view
+        // may let the anchor stand beyond its own last row; otherwise clamp to
+        // the line's own last row, since a collapsed or re-wrapped line holds
+        // fewer rows than the anchor was taken over and must not drift into the
+        // next line.
+        if is_last_segment && end == self.row_ids.len() {
             Some(end + (offset - width))
         } else {
             Some(end - 1)

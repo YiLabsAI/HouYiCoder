@@ -8,7 +8,6 @@ use ratatui::{Terminal, backend::TestBackend};
 
 use crate::composition::app as default_app;
 use crate::records::{TeammateView, ToolOutcome, TranscriptLine};
-use crate::rows::slots_key::SlotsKey;
 use crate::state::{App, Screen};
 use crate::transcript::rows::NamedRows;
 use crate::view::draw;
@@ -190,12 +189,7 @@ impl RebuildWatch {
 
     /// Call before the frame: whether this frame will rebuild.
     fn before_frame(&mut self, app: &App, width: u16) {
-        if !app
-            .ui
-            .renderer
-            .slots
-            .holds(&SlotsKey::for_frame(app, width))
-        {
+        if app.ui.renderer.slots.rebuilds_for(app, width) {
             self.count += 1;
         }
     }

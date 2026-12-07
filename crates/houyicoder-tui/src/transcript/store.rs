@@ -71,6 +71,11 @@ pub struct Transcript {
     /// the rebuilds and the raises arrived in.
     raised: usize,
     revision: Cell<u64>,
+    /// A revision of only the frozen prefix rows, the lines before the current
+    /// turn boundary. It moves when a change can touch those lines and stays
+    /// still when a new frame only extends the active turn, so a cache keyed
+    /// on it reuses the prefix rows across appends that never reach them.
+    prefix_revision: Cell<u64>,
     /// The stale mark the derivation consumes. Callers reach it through
     /// stale_rows so the flag stays owned by the log it describes.
     stale: StaleRows,
@@ -124,6 +129,7 @@ impl Default for Transcript {
             current_turn: CurrentTurnBoundary::default(),
             raised: 0,
             revision: Cell::new(0),
+            prefix_revision: Cell::new(0),
             stale: StaleRows::default(),
         }
     }
@@ -374,10 +380,15 @@ impl Transcript {
     /// Change one resident line in place, at its own position and under its own
     /// identity. An edit that a rebuild will not re-derive (a child's fetched
     /// rows swapped into the row that stands for it) changes the line and
-    /// nothing else, so no other row shifts and no identity moves.
+    /// nothing else, so no other row shifts and no identity moves. An edit at
+    /// or above the current turn boundary leaves the prefix frozen; one below
+    /// it changes a prefix line and moves the prefix revision.
     pub(crate) fn edit_line(&mut self, index: usize, edit: impl FnOnce(&mut TranscriptLine)) {
         if let Some(line) = self.rows.line_mut(index) {
             edit(line);
+            if index < self.current_turn.line_index {
+                self.bump_prefix_revision();
+            }
         }
     }
 
@@ -427,118 +438,6 @@ impl Transcript {
         (rows, prefix_line_count)
     }
 
-    pub(crate) fn disk_row_count(&self) -> usize {
-        self.disk.len()
-    }
-
-    /// The first n rows of the visible list, oldest first, with the identity
-    /// an older-row read matches its overlap against. Walks the loaded disk
-    /// rows then the blocks in order — the same assembly a rebuild flattens —
-    /// so the rows returned are the rows the view starts at. A block leading
-    /// with a row standing in for frames the window no longer holds passes
-    /// those rows over: the log holds no row of its own for them, and a read
-    /// anchored on one would find the view's beginning nowhere in the log. The
-    /// assembly is exact right after a rebuild: the scrollback cap cuts the
-    /// list's head only while the reader follows the tail, where no read is
-    /// dispatched, and the first read's own dispatch rebuilds before it
-    /// captures.
-    pub(crate) fn front_rows(&self, n: usize) -> Vec<FrontRow> {
-        let mut rows: Vec<FrontRow> = Vec::new();
-        let add = |line: &TranscriptLine, id: &RowId, rows: &mut Vec<FrontRow>| {
-            if rows.len() < n {
-                rows.push(FrontRow {
-                    id: id.clone(),
-                    text: line.render(),
-                });
-            }
-        };
-        for (line, id) in self.disk.lines().iter().zip(self.disk.ids()) {
-            add(line, id, &mut rows);
-        }
-        for block in self.blocks.blocks() {
-            let rows_of_block = block.rows.lines().iter().zip(block.rows.ids());
-            for (line, id) in rows_of_block.skip(block.stand_in_rows) {
-                add(line, id, &mut rows);
-            }
-        }
-        rows
-    }
-
-    /// Where the next older read starts from.
-    pub(crate) fn disk_front(&self) -> DiskFront {
-        self.disk_front
-    }
-
-    pub(crate) fn set_disk_front(&mut self, front: DiskFront) {
-        self.disk_front = front;
-    }
-
-    /// The resident front the disk rows sit above.
-    pub(crate) fn disk_rows_front(&self) -> usize {
-        self.disk_rows_front
-    }
-
-    /// Put older rows read from the session log in front of the rows the frame
-    /// log still holds, anchored at the log byte offset the oldest of them
-    /// begins at and at the resident front they sit above. The rows enter the
-    /// visible list here rather than at the next rebuild, so the list and the
-    /// fold cache that indexes it always agree on where they are. The fold
-    /// cache is indexed by line position, so the loaded rows shift every group
-    /// down and bring their own groups at the front. Those groups are computed
-    /// from the loaded rows alone, so a call whose result is the first resident
-    /// row folds without it and a group of a run the frame window drained still
-    /// reads as closed.
-    pub(crate) fn prepend_disk_rows(&mut self, rows: NamedRows, anchor: u64, front: usize) {
-        if rows.is_empty() {
-            return;
-        }
-        let shift = rows.len();
-        for group in &mut self.fold_groups {
-            group.start += shift;
-            group.end += shift;
-        }
-        let mut head = compute_fold_groups(rows.lines(), false);
-        head.append(&mut self.fold_groups);
-        self.fold_groups = head;
-        self.current_turn.line_index += shift;
-        self.rows.prepend(rows.clone());
-        self.disk.prepend(rows);
-        self.disk_front = DiskFront::At(anchor);
-        self.disk_rows_front = front;
-    }
-
-    /// Drop the rows read back from the session log and the place they stood
-    /// at, so the next scroll back reads afresh. The rows leave the visible
-    /// list here, in the same step as the fold cache that indexes it: dropping
-    /// them from the cache alone would count the same removal twice once the
-    /// list itself was cut, shifting every surviving group too far up.
-    /// Returns how many rows were dropped.
-    pub(crate) fn clear_disk_rows(&mut self) -> usize {
-        let dropped = self.disk.len();
-        if dropped == 0 {
-            return 0;
-        }
-        self.disk = NamedRows::default();
-        self.disk_front = DiskFront::Unloaded;
-        self.disk_rows_front = 0;
-        let cut = dropped.min(self.rows.len());
-        self.rows.drop_front(cut);
-        self.current_turn.line_index = self.current_turn.line_index.saturating_sub(cut);
-        self.shift_fold_groups_down(cut);
-        dropped
-    }
-
-    /// Move every fold group up by a count of lines dropped from the front,
-    /// dropping the groups the cut left entirely behind. A group straddling
-    /// the cut keeps its surviving tail, its start clamped to the new front.
-    fn shift_fold_groups_down(&mut self, dropped: usize) {
-        self.fold_groups.retain(|g| g.end > dropped);
-        for g in &mut self.fold_groups {
-            g.start = g.start.saturating_sub(dropped);
-            g.end -= dropped;
-        }
-    }
-
     /// The incrementally maintained fold groups over the current lines.
     pub(crate) fn fold_groups(&self) -> &[FoldGroup] {
         &self.fold_groups
@@ -565,10 +464,18 @@ impl Transcript {
         self.blocks.clear();
         self.current_turn = CurrentTurnBoundary::default();
         self.stale = StaleRows::default();
+        self.bump_prefix_revision();
     }
 
     pub(crate) fn current_turn_mut(&mut self) -> &mut CurrentTurnBoundary {
         &mut self.current_turn
+    }
+
+    /// Where the current turn starts in the visible line list: the lines
+    /// before it are the frozen prefix, the lines from it on are the active
+    /// turn.
+    pub(crate) fn current_turn_len(&self) -> usize {
+        self.current_turn.line_index
     }
 
     pub fn revision(&self) -> u64 {
@@ -577,6 +484,21 @@ impl Transcript {
 
     pub(crate) fn bump_revision(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
+    }
+
+    /// A revision of only the lines before the current turn boundary. A cache
+    /// that holds those rows as a frozen prefix keys on it, so an append that
+    /// only extends the active turn leaves the prefix reusable.
+    pub fn prefix_revision(&self) -> u64 {
+        self.prefix_revision.get()
+    }
+
+    /// Record that the frozen prefix lines may have changed. The rebuild calls
+    /// this when it replaces the whole row list or edits a line inside the
+    /// prefix; a bump that reaches the active turn alone leaves it still.
+    pub(crate) fn bump_prefix_revision(&self) {
+        self.prefix_revision
+            .set(self.prefix_revision.get().wrapping_add(1));
     }
 
     /// The stale mark: set when a frame enters the log, taken by the
@@ -600,6 +522,7 @@ impl Transcript {
         self.current_turn.line_index = self.current_turn.line_index.saturating_sub(dropped);
         if dropped > 0 {
             self.shift_fold_groups_down(dropped);
+            self.bump_prefix_revision();
         }
         released + dropped
     }

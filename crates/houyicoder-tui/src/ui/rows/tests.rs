@@ -103,7 +103,7 @@ fn test_anchor_names_row() {
     for row in 0..=held + 2 {
         let anchor = set.anchor_at(row).expect("every row stands on a name");
         assert_eq!(
-            set.row_of(&anchor),
+            set.row_of(&anchor, true),
             Some(row),
             "the anchor taken at row {row} resolved elsewhere"
         );
@@ -141,21 +141,21 @@ fn test_cache_publishes_one_build() {
     let at_100 = SlotsKey::for_frame(&app, 100);
 
     assert!(
-        !cache.holds(&at_80),
+        !cache.holds_single(&at_80),
         "nothing is cached before the first build"
     );
-    cache.replace(at_80.clone(), set_of(4, 0));
-    assert!(cache.holds(&at_80));
-    assert!(!cache.holds(&at_100), "a different key is not a hit");
-    assert_eq!(cache.with(|set| set.len()), 4);
+    cache.replace_single(at_80.clone(), set_of(4, 0));
+    assert!(cache.holds_single(&at_80));
+    assert!(!cache.holds_single(&at_100), "a different key is not a hit");
+    assert_eq!(cache.len(), 4);
 
-    cache.replace(at_100.clone(), set_of(1, 0));
-    assert!(cache.holds(&at_100));
-    assert_eq!(cache.with(|set| set.len()), 1);
+    cache.replace_single(at_100.clone(), set_of(1, 0));
+    assert!(cache.holds_single(&at_100));
+    assert_eq!(cache.len(), 1);
 
     cache.reset();
-    assert!(!cache.holds(&at_100), "a reset drops the key too");
-    assert_eq!(cache.with(|set| set.len()), 0);
+    assert!(!cache.holds_single(&at_100), "a reset drops the key too");
+    assert_eq!(cache.len(), 0);
 }
 
 /// Every input the slot builder reads moves the key. A field the builder

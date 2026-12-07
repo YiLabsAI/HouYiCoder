@@ -132,11 +132,14 @@ fn test_stage_keeps_the_caches() {
     app.ui
         .renderer
         .slots
-        .replace(SlotsKey::for_frame(&app, 80), RowSet::default());
+        .replace_single(SlotsKey::for_frame(&app, 80), RowSet::default());
     let _published = app.ui.stage_frame();
 
     assert!(
-        app.ui.renderer.slots.holds(&SlotsKey::for_frame(&app, 80)),
+        app.ui
+            .renderer
+            .slots
+            .holds_single(&SlotsKey::for_frame(&app, 80)),
         "the slot cache survives the frame swap"
     );
 }

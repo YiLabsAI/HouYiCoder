@@ -583,11 +583,38 @@ pub(crate) fn display_slots(
     expanded: &HashSet<String>,
     verbose: bool,
 ) -> Vec<DisplaySlot> {
+    display_slots_in(
+        transcript,
+        groups,
+        expanded,
+        verbose,
+        0,
+        transcript.len(),
+        0,
+    )
+    .0
+}
+
+/// The slots for the lines in [start, end), continuing the memory-notice
+/// ordinal from seed. Returns the slots and the ordinal the slice ended on, so
+/// a second slice walked right after continues numbering instead of restarting
+/// and colliding. A fold group is expected to sit wholly inside the slice: the
+/// turn boundary a caller splits on keeps a call beside its result, so no group
+/// straddles it.
+pub(crate) fn display_slots_in(
+    transcript: &[TranscriptLine],
+    groups: &[FoldGroup],
+    expanded: &HashSet<String>,
+    verbose: bool,
+    start: usize,
+    end: usize,
+    seed: usize,
+) -> (Vec<DisplaySlot>, usize) {
     let mut slots = Vec::new();
-    let mut gi = 0;
-    let mut i = 0;
-    let mut notice_ordinal: usize = 0;
-    while i < transcript.len() {
+    let mut gi = groups.partition_point(|g| g.end <= start);
+    let mut i = start;
+    let mut notice_ordinal: usize = seed;
+    while i < end {
         while gi < groups.len() && groups[gi].end <= i {
             gi += 1;
         }
@@ -607,12 +634,15 @@ pub(crate) fn display_slots(
                     slots.push(DisplaySlot::Summary(g.clone()));
                 }
                 // The group key on each line paints the expanded block and
-                // makes the whole region one click target.
-                for j in i..g.end {
+                // makes the whole region one click target. Clamped to end: a
+                // group is expected to sit wholly inside the slice, but a
+                // straddling one must not emit rows past the boundary into the
+                // next slice, which would render them twice.
+                for j in i..g.end.min(end) {
                     slots.push(DisplaySlot::Line(j, Some(g.key.clone())));
                 }
             }
-            i = g.end;
+            i = g.end.min(end);
             gi += 1;
         } else if is_memory_notice(&transcript[i]) {
             // A memory-change notice folds like a group: collapsed to the
@@ -632,7 +662,7 @@ pub(crate) fn display_slots(
             i += 1;
         }
     }
-    slots
+    (slots, notice_ordinal)
 }
 
 // Fold-aware display-row counting: the same display_slots walk the render path

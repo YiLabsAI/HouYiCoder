@@ -23,7 +23,7 @@ pub(super) fn push_notice_rows(
     width: u16,
     sink: &mut RowSet,
 ) {
-    if !sink.is_empty() {
+    if sink.has_rows_above() {
         sink.push(Row::spacer());
     }
     let Some(TranscriptLine::System(text)) = app.active_transcript().get(idx) else {

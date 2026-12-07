@@ -161,8 +161,12 @@ ACTIVE_OWNERS = {
         "fields": 5,
     },
     "crates/houyicoder-tui/src/ui/rows/display_rows_cache.rs:DisplayRowsCache": {
-        # The cached slot rows and the key they were built for.
-        "fields": 2,
+        # The cached rows split into a frozen prefix and an active tail, each
+        # beside its key, plus the single key a one-segment view uses and the
+        # call ids the prefix holds. The two halves are what let an append to
+        # the active turn reuse the prefix rows; the key of each half carries
+        # every input behind it, so no separate scalar field is needed.
+        "fields": 6,
     },
     "crates/houyicoder-tui/src/ui/rows/row_set.rs:RowSet": {
         # The rows of one view with the metadata each row carries, the identity
@@ -171,8 +175,11 @@ ACTIVE_OWNERS = {
         # writers. The identity is here because a parked viewport names the row
         # it stands on, and the text beside that row is what resolves the offset
         # into it. The traced child is one more per-row key of that family: a
-        # click resolves it the way it resolves the call id and the fold key.
-        "fields": 10,
+        # click resolves it the way it resolves the call id and the fold key. The
+        # rows-above flag is builder state for the active tail of a split build:
+        # it lets the tail's first block still lead with its separator when the
+        # frozen prefix put rows above it.
+        "fields": 11,
     },
     "crates/houyicoder-tui/src/view/capability/state.rs:PermissionPaneState": {
         # The permission pane's tab, cursor, input sub-mode, and search buffer.
@@ -235,8 +242,11 @@ ACTIVE_OWNERS = {
         # the wrong turn and orphan a result whose call had left. Grew by one
         # for the stale mark: the rows are behind the log exactly as long as
         # frames sit underived, which is a fact about this log rather than
-        # about the app that happened to feed it.
-        "fields": 15,
+        # about the app that happened to feed it. Grew by one for the prefix
+        # revision: the frozen prefix rows change on a rule distinct from the
+        # whole-list revision, and that distinction is what lets a cache reuse
+        # them across an append to the active turn.
+        "fields": 16,
     },
     "crates/houyicoder-tui/src/transcript/read_lifecycle.rs:ReadLifecycle": {
         # The pending-read record, the workers holding a slot, the generation that invalidates them, and the retry deadline a failed read sets.

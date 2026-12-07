@@ -90,7 +90,12 @@ impl App {
                 .current
                 .transcript
                 .visible_rows(frame_start, frame_end, turn_start);
+        let old_prefix_len = self.transcript().current_turn_len();
+        let prefix_changed = !prefix_reused || prefix_line_count != old_prefix_len;
         self.sessions.current.transcript.replace_rows(rows);
+        if prefix_changed {
+            self.sessions.current.transcript.bump_prefix_revision();
+        }
         let transcript = &mut self.sessions.current.transcript;
         transcript.current_turn_mut().line_index = prefix_line_count;
         self.update_fold_cache(prefix_line_count, prefix_reused);

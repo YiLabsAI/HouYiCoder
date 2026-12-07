@@ -76,6 +76,13 @@ impl ToolRuntime {
         !self.running.is_empty()
     }
 
+    /// The call ids the run is still tracking, so a caller can check a small
+    /// set of running calls against a precomputed set without scanning the
+    /// transcript.
+    pub(crate) fn running_ids(&self) -> impl Iterator<Item = &str> {
+        self.running.iter().map(String::as_str)
+    }
+
     /// Whether one call is running, for a test that has to name the call
     /// it tracked.
     #[cfg(test)]
