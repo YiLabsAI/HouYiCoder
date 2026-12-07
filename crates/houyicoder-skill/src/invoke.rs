@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::definition::SkillDefinition;
+use super::definition::{SkillBodySource, SkillDefinition};
 use super::disclose::resources;
 use super::parse::split_frontmatter;
 use std::fs::read_to_string;
@@ -21,14 +21,21 @@ pub struct SubstitutionContext<'a> {
     pub plugin_root: Option<&'a Path>,
 }
 
-/// Load the skill body text from disk, strip frontmatter, and prepend
-/// the base-dir header. Returns the prepared body text ready for
-/// args + variable substitution.
+/// Load the skill body text, strip frontmatter, and prepend the base-dir
+/// header when the skill is backed by a filesystem directory.
 pub fn load_skill_body(def: &SkillDefinition) -> Result<String, Error> {
-    let raw = read_to_string(&def.body_path)?;
-    let body = split_frontmatter(&raw)
-        .map(|(_, body)| body)
-        .unwrap_or(&raw);
+    let owned;
+    let raw: &str = match &def.body_source {
+        SkillBodySource::File(path) => {
+            owned = read_to_string(path)?;
+            &owned
+        }
+        SkillBodySource::Bundled(text) => text,
+    };
+    let body = split_frontmatter(raw).map(|(_, body)| body).unwrap_or(raw);
+    if def.skill_dir.as_os_str().is_empty() {
+        return Ok(body.to_string());
+    }
     let header = format!(
         "Base directory for this skill: {}\n\n",
         def.skill_dir.display()

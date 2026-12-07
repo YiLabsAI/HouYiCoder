@@ -781,3 +781,24 @@ fn test_reload_roots_readable() {
     assert!(reg.find("commit").is_none());
     drop(fs::remove_dir_all(&tmp));
 }
+
+#[test]
+fn test_bundled_skill_overridden() {
+    let tmp = temp_dir().join(format!("skill-bundled-{}", id()));
+    drop(fs::remove_dir_all(&tmp));
+    let reg = SkillRegistryImpl::discover_with_bundled(Some(&tmp), None);
+    let snap = reg.list_with_origin();
+    let builtin = snap
+        .iter()
+        .find(|s| s.descriptor.name == "skillify")
+        .expect("bundled skillify");
+    assert!(builtin.descriptor.user_invocable);
+    assert_eq!(builtin.origin, "managed");
+
+    write_skill(&tmp, "skillify", "custom project skillify");
+    let outcome = reg.reload(Some(&tmp), None);
+    assert!(outcome.swapped);
+    let body = reg.prepare_body("skillify", None, None).expect("body");
+    assert!(body.contains("custom project skillify"));
+    drop(fs::remove_dir_all(&tmp));
+}

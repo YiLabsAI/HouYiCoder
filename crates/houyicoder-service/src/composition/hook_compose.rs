@@ -539,7 +539,7 @@ pub(super) fn build_skill_registry_and_activator(
     workspace: Option<&Path>,
     home: Option<&Path>,
 ) -> (Arc<SkillRegistryImpl>, Arc<dyn ConditionalSkillActivator>) {
-    let registry = Arc::new(SkillRegistryImpl::discover_with_home(
+    let registry = Arc::new(SkillRegistryImpl::discover_with_bundled(
         workspace,
         discovery_home(home, home_directory()).as_deref(),
     ));

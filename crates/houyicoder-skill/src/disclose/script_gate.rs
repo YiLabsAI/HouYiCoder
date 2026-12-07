@@ -36,6 +36,9 @@ pub fn detect_skill_scripts(
     let mut out = Vec::new();
     for (name, source, dir) in skills {
         let dir_str = dir.to_string_lossy();
+        if dir_str.is_empty() {
+            continue;
+        }
         // match_indices finds every occurrence, so a command running two
         // scripts from the same skill yields two refs (the gate is
         // per-script, not per-skill).

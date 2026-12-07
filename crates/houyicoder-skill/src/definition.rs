@@ -54,6 +54,15 @@ impl SkillSource {
     }
 }
 
+/// Where a skill's raw markdown body lives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillBodySource {
+    /// On-disk SKILL.md path read on demand at invocation time.
+    File(PathBuf),
+    /// Built-in static markdown compiled into the binary.
+    Bundled(&'static str),
+}
+
 /// Execution context for a skill invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillContext {
@@ -105,9 +114,8 @@ pub struct SkillDefinition {
     /// activates for the session when a touched file matches.
     pub paths: Vec<String>,
     pub source: SkillSource,
-    /// Absolute path to the SKILL.md file (body read on demand at
-    /// invocation time, not at load).
-    pub body_path: PathBuf,
+    /// Where the SKILL.md markdown body is loaded from on invocation.
+    pub body_source: SkillBodySource,
     /// Absolute path to the skill directory (for base-dir header +
     /// variable substitution + resource access).
     pub skill_dir: PathBuf,
@@ -139,9 +147,12 @@ impl SkillDefinition {
     /// find do not re-read per call. Rough estimate (bytes / 4); a real
     /// tokenizer would replace the divisor without changing the contract.
     pub fn body_token_estimate(&self) -> u32 {
-        match read_to_string(&self.body_path) {
-            Ok(content) => (content.len() / 4) as u32,
-            Err(_) => 0,
+        match &self.body_source {
+            SkillBodySource::File(path) => match read_to_string(path) {
+                Ok(content) => (content.len() / 4) as u32,
+                Err(_) => 0,
+            },
+            SkillBodySource::Bundled(raw) => (raw.len() / 4) as u32,
         }
     }
 }

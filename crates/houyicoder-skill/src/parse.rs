@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::definition::{SkillContext, SkillDefinition, SkillSource, SpecFields};
+use super::definition::{SkillBodySource, SkillContext, SkillDefinition, SkillSource, SpecFields};
 use serde_yaml::Mapping;
 use serde_yaml::Value;
 
@@ -26,12 +26,29 @@ pub fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
 
 /// Parse a SKILL.md file into a SkillDefinition. Tolerant: one bad
 /// field does not drop its siblings. Unknown fields are passed through.
-#[allow(clippy::too_many_lines)]
 pub fn parse_skill(
     text: &str,
     dir_name: &str,
     skill_dir: &Path,
     body_path: &Path,
+    source: SkillSource,
+) -> Result<SkillDefinition, ParseError> {
+    parse_skill_with_source(
+        text,
+        dir_name,
+        skill_dir,
+        SkillBodySource::File(body_path.to_path_buf()),
+        source,
+    )
+}
+
+/// Parse skill markdown with an explicit body source (disk file or bundled).
+#[allow(clippy::too_many_lines)]
+pub fn parse_skill_with_source(
+    text: &str,
+    dir_name: &str,
+    skill_dir: &Path,
+    body_source: SkillBodySource,
     source: SkillSource,
 ) -> Result<SkillDefinition, ParseError> {
     let (yaml_str, body) = split_frontmatter(text).unwrap_or(("", text));
@@ -169,7 +186,7 @@ pub fn parse_skill(
         context,
         paths,
         source,
-        body_path: body_path.to_path_buf(),
+        body_source,
         skill_dir: skill_dir.to_path_buf(),
         hooks_raw,
         spec_fields,

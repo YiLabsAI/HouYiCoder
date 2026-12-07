@@ -22,7 +22,7 @@ use houyicoder_protocol::frontend::SlashCommand;
 use houyicoder_skill::definition::{SkillDefinition, SkillFamily, SkillProvenance, SkillSource};
 use houyicoder_skill::disclose::script_gate::detect_skill_scripts;
 use houyicoder_skill::lifecycle::{should_swap, watch_roots};
-use houyicoder_skill::{discover, invoke};
+use houyicoder_skill::{bundled, discover, invoke};
 
 /// The stable wire label for a discovery family, used for grouping in the
 /// skills pane without exposing authority identity or filesystem paths.
@@ -203,6 +203,8 @@ pub struct SkillRegistryImpl {
     usage: Mutex<HashMap<String, SkillUsage>>,
     /// Disabled names remain visible in the skills pane and survive reloads.
     disabled: Mutex<HashSet<String>>,
+    /// Whether compiled built-in skills join discovery when not shadowed.
+    include_bundled: bool,
 }
 
 impl SkillRegistryImpl {
@@ -216,9 +218,21 @@ impl SkillRegistryImpl {
     /// command names are rejected before registration.
     pub fn discover_with_home(cwd: Option<&Path>, home: Option<&Path>) -> Self {
         Self {
-            set: RwLock::new(build_skillset(cwd, home)),
+            set: RwLock::new(build_skillset(cwd, home, false)),
             usage: Mutex::new(HashMap::new()),
             disabled: Mutex::new(HashSet::new()),
+            include_bundled: false,
+        }
+    }
+
+    /// Discover filesystem skills plus built-in skills compiled into the
+    /// binary, with disk skills taking precedence on name collisions.
+    pub fn discover_with_bundled(cwd: Option<&Path>, home: Option<&Path>) -> Self {
+        Self {
+            set: RwLock::new(build_skillset(cwd, home, true)),
+            usage: Mutex::new(HashMap::new()),
+            disabled: Mutex::new(HashSet::new()),
+            include_bundled: true,
         }
     }
 
@@ -231,7 +245,7 @@ impl SkillRegistryImpl {
     /// skills' hooks. Build runs without the lock (disk IO); only the diff
     /// and swap take the write lock.
     pub fn reload(&self, cwd: Option<&Path>, home: Option<&Path>) -> ReloadOutcome {
-        let new = build_skillset(cwd, home);
+        let new = build_skillset(cwd, home, self.include_bundled);
         let roots_readable = watch_roots(cwd, home)
             .iter()
             .all(|(p, _)| fs::read_dir(p).is_ok());
@@ -409,8 +423,8 @@ impl SkillRegistry for SkillRegistryImpl {
 /// descriptors (one body read for the token estimate), and parse frontmatter
 /// hooks once (safeParse — malformed hooks yield empty, the skill still
 /// loads). Extracted so both initial discovery and reload build the same way.
-fn build_skillset(cwd: Option<&Path>, home: Option<&Path>) -> SkillSet {
-    let skills: Vec<SkillDefinition> = discover::discover_skills(cwd, home)
+fn build_skillset(cwd: Option<&Path>, home: Option<&Path>, include_bundled: bool) -> SkillSet {
+    let mut skills: Vec<SkillDefinition> = discover::discover_skills(cwd, home)
         .into_iter()
         .filter(|s| {
             if SlashCommand::is_reserved_skill_name(&s.name) {
@@ -424,6 +438,15 @@ fn build_skillset(cwd: Option<&Path>, home: Option<&Path>) -> SkillSet {
             }
         })
         .collect();
+    if include_bundled {
+        for def in bundled::bundled_skills() {
+            if !SlashCommand::is_reserved_skill_name(&def.name)
+                && !skills.iter().any(|existing| existing.name == def.name)
+            {
+                skills.push(def);
+            }
+        }
+    }
     let descriptors = skills.iter().map(to_descriptor).collect();
     let hooks = skills
         .iter()

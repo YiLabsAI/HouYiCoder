@@ -58,6 +58,9 @@ pub fn is_manifest_eligible(source: &SkillSource) -> bool {
 /// or unreadable directory yields an empty list — a manifest failure
 /// must not break the body it accompanies.
 pub fn list_resources(skill_dir: &Path) -> Vec<ResourceEntry> {
+    if skill_dir.as_os_str().is_empty() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let root_canon = canonicalize(skill_dir).unwrap_or_else(|_| skill_dir.to_path_buf());
     let mut seen: HashSet<PathBuf> = HashSet::new();

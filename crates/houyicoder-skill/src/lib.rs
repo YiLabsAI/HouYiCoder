@@ -8,6 +8,7 @@
 //! for invocation. It has no engine or runtime dependencies — the Tool
 //! implementation that calls into these functions lives in the engine layer.
 
+pub mod bundled;
 pub mod definition;
 pub mod disclose;
 pub mod discover;

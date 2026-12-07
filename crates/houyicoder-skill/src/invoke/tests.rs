@@ -187,7 +187,7 @@ fn def_with(source: SkillSource, files: &[(&str, &str)]) -> (PathBuf, SkillDefin
         context: SkillContext::Inline,
         paths: Vec::new(),
         source,
-        body_path: dir.join("SKILL.md"),
+        body_source: SkillBodySource::File(dir.join("SKILL.md")),
         skill_dir: dir.clone(),
         hooks_raw: None,
         spec_fields: SpecFields::default(),
