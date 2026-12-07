@@ -1457,6 +1457,7 @@ mod send_failure;
 mod shell;
 
 mod approval_render;
+mod coalesce;
 mod compact;
 mod interrupted_turn;
 mod lifecycle;

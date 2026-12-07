@@ -43,6 +43,7 @@ impl App {
     /// them by content. Only the turns whose frame range changed re-derive; a
     /// rewind truncates the stale tail.
     pub(crate) fn rebuild_transcript(&mut self) {
+        self.sessions.current.transcript.stale_rows().take();
         let turn_start = self.current_turn_start();
         let newest_open = self.sessions.current.run.is_active();
         let frame_start = self.visible_frame_start();

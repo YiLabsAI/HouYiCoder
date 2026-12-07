@@ -5,6 +5,7 @@
 //! terminal input stays responsive during high-rate streaming.
 
 use std::env::var;
+use std::iter;
 use std::time::Instant;
 
 use houyicoder_protocol::frontend::run::ContentBlock;
@@ -210,11 +211,12 @@ impl App {
     }
 
     /// Apply all available agent messages and return whether state changed.
-    /// Consecutive frames rebuild the transcript as one batch;
-    /// other messages first flush preceding frames to preserve order.
+    /// Frames enter the log as they arrive and the derivation waits, so a
+    /// burst of frames and streaming updates costs one rebuild rather than one
+    /// per message; a message that reads the derived rows flushes what the log
+    /// already holds before it runs.
     pub fn poll_agent(&mut self) -> bool {
         let mut applied = false;
-        let mut batch: Vec<SequencedFrame> = Vec::new();
         let mut remaining = MAX_AGENT_MESSAGES_PER_POLL;
         let mut lookahead_used = false;
         while remaining > 0 {
@@ -225,11 +227,10 @@ impl App {
             let outcome = self.sessions.current.connection.as_mut().map(|s| s.poll());
             match outcome {
                 Some(PollOutcome::Message(SessionMessage::Event(ServerEvent::Frame(frame)))) => {
-                    batch.push(frame);
+                    self.push_frames(iter::once(frame));
                     applied = true;
                 }
                 Some(PollOutcome::Message(m)) => {
-                    self.apply_frames(batch.drain(..));
                     self.handle_agent_message(m);
                     applied = true;
                 }
@@ -243,7 +244,10 @@ impl App {
                     // already settled the loss) changes nothing and stays
                     // quiet — poll_agent reflects that by not re-marking
                     // dirty.
-                    self.apply_frames(batch.drain(..));
+                    // The loss raises its own notice lines on rows derived
+                    // from every frame that arrived, so the pending burst
+                    // derives before the settlement runs.
+                    self.flush_pending_rebuild();
                     if self.apply_connection_loss("connection driver stopped".into(), Vec::new()) {
                         applied = true;
                     }
@@ -252,14 +256,24 @@ impl App {
             }
             // The cap can land between a user message and the delivery mark
             // the host sends beside it. Grant one small lookahead so both
-            // frames fold in one rebuild instead of splitting across two.
-            let batch_ends_on_user = batch.last().is_some_and(|sf| is_user_frame(sf.frame()));
-            if remaining == 0 && !lookahead_used && batch_ends_on_user {
+            // frames fold in one rebuild instead of splitting across two. The
+            // pending flag says the burst has not been derived yet, so the
+            // log's last frame is the burst's last; once a derivation ran the
+            // log may already carry frames from before the burst.
+            let burst_ends_on_user = self.sessions.current.transcript.stale_rows().is_set()
+                && self
+                    .sessions
+                    .current
+                    .transcript
+                    .frames()
+                    .last()
+                    .is_some_and(|sf| is_user_frame(sf.frame()));
+            if remaining == 0 && !lookahead_used && burst_ends_on_user {
                 lookahead_used = true;
                 remaining = DELIVERY_MARK_LOOKAHEAD;
             }
         }
-        self.apply_frames(batch);
+        self.flush_pending_rebuild();
         // Refresh status while idle. Active runs and reverse requests retain
         // exclusive ownership of response frames.
         let poll_due = self.sessions.current.capabilities.status.poll_due();

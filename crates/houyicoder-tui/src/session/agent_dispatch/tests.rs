@@ -1,4 +1,4 @@
-use super::frame_log_msg;
+use super::inbound::frame_log_msg;
 use crate::agent_message::{ServerEvent, ServerResponse, SessionMessage};
 use crate::records::TranscriptLine;
 use crate::state::Pane;

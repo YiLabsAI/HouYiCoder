@@ -232,8 +232,11 @@ ACTIVE_OWNERS = {
         # front checkpoint is here because it is the turn state of the oldest
         # resident frame, which only the drain advances: held apart from the
         # frame log, a front that moved without its turn state would summarize
-        # the wrong turn and orphan a result whose call had left.
-        "fields": 14,
+        # the wrong turn and orphan a result whose call had left. Grew by one
+        # for the stale mark: the rows are behind the log exactly as long as
+        # frames sit underived, which is a fact about this log rather than
+        # about the app that happened to feed it.
+        "fields": 15,
     },
     "crates/houyicoder-tui/src/transcript/read_lifecycle.rs:ReadLifecycle": {
         # The pending-read record, the workers holding a slot, the generation that invalidates them, and the retry deadline a failed read sets.
