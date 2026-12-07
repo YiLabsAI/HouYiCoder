@@ -31,6 +31,7 @@ impl ModelProvider for ReplyProvider {
             output: self.0.clone(),
             usage: Usage::default(),
             model: "test".into(),
+            finish_reason: None,
         };
         Box::pin(async move { Ok(resp) })
     }
@@ -196,6 +197,7 @@ async fn test_reranker_disables_thinking() {
                 }],
                 usage: Usage::default(),
                 model: "test".into(),
+                finish_reason: None,
             };
             Box::pin(async move { Ok(resp) })
         }
@@ -215,7 +217,89 @@ async fn test_reranker_disables_thinking() {
         .expect("lock")
         .take()
         .expect("request captured");
-    assert_eq!(req.settings.max_output_tokens, Some(160));
+    assert_eq!(req.settings.max_output_tokens, Some(RERANK_OUTPUT_TOKENS));
     assert_eq!(req.settings.enable_thinking, Some(false));
     assert_eq!(req.settings.reasoning_effort, Some(EffortLevel::Low));
+}
+
+/// A stub answering one completion that also reports a finish reason and an
+/// output token count, so a truncated reply can be modeled.
+struct CappedProvider {
+    text: String,
+    finish_reason: Option<String>,
+    output_tokens: u32,
+}
+
+impl ModelProvider for CappedProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        let resp = CompletionResponse {
+            output: vec![OutputItem::Text {
+                text: self.text.clone(),
+            }],
+            usage: Usage {
+                output_tokens: self.output_tokens,
+                ..Usage::default()
+            },
+            model: "test".into(),
+            finish_reason: self.finish_reason.clone(),
+        };
+        Box::pin(async move { Ok(resp) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        Box::pin(iter(Vec::new()))
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// A reply that looks like a valid key array but was cut at the ceiling must
+/// not be trusted: the tail of candidates may have been dropped, so the whole
+/// selection is reported malformed and the selector falls back to lexical
+/// order.
+#[tokio::test]
+async fn test_truncated_selection_reports_limit() {
+    for provider in [
+        CappedProvider {
+            text: r#"["tea-order"]"#.into(),
+            finish_reason: Some("length".into()),
+            output_tokens: 0,
+        },
+        CappedProvider {
+            text: r#"["tea-order"]"#.into(),
+            finish_reason: None,
+            output_tokens: RERANK_OUTPUT_TOKENS,
+        },
+    ] {
+        let out = rerank(Arc::new(provider), 5).await;
+        match out {
+            RerankOutcome::Malformed(reason) => {
+                assert!(
+                    reason.contains("token limit"),
+                    "the reason names the ceiling: {reason}"
+                );
+            }
+            other => panic!("expected a malformed outcome, got {other:?}"),
+        }
+    }
+}
+
+/// An explicit natural stop is trusted even when the reply happens to reach the
+/// token cap: the provider said it finished, so the selection is used as parsed
+/// rather than refused as a cut. This guards against the truncation check
+/// firing on a legitimate reply.
+#[tokio::test]
+async fn test_stop_at_cap_selected() {
+    let provider = CappedProvider {
+        text: r#"["tea-order"]"#.into(),
+        finish_reason: Some("stop".into()),
+        output_tokens: RERANK_OUTPUT_TOKENS,
+    };
+    assert_eq!(
+        rerank(Arc::new(provider), 5).await,
+        RerankOutcome::Selected(vec!["tea-order".into()])
+    );
 }

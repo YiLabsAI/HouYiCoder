@@ -24,6 +24,12 @@ search query. Reply with only a JSON array of memory keys copied from the candid
 list, most relevant first. Reply [] when no candidate is genuinely relevant to the \
 query. Never invent keys and never reply with anything other than the JSON array.";
 
+/// The most output tokens one rerank request may ask for. A key array over a
+/// long or mixed-language candidate list needs more room than a bare few keys,
+/// so the ceiling sits above the short-array case while still bounding a
+/// runaway generation.
+const RERANK_OUTPUT_TOKENS: u32 = 256;
+
 /// A model-backed key selector over ranked candidate metadata.
 pub struct SemanticReranker {
     provider: Arc<dyn ModelProvider>,
@@ -67,7 +73,7 @@ impl MemoryReranker for SemanticReranker {
                     // small. Leaving thinking enabled would consume the entire
                     // token budget before emitting any text, yielding an empty
                     // output on thinking models.
-                    max_output_tokens: Some(160),
+                    max_output_tokens: Some(RERANK_OUTPUT_TOKENS),
                     enable_thinking: Some(false),
                     reasoning_effort: Some(EffortLevel::Low),
                     ..ModelSettings::default()
@@ -115,6 +121,15 @@ fn parse_selection(
     candidate_keys: &[String],
     limit: usize,
 ) -> RerankOutcome {
+    // A reply cut at the output ceiling can look like valid JSON while its tail
+    // of candidate keys was dropped, so it is refused before parsing: the
+    // selector then falls back to the deterministic lexical order rather than
+    // trusting a partial selection.
+    if resp.is_truncated(Some(RERANK_OUTPUT_TOKENS)) {
+        return RerankOutcome::Malformed(format!(
+            "reply cut off at {RERANK_OUTPUT_TOKENS}-token limit"
+        ));
+    }
     let Some(text) = resp.output.iter().find_map(|item| match item {
         OutputItem::Text { text } => Some(text.as_str()),
         _ => None,
