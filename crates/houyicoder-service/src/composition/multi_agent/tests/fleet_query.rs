@@ -210,3 +210,16 @@ async fn test_resumed_child_lists_once() {
         .expect("the row lists");
     assert_eq!(row.turn_count, 7, "the return's count reaches the row");
 }
+
+/// Passing a non-session task number (such as a background bash task) names
+/// why task_output rejected it rather than only saying it is not a session id.
+#[tokio::test]
+async fn test_fleet_rejects_non_session() {
+    let (runtime, _store, parent_sid) = runtime_with_text_child("unused");
+    let err = runtime
+        .fleet_output(parent_sid, "53", 0, 100)
+        .await
+        .expect_err("non-session id rejected");
+    assert!(err.contains("is not a session id"), "{err}");
+    assert!(err.contains("background bash"), "{err}");
+}

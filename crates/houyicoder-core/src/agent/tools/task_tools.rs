@@ -75,13 +75,14 @@ impl Tool for TaskListTool {
 /// window of what it printed.
 pub struct TaskOutputTool;
 
-const OUTPUT_DESCRIPTION: &str = "Read one subagent task's output. Returns the task's status, \
-its result summary when it has one, and a window of its output text — pass offset and limit \
-to page through a long output. A finished task reads exactly what it answered; a running task \
-reads what it has printed so far.
+const OUTPUT_DESCRIPTION: &str = "Read one subagent task's output. Only accepts spawned subagent \
+session ids (from spawn or task_list); do not pass background bash task numbers (those \
+deliver their ending via task notification automatically). Returns the task's status, its \
+result summary when it has one, and a window of its output text — pass offset and limit to \
+page through a long output.
 
-Input: {task_id: the child session id, offset?: character position to start at (default 0), \
-limit?: characters to read (default 8000)}.";
+Input: {task_id: the subagent child session id, offset?: character position to start at \
+(default 0), limit?: characters to read (default 8000)}.";
 
 impl Tool for TaskOutputTool {
     fn name(&self) -> &str {
@@ -96,7 +97,7 @@ impl Tool for TaskOutputTool {
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "The child session id to read"
+                    "description": "The spawned subagent child session id (UUID), never a background bash task number"
                 },
                 "offset": {
                     "type": "integer",

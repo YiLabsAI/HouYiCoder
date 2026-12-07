@@ -338,6 +338,10 @@ fn test_tool_surfaces() {
     }
     assert!(TaskListTool.is_read_only());
     assert!(TaskOutputTool.is_read_only());
+    assert!(
+        TaskOutputTool.description().contains("background bash"),
+        "task_output warns against background bash task numbers"
+    );
     assert!(!SendMessageTool.is_read_only());
     assert!(!TaskStopTool.is_read_only());
     for tool in [

@@ -79,36 +79,48 @@ fn rule_card_text(body: &str) -> String {
     compact
 }
 
-/// One line of the system prompt memory index.
-pub(crate) fn index_line(summary: &MemorySummary) -> String {
-    format!("{}\n", memory_index_row(&summary.key, &summary.description))
-}
-
 /// Render the injected index under one token budget, prioritizing explicit
-/// scopes before automatic entries.
+/// scopes before automatic entries. Keys stored in more than one scope carry
+/// their scope tag so memory_read callers can pass scope without hitting an
+/// ambiguity error first.
 pub(crate) fn render_index(summaries: &[MemorySummary]) -> String {
-    let mut selected: Vec<&MemorySummary> = Vec::new();
+    let mut key_counts: HashMap<&str, usize> = HashMap::new();
+    for summary in summaries {
+        *key_counts.entry(summary.key.as_str()).or_default() += 1;
+    }
+    let mut selected: Vec<(&MemorySummary, String)> = Vec::new();
     let mut used = 0usize;
     for scope in [MemoryScope::User, MemoryScope::Project, MemoryScope::Auto] {
         for summary in summaries.iter().filter(|s| s.scope == scope) {
             if selected.len() >= INDEX_ENTRY_CAP {
                 break;
             }
-            let cost = tokens_for(&index_line(summary));
+            let desc = if key_counts.get(summary.key.as_str()).copied().unwrap_or(0) > 1 {
+                if summary.description.is_empty() {
+                    format!("[scope: {}]", summary.scope.as_label())
+                } else {
+                    format!(
+                        "{} [scope: {}]",
+                        summary.description,
+                        summary.scope.as_label()
+                    )
+                }
+            } else {
+                summary.description.clone()
+            };
+            let cost = tokens_for(&format!("{}\n", memory_index_row(&summary.key, &desc)));
             if used + cost > INDEX_TOKEN_BUDGET {
                 break;
             }
             used += cost;
-            selected.push(summary);
+            selected.push((summary, desc));
         }
     }
-    render_memory_index_groups(selected.iter().map(|summary| {
-        (
-            summary.memory_type,
-            summary.key.as_str(),
-            summary.description.as_str(),
-        )
-    }))
+    render_memory_index_groups(
+        selected
+            .iter()
+            .map(|(summary, desc)| (summary.memory_type, summary.key.as_str(), desc.as_str())),
+    )
 }
 
 pub(crate) fn render_active_rules(memory: &dyn MemoryProvider) -> Option<String> {

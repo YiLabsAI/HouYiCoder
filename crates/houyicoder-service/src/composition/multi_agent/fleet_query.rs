@@ -185,6 +185,9 @@ impl MultiAgentRuntime {
 
 /// Parse a child id back into a session id, with the message the model reads.
 fn parse_session_id(child_id: &str) -> Result<SessionId, String> {
-    SessionId::from_display_string(child_id)
-        .ok_or_else(|| format!("task_id {child_id} is not a session id"))
+    SessionId::from_display_string(child_id).ok_or_else(|| {
+        format!(
+            "task_id {child_id} is not a session id (task_output only reads spawned subagent sessions; background bash tasks deliver output via task notification)"
+        )
+    })
 }

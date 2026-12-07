@@ -75,6 +75,28 @@ fn test_index_stops_at_budget() {
     assert!(count > 0, "some rows still fit");
 }
 
+/// Keys stored in multiple scopes carry a scope tag in the index so a
+/// reader can pass scope directly to memory_read instead of hitting an
+/// ambiguity error first.
+#[test]
+fn test_index_marks_duplicate_scopes() {
+    let rows = vec![
+        summary("shared-rule", MemoryType::Feedback, MemoryScope::User),
+        summary("shared-rule", MemoryType::Feedback, MemoryScope::Auto),
+        MemorySummary::new("empty-desc", "", MemoryType::Feedback, MemoryScope::User, 0),
+        MemorySummary::new("empty-desc", "", MemoryType::Feedback, MemoryScope::Auto, 0),
+        summary("unique-rule", MemoryType::Feedback, MemoryScope::Project),
+    ];
+    let text = render_index(&rows);
+    assert!(text.contains("[scope: user]"), "got:\n{text}");
+    assert!(text.contains("[scope: auto]"), "got:\n{text}");
+    assert!(text.contains("- empty-desc: [scope: user]"), "got:\n{text}");
+    assert!(
+        !text.contains("unique-rule: one line [scope:"),
+        "unique keys stay compact:\n{text}"
+    );
+}
+
 fn temp_roots(tag: &str) -> (PathBuf, Arc<MarkdownMemoryProvider>) {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
