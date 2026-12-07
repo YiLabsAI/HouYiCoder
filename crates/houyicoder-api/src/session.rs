@@ -252,6 +252,29 @@ pub fn aggregate_recap_spend(events: &[SessionLogEntry]) -> RecapSpend {
     spend
 }
 
+/// Whether a TurnUsage event is an unmeasured stream-drop recovery stub
+/// (recovery is true with zero output and no provider-reported fields).
+///
+/// When a stream drops before its final usage chunk and enters length
+/// recovery, the record holds only the pre-retry local input estimate right
+/// before the continuation call measures the real turn. Folding it would both
+/// double-count the estimated input and clear the session's cache provenance.
+pub fn is_unmeasured_recovery_usage(event: &SessionEvent) -> bool {
+    matches!(
+        event,
+        SessionEvent::TurnUsage {
+            recovery: true,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            input_reported: false,
+            cache_read_reported: false,
+            cache_write_reported: false,
+            ..
+        }
+    )
+}
+
 /// The usage one recorded turn accounts for, together with the model that ran
 /// it. None for an event that records no usage.
 ///
@@ -260,6 +283,9 @@ pub fn aggregate_recap_spend(events: &[SessionLogEntry]) -> RecapSpend {
 /// usage shape the views read, so the tallies a session's spend is read from
 /// cannot disagree about what a turn cost.
 pub fn recorded_turn_usage(event: &SessionEvent) -> Option<(&str, Usage)> {
+    if is_unmeasured_recovery_usage(event) {
+        return None;
+    }
     let SessionEvent::TurnUsage {
         model,
         input_tokens,

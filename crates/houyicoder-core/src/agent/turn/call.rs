@@ -464,6 +464,11 @@ impl Runner {
                     .await?;
             }
             let (reasoning_ms, response_ms) = (blocks.reasoning_ms(), blocks.response_ms());
+            let server_measured = state.usage.provenance.input_reported
+                || state.usage.provenance.cache_read_reported
+                || state.usage.provenance.cache_write_reported
+                || state.usage.output_tokens > 0
+                || state.usage.input_tokens > 0;
             // Missing provider usage falls back to the request estimate.
             fill_omitted_usage(&mut state.usage, estimated_input_tokens);
             let (raw_finish_reason, self_count_output_tokens, truncation_signal) =
@@ -511,9 +516,12 @@ impl Runner {
                     inference.max_output_tokens,
                 );
                 // The cut call is part of the turn the re-call continues, so it
-                // joins the turn's total here and reaches the run figure and
-                // the session tally with it.
-                call.account(&partial.usage);
+                // joins the turn's total here when the endpoint measured it; an
+                // abnormal mid-stream drop with no usage chunk is skipped so its
+                // omitted flags do not clear the session's cache provenance.
+                if server_measured {
+                    call.account(&partial.usage);
+                }
                 let total_dur_ms = api_start.elapsed().as_millis() as u64;
                 let decode_dur_ms =
                     first_token_elapsed.map(|ttft| total_dur_ms.saturating_sub(ttft));

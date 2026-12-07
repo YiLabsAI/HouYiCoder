@@ -547,6 +547,12 @@ fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
                 cache_write_reported,
                 ..
             } => {
+                if !model.is_empty() {
+                    acc.models.insert(model.clone());
+                }
+                if session::is_unmeasured_recovery_usage(&ev.event) {
+                    continue;
+                }
                 acc.total_in += *input_tokens;
                 acc.total_out += *output_tokens;
                 acc.cache_read += *cache_read_input_tokens;
@@ -561,9 +567,6 @@ fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
                     Some(folded) => folded.merge(provenance),
                     None => provenance,
                 });
-                if !model.is_empty() {
-                    acc.models.insert(model.clone());
-                }
             }
             SessionEvent::UserInput { .. } => acc.turns += 1,
             SessionEvent::ToolCall { .. } => acc.tool_calls += 1,

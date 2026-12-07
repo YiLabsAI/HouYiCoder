@@ -1166,3 +1166,46 @@ fn test_redriven_turn_counts_completed() {
         "the interruption the turn recovered from is not a lost turn"
     );
 }
+
+#[test]
+fn test_recovery_stub_keeps_share() {
+    let events = vec![
+        entry(0, SessionEvent::UserInput { text: "a".into() }),
+        entry(
+            1,
+            SessionEvent::TurnUsage {
+                turn: 1,
+                call_in_turn: 1,
+                input_tokens: 95_133,
+                output_tokens: 0,
+                cache_read_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                reasoning_tokens: 0,
+                model: "m".into(),
+                recovery: true,
+                effort: None,
+                input_reported: false,
+                cache_read_reported: false,
+                cache_write_reported: false,
+                cas_recorded: true,
+            },
+        ),
+        usage(2, 1_000, 100, "m"),
+        entry(
+            3,
+            SessionEvent::RunCompleted {
+                ms: Some(10),
+                outcome: Some(RunCompletionStatus::Completed),
+            },
+        ),
+    ];
+    let summary = fold(&events);
+    assert!(
+        summary.usage.provenance.cache_account_complete(),
+        "an unmeasured mid-stream recovery stub must not clear session cache provenance"
+    );
+    assert_eq!(
+        summary.usage.input_tokens, 1_000,
+        "the pre-retry estimated input is not double-counted beside the measured re-call"
+    );
+}

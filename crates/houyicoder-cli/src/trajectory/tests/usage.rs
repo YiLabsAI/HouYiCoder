@@ -643,3 +643,51 @@ fn test_disk_header_reports_recap() {
     assert_eq!(recap.cache_read, 300);
     assert_eq!(recap.duration_ms, Some(900));
 }
+
+#[test]
+fn test_recovery_stub_keeps_header() {
+    let reader = disk_usage_reader(|sid| {
+        vec![
+            SessionLogEntry {
+                id: EventId::new(),
+                session: sid,
+                ts: 100,
+                prev_hash: None,
+                event: SessionEvent::UserInput { text: "go".into() },
+            },
+            SessionLogEntry {
+                id: EventId::new(),
+                session: sid,
+                ts: 105,
+                prev_hash: None,
+                event: SessionEvent::TurnUsage {
+                    turn: 1,
+                    call_in_turn: 1,
+                    input_tokens: 95_133,
+                    output_tokens: 0,
+                    cache_read_input_tokens: 0,
+                    cache_write_input_tokens: 0,
+                    reasoning_tokens: 0,
+                    model: "test".into(),
+                    recovery: true,
+                    effort: None,
+                    input_reported: false,
+                    cache_read_reported: false,
+                    cache_write_reported: false,
+                    cas_recorded: true,
+                },
+            },
+            usage_entry(sid, 110, 1_000, 10, 900, true),
+        ]
+    });
+    let view = pump(&reader);
+    assert!(
+        view.usage_provenance.cache_account_complete(),
+        "session header provenance stays complete despite an unmeasured recovery stub"
+    );
+    assert_eq!(
+        view.usage_provenance
+            .cache_hit_display_pct(view.cache_read.unwrap(), view.tokens_in.unwrap() as u64),
+        Some(90.0)
+    );
+}

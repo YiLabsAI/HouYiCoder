@@ -177,6 +177,35 @@ fn test_other_events_read_none() {
     assert!(recorded_turn_usage(&cleared).is_none());
 }
 
+#[test]
+fn test_unmeasured_recovery_skipped() {
+    let stub = |recovery: bool| SessionEvent::TurnUsage {
+        turn: 81,
+        call_in_turn: 1,
+        input_tokens: 95_133,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_write_input_tokens: 0,
+        reasoning_tokens: 0,
+        model: "deepseek-v4".into(),
+        recovery,
+        effort: Some("high".into()),
+        input_reported: false,
+        cache_read_reported: false,
+        cache_write_reported: false,
+        cas_recorded: true,
+    };
+    let unmeasured = stub(true);
+    assert!(super::is_unmeasured_recovery_usage(&unmeasured));
+    assert!(recorded_turn_usage(&unmeasured).is_none());
+
+    // A non-recovery unreported turn stays visible so an endpoint that never
+    // reports usage still marks the account incomplete.
+    let non_recovery = stub(false);
+    assert!(!super::is_unmeasured_recovery_usage(&non_recovery));
+    assert!(recorded_turn_usage(&non_recovery).is_some());
+}
+
 /// A log that answers paged reads from a script. The end conditions a walk
 /// guards against are the store's to produce, and a store only reaches them
 /// through failures and histories its own log cannot serve, so the script

@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::view::preview;
+use houyicoder_api::session::is_unmeasured_recovery_usage;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_tui::result_body::extract_body;
@@ -380,17 +381,20 @@ impl TurnBuilder {
             return;
         };
         self.touch(ts);
-        self.tokens_in = Some(self.tokens_in.unwrap_or(0) + *input_tokens);
-        self.tokens_out = Some(self.tokens_out.unwrap_or(0) + *output_tokens);
-        self.cache_read = Some(self.cache_read.unwrap_or(0) + *cache_read_input_tokens);
-        self.cache_write = Some(self.cache_write.unwrap_or(0) + *cache_write_input_tokens);
-        self.reasoning_tokens = Some(self.reasoning_tokens.unwrap_or(0) + *reasoning_tokens);
+        let unmeasured_recovery = is_unmeasured_recovery_usage(ev);
         let call_provenance = UsageProvenance {
             input_reported: *input_reported,
             cache_read_reported: *cache_read_reported,
             cache_write_reported: *cache_write_reported,
         };
-        self.usage_provenance = self.usage_provenance.merge(call_provenance);
+        if !unmeasured_recovery {
+            self.tokens_in = Some(self.tokens_in.unwrap_or(0) + *input_tokens);
+            self.tokens_out = Some(self.tokens_out.unwrap_or(0) + *output_tokens);
+            self.cache_read = Some(self.cache_read.unwrap_or(0) + *cache_read_input_tokens);
+            self.cache_write = Some(self.cache_write.unwrap_or(0) + *cache_write_input_tokens);
+            self.reasoning_tokens = Some(self.reasoning_tokens.unwrap_or(0) + *reasoning_tokens);
+            self.usage_provenance = self.usage_provenance.merge(call_provenance);
+        }
         // The model this call ran on, compared with the one the turn used
         // before it, so a switch inside one user turn is a stated fact on the
         // call that switched rather than a silent change of the name column.
@@ -425,18 +429,20 @@ impl TurnBuilder {
         // same way the turn's does; overwriting would drop the retry's cost
         // from the call that caused it. The record's own completeness folds
         // the same way: no prior account means this call's answer decides.
-        let (prior, record_provenance) = match record.usage {
-            Some(held) => (held, held.provenance.merge(call_provenance)),
-            None => (EventUsage::default(), call_provenance),
-        };
-        record.usage = Some(EventUsage {
-            input: Some(prior.input.unwrap_or(0) + *input_tokens),
-            output: Some(prior.output.unwrap_or(0) + *output_tokens),
-            cache_read: Some(prior.cache_read.unwrap_or(0) + *cache_read_input_tokens),
-            cache_write: Some(prior.cache_write.unwrap_or(0) + *cache_write_input_tokens),
-            reasoning: Some(prior.reasoning.unwrap_or(0) + *reasoning_tokens),
-            provenance: record_provenance,
-        });
+        if !unmeasured_recovery {
+            let (prior, record_provenance) = match record.usage {
+                Some(held) => (held, held.provenance.merge(call_provenance)),
+                None => (EventUsage::default(), call_provenance),
+            };
+            record.usage = Some(EventUsage {
+                input: Some(prior.input.unwrap_or(0) + *input_tokens),
+                output: Some(prior.output.unwrap_or(0) + *output_tokens),
+                cache_read: Some(prior.cache_read.unwrap_or(0) + *cache_read_input_tokens),
+                cache_write: Some(prior.cache_write.unwrap_or(0) + *cache_write_input_tokens),
+                reasoning: Some(prior.reasoning.unwrap_or(0) + *reasoning_tokens),
+                provenance: record_provenance,
+            });
+        }
         if *recovery {
             record.retries += 1;
         }

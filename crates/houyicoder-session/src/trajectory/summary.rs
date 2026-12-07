@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use houyicoder_api::session::{
     ApprovalAudit, RecapSpend, SubagentUsage, TrajectorySummary, TrajectoryTimingSummary,
-    TrajectoryUsageSummary, TurnAudit,
+    TrajectoryUsageSummary, TurnAudit, is_unmeasured_recovery_usage,
 };
 use houyicoder_context::{PermissionVerdict, RunCompletionStatus, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::frontend::run::ApprovalScope;
@@ -396,30 +396,7 @@ impl TrajectorySummaryState {
             // extend is taken above.
             SessionEvent::AssistantTextDelta { .. } => {}
             SessionEvent::UserInput { .. } => self.open_turn(),
-            SessionEvent::TurnUsage {
-                input_tokens,
-                output_tokens,
-                cache_read_input_tokens,
-                input_reported,
-                cache_read_reported,
-                cache_write_reported,
-                cas_recorded,
-                model,
-                ..
-            } => {
-                self.cas.observe_writer(*cas_recorded);
-                self.fold_usage(
-                    *input_tokens,
-                    *output_tokens,
-                    *cache_read_input_tokens,
-                    UsageProvenance {
-                        input_reported: *input_reported,
-                        cache_read_reported: *cache_read_reported,
-                        cache_write_reported: *cache_write_reported,
-                    },
-                    model,
-                )
-            }
+            SessionEvent::TurnUsage { .. } => self.fold_turn_usage(event),
             SessionEvent::ModelStepTiming {
                 total_ms,
                 ttft_ms,
@@ -510,6 +487,42 @@ impl TrajectorySummaryState {
         self.user_inputs = self.user_inputs.saturating_add(1);
         self.turn_open = true;
         self.open_turn_has_usage = false;
+    }
+
+    fn fold_turn_usage(&mut self, event: &SessionEvent) {
+        let SessionEvent::TurnUsage {
+            input_tokens,
+            output_tokens,
+            cache_read_input_tokens,
+            input_reported,
+            cache_read_reported,
+            cache_write_reported,
+            cas_recorded,
+            model,
+            ..
+        } = event
+        else {
+            return;
+        };
+        self.cas.observe_writer(*cas_recorded);
+        if is_unmeasured_recovery_usage(event) {
+            self.open_turn_has_usage = true;
+            if !model.is_empty() {
+                self.models.insert(Arc::from(model.as_str()));
+            }
+            return;
+        }
+        self.fold_usage(
+            *input_tokens,
+            *output_tokens,
+            *cache_read_input_tokens,
+            UsageProvenance {
+                input_reported: *input_reported,
+                cache_read_reported: *cache_read_reported,
+                cache_write_reported: *cache_write_reported,
+            },
+            model,
+        );
     }
 
     fn fold_usage(
