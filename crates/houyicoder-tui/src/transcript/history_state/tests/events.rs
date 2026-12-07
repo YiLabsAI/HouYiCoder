@@ -237,3 +237,63 @@ fn test_disconnect_clears_record() {
         "the front latched to stop a re-dispatch storm"
     );
 }
+
+/// A read walked the frames a scroll-back opened toward. Returning to the tail
+/// then scrolling off it again leaves the resident front unchanged but cancels
+/// the running read, so a stale tail read arriving now belongs to a walk the
+/// view no longer wants. It must not land: applying it would prepend its rows
+/// over the gap between the two fronts, leaving a silent hole in the history.
+#[test]
+fn test_release_drops_stale_read() {
+    // Enough frames that the rebuild cap leaves a non-zero capped front, so the
+    // window reset actually advances the visible start.
+    let mut app = working_app(600);
+    let front = app.sessions.current.transcript.frame_window_start();
+    drop(render_text(&app, 80, 24));
+    // Scroll to the top: the loaded window opens below the capped front.
+    app.park_scroll_at(0);
+    app.sessions.current.loaded_from_frame.set(0);
+    assert_eq!(
+        app.visible_frame_start(),
+        0,
+        "the loaded window reaches the resident front"
+    );
+    // A tail read dispatches against the resident front while the window is
+    // open, holding the sender so the test lands it later.
+    let (tx, rx) = mpsc::channel::<HistoryReadOutcome>();
+    let disk_front = app.sessions.current.transcript.disk_front();
+    drop(
+        app.sessions
+            .current
+            .history_reads
+            .dispatch(HistoryStamp::new(front, disk_front, None), rx),
+    );
+
+    // Return to the tail: the boundary releases and the running read is
+    // invalidated, so its generation no longer matches.
+    app.scroll_transcript_follow_tail();
+    let released_start = app.visible_frame_start();
+    assert!(
+        released_start > 0,
+        "the release advanced the visible front past the loaded window"
+    );
+
+    // Scroll off the tail again before the stale read lands.
+    app.scroll_transcript_line_up(3);
+    tx.send(landed_rows("stale older", 100)).ok();
+    app.pump_history_read();
+
+    assert_eq!(
+        app.sessions.current.transcript.disk_row_count(),
+        0,
+        "a tail read dispatched before the release does not apply after it"
+    );
+    assert!(
+        app.sessions
+            .current
+            .transcript
+            .iter()
+            .all(|line| line.render() != "stale older"),
+        "the stale row never enters the view, so no gap opens in the history"
+    );
+}

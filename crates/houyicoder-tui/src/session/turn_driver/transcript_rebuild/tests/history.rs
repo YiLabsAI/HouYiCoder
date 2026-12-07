@@ -137,6 +137,46 @@ fn test_prepend_survives_rebuild() {
     );
 }
 
+/// Returning to the tail releases the scrollback frame window: the history
+/// rows a scroll-back loaded leave the transcript on the same action, so the
+/// resident window does not keep re-deriving them, while the newest rows stay.
+#[test]
+fn test_tail_releases_loaded_history() {
+    let mut app = fresh_app();
+    app.ui.navigation.screen = Screen::Working;
+    for i in 0..600 {
+        app.transcript_mut()
+            .push_frame(user_msg(&format!("msg {i}")));
+    }
+    app.rebuild_transcript();
+    draw_transcript(&mut app);
+    app.park_scroll_at(0);
+    app.load_older_frames();
+    pump_history_read_blocking(&mut app, Duration::from_secs(5));
+    let has = |app: &App, want: &str| {
+        app.transcript()
+            .iter()
+            .any(|l| matches!(l, TranscriptLine::User(t) if t == want))
+    };
+    assert!(has(&app, "msg 0"), "scrolling up loaded the oldest row");
+    assert!(
+        app.sessions.current.loaded_from_frame.get() != usize::MAX,
+        "the scroll-back lowered the frame window boundary"
+    );
+
+    app.scroll_transcript_follow_tail();
+    assert_eq!(
+        app.sessions.current.loaded_from_frame.get(),
+        usize::MAX,
+        "returning to the tail releases the frame window boundary"
+    );
+    assert!(
+        !has(&app, "msg 0"),
+        "the loaded history row leaves the transcript on the tail return"
+    );
+    assert!(has(&app, "msg 599"), "the newest row stays at the tail");
+}
+
 /// One scroll-to-top step loads a full batch the size of the rebuild cap, so a
 /// deep scroll crosses the resident window in cap-sized steps rather than
 /// 100-frame slivers that re-fold the prefix many times over the same span.

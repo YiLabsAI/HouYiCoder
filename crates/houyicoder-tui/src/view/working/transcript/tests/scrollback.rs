@@ -380,6 +380,62 @@ fn test_evicted_keeps_count() {
     );
 }
 
+/// Returning to the tail from a scrolled-back position shows the live tail
+/// again and clears the scroll-away affordance, while the parked view hides the
+/// tail and offers the jump badge. The rendered screen, not an internal field,
+/// is what the reader acts on, so the assertion reads the frame.
+#[test]
+fn test_follow_tail_shows_newest() {
+    let mut app = app_scrolled_back();
+    // Scrolled back: the tail row is off screen and the jump badge is shown.
+    let parked = render_text(&app, 80, 24);
+    assert!(
+        parked.contains("Jump to bottom"),
+        "a parked view offers the jump badge:\n{parked}"
+    );
+    assert!(
+        !parked.contains("history line 49"),
+        "the newest row scrolls off screen while parked:\n{parked}"
+    );
+
+    // Back at the tail: the newest row is on screen and the badge is gone.
+    app.scroll_transcript_follow_tail();
+    let tail = render_text(&app, 80, 24);
+    assert!(
+        tail.contains("history line 49"),
+        "the newest row is visible again at the tail:\n{tail}"
+    );
+    assert!(
+        !tail.contains("Jump to bottom"),
+        "the jump badge clears once the view follows the tail:\n{tail}"
+    );
+}
+
+/// A line-down step that reaches the tail settles the view the same way the
+/// follow-tail action does: the newest row is on screen and the jump badge
+/// clears. This exercises the line-down path to the tail, not only the explicit
+/// follow.
+#[test]
+fn test_line_down_settles_tail() {
+    let mut app = app_scrolled_back();
+    let parked = render_text(&app, 80, 24);
+    assert!(
+        !parked.contains("history line 49"),
+        "the parked view starts off the tail:\n{parked}"
+    );
+
+    app.scroll_transcript_line_down(80);
+    let tail = render_text(&app, 80, 24);
+    assert!(
+        tail.contains("history line 49"),
+        "a line-down that crosses to the tail shows the newest row:\n{tail}"
+    );
+    assert!(
+        !tail.contains("Jump to bottom"),
+        "the jump badge clears once a line-down reaches the tail:\n{tail}"
+    );
+}
+
 /// A second scroll-away while already scrolled back must not reset the
 /// baseline (null guard) — otherwise the count would drop on every wheel
 /// notch after the first.

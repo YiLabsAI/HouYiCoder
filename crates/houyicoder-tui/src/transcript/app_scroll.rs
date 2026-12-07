@@ -37,7 +37,7 @@ impl App {
 
     /// The mutable form of active_scroll, for the page and line scroll
     /// commands. Callers must not run parent-only side effects
-    /// (snapshot_scroll_away, resume_tail_trim) off this when a child is on
+    /// (snapshot_scroll_away, settle_on_tail) off this when a child is on
     /// view; the scroll commands below branch those by surface instead.
     pub(crate) fn active_scroll_mut(&mut self) -> &mut TranscriptScroll {
         match &mut self.ui.teammate_view {
@@ -348,7 +348,7 @@ impl App {
             if viewing_child {
                 self.clear_child_unseen();
             } else {
-                self.resume_tail_trim();
+                self.settle_on_tail();
             }
         }
         let after = self.active_scroll().top_offset();
@@ -368,7 +368,7 @@ impl App {
         if viewing_child {
             self.clear_child_unseen();
         } else {
-            self.resume_tail_trim();
+            self.settle_on_tail();
         }
     }
 
@@ -397,7 +397,7 @@ impl App {
     pub(crate) fn release_parked_row(&mut self, verdict: RowRelease) -> bool {
         let released = self.whole_scroll().anchor().is_some();
         self.whole_scroll_mut().follow_tail();
-        self.resume_tail_trim();
+        self.settle_on_tail();
         if released {
             let notice = match verdict {
                 RowRelease::HistoryReplaced => {
@@ -467,12 +467,36 @@ impl App {
         }
     }
 
-    /// Clear the scroll-away snapshot and trim the live transcript now that
-    /// the viewport is back at the tail. The version bump fires only when the
-    /// trim actually dropped lines, so a no-op return to the tail does not
-    /// invalidate the render cache.
-    fn resume_tail_trim(&mut self) {
+    /// Settle the view once it is back at the tail: clear the scroll-away
+    /// snapshot, trim the live transcript, and release any scrollback frame
+    /// window the view opened while scrolled up. When the release shrinks the
+    /// visible window, rebuild on the spot so the history rows the scrollback
+    /// carried leave this pass instead of the next unrelated rebuild;
+    /// otherwise a bare trim suffices. The version bump fires only when the
+    /// trim dropped rows, so a no-op return to the tail leaves the render
+    /// cache intact.
+    fn settle_on_tail(&mut self) {
         self.ui.transcript_view.unseen_since = None;
+        // Release the window only at the tail: off it a parked row keeps the
+        // history it stands in. A release that advances the visible front
+        // shrinks what the view derives, so rebuild now to reclaim the loaded
+        // rows; the rebuild trims and bumps the version itself.
+        let released = self.whole_scroll().is_following_tail()
+            && self.sessions.current.loaded_from_frame.get() != usize::MAX;
+        if released {
+            // A running read walked the frames the released window opened. Dropping it
+            // and moving the generation on stops the worker and refuses its
+            // result, so a read neither repopulates the window this return just
+            // closed nor prepends rows across the front the rebuild is about to
+            // advance.
+            self.sessions.current.history_reads.invalidate();
+            let before = self.visible_frame_start();
+            self.sessions.current.loaded_from_frame.set(usize::MAX);
+            if self.visible_frame_start() > before {
+                self.rebuild_transcript();
+                return;
+            }
+        }
         let dropped = self.trim_live_transcript();
         if dropped > 0 {
             self.bump_transcript_version();
@@ -647,7 +671,7 @@ impl App {
             if viewing_child {
                 self.clear_child_unseen();
             } else {
-                self.resume_tail_trim();
+                self.settle_on_tail();
             }
         }
         let after = self.active_scroll().top_offset();
