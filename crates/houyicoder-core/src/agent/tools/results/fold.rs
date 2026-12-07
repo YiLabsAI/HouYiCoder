@@ -251,6 +251,15 @@ async fn absorb(
             }
             absorb_markers(log, record, call_id, output, index, folded).await;
         }
+        SessionEvent::NotificationInjected {
+            capture: Some(capture),
+            ..
+        } => {
+            // A background command publishes its final capture only when it
+            // finishes and emits its completion notification, long after its
+            // initial ToolResult moved it to the background.
+            absorb_capture_ref(log, record, None, capture, index, folded).await;
+        }
         _ => {}
     }
 }
@@ -283,7 +292,20 @@ async fn absorb_capture(
     let Some(capture) = output.get(CAPTURE_KEY) else {
         return false;
     };
-    let Some(block) = capture
+    absorb_capture_ref(log, record, Some(call_id), capture, index, folded).await
+}
+
+/// Fold one capture reference object (the record block_ref marker) from
+/// either a ToolResult or a background NotificationInjected event.
+async fn absorb_capture_ref(
+    log: &dyn SessionLog,
+    record: &SessionLogEntry,
+    expected_call: Option<&str>,
+    capture_ref: &Value,
+    index: &Index,
+    folded: &mut Folded,
+) -> bool {
+    let Some(block) = capture_ref
         .get(RECORD_KEY)
         .and_then(|marker| marker.get(BLOCK_REF_KEY))
         .and_then(Value::as_str)
@@ -306,7 +328,11 @@ async fn absorb_capture(
             return false;
         }
     };
-    if capture.session != record.session.to_string() || capture.call != call_id {
+    let call_mismatch = match expected_call {
+        Some(call_id) => capture.call != call_id,
+        None => capture.call.is_empty(),
+    };
+    if capture.session != record.session.to_string() || call_mismatch {
         // A record that names another session or another call did not come
         // from this log's capture of this call, and listing it would answer
         // this scope with bytes it does not own.

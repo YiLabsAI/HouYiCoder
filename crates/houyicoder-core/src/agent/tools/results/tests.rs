@@ -1436,6 +1436,75 @@ async fn test_missing_block_counts_corrupt() {
     );
 }
 
+/// A background bash command publishes its capture on NotificationInjected
+/// when it finishes rather than on the earlier ToolResult; the catalog must
+/// index those streams so conversation_search can read them back.
+#[tokio::test]
+async fn test_background_notification_indexed() {
+    let log = store();
+    let session = SessionId::new();
+    let source = SessionResultCapture::new(Arc::clone(&log));
+    let capture = source
+        .begin(session, "call-bg-1", "bash", OutputEncoding::Utf8)
+        .expect("capture starts");
+    capture.receive(CapturedStream::Stdout, b"line1\nline2\n");
+    let published: CapturedStreams = capture
+        .finish(CallEnd::Exited(Some(0)))
+        .await
+        .expect("finish succeeds")
+        .expect("output published");
+    log.append(entry(
+        session,
+        SessionEvent::ToolCall {
+            call_id: "call-bg-1".to_string(),
+            tool: "bash".to_string(),
+            input: json!({"command": "make check"}),
+        },
+    ))
+    .await
+    .expect("call logged");
+    log.append(entry(
+        session,
+        SessionEvent::ToolResult {
+            call_id: "call-bg-1".to_string(),
+            output: json!({"stderr": "moved to the background as task #1"}),
+            duration_ms: 15_000,
+        },
+    ))
+    .await
+    .expect("background move logged");
+    log.append(entry(
+        session,
+        SessionEvent::NotificationInjected {
+            child_session_id: "task-1".to_string(),
+            turn: 0,
+            order: 0,
+            topic: "task".to_string(),
+            summary: "<task-notification id=\"task-1\">".to_string(),
+            capture: Some(json!({"record": {"block_ref": published.record.0}})),
+        },
+    ))
+    .await
+    .expect("notification logged");
+
+    let catalog = SessionResultCatalog::new(Arc::clone(&log));
+    let read = catalog
+        .read(
+            session,
+            ResultReadQuery {
+                id: ResultId::new("call-bg-1:stdout"),
+                range: ResultRange::Lines { start: 1, count: 2 },
+                cursor: None,
+            },
+        )
+        .await
+        .expect("background capture readable by call id");
+    match read.content {
+        ResultContent::Text { text } => assert_eq!(text, "line1\nline2\n"),
+        other => panic!("expected text content, got {other:?}"),
+    }
+}
+
 /// A store whose windowed block reads can be held open partway through a
 /// page, so a test can drop a request the way a vanished client does.
 #[derive(Clone)]
