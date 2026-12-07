@@ -549,13 +549,7 @@ impl DreamRunner {
         let last_scan = *self.last_scan_at.lock().expect("last_scan_at");
         let reward_path =
             reward_ready && now.saturating_sub(last_scan) >= REWARD_DREAM_MIN_INTERVAL_SECS;
-        let watermark = !base
-            && !early
-            && !reward_path
-            && elapsed >= 3_600
-            && new_count >= MIN_NEW_MEMORIES
-            && self.memory.count_new_since(0) > 120;
-        if !base && !early && !reward_path && !watermark {
+        if !base && !early && !reward_path {
             return None;
         }
         if now.saturating_sub(last_scan) < SCAN_INTERVAL_SECS {
@@ -568,7 +562,7 @@ impl DreamRunner {
         *ip = true;
         drop(ip);
         *self.last_scan_at.lock().expect("last_scan_at") = now;
-        let is_reward_dream = reward_path && !base && !early && !watermark;
+        let is_reward_dream = reward_path && !base && !early;
         Some((root, is_reward_dream))
     }
 

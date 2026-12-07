@@ -490,23 +490,25 @@ impl MemoryRuntime {
             if let (Some(ext), Some(msgs)) = (extractor.as_ref(), messages) {
                 extract_causality = ext.run_pipeline(msgs, &pipeline_log).await;
             }
-            let mut reconciled = false;
-            if let Some(provider) = reconcile_provider.as_ref() {
-                let moved = provider.reconcile_scopes(now_secs());
-                reconciled = !moved.is_empty();
-                pipeline_log.extend(moved);
-            }
             let dream_changed = if let Some(dream) = dream.as_ref() {
                 dream.run_consolidation(reward, &pipeline_log).await
             } else {
                 false
             };
+            // The dream's merges and archives move counts and topics, so
+            // scope reconciliation runs after it in the same batch: an
+            // entry the dream just consolidated gets its promotion decided
+            // in this pass instead of waiting for the next turn's pipeline.
+            if let Some(provider) = reconcile_provider.as_ref() {
+                let moved = provider.reconcile_scopes(now_secs());
+                pipeline_log.extend(moved);
+            }
             let changes = pipeline_log.take_merged();
             emit_background_changes(
                 handler.as_deref(),
                 changes,
                 extract_causality,
-                reconciled || dream_changed,
+                dream_changed,
             );
         });
         if let Some(ext) = track_extractor {

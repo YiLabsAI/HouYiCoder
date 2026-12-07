@@ -1,15 +1,25 @@
 //! Index rendering: one heading per type, and scope priority deciding what fits.
 
 use super::*;
+use crate::agent::RunnerConfig;
 use houyicoder_api::agent_event::MemoryOperation;
-use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};
+use houyicoder_api::provider::ModelProvider;
+use houyicoder_api::provider::stream_from_response;
+use houyicoder_async::{PFut, PStream};
+use houyicoder_context::{MemoryEntry, MemoryOrigin, MemoryScope, MemoryType};
 use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
+use houyicoder_protocol::llm::{
+    CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, OutputItem, ProviderError,
+    Usage,
+};
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
-use std::fs::{create_dir_all, remove_dir_all};
+use std::fs::{FileTimes, OpenOptions, create_dir_all, remove_dir_all, write};
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::id;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::UNIX_EPOCH;
 
 fn summary(key: &str, source: MemoryType, scope: MemoryScope) -> MemorySummary {
     MemorySummary::new(key, "one line", source, scope, 0)
@@ -386,5 +396,239 @@ fn test_restore_searches_scopes() {
         .expect("restore without scope");
     assert!(runtime.list_archived().is_empty());
     assert_eq!(runtime.list().len(), 1);
+    drop(remove_dir_all(&root));
+}
+
+/// The merge the dream fork's scripted provider emits: a consolidation of
+/// two records into one.
+fn dream_merge_response() -> CompletionResponse {
+    CompletionResponse {
+        output: vec![
+            OutputItem::Text {
+                text: "Consolidating two lessons into one.".into(),
+            },
+            OutputItem::ToolCall {
+                id: "dream-merge".into(),
+                name: "memory_write".into(),
+                input: serde_json::json!({
+                    "key": "merged-lesson",
+                    "description": "The consolidated lesson",
+                    "type": "feedback",
+                    "content": "Both lessons agree on one rule with an absolute date.",
+                    "replaces": ["lesson-a", "lesson-b"]
+                }),
+            },
+        ],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }
+}
+
+fn dream_done_response() -> CompletionResponse {
+    CompletionResponse {
+        output: vec![OutputItem::Text {
+            text: "done".into(),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }
+}
+
+/// The dream fork's scripted provider: the first call emits the merge,
+/// later calls finish the pass so the run ends within max turns.
+struct DreamMergeProvider {
+    calls: AtomicUsize,
+}
+
+impl ModelProvider for DreamMergeProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(async { Ok(dream_merge_response()) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        let seen = self.calls.fetch_add(1, Ordering::Relaxed);
+        let response = if seen == 0 {
+            dream_merge_response()
+        } else {
+            dream_done_response()
+        };
+        stream_from_response(response)
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// A provider whose call flag a test reads to prove whether the dream fork
+/// ever started.
+struct ProbeProvider {
+    called: AtomicBool,
+}
+
+impl ModelProvider for ProbeProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        self.called.store(true, Ordering::Relaxed);
+        Box::pin(async { Ok(dream_done_response()) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        self.called.store(true, Ordering::Relaxed);
+        stream_from_response(dream_done_response())
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// Stamp a consolidation lock a day old so the base dream gate opens.
+fn stamp_stale_lock(root: &Path) {
+    let lock = root.join("auto").join(".consolidate-lock");
+    write(&lock, "stale").expect("write lock");
+    let day_old = UNIX_EPOCH + Duration::from_secs(1);
+    let times = FileTimes::new().set_modified(day_old);
+    if let Ok(file) = OpenOptions::new().write(true).open(&lock) {
+        drop(file.set_times(times));
+    }
+}
+
+/// A dream merge produces promotion evidence only the post-dream reconcile
+/// sees: two one-count records merge into an entry holding two, and the
+/// same background batch promotes it. The pre-dream reconcile order left
+/// such an entry in auto until the next turn's pipeline.
+#[tokio::test]
+async fn test_reconcile_runs_after_dream() {
+    let (root, provider) = temp_roots("dream-promote");
+    for key in ["lesson-a", "lesson-b"] {
+        provider
+            .write_in_scope(
+                MemoryEntry::new(key, "One lesson.", MemoryType::Feedback)
+                    .with_origin(MemoryOrigin::Extractor),
+                MemoryScope::Auto,
+                Some("sess-seed"),
+            )
+            .expect("seed lesson");
+    }
+    // The base gate needs five fresh records since the lock time.
+    for i in 0..5 {
+        provider
+            .write_in_scope(
+                MemoryEntry::new(format!("filler-{i}"), "filler.", MemoryType::Project),
+                MemoryScope::Auto,
+                None,
+            )
+            .expect("seed filler");
+    }
+    stamp_stale_lock(&root);
+
+    let dream_memory = Arc::clone(&provider) as Arc<dyn MemoryProvider>;
+    let ephemeral: Arc<dyn SessionLog> =
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let cwd = temp_dir().join(format!("dream-promote-{}", id()));
+    create_dir_all(&cwd).expect("mkdir");
+    let dream = Arc::new(DreamRunner::new(
+        ephemeral,
+        Arc::new(DreamMergeProvider {
+            calls: AtomicUsize::new(0),
+        }),
+        dream_memory,
+        cwd,
+        RunnerConfig::default(),
+    ));
+
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runtime = MemoryRuntime::from_parts(
+        store,
+        Some(Arc::clone(&provider) as Arc<dyn MemoryProvider>),
+        MemoryGates::new(true, true),
+        None,
+        Some(dream),
+    );
+    runtime
+        .fire_background::<fn() -> RewardSnapshot>(SessionId::new(), None)
+        .await;
+    runtime.join_background(Duration::from_secs(5)).await;
+
+    assert!(
+        root.join("project").join("merged-lesson.md").is_file(),
+        "the merge's inherited count promotes the entry in the same batch"
+    );
+    drop(remove_dir_all(&root));
+}
+
+/// The dream gate no longer opens on total-store size alone. A store past
+/// the old size threshold whose records all predate a two-hour lock holds
+/// zero fresh records and passes no time gate, yet the store is large: a
+/// dream is installed whose provider panics when called, and the pipeline
+/// drains without a panic because the fork never started.
+#[tokio::test]
+async fn test_watermark_gate_removed() {
+    let (root, provider) = temp_roots("watermark");
+    // The size the removed branch used to trigger on.
+    for i in 0..130 {
+        provider
+            .write_in_scope(
+                MemoryEntry::new(format!("filler-{i}"), "filler.", MemoryType::Project),
+                MemoryScope::Auto,
+                None,
+            )
+            .expect("fill");
+    }
+    // Every record predates the lock, so the fresh-count gates see zero.
+    let lock = root.join("auto").join(".consolidate-lock");
+    write(&lock, "two hours ago").expect("write lock");
+    let two_hours = UNIX_EPOCH + Duration::from_secs(now_secs() - 2 * 3600);
+    let times = FileTimes::new().set_modified(two_hours);
+    if let Ok(file) = OpenOptions::new().write(true).open(&lock) {
+        drop(file.set_times(times));
+    }
+    for i in 0..130 {
+        let path = root.join("auto").join(format!("filler-{i}.md"));
+        if let Ok(file) = OpenOptions::new().write(true).open(&path) {
+            drop(file.set_times(times));
+        }
+    }
+
+    let dream_memory = Arc::clone(&provider) as Arc<dyn MemoryProvider>;
+    let ephemeral: Arc<dyn SessionLog> =
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let cwd = temp_dir().join(format!("watermark-{}", id()));
+    create_dir_all(&cwd).expect("mkdir");
+    let probe = Arc::new(ProbeProvider {
+        called: AtomicBool::new(false),
+    });
+    let dream = Arc::new(DreamRunner::new(
+        ephemeral,
+        Arc::clone(&probe) as Arc<dyn ModelProvider>,
+        dream_memory,
+        cwd,
+        RunnerConfig::default(),
+    ));
+
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runtime = MemoryRuntime::from_parts(
+        store,
+        Some(Arc::clone(&provider) as Arc<dyn MemoryProvider>),
+        MemoryGates::new(true, true),
+        None,
+        Some(dream),
+    );
+    runtime
+        .fire_background::<fn() -> RewardSnapshot>(SessionId::new(), None)
+        .await;
+    runtime.join_background(Duration::from_secs(2)).await;
+    assert!(
+        !probe.called.load(Ordering::Relaxed),
+        "the dream fork never starts on a large store with no trigger"
+    );
+    assert!(
+        root.join("auto").join("filler-0.md").is_file(),
+        "a large store with no evidence stays untouched"
+    );
     drop(remove_dir_all(&root));
 }
