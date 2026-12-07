@@ -649,6 +649,9 @@ fn build_slots_rows(area: Rect, app: &App) -> RowSet {
     for slot in &slots {
         match slot {
             DisplaySlot::Summary(g) => {
+                if !g.has_summary() {
+                    continue;
+                }
                 // The group's rows stand for the lines inside it, the first of
                 // them by name: a viewport parked on one of those lines reads
                 // back to this row, which is where the group renders.

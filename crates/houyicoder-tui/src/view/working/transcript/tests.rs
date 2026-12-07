@@ -8,6 +8,8 @@ use unicode_width::UnicodeWidthStr;
 use crate::agent_message::fleet::FleetEntry;
 use crate::agent_message::{ServerResponse, SessionMessage};
 use crate::brief::tool_call_brief;
+use crate::fold::{FoldGroup, ToolStats, compute_fold_groups};
+use crate::git_op::GitOp;
 use crate::records::{
     SubagentFinished, SubagentOutcome, TeammateView, ToolOutcome, TranscriptLine,
 };
@@ -463,6 +465,86 @@ fn test_view_hides_tail() {
         "live rows must be empty in teammate view, got {} rows: {:?}",
         live.len(),
         live.rows()
+    );
+}
+
+/// A bash command whose grep pattern contains a git verb must render a
+/// non-empty summary above its fold hint, never an empty line or dangling hint.
+#[test]
+fn test_grep_summary_above_hint() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::Agent("waiting for task".into()));
+    let cmd = r#"cd /path && git log --oneline -1; ps -ax | grep -E "check_code|run_tests|git commit" | grep -v grep | wc -l"#;
+    app.sessions.current.transcript.push(bash_call(cmd));
+    app.sessions.current.transcript.push(bash_result());
+    let groups = compute_fold_groups(app.sessions.current.transcript.lines(), false);
+    *app.sessions.current.transcript.fold_groups_mut() = groups;
+
+    let out = render_text(&app, 80, 24);
+    let rows: Vec<&str> = out.lines().collect();
+    let hint_idx = rows
+        .iter()
+        .position(|r| r.contains(detect_glyph_set().result_gutter()))
+        .expect("fold hint row should render");
+    assert!(hint_idx >= 1, "hint row must not be the first row");
+    let summary_row = rows[hint_idx - 1];
+    assert!(
+        !summary_row.trim().is_empty(),
+        "the row above the fold hint must be a non-empty summary, not a blank line; got:\n{out}"
+    );
+    assert!(
+        summary_row.contains("directory") || summary_row.contains("shell command"),
+        "the summary must name the bucket; got:\n{out}"
+    );
+    assert_eq!(
+        app.fold_aware_rows(None),
+        super::build_slots_rows(Rect::new(0, 0, 80, 24), &app).len(),
+        "fold_aware_rows count must match rendered slots count"
+    );
+}
+
+/// A fold group with has_summary false is completely skipped by both the
+/// row counter and the renderer, emitting no spacer, no summary row, and
+/// no dangling fold hint.
+#[test]
+fn test_empty_fold_group_skipped() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::Agent("waiting for task".into()));
+    app.sessions.current.transcript.push(bash_call("git push"));
+    app.sessions.current.transcript.push(bash_result());
+    let empty_group = FoldGroup {
+        key: "c1#0".into(),
+        call_id: "c1".into(),
+        start: 1,
+        end: 3,
+        stats: ToolStats::default(),
+        active: false,
+        hint: Some("$ git push".into()),
+        git_ops: vec![GitOp {
+            commit: None,
+            push: None,
+            branch: None,
+            pr: None,
+        }],
+    };
+    *app.sessions.current.transcript.fold_groups_mut() = vec![empty_group];
+
+    let rows = super::build_slots_rows(Rect::new(0, 0, 80, 24), &app);
+    let gutter = detect_glyph_set().result_gutter();
+    assert!(
+        !rows.rows().iter().any(|r| r.1.contains(gutter)),
+        "empty fold group must emit no hint row"
+    );
+    assert_eq!(
+        app.fold_aware_rows(None),
+        rows.len(),
+        "fold_aware_rows must match rendered row count when group has no summary"
     );
 }
 

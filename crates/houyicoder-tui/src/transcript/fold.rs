@@ -139,11 +139,6 @@ pub(crate) fn accumulate(stats: &mut ToolStats, tool: &str, input: &Value) {
     match tool {
         "bash" => {
             let cmd = input.get("command").and_then(|v| v.as_str()).unwrap_or("");
-            // A git-op bash call (commit/push/pr) is surfaced as a git op
-            // in the group, not counted as a generic bash command.
-            if git_op::is_git_op_command(cmd) {
-                return;
-            }
             match classify_bash(cmd) {
                 BashKind::Search => stats.search += 1,
                 // cat/head/tail have no file_path to dedup on: count by
@@ -182,17 +177,12 @@ pub(crate) fn accumulate(stats: &mut ToolStats, tool: &str, input: &Value) {
 /// call buckets as edit even though its chip reads Update.
 pub(crate) fn accumulate_brief(stats: &mut ToolStats, tool: &str, invocation: &str) {
     match tool {
-        "bash" => {
-            if git_op::is_git_op_command(invocation) {
-                return;
-            }
-            match classify_bash(invocation) {
-                BashKind::Search => stats.search += 1,
-                BashKind::Read => stats.read_ops += 1,
-                BashKind::List => stats.list += 1,
-                BashKind::Bash => stats.bash += 1,
-            }
-        }
+        "bash" => match classify_bash(invocation) {
+            BashKind::Search => stats.search += 1,
+            BashKind::Read => stats.read_ops += 1,
+            BashKind::List => stats.list += 1,
+            BashKind::Bash => stats.bash += 1,
+        },
         // Read tool: the invocation IS the file_path. Dedup by path.
         "read" => {
             stats.read_paths.insert(invocation.to_string());
@@ -240,6 +230,19 @@ pub(crate) struct FoldGroup {
     /// first; the bash count excludes these calls (a git commit is not
     /// also "ran 1 shell command").
     pub git_ops: Vec<GitOp>,
+}
+
+impl FoldGroup {
+    /// Whether the group carries any summary content: tool-call counters
+    /// or a non-empty git operation. A git push that printed
+    /// Everything up-to-date or a grep pattern that matched a git verb
+    /// falls back to normal bash counting, so the group still has a
+    /// summary. This guard catches the rare case where neither path
+    /// produced content, so the renderer and row counter agree to skip
+    /// the group entirely.
+    pub(crate) fn has_summary(&self) -> bool {
+        self.stats.total() > 0 || self.git_ops.iter().any(|op| !op.is_empty())
+    }
 }
 
 /// Scan for foldable groups: maximal runs of consecutive Tool call+result
@@ -307,9 +310,10 @@ pub(crate) fn fold_groups_in(
         *n += 1;
         let mut stats = ToolStats::default();
         let mut git_ops: Vec<GitOp> = Vec::new();
-        accumulate_brief(&mut stats, name, status);
         if let Some(op) = detect_gitop_for_call(lines, start, call_id, name, status) {
             git_ops.push(op);
+        } else {
+            accumulate_brief(&mut stats, name, status);
         }
         // Track the last foldable call for the hint shown under the summary.
         let mut last_call: Option<(String, String)> = Some((name.to_string(), status.to_string()));
@@ -330,9 +334,10 @@ pub(crate) fn fold_groups_in(
                 break;
             }
             let call_idx = i;
-            accumulate_brief(&mut stats, nm, st);
             if let Some(op) = detect_gitop_for_call(lines, call_idx, cid, nm, st) {
                 git_ops.push(op);
+            } else {
+                accumulate_brief(&mut stats, nm, st);
             }
             last_call = Some((nm.to_string(), st.to_string()));
             i += 1;
@@ -378,7 +383,8 @@ fn detect_gitop_for_call(
         return None;
     }
     let (body, _) = transcript.get(result_idx)?.result_body();
-    Some(git_op::detect_git_operation(invocation, &body))
+    let op = git_op::detect_git_operation(invocation, &body);
+    (!op.is_empty()).then_some(op)
 }
 
 /// Cap on the ⎿ $ <command> hint so a 200-line bash heredoc does not dump
@@ -686,7 +692,13 @@ impl App {
                 let rows = self.line_display_rows_mode(line, full);
                 (rows, rows > 0 && line.opens_block())
             }
-            DisplaySlot::Summary(g) => (1 + usize::from(g.hint.is_some()), true),
+            DisplaySlot::Summary(g) => {
+                if !g.has_summary() {
+                    (0, false)
+                } else {
+                    (1 + usize::from(g.hint.is_some()), true)
+                }
+            }
             DisplaySlot::NoticeCollapsed { idx, .. } | DisplaySlot::NoticeExpanded { idx, .. } => {
                 let width = self.ui.frame.feedback.transcript_width.get();
                 let rows = notice_slot_rows(slot, &transcript[*idx], width);

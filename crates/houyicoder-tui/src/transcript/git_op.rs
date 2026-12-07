@@ -2,30 +2,17 @@
 //! command runs git commit, git push, gh pr create, etc, the summary
 //! reads "committed abc123, pushed to main, created PR #42" instead of
 //! counting the call as a generic bash command. A git-operation detector:
-//! regexes on the command (tolerating git's global -c/-C
-//! options) + parsing the SHA / branch / PR URL out of stdout+stderr.
+//! segment-level command parsing (splitting at shell separators with
+//! quote awareness, identifying the git subcommand past global options)
+//! plus parsing the SHA, branch, or PR URL out of stdout and stderr.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 use std::collections::HashMap;
 
-/// Build a regex matching git <subcmd> while tolerating git's global options
-/// between git and the subcommand (-c key=val, -C path, --git-dir=path).
-/// The model retries with git -c commit.gpgsign=false commit after a
-/// signing failure; this still matches.
-fn git_cmd_re(subcmd: &str, suffix: &str) -> Regex {
-    Regex::new(&format!(
-        r"\bgit(?:\s+-[cC]\s+\S+|\s+--\S+=\S+)*\s+{subcmd}\b{suffix}"
-    ))
-    .unwrap()
-}
-
-static GIT_COMMIT_RE: LazyLock<Regex> = LazyLock::new(|| git_cmd_re("commit", ""));
-static GIT_PUSH_RE: LazyLock<Regex> = LazyLock::new(|| git_cmd_re("push", ""));
-static GIT_CHERRY_PICK_RE: LazyLock<Regex> = LazyLock::new(|| git_cmd_re("cherry-pick", ""));
-static GIT_MERGE_RE: LazyLock<Regex> = LazyLock::new(|| git_cmd_re("merge", ""));
-static GIT_REBASE_RE: LazyLock<Regex> = LazyLock::new(|| git_cmd_re("rebase", ""));
+mod shell;
+use shell::*;
 
 static PR_COMMIT_ID_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]+)\]").unwrap());
@@ -42,21 +29,6 @@ static PR_URL_FIND_RE: LazyLock<Regex> =
 
 static PR_NUM_FROM_TEXT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[Pp]ull request (?:\S+#)?#?(\d+)").unwrap());
-
-static AMEND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bamend\b").unwrap());
-
-static GH_PR_CREATE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+create\b").unwrap());
-static GH_PR_EDIT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+edit\b").unwrap());
-static GH_PR_MERGE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+merge\b").unwrap());
-static GH_PR_COMMENT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+comment\b").unwrap());
-static GH_PR_CLOSE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+close\b").unwrap());
-static GH_PR_READY_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bgh\s+pr\s+ready\b").unwrap());
 
 /// The kind of commit a git commit produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -101,36 +73,37 @@ pub(crate) struct GitOp {
     pub pr: Option<PrInfo>,
 }
 
-/// Whether a bash command is a git operation worth surfacing (used to skip
-/// counting it as a generic bash command in the summary — it leads the line
-/// as a git op instead). Checks the command only; the SHA/branch/PR parsing
-/// runs in detect_git_operation with the output.
-pub(crate) fn is_git_op_command(command: &str) -> bool {
-    GIT_COMMIT_RE.is_match(command)
-        || GIT_PUSH_RE.is_match(command)
-        || GIT_CHERRY_PICK_RE.is_match(command)
-        || GIT_MERGE_RE.is_match(command)
-        || GIT_REBASE_RE.is_match(command)
-        || gh_pr_action(command).is_some()
+impl GitOp {
+    /// Whether every field is None. A git command that produced no SHA,
+    /// branch, or PR (git push with Everything up-to-date, git merge with
+    /// Already up to date) yields an empty GitOp that must not surface as a
+    /// fold-group summary.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.commit.is_none() && self.push.is_none() && self.branch.is_none() && self.pr.is_none()
+    }
 }
 
-/// The gh pr <verb> action, if the command is one.
-fn gh_pr_action(command: &str) -> Option<PrAction> {
-    if GH_PR_CREATE_RE.is_match(command) {
-        Some(PrAction::Created)
-    } else if GH_PR_EDIT_RE.is_match(command) {
-        Some(PrAction::Edited)
-    } else if GH_PR_MERGE_RE.is_match(command) {
-        Some(PrAction::Merged)
-    } else if GH_PR_COMMENT_RE.is_match(command) {
-        Some(PrAction::Commented)
-    } else if GH_PR_CLOSE_RE.is_match(command) {
-        Some(PrAction::Closed)
-    } else if GH_PR_READY_RE.is_match(command) {
-        Some(PrAction::Ready)
-    } else {
-        None
+/// Whether a bash command is a git operation worth surfacing. Splits the
+/// command into shell segments so a git verb appearing inside a grep
+/// pattern, echo string, or comment does not match.
+pub(crate) fn is_git_op_command(command: &str) -> bool {
+    for seg in split_command_segments(command) {
+        let parsed = ParsedSegment::new(seg);
+        if let Some(sub) = parsed.git_subcommand()
+            && is_git_op_subcommand(sub)
+        {
+            return true;
+        }
+        if parsed.gh_pr_action().is_some() {
+            return true;
+        }
     }
+    false
+}
+
+/// The git subcommands whose output the fold summary surfaces.
+fn is_git_op_subcommand(sub: &str) -> bool {
+    matches!(sub, "commit" | "cherry-pick" | "push" | "merge" | "rebase")
 }
 
 /// Parse the commit SHA from git commit output ([branch sha] message,
@@ -172,27 +145,10 @@ fn parse_pr_number_from_text(output: &str) -> Option<u32> {
         .and_then(|m| m.as_str().parse().ok())
 }
 
-/// Extract the target ref from git merge <ref> / git rebase <ref>,
-/// skipping flags + keywords. First non-flag arg after the verb.
-fn parse_ref_from_command(command: &str, verb: &str) -> Option<String> {
-    let re = git_cmd_re(verb, "");
-    let after = re.split(command).nth(1)?;
-    for t in after.split_whitespace() {
-        if t.starts_with('&') || t.starts_with('|') || t.starts_with(';') || t.starts_with('>') {
-            break;
-        }
-        if t.starts_with('-') {
-            continue;
-        }
-        return Some(t.to_string());
-    }
-    None
-}
-
 /// Scan a bash command + output (stdout+stderr concatenated) for git
-/// operations to surface. Checks the command (so a SHA in unrelated git log
-/// output does not match) + parses the SHA/branch/PR from the output — a
-/// detect-git-operation pass.
+/// operations to surface. Splits the command into shell segments so a git
+/// verb inside a grep pattern does not match; parses the SHA, branch, or
+/// PR from the output of the matching segment.
 pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOp {
     let mut op = GitOp {
         commit: None,
@@ -200,50 +156,83 @@ pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOp {
         branch: None,
         pr: None,
     };
-    let is_cherry_pick = GIT_CHERRY_PICK_RE.is_match(command);
-    if (GIT_COMMIT_RE.is_match(command) || is_cherry_pick)
-        && let Some(sha) = parse_commit_id(output)
-    {
-        let kind = if is_cherry_pick {
-            CommitKind::CherryPicked
-        } else if AMEND_RE.is_match(command) {
-            CommitKind::Amended
-        } else {
-            CommitKind::Committed
-        };
-        op.commit = Some((sha, kind));
-    }
-    if GIT_PUSH_RE.is_match(command)
-        && let Some(branch) = parse_push_branch(output)
-    {
-        op.push = Some(branch);
-    }
-    if GIT_MERGE_RE.is_match(command)
-        && (output.contains("Fast-forward") || output.contains("Merge made by"))
-        && let Some(ref_) = parse_ref_from_command(command, "merge")
-    {
-        op.branch = Some((ref_, BranchAction::Merged));
-    }
-    if GIT_REBASE_RE.is_match(command)
-        && output.contains("Successfully rebased")
-        && let Some(ref_) = parse_ref_from_command(command, "rebase")
-    {
-        op.branch = Some((ref_, BranchAction::Rebased));
-    }
-    if let Some(action) = gh_pr_action(command) {
-        if let Some((num, _)) = find_pr_in_output(output) {
-            op.pr = Some(PrInfo {
-                number: num,
-                action,
-            });
-        } else if let Some(num) = parse_pr_number_from_text(output) {
-            op.pr = Some(PrInfo {
-                number: num,
-                action,
-            });
+    for seg in split_command_segments(command) {
+        let parsed = ParsedSegment::new(seg);
+        if let Some(sub) = parsed.git_subcommand() {
+            match sub {
+                "commit" | "cherry-pick" => {
+                    if let Some(sha) = parse_commit_id(output) {
+                        let kind = if sub == "cherry-pick" {
+                            CommitKind::CherryPicked
+                        } else if parsed.git_args().iter().any(|a| a == "--amend") {
+                            CommitKind::Amended
+                        } else {
+                            CommitKind::Committed
+                        };
+                        op.commit = Some((sha, kind));
+                    }
+                }
+                "push" => {
+                    if let Some(branch) = parse_push_branch(output) {
+                        op.push = Some(branch);
+                    }
+                }
+                "merge" => {
+                    if (output.contains("Fast-forward") || output.contains("Merge made by"))
+                        && let Some(ref_) = parse_ref_from_args(parsed.git_args())
+                    {
+                        op.branch = Some((ref_, BranchAction::Merged));
+                    }
+                }
+                "rebase" => {
+                    if output.contains("Successfully rebased")
+                        && let Some(ref_) = parse_ref_from_args(parsed.git_args())
+                    {
+                        op.branch = Some((ref_, BranchAction::Rebased));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(action) = parsed.gh_pr_action() {
+            if let Some((num, _)) = find_pr_in_output(output) {
+                op.pr = Some(PrInfo {
+                    number: num,
+                    action,
+                });
+            } else if let Some(num) = parse_pr_number_from_text(output) {
+                op.pr = Some(PrInfo {
+                    number: num,
+                    action,
+                });
+            }
         }
     }
     op
+}
+
+/// Extract the target ref from a git merge or rebase segment's arguments:
+/// the first non-flag argument that is not a shell separator or a
+/// redirection operator.
+fn parse_ref_from_args(args: &[String]) -> Option<String> {
+    for a in args {
+        if a.starts_with('&')
+            || a.starts_with('|')
+            || a.starts_with(';')
+            || a.starts_with('>')
+            || a.starts_with('<')
+            || a.starts_with('#')
+            || a.contains('>')
+            || a.contains('<')
+        {
+            break;
+        }
+        if a.starts_with('-') {
+            continue;
+        }
+        return Some(a.clone());
+    }
+    None
 }
 
 /// Build the (verb, value) pairs the summary renders for a group's git ops,

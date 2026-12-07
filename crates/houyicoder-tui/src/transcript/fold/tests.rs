@@ -740,4 +740,72 @@ fn test_notice_shape_matches() {
     )));
 }
 
+/// A git verb appearing inside a grep pattern does not produce an empty
+/// git op or skip normal bash counting. The original session command that
+/// surfaced the bug.
+#[test]
+fn test_grep_pattern_bash() {
+    let cmd = r#"cd /path && git log --oneline -1; ps -ax | grep -E "check_code|run_tests|git commit" | grep -v grep | wc -l"#;
+    let t = vec![
+        TranscriptLine::User("hi".into()),
+        tool_call("c1", "bash", cmd, ToolOutcome::Success),
+        tool_result_body("c1", "1", ToolOutcome::Success),
+        TranscriptLine::Agent("done".into()),
+    ];
+    let g = compute_fold_groups(&t, false);
+    assert_eq!(g.len(), 1);
+    assert!(g[0].git_ops.is_empty(), "no git op from grep pattern");
+    assert_eq!(g[0].stats.total(), 1, "counted as one bash command");
+    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    assert!(!out.plain.is_empty(), "summary is non-empty");
+}
+
+/// A real git push with no ref update (Everything up-to-date) produces no
+/// git op and falls back to normal bash counting.
+#[test]
+fn test_push_noop_bash() {
+    let t = vec![
+        TranscriptLine::User("hi".into()),
+        tool_call("c1", "bash", "git push", ToolOutcome::Success),
+        tool_result_body("c1", "Everything up-to-date\n", ToolOutcome::Success),
+        TranscriptLine::Agent("done".into()),
+    ];
+    let g = compute_fold_groups(&t, false);
+    assert_eq!(g.len(), 1);
+    assert!(g[0].git_ops.is_empty(), "no git op from no-op push");
+    assert_eq!(g[0].stats.bash, 1, "counted as bash");
+    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    assert!(
+        out.plain.contains("shell command"),
+        "summary shows bash count: {}",
+        out.plain
+    );
+}
+
+/// A fold group with no stats and no non-empty git ops has no summary.
+/// The row counter and renderer both skip it so no blank row appears.
+#[test]
+fn test_empty_group_no_summary() {
+    let g = FoldGroup {
+        key: "c1#0".into(),
+        call_id: "c1".into(),
+        start: 0,
+        end: 2,
+        stats: ToolStats::default(),
+        active: false,
+        hint: Some("$ cmd".into()),
+        git_ops: vec![GitOp {
+            commit: None,
+            push: None,
+            branch: None,
+            pr: None,
+        }],
+    };
+    assert!(!g.has_summary());
+    // A group with stats does have a summary even with an empty git op.
+    let mut g2 = g.clone();
+    g2.stats.bash = 1;
+    assert!(g2.has_summary());
+}
+
 mod groups;
