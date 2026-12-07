@@ -37,13 +37,16 @@ pub const AWAY_AFTER: Duration = Duration::from_secs(DEFAULT_RECAP_IDLE_SECS);
 /// The wall-clock ceiling of one recap request.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 
-/// The most output tokens one recap request may ask for.
-pub const OUTPUT_TOKENS: u32 = 160;
+/// The most output tokens one recap request may ask for. Sized so a
+/// one-to-three sentence summary in CJK or mixed prose finishes naturally
+/// without hitting the ceiling, while still bounding a runaway generation.
+pub const OUTPUT_TOKENS: u32 = 512;
 
-/// The most bytes one recap text may take in the transcript. A response over
-/// this is refused rather than cut: a sentence shortened to fit would report
-/// work that never happened.
-pub const OUTPUT_BYTES: usize = 2 * 1024;
+/// The most bytes one recap text may take in the transcript. Kept comfortably
+/// above what OUTPUT_TOKENS of multi-byte UTF-8 prose produces so normal
+/// replies are governed by the token ceiling and this limit only catches
+/// gateways that ignore max_tokens.
+pub const OUTPUT_BYTES: usize = 4 * 1024;
 
 /// What the recap path needs from settings. A disabled feature or a session
 /// with no resolved model spends nothing.

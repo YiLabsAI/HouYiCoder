@@ -28,6 +28,8 @@ struct ScriptProvider {
     calls: Mutex<u32>,
     requests: Mutex<Vec<CompletionRequest>>,
     append_on_call: Option<(Arc<SessionStore>, SessionId)>,
+    finish_reason: Option<String>,
+    usage: Usage,
 }
 
 impl ScriptProvider {
@@ -37,7 +39,22 @@ impl ScriptProvider {
             calls: Mutex::new(0),
             requests: Mutex::new(Vec::new()),
             append_on_call: None,
+            finish_reason: None,
+            usage: Usage::default(),
         }
+    }
+
+    /// Report a length finish so the response reads as cut at the ceiling.
+    fn with_finish_reason(mut self, reason: &str) -> Self {
+        self.finish_reason = Some(reason.to_string());
+        self
+    }
+
+    /// Report an output token count, so a provider that omits finish_reason
+    /// can still look as if it exhausted the cap.
+    fn with_output_tokens(mut self, tokens: u32) -> Self {
+        self.usage.output_tokens = tokens;
+        self
     }
 
     fn calls(&self) -> u32 {
@@ -72,8 +89,9 @@ impl ModelProvider for ScriptProvider {
                 output: vec![OutputItem::Text {
                     text: self.reply.clone(),
                 }],
-                usage: Usage::default(),
+                usage: self.usage.clone(),
                 model: "small".into(),
+                finish_reason: self.finish_reason.clone(),
             })
         })
     }
@@ -632,7 +650,11 @@ fn test_recap_drops_marks() {
         text: "Goal was fixing `server.rs:679`. Next: rerun `make check`.".into(),
     }];
     assert_eq!(
-        answer_text(&output).expect("usable text"),
+        answer_text(&CompletionResponse {
+            output,
+            ..Default::default()
+        })
+        .expect("usable text"),
         "Goal was fixing server.rs:679. Next: rerun make check.",
         "the marks are gone, the words stay"
     );
@@ -727,7 +749,13 @@ async fn test_refuses_repeated_output() {
             text: looped.into(),
         }];
         assert!(
-            matches!(answer_text(&out), Err(Outcome::Refused(_))),
+            matches!(
+                answer_text(&CompletionResponse {
+                    output: out,
+                    ..Default::default()
+                }),
+                Err(Outcome::Refused(_))
+            ),
             "expected repetition refusal for: {looped}"
         );
     }
@@ -736,7 +764,11 @@ async fn test_refuses_repeated_output() {
         text: "Investigating the parser failure on quoted flags. Next step is running the parser test suite.".into(),
     }];
     assert!(
-        answer_text(&clean).is_ok(),
+        answer_text(&CompletionResponse {
+            output: clean,
+            ..Default::default()
+        })
+        .is_ok(),
         "natural two-mention summary stays accepted"
     );
 
@@ -761,4 +793,81 @@ async fn test_refuses_repeated_output() {
         Outcome::Duplicate,
         "recorded attempt prevents repeated billing until new work arrives"
     );
+}
+
+/// The byte ceiling is a backstop for a gateway that ignores the requested
+/// token cap, not the primary bound. Sized so it sits well above the typical
+/// bytes a full-token-length prose reply occupies, the token ceiling is what
+/// normally stops a runaway generation, and the byte check only catches the
+/// gateway that keeps going after the token limit.
+#[test]
+fn test_byte_ceiling_backstop() {
+    // Roughly six bytes per token covers a mixed CJK and ASCII summary at two
+    // three-byte characters per token. The check is a margin, not a per-token
+    // maximum: the byte limit exists to catch a provider that overruns, so it
+    // only needs to sit above the normal case, not bound every possible token.
+    assert!(
+        OUTPUT_BYTES >= (OUTPUT_TOKENS as usize) * 6,
+        "byte ceiling {OUTPUT_BYTES} must sit above the normal {OUTPUT_TOKENS}-token reply at six bytes per token"
+    );
+}
+
+/// A prose summary of realistic length must be written whole. A provider that
+/// omits a stop reason and reports a token count past the point a shorter
+/// ceiling would have cut is not truncated: under the raised ceiling the reply
+/// is below the cap, so the cap fallback does not fire and the whole summary
+/// lands.
+#[tokio::test]
+async fn test_cjk_recap_commits() {
+    let (store, session, _) = seeded().await;
+    let reply = "定位到构建失败的根因是依赖版本不一致。已经把锁文件对齐到同一个补丁版本，下一步重新跑一遍完整测试确认改动没有回归。完成后会把这次修复的经过写进提交说明里，方便后续排查同类问题。";
+    let provider: Arc<dyn ModelProvider> =
+        Arc::new(ScriptProvider::new(reply).with_output_tokens(200));
+    let log: Arc<dyn SessionLog> = store.clone();
+    let recap = RecapSession::new(session, settings(), provider, log);
+
+    assert_eq!(
+        run(&recap, Entry::Away, CancellationToken::new()).await,
+        Outcome::Written
+    );
+    let events = store.replay(session).await.expect("replay");
+    let SessionEvent::AwayRecap { text, .. } = &events.last().expect("a recap row").event else {
+        panic!("the last event is the recap");
+    };
+    assert_eq!(text, reply, "the whole summary lands in the transcript");
+}
+
+/// A reply cut at the output ceiling is refused, never shown as a half
+/// sentence. Both an explicit length reason and a missing reason that reached
+/// the cap must be caught, and the recorded attempt keeps the next call from
+/// silently billing the same node again.
+#[tokio::test]
+async fn test_truncated_reply_refused() {
+    for provider in [
+        ScriptProvider::new("cut off partway").with_finish_reason("length"),
+        ScriptProvider::new("cut off partway").with_finish_reason("max_tokens"),
+        ScriptProvider::new("cut off partway").with_output_tokens(OUTPUT_TOKENS),
+    ] {
+        let (store, session, _) = seeded().await;
+        let log: Arc<dyn SessionLog> = store.clone();
+        let recap = RecapSession::new(session, settings(), Arc::new(provider), log);
+        let outcome = run(&recap, Entry::Away, CancellationToken::new()).await;
+        assert!(
+            matches!(outcome, Outcome::Refused(ref reason) if reason.contains("token limit")),
+            "{outcome:?}"
+        );
+        let events = store.replay(session).await.expect("replay");
+        assert!(
+            events
+                .iter()
+                .any(|entry| matches!(entry.event, SessionEvent::RecapAttempt { .. })),
+            "the attempt stays so the same node is not billed twice"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|entry| matches!(entry.event, SessionEvent::AwayRecap { .. })),
+            "a truncated half sentence never reaches the transcript"
+        );
+    }
 }

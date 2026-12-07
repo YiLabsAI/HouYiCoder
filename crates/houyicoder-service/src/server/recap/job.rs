@@ -262,12 +262,18 @@ async fn call_limited(
     Ok((response, elapsed))
 }
 
-/// The answer text, refusing what a transcript row cannot honestly show: no
-/// text at all, or more than the byte ceiling. An oversized answer is refused
-/// rather than cut, since a shortened sentence would report work that never
-/// happened.
-fn answer_text(output: &[OutputItem]) -> Result<String, Outcome> {
-    let text = output
+/// The answer text, refusing what a transcript row cannot honestly show: a
+/// reply cut at the output ceiling, no text at all, or more than the byte
+/// ceiling. An oversized or truncated answer is refused rather than cut, since
+/// a shortened or half-finished sentence would report work that never happened.
+fn answer_text(response: &CompletionResponse) -> Result<String, Outcome> {
+    if response.is_truncated(Some(OUTPUT_TOKENS)) {
+        return Err(Outcome::Refused(format!(
+            "the answer was cut off at the {OUTPUT_TOKENS}-token limit"
+        )));
+    }
+    let text = response
+        .output
         .iter()
         .filter_map(|item| match item {
             OutputItem::Text { text } => Some(text.as_str()),
@@ -479,7 +485,7 @@ pub async fn run(recap: &RecapSession, entry: Entry, cancel: CancellationToken) 
             Ok(answer) => answer,
             Err(outcome) => return outcome,
         };
-    let text = match answer_text(&response.output) {
+    let text = match answer_text(&response) {
         Ok(text) => text,
         Err(outcome) => return outcome,
     };
