@@ -93,7 +93,7 @@ fn test_marker_triggers_rebuild() {
     let root = temp_root("marker");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed a topic");
     assert!(
         !root.join(INDEX_DIRTY).exists(),
@@ -126,7 +126,9 @@ fn test_dangling_pointer_heals() {
         ("two words", "spaced key body"),
         ("gone", "removed body"),
     ] {
-        provider.add(entry(key, body)).expect("seed a topic");
+        provider
+            .write_in_scope(entry(key, body), MemoryScope::Auto, None)
+            .expect("seed a topic");
     }
     assert!(
         index_text(&root).contains("- gone:"),
@@ -156,12 +158,12 @@ fn test_add_failure_marks_index() {
     let root = temp_root("add-failure");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("keep-me", "kept body"))
+        .write_in_scope(entry("keep-me", "kept body"), MemoryScope::Auto, None)
         .expect("seed the kept topic");
     fail_next_index_write();
 
     provider
-        .add(entry("new", "new body"))
+        .write_in_scope(entry("new", "new body"), MemoryScope::Auto, None)
         .expect("the write lands");
 
     assert!(root.join("new.md").exists(), "the topic is on disk");
@@ -195,11 +197,11 @@ fn test_marker_failure_blocks_write() {
     let root = temp_root("marker-blocked");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed the topic");
     create_dir_all(root.join(INDEX_DIRTY)).expect("block the marker path");
 
-    let added = provider.add(entry("beta", "beta body"));
+    let added = provider.write_in_scope(entry("beta", "beta body"), MemoryScope::Auto, None);
     assert!(matches!(added, Err(MemoryError::Io)));
     assert!(
         !root.join("beta.md").exists(),
@@ -223,12 +225,12 @@ fn test_stale_marker_survives_add() {
     let root = temp_root("stale-marker");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("first", "first body"))
+        .write_in_scope(entry("first", "first body"), MemoryScope::Auto, None)
         .expect("seed the first topic");
     write(root.join(INDEX_DIRTY), b"").expect("leave a marker");
 
     provider
-        .add(entry("second", "second body"))
+        .write_in_scope(entry("second", "second body"), MemoryScope::Auto, None)
         .expect("the later add lands");
 
     assert!(
@@ -253,10 +255,10 @@ fn test_delete_failure_leaves_marker() {
     let root = temp_root("delete-failure");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("keep-me", "kept body"))
+        .write_in_scope(entry("keep-me", "kept body"), MemoryScope::Auto, None)
         .expect("seed the kept topic");
     provider
-        .add(entry("prune-me", "pruned body"))
+        .write_in_scope(entry("prune-me", "pruned body"), MemoryScope::Auto, None)
         .expect("seed the pruned topic");
     fail_next_index_write();
 
@@ -298,10 +300,10 @@ fn test_delete_failure_leaves_marker() {
 fn test_demote_failure_marks_both() {
     let fx = ThreeRoots::new("demote");
     fx.provider
-        .add_in_scope(entry("topic", "topic body"), MemoryScope::Project)
+        .write_in_scope(entry("topic", "topic body"), MemoryScope::Project, None)
         .expect("seed the project topic");
     fx.provider
-        .add(entry("other", "other body"))
+        .write_in_scope(entry("other", "other body"), MemoryScope::Auto, None)
         .expect("seed an automatic topic");
     assert!(
         index_text(&fx.project).contains("- topic:"),
@@ -352,7 +354,7 @@ fn test_demote_failure_marks_both() {
 fn test_promote_failure_marks_both() {
     let fx = ThreeRoots::new("promote");
     fx.provider
-        .add(entry("topic", "topic body"))
+        .write_in_scope(entry("topic", "topic body"), MemoryScope::Auto, None)
         .expect("seed the automatic topic");
     assert!(
         index_text(&fx.auto).contains("- topic:"),
@@ -434,7 +436,7 @@ fn test_delimiter_key_pointer_heals() {
     let root = temp_root("delimiter-key");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("foo", "plain body"))
+        .write_in_scope(entry("foo", "plain body"), MemoryScope::Auto, None)
         .expect("seed the plain key");
     let legacy = "---\nname: foo [bar\ndescription: bracket body\nsource: project\n---\nbody\n";
     write(root.join("foo [bar.md"), legacy).expect("seed the legacy topic");
@@ -470,7 +472,7 @@ fn test_equal_mtime_heals() {
     let root = temp_root("equal-mtime");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed a topic");
     let index_time = metadata(root.join("MEMORY.md"))
         .expect("the index metadata")
@@ -506,7 +508,9 @@ fn test_capped_index_skips_rebuild() {
     let root = temp_root("capped-index");
     let provider = MarkdownMemoryProvider::with_max_lines(vec![root.clone()], 3);
     for key in ["one", "two", "three", "four"] {
-        provider.add(entry(key, "body")).expect("seed a topic");
+        provider
+            .write_in_scope(entry(key, "body"), MemoryScope::Auto, None)
+            .expect("seed a topic");
     }
     let text = index_text(&root);
     assert!(
@@ -539,10 +543,10 @@ fn test_delete_marker_survives() {
     let root = temp_root("delete-marker");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed the removed topic");
     provider
-        .add(entry("beta", "beta body"))
+        .write_in_scope(entry("beta", "beta body"), MemoryScope::Auto, None)
         .expect("seed the kept topic");
     fail_marker_after(1);
 
@@ -573,14 +577,14 @@ fn test_key_separator_rejected() {
     let root = temp_root("separator-key");
     let provider = MarkdownMemoryProvider::new(root.clone());
 
-    let added = provider.add(entry("foo [bar", "body"));
+    let added = provider.write_in_scope(entry("foo [bar", "body"), MemoryScope::Auto, None);
     assert!(matches!(added, Err(MemoryError::InvalidPath(_))));
     assert!(
         !root.join("foo [bar.md").exists(),
         "the refused key leaves no topic"
     );
 
-    let scoped = provider.add_in_scope(entry("foo [bar", "body"), MemoryScope::Project);
+    let scoped = provider.write_in_scope(entry("foo [bar", "body"), MemoryScope::Project, None);
     assert!(matches!(scoped, Err(MemoryError::InvalidPath(_))));
     remove_dir_all(&root).ok();
 }
@@ -593,7 +597,11 @@ fn test_warning_text_in_description() {
     let root = temp_root("warning-text");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", INDEX_TRUNCATION_WARNING))
+        .write_in_scope(
+            entry("alpha", INDEX_TRUNCATION_WARNING),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("seed a topic whose description repeats the warning");
     let index_time = metadata(root.join("MEMORY.md"))
         .expect("the index metadata")
@@ -631,7 +639,7 @@ fn test_legacy_key_skips_rebuild() {
     let root = temp_root("legacy-ambiguous");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed a topic");
     let index_time = metadata(root.join("MEMORY.md"))
         .expect("the index metadata")
@@ -668,7 +676,7 @@ fn test_rebuild_skips_legacy_key() {
     let root = temp_root("legacy-skip");
     let provider = MarkdownMemoryProvider::new(root.clone());
     provider
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed a topic");
     let legacy =
         "---\nname: notes [user]: v2\ndescription: legacy body\nsource: project\n---\nbody\n";

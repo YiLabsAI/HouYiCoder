@@ -1,6 +1,6 @@
 //! Public run entry points and per-run state initialization.
 
-use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{MemoryScope, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_protocol::llm::Usage;
 use tokio_util::sync::CancellationToken;
 
@@ -230,7 +230,7 @@ impl Runner {
             && let Some(memory) = self.memory.provider()
         {
             for entry in pending_facts {
-                if let Err(e) = memory.add(entry) {
+                if let Err(e) = memory.write_in_scope(entry, MemoryScope::Auto, None) {
                     tracing::warn!("memory write failed: {e}");
                 }
             }

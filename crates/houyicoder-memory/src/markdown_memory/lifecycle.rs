@@ -323,6 +323,7 @@ impl MarkdownMemoryProvider {
         mut entry: MemoryEntry,
         scope: MemoryScope,
         replaces: &[String],
+        _session_id: Option<&str>,
     ) -> Result<MemoryWriteOutcome, MemoryError> {
         let _guard = self.write_lock.lock().expect("write lock poisoned");
         entry.key = sanitize_key(&entry.key)?;
@@ -333,7 +334,7 @@ impl MarkdownMemoryProvider {
             ));
         }
         let target_root = self.root_for_scope(scope).to_path_buf();
-        let outcome = self.add_if_changed_in_root(&target_root, &entry)?;
+        let outcome = self.write_in_root(&target_root, &entry)?;
         if replaces.is_empty() {
             return Ok(outcome);
         }

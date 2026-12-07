@@ -6,7 +6,7 @@ use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::session::SessionLog;
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
-use houyicoder_context::{MemoryEntry, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};
 use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
@@ -211,11 +211,15 @@ fn test_roots_honor_home_override() {
     let ws = temp_root();
     let provider = memory_provider_for(&ws, Some(&isolated));
     provider
-        .add(MemoryEntry::new(
-            "isolated-key",
-            "written under the override",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new(
+                "isolated-key",
+                "written under the override",
+                MemoryType::Project,
+            ),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("save lands");
     let override_user = isolated.join(".houyicoder").join("memory");
     let override_auto_projects = isolated.join(".houyicoder").join("projects");

@@ -6,6 +6,7 @@ use super::super::*;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_api::session::SessionLog;
 use houyicoder_config::recap::load_recap_from;
 use houyicoder_context::SessionId;
@@ -39,8 +40,13 @@ use std::sync::Arc;
 struct MockMemory;
 
 impl MemoryProvider for MockMemory {
-    fn add(&self, _: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn list_memories(&self) -> Vec<MemorySummary> {
         Vec::new()

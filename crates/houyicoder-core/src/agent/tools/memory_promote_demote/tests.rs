@@ -1,7 +1,8 @@
 //! Tests for this module.
 
 use super::*;
-use houyicoder_context::MemoryEntry;
+use houyicoder_api::memory::MemoryWriteOutcome;
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope};
 use std::sync::Mutex;
 
 /// A recording provider that records promote / demote calls so the tool
@@ -11,8 +12,13 @@ struct RecordingMemory {
     demoted: Mutex<Vec<String>>,
 }
 impl MemoryProvider for RecordingMemory {
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn promote_memory(&self, key: &str) -> Result<(), MemoryError> {
         self.promoted
@@ -104,8 +110,13 @@ async fn test_promote_missing_key_errors() {
     // A provider whose promote_memory returns NotFound.
     struct NotFoundProvider;
     impl MemoryProvider for NotFoundProvider {
-        fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-            Ok(())
+        fn write_in_scope(
+            &self,
+            _e: MemoryEntry,
+            _scope: MemoryScope,
+            _session_id: Option<&str>,
+        ) -> Result<MemoryWriteOutcome, MemoryError> {
+            Ok(MemoryWriteOutcome::Created)
         }
         // promote_memory defaults to Err(NotFound), so no override.
     }

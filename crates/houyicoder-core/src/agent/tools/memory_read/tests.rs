@@ -1,6 +1,7 @@
 //! Tests for this module.
 
 use super::*;
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryType};
 use std::sync::Mutex;
 
@@ -9,8 +10,13 @@ struct OneEntryMemory {
     entry: Mutex<Option<MemoryEntry>>,
 }
 impl MemoryProvider for OneEntryMemory {
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn show_memory(&self, key: &str) -> Option<MemoryEntry> {
         self.entry
@@ -28,8 +34,13 @@ impl MemoryProvider for OneEntryMemory {
 struct TwoScopeMemory;
 
 impl MemoryProvider for TwoScopeMemory {
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn show_memory(&self, key: &str) -> Option<MemoryEntry> {
         self.show_memory_in_scope(key, MemoryScope::Auto)
@@ -58,8 +69,13 @@ impl MemoryProvider for TwoScopeMemory {
 struct SingleScopeMemory;
 
 impl MemoryProvider for SingleScopeMemory {
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn show_memory(&self, key: &str) -> Option<MemoryEntry> {
         (key == "rule-one").then(|| MemoryEntry::new(key, "the only copy", MemoryType::Feedback))

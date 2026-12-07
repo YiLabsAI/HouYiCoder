@@ -1,6 +1,7 @@
 //! Unit tests for MemoryDeleteTool (explicit scope and pinned scope).
 
 use super::*;
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_context::{MemoryEntry, MemoryOrigin};
 use std::sync::Mutex;
 
@@ -10,8 +11,13 @@ struct RecordingMemory {
 }
 
 impl MemoryProvider for RecordingMemory {
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn delete_memory_in_scope(
         &self,
@@ -78,8 +84,13 @@ async fn test_pinned_delete_counts_deletes() {
 async fn test_delete_missing_errors() {
     struct EmptyMemory;
     impl MemoryProvider for EmptyMemory {
-        fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-            Ok(())
+        fn write_in_scope(
+            &self,
+            _e: MemoryEntry,
+            _scope: MemoryScope,
+            _session_id: Option<&str>,
+        ) -> Result<MemoryWriteOutcome, MemoryError> {
+            Ok(MemoryWriteOutcome::Created)
         }
     }
     let recorder = Arc::new(MutationLog::new());

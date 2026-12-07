@@ -209,11 +209,11 @@ impl Tool for MemoryWriteTool {
                 .with_meta(description, now_secs)
                 .with_origin(self.origin);
             let save = if !replaces.is_empty() {
-                provider.replace_in_scope(entry, scope, &replaces)
+                provider.replace_in_scope(entry, scope, &replaces, None)
             } else {
                 match scope {
-                    MemoryScope::Auto => provider.add_if_changed(entry),
-                    other => provider.add_in_scope_if_changed(entry, other),
+                    MemoryScope::Auto => provider.write_in_scope(entry, MemoryScope::Auto, None),
+                    other => provider.write_in_scope(entry, other, None),
                 }
             };
             match save {

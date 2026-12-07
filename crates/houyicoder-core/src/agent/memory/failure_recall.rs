@@ -415,7 +415,7 @@ impl MemoryRuntime {
             let text = context::render_recall_text(&entries);
             let keys: Vec<String> = entries.iter().map(|entry| entry.key.clone()).collect();
             let bytes = text.len() as u32;
-            provider.record_recall_hits(&keys);
+            provider.record_recall_hits(&keys, Some(session.to_string().as_str()));
             self.store
                 .append(new_event(
                     session,

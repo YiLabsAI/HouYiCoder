@@ -108,7 +108,7 @@ async fn test_general_child_reads_memory() {
         create_dir_all(d).expect("mkdir");
     }
     let mem = Arc::new(MarkdownMemoryProvider::new_multi(vec![user, proj, auto]));
-    mem.add_in_scope(
+    mem.write_in_scope(
         MemoryEntry::new(
             "no-shell-edit",
             "Always use file edit tools instead of shell text substitution.",
@@ -116,15 +116,18 @@ async fn test_general_child_reads_memory() {
         )
         .with_meta("Use structured file edit tools", 10),
         MemoryScope::User,
+        None,
     )
     .expect("seed user rule");
-    mem.add(
+    mem.write_in_scope(
         MemoryEntry::new(
             "deploy-fact",
             "Staging deploys run from the release branch.",
             MemoryType::Project,
         )
         .with_meta("Staging deploys use release branch", 20),
+        MemoryScope::Auto,
+        None,
     )
     .expect("seed auto fact");
 

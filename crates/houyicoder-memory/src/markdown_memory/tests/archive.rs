@@ -53,13 +53,14 @@ impl Drop for MultiFixture {
 fn test_archive_restore_keeps_stats() {
     let fx = MultiFixture::new("restore");
     fx.provider
-        .add(MemoryEntry::new(
-            "lesson-a",
-            "Lesson body.",
-            MemoryType::Feedback,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("lesson-a", "Lesson body.", MemoryType::Feedback),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add");
-    fx.provider.record_recall_hits(&["lesson-a".to_string()]);
+    fx.provider
+        .record_recall_hits(&["lesson-a".to_string()], None);
     fx.provider.record_gate_violation("lesson-a");
 
     fx.provider
@@ -120,19 +121,23 @@ fn test_archive_restore_keeps_stats() {
 fn test_replace_preserves_scope() {
     let fx = MultiFixture::new("replace-guard");
     fx.provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("user-pref", "User secret rule.", MemoryType::User)
                 .with_origin(MemoryOrigin::User),
             MemoryScope::User,
+            None,
         )
         .expect("seed user");
     fx.provider
-        .add(
+        .write_in_scope(
             MemoryEntry::new("old-auto", "Old auto rule.", MemoryType::Feedback)
                 .with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            None,
         )
         .expect("seed auto");
-    fx.provider.record_recall_hits(&["old-auto".to_string()]);
+    fx.provider
+        .record_recall_hits(&["old-auto".to_string()], None);
     fx.provider.record_gate_violation("old-auto");
 
     // 1. Background Dream tries to replace both User entry and its own target key:
@@ -149,6 +154,7 @@ fn test_replace_preserves_scope() {
                 "user-pref".to_string(),
                 "old-auto".to_string(),
             ],
+            None,
         )
         .expect("replace");
     assert_eq!(out, MemoryWriteOutcome::Created);
@@ -179,19 +185,21 @@ fn test_replace_preserves_scope() {
 fn test_reconcile_batch_moves_once() {
     let mut fx = MultiFixture::new("reconcile");
     fx.provider
-        .add(MemoryEntry::new(
-            "hot-feedback",
-            "Rule body.",
-            MemoryType::Feedback,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("hot-feedback", "Rule body.", MemoryType::Feedback),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add feedback");
     fx.provider.record_gate_violation("hot-feedback");
     fx.provider.record_gate_violation("hot-feedback");
 
     fx.provider
-        .add(
+        .write_in_scope(
             MemoryEntry::new("stale-proj", "Finished task.", MemoryType::Project)
                 .with_origin(MemoryOrigin::Extractor),
+            MemoryScope::Auto,
+            None,
         )
         .expect("add stale project");
     let stale_path = fx.auto.join("stale-proj.md");
@@ -226,10 +234,11 @@ fn test_reconcile_batch_moves_once() {
 fn test_demote_and_user_guard() {
     let fx = MultiFixture::new("demote-guard");
     fx.provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("cold-promoted", "Decayed rule.", MemoryType::Feedback)
                 .with_origin(MemoryOrigin::Dream),
             MemoryScope::Project,
+            None,
         )
         .expect("seed project");
     let cold_path = fx.project.join("cold-promoted.md");
@@ -252,14 +261,18 @@ fn test_demote_and_user_guard() {
 
     // Background writer cannot overwrite a User-origin file.
     fx.provider
-        .add(
+        .write_in_scope(
             MemoryEntry::new("hand-note", "User authored.", MemoryType::User)
                 .with_origin(MemoryOrigin::User),
+            MemoryScope::Auto,
+            None,
         )
         .expect("seed user origin");
-    let bg_attempt = fx.provider.add_if_changed(
+    let bg_attempt = fx.provider.write_in_scope(
         MemoryEntry::new("hand-note", "Extractor overwrite.", MemoryType::User)
             .with_origin(MemoryOrigin::Extractor),
+        MemoryScope::Auto,
+        None,
     );
     assert!(
         bg_attempt.is_err(),
@@ -272,18 +285,22 @@ fn test_demote_and_user_guard() {
 
     // Background writer can update a PrimaryAgent file, but preserves its origin.
     fx.provider
-        .add(
+        .write_in_scope(
             MemoryEntry::new("agent-note", "Agent v1.", MemoryType::Feedback)
                 .with_origin(MemoryOrigin::PrimaryAgent),
+            MemoryScope::Auto,
+            None,
         )
         .expect("seed primary agent origin");
-    let bg_update = fx.provider.add_if_changed(
+    let bg_update = fx.provider.write_in_scope(
         MemoryEntry::new(
             "agent-note",
             "Extractor updated text.",
             MemoryType::Feedback,
         )
         .with_origin(MemoryOrigin::Extractor),
+        MemoryScope::Auto,
+        None,
     );
     assert_eq!(
         bg_update.expect("update succeeds"),
@@ -302,16 +319,22 @@ fn test_demote_and_user_guard() {
 fn test_project_type_promotes() {
     let fx = MultiFixture::new("proj-promo");
     fx.provider
-        .add(MemoryEntry::new(
-            "arch-decision",
-            "Project architecture fact.",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new(
+                "arch-decision",
+                "Project architecture fact.",
+                MemoryType::Project,
+            ),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add project memory");
-    fx.provider.record_recall_hits(&["arch-decision".into()]);
+    fx.provider
+        .record_recall_hits(&["arch-decision".into()], None);
     // Simulate 8 recall hits
     for _ in 0..7 {
-        fx.provider.record_recall_hits(&["arch-decision".into()]);
+        fx.provider
+            .record_recall_hits(&["arch-decision".into()], None);
     }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -325,14 +348,14 @@ fn test_project_type_promotes() {
 
     // Reference type in auto scope is not promoted even with hits
     fx.provider
-        .add(MemoryEntry::new(
-            "ref-book",
-            "Reference material.",
-            MemoryType::Reference,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("ref-book", "Reference material.", MemoryType::Reference),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add reference memory");
     for _ in 0..8 {
-        fx.provider.record_recall_hits(&["ref-book".into()]);
+        fx.provider.record_recall_hits(&["ref-book".into()], None);
     }
     let ref_changes = fx.provider.reconcile_scopes(now);
     assert!(ref_changes.is_empty());
@@ -350,15 +373,19 @@ fn test_provider_expire_builder() {
 fn test_archive_origin_guard() {
     let fx = MultiFixture::new("archive-guard");
     fx.provider
-        .add(
+        .write_in_scope(
             MemoryEntry::new("user-note", "User body.", MemoryType::User)
                 .with_origin(MemoryOrigin::User),
+            MemoryScope::Auto,
+            None,
         )
         .expect("seed user");
     fx.provider
-        .add(
+        .write_in_scope(
             MemoryEntry::new("agent-note", "Agent body.", MemoryType::Feedback)
                 .with_origin(MemoryOrigin::PrimaryAgent),
+            MemoryScope::Auto,
+            None,
         )
         .expect("seed agent");
 
@@ -393,9 +420,11 @@ fn test_corrupt_note_fail_closed() {
     let raw_path = fx.auto.join("plain-note.md");
     write(&raw_path, "hand-written plain markdown\n").expect("seed raw note");
 
-    let overwrite = fx.provider.add_if_changed(
+    let overwrite = fx.provider.write_in_scope(
         MemoryEntry::new("plain-note", "machine replacement", MemoryType::Project)
             .with_origin(MemoryOrigin::Extractor),
+        MemoryScope::User,
+        None,
     );
     assert!(matches!(overwrite, Err(MemoryError::InvalidPath(_))));
     assert_eq!(
@@ -409,6 +438,7 @@ fn test_corrupt_note_fail_closed() {
                 .with_origin(MemoryOrigin::Dream),
             MemoryScope::Auto,
             &["plain-note".to_string()],
+            None,
         )
         .expect("merged write lands without superseding the raw note");
     assert!(raw_path.is_file());

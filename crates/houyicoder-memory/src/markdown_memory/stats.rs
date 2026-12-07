@@ -63,7 +63,7 @@ impl MarkdownMemoryProvider {
             .collect()
     }
 
-    pub(super) fn record_recall_hits_impl(&self, keys: &[String]) {
+    pub(super) fn record_recall_hits_impl(&self, keys: &[String], _session_id: Option<&str>) {
         if keys.is_empty() {
             return;
         }

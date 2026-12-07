@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fs::OpenOptions;
 use houyicoder_api::memory::MemoryProvider;
-use houyicoder_context::{MemoryEntry, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};
 use houyicoder_memory::MarkdownMemoryProvider;
 use serde::Deserialize;
 use std::process::id;
@@ -73,9 +73,11 @@ pub fn seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) {
     let provider = MarkdownMemoryProvider::new(root.clone());
     for entry in &corpus.entries {
         provider
-            .add(
+            .write_in_scope(
                 MemoryEntry::new(entry.key.as_str(), entry.body.clone(), MemoryType::Project)
                     .with_meta(entry.description.clone(), 0),
+                MemoryScope::Auto,
+                None,
             )
             .expect("corpus entry seeds");
     }
@@ -103,9 +105,11 @@ pub fn shared_seed_corpus(corpus: &Corpus) -> (MarkdownMemoryProvider, PathBuf) 
         let provider = MarkdownMemoryProvider::new(tmp.clone());
         for entry in &corpus.entries {
             provider
-                .add(
+                .write_in_scope(
                     MemoryEntry::new(entry.key.as_str(), entry.body.clone(), MemoryType::Project)
                         .with_meta(entry.description.clone(), 0),
+                    MemoryScope::Auto,
+                    None,
                 )
                 .expect("corpus entry seeds");
         }

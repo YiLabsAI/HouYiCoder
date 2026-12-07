@@ -1,6 +1,7 @@
 //! Tests for this module.
 
 use super::*;
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_async::{PFut, PStream};
 use houyicoder_context::{EventId, MemoryEntry, MemoryType, SessionEvent, SessionLogEntry};
@@ -28,9 +29,14 @@ impl RecordingMemory {
 }
 
 impl MemoryProvider for RecordingMemory {
-    fn add(&self, entry: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
+    fn write_in_scope(
+        &self,
+        entry: MemoryEntry,
+        _scope: houyicoder_context::MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, houyicoder_context::MemoryError> {
         self.written.lock().expect("written").push(entry);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 

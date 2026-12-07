@@ -5,6 +5,7 @@ use crate::agent::{Runner, ToolRegistry};
 use houyicoder_api::agent_event::{
     AgentEventHandlers, MemoryChangeCausality, MemoryChangeOrigin, MemoryChangedEvent,
 };
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_context::{MemoryEntry, MemorySummary, SessionId};
 use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
@@ -33,9 +34,14 @@ struct RecordingMemory {
     written: StdMutex<Vec<MemoryEntry>>,
 }
 impl MemoryProvider for RecordingMemory {
-    fn add(&self, e: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
+    fn write_in_scope(
+        &self,
+        e: MemoryEntry,
+        _scope: houyicoder_context::MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, houyicoder_context::MemoryError> {
         self.written.lock().expect("w").push(e);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 
@@ -958,9 +964,14 @@ struct SeededMemory {
     written: StdMutex<Vec<MemoryEntry>>,
 }
 impl MemoryProvider for SeededMemory {
-    fn add(&self, e: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
+    fn write_in_scope(
+        &self,
+        e: MemoryEntry,
+        _scope: houyicoder_context::MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, houyicoder_context::MemoryError> {
         self.written.lock().expect("w").push(e);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
     fn list_memories(&self) -> Vec<MemorySummary> {
         self.existing.clone()

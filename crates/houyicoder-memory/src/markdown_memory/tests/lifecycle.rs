@@ -4,7 +4,7 @@
 //! leaves a competing auto copy behind.
 
 use super::super::*;
-use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope, MemoryType};
 use std::collections::HashMap;
 use std::env::temp_dir;
 use std::fs::OpenOptions;
@@ -84,7 +84,7 @@ fn test_add_scope_writes_target() {
     let fx = ThreeScopeFixture::new();
     let entry = fx.entry("rule-no-backticks", "No backticks in comments.\nWhy: ...\n");
     fx.provider
-        .add_in_scope(entry, MemoryScope::Project)
+        .write_in_scope(entry, MemoryScope::Project, None)
         .expect("project-scope add");
     let project_topic = fx.project_root.join("rule-no-backticks.md");
     let auto_topic = fx.auto_root.join("rule-no-backticks.md");
@@ -111,13 +111,15 @@ fn test_add_scope_auto_default() {
     let fx = ThreeScopeFixture::new();
     let entry = fx.entry("k-auto", "rule\n");
     fx.provider
-        .add_in_scope(entry.clone(), MemoryScope::Auto)
+        .write_in_scope(entry.clone(), MemoryScope::Auto, None)
         .expect("auto-scope add");
     let auto_topic = fx.auto_root.join("k-auto.md");
     assert!(auto_topic.is_file(), "topic landed in auto root");
     // Default add also lands in auto (the last root).
     let entry2 = fx.entry("k-default", "rule\n");
-    fx.provider.add(entry2).expect("default add");
+    fx.provider
+        .write_in_scope(entry2, MemoryScope::Auto, None)
+        .expect("default add");
     assert!(fx.auto_root.join("k-default.md").is_file());
 }
 
@@ -132,7 +134,9 @@ fn test_promote_moves_and_merges() {
         "rule-test-naming",
         "Test names use verb-object.\nWhy: clarity.\nHow: foo_bar_baz.\n",
     );
-    fx.provider.add(entry).expect("seed auto");
+    fx.provider
+        .write_in_scope(entry, MemoryScope::Auto, None)
+        .expect("seed auto");
     fx.provider
         .promote_memory("rule-test-naming")
         .expect("promote");
@@ -174,7 +178,9 @@ fn test_promote_moves_and_merges() {
 fn test_promote_idempotent_project_topic() {
     let fx = ThreeScopeFixture::new();
     let entry = fx.entry("rule-idem", "Rule sentence here.\nWhy: x.\n");
-    fx.provider.add(entry).expect("seed");
+    fx.provider
+        .write_in_scope(entry, MemoryScope::Auto, None)
+        .expect("seed");
     fx.provider
         .promote_memory("rule-idem")
         .expect("first promote");
@@ -199,7 +205,9 @@ fn test_promote_idempotent_project_topic() {
 fn test_demote_reverses_promote() {
     let fx = ThreeScopeFixture::new();
     let entry = fx.entry("rule-rev", "Always-on rule.\nWhy: y.\n");
-    fx.provider.add(entry).expect("seed auto");
+    fx.provider
+        .write_in_scope(entry, MemoryScope::Auto, None)
+        .expect("seed auto");
     fx.provider.promote_memory("rule-rev").expect("promote");
     let index_after_promote =
         read_to_string(fx.project_root.join("MEMORY.md")).expect("project index");
@@ -240,7 +248,9 @@ fn test_demote_reverses_promote() {
 fn test_demote_strips_when_auto() {
     let fx = ThreeScopeFixture::new();
     let entry = fx.entry("rule-decay", "Decayed rule.\nWhy: z.\n");
-    fx.provider.add(entry).expect("seed auto");
+    fx.provider
+        .write_in_scope(entry, MemoryScope::Auto, None)
+        .expect("seed auto");
     fx.provider
         .promote_memory("rule-decay")
         .expect("promote into the project scope");
@@ -307,11 +317,11 @@ fn test_gate_violation_accumulates() {
     ));
     create_dir_all(&root).expect("mkdir");
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(MemoryEntry::new(
-        "test-naming",
-        "keep test names short",
-        MemoryType::Feedback,
-    ))
+    p.write_in_scope(
+        MemoryEntry::new("test-naming", "keep test names short", MemoryType::Feedback),
+        MemoryScope::Auto,
+        None,
+    )
     .expect("seed rule");
     p.record_gate_violation("test-naming");
     p.record_gate_violation("test-naming");
@@ -351,10 +361,12 @@ fn test_promote_roots_keeps_project() {
     // copy that would shadow it by newest-mtime.
     let proj_entry = fx.entry("rule-both", "Project rule sentence.\nWhy: explicit.\n");
     fx.provider
-        .add_in_scope(proj_entry, MemoryScope::Project)
+        .write_in_scope(proj_entry, MemoryScope::Project, None)
         .expect("project seed");
     let auto_entry = fx.entry("rule-both", "Auto copy competing sentence.\nWhy: shadow.\n");
-    fx.provider.add(auto_entry).expect("auto seed");
+    fx.provider
+        .write_in_scope(auto_entry, MemoryScope::Auto, None)
+        .expect("auto seed");
     // Pre-condition: both roots have the topic.
     assert!(fx.project_root.join("rule-both.md").is_file());
     assert!(fx.auto_root.join("rule-both.md").is_file());
@@ -391,12 +403,14 @@ fn test_scope_beats_newer_auto() {
     let fx = ThreeScopeFixture::new();
     let project_entry = fx.entry("rule-priority", "Promoted rule sentence.\nWhy: explicit.\n");
     fx.provider
-        .add_in_scope(project_entry, MemoryScope::Project)
+        .write_in_scope(project_entry, MemoryScope::Project, None)
         .expect("project seed");
     // An automatic copy of the same key, written afterwards so its mtime is
     // strictly newer than the project copy's.
     let auto_entry = fx.entry("rule-priority", "Automatic rewrite.\nWhy: newer.\n");
-    fx.provider.add(auto_entry).expect("auto seed");
+    fx.provider
+        .write_in_scope(auto_entry, MemoryScope::Auto, None)
+        .expect("auto seed");
     let project_path = fx.project_root.join("rule-priority.md");
     let auto_path = fx.auto_root.join("rule-priority.md");
     // Stamp the project copy an hour into the past so the automatic copy is
@@ -460,7 +474,7 @@ fn test_scope_beats_newer_auto() {
     // wins: an older User copy must not shadow a newer Project copy.
     let user_entry = fx.entry("rule-priority", "Older user sentence.\nWhy: older.\n");
     fx.provider
-        .add_in_scope(user_entry, MemoryScope::User)
+        .write_in_scope(user_entry, MemoryScope::User, None)
         .expect("user seed");
     let user_path = fx.user_root.join("rule-priority.md");
     OpenOptions::new()

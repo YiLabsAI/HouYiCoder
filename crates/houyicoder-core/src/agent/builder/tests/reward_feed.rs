@@ -12,7 +12,7 @@ use crate::provider::test_support::FakeProvider;
 use houyicoder_api::agent_event::{
     AgentEventHandlers, MemoryChange, MemoryChangeOrigin, MemoryChangedEvent, MemoryOperation,
 };
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::session::SessionLog;
 use houyicoder_context::SessionEvent;
@@ -32,8 +32,13 @@ use std::time::Duration;
 /// execute_dream(Some) call without spawning a forked agent.
 struct EmptyMemory;
 impl MemoryProvider for EmptyMemory {
-    fn add(&self, _: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn update(&self, _: MemoryEntry) -> Result<(), MemoryError> {
         Ok(())

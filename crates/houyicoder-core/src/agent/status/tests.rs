@@ -13,7 +13,7 @@ use crate::agent::context::prompt::date::{now_millis, utc_date_line_at};
 use crate::agent::context::retention::{RetentionContext, RetentionPolicy};
 use crate::agent::runner_config::RunnerConfig;
 use crate::provider::test_support::FakeProvider;
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::skill::SkillDescriptor;
 use houyicoder_api::skill::SkillError;
 use houyicoder_api::skill::SkillRegistry;
@@ -650,8 +650,13 @@ fn test_memory_forget_routes_scope() {
         deletes: Arc<Mutex<Vec<(String, MemoryScope)>>>,
     }
     impl MemoryProvider for RecordingMemory {
-        fn add(&self, _: MemoryEntry) -> Result<(), MemoryError> {
-            Ok(())
+        fn write_in_scope(
+            &self,
+            _: MemoryEntry,
+            _scope: MemoryScope,
+            _session_id: Option<&str>,
+        ) -> Result<MemoryWriteOutcome, MemoryError> {
+            Ok(MemoryWriteOutcome::Created)
         }
         fn delete_memory_in_scope(
             &self,
@@ -669,7 +674,11 @@ fn test_memory_forget_routes_scope() {
     });
     // Exercise the mock methods so the stub has no dead code.
     drop(provider.rank_candidates("", &HashSet::new()));
-    drop(provider.add(MemoryEntry::new("k", "c", MemoryType::Project)));
+    drop(provider.write_in_scope(
+        MemoryEntry::new("k", "c", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    ));
     let mut runner = Runner::new(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
         Arc::new(FakeProvider::text("x")),

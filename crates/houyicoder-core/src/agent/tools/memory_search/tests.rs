@@ -1,7 +1,7 @@
 //! Tests for this module.
 
 use super::*;
-use houyicoder_api::memory::RerankOutcome;
+use houyicoder_api::memory::{MemoryWriteOutcome, RerankOutcome};
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope, MemoryType};
 use houyicoder_memory::MarkdownMemoryProvider;
 use std::env;
@@ -22,8 +22,13 @@ impl MemoryProvider for RecordingMemory {
         *self.seen.lock().expect("seen") = injected.iter().cloned().collect();
         Vec::new()
     }
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 
@@ -49,8 +54,13 @@ impl MemoryProvider for RankedRows {
     fn rank_candidates(&self, _q: &str, _s: &HashSet<String>) -> Vec<MemoryRankHit> {
         self.0.clone()
     }
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 
@@ -92,14 +102,22 @@ async fn test_search_ranks_by_query() {
     let dir = root("rank");
     let provider = Arc::new(MarkdownMemoryProvider::new(dir.clone()));
     provider
-        .add(entry(
-            "deploy-gate",
-            "the deploy gate is red until review",
-            "body one",
-        ))
+        .write_in_scope(
+            entry(
+                "deploy-gate",
+                "the deploy gate is red until review",
+                "body one",
+            ),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add deploy-gate");
     provider
-        .add(entry("tea-order", "how the team orders tea", "body two"))
+        .write_in_scope(
+            entry("tea-order", "how the team orders tea", "body two"),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add tea-order");
     let tool = MemorySearchTool::new(Arc::clone(&provider) as Arc<dyn MemoryProvider>);
     let out = run(&tool, json!({ "query": "deploy gate review" }))
@@ -145,7 +163,11 @@ async fn test_search_no_match_empty() {
     let dir = root("empty");
     let provider = Arc::new(MarkdownMemoryProvider::new(dir.clone()));
     provider
-        .add(entry("deploy-gate", "the deploy gate is red", "body"))
+        .write_in_scope(
+            entry("deploy-gate", "the deploy gate is red", "body"),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("add");
     let tool = MemorySearchTool::new(Arc::clone(&provider) as Arc<dyn MemoryProvider>);
     let out = run(&tool, json!({ "query": "kettle whistle" }))

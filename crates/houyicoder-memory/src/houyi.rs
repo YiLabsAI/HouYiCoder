@@ -1,9 +1,9 @@
 //! Sidecar-backed provider stub. The real backend is not connected yet; the
-//! rank default returns no candidates and add succeeds as a no-op until
+//! rank default returns no candidates and put succeeds as a no-op until
 //! that contract is implemented.
 
-use houyicoder_api::memory::MemoryProvider;
-use houyicoder_context::{MemoryEntry, MemoryError};
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope};
 
 /// A placeholder rank provider for a backend not yet connected.
 pub struct StubMemoryProvider;
@@ -21,8 +21,13 @@ impl Default for StubMemoryProvider {
 }
 
 impl MemoryProvider for StubMemoryProvider {
-    fn add(&self, _entry: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 

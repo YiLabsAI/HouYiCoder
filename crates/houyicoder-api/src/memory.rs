@@ -66,39 +66,18 @@ pub trait MemoryProvider: Send + Sync {
         let _ = (query, injected_keys);
         Vec::new()
     }
-    /// Atomically write a new memory entry (single source of truth; the
-    /// derived index pointer is reconciled under the same lock; a failed
-    /// pointer leaves the topic in place as drift the next rebuild heals).
-    fn add(&self, entry: MemoryEntry) -> Result<(), MemoryError>;
-    /// Atomically write only when durable content differs. Providers without
-    /// identity-aware storage conservatively report Created after add.
-    fn add_if_changed(&self, entry: MemoryEntry) -> Result<MemoryWriteOutcome, MemoryError> {
-        self.add(entry)?;
-        Ok(MemoryWriteOutcome::Created)
-    }
-    /// Atomically write a new memory entry into a specific storage scope.
-    /// The default delegates to add (which writes to the auto scope for the
-    /// markdown backend) so providers that do not distinguish scopes stay
-    /// unchanged. Backends that host multiple scopes override this so a caller
-    /// that wants to refresh a project-scope entry writes the topic into the
-    /// project root, not a competing auto-scope copy that would shadow the
-    /// explicit version by newest-mtime. This closes the dedup-divergence
-    /// where a refresh of an explicit-scope memory would otherwise land in
-    /// auto and the newer mtime would hide the explicit one.
-    fn add_in_scope(&self, entry: MemoryEntry, scope: MemoryScope) -> Result<(), MemoryError> {
-        let _ = scope;
-        self.add(entry)
-    }
-    /// Atomically write into a scope only when durable content differs.
-    /// Providers without scope-aware identity conservatively report Created.
-    fn add_in_scope_if_changed(
+    /// Write the entry into the named scope when its durable content
+    /// differs from what is stored, reporting whether the store changed.
+    /// The session id names the user session the write counts for; None
+    /// when the caller has no session context. Providers without
+    /// identity-aware storage conservatively report Created after a
+    /// plain write.
+    fn write_in_scope(
         &self,
         entry: MemoryEntry,
         scope: MemoryScope,
-    ) -> Result<MemoryWriteOutcome, MemoryError> {
-        self.add_in_scope(entry, scope)?;
-        Ok(MemoryWriteOutcome::Created)
-    }
+        session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError>;
     /// Promote a memory from the auto scope into the project scope. The dream
     /// calls this when a rule crosses the promotion threshold. The topic file
     /// moves into the project root and the indexes regenerate. The project
@@ -116,16 +95,19 @@ pub trait MemoryProvider: Send + Sync {
     fn demote_memory(&self, _key: &str) -> Result<(), MemoryError> {
         Err(MemoryError::NotFound)
     }
-    /// Write an entry into the named scope while atomically accumulating
-    /// statistics from any superseded keys and moving those superseded records
-    /// into the archive directory.
+    /// Write the entry into the named scope while atomically superseding the
+    /// listed keys: each superseded record moves into the archive directory
+    /// and its statistics carry over to the entry. The session id follows
+    /// the same rule as put. The default treats a merge as a plain write
+    /// for providers without an archive.
     fn replace_in_scope(
         &self,
         entry: MemoryEntry,
         scope: MemoryScope,
         _replaces: &[String],
+        session_id: Option<&str>,
     ) -> Result<MemoryWriteOutcome, MemoryError> {
-        self.add_in_scope_if_changed(entry, scope)
+        self.write_in_scope(entry, scope, session_id)
     }
     /// Move an active memory in the named scope into its archive directory so
     /// it leaves the active index and recall scan while remaining restorable.
@@ -161,11 +143,12 @@ pub trait MemoryProvider: Send + Sync {
     fn reconcile_scopes(&self, _now_secs: u64) -> Vec<MemoryChange> {
         Vec::new()
     }
-    /// Rewrite an existing entry (rewrite topic file plus index pointer).
-    /// Default delegates to add — backends that distinguish insert vs update
-    /// override.
+    /// Rewrite an existing entry (rewrite topic file plus index pointer). The
+    /// default delegates to put and writes into the auto scope — backends
+    /// that distinguish insert vs update override.
     fn update(&self, entry: MemoryEntry) -> Result<(), MemoryError> {
-        self.add(entry)
+        self.write_in_scope(entry, MemoryScope::Auto, None)
+            .map(|_| ())
     }
     /// Regenerate the derived index from the topic files (full rebuild,
     /// self-healing invariant). Default Ok for backends without a derived
@@ -271,10 +254,12 @@ pub trait MemoryProvider: Send + Sync {
         Vec::new()
     }
     /// Increment recall_hits and update last_access_ts for the given keys
-    /// (the keys a recall just returned). The write is best-effort, so a
-    /// failure logs and the counters re-accumulate next time, never failing
-    /// the recall path. Default no-op for providers without a sidecar.
-    fn record_recall_hits(&self, _keys: &[String]) {}
+    /// (the keys a recall just returned). The session id names the user
+    /// session the recall served; hits from one session count once. The
+    /// write is best-effort, so a failure logs and the counters re-accumulate
+    /// next time, never failing the recall path. Default no-op for providers
+    /// without a sidecar.
+    fn record_recall_hits(&self, _keys: &[String], _session_id: Option<&str>) {}
     /// Increment gate_violations for one key. A PreToolUse gate denied a call
     /// because the agent violated the rule that key names. The dream reads the
     /// cumulative count to nominate rules for promotion, closing the loop where

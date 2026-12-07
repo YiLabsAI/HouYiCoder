@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use crate::provider::{has_word_content, hit_count, tokenize};
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryRankHit, MemoryScope};
 
 /// Minimal in-process memory store ranking by keyword overlap plus
@@ -88,12 +88,17 @@ impl MemoryProvider for KeywordRecallProvider {
             .cloned()
     }
 
-    fn add(&self, entry: MemoryEntry) -> Result<(), MemoryError> {
+    fn write_in_scope(
+        &self,
+        entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.entries
             .lock()
             .expect("entries mutex poisoned")
             .push(entry);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 

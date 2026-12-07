@@ -18,15 +18,15 @@ struct RecordingMemory {
 }
 
 impl MemoryProvider for RecordingMemory {
-    fn add(&self, entry: MemoryEntry) -> Result<(), MemoryError> {
-        self.writes.lock().expect("writes").push(entry);
-        self.scopes.lock().expect("scopes").push(MemoryScope::Auto);
-        Ok(())
-    }
-    fn add_in_scope(&self, entry: MemoryEntry, scope: MemoryScope) -> Result<(), MemoryError> {
+    fn write_in_scope(
+        &self,
+        entry: MemoryEntry,
+        scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.writes.lock().expect("writes").push(entry);
         self.scopes.lock().expect("scopes").push(scope);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 
@@ -40,11 +40,12 @@ fn provider() -> Arc<RecordingMemory> {
 struct UnchangedMemory;
 
 impl MemoryProvider for UnchangedMemory {
-    fn add(&self, _entry: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
-    }
-
-    fn add_if_changed(&self, _entry: MemoryEntry) -> Result<MemoryWriteOutcome, MemoryError> {
+    fn write_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         Ok(MemoryWriteOutcome::Unchanged)
     }
 }
@@ -763,13 +764,18 @@ async fn test_save_replaces_and_refreshes() {
         proj.clone(),
         auto.clone(),
     ]));
-    mp.add_in_scope(
+    mp.write_in_scope(
         MemoryEntry::new("user-key", "v1", MemoryType::User).with_origin(MemoryOrigin::User),
         MemoryScope::User,
+        None,
     )
     .expect("seed user");
-    mp.add(MemoryEntry::new("old-auto", "old", MemoryType::Feedback))
-        .expect("seed auto");
+    mp.write_in_scope(
+        MemoryEntry::new("old-auto", "old", MemoryType::Feedback),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("seed auto");
 
     let tool = MemoryWriteTool::new(Arc::clone(&mp) as Arc<dyn MemoryProvider>)
         .with_origin(MemoryOrigin::PrimaryAgent);

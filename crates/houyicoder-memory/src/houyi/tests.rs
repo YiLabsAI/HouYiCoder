@@ -18,5 +18,5 @@ fn test_stub_rank_returns_empty() {
 fn test_stub_add_succeeds() {
     let provider = StubMemoryProvider::new();
     let e = MemoryEntry::new("k", "content", MemoryType::User);
-    assert!(provider.add(e).is_ok());
+    assert!(provider.write_in_scope(e, MemoryScope::Auto, None).is_ok());
 }

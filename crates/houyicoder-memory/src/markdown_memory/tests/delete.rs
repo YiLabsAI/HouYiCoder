@@ -5,9 +5,9 @@
 //! split file carries its own temp_root + entry helpers.
 
 use super::super::*;
-use houyicoder_context::MemoryOrigin;
 use houyicoder_context::MemoryScope;
 use houyicoder_context::MemoryType;
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryOrigin};
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
@@ -35,13 +35,17 @@ fn entry(key: &str, content: &str, source: MemoryType) -> MemoryEntry {
 fn test_delete_removes_topic_index() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("keep-me", "a fact to keep", MemoryType::Project))
-        .unwrap();
-    p.add(entry(
-        "prune-me",
-        "a stale fact to prune",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry("keep-me", "a fact to keep", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
+    p.write_in_scope(
+        entry("prune-me", "a stale fact to prune", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
     assert_eq!(
         p.list_memories().len(),
@@ -99,9 +103,10 @@ fn test_delete_routes_by_scope() {
         project_dir.clone(),
         auto_dir.clone(),
     ]);
-    p.add_in_scope(
+    p.write_in_scope(
         entry("proj-fact", "a project-scoped fact", MemoryType::Project),
         MemoryScope::Project,
+        None,
     )
     .unwrap();
     assert!(
@@ -137,9 +142,13 @@ fn test_delete_routes_by_scope() {
 fn test_delete_prunes_stats_sidecar() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("doomed", "a fact to delete", MemoryType::Project))
-        .unwrap();
-    p.record_recall_hits(&["doomed".to_string()]);
+    p.write_in_scope(
+        entry("doomed", "a fact to delete", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
+    p.record_recall_hits(&["doomed".to_string()], None);
     assert!(
         p.read_recall_stats().iter().any(|s| s.key == "doomed"),
         "stats recorded before delete"
@@ -175,8 +184,12 @@ fn test_delete_reports_unexpected_error() {
 fn test_delete_survives_broken_index() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("doomed", "a fact to delete", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("doomed", "a fact to delete", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     remove_file(root.join(INDEX_FILE)).unwrap();
     create_dir_all(root.join(INDEX_FILE)).expect("plant a directory at the index path");
     p.delete_memory("doomed", MemoryOrigin::Dream)
@@ -191,14 +204,18 @@ fn test_delete_survives_broken_index() {
 fn test_delete_origin_guard() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(
+    p.write_in_scope(
         MemoryEntry::new("user-note", "user text", MemoryType::User)
             .with_origin(MemoryOrigin::User),
+        MemoryScope::Auto,
+        None,
     )
     .unwrap();
-    p.add(
+    p.write_in_scope(
         MemoryEntry::new("agent-note", "agent text", MemoryType::Feedback)
             .with_origin(MemoryOrigin::PrimaryAgent),
+        MemoryScope::Auto,
+        None,
     )
     .unwrap();
 

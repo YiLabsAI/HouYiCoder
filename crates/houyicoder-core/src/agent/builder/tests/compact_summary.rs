@@ -7,7 +7,7 @@ use crate::agent::runner_config::RunnerConfig;
 use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_context::{
-    CheckpointId, CheckpointManifest, Disposition, EventId, SessionEvent, SessionId,
+    CheckpointId, CheckpointManifest, Disposition, EventId, MemoryScope, SessionEvent, SessionId,
     SessionLogEntry, TurnGroup,
 };
 use houyicoder_context::{MemoryEntry, MemoryType};
@@ -173,11 +173,11 @@ fn test_memory_index_formats_entries() {
     create_dir_all(&root).expect("mkdir");
     let memory: Arc<dyn MemoryProvider> = Arc::new(MarkdownMemoryProvider::new(root.clone()));
     memory
-        .add(MemoryEntry::new(
-            "proj-pref",
-            "prefer let chains",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("proj-pref", "prefer let chains", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let mut runtime = MemoryRuntime::new(store.clone());
@@ -197,11 +197,15 @@ fn test_memory_index_formats_entries() {
     assert!(s.contains("prefer let chains"), "description: {s}");
 
     memory
-        .add(MemoryEntry::new(
-            "late-entry",
-            "written after the first request",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new(
+                "late-entry",
+                "written after the first request",
+                MemoryType::Project,
+            ),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let frozen = runner.format_memory_index().unwrap();
     assert!(

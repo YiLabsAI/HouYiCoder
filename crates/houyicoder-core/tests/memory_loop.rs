@@ -14,11 +14,14 @@ use std::process::id;
 use std::sync::{Arc, Mutex};
 
 use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::{PFut, PStream};
-use houyicoder_context::{MemoryEntry, MemoryRankHit, MemoryScope, MemoryType, SessionId};
+use houyicoder_context::{
+    MemoryEntry, MemoryError, MemoryRankHit, MemoryScope, MemoryType, SessionId,
+};
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, InputItem, ModelCapabilities, OutputItem, ProviderError,
@@ -96,9 +99,14 @@ impl MemoryProvider for RecordingMemory {
             .cloned()
     }
 
-    fn add(&self, entry: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
+    fn write_in_scope(
+        &self,
+        entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.written.lock().expect("written").push(entry);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 
@@ -581,14 +589,14 @@ async fn test_failure_recall_next_request() {
     create_dir_all(&root).expect("temp memory root");
     let memory = Arc::new(MarkdownMemoryProvider::new(root.clone()));
     memory
-        .add(
+        .write_in_scope(
             MemoryEntry::new(
                 "lesson-tool-call-shape-refusals",
                 "Shape refusal on io.rs: write: content required. Change arguments instead of repeating.",
                 MemoryType::Feedback,
             )
             .with_meta("Change shape when a call fails validation.", 0),
-        )
+        MemoryScope::Auto, None)
         .expect("seed failure lesson");
 
     let model = Arc::new(FailureStepModel {

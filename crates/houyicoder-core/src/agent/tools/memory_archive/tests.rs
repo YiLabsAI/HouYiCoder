@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use houyicoder_api::agent_event::MemoryOperation;
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType};
 use serde_json::json;
@@ -20,12 +20,17 @@ struct StubArchiveMemory {
 }
 
 impl MemoryProvider for StubArchiveMemory {
-    fn add(&self, entry: MemoryEntry) -> Result<(), MemoryError> {
+    fn write_in_scope(
+        &self,
+        entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.active
             .lock()
             .expect("lock")
             .insert((entry.key.clone(), "auto".into()), entry);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
     fn archive_memory(
         &self,
@@ -91,8 +96,12 @@ async fn test_archive_moves_entry() {
 #[tokio::test]
 async fn test_pinned_archive_hides_scope() {
     let mem = Arc::new(StubArchiveMemory::default());
-    mem.add(MemoryEntry::new("auto-item", "body", MemoryType::Reference))
-        .expect("seed");
+    mem.write_in_scope(
+        MemoryEntry::new("auto-item", "body", MemoryType::Reference),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("seed");
     let tool = MemoryArchiveTool::new_pinned(
         Arc::clone(&mem) as Arc<dyn MemoryProvider>,
         MemoryScope::Auto,

@@ -3,7 +3,7 @@
 
 use super::super::MarkdownMemoryProvider;
 use houyicoder_api::memory::MemoryProvider;
-use houyicoder_context::{MemoryEntry, MemoryError, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope, MemoryType};
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
@@ -21,11 +21,15 @@ fn root(tag: &str) -> PathBuf {
 fn test_credential_write_refused() {
     let root = root("refuse");
     let provider = MarkdownMemoryProvider::new(root.clone());
-    let outcome = provider.add(MemoryEntry::new(
-        "leak",
-        "deploy with sk-ant-api03-abcdefghijklmnopqrst",
-        MemoryType::Reference,
-    ));
+    let outcome = provider.write_in_scope(
+        MemoryEntry::new(
+            "leak",
+            "deploy with sk-ant-api03-abcdefghijklmnopqrst",
+            MemoryType::Reference,
+        ),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(
         matches!(outcome, Err(MemoryError::Secret(_))),
         "the write is refused: {outcome:?}"
@@ -38,11 +42,15 @@ fn test_credential_write_refused() {
 fn test_ordinary_write_passes() {
     let root = root("pass");
     let provider = MarkdownMemoryProvider::new(root.clone());
-    let outcome = provider.add(MemoryEntry::new(
-        "policy",
-        "integration tests hit a real database",
-        MemoryType::Feedback,
-    ));
+    let outcome = provider.write_in_scope(
+        MemoryEntry::new(
+            "policy",
+            "integration tests hit a real database",
+            MemoryType::Feedback,
+        ),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(outcome.is_ok(), "{outcome:?}");
     assert!(root.join("policy.md").exists(), "the record lands");
     drop(remove_dir_all(&root));
@@ -52,11 +60,15 @@ fn test_ordinary_write_passes() {
 fn test_private_key_refused() {
     let root = root("pem");
     let provider = MarkdownMemoryProvider::new(root.clone());
-    let outcome = provider.add(MemoryEntry::new(
-        "key",
-        "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----",
-        MemoryType::Reference,
-    ));
+    let outcome = provider.write_in_scope(
+        MemoryEntry::new(
+            "key",
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----",
+            MemoryType::Reference,
+        ),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(
         matches!(outcome, Err(MemoryError::Secret(_))),
         "{outcome:?}"
@@ -68,9 +80,11 @@ fn test_private_key_refused() {
 fn test_description_checked() {
     let root = root("desc");
     let provider = MarkdownMemoryProvider::new(root.clone());
-    let outcome = provider.add(
+    let outcome = provider.write_in_scope(
         MemoryEntry::new("note", "harmless body", MemoryType::Reference)
             .with_meta("token ghp_abcdefghijklmnopqrstuvwxyz", 0),
+        MemoryScope::Auto,
+        None,
     );
     assert!(
         matches!(outcome, Err(MemoryError::Secret(_))),
@@ -90,7 +104,11 @@ fn test_prefix_words_pass() {
         ("registry", "npm_registry is configured"),
         ("hub", "hf_hub cache lives in the workspace"),
     ] {
-        let outcome = provider.add(MemoryEntry::new(key, body, MemoryType::Reference));
+        let outcome = provider.write_in_scope(
+            MemoryEntry::new(key, body, MemoryType::Reference),
+            MemoryScope::Auto,
+            None,
+        );
         assert!(outcome.is_ok(), "{key}: {outcome:?}");
     }
     drop(remove_dir_all(&root));
@@ -102,17 +120,17 @@ fn test_prefix_words_pass() {
 fn test_access_key_body() {
     let root = root("aws");
     let provider = MarkdownMemoryProvider::new(root.clone());
-    let key = provider.add(MemoryEntry::new(
-        "aws",
-        "id AKIAABCDEFGHIJKLMNOP",
-        MemoryType::Reference,
-    ));
+    let key = provider.write_in_scope(
+        MemoryEntry::new("aws", "id AKIAABCDEFGHIJKLMNOP", MemoryType::Reference),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(matches!(key, Err(MemoryError::Secret(_))), "{key:?}");
-    let word = provider.add(MemoryEntry::new(
-        "region",
-        "AKIA-EAST region",
-        MemoryType::Reference,
-    ));
+    let word = provider.write_in_scope(
+        MemoryEntry::new("region", "AKIA-EAST region", MemoryType::Reference),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(word.is_ok(), "{word:?}");
     drop(remove_dir_all(&root));
 }
@@ -123,11 +141,15 @@ fn test_access_key_body() {
 fn test_access_key_embedded() {
     let root = root("embedded");
     let provider = MarkdownMemoryProvider::new(root.clone());
-    let outcome = provider.add(MemoryEntry::new(
-        "embedded",
-        "identifier xAKIAABCDEFGHIJKLMNOP",
-        MemoryType::Reference,
-    ));
+    let outcome = provider.write_in_scope(
+        MemoryEntry::new(
+            "embedded",
+            "identifier xAKIAABCDEFGHIJKLMNOP",
+            MemoryType::Reference,
+        ),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(outcome.is_ok(), "{outcome:?}");
     drop(remove_dir_all(&root));
 }

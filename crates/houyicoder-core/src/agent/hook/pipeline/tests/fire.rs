@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use houyicoder_api::tool::{Tool, ToolCtx};
-use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    MemoryEntry, MemoryError, MemoryScope, SessionEvent, SessionId, SessionLogEntry,
+};
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 use houyicoder_protocol::tool::tool_result_refused;
@@ -19,7 +21,7 @@ use crate::agent::hook::{Hook, HookContext, HookError, HookEvent, HookSource, Ho
 use crate::agent::tests::runner_with;
 use crate::agent::{RunOutcome, ToolRegistry};
 use crate::provider::test_support::FakeProvider;
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_context::EventId;
 use houyicoder_context::HookVerdictKind;
@@ -748,11 +750,13 @@ struct ViolationMemory {
 }
 
 impl MemoryProvider for ViolationMemory {
-    fn add(
+    fn write_in_scope(
         &self,
-        _e: houyicoder_context::MemoryEntry,
-    ) -> Result<(), houyicoder_context::MemoryError> {
-        Ok(())
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn record_gate_violation(&self, key: &str) {
         self.violations

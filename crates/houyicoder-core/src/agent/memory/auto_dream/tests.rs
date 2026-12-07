@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use houyicoder_api::agent_event::{
     AgentEventHandlers, MemoryChange, MemoryChangeOrigin, MemoryChangedEvent, MemoryOperation,
 };
-use houyicoder_context::{MemoryEntry, MemoryOrigin, MemoryScope, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_memory::MarkdownMemoryProvider;
 use houyicoder_protocol::llm::{
@@ -20,7 +20,7 @@ use crate::agent::runner_config::RunnerConfig;
 use crate::agent::tools::MemoryWriteTool;
 use crate::observability::evolution::RedundancyKind;
 use crate::provider::test_support::FakeProvider;
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::{PFut, PStream};
@@ -406,9 +406,14 @@ impl FsMemory {
     }
 }
 impl MemoryProvider for FsMemory {
-    fn add(&self, e: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
+    fn write_in_scope(
+        &self,
+        e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.written.lock().expect("w").push(e);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
     fn memory_root(&self) -> String {
         self.root.to_string_lossy().into_owned()
@@ -774,8 +779,13 @@ async fn test_gate_closed_when_quiet() {
 async fn test_gate_noop_without_root() {
     struct InMemOnly;
     impl MemoryProvider for InMemOnly {
-        fn add(&self, _e: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
-            Ok(())
+        fn write_in_scope(
+            &self,
+            _e: MemoryEntry,
+            _scope: MemoryScope,
+            _session_id: Option<&str>,
+        ) -> Result<MemoryWriteOutcome, MemoryError> {
+            Ok(MemoryWriteOutcome::Created)
         }
         // memory_root defaults to empty string
     }
@@ -824,8 +834,13 @@ struct PanickingMemory {
     root: PathBuf,
 }
 impl MemoryProvider for PanickingMemory {
-    fn add(&self, _e: MemoryEntry) -> Result<(), houyicoder_context::MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn memory_root(&self) -> String {
         self.root.to_string_lossy().into_owned()
@@ -971,7 +986,7 @@ async fn test_dream_pins_save_scope() {
     // that root in place: writing it into the pinned auto root would shadow
     // the explicit entry by newest-mtime and lose the refresh.
     memory
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new(
                 "promoted-rule",
                 "explicit project entry body",
@@ -979,6 +994,7 @@ async fn test_dream_pins_save_scope() {
             )
             .with_origin(MemoryOrigin::PrimaryAgent),
             MemoryScope::Project,
+            None,
         )
         .expect("seed the project copy");
     let refresh = serde_json::json!({

@@ -367,7 +367,7 @@ async fn inject_selected(
     }
     let text = context::render_recall_text(&entries);
     let injected: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
-    memory.record_recall_hits(&injected);
+    memory.record_recall_hits(&injected, Some(session.to_string().as_str()));
     let bytes = text.len();
     store
         .append(new_event(

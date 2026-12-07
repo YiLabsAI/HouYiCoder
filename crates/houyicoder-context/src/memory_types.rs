@@ -300,8 +300,7 @@ impl MemoryRankHit {
 /// or lost update is still just a cold restart for those counters.
 /// recall_hits increments when a recall surfaces the key; last_access_ts is
 /// the last recall time. The gate_violations counter is fed by the
-/// PreToolUse gate and stays zero today — the feed is not wired. The field
-/// is reserved so the on-disk schema does not change when that wiring lands.
+/// PreToolUse gate when a hook denial names a structured rule key.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MemoryRecallStats {
     pub key: String,

@@ -2,14 +2,14 @@ use super::*;
 use crate::agent::extractor::{ExtractionLogs, MemoryExtractor};
 use crate::agent::memory::{MemoryGates, MemoryRuntime};
 use crate::provider::test_support::FakeProvider;
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_api::session::SessionLog;
 use houyicoder_async::{PFut, PStream};
-use houyicoder_context::SessionEvent;
 use houyicoder_context::{
     EventId, MemoryEntry, MemoryError, MemoryOrigin, MemorySummary, SessionLogEntry,
 };
+use houyicoder_context::{MemoryScope, SessionEvent};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::CompletionRequest;
 use houyicoder_protocol::llm::{CompletionResponse, ModelCapabilities, OutputItem, ProviderError};
@@ -396,9 +396,14 @@ impl RecordingMemory {
 }
 
 impl MemoryProvider for RecordingMemory {
-    fn add(&self, entry: MemoryEntry) -> Result<(), MemoryError> {
+    fn write_in_scope(
+        &self,
+        entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
         self.written.lock().expect("written").push(entry);
-        Ok(())
+        Ok(MemoryWriteOutcome::Created)
     }
     fn list_memories(&self) -> Vec<MemorySummary> {
         Vec::new()

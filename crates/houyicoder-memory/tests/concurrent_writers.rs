@@ -36,10 +36,10 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use houyicoder_api::memory::MemoryProvider;
-use houyicoder_context::MemoryEntry;
 use houyicoder_context::MemoryError;
 use houyicoder_context::MemoryOrigin;
 use houyicoder_context::MemoryType;
+use houyicoder_context::{MemoryEntry, MemoryScope};
 use houyicoder_memory::MarkdownMemoryProvider;
 
 /// The root lock file every writer takes before touching the store.
@@ -104,7 +104,11 @@ fn run_child_role() -> bool {
             let provider = MarkdownMemoryProvider::new(root.clone());
             for i in 0..WRITES_PER_PROCESS {
                 provider
-                    .add(entry(&key, &format!("{key} body {i}")))
+                    .write_in_scope(
+                        entry(&key, &format!("{key} body {i}")),
+                        MemoryScope::Auto,
+                        None,
+                    )
                     .expect("child write");
             }
         }
@@ -207,7 +211,8 @@ fn test_write_waits_for_lock() {
     let provider = MarkdownMemoryProvider::new(root.clone());
     let (tx, rx) = channel();
     let writer = thread::spawn(move || {
-        let outcome = provider.add(entry("alpha", "alpha fox body"));
+        let outcome =
+            provider.write_in_scope(entry("alpha", "alpha fox body"), MemoryScope::Auto, None);
         tx.send(outcome).expect("the writer reports its outcome");
     });
     assert!(
@@ -246,7 +251,11 @@ fn test_writers_keep_both() {
     write(root.join(RELEASE_MARKER), b"").expect("release the child");
     for i in 0..WRITES_PER_PROCESS {
         provider
-            .add(entry("alpha", &format!("alpha body {i}")))
+            .write_in_scope(
+                entry("alpha", &format!("alpha body {i}")),
+                MemoryScope::Auto,
+                None,
+            )
             .expect("parent write");
     }
     wait_child(&mut child);
@@ -327,7 +336,7 @@ fn test_heal_waits_for_lock() {
     }
     let root = temp_root("heal-lock");
     MarkdownMemoryProvider::new(root.clone())
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed the topic");
     let marker = root.join(INDEX_DIRTY_NAME);
     write(&marker, b"").expect("leave the marker a dying writer leaves");
@@ -351,7 +360,11 @@ fn test_delete_waits_for_lock() {
     }
     let root = temp_root("delete-lock");
     MarkdownMemoryProvider::new(root.clone())
-        .add(entry("alpha", "alpha body").with_origin(MemoryOrigin::Dream))
+        .write_in_scope(
+            entry("alpha", "alpha body").with_origin(MemoryOrigin::Dream),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("seed the topic");
     let provider = MarkdownMemoryProvider::new(root.clone());
     assert_waits_for_lock(
@@ -379,7 +392,7 @@ fn test_promote_waits_for_lock() {
     let user = root.join("user");
     let project = root.join("project");
     MarkdownMemoryProvider::new(root.clone())
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed the auto topic");
     let provider = MarkdownMemoryProvider::new_multi(vec![user, project.clone(), root.clone()]);
     assert_waits_for_lock(
@@ -407,7 +420,7 @@ fn test_demote_waits_for_lock() {
     let user = root.join("user");
     let project = root.join("project");
     MarkdownMemoryProvider::new(project.clone())
-        .add(entry("alpha", "alpha body"))
+        .write_in_scope(entry("alpha", "alpha body"), MemoryScope::Auto, None)
         .expect("seed the project topic");
     let provider = MarkdownMemoryProvider::new_multi(vec![user, project, root.clone()]);
     assert_waits_for_lock(
@@ -458,7 +471,7 @@ fn test_crash_state_heals() {
     }
     let root = temp_root("crash-heal");
     MarkdownMemoryProvider::new(root.clone())
-        .add(entry("seed", "seed body"))
+        .write_in_scope(entry("seed", "seed body"), MemoryScope::Auto, None)
         .expect("seed the store and its index");
     let mut child = start_child("test_crash_state_heals", "crash", &root, "alpha");
     assert!(

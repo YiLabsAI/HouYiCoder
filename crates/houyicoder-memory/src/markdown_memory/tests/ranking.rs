@@ -36,14 +36,18 @@ fn entry(key: &str, content: &str, source: MemoryType) -> MemoryEntry {
 fn test_rank_orders_frontmatter_hits() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(
-        "fox-facts",
-        "the quick brown fox",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry("fox-facts", "the quick brown fox", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
-    p.add(entry("cat-facts", "a sleepy cat naps", MemoryType::User))
-        .unwrap();
+    p.write_in_scope(
+        entry("cat-facts", "a sleepy cat naps", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     // The rank scores frontmatter only. The fox entry matches in both name
     // and description; the cat entry stays listed as a zero-score candidate
     // for the semantic stage rather than being dropped.
@@ -63,8 +67,12 @@ fn test_rank_orders_frontmatter_hits() {
 fn test_cache_cap_evicts() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("fox", "fox text", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("fox", "fox text", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     {
         let mut cache = p.topic_cache.lock().unwrap();
         for i in 0..520 {
@@ -94,11 +102,11 @@ fn test_cache_cap_evicts() {
 fn test_rank_dedups_already_surfaced() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(
-        "fox-facts",
-        "the quick brown fox here",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry("fox-facts", "the quick brown fox here", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
     // First rank with an empty injected set returns the entry; the caller
     // records its key as injected for the next call.
@@ -123,11 +131,11 @@ fn test_rank_dedups_already_surfaced() {
 fn test_injected_param_suppresses() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(
-        "fox-facts",
-        "the quick brown fox",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry("fox-facts", "the quick brown fox", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
     // injected = {fox-facts}: the rank skips it.
     let mut injected = HashSet::new();
@@ -150,8 +158,12 @@ fn test_injected_param_suppresses() {
 fn test_atomic_write_lands_topic() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("alpha", "alpha fox body", MemoryType::User))
-        .unwrap();
+    p.write_in_scope(
+        entry("alpha", "alpha fox body", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     let topic = root.join("alpha.md");
     let index = root.join(INDEX_FILE);
     assert!(topic.exists(), "topic file must land");
@@ -169,7 +181,9 @@ fn test_identical_add_is_unchanged() {
         .with_meta("same description", 0)
         .with_origin(MemoryOrigin::Extractor);
     assert_eq!(
-        provider.add_if_changed(value.clone()).unwrap(),
+        provider
+            .write_in_scope(value.clone(), MemoryScope::Auto, None)
+            .unwrap(),
         MemoryWriteOutcome::Created
     );
     let topic = root.join("stable.md");
@@ -184,7 +198,9 @@ fn test_identical_add_is_unchanged() {
             .unwrap();
     }
     assert_eq!(
-        provider.add_if_changed(value).unwrap(),
+        provider
+            .write_in_scope(value, MemoryScope::Auto, None)
+            .unwrap(),
         MemoryWriteOutcome::Unchanged
     );
     assert_eq!(metadata(&topic).unwrap().modified().unwrap(), old_time);
@@ -200,10 +216,12 @@ fn test_identical_add_is_unchanged() {
     );
     assert_eq!(
         provider
-            .add_if_changed(
+            .write_in_scope(
                 entry("stable", "changed body", MemoryType::Feedback)
                     .with_meta("same description", 0)
-                    .with_origin(MemoryOrigin::Extractor)
+                    .with_origin(MemoryOrigin::Extractor),
+                MemoryScope::Auto,
+                None
             )
             .unwrap(),
         MemoryWriteOutcome::Updated
@@ -226,7 +244,11 @@ fn test_add_rejects_bad_key() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     // A traversal key is rejected before any file lands.
-    let res = p.add(entry("../escape", "bad", MemoryType::User));
+    let res = p.write_in_scope(
+        entry("../escape", "bad", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(matches!(res, Err(MemoryError::InvalidPath(_))));
     assert!(!root.join("../escape.md").exists());
     // The index must not exist either (nothing landed).
@@ -322,7 +344,12 @@ fn test_sanitize_nfc_normalizes() {
     // the NFC key finds it (no NFD/NFC dedup divergence).
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(nfd, "body", MemoryType::User)).unwrap();
+    p.write_in_scope(
+        entry(nfd, "body", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     let found = p
         .show_memory("café-rules")
         .expect("nfc key finds nfd-written entry");
@@ -334,8 +361,12 @@ fn test_sanitize_nfc_normalizes() {
 fn test_rebuild_index_regenerates() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("alpha", "alpha fox body", MemoryType::User))
-        .unwrap();
+    p.write_in_scope(
+        entry("alpha", "alpha fox body", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     // Wipe the index; rebuild must restore it from topic files only.
     fs::remove_file(root.join(INDEX_FILE)).unwrap();
     p.rebuild_index().unwrap();
@@ -348,8 +379,12 @@ fn test_rebuild_index_regenerates() {
 fn test_rank_empty_query_returns() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("fox", "fox body", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("fox", "fox body", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     assert!(p.rank_candidates("", &HashSet::new()).is_empty());
     assert!(p.rank_candidates("   ", &HashSet::new()).is_empty());
     assert!(
@@ -366,11 +401,11 @@ fn test_rank_empty_query_returns() {
 fn test_rank_unsplittable_offers_rows() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(
-        "tea-order",
-        "how the team orders tea",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry("tea-order", "how the team orders tea", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
     let out = p.rank_candidates("\u{8336}", &HashSet::new());
     assert_eq!(
@@ -395,8 +430,10 @@ fn test_round_trip_preserves_fields() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     let src = MemoryType::Feedback;
-    p.add(
+    p.write_in_scope(
         entry("round-trip", "the fox feedback here", src).with_origin(MemoryOrigin::PrimaryAgent),
+        MemoryScope::Auto,
+        None,
     )
     .unwrap();
     let out = p.rank_candidates("fox", &HashSet::new());
@@ -419,10 +456,18 @@ fn test_round_trip_preserves_fields() {
 fn test_injected_set_exhausts() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("fox-a", "alpha fox", MemoryType::Project))
-        .unwrap();
-    p.add(entry("fox-b", "bravo fox", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("fox-a", "alpha fox", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
+    p.write_in_scope(
+        entry("fox-b", "bravo fox", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     let mut injected = HashSet::new();
     // First rank lists both fox entries.
     let first = p.rank_candidates("fox", &injected);
@@ -447,11 +492,11 @@ fn test_rank_fresh_after_injected() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     for i in 0..6 {
-        p.add(entry(
-            &format!("fox{i}"),
-            "fox body here",
-            MemoryType::Project,
-        ))
+        p.write_in_scope(
+            entry(&format!("fox{i}"), "fox body here", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     }
     let mut injected = HashSet::new();
@@ -486,15 +531,19 @@ fn test_index_cap_char_boundary() {
     // walks back to a char boundary.
     let big = "\u{4e2d}".repeat(4000); // 4000 CJK chars = 12000 bytes
     for i in 0..4 {
-        p.add(MemoryEntry {
-            key: format!("k{i}"),
-            content: big.clone(),
-            tokens: 0,
-            memory_type: MemoryType::Project,
-            description: String::new(),
-            mtime_secs: 0,
-            origin: MemoryOrigin::User,
-        })
+        p.write_in_scope(
+            MemoryEntry {
+                key: format!("k{i}"),
+                content: big.clone(),
+                tokens: 0,
+                memory_type: MemoryType::Project,
+                description: String::new(),
+                mtime_secs: 0,
+                origin: MemoryOrigin::User,
+            },
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     }
     // No panic, and the index file is at or under the cap.
@@ -521,8 +570,12 @@ fn test_index_line_cap_warning() {
     // Each entry adds one short line to the index. After the cap fires a
     // WARNING is appended.
     for i in 0..(5 + 3) {
-        p.add(entry(&format!("k{i}"), "short body", MemoryType::Project))
-            .unwrap();
+        p.write_in_scope(
+            entry(&format!("k{i}"), "short body", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
+        .unwrap();
     }
     let index = fs::read_to_string(root.join(INDEX_FILE)).unwrap();
     assert!(
@@ -548,7 +601,11 @@ fn test_broken_index_keeps_topic() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     fs::create_dir(root.join(INDEX_FILE)).unwrap();
-    let res = p.add(entry("alpha", "alpha fox body", MemoryType::User));
+    let res = p.write_in_scope(
+        entry("alpha", "alpha fox body", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    );
     assert!(res.is_ok(), "the topic write must still report success");
     let topic = root.join("alpha.md");
     assert!(
@@ -572,8 +629,12 @@ fn test_write_survives_stale_temp() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     fs::create_dir(root.join(".alpha.md.tmp")).unwrap();
-    p.add(entry("alpha", "alpha fox body", MemoryType::User))
-        .expect("a stale shared temp name must not block the write");
+    p.write_in_scope(
+        entry("alpha", "alpha fox body", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("a stale shared temp name must not block the write");
     assert!(root.join("alpha.md").exists(), "the topic must land");
     remove_dir_all(&root).ok();
 }
@@ -588,17 +649,25 @@ fn test_rank_merges_scopes() {
     let auto_dir = temp_root();
     // Seed each scope via a single-root provider (add writes to its root).
     MarkdownMemoryProvider::new(user_dir.clone())
-        .add(entry("user-fact", "alpha fox user", MemoryType::User))
+        .write_in_scope(
+            entry("user-fact", "alpha fox user", MemoryType::User),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     MarkdownMemoryProvider::new(project_dir.clone())
-        .add(entry(
-            "project-fact",
-            "bravo fox project",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            entry("project-fact", "bravo fox project", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     MarkdownMemoryProvider::new(auto_dir.clone())
-        .add(entry("auto-fact", "charlie fox auto", MemoryType::Project))
+        .write_in_scope(
+            entry("auto-fact", "charlie fox auto", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let p = MarkdownMemoryProvider::new_multi(vec![
         user_dir.clone(),
@@ -624,10 +693,18 @@ fn test_rank_dedups_across_scopes() {
     let user_dir = temp_root();
     let auto_dir = temp_root();
     MarkdownMemoryProvider::new(user_dir.clone())
-        .add(entry("shared", "fox user copy", MemoryType::User))
+        .write_in_scope(
+            entry("shared", "fox user copy", MemoryType::User),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     MarkdownMemoryProvider::new(auto_dir.clone())
-        .add(entry("shared", "fox auto copy", MemoryType::Project))
+        .write_in_scope(
+            entry("shared", "fox auto copy", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let p = MarkdownMemoryProvider::new_multi(vec![user_dir.clone(), auto_dir.clone()]);
     let out = p.rank_candidates("fox", &HashSet::new());
@@ -646,7 +723,11 @@ fn test_multi_dedups_dup_roots() {
     let user_dir = temp_root();
     let auto_dir = temp_root();
     MarkdownMemoryProvider::new(user_dir.clone())
-        .add(entry("shared", "fox user copy", MemoryType::User))
+        .write_in_scope(
+            entry("shared", "fox user copy", MemoryType::User),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     // user_dir passed twice + auto_dir once — the duplicate must drop without
     // panic and without double-scanning (which would only re-find the same
@@ -675,8 +756,12 @@ fn test_write_lands_in_auto() {
         project_dir.clone(),
         auto_dir.clone(),
     ]);
-    p.add(entry("new-fact", "delta fox", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("new-fact", "delta fox", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     assert!(
         auto_dir.join("new-fact.md").exists(),
         "write must land in the last (auto) scope"
@@ -702,8 +787,12 @@ fn test_write_lands_in_auto() {
 fn test_rebuild_heals_external_edit() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("alpha", "alpha fox", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("alpha", "alpha fox", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     // Externally write a second topic, bypassing add (no index update).
     let ext = "---\nname: bravo\ndescription: bravo fox\nsource: project\n---\nbravo fox body\n";
     let ext_path = root.join("bravo.md");
@@ -798,14 +887,22 @@ fn test_list_ties_by_key() {
 fn test_list_memories_frontmatter() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(
-        "build-gate",
-        "make check must stay green",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry(
+            "build-gate",
+            "make check must stay green",
+            MemoryType::Project,
+        ),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
-    p.add(entry("rust-style", "Prefer let chains", MemoryType::User))
-        .unwrap();
+    p.write_in_scope(
+        entry("rust-style", "Prefer let chains", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     let list = p.list_memories();
     assert_eq!(list.len(), 2);
     let keys: Vec<&str> = list.iter().map(|s| s.key.as_str()).collect();
@@ -824,8 +921,12 @@ fn test_list_memories_frontmatter() {
 fn test_list_includes_corrupt_file() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("good-key", "a valid fact", MemoryType::Project))
-        .unwrap();
+    p.write_in_scope(
+        entry("good-key", "a valid fact", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     // Write a corrupt topic file (no frontmatter, garbage content).
     write(root.join("broken.md"), "this is not valid frontmatter\n").unwrap();
     let list = p.list_memories();
@@ -848,11 +949,15 @@ fn test_list_includes_corrupt_file() {
 fn test_show_memory_body() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry(
-        "build-gate",
-        "make check must stay green",
-        MemoryType::Project,
-    ))
+    p.write_in_scope(
+        entry(
+            "build-gate",
+            "make check must stay green",
+            MemoryType::Project,
+        ),
+        MemoryScope::Auto,
+        None,
+    )
     .unwrap();
     let entry = p.show_memory("build-gate").expect("entry found");
     assert_eq!(entry.key, "build-gate");
@@ -894,8 +999,8 @@ fn test_memory_root_is_write() {
 fn test_stats_round_trip_accumulates() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.record_recall_hits(&["alpha".to_string(), "bravo".to_string()]);
-    p.record_recall_hits(&["alpha".to_string()]);
+    p.record_recall_hits(&["alpha".to_string(), "bravo".to_string()], None);
+    p.record_recall_hits(&["alpha".to_string()], None);
     let stats = p.read_recall_stats();
     let by_key: HashMap<&str, &MemoryRecallStats> =
         stats.iter().map(|s| (s.key.as_str(), s)).collect();
@@ -935,7 +1040,7 @@ fn test_stats_missing_corrupt() {
 fn test_stats_persist_across_instances() {
     let root = temp_root();
     let p1 = MarkdownMemoryProvider::new(root.clone());
-    p1.record_recall_hits(&["persisted".to_string()]);
+    p1.record_recall_hits(&["persisted".to_string()], None);
     let p2 = MarkdownMemoryProvider::new(root.clone());
     let stats = p2.read_recall_stats();
     assert!(
@@ -954,7 +1059,7 @@ fn test_stats_write_failure() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     create_dir_all(root.join(STATS_FILE)).expect("plant a directory at the sidecar path");
-    p.record_recall_hits(&["alpha".to_string()]);
+    p.record_recall_hits(&["alpha".to_string()], None);
     assert!(
         p.read_recall_stats().is_empty(),
         "a sidecar that cannot be written reads back empty"
@@ -970,7 +1075,7 @@ fn test_stats_skip_unlocked_root() {
     let blocker = root.join("not-a-directory");
     write(&blocker, b"occupied").expect("plant a file as the root");
     let p = MarkdownMemoryProvider::new(blocker);
-    p.record_recall_hits(&["alpha".to_string()]);
+    p.record_recall_hits(&["alpha".to_string()], None);
     p.record_gate_violation("alpha");
     assert!(
         p.read_recall_stats().is_empty(),
@@ -986,7 +1091,7 @@ fn test_stats_skip_held_lock() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
     let _held = RootLock::acquire(&root).expect("hold the root lock");
-    p.record_recall_hits(&["alpha".to_string()]);
+    p.record_recall_hits(&["alpha".to_string()], None);
     p.record_gate_violation("alpha");
     assert!(
         p.read_recall_stats().is_empty(),
@@ -1006,8 +1111,12 @@ fn test_roots_dedup_by_identity() {
     let link = holder.join("link");
     symlink(&real, &link).expect("link the store root");
     let p = MarkdownMemoryProvider::new_multi(vec![link, real.clone(), real.clone()]);
-    p.add(entry("alpha", "alpha body", MemoryType::User))
-        .unwrap();
+    p.write_in_scope(
+        entry("alpha", "alpha body", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         p.scopes_for_key("alpha"),
         vec![MemoryScope::User],
@@ -1046,8 +1155,12 @@ fn test_fresh_roots_claim_once() {
 fn test_rank_skips_corrupt_topic() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("good", "alpha body", MemoryType::Project))
-        .expect("seed a readable topic");
+    p.write_in_scope(
+        entry("good", "alpha body", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .expect("seed a readable topic");
     write(root.join("bad.md"), "not a topic").expect("seed a corrupt file");
     let hits = p.rank_candidates("alpha", &HashSet::new());
     assert_eq!(hits.len(), 1, "the corrupt file is skipped");

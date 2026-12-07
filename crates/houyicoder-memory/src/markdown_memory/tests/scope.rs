@@ -5,8 +5,8 @@
 //! dimension orthogonal to the provenance source.
 
 use super::super::*;
-use houyicoder_context::MemoryScope;
 use houyicoder_context::MemoryType;
+use houyicoder_context::{MemoryEntry, MemoryScope};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -39,14 +39,18 @@ fn test_show_scoped_body() {
     let project_dir = temp_root();
     let auto_dir = temp_root();
     MarkdownMemoryProvider::new(user_dir.clone())
-        .add(entry("rule-x", "body from the user root", MemoryType::User))
+        .write_in_scope(
+            entry("rule-x", "body from the user root", MemoryType::User),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     MarkdownMemoryProvider::new(auto_dir.clone())
-        .add(entry(
-            "rule-x",
-            "body from the auto root",
-            MemoryType::Feedback,
-        ))
+        .write_in_scope(
+            entry("rule-x", "body from the auto root", MemoryType::Feedback),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let p = MarkdownMemoryProvider::new_multi(vec![
         user_dir.clone(),
@@ -97,7 +101,11 @@ fn test_scopes_for_key_absent() {
     let project_dir = temp_root();
     let auto_dir = temp_root();
     MarkdownMemoryProvider::new(user_dir.clone())
-        .add(entry("only-here", "one copy", MemoryType::User))
+        .write_in_scope(
+            entry("only-here", "one copy", MemoryType::User),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let p = MarkdownMemoryProvider::new_multi(vec![
         user_dir.clone(),
@@ -130,7 +138,7 @@ fn test_list_scope_per_root() {
     let auto_dir = temp_root();
     let put = |dir, key, src| {
         MarkdownMemoryProvider::new(dir)
-            .add(entry(key, "fact", src))
+            .write_in_scope(entry(key, "fact", src), MemoryScope::Auto, None)
             .unwrap();
     };
     put(user_dir.clone(), "user-fact", MemoryType::User);
@@ -168,11 +176,24 @@ fn test_list_scope_per_root() {
 fn test_count_new_since_topics() {
     let root = temp_root();
     let p = MarkdownMemoryProvider::new(root.clone());
-    p.add(entry("alpha", "a fact", MemoryType::Project))
-        .unwrap();
-    p.add(entry("beta", "b fact", MemoryType::User)).unwrap();
-    p.add(entry("gamma", "c fact", MemoryType::Reference))
-        .unwrap();
+    p.write_in_scope(
+        entry("alpha", "a fact", MemoryType::Project),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
+    p.write_in_scope(
+        entry("beta", "b fact", MemoryType::User),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
+    p.write_in_scope(
+        entry("gamma", "c fact", MemoryType::Reference),
+        MemoryScope::Auto,
+        None,
+    )
+    .unwrap();
     // All three seeded now have mtime past the epoch.
     assert_eq!(p.count_new_since(0), 3, "three new topics since epoch");
     // A future timestamp sees none.

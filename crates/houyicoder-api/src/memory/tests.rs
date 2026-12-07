@@ -37,7 +37,7 @@ fn test_default_delete_in_scope() {
     );
     let entry = MemoryEntry::new("k", "v", MemoryType::Project);
     assert_eq!(
-        stub.replace_in_scope(entry, MemoryScope::Project, &["old".into()]),
+        stub.replace_in_scope(entry, MemoryScope::Project, &["old".into()], None),
         Ok(MemoryWriteOutcome::Created)
     );
     assert_eq!(
@@ -59,8 +59,13 @@ fn test_default_delete_in_scope() {
 
 struct Stub;
 impl MemoryProvider for Stub {
-    fn add(&self, _entry: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 impl MemoryStore for Stub {

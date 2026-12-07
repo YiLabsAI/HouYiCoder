@@ -9,7 +9,9 @@ use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_context::EventId;
-use houyicoder_context::{MemoryEntry, MemoryType, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    MemoryEntry, MemoryScope, MemoryType, SessionEvent, SessionId, SessionLogEntry,
+};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_memory::KeywordRecallProvider;
 use houyicoder_memory::MarkdownMemoryProvider;
@@ -231,11 +233,11 @@ fn test_memory_index_respects_gate() {
     fs::create_dir_all(&root).expect("mkdir");
     let memory: Arc<dyn MemoryProvider> = Arc::new(MarkdownMemoryProvider::new(root.clone()));
     memory
-        .add(MemoryEntry::new(
-            "gated-key",
-            "carries a description",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("gated-key", "carries a description", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let mut runtime = MemoryRuntime::new(store.clone());
@@ -286,11 +288,15 @@ async fn test_memory_index_holds() {
     fs::create_dir_all(&root).expect("mkdir store");
     let memory: Arc<dyn MemoryProvider> = Arc::new(MarkdownMemoryProvider::new(root.clone()));
     memory
-        .add(MemoryEntry::new(
-            "drill-key",
-            "a description the prompt carries",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new(
+                "drill-key",
+                "a description the prompt carries",
+                MemoryType::Project,
+            ),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let mut runtime = MemoryRuntime::new(store.clone());
@@ -322,11 +328,15 @@ async fn test_memory_index_holds() {
 
     // Written after the freeze: the prompt does not carry its line yet.
     memory
-        .add(MemoryEntry::new(
-            "written-later",
-            "not in the frozen index yet",
-            MemoryType::Project,
-        ))
+        .write_in_scope(
+            MemoryEntry::new(
+                "written-later",
+                "not in the frozen index yet",
+                MemoryType::Project,
+            ),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let rows = memory_rows(&runner, session).await;
     assert_eq!(

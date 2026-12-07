@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::agent::manifest::{CompressPolicy, HeuristicSummarizer, build_manifest};
-use houyicoder_api::memory::RerankOutcome;
+use houyicoder_api::memory::{MemoryWriteOutcome, RerankOutcome};
 use houyicoder_async::PFut;
 use houyicoder_context::{CheckpointId, CheckpointManifest, TurnGroup};
 use houyicoder_context::{
@@ -188,8 +188,13 @@ impl MemoryProvider for StubProvider {
     fn show_memory(&self, key: &str) -> Option<MemoryEntry> {
         self.bodies.iter().find(|e| e.key == key).cloned()
     }
-    fn add(&self, _e: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _e: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 

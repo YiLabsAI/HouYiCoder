@@ -2,7 +2,7 @@
 
 use super::*;
 use houyicoder_api::agent_event::MemoryOperation;
-use houyicoder_context::MemoryType;
+use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};
 use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
@@ -126,40 +126,47 @@ fn test_active_rules_order() {
     // Cold project feedback (0 violations, 0 hits, 1 occurrence) stays in the
     // compact index instead of consuming an active rule card.
     provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("cold-proj", "Cold project note.", MemoryType::Feedback),
             MemoryScope::Project,
+            None,
         )
         .expect("cold");
-    // Updated once (occurrences = 2), 0 hits.
+    // Seen in two distinct sessions (occurrences = 2), 0 hits.
     provider
-        .add_in_scope(
-            MemoryEntry::new("twice-proj", "v1", MemoryType::Feedback),
+        .write_in_scope(
+            MemoryEntry::new("twice-proj", "v1", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Extractor),
             MemoryScope::Project,
+            None,
         )
         .expect("v1");
     provider
-        .add_in_scope(
-            MemoryEntry::new("twice-proj", "Updated rule card.", MemoryType::Feedback),
+        .write_in_scope(
+            MemoryEntry::new("twice-proj", "Updated rule card.", MemoryType::Feedback)
+                .with_origin(MemoryOrigin::Extractor),
             MemoryScope::Project,
+            Some("sess-two"),
         )
         .expect("v2");
     // Frequently recalled (hits = 4) must outrank occurrences = 2.
     provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("recalled-proj", "High recall rule.", MemoryType::Feedback),
             MemoryScope::Project,
+            None,
         )
         .expect("recalled");
     for _ in 0..4 {
-        provider.record_recall_hits(&["recalled-proj".to_string()]);
+        provider.record_recall_hits(&["recalled-proj".to_string()], None);
     }
     // User feedback always qualifies.
     let long_latin = format!("User direct rule {} tailword", "part ".repeat(70));
     provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("user-rule", long_latin, MemoryType::Feedback),
             MemoryScope::User,
+            None,
         )
         .expect("user");
 
@@ -185,11 +192,11 @@ fn test_active_rules_order() {
 async fn test_gate_off_skips_reconcile() {
     let (root, provider) = temp_roots("gate-off");
     provider
-        .add(MemoryEntry::new(
-            "hot-auto",
-            "Auto rule.",
-            MemoryType::Feedback,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("hot-auto", "Auto rule.", MemoryType::Feedback),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("seed auto");
     provider.record_gate_violation("hot-auto");
     provider.record_gate_violation("hot-auto");
@@ -234,11 +241,11 @@ async fn test_reconcile_keeps_rules_frozen() {
 
     // Add an auto feedback entry and give it 2 violations so it promotes to Project
     provider
-        .add(MemoryEntry::new(
-            "hot-rule",
-            "Must format clean.",
-            MemoryType::Feedback,
-        ))
+        .write_in_scope(
+            MemoryEntry::new("hot-rule", "Must format clean.", MemoryType::Feedback),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("seed auto");
     provider.record_gate_violation("hot-rule");
     provider.record_gate_violation("hot-rule");
@@ -276,9 +283,10 @@ async fn test_reconcile_keeps_rules_frozen() {
         .format_active_rules()
         .expect("seeded active rules");
     provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("fresh-user-rule", "Direct user rule.", MemoryType::Feedback),
             MemoryScope::User,
+            None,
         )
         .expect("seed user rule");
     recorder.record("auto-note", MemoryOperation::Created, MemoryScope::Auto);
@@ -322,7 +330,11 @@ fn test_runtime_archived_flow() {
         None,
     );
     provider
-        .add(MemoryEntry::new("arc-k", "Arc body.", MemoryType::Project))
+        .write_in_scope(
+            MemoryEntry::new("arc-k", "Arc body.", MemoryType::Project),
+            MemoryScope::Auto,
+            None,
+        )
         .expect("seed");
     provider
         .archive_memory("arc-k", MemoryScope::Auto, MemoryOrigin::User)
@@ -357,9 +369,10 @@ fn test_restore_searches_scopes() {
         None,
     );
     provider
-        .add_in_scope(
+        .write_in_scope(
             MemoryEntry::new("proj-arc", "Project arc body.", MemoryType::Project),
             MemoryScope::Project,
+            None,
         )
         .expect("seed project memory");
     provider

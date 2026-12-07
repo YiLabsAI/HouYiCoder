@@ -14,7 +14,7 @@ use crate::agent::memory::MemoryGates;
 use crate::agent::memory::MemoryRuntime;
 use crate::agent::runner_config::RunnerConfig;
 use crate::provider::test_support::FakeProvider;
-use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::skill::{SkillDescriptor, SkillError, SkillRegistry};
 use houyicoder_async::PFut;
@@ -22,6 +22,7 @@ use houyicoder_context::{
     CheckpointId, CheckpointManifest, ContextBackend, ContextError, EventId, RunCompletionStatus,
     SessionEvent, SessionId, SessionLogEntry,
 };
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem};
 use houyicoder_resilience::Retry;
@@ -346,11 +347,13 @@ impl ContextBackend for RefusesViews {
 struct UnreachableMemory;
 
 impl MemoryProvider for UnreachableMemory {
-    fn add(
+    fn write_in_scope(
         &self,
-        _entry: houyicoder_context::MemoryEntry,
-    ) -> Result<(), houyicoder_context::MemoryError> {
-        Ok(())
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
 }
 

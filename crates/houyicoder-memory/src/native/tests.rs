@@ -107,7 +107,11 @@ fn test_rank_prefers_more_hits() {
 fn test_add_then_rank() {
     let provider = KeywordRecallProvider::new();
     provider
-        .add(entry("k", "documented fox behavior", MemoryType::Feedback))
+        .write_in_scope(
+            entry("k", "documented fox behavior", MemoryType::Feedback),
+            MemoryScope::Auto,
+            None,
+        )
         .unwrap();
     let out = provider.rank_candidates("fox", &HashSet::new());
     assert_eq!(out.len(), 1);
@@ -120,7 +124,7 @@ fn test_show_reads_back_entry() {
     let provider = KeywordRecallProvider::new();
     let e = entry("k", "alpha fox body", MemoryType::Project);
     let expected_tokens = e.tokens;
-    provider.add(e).unwrap();
+    provider.write_in_scope(e, MemoryScope::Auto, None).unwrap();
     let out = provider.show_memory("k").expect("stored entry reads back");
     assert_eq!(out.tokens, expected_tokens);
     assert_eq!(out.content, "alpha fox body");

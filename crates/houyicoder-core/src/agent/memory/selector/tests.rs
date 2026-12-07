@@ -1,8 +1,9 @@
 //! Tests for this module.
 
 use super::*;
+use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_async::PFut;
-use houyicoder_context::{MemoryError, MemoryScope, MemoryType};
+use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope, MemoryType};
 use std::collections::HashSet;
 use std::future::pending;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -121,8 +122,13 @@ impl MemoryProvider for BodyStore {
     fn show_memory(&self, key: &str) -> Option<MemoryEntry> {
         self.entries.iter().find(|e| e.key == key).cloned()
     }
-    fn add(&self, _entry: MemoryEntry) -> Result<(), MemoryError> {
-        Ok(())
+    fn write_in_scope(
+        &self,
+        _entry: MemoryEntry,
+        _scope: MemoryScope,
+        _session_id: Option<&str>,
+    ) -> Result<MemoryWriteOutcome, MemoryError> {
+        Ok(MemoryWriteOutcome::Created)
     }
     fn rank_candidates(&self, _q: &str, _s: &HashSet<String>) -> Vec<MemoryRankHit> {
         Vec::new()

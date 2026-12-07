@@ -470,8 +470,8 @@ impl MemoryProvider for MarkdownMemoryProvider {
         self.read_recall_stats_impl()
     }
 
-    fn record_recall_hits(&self, keys: &[String]) {
-        self.record_recall_hits_impl(keys);
+    fn record_recall_hits(&self, keys: &[String], session_id: Option<&str>) {
+        self.record_recall_hits_impl(keys, session_id);
     }
 
     fn record_gate_violation(&self, key: &str) {
@@ -570,31 +570,11 @@ impl MemoryProvider for MarkdownMemoryProvider {
         hits
     }
 
-    fn add(&self, entry: MemoryEntry) -> Result<(), MemoryError> {
-        self.add_if_changed(entry).map(|_| ())
-    }
-
-    fn add_if_changed(&self, mut entry: MemoryEntry) -> Result<MemoryWriteOutcome, MemoryError> {
-        let _guard = self.write_lock.lock().expect("write lock poisoned");
-        entry.key = sanitize_key(&entry.key)?;
-        validate_index_key(&entry.key)?;
-        let root = self.write_root().to_path_buf();
-        self.add_if_changed_in_root(&root, &entry)
-    }
-
-    /// Write a new memory entry into a specific storage scope. Used by the
-    /// forked consolidation dream to refresh a project-scope entry in place
-    /// rather than writing a competing auto-scope copy that would shadow the
-    /// explicit version by newest-mtime (the dedup divergence the charter
-    /// audit flagged). Closes the auto-shadows-explicit edge case.
-    fn add_in_scope(&self, entry: MemoryEntry, scope: MemoryScope) -> Result<(), MemoryError> {
-        self.add_in_scope_if_changed(entry, scope).map(|_| ())
-    }
-
-    fn add_in_scope_if_changed(
+    fn write_in_scope(
         &self,
         mut entry: MemoryEntry,
         scope: MemoryScope,
+        _session_id: Option<&str>,
     ) -> Result<MemoryWriteOutcome, MemoryError> {
         let _guard = self.write_lock.lock().expect("write lock poisoned");
         entry.key = sanitize_key(&entry.key)?;
@@ -605,7 +585,7 @@ impl MemoryProvider for MarkdownMemoryProvider {
             ));
         }
         let root = self.root_for_scope(scope).to_path_buf();
-        self.add_if_changed_in_root(&root, &entry)
+        self.write_in_root(&root, &entry)
     }
 
     /// Promote a topic into the project scope; idempotent.
@@ -623,8 +603,9 @@ impl MemoryProvider for MarkdownMemoryProvider {
         entry: MemoryEntry,
         scope: MemoryScope,
         replaces: &[String],
+        session_id: Option<&str>,
     ) -> Result<MemoryWriteOutcome, MemoryError> {
-        self.replace_in_scope_impl(entry, scope, replaces)
+        self.replace_in_scope_impl(entry, scope, replaces, session_id)
     }
 
     fn archive_memory(
@@ -665,7 +646,7 @@ impl MarkdownMemoryProvider {
     /// as drift rather than undone: the next rebuild regenerates the index
     /// from the topic files. Removing or restoring the topic because derived
     /// data failed would delete a record the user just made.
-    fn add_if_changed_in_root(
+    fn write_in_root(
         &self,
         root: &Path,
         entry: &MemoryEntry,
