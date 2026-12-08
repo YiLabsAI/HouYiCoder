@@ -10,9 +10,7 @@
 //! testable in isolation.
 
 use crate::records::ToolOutcome;
-use crate::selection::{
-    TAG_DIFF_ADD, TAG_DIFF_BORDER, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_PLAIN,
-};
+use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_PLAIN};
 use crate::transcript::markdown::{highlighter_for_path, syn_to_ratatui, syntax_set};
 use crate::view::word_diff::WordDiffPart;
 use crate::view::{ERROR_RED, SUCCESS_GREEN};
@@ -350,8 +348,7 @@ fn render_diff_plan(
         .max()
         .unwrap_or(1)
         .max(1);
-    let mut out = Vec::with_capacity(plan.len() + 2);
-    let mut framed = false;
+    let mut out = Vec::with_capacity(plan.len());
     for row in plan.iter() {
         match row.kind {
             PlanKind::Summary => {
@@ -367,11 +364,6 @@ fn render_diff_plan(
                     Some(call_id.to_string()),
                     None,
                 ));
-                // Open the dashed frame below the summary line — the diff
-                // block (hunks + gaps) sits inside a dashed frame
-                // (dashed top + bottom, no left/right borders).
-                out.push((TAG_DIFF_BORDER, String::new(), None, None, None));
-                framed = true;
             }
             PlanKind::Gap => {
                 // Dim "..." between hunks — the intersperse
@@ -408,10 +400,6 @@ fn render_diff_plan(
             }
         }
     }
-    if framed {
-        // Close the dashed frame below the last diff row.
-        out.push((TAG_DIFF_BORDER, String::new(), None, None, None));
-    }
     out
 }
 
@@ -429,9 +417,9 @@ pub(crate) fn result_row_count(body: &str, expanded: bool, is_diff: bool, width:
     result_body_rows(body, "", None, expanded, is_diff, width).len()
 }
 
-/// Render a diff row: the marker + line-number gutter is colored by tag
-/// (additions green, removals red, the inter-hunk gap + border dim). The
-/// gutter is found via diff_gutter_skip (sigil at col 0). Additions and
+/// Render a diff row where the marker and line-number gutter are colored by
+/// tag with additions green, removals red, and the inter-hunk gap dim. The
+/// gutter is found via diff_gutter_skip with sigil at col 0. Additions and
 /// removals also carry a tinted background across the WHOLE pane width
 /// (a trailing run of bg-styled spaces pads the row so a changed line
 /// reads as a solid green/red bar — the space-repeat fill).
@@ -476,12 +464,6 @@ fn diff_row_with(
     highlighter: Option<&mut HighlightLines<'static>>,
 ) -> Line<'static> {
     let dim = Style::new().fg(Color::DarkGray);
-    // The dashed frame border (top + bottom of a structured-diff block):
-    // a full-width dim dashed line, no gutter, no background.
-    if tag == TAG_DIFF_BORDER {
-        let line = "┄".repeat(usize::from(width).max(1));
-        return Line::from(Span::styled(line, dim));
-    }
     let green = Style::new().fg(SUCCESS_GREEN).bg(Color::Rgb(28, 38, 32));
     let red = Style::new().fg(ERROR_RED).bg(Color::Rgb(42, 28, 32));
     // Darker, more-saturated word backgrounds so a changed word stands out

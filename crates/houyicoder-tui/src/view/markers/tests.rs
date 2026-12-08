@@ -447,25 +447,23 @@ fn test_plan_non_diff_none() {
 fn test_diff_rows_numbered() {
     let body = "Added 1 line, removed 1 line\n@@ -2,3 +2,3 @@\n ctx\n-old\n+new";
     let rows = result_body_rows(body, "c1", Some(ToolOutcome::Success), true, true, 80);
-    // expanded: summary + top border + 3 diff rows + bottom border.
-    assert_eq!(rows.len(), 6);
+    // expanded has summary plus three diff rows without border rows.
+    assert_eq!(rows.len(), 4);
     assert_eq!(
         rows[0].1,
         format!("{}Added 1 line, removed 1 line", gutter_prefix())
     );
     assert_eq!(rows[0].0, TAG_PLAIN);
-    assert_eq!(rows[1].0, TAG_DIFF_BORDER);
     // Context row: marker(space) + sep + num + sep, TAG_DIFF_CTX so the
     // copy path strips the gutter (clean-code copy, like add/remove).
-    assert_eq!(rows[2].0, TAG_DIFF_CTX);
-    assert_eq!(rows[2].1, "  2 ctx");
+    assert_eq!(rows[1].0, TAG_DIFF_CTX);
+    assert_eq!(rows[1].1, "  2 ctx");
     // Removal: num 3, '-' sigil.
-    assert_eq!(rows[3].0, TAG_DIFF_DEL);
-    assert_eq!(rows[3].1, "- 3 old");
+    assert_eq!(rows[2].0, TAG_DIFF_DEL);
+    assert_eq!(rows[2].1, "- 3 old");
     // Addition: num 3, '+' sigil.
-    assert_eq!(rows[4].0, TAG_DIFF_ADD);
-    assert_eq!(rows[4].1, "+ 3 new");
-    assert_eq!(rows[5].0, TAG_DIFF_BORDER);
+    assert_eq!(rows[3].0, TAG_DIFF_ADD);
+    assert_eq!(rows[3].1, "+ 3 new");
 }
 
 /// A diff content line that fits the wrap budget renders on ONE row — the
@@ -480,13 +478,13 @@ fn test_diff_wrap_budget_matches() {
     let content = "x".repeat(36);
     let body = format!("Added 1 line\n@@ -1 +1 @@\n+{content}");
     let rows = result_body_rows(&body, "c1", Some(ToolOutcome::Success), true, true, 40);
-    // summary + top border + 1 add row + bottom border (no wrapped continuation).
+    // summary plus one add row without border rows or wrapped continuation.
     assert_eq!(
         rows.len(),
-        4,
+        2,
         "a line that fits the budget must not wrap: {rows:?}"
     );
-    let add_row = &rows[2].1;
+    let add_row = &rows[1].1;
     assert_eq!(add_row.as_str(), format!("+ 1 {content}"));
     // Display width of the rendered row must not exceed the pane width.
     let w = UnicodeWidthStr::width(add_row.as_str());
@@ -498,10 +496,10 @@ fn test_diff_wrap_budget_matches() {
 fn test_diff_gap_between_hunks() {
     let body = "Added 2 lines\n@@ -1 +1 @@\n+a\n@@ -10 +10 @@\n+b";
     let rows = result_body_rows(body, "c1", None, true, true, 80);
-    // summary + top border + add(a) + gap + add(b) + bottom border.
-    assert_eq!(rows.len(), 6);
-    assert_eq!(rows[3].0, TAG_DIFF_HUNK);
-    assert_eq!(rows[3].1, "..."); // dim gap, not the @@ header
+    // summary plus first add row plus gap plus second add row.
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[2].0, TAG_DIFF_HUNK);
+    assert_eq!(rows[2].1, "..."); // dim gap, not the @@ header
 }
 
 /// A diff body renders in full (no line cap — a
@@ -514,11 +512,10 @@ fn test_diff_gap_between_hunks() {
 #[test]
 fn test_diff_collapses_and_counts() {
     let body = "Added 4 lines\n@@ -1 +1 @@\n+a\n@@ -2 +2 @@\n+b\n@@ -3 +3 @@\n+c\n@@ -4 +4 @@\n+d";
-    // plan (is_diff=true): summary + top border + add + gap + add + gap + add
-    // + gap + add + bottom border = 10. Diffs render full (no COLLAPSE_SHOW),
-    // so expanded=false == expanded=true.
+    // diff plan has summary plus add rows and hunk gaps for eight total rows.
+    // diffs render full without a collapse hint so expanded states match.
     let rows = result_body_rows(body, "c1", None, false, true, 80);
-    assert_eq!(rows.len(), 10); // full diff, no collapse hint
+    assert_eq!(rows.len(), 8); // full diff, no collapse hint
     assert!(
         !rows.iter().any(|r| r
             .1
@@ -526,8 +523,8 @@ fn test_diff_collapses_and_counts() {
         "no collapse hint for a diff: {:?}",
         rows.iter().map(|r| &r.1).collect::<Vec<_>>()
     );
-    assert_eq!(result_row_count(body, false, true, 80), 10);
-    assert_eq!(result_row_count(body, true, true, 80), 10);
+    assert_eq!(result_row_count(body, false, true, 80), 8);
+    assert_eq!(result_row_count(body, true, true, 80), 8);
     // Count==render invariant, both is_diff branches, both expand states.
     for expanded in [false, true] {
         for is_diff in [false, true] {
@@ -557,9 +554,8 @@ fn test_count_render_no_drift() {
         result_body_rows(body, "c1", None, true, false, 80).len(),
         "is_diff=false + @@ body must not drift count vs render"
     );
-    // is_diff=true → diff plan: summary + top border + add + gap + add +
-    // bottom border = 6 (@@ consumed).
-    assert_eq!(result_row_count(body, true, true, 80), 6);
+    // diff plan has summary plus add rows and hunk gaps without header rows.
+    assert_eq!(result_row_count(body, true, true, 80), 4);
     assert_eq!(
         result_row_count(body, true, true, 80),
         result_body_rows(body, "c1", None, true, true, 80).len(),
@@ -941,4 +937,18 @@ fn test_diff_string_spans_lines() {
         quoted, alone,
         "inside the raw string the query is not read as code"
     );
+}
+
+/// Unified diffs end with a trailing newline and may carry backslash no-newline
+/// markers; neither may emit a spurious numbered context row or shift line
+/// numbers of the following additions.
+#[test]
+fn test_diff_trailing_newline_skipped() {
+    let body = "Added 1 line, removed 1 line\n@@ -10,1 +10,1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n";
+    let rows = result_body_rows(body, "c1", Some(ToolOutcome::Success), true, true, 80);
+    assert_eq!(rows.len(), 3, "summary + remove + add only: {rows:?}");
+    assert_eq!(rows[1].0, TAG_DIFF_DEL);
+    assert_eq!(rows[1].1, "- 10 old");
+    assert_eq!(rows[2].0, TAG_DIFF_ADD);
+    assert_eq!(rows[2].1, "+ 10 new");
 }

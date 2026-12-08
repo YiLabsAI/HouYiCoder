@@ -15,7 +15,7 @@ use crate::selection::region::{
     RegionIntent, clear_stale_click, edge_scroll_if_at_edge, paint_overlay,
 };
 use crate::selection::{
-    CopyReceipt, CopyReport, Selection, TAG_DIFF_BORDER, TAG_DIFF_HUNK, TAG_PLAIN, snap_to_glyphs,
+    CopyReceipt, CopyReport, Selection, TAG_DIFF_HUNK, TAG_PLAIN, TAG_SPINNER, snap_to_glyphs,
 };
 use crate::state::App;
 use crate::test_harness::{render_text, working_app};
@@ -30,16 +30,16 @@ fn sel_with(anchor: (u16, usize), focus: (u16, usize)) -> Selection {
     }
 }
 
-/// A drag that crosses a diff's border and hunk gap keeps one continuous
-/// highlight: those rows carry no copyable text, but they are still painted.
-/// Copying them out is the extraction step's job, not the paint step's.
+/// A drag that crosses a non-content row and hunk gap keeps one continuous
+/// highlight because those rows carry no copyable text but are still painted.
+/// Copying them out is the extraction step job, not the paint step job.
 #[test]
 fn test_overlay_covers_diff() {
     let rect = Rect::new(0, 0, 10, 4);
     let mut buf = Buffer::empty(rect);
     let rows = vec![
         (TAG_PLAIN, "one".to_string()),
-        (TAG_DIFF_BORDER, String::new()),
+        (TAG_SPINNER, String::new()),
         (TAG_DIFF_HUNK, "...".to_string()),
         (TAG_PLAIN, "two".to_string()),
     ];

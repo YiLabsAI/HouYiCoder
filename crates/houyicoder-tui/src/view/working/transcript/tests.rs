@@ -1107,3 +1107,59 @@ fn test_snapshot_survives_frame_stage() {
         "a stage cycle that clears the layout still stitches the same rows"
     );
 }
+
+/// An edit diff sits directly beneath its summary row with no blank border row
+/// above or below, ignores trailing diff newlines and no-newline markers when
+/// numbering lines, and separates from the following block by exactly one
+/// blank spacer row.
+#[test]
+fn test_diff_block_single_spacer() {
+    let mut app = working_app();
+    let body = "Added 1 line, removed 1 line\n@@ -10,1 +10,1 @@\n-old line\n\\ No newline at end of file\n+new line\n\\ No newline at end of file\n";
+    app.sessions
+        .current
+        .transcript
+        .push(diff_result("c1", "file.txt", body));
+    app.sessions.current.transcript.push(bash_call("echo next"));
+    app.sessions.current.transcript.bump_revision();
+
+    let out = render_text(&app, 80, 24);
+    let rows: Vec<&str> = out.lines().collect();
+
+    let summary_idx = rows
+        .iter()
+        .position(|r| r.contains("Added 1 line, removed 1 line"))
+        .expect("diff summary rendered");
+    let remove_idx = rows
+        .iter()
+        .position(|r| r.contains("- 10 old line"))
+        .expect("removed line rendered at line 10");
+    let add_idx = rows
+        .iter()
+        .position(|r| r.contains("+ 10 new line"))
+        .expect("added line rendered at line 10 without marker offset");
+    let next_idx = rows
+        .iter()
+        .position(|r| r.contains("Bash(echo next)"))
+        .expect("following block rendered");
+
+    assert_eq!(
+        remove_idx,
+        summary_idx + 1,
+        "no blank row between diff summary and first diff row:\n{out}"
+    );
+    assert_eq!(
+        add_idx,
+        remove_idx + 1,
+        "no-newline marker must not occupy a numbered row between remove and add:\n{out}"
+    );
+    assert_eq!(
+        next_idx - add_idx - 1,
+        1,
+        "exactly one blank spacer row between the last diff row and the next block:\n{out}"
+    );
+    assert!(
+        rows[add_idx + 1].trim().is_empty(),
+        "the separator row is blank:\n{out}"
+    );
+}

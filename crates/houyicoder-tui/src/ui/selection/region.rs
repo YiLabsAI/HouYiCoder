@@ -643,7 +643,7 @@ impl Region for StatusRegion<'_> {
 /// Paint a solid selection background over the region's cells. The range is
 /// walked in CONTENT-row space and mapped to screen rows through scroll_top
 /// (the transcript's offset; 0 for a pane, which is screen-space). Every row
-/// in the range is painted, including diff borders and hunk gaps, so the
+/// in the range is painted, including hunk gaps, so the
 /// highlight stays one continuous block; the rows that carry no copyable text
 /// are filtered when the selection is extracted, not here. Endpoint columns
 /// stay tied to their own rows. Applied after the view draw, before the

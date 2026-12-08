@@ -69,7 +69,7 @@ pub(super) struct PlanRow {
 /// the body carries no @@ hunk header (not a structured diff body) so the
 /// caller falls back to plain line-by-line rendering.
 pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
-    let mut lines = body.split('\n');
+    let mut lines = body.trim_end_matches('\n').split('\n');
     let summary = lines.next()?.to_string();
     let mut hunks: Vec<DiffHunk> = Vec::new();
     let mut cur: Option<DiffHunk> = None;
@@ -97,15 +97,19 @@ pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
             });
             continue;
         }
+        if line.starts_with('\\') {
+            // Skip unified diff no-newline markers so they do not advance
+            // line counters or render as numbered source lines.
+            continue;
+        }
         let hunk = cur.as_mut()?;
         let (kind, text) = if let Some(t) = line.strip_prefix('+') {
             (DiffKind::Add, t.to_string())
         } else if let Some(t) = line.strip_prefix('-') {
             (DiffKind::Remove, t.to_string())
         } else {
-            // Context line (leading space) and the "\ No newline at end of
-            // file" marker: strip the leading sigil char; a bare-empty context
-            // line stays "".
+            // Context lines lead with space. Strip the leading sigil char while a
+            // bare-empty context line stays empty.
             (DiffKind::Context, line.get(1..).unwrap_or("").to_string())
         };
         hunk.lines.push((kind, text));

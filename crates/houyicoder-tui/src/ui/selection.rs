@@ -53,21 +53,16 @@ pub const TAG_WIDGET: u8 = 9;
 /// context rows the same way it does add/remove rows (the gutter is wrapped
 /// in a no-select span so fullscreen copy yields clean code).
 pub const TAG_DIFF_CTX: u8 = 10;
-/// A top or bottom dashed border row framing a structured-diff block (a
-/// dashed frame: dashed top + bottom, no left/right). Non-content
-/// chrome — copy/selection skips it, and diff_row paints it as a full-width
-/// dim dashed line.
-pub const TAG_DIFF_BORDER: u8 = 11;
 
-/// True when the row tag marks a non-content row (spinner, widget-painted,
-/// the inter-hunk gap, or a diff border): no selection starts or snaps on
+/// True when the row tag marks a non-content row such as a spinner,
+/// widget-painted row, or the inter-hunk gap. No selection starts or snaps on
 /// one, and copy drops it. The overlay paints these rows like any other, so
 /// a range that spans one keeps one unbroken highlight. A fold summary
 /// (TAG_FOLD) is NOT here: its text is selectable so a user can copy the
 /// chip summary, and the toggle is dispatched on a clean release instead of
 /// swallowing the press.
 pub fn is_non_selectable(tag: u8) -> bool {
-    tag == TAG_SPINNER || tag == TAG_WIDGET || tag == TAG_DIFF_HUNK || tag == TAG_DIFF_BORDER
+    tag == TAG_SPINNER || tag == TAG_WIDGET || tag == TAG_DIFF_HUNK
 }
 
 /// The number of leading display columns to skip when copying a structured-
