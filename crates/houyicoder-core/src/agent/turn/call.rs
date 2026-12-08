@@ -8,9 +8,8 @@ use houyicoder_protocol::llm::{
     CompletionResponse, EffortLevel, LlmEvent, ModelSettings, ProviderError, Usage,
 };
 
-use crate::agent::compaction::{CompactionSuppression, SuppressionCause};
+use crate::agent::compaction::SuppressionCause;
 use crate::agent::context::AssembledContext;
-use crate::agent::economy::{economy_decision, estimate_compaction};
 use crate::agent::model_window::{
     conservative_input_tokens, fill_omitted_usage, record_learned_context_window,
 };
@@ -222,33 +221,31 @@ impl Runner {
                 // How many turns the run can still take; the economy gate below
                 // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);
-                // Compact proactively when the remaining turns let the
-                // rewrite and summarizer cost pay back in cache-read
-                // savings, before the ceiling makes the view expensive.
-                let cost = self.cost_model.cost();
-                if conservative_input_tokens > window / 2
-                    && remaining > 0
-                    && !economy_fired_this_turn
-                    && self.compaction_suppression() == CompactionSuppression::None
+                // Compact proactively when the view crossed a watermark and
+                // the rewrite pays back; past the hard watermark it compacts
+                // whatever the estimate says.
+                if !economy_fired_this_turn
+                    && self.proactive_compaction_due(
+                        conservative_input_tokens,
+                        window,
+                        remaining,
+                        assembled.measurement.retained_context_tokens(),
+                    )
                 {
-                    let estimate = estimate_compaction(conservative_input_tokens, remaining as u64);
-                    let decision = economy_decision(estimate, &cost);
-                    if decision.compact {
-                        // Mark fired before the await so a re-entry after
-                        // continue cannot re-fire (the compact itself is
-                        // abortable; a cancel returns Ok(None) first).
-                        economy_fired_this_turn = true;
-                        let progress = tokio::select! {
-                            biased;
-                            _ = token.cancelled() => return Ok(call),
-                            _ = turn_token.cancelled() => return Ok(call),
-                            p = self.compress(session) => p?,
-                        };
-                        if progress {
-                            // Time the rebuilt request, not the compaction.
-                            request_clock = RequestClock::start();
-                            continue 'outer;
-                        }
+                    // Mark fired before the await so a re-entry after
+                    // continue cannot re-fire (the compact itself is
+                    // abortable; a cancel returns Ok(None) first).
+                    economy_fired_this_turn = true;
+                    let progress = tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Ok(call),
+                        _ = turn_token.cancelled() => return Ok(call),
+                        p = self.compress(session) => p?,
+                    };
+                    if progress {
+                        // Time the rebuilt request, not the compaction.
+                        request_clock = RequestClock::start();
+                        continue 'outer;
                     }
                 }
                 if conservative_input_tokens > threshold {

@@ -1,7 +1,15 @@
 //! Tests for this module.
 
-use super::*;
+use std::sync::Arc;
+
 use houyicoder_api::cost_model::{AnthropicCostModel, CostModelProvider};
+use houyicoder_memory::InMemoryBackend;
+use houyicoder_session::SessionStore;
+
+use super::*;
+use crate::agent::runner_config::RunnerConfig;
+use crate::agent::{Runner, ToolRegistry};
+use crate::provider::test_support::FakeProvider;
 
 fn anthropic() -> ProviderCost {
     AnthropicCostModel.cost()
@@ -9,14 +17,38 @@ fn anthropic() -> ProviderCost {
 
 #[test]
 fn test_estimate_fold_ratio() {
-    // The estimate folds the assembled context by a third; the
-    // summarizer re-bills the folded span at input + a tenth at output.
-    let p = estimate_compaction(150_000, 10);
+    // After compaction the request is the static prompt plus the verbatim
+    // tail; the summarizer re-bills the folded span at input + a tenth at
+    // output.
+    let p = estimate_compaction(150_000, 10, 40_000);
     assert_eq!(p.old_tokens, 150_000);
-    assert_eq!(p.new_tokens, 50_000);
-    assert_eq!(p.summarizer_input_tokens, 100_000);
-    assert_eq!(p.summarizer_output_tokens, 10_000);
+    assert_eq!(p.new_tokens, 48_000, "static prompt plus the tail");
+    assert_eq!(p.summarizer_input_tokens, 102_000);
+    assert_eq!(p.summarizer_output_tokens, 10_200);
     assert_eq!(p.remaining_turns, 10);
+}
+
+/// A static prompt larger than the whole view leaves nothing to fold: the
+/// estimate never reports a new size above the old one.
+#[test]
+fn test_estimate_never_grows() {
+    let p = estimate_compaction(10_000, 10, 40_000);
+    assert_eq!(p.new_tokens, 10_000);
+    assert_eq!(p.summarizer_input_tokens, 0);
+}
+
+/// The proactive and hard watermarks scale with the window up to their caps,
+/// so a large window compacts earlier than half of it.
+#[test]
+fn test_watermarks_scale() {
+    assert_eq!(proactive_watermark(200_000), 100_000, "half a small window");
+    assert_eq!(hard_watermark(200_000), 100_000);
+    assert_eq!(
+        proactive_watermark(1_000_000),
+        PROACTIVE_COMPACT_TOKENS,
+        "the proactive cap"
+    );
+    assert_eq!(hard_watermark(1_000_000), HARD_COMPACT_TOKENS);
 }
 
 #[test]
@@ -74,8 +106,9 @@ fn test_economy_compacts_on_savings() {
         dec.rewrite_cost + dec.summarizer_cost
     );
     assert_eq!(dec.reason, EconomyReason::Economy);
-    // projected_savings = 0.9 × 120_000 × 10 = 1_080_000.
-    assert!((dec.projected_savings - 1_080_000.0).abs() < 1e-6);
+    // projected_savings = 0.1 × 120_000 × 10 = 120_000: the prefix was
+    // re-read from the cache, so removing it saves the cache-read rate.
+    assert!((dec.projected_savings - 120_000.0).abs() < 1e-6);
     // rewrite_cost = 1.25 × 30_000 = 37_500.
     assert!((dec.rewrite_cost - 37_500.0).abs() < 1e-6);
     // summarizer_cost = 30_000 × 1.0 + 2_000 × 5.0 = 40_000.
@@ -90,7 +123,7 @@ fn test_short_horizon_skips_breakeven() {
     // recover the rewrite but not the summary's own cost.
     let dec = economy_decision(
         CompactionEstimate {
-            old_tokens: 40_000,
+            old_tokens: 130_000,
             new_tokens: 30_000,
             remaining_turns: 5,
             summarizer_input_tokens: 10_000,
@@ -99,9 +132,9 @@ fn test_short_horizon_skips_breakeven() {
         &anthropic(),
     );
     assert!(!dec.compact, "savings below total cost should skip");
-    // projected_savings = 0.9 × 10_000 × 5 = 45_000; rewrite 37_500;
-    // summarizer 15_000; total 52_500. 45_000 < 52_500 → skip. The shrink
-    // (10_000) >= clear_at_least (8_333) so it is BelowBreakeven, not the
+    // projected_savings = 0.1 × 100_000 × 5 = 50_000; rewrite 37_500;
+    // summarizer 15_000; total 52_500. 50_000 < 52_500 → skip. The shrink
+    // (100_000) >= clear_at_least (75_000) so it is BelowBreakeven, not the
     // clear floor.
     assert_eq!(dec.reason, EconomyReason::BelowBreakeven);
 }
@@ -120,7 +153,7 @@ fn test_clear_at_least_derived() {
         },
         &anthropic(),
     );
-    let expected_clear = 37_500.0 / (0.9 * 10.0); // rewrite / (saving × remaining)
+    let expected_clear = 37_500.0 / (0.1 * 10.0); // rewrite / (rate × remaining)
     assert!(
         (dec.clear_at_least - expected_clear).abs() < 1e-6,
         "clear_at_least derived: {} vs {}",
@@ -144,8 +177,8 @@ fn test_thin_shrink_below_floor() {
         },
         &anthropic(),
     );
-    // shrink = 100; clear_at_least = 1.25×30_000 / (0.9×100) = 416.7.
-    // 100 < 416.7 → below the floor.
+    // shrink = 100; clear_at_least = 1.25×30_000 / (0.1×100) = 3_750.
+    // 100 < 3_750 → below the floor.
     assert!(!dec.compact, "thin shrink below clear floor should skip");
     assert_eq!(dec.reason, EconomyReason::BelowClearFloor);
 }
@@ -157,10 +190,10 @@ fn test_thin_shrink_below_floor() {
 /// its first turn.
 #[test]
 fn test_horizon_capped() {
-    let small = estimate_compaction(120_000, 10);
+    let small = estimate_compaction(120_000, 10, 0);
     assert_eq!(small.remaining_turns, 10, "a short horizon is priced as is");
 
-    let huge = estimate_compaction(120_000, 1_000);
+    let huge = estimate_compaction(120_000, 1_000, 0);
     assert_eq!(
         huge.remaining_turns, ECONOMY_HORIZON_CAP,
         "a limit of a thousand turns is not a thousand-turn payback window"
@@ -171,4 +204,39 @@ fn test_horizon_capped() {
     assert_eq!(small.old_tokens, huge.old_tokens);
     assert_eq!(small.new_tokens, huge.new_tokens);
     assert_eq!(small.summarizer_input_tokens, huge.summarizer_input_tokens);
+}
+
+/// A view past the hard watermark compacts without the estimate; below the
+/// proactive watermark nothing fires, and no turns left has nothing to pay.
+#[tokio::test]
+async fn test_proactive_gate_watermarks() {
+    let runner = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("done")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    // Past the hard watermark, with turns left, a large-window view compacts
+    // without the estimate having to say so.
+    assert!(runner.proactive_compaction_due(330_000, 1_000_000, 10, 10_000));
+    assert!(!runner.proactive_compaction_due(100_000, 1_000_000, 10, 10_000));
+    assert!(!runner.proactive_compaction_due(330_000, 1_000_000, 0, 10_000));
+    // A window at or below 440k has no estimate band: crossing half of it
+    // is already past the hard watermark.
+    assert!(runner.proactive_compaction_due(101_000, 200_000, 10, 10_000));
+    assert!(!runner.proactive_compaction_due(99_000, 200_000, 10, 10_000));
+    // A large window between the caps consults the estimate; this view
+    // cannot recover the summarizer cost, so it skips.
+    let estimate = estimate_compaction(250_000, 10, 10_000);
+    let expected = economy_decision(estimate, &anthropic()).compact;
+    assert_eq!(
+        runner.proactive_compaction_due(250_000, 1_000_000, 10, 10_000),
+        expected,
+        "the economy band runs the estimate"
+    );
+    runner.set_compaction_suppression(CompactionSuppression::Sticky);
+    assert!(
+        !runner.proactive_compaction_due(330_000, 1_000_000, 10, 10_000),
+        "a suppressed session does not compact"
+    );
 }

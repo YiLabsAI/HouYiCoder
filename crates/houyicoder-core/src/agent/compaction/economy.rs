@@ -15,6 +15,9 @@
 
 use houyicoder_api::cost_model::ProviderCost;
 
+use crate::agent::Runner;
+use crate::agent::compaction::CompactionSuppression;
+
 /// The projected size of the assembled context AFTER a compaction (the
 /// verbatim tail + the summary). The economy decision runs BEFORE the
 /// compaction, so the caller estimates this. A rough estimate is fine —
@@ -83,18 +86,50 @@ pub enum EconomyReason {
 /// a reader would recognise rather than to a configuration number.
 pub const ECONOMY_HORIZON_CAP: u64 = 50;
 
-/// Build a compaction estimate from the current input-token count +
-/// remaining turns. The post-compact size is a fold-ratio heuristic (the
-/// verbatim tail is roughly a third of the assembled context); the
-/// summarizer cost is the folded span re-billed at input + a tenth at
-/// output. Rough but conservative — an over-estimate under-counts
-/// savings, leaning toward skipping (safe; the ceiling gate still fires
-/// if the view keeps growing).
+/// The context the proactive watermark allows before a compaction is
+/// considered, whatever the window.
+pub const PROACTIVE_COMPACT_TOKENS: u32 = 220_000;
+
+/// The context past which a large-window session compacts regardless of the
+/// economy estimate.
+pub const HARD_COMPACT_TOKENS: u32 = 320_000;
+
+/// The verbatim tail a compaction leaves behind, in tokens. The tail keeps
+/// the recent rounds; the rest of the request is the static prompt.
+pub const POST_COMPACT_TAIL_TOKENS: u32 = 8_000;
+
+/// The size at which the economy gate considers a compaction.
+///
+/// For a window of 440 thousand tokens or less this equals the hard
+/// watermark: half such a window is already past the cap, so crossing it
+/// compacts without the estimate. The estimate only has a band on larger
+/// windows, where the caps stay below half the window.
+pub fn proactive_watermark(window: u32) -> u32 {
+    (window / 2).min(PROACTIVE_COMPACT_TOKENS)
+}
+
+/// The size at which a large-window session compacts regardless of cost.
+pub fn hard_watermark(window: u32) -> u32 {
+    (window / 2).min(HARD_COMPACT_TOKENS)
+}
+
+/// Build a compaction estimate from the current input-token count, the
+/// remaining turns, and the tokens the static prompt keeps. After compaction
+/// the request holds the static prompt and the verbatim tail; the summarizer
+/// re-bills the folded span at input plus a tenth at output. Rough but
+/// conservative: an over-estimate of the new size under-counts savings,
+/// leaning toward skipping.
 ///
 /// The horizon is capped here rather than at the call site so every caller
 /// prices the same future.
-pub fn estimate_compaction(current_input_tokens: u32, remaining_turns: u64) -> CompactionEstimate {
-    let projected_new = current_input_tokens / 3;
+pub fn estimate_compaction(
+    current_input_tokens: u32,
+    remaining_turns: u64,
+    static_overhead_tokens: u32,
+) -> CompactionEstimate {
+    let projected_new = static_overhead_tokens
+        .saturating_add(POST_COMPACT_TAIL_TOKENS)
+        .min(current_input_tokens);
     let folded = current_input_tokens.saturating_sub(projected_new);
     CompactionEstimate {
         old_tokens: current_input_tokens as u64,
@@ -107,15 +142,16 @@ pub fn estimate_compaction(current_input_tokens: u32, remaining_turns: u64) -> C
 
 /// Decide whether a compaction is economically worthwhile given the
 /// estimate + the provider's cost rates. The decision uses:
-/// - projected_savings = cache_read_rate × (old − new) × remaining_turns
-///   (the cached prefix is re-read at the discount each remaining turn
-///   instead of re-billed at base).
+/// - projected_savings = cache_read_rate × (old − new) × remaining_turns:
+///   in a working session the prefix is re-read from the cache each turn,
+///   so removing it saves the discounted read, not the base read. Pricing
+///   the saving at the base rate overstated it by the cache discount.
 /// - rewrite_cost = cache_write_rate × new (re-writing the compacted prefix
 ///   at the write premium).
 /// - summarizer_cost = summarizer_input × input_rate + summarizer_output ×
 ///   output_rate (the LLM call to produce the summary).
-/// - clear_at_least = rewrite_cost / (cache_read_saving_per_token ×
-///   remaining_turns) — DERIVED, so it stays consistent with the breakeven.
+/// - clear_at_least = rewrite_cost / (cache_read_rate × remaining_turns),
+///   derived from the same rates so it cannot disagree with the breakeven.
 ///
 /// The gate is conservative: any under-estimate of savings (a high new, a
 /// short horizon) leans toward Skip, which is safe (the ceiling trigger still
@@ -148,9 +184,9 @@ pub fn economy_decision(estimate: CompactionEstimate, cost: &ProviderCost) -> Ec
         };
     }
 
-    // The savings: the cleared prefix is re-read cached (at the discount)
-    // instead of base-billed, each remaining turn.
-    let cache_read_saving = cost.cache_read_saving_per_token();
+    // The savings: the cleared prefix is re-read from the cache each
+    // remaining turn, so the removed reads cost the cache-read rate.
+    let cache_read_saving = cost.cache_read;
     let projected_savings = cache_read_saving * shrink * remaining;
     // The rewrite: re-writing the compacted prefix at the write premium.
     let rewrite_cost = cost.cache_write_5m * new;
@@ -160,7 +196,11 @@ pub fn economy_decision(estimate: CompactionEstimate, cost: &ProviderCost) -> Ec
     // The clear_at_least floor: the minimum shrink that breaks even on the
     // rewrite cost over the horizon. DERIVED from the same rates so it
     // cannot disagree with the breakeven gate.
-    let clear_at_least = (rewrite_cost / (cache_read_saving * remaining)).max(0.0);
+    let clear_at_least = if cache_read_saving > 0.0 {
+        (rewrite_cost / (cache_read_saving * remaining)).max(0.0)
+    } else {
+        f64::INFINITY
+    };
 
     let compact = projected_savings > total_cost && shrink >= clear_at_least;
     let reason = if !compact {
@@ -187,6 +227,35 @@ pub fn economy_decision(estimate: CompactionEstimate, cost: &ProviderCost) -> Ec
 fn summarizer_cost(estimate: CompactionEstimate, cost: &ProviderCost) -> f64 {
     (estimate.summarizer_input_tokens as f64) * cost.input
         + (estimate.summarizer_output_tokens as f64) * cost.output
+}
+
+impl Runner {
+    /// Whether this request should compact before it is sent: past the
+    /// proactive watermark with turns left, when the view crossed the hard
+    /// watermark or the economy estimate says the rewrite pays back.
+    pub(crate) fn proactive_compaction_due(
+        &self,
+        conservative_input_tokens: u32,
+        window: u32,
+        remaining_turns: u32,
+        static_overhead_tokens: u32,
+    ) -> bool {
+        if conservative_input_tokens <= proactive_watermark(window)
+            || remaining_turns == 0
+            || self.compaction_suppression() != CompactionSuppression::None
+        {
+            return false;
+        }
+        if conservative_input_tokens > hard_watermark(window) {
+            return true;
+        }
+        let estimate = estimate_compaction(
+            conservative_input_tokens,
+            u64::from(remaining_turns),
+            static_overhead_tokens,
+        );
+        economy_decision(estimate, &self.cost_model.cost()).compact
+    }
 }
 
 #[cfg(test)]

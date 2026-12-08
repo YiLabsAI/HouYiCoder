@@ -24,7 +24,7 @@ pub(crate) mod turn;
 pub mod worktree;
 
 pub(crate) use append::reducer;
-pub(crate) use compaction::{backbone, economy, manifest};
+pub(crate) use compaction::{backbone, manifest};
 pub(crate) use context::prompt::cache::PromptHash;
 pub(crate) use context::{cache_liveness, cas_views, prompt, selection, turn_group};
 pub use inference::{effort, model_window};

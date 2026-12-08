@@ -122,6 +122,17 @@ impl ContextMeasurement {
         self.sections.iter().map(|s| s.tokens).sum()
     }
 
+    /// The tokens a compaction keeps outside the messages: the system prompt,
+    /// tools, memory, and skills, all of which are re-injected after the
+    /// boundary.
+    pub fn retained_context_tokens(&self) -> u32 {
+        self.sections
+            .iter()
+            .filter(|section| !matches!(section.kind, SectionKind::Messages))
+            .map(|section| section.tokens)
+            .sum()
+    }
+
     /// Build the /context categories and proportional grid.
     pub fn breakdown(&self, model: &str, context_window: u32) -> ContextBreakdown {
         let total: u32 = self.token_count();
