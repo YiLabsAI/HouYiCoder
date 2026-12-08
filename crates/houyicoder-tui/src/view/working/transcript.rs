@@ -32,10 +32,11 @@ use crate::selection::{
 use crate::state::App;
 use crate::state::enums::LiveBlock;
 use crate::toggle_hint::ToggleHint;
+use crate::ui::render_cache::{ToolCacheKey, resolve_pre};
 use crate::view::context_view;
 use crate::view::line_wrap::truncate_width;
 use crate::view::line_wrap::wrap_line;
-use crate::view::markers::{diff_row, diff_rows, styled_row};
+use crate::view::markers::{diff_row, styled_row};
 use crate::view::spinner::{spinner_line, stall_intensity, stall_intensity_reasoning};
 use ratatui::buffer::CellDiffOption;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -193,10 +194,17 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
                 .and_then(|f| f.as_ref())
                 .map(|k| exp_groups.contains(k) || subagents.contains(k))
                 .unwrap_or(false);
+            // Resolve the row's styled line. A deferred diff row colours its
+            // block on first reach here (once per block, then cached), so the
+            // expensive grammar pass runs only for diff rows the viewport
+            // shows. The resolved line, ready or diff, enters the same branch
+            // as a plain pre-rendered line, so search highlighting and the
+            // expanded-block background apply to it exactly as before.
+            let pre = resolve_pre(&app.ui.renderer.lines, pre);
             match pre {
                 Some(line) => {
                     let base = if q.is_empty() {
-                        line.clone()
+                        line
                     } else {
                         highlighted_line(r, q, is_current)
                     };
@@ -326,30 +334,29 @@ pub(crate) fn push_line_rows(
             .lines
             .borrow_mut()
             .tool_rows(&body, call_id, outcome, expanded, is_diff, width);
-        // One block, one grammar: a comment or string opened on one row decides
-        // how the rows after it read.
-        let diff_input: Vec<_> = rows
-            .iter()
-            .filter(|(tag, ..)| matches!(*tag, DIFF_ADD | DIFF_DEL | DIFF_HUNK | DIFF_CTX))
-            .map(|(tag, text, _, _, word)| (*tag, text.clone(), word.clone()))
-            .collect();
-        let mut coloured = diff_rows(&diff_input, width, lang).into_iter();
+        // Diff rows defer their colour to the draw: each carries the block key
+        // and its index among the block's diff rows, so the expensive per-block
+        // syntax colour runs once when a row of this block reaches the
+        // viewport, not on every rebuild. Non-diff rows carry no pre-rendered
+        // line and style by tag.
+        let block_key = ToolCacheKey::new(&body, call_id, outcome, expanded, is_diff, width);
+        let lang_owned = lang.map(str::to_string);
+        let mut diff_index: u32 = 0;
         for (tag, text, oc, cid, _word) in rows {
-            let pre = if matches!(tag, DIFF_ADD | DIFF_DEL | DIFF_HUNK | DIFF_CTX) {
-                coloured.next()
-            } else {
-                None
-            };
-            // Same rule as the reasoning row: a result inside a delegation
-            // publishes no call id, so it is not a separate expand target.
             let cid = if sink.in_subagent() { None } else { cid };
-            sink.push(
-                Row::new(tag, text)
-                    .outcome(oc)
-                    .callid(cid)
-                    .group(grp_key.clone())
-                    .pre(pre),
-            );
+            let is_diff_row = matches!(tag, DIFF_ADD | DIFF_DEL | DIFF_HUNK | DIFF_CTX);
+            let row = Row::new(tag, text)
+                .outcome(oc)
+                .callid(cid)
+                .group(grp_key.clone());
+            let row = if is_diff_row {
+                let row = row.pre_diff(block_key, lang_owned.clone(), diff_index);
+                diff_index += 1;
+                row
+            } else {
+                row
+            };
+            sink.push(row);
         }
         return true;
     }

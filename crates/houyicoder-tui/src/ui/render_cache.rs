@@ -17,25 +17,34 @@
 //! frames and across transcript rebuilds. The count path reads the cached
 //! length without cloning; the render path clones the cached rows.
 
+#[cfg(test)]
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::mem;
 
 use ratatui::text::Line;
 
 use crate::markdown::render_agent_text;
 use crate::records::ToolOutcome;
+use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK};
+use crate::ui::rows::row_set::PreRendered;
 use crate::view::line_wrap::wrap_indented_block;
 use crate::view::line_wrap::wrap_plain_block;
 use crate::view::markers::PlannedRow;
+use crate::view::markers::diff_rows;
 use crate::view::markers::result_body_rows;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use std::collections::hash_map::DefaultHasher;
 
-/// Cap on cached entries. A transcript holds at most a few thousand distinct
-/// lines at one width; passing this means width churn or a very long session,
-/// so clear wholesale — crude but bounds memory, and a width change makes all
-/// prior entries uncacheable anyway.
-const CAP: usize = 4096;
+/// Cap on the current generation of cached entries. A steady transcript stays
+/// under this (the viewable window caps at a few thousand lines), so a roll is
+/// rare and happens on width churn or a large search corpus. Eviction keeps two
+/// generations rather than clearing wholesale: on a roll the current map becomes
+/// the previous one and a lookup that hits it promotes the entry back, so a hot
+/// entry survives the roll instead of being wiped with the whole map.
+const CAP: usize = 8192;
 
 enum CachedRender {
     Agent {
@@ -44,6 +53,12 @@ enum CachedRender {
     },
     Tool {
         rows: Vec<PlannedRow>,
+        /// Coloured diff lines for the block, filled on first request from a
+        /// render pass that reaches a diff row. None until asked for; the count
+        /// path never fills it, so counting a diff block never runs the
+        /// highlighter. The first element is the language the lines were
+        /// coloured for, so a request for a different language recolours.
+        styled_diff: Option<(Option<String>, Vec<Line<'static>>)>,
     },
     Plain {
         rows: Vec<String>,
@@ -79,7 +94,7 @@ impl CachedRender {
     fn len(&self) -> usize {
         match self {
             CachedRender::Agent { lines, .. } => lines.len(),
-            CachedRender::Tool { rows } => rows.len(),
+            CachedRender::Tool { rows, .. } => rows.len(),
             CachedRender::Plain { rows } => rows.len(),
         }
     }
@@ -131,12 +146,101 @@ fn hash128_tool(
     (h1, h2)
 }
 
+/// The identity of a cached tool-result block, enough to name it from a row
+/// without re-hashing the body: the 128-bit content hash over (body, call_id,
+/// outcome, is_diff), the wrap width, and the expand flag. A row that defers
+/// its diff highlight carries this key plus the diff row index, so the render
+/// pass resolves the coloured line from the block the row belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct ToolCacheKey {
+    h1: u64,
+    h2: u64,
+    width: u16,
+    expanded: bool,
+}
+
+impl ToolCacheKey {
+    /// Build the key a tool block is cached under. Both the count path and the
+    /// row that defers its highlight call this, so they name the same entry.
+    pub(crate) fn new(
+        body: &str,
+        call_id: &str,
+        outcome: Option<ToolOutcome>,
+        expanded: bool,
+        is_diff: bool,
+        width: u16,
+    ) -> Self {
+        let (h1, h2) = hash128_tool(body, call_id, outcome, is_diff);
+        ToolCacheKey {
+            h1,
+            h2,
+            width,
+            expanded,
+        }
+    }
+
+    fn to_key(self) -> Key {
+        Key {
+            kind: 1,
+            h1: self.h1,
+            h2: self.h2,
+            width: self.width,
+            expanded: self.expanded,
+        }
+    }
+}
+
+/// Resolve a row's styled line through the cache. A ready line is cloned; a
+/// deferred diff row colours its whole block on first reach (cached after, so
+/// later rows and frames reuse it) and returns its one line. A row with no
+/// styled line returns None and the caller styles it by tag.
+pub(crate) fn resolve_pre(
+    lines: &RefCell<RenderCache>,
+    pre: &PreRendered,
+) -> Option<Line<'static>> {
+    match pre {
+        PreRendered::Ready(line) => Some(line.clone()),
+        PreRendered::Diff { key, lang, index } => {
+            lines.borrow_mut().diff_line(*key, lang.as_deref(), *index)
+        }
+        PreRendered::None => None,
+    }
+}
+
 #[derive(Default)]
 pub struct RenderCache {
     map: HashMap<Key, CachedRender>,
+    /// The previous generation. On a reach of CAP the current map becomes this
+    /// one and its entries serve hits until they are looked up or the next roll
+    /// replaces them; a hit here is promoted back into the current map so the
+    /// hot entries survive across rolls. Empty until the first roll.
+    previous: HashMap<Key, CachedRender>,
     /// Single-slot live-streaming caches (not the LRU). See LiveEntry.
     live_agent: Option<LiveEntry>,
     live_reason: Option<LiveEntry>,
+    /// Test-only count of block colouring runs on this cache instance, so a
+    /// test proves a viewport colours only its visible blocks without a
+    /// process-global counter other tests could move.
+    #[cfg(test)]
+    diff_colour_runs: Cell<usize>,
+}
+
+/// Look a key up in the current map first, then the previous generation; a hit
+/// in the previous map is moved up to the current one and returned, so the
+/// generation shift keeps the entries the next draw actually reuses.
+impl RenderCache {
+    fn get(&mut self, key: &Key) -> Option<&CachedRender> {
+        if let Some(entry) = self.previous.remove(key) {
+            // A promoted entry adds to the current map; evict first so the map
+            // never grows past its cap when many previous-generation entries
+            // are reached in a row. Without this the current and previous
+            // generations could reach several times the cap across rolls.
+            self.evict_if_needed();
+            self.map.insert(key.clone(), entry);
+            return self.map.get(key);
+        }
+        self.map.get(key)
+    }
 }
 
 impl RenderCache {
@@ -150,7 +254,7 @@ impl RenderCache {
             width,
             expanded: false,
         };
-        if let Some(CachedRender::Agent { lines, plain }) = self.map.get(&key) {
+        if let Some(CachedRender::Agent { lines, plain }) = self.get(&key) {
             return (lines.clone(), plain.clone());
         }
         self.evict_if_needed();
@@ -176,7 +280,7 @@ impl RenderCache {
             width,
             expanded: false,
         };
-        if let Some(c) = self.map.get(&key) {
+        if let Some(c) = self.get(&key) {
             return c.len();
         }
         self.evict_if_needed();
@@ -205,13 +309,18 @@ impl RenderCache {
             width,
             expanded,
         };
-        if let Some(CachedRender::Tool { rows }) = self.map.get(&key) {
+        if let Some(CachedRender::Tool { rows, .. }) = self.get(&key) {
             return rows.clone();
         }
         self.evict_if_needed();
         let rows = result_body_rows(body, call_id, outcome, expanded, is_diff, width);
-        self.map
-            .insert(key, CachedRender::Tool { rows: rows.clone() });
+        self.map.insert(
+            key,
+            CachedRender::Tool {
+                rows: rows.clone(),
+                styled_diff: None,
+            },
+        );
         rows
     }
 
@@ -235,20 +344,88 @@ impl RenderCache {
             width,
             expanded,
         };
-        if let Some(c) = self.map.get(&key) {
+        if let Some(c) = self.get(&key) {
             return c.len();
         }
         self.evict_if_needed();
         let rows = result_body_rows(body, call_id, outcome, expanded, is_diff, width);
         let n = rows.len();
-        self.map.insert(key, CachedRender::Tool { rows });
+        self.map.insert(
+            key,
+            CachedRender::Tool {
+                rows,
+                styled_diff: None,
+            },
+        );
         n
+    }
+
+    /// The coloured line for one diff row of a cached tool block, filled on
+    /// first request. index counts only the diff rows of the block, in order,
+    /// so it matches the handle the row was built with. The whole block is
+    /// coloured in one call so a grammar state opened on one row carries to the
+    /// rows after it. A request for a different language recolours. Returns None
+    /// when the block is not cached or the index is out of range.
+    pub(crate) fn diff_line(
+        &mut self,
+        key: ToolCacheKey,
+        lang: Option<&str>,
+        index: u32,
+    ) -> Option<Line<'static>> {
+        let needs_colour = match self.get(&key.to_key()) {
+            Some(CachedRender::Tool { styled_diff, .. }) => styled_diff
+                .as_ref()
+                .is_none_or(|(cached, _)| cached.as_deref() != lang),
+            _ => return None,
+        };
+        if needs_colour {
+            #[cfg(test)]
+            self.diff_colour_runs.set(self.diff_colour_runs.get() + 1);
+            let CachedRender::Tool { rows, styled_diff } = self.map.get_mut(&key.to_key())? else {
+                return None;
+            };
+            let diff_input: Vec<_> = rows
+                .iter()
+                .filter(|(tag, ..)| {
+                    matches!(
+                        *tag,
+                        TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_HUNK | TAG_DIFF_CTX
+                    )
+                })
+                .map(|(tag, text, _, _, word)| (*tag, text.clone(), word.clone()))
+                .collect();
+            *styled_diff = Some((
+                lang.map(str::to_string),
+                diff_rows(&diff_input, key.width, lang),
+            ));
+        }
+        match self.map.get(&key.to_key()) {
+            Some(CachedRender::Tool {
+                styled_diff: Some((_, lines)),
+                ..
+            }) => lines.get(index as usize).cloned(),
+            _ => None,
+        }
     }
 
     fn evict_if_needed(&mut self) {
         if self.map.len() >= CAP {
-            self.map.clear();
+            self.advance_generation();
         }
+    }
+
+    /// Roll the two generations: the current map becomes the previous one. A
+    /// lookup that hits the previous map promotes the entry back into the
+    /// current map, so reused entries survive the roll.
+    fn advance_generation(&mut self) {
+        self.previous = mem::take(&mut self.map);
+    }
+
+    /// Test-only: force a generation roll without filling the map, so a test
+    /// can assert the generation shift and promotion on a small set of entries.
+    #[cfg(test)]
+    fn evict_if_needed_forced(&mut self) {
+        self.advance_generation();
     }
 
     /// User-prompt rows for the render path (clones the cached rows). A user
@@ -266,7 +443,7 @@ impl RenderCache {
             width,
             expanded: false,
         };
-        if let Some(CachedRender::Plain { rows }) = self.map.get(&key) {
+        if let Some(CachedRender::Plain { rows }) = self.get(&key) {
             return rows.clone();
         }
         self.evict_if_needed();
@@ -289,7 +466,7 @@ impl RenderCache {
             width,
             expanded: false,
         };
-        if let Some(c) = self.map.get(&key) {
+        if let Some(c) = self.get(&key) {
             return c.len();
         }
         self.evict_if_needed();
@@ -312,7 +489,7 @@ impl RenderCache {
             width,
             expanded: false,
         };
-        if let Some(CachedRender::Plain { rows }) = self.map.get(&key) {
+        if let Some(CachedRender::Plain { rows }) = self.get(&key) {
             return rows.clone();
         }
         self.evict_if_needed();
@@ -333,7 +510,7 @@ impl RenderCache {
             width,
             expanded: false,
         };
-        if let Some(c) = self.map.get(&key) {
+        if let Some(c) = self.get(&key) {
             return c.len();
         }
         self.evict_if_needed();
@@ -343,11 +520,19 @@ impl RenderCache {
         n
     }
 
-    /// Test-only entry count, to assert memoization (a repeat render is a
-    /// hit and does not store a new entry).
+    /// Test-only current-generation entry count, to assert memoization (a
+    /// repeat render is a hit and does not store a new entry). Counts the
+    /// current map only; a rolled-over entry in the previous generation is not
+    /// included until a lookup promotes it back.
     #[cfg(test)]
     pub fn entry_count(&self) -> usize {
         self.map.len()
+    }
+
+    /// Test-only: how many times this cache coloured a diff block.
+    #[cfg(test)]
+    pub fn diff_colour_runs(&self) -> usize {
+        self.diff_colour_runs.get()
     }
 
     // ===== single-slot live-streaming caches =====

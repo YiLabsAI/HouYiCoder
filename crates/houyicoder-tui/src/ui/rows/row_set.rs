@@ -19,6 +19,8 @@ use std::ops::Range;
 
 use ratatui::text::Line;
 
+use crate::ui::render_cache::ToolCacheKey;
+
 use crate::records::ToolOutcome;
 use crate::row_id::RowId;
 use crate::scroll::ScrollAnchor;
@@ -38,7 +40,24 @@ pub(crate) struct Row {
     group: Option<String>,
     turn_id: Option<RowId>,
     trace_child: Option<String>,
-    pre: Option<Line<'static>>,
+    pre: PreRendered,
+}
+
+/// How a row's styled line is produced. Most rows carry no pre-rendered line
+/// and are styled by tag at draw. A markdown or shell row carries the line it
+/// was rendered to. A diff row defers its colour to the draw: it names the
+/// cached tool block and its index among that block's diff rows, so a diff
+/// block's expensive syntax colour runs only when a row of it reaches the
+/// viewport, and once per block rather than once per frame.
+#[derive(Clone, Debug)]
+pub(crate) enum PreRendered {
+    None,
+    Ready(Line<'static>),
+    Diff {
+        key: ToolCacheKey,
+        lang: Option<String>,
+        index: u32,
+    },
 }
 
 impl Row {
@@ -52,7 +71,7 @@ impl Row {
             group: None,
             turn_id: None,
             trace_child: None,
-            pre: None,
+            pre: PreRendered::None,
         }
     }
 
@@ -105,7 +124,18 @@ impl Row {
     /// A styled line, for styling the tag cannot express (markdown, diffs,
     /// badge colors).
     pub(crate) fn pre(mut self, pre: Option<Line<'static>>) -> Self {
-        self.pre = pre;
+        self.pre = match pre {
+            Some(line) => PreRendered::Ready(line),
+            None => PreRendered::None,
+        };
+        self
+    }
+
+    /// A diff row whose colour is deferred to the draw: it names the cached
+    /// tool block and its index among that block's diff rows, so the block is
+    /// coloured once when a row of it reaches the viewport, not once per frame.
+    pub(crate) fn pre_diff(mut self, key: ToolCacheKey, lang: Option<String>, index: u32) -> Self {
+        self.pre = PreRendered::Diff { key, lang, index };
         self
     }
 }
@@ -127,7 +157,7 @@ pub(crate) struct RowSet {
     turn_ids: Vec<Option<RowId>>,
     trace_children: Vec<Option<String>>,
     row_ids: Vec<Option<RowId>>,
-    pre_rendered: Vec<Option<Line<'static>>>,
+    pre_rendered: Vec<PreRendered>,
     in_subagent: bool,
     /// The identity the rows pushed from here on belong to, until the next
     /// line begins. Builder state, like the delegation nesting flag: a line
@@ -223,7 +253,7 @@ impl RowSet {
         &self.row_ids
     }
 
-    pub(crate) fn pre_rendered(&self) -> &[Option<Line<'static>>] {
+    pub(crate) fn pre_rendered(&self) -> &[PreRendered] {
         &self.pre_rendered
     }
 

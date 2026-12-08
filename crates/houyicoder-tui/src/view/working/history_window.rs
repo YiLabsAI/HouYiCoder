@@ -19,6 +19,7 @@ use crate::selection::{
     TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_SYSTEM, TAG_USER,
 };
 use crate::state::App;
+use crate::ui::render_cache::resolve_pre;
 use crate::view::markers::{diff_row, styled_row};
 use crate::view::working::transcript::{
     highlighted_line, push_line_rows, refresh_wide_cells, user_row,
@@ -119,10 +120,14 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
             let is_current = focused_range
                 .as_ref()
                 .is_some_and(|rng| rng.start <= row && row < rng.end);
+            // Resolve a deferred diff row's colour on first reach, exactly as
+            // the transcript surface does, so the history window shows the same
+            // coloured diff and keeps search highlighting on its lines.
+            let pre = resolve_pre(&app.ui.renderer.lines, pre);
             match pre {
                 Some(line) => {
                     if q.is_empty() {
-                        line.clone()
+                        line
                     } else {
                         highlighted_line(r, &q, is_current)
                     }

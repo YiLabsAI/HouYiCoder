@@ -1,8 +1,40 @@
-use super::RenderCache;
+use super::*;
 use crate::markdown::render_agent_text;
 use crate::records::ToolOutcome;
+use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK};
 use crate::view::markers::result_body_rows;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+
+/// Synthetic fill and promotion helpers for the capacity test.
+impl RenderCache {
+    fn previous_count(&self) -> usize {
+        self.previous.len()
+    }
+
+    fn forced_key(seed: u64) -> Key {
+        Key {
+            kind: 200,
+            h1: seed,
+            h2: seed.wrapping_mul(31),
+            width: 80,
+            expanded: false,
+        }
+    }
+
+    fn insert_forced(&mut self, seed: u64) {
+        self.map.insert(
+            Self::forced_key(seed),
+            CachedRender::Agent {
+                lines: Vec::new(),
+                plain: Vec::new(),
+            },
+        );
+    }
+
+    fn promote_key(&mut self, seed: u64) {
+        self.get(&Self::forced_key(seed));
+    }
+}
 
 /// The cache is transparent: a cached agent render matches the direct
 /// render, and the count path (no clone) agrees with the render path.
@@ -126,4 +158,130 @@ fn test_live_text_no_pollution() {
     let a = cache.live_reason_rows(&last, 60);
     let b = cache.live_reason_rows(&last, 60);
     assert_eq!(a, b);
+}
+
+/// A generation roll moves the current map to the previous one; a lookup that
+/// only the previous map holds is promoted back into the current map, so an
+/// entry reused after a roll survives instead of dropping with the old
+/// generation. A whole-map clear would lose it.
+#[test]
+fn test_generation_promotes_hot_entry() {
+    let mut cache = RenderCache::default();
+    let key = Key {
+        kind: 0,
+        h1: 1,
+        h2: 2,
+        width: 10,
+        expanded: false,
+    };
+    cache.map.insert(
+        key.clone(),
+        CachedRender::Plain {
+            rows: vec!["kept".into()],
+        },
+    );
+    // Roll: the populated current map becomes the previous generation.
+    cache.evict_if_needed_forced();
+    assert!(cache.map.is_empty(), "the roll emptied the current map");
+    assert!(
+        cache.previous.contains_key(&key),
+        "the entry moved to the previous generation"
+    );
+
+    // A lookup finds it in the previous map and promotes it back.
+    let hit = cache.get(&key).map(|c| c.len());
+    assert_eq!(hit, Some(1), "the previous-generation entry is a hit");
+    assert!(
+        cache.map.contains_key(&key),
+        "the hit was promoted into the current map"
+    );
+    assert!(
+        cache.previous.is_empty(),
+        "promotion removed it from the previous map"
+    );
+}
+
+/// The deferred diff line is identical to direct colouring: for every diff row
+/// of a block, the line diff_line returns equals the line diff_rows produces
+/// for that row, block grammar state and all. Caching the colour must not
+/// change a single span.
+#[test]
+fn test_lazy_diff_matches_direct() {
+    let body = "edit a.rs\n@@ -1,4 +1,4 @@\n fn f() {\n-    old();\n+    new();\n }";
+    let call_id = "c9";
+    let outcome = Some(ToolOutcome::Success);
+    let expanded = true;
+    let is_diff = true;
+    let width = 50;
+    let mut cache = RenderCache::default();
+    let rows = cache.tool_rows(body, call_id, outcome, expanded, is_diff, width);
+    let key = ToolCacheKey::new(body, call_id, outcome, expanded, is_diff, width);
+    let lang = Some("a.rs");
+
+    let diff_input: Vec<_> = rows
+        .iter()
+        .filter(|(tag, ..)| {
+            matches!(
+                *tag,
+                TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_HUNK | TAG_DIFF_CTX
+            )
+        })
+        .map(|(tag, text, _, _, word)| (*tag, text.clone(), word.clone()))
+        .collect();
+    let direct = diff_rows(&diff_input, width, lang);
+    assert!(direct.len() > 1, "the block has multiple diff rows");
+
+    for (idx, want) in direct.iter().enumerate() {
+        let got = cache.diff_line(key, lang, idx as u32);
+        assert_eq!(
+            got.as_ref(),
+            Some(want),
+            "deferred diff line {idx} equals the directly coloured line"
+        );
+    }
+}
+
+/// Promoting a previous-generation entry while the current map is full must
+/// roll the map first, so promotion cannot push the current map past its cap.
+#[test]
+fn test_promotion_respects_capacity() {
+    let mut cache = RenderCache::default();
+    let cap = CAP;
+
+    // First generation: fill to the cap and roll it into the previous map.
+    for seed in 0..cap as u64 {
+        cache.insert_forced(seed);
+    }
+    cache.evict_if_needed_forced();
+    assert_eq!(cache.previous_count(), cap);
+    assert_eq!(cache.entry_count(), 0);
+
+    // Second generation: fill the fresh current map back to the cap, so a
+    // promotion would push it to one past the cap were the map not rolled
+    // first.
+    for seed in (cap as u64)..(2 * cap as u64) {
+        cache.insert_forced(seed);
+    }
+    assert_eq!(cache.entry_count(), cap);
+
+    // Promote an entry from the previous map while the current map is full.
+    // The evict check rolls the full map into the previous generation and
+    // starts a fresh current map, so the promoted entry lands at length one.
+    cache.promote_key(0);
+    assert_eq!(
+        cache.entry_count(),
+        1,
+        "a promotion at the cap rolls the map instead of overflowing it"
+    );
+    assert_eq!(
+        cache.previous_count(),
+        cap,
+        "the rolled current map becomes the new previous generation"
+    );
+
+    // Below the cap, a promotion moves the entry without rolling: the current
+    // map grows by one and the previous map shrinks by one.
+    cache.promote_key(cap as u64);
+    assert_eq!(cache.entry_count(), 2);
+    assert_eq!(cache.previous_count(), cap - 1);
 }

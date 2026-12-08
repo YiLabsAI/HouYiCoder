@@ -3,6 +3,7 @@ use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::session_update::{ContentChunk, SessionUpdate};
 use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 use unicode_width::UnicodeWidthStr;
 
 use crate::agent_message::fleet::FleetEntry;
@@ -13,7 +14,7 @@ use crate::git_op::GitOp;
 use crate::records::{
     SubagentFinished, SubagentOutcome, TeammateView, ToolOutcome, TranscriptLine,
 };
-use crate::rows::row_set::RowSet;
+use crate::rows::row_set::{PreRendered, RowSet};
 use crate::rows::slots_key::SlotsKey;
 use crate::test_harness::{connect_session, render_buffer, render_text, working_app};
 use crate::transcript::frame::TranscriptFrame;
@@ -550,3 +551,139 @@ fn test_empty_fold_group_skipped() {
 
 mod compaction;
 mod scrollback;
+
+fn diff_result(call_id: &str, file: &str, body: &str) -> TranscriptLine {
+    TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "edit".into(),
+        status: String::new(),
+        invocation: file.into(),
+        outcome: ToolOutcome::Success,
+        call_id: call_id.into(),
+        background_task: None,
+        body: body.into(),
+        is_diff: true,
+    }
+}
+
+/// A diff row defers its colour to the draw: building it records a handle to
+/// the block's diff rows and runs no highlighter. The count path and the build
+/// path share this, so a rebuild of a transcript full of diffs costs no syntax
+/// colouring until a row reaches the viewport.
+#[test]
+fn test_diff_rows_defer_highlight() {
+    let app = working_app();
+    let body = "edit src/lib.rs\n@@ -1,3 +1,3 @@\n context line\n-removed line\n+added line";
+    let mut sink = RowSet::default();
+    assert!(push_line_rows(
+        &diff_result("c1", "src/lib.rs", body),
+        None,
+        60,
+        &app,
+        &mut sink
+    ));
+    assert_eq!(
+        app.ui.renderer.lines.borrow().diff_colour_runs(),
+        0,
+        "building diff rows runs no highlighter"
+    );
+    let pre = sink.pre_rendered();
+    let diff_handles = pre
+        .iter()
+        .filter(|p| matches!(p, PreRendered::Diff { .. }))
+        .count();
+    assert!(diff_handles > 0, "diff rows carry deferred handles");
+    assert_eq!(
+        diff_handles,
+        pre.iter()
+            .filter(|p| !matches!(p, PreRendered::None))
+            .count(),
+        "the only pre-rendered diff rows are deferred handles, none coloured at build"
+    );
+}
+
+/// A viewport over many diff blocks colours only the blocks it shows: a
+/// transcript of thirty separate diff results, drawn one screen tall showing
+/// just the tail, runs the block highlighter far fewer than thirty times. A
+/// repeat draw of the same screen adds no further colouring (the blocks are
+/// already cached).
+#[test]
+fn test_viewport_limits_diff_highlight() {
+    let mut app = working_app();
+    let body = "edit src/lib.rs\n@@ -1,5 +1,5 @@\n context\n-gone one\n+new one\n context\n-gone two\n+new two";
+    for i in 0..30 {
+        app.transcript_mut()
+            .push(diff_result(&format!("c{i}"), &format!("src/f{i}.rs"), body));
+    }
+    app.bump_transcript_version();
+    let _screen = render_buffer(&app, 80, 30);
+    let first = app.ui.renderer.lines.borrow().diff_colour_runs();
+    assert!(
+        first > 0 && first < 30,
+        "only the diff blocks the viewport shows are coloured, got {first} of 30"
+    );
+    let _again = render_buffer(&app, 80, 30);
+    assert_eq!(
+        app.ui.renderer.lines.borrow().diff_colour_runs(),
+        first,
+        "a repeat draw of the same screen colours nothing new"
+    );
+}
+
+/// A diff row nested inside an expanded subagent block carries the block
+/// background shading: its lazy syntax colours resolve as usual and the
+/// expanded-block background patches over them, so the diff stays readable
+/// while the whole delegation reads as one shaded block.
+#[test]
+fn test_diff_row_expanded_subagent() {
+    let mut app = working_app();
+    let child_sid = "sub_audit";
+    app.transcript_mut().push(TranscriptLine::Subagent {
+        child_sid: child_sid.into(),
+        subagent_type: "worker".into(),
+        summary: "fixing code".into(),
+        prompt: "task".into(),
+        folded_transcript: vec![diff_result(
+            "sub_c1",
+            "src/worker.rs",
+            "Added 1 line, removed 1 line\n@@ -1,1 +1,1 @@\n-old_sub\n+new_sub_target",
+        )],
+        color: None,
+    });
+    app.ui
+        .transcript_view
+        .toggle_subagent(child_sid.to_string());
+    app.bump_transcript_version();
+
+    let buf = render_buffer(&app, 100, 24);
+    let mut found_target = false;
+    for y in 0..24 {
+        let mut row_text = String::new();
+        for x in 0..100 {
+            if let Some(cell) = buf.cell((x, y)) {
+                row_text.push_str(cell.symbol());
+            }
+        }
+        if let Some(pos) = row_text.find("new_sub_target") {
+            found_target = true;
+            let cell_x = pos as u16;
+            let cell = buf.cell((cell_x, y)).expect("target cell exists");
+            assert_eq!(
+                cell.style().bg,
+                Some(Color::Rgb(28, 38, 32)),
+                "lazy diff addition row preserves its green bar background under patch_style"
+            );
+            let summary_cell = buf.cell((4, y - 3)).expect("summary cell exists");
+            assert_eq!(
+                summary_cell.style().bg,
+                Some(Color::Indexed(238)),
+                "unshaded rows in the expanded delegation receive the user_bg gray background"
+            );
+            break;
+        }
+    }
+    assert!(
+        found_target,
+        "rendered buffer contains the subagent diff row"
+    );
+}
