@@ -59,7 +59,8 @@ mod tests;
 pub use compound::{compound_safe, is_attestable, normalize_shell_command, split_compound};
 pub use consent::{ConsentStore, InMemoryConsentStore, args_key};
 pub use decision::{
-    AllowReason, AskReason, AskSource, Decision, DenyReason, DenySource, FenceProof, Outcome,
+    AllowReason, AskReason, AskSource, AskTier, Decision, DenyReason, DenySource, FenceProof,
+    Outcome, RiskTier,
 };
 pub use egress::{
     egress_destination, egress_outputs_safe, egress_scope_list, trusted_egress_scopes,

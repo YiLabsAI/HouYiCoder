@@ -79,6 +79,7 @@ impl Validator for RuleAskValidator {
             source: AskSource::UserRule,
             validator: self.name(),
             detail,
+            tier: None,
             containment_note: None,
         }))
     }

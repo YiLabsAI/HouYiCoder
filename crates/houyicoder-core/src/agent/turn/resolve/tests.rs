@@ -152,6 +152,7 @@ impl Tool for AskingTool {
             source: AskSource::Detection,
             validator: "path-bounds".to_string(),
             detail: "outside the workspace".to_string(),
+            tier: None,
             containment_note: None,
         })
     }

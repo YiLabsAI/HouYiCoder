@@ -4,7 +4,7 @@
 use houyicoder_protocol::frontend::permission as wire;
 
 use super::*;
-use crate::decision::FenceProof;
+use crate::decision::{FenceProof, RiskTier};
 use houyicoder_api::sandbox::Coverage;
 use houyicoder_api::sandbox::SideEffect;
 use std::path::PathBuf;
@@ -14,6 +14,16 @@ use wire::AskSource as WireAskSource;
 use wire::DenyReason as WireDenyReason;
 use wire::DenySource as WireDenySource;
 use wire::PermissionEffect as WirePermissionEffect;
+use wire::RiskTier as WireRiskTier;
+
+/// Each engine tier maps to its own wire variant, so a wrong or missing arm in
+/// the conversion cannot ship green.
+#[test]
+fn test_tier_converts_each_variant() {
+    assert_eq!(WireRiskTier::from(RiskTier::Silent), WireRiskTier::Silent);
+    assert_eq!(WireRiskTier::from(RiskTier::Glance), WireRiskTier::Glance);
+    assert_eq!(WireRiskTier::from(RiskTier::Confirm), WireRiskTier::Confirm);
+}
 
 /// Every ask source maps to a distinct wire variant and back through
 /// serialization, so the approval card reads the same source the engine
@@ -40,6 +50,7 @@ fn test_ask_reason_round_trips() {
         source: AskSource::Detection,
         validator: "destructive_command",
         detail: "rm needs confirmation".into(),
+        tier: None,
         containment_note: None,
     };
     let w = WireAskReason::from(&r);

@@ -67,6 +67,7 @@ fn test_git_discard_keeps_once() {
         source: AskSource::Detection,
         validator: "git_checkpoint".to_string(),
         detail: "a git discard form".into(),
+        tier: None,
         containment_note: None,
     };
     assert!(matches!(
@@ -126,6 +127,7 @@ fn test_remember_names_grant_dir() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace; approval authorizes parent directory /work/repo/wiki/review with read-write access".into(),
+        tier: None,
         containment_note: None,
     };
     assert!(matches!(
@@ -190,6 +192,7 @@ fn test_remember_names_both_dirs() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace".into(),
+        tier: None,
         containment_note: None,
     };
     let options = approval_options("glob", &input, Some(&reason), UNFENCED, &grants);
@@ -217,6 +220,7 @@ fn test_recovered_ask_names_dir() {
         source: AskSource::Detection,
         validator: "directory-capability".to_string(),
         detail: "external path requires a sandbox directory capability; approval also authorizes read-only directory /data/decoy for this session; choosing always persists it".into(),
+        tier: None,
         containment_note: None,
     };
     let options = approval_options("read", &input, Some(&reason), UNFENCED, &grants);
@@ -549,6 +553,7 @@ fn test_approval_request_carries_meta() {
         source: AskSource::Detection,
         validator: "destructive_command".to_string(),
         detail: "rm needs confirmation".into(),
+        tier: None,
         containment_note: None,
     };
     let delegation = DelegationSource {
@@ -594,6 +599,7 @@ fn test_permission_card_carries_reason() {
         source: AskSource::Detection,
         validator: "destructive_command".to_string(),
         detail: "rm needs confirmation".into(),
+        tier: None,
         containment_note: Some("writes are fenced".into()),
     };
     let options = vec![PermissionOption {
@@ -661,6 +667,7 @@ fn test_card_reason_empty_detail() {
         source: AskSource::Detection,
         validator: "v".into(),
         detail: String::new(),
+        tier: None,
         containment_note: None,
     };
     let options = vec![PermissionOption {
@@ -1361,6 +1368,7 @@ fn test_git_remote_session_rule() {
         source: AskSource::Detection,
         validator: "network_egress".to_string(),
         detail: "this command reaches the network".into(),
+        tier: None,
         containment_note: None,
     };
     let input = serde_json::json!({"command": "git push origin main"});

@@ -221,6 +221,7 @@ async fn test_new_file_consent_writes() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -357,6 +358,7 @@ fn test_resume_server_restores_sandbox() {
         source: AskSource::SystemSafety,
         validator: "protected_path".to_string(),
         detail: "protected path".into(),
+        tier: None,
         containment_note: None,
     };
     server

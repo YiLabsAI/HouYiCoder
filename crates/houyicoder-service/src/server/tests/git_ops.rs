@@ -62,6 +62,7 @@ fn detection_reason() -> AskReason {
         source: AskSource::Detection,
         validator: "destructive_command".to_string(),
         detail: "destructive pattern needs confirmation".into(),
+        tier: None,
         containment_note: None,
     }
 }
@@ -72,6 +73,7 @@ fn network_reason() -> AskReason {
         source: AskSource::Detection,
         validator: "network_egress".to_string(),
         detail: "this command reaches the network".into(),
+        tier: None,
         containment_note: None,
     }
 }
@@ -235,6 +237,7 @@ fn test_card_safety_hides_remember() {
         source: AskSource::SystemSafety,
         validator: "protected_path".to_string(),
         detail: "accessing a protected path needs confirmation".into(),
+        tier: None,
         containment_note: None,
     };
     let options = approval_options(

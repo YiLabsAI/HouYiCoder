@@ -46,6 +46,7 @@ impl StoreFailure {
                 source: AskSource::SystemSafety,
                 validator: STORE_UNREADABLE,
                 detail,
+                tier: None,
                 containment_note: None,
             }),
             None => decided,

@@ -85,6 +85,7 @@ fn mode_ask_reason(detail: &str) -> AskReason {
         source: AskSource::ToolNative,
         validator: MODE_DEFAULT,
         detail: detail.into(),
+        tier: None,
         containment_note: None,
     }
 }

@@ -153,6 +153,7 @@ async fn test_route_approvals_via_bus() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "outside the workspace".to_string(),
+        tier: None,
         containment_note: None,
     };
     let approvals = vec![ApprovalRequest::new(

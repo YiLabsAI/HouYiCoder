@@ -181,6 +181,17 @@ pub enum DenySource {
     Unknown,
 }
 
+/// The autonomy level of a verdict, wire form: silent runs at once, glance
+/// prompts and auto-approves after the countdown, confirm prompts and always
+/// waits for a human.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RiskTier {
+    Silent,
+    Glance,
+    Confirm,
+}
+
 /// Why a call was escalated to the user, wire form. The validator name is a
 /// stable identifier the frontend uses as a metrics bucket key; detail is the
 /// one sentence the user reads; containment_note is an optional dim line the
@@ -195,6 +206,11 @@ pub struct AskReason {
     /// not share by reference.
     pub validator: String,
     pub detail: String,
+    /// The autonomy level of the verdict, when the engine assigned one. Absent
+    /// means unset: a message from a build before tiers existed, or a stage
+    /// that does not yet classify its asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<RiskTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub containment_note: Option<String>,
 }

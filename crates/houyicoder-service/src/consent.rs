@@ -281,6 +281,7 @@ pub(crate) fn disclose_directory_grants(reason: &mut Option<AskReason>, grants: 
         source: AskSource::Detection,
         validator: "directory-capability".to_string(),
         detail: "external path requires a sandbox directory capability".into(),
+        tier: None,
         containment_note: None,
     });
     let first = &grants[0];

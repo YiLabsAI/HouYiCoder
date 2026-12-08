@@ -206,12 +206,27 @@ fn test_ask_reason_round_trips() {
         source: AskSource::SystemSafety,
         validator: "protected_path".into(),
         detail: "writing to a protected path".into(),
+        tier: Some(RiskTier::Confirm),
         containment_note: Some("the fence may still block this".into()),
     };
     let json = serde_json::to_string(&r).expect("serialize");
     assert!(json.contains("\"containmentNote\""), "camelCase: {json}");
+    assert!(
+        json.contains("\"tier\":\"confirm\""),
+        "lowercase tier: {json}"
+    );
     let back: AskReason = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(back, r);
+}
+
+/// A message from a build before tiers carries no tier field; it must
+/// deserialize to None rather than fail, and the reader treats None as the
+/// strictest level so an old message can never loosen a prompt.
+#[test]
+fn test_ask_reason_absent_tier() {
+    let json = r#"{"source":"systemSafety","validator":"protected_path","detail":"x"}"#;
+    let back: AskReason = serde_json::from_str(json).expect("deserialize old shape");
+    assert_eq!(back.tier, None, "absent tier reads as None");
 }
 
 #[test]

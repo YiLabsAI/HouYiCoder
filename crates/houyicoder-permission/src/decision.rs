@@ -57,6 +57,39 @@ pub enum AskSource {
     ToolNative,
 }
 
+/// The three autonomy levels a verdict can carry. Declared in increasing
+/// strictness so a later aggregation can order them: Silent runs at once, a
+/// Glance prompt auto-approves after a countdown, a Confirm prompt waits for a
+/// human.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum RiskTier {
+    /// No prompt, run immediately.
+    Silent,
+    /// Prompt under Auto, auto-approve after the countdown.
+    Glance,
+    /// Prompt under Auto, never auto-approve.
+    Confirm,
+}
+
+/// The prompt level a user rule may request. Only the two prompt levels are
+/// selectable here; a rule that wants silence sets Effect::Allow instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AskTier {
+    /// Prompt, then auto-approve after the countdown.
+    Glance,
+    /// Prompt, always wait for a human.
+    Confirm,
+}
+
+impl From<AskTier> for RiskTier {
+    fn from(tier: AskTier) -> Self {
+        match tier {
+            AskTier::Glance => RiskTier::Glance,
+            AskTier::Confirm => RiskTier::Confirm,
+        }
+    }
+}
+
 /// Why a call was escalated to the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskReason {
@@ -66,6 +99,11 @@ pub struct AskReason {
     pub validator: &'static str,
     /// One sentence the user reads.
     pub detail: String,
+    /// The autonomy level of this verdict, when the producing stage assigned
+    /// one. Absent means unset: a message from a build before tiers existed, or
+    /// a stage that does not yet classify its asks.
+    #[serde(default)]
+    pub tier: Option<RiskTier>,
     /// A note from the containment layer when the fence is expected to reject
     /// the call even after the user consents. Purely informational: the gate
     /// never turns this into a rejection.

@@ -284,6 +284,7 @@ pub trait Tool: Send + Sync {
             source: AskSource::ToolNative,
             validator: "tool_native".to_string(),
             detail: format!("{} asks before this call runs", self.name()),
+            tier: None,
             containment_note: None,
         })
     }

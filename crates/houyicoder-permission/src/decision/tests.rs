@@ -9,6 +9,7 @@ fn ask() -> Decision {
         source: AskSource::Detection,
         validator: "test",
         detail: "x".into(),
+        tier: None,
         containment_note: None,
     })
 }
@@ -37,4 +38,12 @@ fn test_fence_proof_eligibility() {
     assert!(FenceProof::new(&fenced, SideEffect::Exec).is_some());
     assert!(FenceProof::new(&Coverage::Unfenced, SideEffect::Exec).is_none());
     assert!(FenceProof::new(&fenced, SideEffect::Filesystem).is_none());
+}
+
+/// A user rule's ask tier maps to the matching verdict tier, so a glance rule
+/// and a confirm rule land on distinct levels.
+#[test]
+fn test_ask_tier_to_risk() {
+    assert_eq!(RiskTier::from(AskTier::Glance), RiskTier::Glance);
+    assert_eq!(RiskTier::from(AskTier::Confirm), RiskTier::Confirm);
 }

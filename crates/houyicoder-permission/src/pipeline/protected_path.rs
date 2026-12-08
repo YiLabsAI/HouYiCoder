@@ -145,6 +145,7 @@ impl Validator for ProtectedPathValidator {
             source: AskSource::SystemSafety,
             validator: self.name(),
             detail: "accessing a protected path needs confirmation".into(),
+            tier: None,
             containment_note: None,
         }))
     }

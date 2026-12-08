@@ -351,6 +351,7 @@ impl Validator for DestructiveCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_destructive(ctx.content),
+            tier: None,
             containment_note: None,
         }))
     }
@@ -387,6 +388,7 @@ impl Validator for SignalCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: "a command that signals another process needs confirmation".into(),
+            tier: None,
             containment_note: None,
         }))
     }
@@ -449,6 +451,7 @@ impl Validator for GitCheckpointValidator {
                 source: AskSource::Detection,
                 validator: self.name(),
                 detail,
+                tier: None,
                 containment_note: None,
             }));
         }
@@ -516,6 +519,7 @@ impl Validator for NetworkEgressValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_egress_reason(ctx.content, outputs_safe),
+            tier: None,
             containment_note: None,
         }))
     }
@@ -606,6 +610,7 @@ impl Validator for CompoundCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail,
+            tier: None,
             containment_note: None,
         }))
     }
@@ -659,6 +664,7 @@ impl Validator for PathBoundsValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail,
+            tier: None,
             containment_note: None,
         }))
     }

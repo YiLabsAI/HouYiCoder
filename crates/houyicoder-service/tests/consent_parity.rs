@@ -310,6 +310,7 @@ fn detection(validator: &str, detail: &str) -> AskReason {
         source: AskSource::Detection,
         validator: validator.to_string(),
         detail: detail.to_string(),
+        tier: None,
         containment_note: None,
     }
 }

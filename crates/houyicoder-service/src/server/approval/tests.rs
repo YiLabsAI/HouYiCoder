@@ -61,6 +61,7 @@ fn test_build_request_carries_reason() {
         source: AskSource::Detection,
         validator: "destructive_command".to_string(),
         detail: "rm needs confirmation".into(),
+        tier: None,
         containment_note: None,
     };
     let request = build_approval_request(&req, Some(&reason), None, FENCED, &[]);
@@ -98,6 +99,7 @@ async fn test_card_carries_gate_reason() {
         source: AskSource::SystemSafety,
         validator: "path-bounds".to_string(),
         detail: "the gate named this path".to_string(),
+        tier: None,
         containment_note: None,
     };
     // A harmless command the gate allows: only a carried verdict can explain
@@ -269,6 +271,7 @@ fn test_augment_skips_non_shell() {
         source: AskSource::SystemSafety,
         validator: "protected_path".to_string(),
         detail: "original".into(),
+        tier: None,
         containment_note: None,
     };
     server.augment_skill_script_reason(&mut reason, "edit", &input);
@@ -421,6 +424,7 @@ fn test_path_ask_grants_directory() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -451,6 +455,7 @@ fn test_path_ask_grants_directory() {
         source: AskSource::UserRule,
         validator: "some-rule".to_string(),
         detail: "user rule fired".into(),
+        tier: None,
         containment_note: None,
     };
     let second_input = json!({"path": second.to_string_lossy(), "pattern": "x"});
@@ -518,6 +523,7 @@ fn test_rule_ask_persists_rule() {
         source: AskSource::UserRule,
         validator: "some-rule".to_string(),
         detail: "user rule fired".into(),
+        tier: None,
         containment_note: None,
     };
 
@@ -609,6 +615,7 @@ fn test_session_rule_not_stored() {
         source: AskSource::UserRule,
         validator: "some-rule".to_string(),
         detail: "user rule fired".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -664,6 +671,7 @@ fn test_session_grant_not_stored() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -731,6 +739,7 @@ fn test_safety_persists_nothing() {
         source: AskSource::SystemSafety,
         validator: "protected_path".to_string(),
         detail: "protected path".into(),
+        tier: None,
         containment_note: None,
     };
 
@@ -852,6 +861,7 @@ fn test_none_reason_no_rule() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -1234,6 +1244,7 @@ fn test_unsaved_grant_keeps_session() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "path outside the workspace".into(),
+        tier: None,
         containment_note: None,
     };
     let install = server
@@ -1302,6 +1313,7 @@ async fn test_unsaved_rule_keeps_session() {
         source: AskSource::Detection,
         validator: "destructive_command".to_string(),
         detail: "destructive pattern needs confirmation".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -1381,6 +1393,7 @@ async fn test_saved_rule_no_notice() {
         source: AskSource::Detection,
         validator: "destructive_command".to_string(),
         detail: "destructive pattern needs confirmation".into(),
+        tier: None,
         containment_note: None,
     };
     server
@@ -1703,6 +1716,7 @@ async fn test_uninstallable_grant_keeps_session() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "Path is outside the workspace.".into(),
+        tier: None,
         containment_note: None,
     };
     let grants = server.approval_directory_grants("write", &approval.input);
@@ -1757,6 +1771,7 @@ fn test_grant_sentence_prose() {
         source: AskSource::Detection,
         validator: "protected_path".to_string(),
         detail: "protected path".into(),
+        tier: None,
         containment_note: None,
     });
     disclose_directory_grants(&mut reason, slice::from_ref(&read));
@@ -1774,6 +1789,7 @@ fn test_grant_sentence_prose() {
         source: AskSource::Detection,
         validator: "protected_path".to_string(),
         detail: "protected path".into(),
+        tier: None,
         containment_note: None,
     });
     disclose_directory_grants(&mut two, &[write.clone(), read.clone()]);
@@ -1792,6 +1808,7 @@ fn test_grant_sentence_prose() {
         source: AskSource::Detection,
         validator: "protected_path".to_string(),
         detail: "protected path".into(),
+        tier: None,
         containment_note: None,
     });
     disclose_directory_grants(&mut many, &[write.clone(), read.clone(), third]);
@@ -1806,6 +1823,7 @@ fn test_grant_sentence_prose() {
         source: AskSource::Detection,
         validator: "path-bounds".to_string(),
         detail: "Path is outside the workspace.".into(),
+        tier: None,
         containment_note: None,
     });
     disclose_directory_grants(&mut named, &[read]);
@@ -1813,5 +1831,25 @@ fn test_grant_sentence_prose() {
         named.expect("a reason").detail,
         "Path is outside the workspace.",
         "a reason that already names its grants is not extended"
+    );
+}
+
+/// A call that reached approval with no reason of its own still learns which
+/// directory a yes authorizes: the grant clause creates the reason when none
+/// exists, naming the first directory.
+#[test]
+fn test_grant_creates_reason() {
+    let read = BoundaryGrant {
+        directory: PathBuf::from("/data/read"),
+        access: BoundaryAccess::ReadOnly,
+    };
+    let mut none: Option<AskReason> = None;
+    disclose_directory_grants(&mut none, slice::from_ref(&read));
+    let reason = none.expect("a reason is created when none existed");
+    assert_eq!(reason.validator, "directory-capability");
+    assert!(
+        reason.detail.contains("read-only directory /data/read"),
+        "the created reason names the grant: {}",
+        reason.detail
     );
 }

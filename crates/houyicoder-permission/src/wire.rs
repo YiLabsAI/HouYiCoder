@@ -4,10 +4,22 @@
 //! verify it and has no use for it), so a reverse construction is deliberately
 //! not provided — rebuilding the proof from wire would demote it to decoration.
 
-use crate::decision::{AllowReason, AskReason, AskSource, DenyReason, DenySource, Outcome};
+use crate::decision::{
+    AllowReason, AskReason, AskSource, DenyReason, DenySource, Outcome, RiskTier,
+};
 use houyicoder_protocol::frontend::permission as wire;
 use wire::AskSource as WireAskSource;
 use wire::DenySource as WireDenySource;
+
+impl From<RiskTier> for wire::RiskTier {
+    fn from(t: RiskTier) -> Self {
+        match t {
+            RiskTier::Silent => Self::Silent,
+            RiskTier::Glance => Self::Glance,
+            RiskTier::Confirm => Self::Confirm,
+        }
+    }
+}
 
 impl From<&AskSource> for wire::AskSource {
     fn from(s: &AskSource) -> Self {
@@ -36,6 +48,7 @@ impl From<&AskReason> for wire::AskReason {
             source: WireAskSource::from(&r.source),
             validator: r.validator.into(),
             detail: r.detail.clone(),
+            tier: r.tier.map(Into::into),
             containment_note: r.containment_note.clone(),
         }
     }

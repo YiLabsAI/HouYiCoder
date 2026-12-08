@@ -8,6 +8,7 @@ fn test_counter_outcome_source_validator() {
         source: AskSource::Detection,
         validator: "destructive_command",
         detail: "rm".into(),
+        tier: None,
         containment_note: None,
     });
     counter.inc(&ask);
