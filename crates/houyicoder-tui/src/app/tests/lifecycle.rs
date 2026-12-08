@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::handle_event;
+use crate::input::InputField;
 use crate::input::paste::burst::coalesce_with;
 use crate::keys::filter::KeyFilter;
 use crate::records::TranscriptLine;
@@ -167,6 +168,68 @@ fn test_ctrl_d_repeat_ignored() {
         chord(KeyCode::Char('d'), KeyEventKind::Press),
     );
     assert!(app.ui.quit, "the second press quits");
+}
+
+/// The exit chord fires from a non-transcript pane when the input is empty.
+#[test]
+fn test_ctrl_d_any_pane() {
+    let mut app = composer();
+    app.ui.navigation.pane = Pane::Status;
+    let mut filter = KeyFilter::default();
+    feed(
+        &mut app,
+        &mut filter,
+        chord(KeyCode::Char('d'), KeyEventKind::Press),
+    );
+    assert!(
+        app.ui
+            .notifications
+            .current()
+            .is_some_and(|n| n.key == "exit-confirm"),
+        "the chord reaches a non-transcript pane"
+    );
+}
+
+/// With text in the input box the chord is not the exit gesture.
+#[test]
+fn test_ctrl_d_typed_input() {
+    let mut app = composer();
+    app.ui.input.editor.set("draft".into());
+    let mut filter = KeyFilter::default();
+    feed(
+        &mut app,
+        &mut filter,
+        chord(KeyCode::Char('d'), KeyEventKind::Press),
+    );
+    assert!(
+        app.ui
+            .notifications
+            .current()
+            .is_none_or(|n| n.key != "exit-confirm"),
+        "a non-empty input does not raise the exit toast"
+    );
+}
+
+/// A text submode capturing keys blocks the exit chord even with an empty
+/// main input.
+#[test]
+fn test_ctrl_d_status_edit() {
+    let mut app = composer();
+    app.ui.navigation.pane = Pane::Status;
+    app.ui.navigation.status_pane.name_edit = Some(InputField::new());
+    let mut filter = KeyFilter::default();
+    feed(
+        &mut app,
+        &mut filter,
+        chord(KeyCode::Char('d'), KeyEventKind::Press),
+    );
+    assert!(
+        app.ui
+            .notifications
+            .current()
+            .is_none_or(|n| n.key != "exit-confirm"),
+        "the status-name editor owns the key"
+    );
 }
 
 /// The fold chord works while the reader is scrolled back and keeps them

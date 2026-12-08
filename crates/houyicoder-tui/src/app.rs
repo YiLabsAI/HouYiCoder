@@ -30,7 +30,7 @@ use crate::keys::filter::KeyFilter;
 use crate::keys::pane_predicates::child_action_pending;
 use crate::notifications::{NotifKind, Notification};
 use crate::selection::region::{Region, RegionIntent, RegionView, TranscriptRegion, paint_overlay};
-use crate::state::{App, Pane, Screen, ViewportMode};
+use crate::state::{App, Screen};
 use crate::terminal_guard::{CrosstermModes, TerminalGuard, assert_mouse_modes};
 use crate::termination::{TerminationWatch, watch_termination};
 use crate::ui::selection::paint_regions;
@@ -328,12 +328,14 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
         }
         return;
     }
-    // A second ctrl+D while its short confirmation is visible exits from the
-    // base working surface.
+    // A second ctrl+D while its short confirmation is visible exits. The
+    // gesture works from any pane when the input box is empty and no text
+    // submode is capturing keys; otherwise ctrl+D falls through to that
+    // handler instead of quitting.
     if k.modifiers.contains(KeyModifiers::CONTROL)
         && matches!(k.code, KeyCode::Char('d' | 'D'))
-        && app.ui.navigation.pane == Pane::Transcript
-        && app.ui.navigation.viewport == ViewportMode::Working
+        && app.ui.input.editor.is_empty()
+        && !app.captures_text_input()
     {
         let pending = app
             .ui
@@ -341,7 +343,7 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
             .current()
             .is_some_and(|n| n.key == "exit-confirm");
         if pending {
-            app.ui.quit = true;
+            app.request_quit();
         } else {
             app.ui.notifications.add(Notification::immediate(
                 "exit-confirm",

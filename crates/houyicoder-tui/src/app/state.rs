@@ -270,6 +270,32 @@ impl App {
         }
     }
 
+    /// Quit the session. Aborts an active run or shell command first so
+    /// the release path does not wait for a turn nobody is watching, then
+    /// sets the quit flag. Shared by the double ctrl+D gesture and /exit.
+    pub(crate) fn request_quit(&mut self) {
+        if self.agent_busy() || self.shell_run_active() {
+            self.abort_run();
+        }
+        self.ui.quit = true;
+    }
+
+    /// Whether a text field other than the main input box is capturing
+    /// keys: a search box, a picker filter, the status-name editor, a typed
+    /// permission rule, an approval or ask prompt, or the artifact editor.
+    /// The exit chord must not fire in any of these.
+    pub(crate) fn captures_text_input(&self) -> bool {
+        self.ui.transcript_view.search_input_mode()
+            || self.ui.navigation.status_pane.name_edit.is_some()
+            || self.ui.navigation.palette.open
+            || self.ui.navigation.resume_picker.open
+            || self.ui.navigation.skill_picker.open
+            || self.ui.permission_pane.input.is_active()
+            || !self.workflow.artifact.mode().is_normal()
+            || self.approval().is_some()
+            || self.ask_question().is_some()
+    }
+
     /// Test seam: transition to Running with a specific request id.
     /// Replaces the old direct agent_busy write that bypassed the state
     /// machine.

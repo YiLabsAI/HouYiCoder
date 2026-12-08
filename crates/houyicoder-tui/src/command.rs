@@ -48,7 +48,7 @@ impl App {
     /// lives in open_pane_command.
     pub(crate) fn run_command(&mut self, cmd: SlashCommand) {
         match cmd {
-            SlashCommand::Exit => self.ui.quit = true,
+            SlashCommand::Exit => self.request_quit(),
             SlashCommand::Login => self.ui.navigation.screen = Screen::Login,
             SlashCommand::Console => self.ui.navigation.screen = Screen::Console,
             SlashCommand::Clear => self.clear_session(),
