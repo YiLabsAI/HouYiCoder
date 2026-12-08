@@ -612,6 +612,60 @@ fn test_call_facts_keep_command() {
     assert_eq!(facts.command, None);
 }
 
+/// The summary fold agrees with the transcript chip for a cd-led grep: the
+/// leading-cd command is kept and the trailing grep's no-match reads as
+/// success, so the header failure count is not inflated. A cd that failed
+/// writes stderr and stays a failure.
+#[test]
+fn test_cd_grep_not_failure() {
+    let call = entry(
+        0,
+        SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "bash".into(),
+            input: serde_json::json!({"command": "cd /work && grep pat f"}),
+        },
+    );
+    let ok = entry(
+        10,
+        SessionEvent::ToolResult {
+            call_id: "c1".into(),
+            output: serde_json::json!({"success": false, "exit_code": 1, "stderr": ""}),
+            duration_ms: 1,
+        },
+    );
+    let summary = fold(&[call, ok]);
+    assert_eq!(
+        summary.usage.failures, 0,
+        "a cd-led grep no-match is not a failure"
+    );
+    assert_eq!(summary.usage.tool_calls, 1);
+
+    let cd_failed = entry(
+        10,
+        SessionEvent::ToolResult {
+            call_id: "c1".into(),
+            output: serde_json::json!({
+                "success": false, "exit_code": 1, "stderr": "cd: no such file"
+            }),
+            duration_ms: 1,
+        },
+    );
+    let call = entry(
+        0,
+        SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "bash".into(),
+            input: serde_json::json!({"command": "cd /missing && grep pat f"}),
+        },
+    );
+    assert_eq!(
+        fold(&[call, cd_failed]).usage.failures,
+        1,
+        "a cd into a missing directory writes stderr and stays a failure"
+    );
+}
+
 /// The exit status git reports for a difference is the command's answer, not
 /// a failure, so the header does not count it as one.
 #[test]

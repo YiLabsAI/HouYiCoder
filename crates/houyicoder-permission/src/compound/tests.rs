@@ -471,6 +471,113 @@ fn test_readonly_across_leading_cd() {
 }
 
 #[test]
+fn test_readonly_input_redirect() {
+    // A plain input redirect feeds a word into standard input. The word is an
+    // ordinary operand, so a read command that takes it still reads, whether
+    // the word is a literal path or a variable.
+    for cmd in [
+        "wc -l < \"$f\"",
+        "wc -l < file.txt",
+        "head -n 3 < log.txt",
+        "grep pat < input.txt",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(is_readonly_compound(&refs), "reads only: {cmd}");
+    }
+}
+
+#[test]
+fn test_not_readonly_input_redirect() {
+    // A write redirect, a network socket read, and a heredoc are not plain
+    // input reads, so the segment is not attested. A backslash could assemble
+    // the socket path past a substring match, so it is refused too.
+    for cmd in [
+        "wc -l > \"$f\"",
+        "cat < /dev/tcp/host/port",
+        "cat < /dev/udp/host/port",
+        "cat < /dev/tc\\p/host/port",
+        "cat <<EOF",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "not read-only: {cmd}");
+    }
+}
+
+#[test]
+fn test_not_readonly_assignment_redirect() {
+    // A redirect glued to an assignment-only command still truncates or creates
+    // the file it names, so the assignment is not read-only.
+    for cmd in [
+        "x=$(true)>victim",
+        "x=$(true)>>out",
+        "x=$(true)<>out",
+        "x=$(true)&>out",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "not read-only: {cmd}");
+    }
+}
+
+#[test]
+fn test_credential_input_redirect() {
+    // The input redirect itself reads only, but a credential path is what the
+    // separate content check refuses, so the auto-allow gate still asks.
+    let cmd = "cat < ~/.netrc";
+    let segs = split_compound(cmd);
+    let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+    assert!(is_readonly_compound(&refs));
+    assert!(reads_credential_content(cmd));
+}
+
+#[test]
+fn test_readonly_for_loop() {
+    // A survey loop over a read-only substitution reads an unknown path list,
+    // so each read in the body still reads; a while-read loop reads a line
+    // into one variable the same way.
+    for cmd in [
+        "for f in $(git diff --name-only HEAD | grep \"\\.rs$\") ; do grep x \"$f\" ; done",
+        "for f in $(git diff --name-only) ; do n=$(wc -l < \"$f\") ; echo \"$((n-700))\" ; done",
+        "while read -r line ; do wc -l \"$line\" ; done",
+        "while read line ; do echo \"$line\" ; done",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(is_readonly_compound(&refs), "reads only: {cmd}");
+    }
+}
+
+#[test]
+fn test_not_readonly_for_loop() {
+    // A header substitution that writes, a body that writes or removes, and a
+    // loop that moves a directory are not read-only.
+    for cmd in [
+        "for f in $(rm a) ; do grep x \"$f\" ; done",
+        "for f in $(git diff --name-only) ; do wc -l > \"$f\" ; done",
+        "for f in $(git diff --name-only) ; do rm \"$f\" ; done",
+        "for f in $(git diff --name-only) ; do cd \"$f\" ; done",
+        "while read -r line ; do rm \"$line\" ; done",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "not read-only: {cmd}");
+    }
+}
+
+#[test]
+fn test_credential_for_loop() {
+    // The loop reads only, but a literal credential path in the body is what
+    // the separate content check refuses, so the auto-allow gate still asks.
+    let cmd = "for f in $(git diff --name-only) ; do cat ~/.netrc ; done";
+    let segs = split_compound(cmd);
+    let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+    assert!(is_readonly_compound(&refs));
+    assert!(reads_credential_content(cmd));
+}
+
+#[test]
 fn test_not_readonly_cd_destination() {
     // The destination must be a literal token: an expansion or a redirect
     // makes it something the check cannot see, and a move placed after a read
@@ -830,5 +937,33 @@ fn test_process_inspection_is_readonly() {
             is_readonly_compound(&refs),
             "read-only process query: {cmd}"
         );
+    }
+}
+
+/// Arithmetic expansion and a literal here-string read nothing from disk, so a
+/// read-only command carrying them still reads only. A command substitution
+/// nested in arithmetic, or a here-string feeding one, still runs and is judged
+/// as a substitution.
+#[test]
+fn test_readonly_arithmetic() {
+    for cmd in [
+        "echo $((1 + 2))",
+        "echo $((n - 700)) | sort",
+        "tr 'A-Z' 'a-z' <<< \"hello\"",
+        "wc -l <<< \"a b c\"",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(is_readonly_compound(&refs), "read-only: {cmd}");
+    }
+    for cmd in [
+        // A command substitution inside arithmetic fails closed.
+        "echo $(( $(rm x) ))",
+        // A here-string feeding a write command still runs it.
+        "tr 'A-Z' 'a-z' <<< \"$(rm x)\"",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "asks: {cmd}");
     }
 }

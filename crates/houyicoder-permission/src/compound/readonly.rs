@@ -12,7 +12,7 @@ pub(crate) use control_flow::expand_readonly_clauses;
 pub(crate) use git::git_config_reads_only;
 use git::git_reads_only;
 
-use super::effect::{is_safe_input_redirect, read_redirect_token};
+use super::effect::read_redirect_token;
 use super::quotes_balanced;
 use super::shell_word_spans;
 use super::split_compound;
@@ -453,6 +453,12 @@ pub(super) fn strip_readonly_constructs(stripped: &str) -> Option<(String, Vec<S
             }
             continue;
         }
+        // Arithmetic expansion $((...)) is integer math, not a command.
+        if c == '$' && chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&'(') {
+            i = skip_arithmetic(&chars, i)?;
+            rewritten.push('0');
+            continue;
+        }
         // Command substitution and backticks execute inside double quotes too.
         if c == '$' && i + 1 < n && chars[i + 1] == '(' {
             let end = find_matching_paren(&chars, i + 1)?;
@@ -490,11 +496,26 @@ pub(super) fn strip_readonly_constructs(stripped: &str) -> Option<(String, Vec<S
             continue;
         }
         if c == '<' && chars.get(i + 1) != Some(&'<') {
-            let (target, next_i) = read_redirect_token(&chars, i + 1)?;
-            if !is_safe_input_redirect(&target) {
+            // A plain input redirect reads a word into standard input. Rewrite
+            // the operator to a space so the word is an ordinary operand,
+            // judged by the read-only and sensitive-path rules like any
+            // argument: a literal credential path still asks through
+            // reads_credential_content, and a variable reads as it would as a
+            // plain operand. A word that opens a network socket still asks: a
+            // backslash could assemble the socket path past a substring match,
+            // so a target carrying one is refused rather than decoded.
+            let (target, _) = read_redirect_token(&chars, i + 1)?;
+            if target.contains('\\') || target.contains("/dev/tcp") || target.contains("/dev/udp") {
                 return None;
             }
-            i = next_i;
+            rewritten.push(' ');
+            i += 1;
+            continue;
+        }
+        // A here-string <<< feeds a word to standard input; it reads no file,
+        // and any command substitution in the word is scanned as usual.
+        if c == '<' && chars.get(i + 1) == Some(&'<') && chars.get(i + 2) == Some(&'<') {
+            i += 3;
             continue;
         }
         if c == '>' || c == '<' {
@@ -546,6 +567,25 @@ fn is_readonly_segment(seg: &str, depth: u8) -> bool {
         return false;
     }
     substitutions_read_only_depth(&bodies, depth - 1)
+}
+
+/// Skip the arithmetic expansion $((...)) whose dollar sits at open and return
+/// the index past it, or None when it is unbalanced or nests a command
+/// substitution. Pure arithmetic and plain variable references are safe; a
+/// substitution inside arithmetic is rare and the arithmetic operators (>, <,
+/// &&, ||) would read as shell syntax if parsed as a command, so such a form
+/// fails closed and asks.
+fn skip_arithmetic(chars: &[char], open: usize) -> Option<usize> {
+    let end = find_matching_paren(chars, open + 1)?;
+    let inner_start = open + 3;
+    let inner_end = end.saturating_sub(1);
+    if inner_end >= inner_start {
+        let inner: String = chars[inner_start..inner_end].iter().collect();
+        if inner.contains("$(") || inner.contains('`') {
+            return None;
+        }
+    }
+    Some(end + 1)
 }
 
 /// Find the index of the close paren matching the open paren at the given

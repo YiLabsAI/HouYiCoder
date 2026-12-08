@@ -21,19 +21,26 @@ const RETAINED_COMMAND_CAP: usize = 512;
 /// The command text a later failure verdict reads, reduced to what that
 /// verdict can use.
 ///
-/// A compound command yields None: its exit status belongs to its last stage,
-/// so the rule refuses it. A command carrying a line break or more text than
-/// RETAINED_COMMAND_CAP is reduced to the least text that still yields the
-/// verdict the whole command yields: the canonical git diff invocation when
-/// the command is one, and its command word otherwise. Everything else is
-/// kept whole.
+/// A leading cd into one literal directory and its single trailing command is
+/// kept whole (within the cap), so the verdict can strip the cd and read the
+/// trailing command's own exit; simple_command_word refuses the compound, so
+/// this is checked first. Any other compound command yields None: its exit
+/// status belongs to its last stage, so the rule refuses it. A command
+/// carrying a line break or more text than RETAINED_COMMAND_CAP is reduced to
+/// the least text that still yields the verdict the whole command yields: the
+/// canonical git diff invocation when the command is one, and its command word
+/// otherwise. Everything else is kept whole.
 ///
 /// The reduction is only sound because the failure rule reads no more than
-/// this: the command word, and for git the subcommand and its exit flag. A
-/// fold that stores this text therefore judges a call exactly as a reader that
-/// passes the call input straight to the rule does.
+/// this: the command word, for git the subcommand and its exit flag, and for a
+/// cd-led shape the leading cd and the trailing command word. A fold that
+/// stores this text therefore judges a call exactly as a reader that passes
+/// the call input straight to the rule does.
 pub fn retained_command(command: &str) -> Option<String> {
     let trimmed = command.trim();
+    if command_after_cd(trimmed).is_some() && trimmed.len() <= RETAINED_COMMAND_CAP {
+        return Some(trimmed.to_string());
+    }
     let word = simple_command_word(trimmed)?;
     if trimmed.contains('\n') || trimmed.len() > RETAINED_COMMAND_CAP {
         // Only a git invocation can be recognised by its subcommand and flag;
@@ -87,11 +94,114 @@ pub fn tool_result_failed(output: &Value, tool_name: &str, call_input: &Value) -
             .get("command")
             .and_then(|c| c.as_str())
             .unwrap_or("");
-        if exit_code != 0 && exit_is_semantic_success(command, exit_code) {
+        if exit_code != 0 && command_succeeded(command, exit_code, stderr_is_empty(output)) {
             return false;
         }
     }
     true
+}
+
+/// Whether a finished bash command reports success: a zero exit, a semantic
+/// exit (grep found nothing, diff found a difference), or the same after a
+/// leading literal cd when the whole call wrote no stderr. One rule, so a
+/// command cannot count as success on the tool-result path and failure on the
+/// background status path.
+///
+/// A cd into a missing directory writes to stderr, so requiring empty stderr
+/// keeps that exit — the cd's, not the trailing command's — a failure.
+fn command_succeeded(command: &str, exit_code: i64, stderr_empty: bool) -> bool {
+    if exit_code == 0 || exit_is_semantic_success(command, exit_code) {
+        return true;
+    }
+    stderr_empty
+        && command_after_cd(command).is_some_and(|tail| exit_is_semantic_success(tail, exit_code))
+}
+
+/// Whether the result carries no stderr text, the condition under which a
+/// leading cd is known to have succeeded and its trailing command to own the
+/// exit status. Only an explicit empty string counts: an absent field or a
+/// block marker (stderr externalized to a stored block) is not evidence that
+/// nothing was written, so it reads as non-empty and the exemption does not
+/// apply.
+fn stderr_is_empty(output: &Value) -> bool {
+    matches!(output.get("stderr"), Some(Value::String(text)) if text.is_empty())
+}
+
+/// The simple command after a leading cd into one literal directory and the and
+/// operator, when the call is exactly that shape. None when the head is not a
+/// plain cd into one token, the directory carries an expansion or redirect, or
+/// the tail carries an ampersand or a newline (a command boundary this check
+/// rejects). A pipeline or sequence operator in the tail is left to the
+/// semantic-exit check, which returns None for any compound tail.
+fn command_after_cd(command: &str) -> Option<&str> {
+    let (head, tail) = split_top_level_and(command.trim())?;
+    if !is_one_literal_cd(head) {
+        return None;
+    }
+    let tail = tail.trim();
+    if tail.contains(['&', '\n']) {
+        return None;
+    }
+    Some(tail)
+}
+
+/// Split a command at its first and operator outside quoted text, so a path
+/// that carries two ampersands inside quotes is not mistaken for the operator.
+fn split_top_level_and(command: &str) -> Option<(&str, &str)> {
+    let bytes = command.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'&' if !in_single && !in_double && bytes[i + 1] == b'&' => {
+                return Some((&command[..i], &command[i + 2..]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the head is exactly a cd into one literal directory: either a plain
+/// word, or a single- or double-quoted word whose inside carries no expansion.
+fn is_one_literal_cd(head: &str) -> bool {
+    let head = head.trim();
+    let Some(rest) = head.strip_prefix("cd") else {
+        return false;
+    };
+    if !rest.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let rest = rest.trim_start();
+    let dir_end = match rest.chars().next().filter(|c| *c == '"' || *c == '\'') {
+        Some(quote) => match rest[1..].find(quote) {
+            Some(offset) => offset + 2,
+            None => return false,
+        },
+        None => rest.find(char::is_whitespace).unwrap_or(rest.len()),
+    };
+    if !rest[dir_end..].trim().is_empty() {
+        return false;
+    }
+    is_literal_dir(&rest[..dir_end])
+}
+
+/// Whether a directory token is literal: a plain word with no expansion or
+/// redirect, or a clean quoted word whose inside carries no expansion.
+fn is_literal_dir(dir: &str) -> bool {
+    if dir.len() >= 2 {
+        if let Some(inner) = dir.strip_prefix('\'').and_then(|d| d.strip_suffix('\'')) {
+            return !inner.is_empty() && !inner.contains('\'');
+        }
+        if let Some(inner) = dir.strip_prefix('"').and_then(|d| d.strip_suffix('"')) {
+            return !inner.is_empty() && !inner.contains(['"', '$', '`', '\\']);
+        }
+    }
+    !dir.is_empty() && !dir.contains(['$', '`', '>', '<', '(', ')', '"', '\'', ';', '|', '&'])
 }
 
 /// Whether a bash command's exit status reports success, including the exits
@@ -99,9 +209,10 @@ pub fn tool_result_failed(output: &Value, tool_name: &str, call_input: &Value) -
 ///
 /// A background task reads its ending through this, and a tool result reads
 /// the same rule, so one finished command cannot count as a success on one
-/// path and a failure on the other.
-pub fn bash_exit_succeeded(command: &str, exit_code: i64) -> bool {
-    exit_code == 0 || exit_is_semantic_success(command, exit_code)
+/// path and a failure on the other. The caller passes the command's stderr so
+/// the leading-cd exemption applies here exactly as it does to a tool result.
+pub fn bash_exit_succeeded(command: &str, exit_code: i64, stderr: &str) -> bool {
+    command_succeeded(command, exit_code, stderr.is_empty())
 }
 
 /// Whether a durable tool result says its call never ran.

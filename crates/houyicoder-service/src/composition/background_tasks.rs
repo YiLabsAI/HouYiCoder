@@ -482,7 +482,7 @@ fn completion_status(command: &str, completion: &CommandCompletion) -> Backgroun
         BackgroundTaskStatus::TimedOut
     } else if completion
         .exit_code
-        .is_some_and(|code| bash_exit_succeeded(command, i64::from(code)))
+        .is_some_and(|code| bash_exit_succeeded(command, i64::from(code), &completion.stderr))
     {
         BackgroundTaskStatus::Finished
     } else {

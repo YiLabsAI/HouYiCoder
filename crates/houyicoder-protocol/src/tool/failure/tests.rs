@@ -249,3 +249,168 @@ fn test_hook_refusal_predicates() {
     assert!(!is_hook_refusal(&user));
     assert!(!is_hook_refusal(&serde_json::json!({ "error": "boom" })));
 }
+
+/// A leading cd into one directory hides the command word, but with an empty
+/// stderr the trailing grep or diff still owns the exit: no match or a
+/// difference is success, not failure.
+#[test]
+fn test_cd_grep_exit() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    assert!(!tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd /work && grep pat f")
+    ));
+    assert!(!tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd /work && rg pat f")
+    ));
+    assert!(!tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd /work && diff a b")
+    ));
+    assert!(!tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd /work && git diff --exit-code")
+    ));
+}
+
+/// A cd that failed writes to stderr, so its exit 1 is the cd's, not a grep
+/// no-match: the call is a failure.
+#[test]
+fn test_cd_grep_missing_dir() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": "cd: no such file or directory"});
+    assert!(tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd /missing && grep pat f")
+    ));
+}
+
+/// A grep whose regex is malformed exits 2; that is a failure even after a cd.
+#[test]
+fn test_cd_grep_exit_two() {
+    let out = serde_json::json!({"success": false, "exit_code": 2, "stderr": ""});
+    assert!(tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd /work && grep '[' f")
+    ));
+}
+
+/// The trailing command must itself have a semantic exit: a cat that exits 1
+/// after a cd is a failure, not a no-match.
+#[test]
+fn test_cd_other_command() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    assert!(tool_result_failed(&out, "bash", &bash("cd /work && cat f")));
+}
+
+/// A cd whose directory is an expansion cannot be shown to have succeeded by
+/// static reading, so the trailing command's exit is not read as semantic.
+#[test]
+fn test_cd_dynamic_dir() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    assert!(tool_result_failed(
+        &out,
+        "bash",
+        &bash("cd $DIR && grep pat f")
+    ));
+}
+
+/// A directory quoted to carry a space is still one literal directory, so the
+/// trailing grep or diff still owns the exit: no match or a difference is
+/// success.
+#[test]
+fn test_cd_quoted_dir() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for cmd in [
+        "cd \"/path/with space\" && grep pat f",
+        "cd '/path/with space' && diff a b",
+        "cd \"a&&b\" && grep pat f",
+    ] {
+        assert!(
+            !tool_result_failed(&out, "bash", &bash(cmd)),
+            "semantic exit: {cmd:?}"
+        );
+    }
+}
+
+/// A quoted directory that carries an expansion is not literal, and neither is
+/// one left unclosed, so the leading-cd exemption does not apply.
+#[test]
+fn test_cd_quoted_dynamic() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for cmd in [
+        "cd \"$DIR\" && grep pat f",
+        "cd \"/p/$X\" && grep pat f",
+        "cd 'unclosed && grep pat f",
+    ] {
+        assert!(
+            tool_result_failed(&out, "bash", &bash(cmd)),
+            "stays a failure: {cmd:?}"
+        );
+    }
+}
+
+/// A tail with another command boundary is not a single simple command, so the
+/// leading-cd exemption does not apply: a background job, a newline, a
+/// sequence, or an extra cd token keeps the call a failure.
+#[test]
+fn test_cd_grep_tail_shapes() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for cmd in [
+        "cd /work && grep x & false",
+        "cd /work && grep x\nfalse",
+        "cd /work && grep x && rm y",
+        "cd /work && grep x ; rm y",
+        "cd a b && grep",
+        "cd \"\" && grep",
+        "cd && grep",
+        // A semicolon glued to the directory is a command boundary, not part of
+        // one literal directory, so the cd-led exemption does not apply.
+        "cd /tmp;false && grep pat f",
+    ] {
+        assert!(
+            tool_result_failed(&out, "bash", &bash(cmd)),
+            "stays a failure: {cmd:?}"
+        );
+    }
+}
+
+/// The background ending reads the same rule, so one finished command does not
+/// count as success on the tool-result path and failure on the background path.
+#[test]
+fn test_cd_grep_background() {
+    assert!(bash_exit_succeeded("cd /work && grep pat f", 1, ""));
+    assert!(!bash_exit_succeeded(
+        "cd /missing && grep pat f",
+        1,
+        "cd: no such file or directory"
+    ));
+    assert!(bash_exit_succeeded("cd /work && grep pat f", 0, ""));
+}
+
+/// A stderr stored as a block marker, or absent, is not evidence of empty text,
+/// so the leading-cd exemption does not apply and the cd-failed case stays a
+/// failure.
+#[test]
+fn test_cd_grep_marker_stderr() {
+    let marker = serde_json::json!({
+        "success": false, "exit_code": 1, "stderr": {"block_ref": "b1"}
+    });
+    assert!(tool_result_failed(
+        &marker,
+        "bash",
+        &bash("cd /missing && grep pat f")
+    ));
+    let absent = serde_json::json!({"success": false, "exit_code": 1});
+    assert!(tool_result_failed(
+        &absent,
+        "bash",
+        &bash("cd /missing && grep pat f")
+    ));
+}
