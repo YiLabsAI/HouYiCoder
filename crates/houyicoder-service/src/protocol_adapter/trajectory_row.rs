@@ -19,6 +19,7 @@ pub fn event_name(kind: &SessionEvent) -> &'static str {
         SessionEvent::CompactionBoundary { .. } => "boundary",
         SessionEvent::CacheBreak { .. } => "cache_break",
         SessionEvent::CacheDecisions { .. } => "cache_decisions",
+        SessionEvent::PayloadFolds { .. } => "payload_folds",
         SessionEvent::CasModelView { .. } => "cas_model_view",
         SessionEvent::CasRead { .. } => "cas_read",
         SessionEvent::Summary { .. } => "summary",

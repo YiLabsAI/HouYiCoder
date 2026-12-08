@@ -19,6 +19,7 @@ pub(crate) mod budget;
 pub(crate) mod cache_liveness;
 pub(crate) mod cas_views;
 pub(crate) mod conversation;
+pub(crate) mod fold;
 pub(crate) mod measurement;
 pub(crate) mod prompt;
 pub(crate) mod recall;

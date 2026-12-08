@@ -12,11 +12,13 @@
 //! sending a request to a strict provider.
 
 use houyicoder_context::{ContextBackend, NotificationTopic, SessionEvent, SessionLogEntry};
+use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
 use houyicoder_protocol::llm::{AssistantToolCall, InputItem};
 use houyicoder_protocol::tool::is_user_shell_call_id;
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
 
+use crate::agent::context::fold::{PayloadKind, args_stub, result_stub};
 use crate::agent::context::retention::AssemblyScope;
 use crate::agent::context::retention::RetentionContext;
 use crate::agent::context::retention::RetentionIndex;
@@ -261,7 +263,7 @@ pub fn assemble_model_input_with(
         match &events[i].event {
             SessionEvent::AssistantMessage { text, .. } => {
                 held.finish_open_group(&mut items, events, i, walk, &plan);
-                let (tool_calls, next) = gather_tool_calls(events, i + 1, &plan);
+                let (tool_calls, next) = gather_tool_calls(events, i + 1, &plan, walk);
                 #[cfg(debug_assertions)]
                 for call in &tool_calls {
                     seen_call_ids.insert(call.id.clone());
@@ -287,6 +289,9 @@ pub fn assemble_model_input_with(
                 #[cfg(debug_assertions)]
                 seen_call_ids.insert(call_id.clone());
                 held.open_call(call_id);
+                // A window that opens mid-run. The live request starts at a user
+                // input or a clear, so only shell and recap slices take this
+                // path, and their policy carries no fold decisions.
                 push_tool_call(
                     &mut items,
                     AssistantToolCall {
@@ -345,6 +350,7 @@ fn gather_tool_calls(
     events: &[SessionLogEntry],
     start: usize,
     plan: &ShellHistoryPlan,
+    walk: RetentionWalk<'_>,
 ) -> (Vec<AssistantToolCall>, usize) {
     let mut calls = Vec::new();
     let mut index = start;
@@ -361,12 +367,30 @@ fn gather_tool_calls(
             calls.push(AssistantToolCall {
                 id: call_id.clone(),
                 name: tool.clone(),
-                input: input.clone(),
+                input: fold_arguments(walk, call_id, tool, input),
             });
         }
         index += 1;
     }
     (calls, index)
+}
+
+/// The arguments a request carries for one call: the logged input, or the
+/// compact stand-in when a fold batch replaced it.
+fn fold_arguments(
+    walk: RetentionWalk<'_>,
+    call_id: &str,
+    tool: &str,
+    input: &serde_json::Value,
+) -> serde_json::Value {
+    let key = PayloadKind::Arguments.key(call_id);
+    if walk.policy.payload_folded(&key) {
+        let bytes = serde_json::to_vec(input)
+            .map(|b| b.len() as u64)
+            .unwrap_or(0);
+        return args_stub(tool, call_id, bytes, input);
+    }
+    input.clone()
 }
 
 /// Decide the command history before the walk, so the tokens it commits are
@@ -421,6 +445,20 @@ fn materialize_result(
 ) -> serde_json::Value {
     let age_in_turns = walk.index.assistant_after(i);
     let is_superseded = walk.index.is_superseded(i);
+    // A payload a fold batch replaced is served as a compact stand-in. A
+    // block_ref payload is a pointer the tier policy already bounds.
+    if let SessionEvent::ToolResult { call_id, .. } = &events[i].event
+        && output.get(BLOCK_REF_KEY).is_none()
+        && walk
+            .policy
+            .payload_folded(&PayloadKind::Result.key(call_id))
+    {
+        let tool = walk.index.call_tool(call_id, i).unwrap_or("");
+        let bytes = serde_json::to_vec(output)
+            .map(|b| b.len() as u64)
+            .unwrap_or(0);
+        return result_stub(tool, call_id, bytes, output);
+    }
     // The plan may already count this result as the log holds it. A retrieval
     // of the block replaces that logged form, so the decision needs the term
     // to keep one result from spending the assembly's quota twice.

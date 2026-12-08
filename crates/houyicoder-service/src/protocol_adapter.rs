@@ -612,6 +612,7 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::CacheBreak { .. }
         | SessionEvent::CacheDecisions { .. }
+        | SessionEvent::PayloadFolds { .. }
         | SessionEvent::CasModelView { .. }
         | SessionEvent::CasRead { .. }
         | SessionEvent::SubagentSpawn { .. }
@@ -727,6 +728,7 @@ pub fn map_acpx_notification(kind: &SessionEvent) -> Option<AcpxNotification> {
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::CacheBreak { .. }
         | SessionEvent::CacheDecisions { .. }
+        | SessionEvent::PayloadFolds { .. }
         | SessionEvent::CasModelView { .. }
         | SessionEvent::CasRead { .. }
         | SessionEvent::SubagentSpawn { .. }

@@ -171,6 +171,10 @@ impl RetentionPolicy for CacheLivenessRetentionPolicy {
     fn record_materialized_bytes(&self, block_ref: &str, bytes: usize) {
         self.cached.record_materialized_bytes(block_ref, bytes);
     }
+
+    fn payload_folded(&self, key: &str) -> bool {
+        self.cached.payload_folded(key)
+    }
 }
 
 #[cfg(test)]

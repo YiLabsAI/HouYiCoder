@@ -512,6 +512,17 @@ pub enum SessionEvent {
         #[serde(default)]
         model: String,
     },
+    /// The inline payloads a fold batch replaced, recorded before the
+    /// request that carried the stubs. A resumed session restores them
+    /// additively: a later block-decision map states block tiers only.
+    /// The model name lets a reader discard rows from an older model.
+    #[serde(rename = "PayloadFolds")]
+    PayloadFolds {
+        #[serde(default)]
+        folds: Vec<CachedBlockDecision>,
+        #[serde(default)]
+        model: String,
+    },
     /// The forms one assembly carried from the block store. Written once the
     /// turn's usage lands, so a replay states what the request carried
     /// without re-running the retention decisions. The unit names what the

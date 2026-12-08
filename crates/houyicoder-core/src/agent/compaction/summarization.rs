@@ -251,6 +251,7 @@ fn event_byte_len(event: &SessionLogEntry) -> usize {
         | SessionEvent::NotificationInjected { .. }
         | SessionEvent::ModelStepTiming { .. }
         | SessionEvent::CacheDecisions { .. }
+        | SessionEvent::PayloadFolds { .. }
         | SessionEvent::CasModelView { .. }
         | SessionEvent::CasRead { .. }
         | SessionEvent::RecapAttempt { .. }

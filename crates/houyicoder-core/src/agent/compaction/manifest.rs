@@ -469,6 +469,7 @@ fn estimate_event_tokens(event: &SessionLogEntry, tokenizer: &Tokenizer) -> usiz
         | SessionEvent::RunCompleted { .. }
         | SessionEvent::ModelStepTiming { .. }
         | SessionEvent::CacheDecisions { .. }
+        | SessionEvent::PayloadFolds { .. }
         // The assembly skips these, so they add nothing to the model-visible
         // budget the estimator reports.
         | SessionEvent::CasModelView { .. }

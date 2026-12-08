@@ -8,6 +8,7 @@ pub(crate) mod cache_break;
 mod cache_decisions;
 mod cas_events;
 use cache_break::now_millis;
+mod fold;
 mod hook;
 mod input;
 mod large_output;

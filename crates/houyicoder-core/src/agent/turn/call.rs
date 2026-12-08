@@ -106,16 +106,16 @@ impl TurnCall {
 impl Runner {
     /// Freeze the inference config and assemble one request's context.
     ///
-    /// The two steps belong together and in this order: the snapshot is where
-    /// a model switch resets the cached-prefix decisions, so a request built
-    /// before it would be assembled under the previous model's decisions.
-    pub(crate) fn assemble_request(
+    /// The caller freezes the snapshot first because a model switch resets
+    /// the cached-prefix decisions there, and a fold plan and the request it
+    /// serves must read one model.
+    pub(crate) fn assemble_request_with(
         &self,
+        inference: RequestInferenceConfig,
         events: &[houyicoder_context::SessionLogEntry],
         manifest: Option<&houyicoder_context::CheckpointManifest>,
         continuation: bool,
     ) -> (RequestInferenceConfig, AssembledContext) {
-        let inference = self.snapshot_inference();
         let parts = self.assembly_parts();
         self.context_builder
             .set_model_window(inference.context_window);
@@ -129,26 +129,17 @@ impl Runner {
         (inference, assembled)
     }
 
-    /// One streaming model call sequence: re-assemble the event log into input,
-    /// build the request, drive the provider stream, and fold it into a
-    /// CompletionResponse while appending each text delta to the session log and
-    /// notifying the live sink. Retry wraps stream establishment (a retryable
-    /// error or a stall before the first real event re-opens the whole call).
-    /// Once an event lands, a mid-stream error or stall still recovers: with no
-    /// visible body yet the stream is re-opened, and with part of the reply out
-    /// it is kept and the step resumes as a length cut. Only when those retries
-    /// are spent does the call fail.
+    /// One streaming model call sequence: re-assemble the event log, build the
+    /// request, drive the stream, and fold it into a response. Retry wraps
+    /// establishment; once an event lands, a mid-stream error re-opens (no
+    /// visible body) or resumes as a length cut. Spent retries fail the call.
     ///
-    /// The result reports the turn's calls and their total usage; the caller
-    /// folds that usage, not the response's, so a recovery retry reaches the
-    /// run and session totals along with the response it ends on.
+    /// The result reports the turn's calls and their usage; the caller folds
+    /// that usage, so a recovery retry reaches the run and session totals.
     ///
-    /// Pre-flight (fail-closed): if the assembled context exceeds the absolute reserve
-    /// (window minus the model response room and an estimation margin), compress
-    /// before sending to the provider. Overflow handler: when
-    /// the stream returns ContextOverflow, compress and retry (bounded 2). If
-    /// compress makes no progress (all Verbatim), fail-closed. Still overflow
-    /// after retries → fail-closed bounded (no infinite retry avalanche).
+    /// Pre-flight (fail-closed): a context over the absolute reserve is
+    /// compressed before sending. An overflow response compresses and
+    /// retries (bounded 2); no progress fails closed.
     #[expect(clippy::too_many_lines, reason = "long by design, kept whole")]
     #[expect(clippy::cognitive_complexity, reason = "inherent dispatch complexity")]
     pub(crate) async fn model_call_stream(
@@ -161,27 +152,28 @@ impl Runner {
     ) -> Result<TurnCall, RunError> {
         const MAX_OVERFLOW_RETRIES: u32 = 2;
 
-        // Retries stay within this turn. The durable start marker preserves
-        // its boundary even when the call fails before usage is recorded.
+        // The durable start marker keeps its boundary even on a failed call.
         obs_wire::start_turn(&self.observability);
         self.heal_turn_start_suppression();
         self.append_turn_started(session).await?;
 
         let mut overflow_retries = 0u32;
-        // Proactive compaction gets one chance per turn; the bounded ceiling
-        // handler owns any remaining overflow.
+        // Proactive compaction gets one chance per turn.
         let mut economy_fired_this_turn = false;
-        // Keep a cut reply and continue from it; streamed text cannot be
-        // retracted. Bound retries when the model repeatedly hits the cap.
+        // Keep a cut reply and continue it; bound repeated cuts.
         const MAX_LENGTH_RETRIES: u32 = 3;
         let mut length_retries = 0u32;
         let mut call = TurnCall::started();
         let mut request_clock = RequestClock::start();
         'outer: loop {
             let snapshot = self.store.current_view(session).await?;
-            // A model switch must invalidate the cached prefix before context
-            // assembly; the request and the context report use that same view.
-            let (mut inference, assembled) = self.assemble_request(
+            // The snapshot resets decisions on a model switch; the fold plan
+            // and the request it serves then read one frozen model.
+            let inference = self.snapshot_inference();
+            self.plan_payload_folds(session, &snapshot.events, &inference.model)
+                .await?;
+            let (mut inference, assembled) = self.assemble_request_with(
+                inference,
                 &snapshot.events,
                 snapshot.manifest.as_ref(),
                 length_retries > 0,
@@ -227,16 +219,12 @@ impl Runner {
                     .and_then(|ol| ol.last_turn_delta().map(|d| d.input));
                 let conservative_input_tokens =
                     conservative_input_tokens(estimated_input_tokens, last_observed);
-                // How many turns this run can still take. The economy gate
-                // below reads it to judge whether a compaction pays back
-                // before the limit; nothing is injected into the request on
-                // the strength of it.
+                // How many turns the run can still take; the economy gate below
+                // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);
-                // Economy gate: compact proactively when the remaining turns
-                // make the rewrite + summarizer cost pay back in cache-read
-                // savings. Runs before the ceiling so an expensive view
-                // compacts early. Guarded by conservative_input_tokens >
-                // window/2 so a small test window does not false-fire.
+                // Compact proactively when the remaining turns let the
+                // rewrite and summarizer cost pay back in cache-read
+                // savings, before the ceiling makes the view expensive.
                 let cost = self.cost_model.cost();
                 if conservative_input_tokens > window / 2
                     && remaining > 0
@@ -424,7 +412,7 @@ impl Runner {
                                 return Err(RunError::ContextOverflowNoProgress);
                             }
                             overflow_retries += 1;
-                            // Re-announce skills: the compact folded the listing out.
+                            // The compact folded the listing out; re-announce it.
                             self.inject_skill_listing_and_body(session).await?;
                             request_clock = RequestClock::start();
                             continue 'outer;

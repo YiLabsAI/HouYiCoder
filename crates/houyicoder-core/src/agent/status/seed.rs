@@ -54,7 +54,7 @@ impl SeedState {
                     .as_deref()
                     .is_some_and(|previous| previous != model)
                 {
-                    cached.clear_decisions();
+                    cached.clear_block_decisions();
                 }
                 self.last_model = Some(model.clone());
                 cached.seed_turn(
@@ -68,11 +68,12 @@ impl SeedState {
                     slot.record(*input_tokens, *cache_read_input_tokens);
                 }
             }
+            SessionEvent::PayloadFolds { folds, .. } => cached.add_payload_folds(folds),
             SessionEvent::CacheDecisions { decisions, model } => {
                 if model.is_empty() || self.last_model.as_deref() == Some(model.as_str()) {
                     cached.replace_decisions(decisions);
                 } else {
-                    cached.clear_decisions();
+                    cached.clear_block_decisions();
                 }
             }
             _ => {}

@@ -74,6 +74,8 @@ struct LaterCalls<'a> {
 /// read from one pass over the assembled event slice.
 pub(crate) struct RetentionIndex<'a> {
     events: &'a [SessionLogEntry],
+    /// Call positions by call id, in log order.
+    calls: HashMap<&'a str, Vec<usize>>,
     /// Result positions by call id, in log order.
     results: HashMap<&'a str, Vec<usize>>,
     /// Assistant rounds after each position.
@@ -159,6 +161,7 @@ impl<'a> RetentionIndex<'a> {
 
         Self {
             events,
+            calls,
             results,
             assistant_after,
             superseded,
@@ -173,6 +176,11 @@ impl<'a> RetentionIndex<'a> {
     /// Whether a later answered call replaced the result at a position.
     pub(crate) fn is_superseded(&self, i: usize) -> bool {
         self.superseded.get(i).copied().unwrap_or(false)
+    }
+
+    /// The tool name of the call a result at a position answers.
+    pub(crate) fn call_tool(&self, call_id: &str, before: usize) -> Option<&'a str> {
+        own_call(&self.calls, self.events, call_id, before).map(|(tool, _)| tool)
     }
 
     /// The first result for a call at or after a position.

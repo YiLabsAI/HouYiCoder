@@ -510,6 +510,7 @@ fn transcript_item(event: &SessionLogEntry) -> Option<(&'static str, Cow<'_, str
         | SessionEvent::NotificationInjected { .. }
         | SessionEvent::ModelStepTiming { .. }
         | SessionEvent::CacheDecisions { .. }
+        | SessionEvent::PayloadFolds { .. }
         | SessionEvent::CasModelView { .. }
         | SessionEvent::CasRead { .. }
         // A recap is a summary the host wrote about the run, not a turn of
