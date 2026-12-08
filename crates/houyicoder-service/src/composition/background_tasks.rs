@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Instant;
 
 use houyicoder_api::background::{
-    BackgroundCommandLauncher, BackgroundRefusal, CommandCompletion, CommandTail, DetachedCommand,
-    LaunchedTask, MAX_RUNNING_BACKGROUND_TASKS,
+    BackgroundCommandLauncher, BackgroundRefusal, BackgroundTaskControl, BackgroundTaskStopOutcome,
+    CommandCompletion, CommandTail, DetachedCommand, LaunchedTask, MAX_RUNNING_BACKGROUND_TASKS,
 };
 use houyicoder_async::CancellationToken;
 use houyicoder_async::PFut;
-use houyicoder_context::NotificationTopic;
+use houyicoder_context::{NotificationTopic, SessionId};
 use houyicoder_core::agent::Runner;
 use houyicoder_protocol::frontend::FrontendEvent;
 use houyicoder_protocol::frontend::tasks::{
@@ -136,6 +136,10 @@ impl EndingReport {
 pub struct BackgroundTasks {
     inner: Arc<Inner>,
     max_running: usize,
+    /// The session this registry belongs to. Set at composition; a stop for a
+    /// different session is refused, so one session never reaches another's
+    /// commands even if a port were mis-connected.
+    session: Option<SessionId>,
     /// Where run state is published once the server exists. A registry
     /// nobody attached still runs commands and answers the list; it just has
     /// nowhere to report.
@@ -165,9 +169,17 @@ impl BackgroundTasks {
                 shutdown: CancellationToken::new(),
             }),
             max_running: max_running.max(1),
+            session: None,
             sequencer: Mutex::new(None),
             runner: Mutex::new(Weak::new()),
         }
+    }
+
+    /// Bind the registry to the session it serves, so a stop for another
+    /// session is refused. Set once at composition.
+    pub fn with_session(mut self, session: SessionId) -> Self {
+        self.session = Some(session);
+        self
     }
 
     /// Point the registry at the session's runner, and at the event stream
@@ -222,19 +234,41 @@ impl BackgroundTasks {
     /// or the task already ended, so a caller can tell a kill that took effect
     /// from one that found nothing to stop.
     pub fn kill(&self, id: BackgroundTaskId) -> bool {
-        let token = {
-            let table = self.inner.table.lock().expect("background tasks lock");
-            match table.tasks.iter().find(|task| task.id == id) {
-                Some(task) if !task.status.is_terminal() => Some(task.cancel.clone()),
-                _ => None,
-            }
-        };
-        match token {
-            Some(token) => {
+        match self.running_token(id) {
+            Some(Some(token)) => {
                 token.cancel();
                 true
             }
-            None => false,
+            _ => false,
+        }
+    }
+
+    /// Find the id's cancel token, telling three cases apart: None when no task
+    /// has that id, Some(None) when the task already ended, Some(Some(token))
+    /// when it is still running. One lookup, so kill and stop cannot drift on
+    /// what a terminal status or a missing record means.
+    fn running_token(&self, id: BackgroundTaskId) -> Option<Option<CancellationToken>> {
+        let table = self.inner.table.lock().expect("background tasks lock");
+        match table.tasks.iter().find(|task| task.id == id) {
+            None => None,
+            Some(task) if task.status.is_terminal() => Some(None),
+            Some(task) => Some(Some(task.cancel.clone())),
+        }
+    }
+
+    /// Stop a task this session owns, telling a stop from a task that already
+    /// ended or one this registry never held. Refuses any session but its own.
+    fn stop_owned(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
+        if self.session != Some(session) {
+            return BackgroundTaskStopOutcome::NotOwned;
+        }
+        match self.running_token(id) {
+            None => BackgroundTaskStopOutcome::NotOwned,
+            Some(None) => BackgroundTaskStopOutcome::AlreadyEnded,
+            Some(Some(token)) => {
+                token.cancel();
+                BackgroundTaskStopOutcome::Stopped
+            }
         }
     }
 
@@ -309,6 +343,12 @@ impl BackgroundTasks {
             tail,
         ));
         id
+    }
+}
+
+impl BackgroundTaskControl for BackgroundTasks {
+    fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
+        self.stop_owned(session, id)
     }
 }
 

@@ -1,14 +1,17 @@
 //! The model-facing task tools over the parent's fleet of children. Four
-//! verbs, one port: list the children, page through one child's output,
-//! steer a running child or resume a finished one, and stop a running
-//! child. They read the spawn handle the runtime attaches to every ToolCtx,
-//! so a nested agent orchestrates its own children the same way the root
-//! does.
+//! verbs: list the children, page through one child's output, steer a running
+//! child or resume a finished one, and stop a running child or the session's
+//! own background command. They read the delegation handle and the background
+//! command port the runtime attaches to every ToolCtx, so a nested agent
+//! orchestrates its own children the same way the root does.
 
+use houyicoder_api::background::BackgroundTaskStopOutcome;
 use houyicoder_api::spawn::SpawnArgs;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
+use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
+use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
 use serde_json::{Value, json};
 
 /// List every child the session delegates to, running and finished.
@@ -251,15 +254,17 @@ impl Tool for SendMessageTool {
     }
 }
 
-/// Stop a running child: its work ends and its concurrency slot frees.
+/// Stop a running child or the session's own background command: its work
+/// ends and its concurrency slot frees.
 pub struct TaskStopTool;
 
-const STOP_DESCRIPTION: &str = "Stop a running subagent task. The child's current work ends, \
-its concurrency slot frees, and its ending is recorded. A stopped child can be resumed later \
-with send_message if its earlier turns are worth continuing. Does nothing to an already \
+const STOP_DESCRIPTION: &str = "Stop a running task. A subagent child's current work ends, its \
+concurrency slot frees, and its ending is recorded; a stopped child can be resumed later with \
+send_message. A background bash command is stopped by its task number, in the form the bash \
+result reported it (for example #3 or task-3); its slot frees too. Does nothing to an already \
 finished task.
 
-Input: {task_id: the child session id to stop}.";
+Input: {task_id: a child session id, or a background command task number}.";
 
 impl Tool for TaskStopTool {
     fn name(&self) -> &str {
@@ -274,7 +279,7 @@ impl Tool for TaskStopTool {
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "The child session id to stop"
+                    "description": "The child session id to stop, or a background command task number"
                 }
             },
             "required": ["task_id"]
@@ -286,17 +291,71 @@ impl Tool for TaskStopTool {
     fn is_destructive(&self) -> bool {
         false
     }
-    /// Stopping a child ends work the session already paid for, so an ask
-    /// mode holds the stop for the user while an auto mode lets the model
-    /// manage its own fleet.
+    /// Input-blind base is false so the guarded wrapper forwards the
+    /// input-aware verdict below: stopping a child the session paid for still
+    /// asks, while stopping the model's own background command does not.
     fn requires_approval(&self) -> bool {
-        true
+        false
+    }
+    /// A child session id is a paid delegation, so stopping it waits for a
+    /// human; a background command number is the model's own shell, so it
+    /// stops without a prompt. An empty or malformed id asks nothing and lets
+    /// execute report the error.
+    fn requires_approval_for(&self, input: &Value) -> bool {
+        let Some(task_id) = input.get("task_id").and_then(Value::as_str) else {
+            return false;
+        };
+        background_task_id(task_id).is_none() && SessionId::from_display_string(task_id).is_some()
     }
     fn execute(&self, ctx: ToolCtx, input: Value) -> PFut<'_, Result<Value, ToolError>> {
         Box::pin(async move {
+            let task_id = string_field(&input, "task_id", "task_stop")?;
+            // A background command number is not a session id, so it routes to
+            // the session's own background registry. The registry refuses an
+            // id it does not own, so this can never reach another session's
+            // command.
+            if let Some(id) = background_task_id(&task_id) {
+                let Some(session) = ctx.session_id else {
+                    return Err(ToolError::Failed(
+                        "task_stop: this dispatch is not bound to a session".into(),
+                    ));
+                };
+                let Some(control) = ctx.background_tasks.as_ref() else {
+                    return Err(ToolError::Failed(
+                        "task_stop: no background command registry is attached in this session"
+                            .into(),
+                    ));
+                };
+                return match control.stop(session, id) {
+                    BackgroundTaskStopOutcome::Stopped => Ok(json!({
+                        "task_id": task_id,
+                        "stopped": true,
+                    })),
+                    BackgroundTaskStopOutcome::AlreadyEnded => Ok(json!({
+                        "task_id": task_id,
+                        "stopped": false,
+                        "note": "the background command already ended",
+                    })),
+                    BackgroundTaskStopOutcome::NotOwned => Err(ToolError::Failed(format!(
+                        "task_stop: {task_id} is not a running command of this session"
+                    ))),
+                };
+            }
+            // Otherwise it must name a child session id. An id that does not parse
+            // as one is refused here: requires_approval_for asks nothing for
+            // such an id, so this is what keeps a non-session child — a
+            // hand-edited or foreign log — from being stopped without the
+            // approval a real child gets.
+            if SessionId::from_display_string(&task_id).is_none() {
+                return Err(ToolError::InvalidInput(format!(
+                    "task_stop: {task_id} is neither a background task number nor a session id"
+                )));
+            }
+            // The fleet list is the ownership check, so one session stops only
+            // the children it delegated.
             let Some(handle) = ctx.spawn_handle.as_ref() else {
                 return Err(ToolError::Failed(
-                    "task_stop: no agent runtime is wired in this session".into(),
+                    "task_stop: no agent runtime is attached in this session".into(),
                 ));
             };
             let Some(parent) = ctx.session_id else {
@@ -304,9 +363,6 @@ impl Tool for TaskStopTool {
                     "task_stop: this dispatch is not bound to a session".into(),
                 ));
             };
-            let task_id = string_field(&input, "task_id", "task_stop")?;
-            // The fleet list is the ownership check: one session can stop
-            // only the children it delegated, never another session's.
             let rows = handle.list_children(parent).await;
             if !rows.iter().any(|r| r.child_session_id == task_id) {
                 return Err(ToolError::Failed(format!(
@@ -327,6 +383,17 @@ impl Tool for TaskStopTool {
             }
         })
     }
+}
+
+/// The background command number a task id names, in the forms the bash result
+/// and the completion notice use: 311, #311, or task-311. None when the text is
+/// not a plain number, which leaves it to the child session id path.
+fn background_task_id(task_id: &str) -> Option<BackgroundTaskId> {
+    let digits = task_id
+        .strip_prefix("task-")
+        .or_else(|| task_id.strip_prefix('#'))
+        .unwrap_or(task_id);
+    digits.trim().parse::<u64>().ok().map(BackgroundTaskId)
 }
 
 /// Read one required string field, with the tool name for the error.

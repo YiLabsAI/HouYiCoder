@@ -3,6 +3,8 @@
 use super::test_support::wait_until;
 use super::*;
 use houyicoder_api::background::BackgroundCommandLauncher;
+use houyicoder_api::tool::{Tool, ToolCtx};
+use houyicoder_core::agent::TaskStopTool;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_memory::InMemoryBackend;
@@ -205,6 +207,74 @@ async fn test_kill_ends_running_task() {
         !tasks.kill(BackgroundTaskId(99)),
         "an unknown number kills nothing"
     );
+}
+
+/// Stopping a running task ends it, a second stop finds it already ended, an
+/// unknown number is not owned, and another session cannot stop it.
+#[tokio::test]
+async fn test_stop_ends_running_task() {
+    let session = SessionId::new();
+    let tasks = BackgroundTasks::new().with_session(session);
+    let id = tasks.launch(detached("make check", CommandTail::new(), never_finishes()));
+    assert_eq!(
+        tasks.stop(session, id),
+        BackgroundTaskStopOutcome::Stopped,
+        "the owning session stops a running command"
+    );
+    wait_until(|| tasks.list()[0].status == BackgroundTaskStatus::Killed).await;
+    assert_eq!(
+        tasks.stop(session, id),
+        BackgroundTaskStopOutcome::AlreadyEnded,
+        "a stopped command reports it already ended"
+    );
+    assert_eq!(
+        tasks.stop(session, BackgroundTaskId(99)),
+        BackgroundTaskStopOutcome::NotOwned,
+        "an unknown number names no command"
+    );
+    let other = SessionId::new();
+    assert_eq!(
+        tasks.stop(other, id),
+        BackgroundTaskStopOutcome::NotOwned,
+        "another session cannot stop this registry's command"
+    );
+}
+
+/// The task-stop tool against the real registry: it stops a launched command
+/// the session started, and a different session's dispatch cannot. This drives
+/// the assembly path (a session-bound registry handed to the tool's context),
+/// so dropping the session binding or sharing the registry across sessions
+/// would redden it.
+#[tokio::test]
+async fn test_stop_tool_real_task() {
+    let session = SessionId::new();
+    let tasks = Arc::new(BackgroundTasks::new().with_session(session));
+    let id = tasks.launch(detached("make check", CommandTail::new(), never_finishes()));
+    let ctx = ToolCtx::new("c1")
+        .with_session(session)
+        .with_background_tasks(tasks.clone());
+    let out = TaskStopTool
+        .execute(ctx, serde_json::json!({"task_id": format!("#{}", id.0)}))
+        .await
+        .expect("the session stops its own command");
+    assert_eq!(
+        out["stopped"], true,
+        "the tool reports the stop took effect"
+    );
+    wait_until(|| tasks.list()[0].status == BackgroundTaskStatus::Killed).await;
+
+    let other = SessionId::new();
+    let foreign = ToolCtx::new("c2")
+        .with_session(other)
+        .with_background_tasks(tasks.clone());
+    let err = TaskStopTool
+        .execute(
+            foreign,
+            serde_json::json!({"task_id": format!("#{}", id.0)}),
+        )
+        .await
+        .expect_err("another session cannot stop this command");
+    assert!(err.to_string().contains("not a running command"), "{err}");
 }
 
 /// Killing a running task drops its completion future, and dropping that

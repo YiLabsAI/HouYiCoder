@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use houyicoder_async::PFut;
+use houyicoder_context::SessionId;
 use houyicoder_platform::host::text::{OutputEncoding, StreamDecoder};
 use houyicoder_protocol::capture_record::CaptureStopReason;
 use houyicoder_protocol::frontend::BackgroundTaskId;
@@ -402,6 +403,29 @@ pub trait BackgroundCommandLauncher: Send + Sync {
     /// Take ownership of a still-running command unconditionally and return
     /// the number the host assigned it.
     fn launch(&self, command: DetachedCommand) -> BackgroundTaskId;
+}
+
+/// What stopping a background command reported, so a caller tells a stop that
+/// took effect from one that found nothing to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundTaskStopOutcome {
+    /// The command was running and is now stopped.
+    Stopped,
+    /// The command had already ended (finished, killed, or timed out).
+    AlreadyEnded,
+    /// The id names no command in this session's registry.
+    NotOwned,
+}
+
+/// The focused port a tool uses to stop a background command its own session
+/// started. Distinct from BackgroundCommandLauncher, which starts them; a
+/// session's registry implements both. The stop carries the session so a tool
+/// can never reach another session's command: the registry refuses any id not
+/// its own.
+pub trait BackgroundTaskControl: Send + Sync {
+    /// Stop the running command in the given session's registry, reporting
+    /// whether it stopped, had already ended, or was not that session's.
+    fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome;
 }
 
 #[cfg(test)]

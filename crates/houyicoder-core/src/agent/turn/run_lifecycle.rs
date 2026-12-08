@@ -121,6 +121,7 @@ impl Runner {
             redundancy: Mutex::new(RedundancyTracker::new()),
             denied_agents: Arc::new(HashSet::new()),
             spawn_handle: None,
+            background_tasks: None,
             agent_identity: AgentIdentity::top_level(),
         };
         runner.wire_cache_liveness_policy();

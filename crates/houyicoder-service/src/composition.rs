@@ -349,9 +349,10 @@ pub(crate) fn assemble(
     );
     let (runner_settings, runner_settings_warnings) =
         houyicoder_config::load_runner_settings(fences.workspace.as_deref());
-    let background_tasks = Arc::new(BackgroundTasks::with_max_running(
-        runner_settings.max_background_tasks,
-    ));
+    let background_tasks = Arc::new(
+        BackgroundTasks::with_max_running(runner_settings.max_background_tasks)
+            .with_session(session),
+    );
     let lsp = lsp_wiring::start(home.as_deref(), fences.workspace.as_deref());
     let capabilities = ToolCapabilities {
         background_tasks: background_tasks.clone(),
@@ -450,7 +451,8 @@ pub(crate) fn assemble(
         .with_sandbox_session(fences.sandbox_session.clone())
         .with_worktree_controller(worktree_controller.clone())
         .with_descriptor_store(Arc::clone(&descriptor_store))
-        .with_reducer(Arc::clone(&reducer));
+        .with_reducer(Arc::clone(&reducer))
+        .with_background_tasks(background_tasks.clone());
     let runner = stored_results.prepare(runner, session);
     let mut runner = skills.attach_to_runner(runner, fences.workspace.clone());
     runner.set_workspace_probe(Arc::new(GitWorkspaceProbe::new(runner.cwd_handle())));
@@ -542,10 +544,10 @@ fn build_base_tools(
     tools.register(Arc::new(TaskListTool));
     tools.register(Arc::new(TaskOutputTool));
     tools.register(Arc::new(SendMessageTool));
-    // Stopping a child ends work the session already paid for, so it routes
-    // through the permission gate the way a destructive edit does; an ask
-    // mode holds it for the user and an auto mode lets the model manage its
-    // own fleet.
+    // Stopping a child ends work the session already paid for, so the tool asks
+    // by its input: a child session id is held for the user, while a background
+    // command number the model started stops without a prompt. The guard forwards
+    // that input-aware verdict on an allow, and an ask mode still holds any stop.
     tools.register(Arc::new(GuardedTool::new(
         Arc::new(TaskStopTool),
         gate.clone(),

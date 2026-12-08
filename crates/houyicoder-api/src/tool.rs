@@ -15,6 +15,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use self::progress::ToolProgressReporter;
+use crate::background::BackgroundTaskControl;
 use crate::capture::ResultCaptureSource;
 use crate::hook_fire::HookFire;
 use crate::spawn::{AgentIdentity, SpawnHandle};
@@ -57,6 +58,11 @@ pub struct ToolCtx {
     /// the way it threads the progress sink; a tool that does not spawn
     /// pays nothing.
     pub spawn_handle: Option<Arc<dyn SpawnHandle>>,
+    /// The port a tool uses to stop a background command its own session
+    /// started. None when the dispatch is not bound to a session with a
+    /// registry (a test, a non-interactive run). Threaded per call the way the
+    /// delegation handle is; a tool that does not stop commands pays nothing.
+    pub background_tasks: Option<Arc<dyn BackgroundTaskControl>>,
     /// Agent types a deny rule blocks for this dispatch. The agent tool
     /// reads this after registry lookup to tell a denial from an unknown
     /// type. Computed where permission rules live and threaded here, so the
@@ -91,6 +97,7 @@ impl ToolCtx {
             session_id: None,
             agent_identity: None,
             spawn_handle: None,
+            background_tasks: None,
             denied_agents: Arc::new(HashSet::new()),
             hook_fire: None,
             result_capture: None,
@@ -127,6 +134,13 @@ impl ToolCtx {
     /// Attach the spawn port the agent tool calls to launch a child.
     pub fn with_spawn_handle(mut self, handle: Arc<dyn SpawnHandle>) -> Self {
         self.spawn_handle = Some(handle);
+        self
+    }
+
+    /// Attach the port the task-stop tool calls to end a background command
+    /// this session started.
+    pub fn with_background_tasks(mut self, control: Arc<dyn BackgroundTaskControl>) -> Self {
+        self.background_tasks = Some(control);
         self
     }
 

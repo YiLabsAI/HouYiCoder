@@ -100,6 +100,7 @@ use runner_config::RunnerConfig;
 use crate::snapshot::SnapshotStore;
 use crate::snapshot::UndoStack;
 pub use direct_shell::DirectShellError;
+use houyicoder_api::background::BackgroundTaskControl;
 use houyicoder_api::cache_policy::CachePolicyProvider;
 use houyicoder_api::cost_model::CostModelProvider;
 use houyicoder_api::sandbox::SandboxSession;
@@ -348,6 +349,10 @@ pub struct Runner {
     denied_agents: Arc<HashSet<String>>,
     /// Spawn port + identity the dispatch threads into the agent tool's ctx.
     spawn_handle: Option<Arc<dyn SpawnHandle>>,
+    /// The port the task-stop tool uses to end a background command this
+    /// session started; threaded into the dispatch ctx the way the delegation port
+    /// is. None when the session has no background registry.
+    background_tasks: Option<Arc<dyn BackgroundTaskControl>>,
     agent_identity: AgentIdentity,
 }
 

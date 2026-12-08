@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use houyicoder_api::background::BackgroundTaskControl;
 use houyicoder_api::spawn::{AgentIdentity, SpawnHandle};
 
 use crate::agent::Runner;
@@ -13,6 +14,13 @@ impl Runner {
     /// Attach the spawn port the agent tool launches children through.
     pub fn with_spawn_handle(mut self, handle: Arc<dyn SpawnHandle>) -> Self {
         self.spawn_handle = Some(handle);
+        self
+    }
+
+    /// Attach the port the task-stop tool uses to end a background command this
+    /// session started.
+    pub fn with_background_tasks(mut self, control: Arc<dyn BackgroundTaskControl>) -> Self {
+        self.background_tasks = Some(control);
         self
     }
 
@@ -31,6 +39,11 @@ impl Runner {
     /// The spawn port dispatches carry, if one is attached.
     pub fn spawn_handle(&self) -> Option<&Arc<dyn SpawnHandle>> {
         self.spawn_handle.as_ref()
+    }
+
+    /// The background-task port dispatches carry, if one is attached.
+    pub fn background_tasks(&self) -> Option<&Arc<dyn BackgroundTaskControl>> {
+        self.background_tasks.as_ref()
     }
 
     /// Route a steering text into a running child's inbox (the teammate-view

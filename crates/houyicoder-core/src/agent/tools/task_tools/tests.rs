@@ -1,17 +1,22 @@
 //! Tests for the model-facing task tools.
 
 use super::*;
+use houyicoder_api::background::{BackgroundTaskControl, BackgroundTaskStopOutcome};
 use houyicoder_api::spawn::{
     ChildOutputView, ChildTaskSummary, SpawnFailure, SpawnHandle, SpawnOutcome,
 };
 use houyicoder_async::PFut;
 use houyicoder_context::SessionId;
+use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
 use std::sync::Arc;
 use std::sync::Mutex;
 
 /// A spawn handle serving canned fleet answers and recording what the tools
 /// asked it to do, so the tests assert the tool's dispatch, not the runtime.
 struct FakeFleet {
+    /// A real child session id, so a tool that validates the id as a session
+    /// (the stop tool) sees one the engine could create.
+    child_id: String,
     rows: Vec<ChildTaskSummary>,
     output: ChildOutputView,
     inbox: Mutex<Vec<(String, String)>>,
@@ -21,9 +26,10 @@ struct FakeFleet {
 
 impl FakeFleet {
     fn new() -> Self {
+        let child_id = SessionId::new().to_string();
         Self {
             rows: vec![ChildTaskSummary {
-                child_session_id: "child-sid".into(),
+                child_session_id: child_id.clone(),
                 subagent_type: "explore".into(),
                 description: "find auth".into(),
                 status: "running".into(),
@@ -31,13 +37,14 @@ impl FakeFleet {
                 elapsed_ms: 1_000,
             }],
             output: ChildOutputView {
-                child_session_id: "child-sid".into(),
+                child_session_id: child_id.clone(),
                 status: "completed".into(),
                 summary: Some("the child answer".into()),
                 text: "answer".into(),
                 total_chars: 6,
                 offset: 0,
             },
+            child_id,
             inbox: Mutex::new(Vec::new()),
             killed: Mutex::new(Vec::new()),
             spawn_calls: Mutex::new(Vec::new()),
@@ -52,7 +59,8 @@ impl SpawnHandle for FakeFleet {
         args: SpawnArgs,
     ) -> PFut<'_, Result<SpawnOutcome, SpawnFailure>> {
         self.spawn_calls.lock().unwrap().push(args);
-        Box::pin(async { Ok(SpawnOutcome::background_started("child-sid")) })
+        let child_id = self.child_id.clone();
+        Box::pin(async move { Ok(SpawnOutcome::background_started(child_id)) })
     }
     fn send_to_child_inbox(&self, child_id: &str, text: String) -> Result<(), String> {
         self.inbox
@@ -92,10 +100,10 @@ fn fleet_ctx() -> (ToolCtx, Arc<FakeFleet>) {
 /// The list tool forwards the fleet rows as task entries the model reads.
 #[test]
 fn test_task_list_reports_fleet() {
-    let (ctx, _) = fleet_ctx();
+    let (ctx, fleet) = fleet_ctx();
     let out = pollster::block_on(TaskListTool.execute(ctx, json!({}))).unwrap();
     let task = &out["tasks"][0];
-    assert_eq!(task["task_id"], "child-sid");
+    assert_eq!(task["task_id"], fleet.child_id.as_str());
     assert_eq!(task["status"], "running");
     assert_eq!(task["turns"], 2);
 }
@@ -104,10 +112,10 @@ fn test_task_list_reports_fleet() {
 /// remains.
 #[test]
 fn test_task_output_reports_window() {
-    let (ctx, _) = fleet_ctx();
+    let (ctx, fleet) = fleet_ctx();
     let out = pollster::block_on(TaskOutputTool.execute(
         ctx,
-        json!({"task_id": "child-sid", "offset": 0, "limit": 4}),
+        json!({"task_id": fleet.child_id.clone(), "offset": 0, "limit": 4}),
     ))
     .unwrap();
     assert_eq!(out["status"], "completed");
@@ -123,13 +131,13 @@ fn test_send_message_routes_inbox() {
     let (ctx, fleet) = fleet_ctx();
     let out = pollster::block_on(SendMessageTool.execute(
         ctx,
-        json!({"to": "child-sid", "message": "narrow the search"}),
+        json!({"to": fleet.child_id.clone(), "message": "refine the search"}),
     ))
     .unwrap();
     assert_eq!(out["delivered"], "inbox");
     assert_eq!(
         fleet.inbox.lock().unwrap()[0],
-        ("child-sid".to_string(), "narrow the search".to_string())
+        (fleet.child_id.clone(), "refine the search".to_string())
     );
     assert!(
         fleet.spawn_calls.lock().unwrap().is_empty(),
@@ -148,14 +156,15 @@ fn test_send_message_resumes_finished() {
     let ctx = ToolCtx::new("c1")
         .with_session(SessionId::new())
         .with_spawn_handle(stalled);
-    let out = pollster::block_on(
-        SendMessageTool.execute(ctx, json!({"to": "child-sid", "message": "continue"})),
-    )
+    let out = pollster::block_on(SendMessageTool.execute(
+        ctx,
+        json!({"to": fleet.child_id.clone(), "message": "continue"}),
+    ))
     .unwrap();
     assert_eq!(out["delivered"], "resumed");
     let calls = fleet.spawn_calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].resume.as_deref(), Some("child-sid"));
+    assert_eq!(calls[0].resume.as_deref(), Some(fleet.child_id.as_str()));
     assert!(calls[0].run_in_background);
     assert_eq!(calls[0].subagent_type, "explore");
 }
@@ -165,9 +174,10 @@ fn test_send_message_resumes_finished() {
 fn test_task_stop_kills() {
     let (ctx, fleet) = fleet_ctx();
     let out =
-        pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": "child-sid"}))).unwrap();
+        pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": fleet.child_id.clone()})))
+            .unwrap();
     assert_eq!(out["stopped"], true);
-    assert_eq!(fleet.killed.lock().unwrap()[0], "child-sid");
+    assert_eq!(fleet.killed.lock().unwrap()[0], fleet.child_id);
 }
 
 /// An inbox refusal for a child the fleet does not hold is an error, not a
@@ -239,7 +249,10 @@ fn test_tools_refuse_without_runtime() {
             SendMessageTool.execute(ctx.clone(), json!({"to": "c", "message": "m"})),
         )
         .unwrap_err(),
-        pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": "c"}))).unwrap_err(),
+        pollster::block_on(
+            TaskStopTool.execute(ctx, json!({"task_id": SessionId::new().to_string()})),
+        )
+        .unwrap_err(),
     ] {
         assert!(err.to_string().contains("no agent runtime"), "{err}");
     }
@@ -304,13 +317,14 @@ fn test_send_message_surfaces_refusal() {
             self.0.child_output(parent, child_id, offset, limit)
         }
     }
+    let fleet = FakeFleet::new();
+    let to = fleet.child_id.clone();
     let ctx = ToolCtx::new("c1")
         .with_session(SessionId::new())
-        .with_spawn_handle(Arc::new(RefusingFleet(FakeFleet::new())));
-    let err = pollster::block_on(
-        SendMessageTool.execute(ctx, json!({"to": "child-sid", "message": "continue"})),
-    )
-    .unwrap_err();
+        .with_spawn_handle(Arc::new(RefusingFleet(fleet)));
+    let err =
+        pollster::block_on(SendMessageTool.execute(ctx, json!({"to": to, "message": "continue"})))
+            .unwrap_err();
     assert!(err.to_string().contains("Recursive"), "{err}");
 }
 
@@ -431,12 +445,166 @@ fn test_send_refuses_before_inbox() {
     );
 }
 
-/// The stop tool asks for approval: ending a child the session paid for is a
-/// gated action, so an ask mode holds it for the user.
+/// A background command registry that stops only its own session's commands
+/// and records what it was asked to stop.
+struct FakeBackground {
+    session: SessionId,
+    stopped: Mutex<Vec<BackgroundTaskId>>,
+}
+
+impl FakeBackground {
+    fn new(session: SessionId) -> Self {
+        Self {
+            session,
+            stopped: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl BackgroundTaskControl for FakeBackground {
+    fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
+        if session != self.session {
+            return BackgroundTaskStopOutcome::NotOwned;
+        }
+        self.stopped.lock().unwrap().push(id);
+        BackgroundTaskStopOutcome::Stopped
+    }
+}
+
+fn background_ctx() -> (ToolCtx, SessionId, Arc<FakeBackground>) {
+    let session = SessionId::new();
+    let background = Arc::new(FakeBackground::new(session));
+    let ctx = ToolCtx::new("c1")
+        .with_session(session)
+        .with_background_tasks(background.clone());
+    (ctx, session, background)
+}
+
+/// The stop tool's input-blind base is false so the guarded wrapper forwards
+/// the input-aware verdict: a child session id asks, a background command
+/// number does not, and an unrelated tool asks nothing.
 #[test]
-fn test_stop_requires_approval() {
-    assert!(TaskStopTool.requires_approval());
+fn test_stop_approval_by_input() {
+    assert!(!TaskStopTool.requires_approval());
     assert!(!TaskListTool.requires_approval());
     assert!(!TaskOutputTool.requires_approval());
     assert!(!SendMessageTool.requires_approval());
+    let child = SessionId::new().to_string();
+    assert!(
+        TaskStopTool.requires_approval_for(&json!({"task_id": child})),
+        "stopping a delegated child waits for a human"
+    );
+    for form in ["1", "#1", "task-1"] {
+        assert!(
+            !TaskStopTool.requires_approval_for(&json!({"task_id": form})),
+            "stopping the model's own background command asks nothing: {form}"
+        );
+    }
+    assert!(
+        !TaskStopTool.requires_approval_for(&json!({"task_id": "not-an-id"})),
+        "a malformed id asks nothing and lets execute report the error"
+    );
+    assert!(
+        !TaskStopTool.requires_approval_for(&json!({})),
+        "a call with no task id asks nothing"
+    );
+}
+
+/// Each background number form stops that command through the session's own
+/// registry.
+#[test]
+fn test_stop_background_forms() {
+    for form in ["7", "#7", "task-7"] {
+        let (ctx, _session, background) = background_ctx();
+        let out = pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": form}))).unwrap();
+        assert_eq!(out["stopped"], true, "form {form} stops the command");
+        assert_eq!(
+            *background.stopped.lock().unwrap(),
+            vec![BackgroundTaskId(7)],
+            "the registry was asked to stop command 7 for form {form}"
+        );
+    }
+}
+
+/// A background command that belongs to another session is refused, not
+/// stopped: the registry matches session ids and reports NotOwned.
+#[test]
+fn test_stop_background_refuses_foreign() {
+    let (ctx, _session, _background) = background_ctx();
+    // Point the ctx at a different session than the registry owns.
+    let foreign = SessionId::new();
+    let ctx = ToolCtx::new("c1")
+        .with_session(foreign)
+        .with_background_tasks(ctx.background_tasks.clone().unwrap());
+    let err = pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": "3"}))).unwrap_err();
+    assert!(err.to_string().contains("not a running command"), "{err}");
+}
+
+/// A background command that already ended reports so rather than stopping.
+#[test]
+fn test_stop_background_already_ended() {
+    struct Ended;
+    impl BackgroundTaskControl for Ended {
+        fn stop(&self, _session: SessionId, _id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
+            BackgroundTaskStopOutcome::AlreadyEnded
+        }
+    }
+    let ctx = ToolCtx::new("c1")
+        .with_session(SessionId::new())
+        .with_background_tasks(Arc::new(Ended));
+    let out = pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": "2"}))).unwrap();
+    assert_eq!(out["stopped"], false);
+    assert_eq!(out["note"], "the background command already ended");
+}
+
+/// A background number with no registry attached, or a dispatch not bound to
+/// a session, is an error rather than a silent no-op.
+#[test]
+fn test_stop_background_requires() {
+    let session = SessionId::new();
+    let no_registry = ToolCtx::new("c1").with_session(session);
+    let err = pollster::block_on(TaskStopTool.execute(no_registry, json!({"task_id": "#2"})))
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("no background command registry"),
+        "{err}"
+    );
+
+    let background = Arc::new(FakeBackground::new(session));
+    let no_session = ToolCtx::new("c1").with_background_tasks(background);
+    let err =
+        pollster::block_on(TaskStopTool.execute(no_session, json!({"task_id": "2"}))).unwrap_err();
+    assert!(err.to_string().contains("not bound to a session"), "{err}");
+}
+
+/// A session id that names no child of this session is refused, and a child id
+/// with no runtime attached is an error, not a panic.
+#[test]
+fn test_stop_child_rejects() {
+    let (ctx, _fleet) = fleet_ctx();
+    let foreign = SessionId::new().to_string();
+    let err =
+        pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": foreign}))).unwrap_err();
+    assert!(err.to_string().contains("not a child"), "{err}");
+
+    let no_runtime = ToolCtx::new("c1").with_session(SessionId::new());
+    let err = pollster::block_on(
+        TaskStopTool.execute(no_runtime, json!({"task_id": SessionId::new().to_string()})),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("no agent runtime"), "{err}");
+}
+
+/// A task id that is neither a background number nor a session id is refused
+/// as invalid input before the fleet stop, so a hand-edited or foreign child
+/// id cannot bypass the approval a real child gets.
+#[test]
+fn test_stop_rejects_bad_id() {
+    let (ctx, _fleet) = fleet_ctx();
+    let err = pollster::block_on(TaskStopTool.execute(ctx, json!({"task_id": "not-a-session"})))
+        .unwrap_err();
+    assert!(
+        matches!(err, ToolError::InvalidInput(_)),
+        "an id that is not a session is refused before the fleet stop: {err:?}"
+    );
 }

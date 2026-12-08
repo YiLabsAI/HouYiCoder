@@ -504,6 +504,9 @@ impl Runner {
         if let Some(h) = self.spawn_handle() {
             ctx = ctx.with_spawn_handle(h.clone());
         }
+        if let Some(b) = self.background_tasks() {
+            ctx = ctx.with_background_tasks(b.clone());
+        }
         if let Some(hf) = build_hook_fire(self) {
             ctx = ctx.with_hook_fire(hf);
         }
