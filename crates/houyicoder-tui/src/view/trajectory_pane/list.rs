@@ -60,31 +60,21 @@ fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
 
 // Column layout
 
-/// The turn label column, in display columns. The turn ordinal is bounded by
-/// the session's own length, so a constant covers every row.
-const TURN_LABEL_W: usize = 5;
+/// The turn label column's floor, in display columns. Its width follows the
+/// widest turn number on screen, so a long session grows the column by the
+/// digits it needs instead of shifting every row after it.
+const TURN_LABEL_MIN_W: usize = 5;
 
 /// The title column, in display columns. The title is the column that gives
 /// way: the two columns either side of it are counted figures a reader needs
-/// whole, while a title is already truncated and loses only words. The cached
-/// cell's one-decimal form cost two columns, and taking them from the title is
-/// what keeps a hundred-column terminal able to show every column.
+/// whole, while a title is already truncated and loses only words.
 const TURN_TITLE_W: usize = 28;
-
-/// The cached-ratio cell's own widest form. The share behind it is a rate held
-/// to one, so the figure is at most a three-digit percentage, whatever the
-/// session's size.
-const CACHED_CELL_W: usize = "100.0% cached".len();
 
 /// The model and effort columns, in display columns.
 const MODEL_W: usize = MODEL_NAME_W + 2;
 
 /// The gap a column leaves after its content, so two columns never touch.
 const COLUMN_GAP_W: usize = 2;
-
-/// The cached-ratio column, in display columns: the widest cell plus the
-/// trailing gap, so the widest ratio does not run into the column after it.
-const CACHED_W: usize = CACHED_CELL_W + COLUMN_GAP_W;
 
 /// The part of the token cell's width that does not depend on the figures: the
 /// two keywords and the spaces that separate them from their numbers.
@@ -95,22 +85,18 @@ const TOKENS_FIXED_W: usize = " in ".len() + " out".len();
 /// turn, its tokens, its duration, and its outcome. Those four fixed columns
 /// take about sixty columns between them, so a terminal narrower than that
 /// clips the row and no gate here applies.
-///
-/// Each breakpoint is the width at which the row it enables still fits, which
-/// is why the cached cell's one-decimal form moves it: the widest cached cell
-/// grew by two columns, so the row holding every column needs two more.
 const CALLS_MIN_WIDTH: usize = 96;
 const MODEL_MIN_WIDTH: usize = 124;
 
-/// The share of this turn's input that came from the cache, or nothing when the
-/// turn states no share. The turn's own derivation decides that: a count the
-/// endpoint never reported, and an account missing one of the two numbers the
-/// share is divided from, both leave the cell blank rather than reading as a
-/// measured miss.
-fn cached_cell(t: &TrajectoryTurn) -> String {
+/// The share of this turn's input that came from the cache, split into the
+/// figure and its unit so the two line up in their own slots. The turn's own
+/// derivation decides presence: a count the endpoint never reported, and an
+/// account missing one of the two numbers the share is divided from, leave both
+/// parts blank rather than reading as a measured miss.
+fn cached_parts(t: &TrajectoryTurn) -> (String, String) {
     match t.cache_hit_display_pct() {
-        Some(pct) => format!("{pct:.1}% cached"),
-        None => String::new(),
+        Some(pct) => (format!("{pct:.1}%"), "cached".to_string()),
+        None => (String::new(), String::new()),
     }
 }
 
@@ -118,10 +104,10 @@ fn cached_cell(t: &TrajectoryTurn) -> String {
 /// every row is noise, so the column is drawn only when the session saw at
 /// least two distinct models.
 ///
-/// A turn that switched models mid-run names the first id and counts the rest,
-/// so the tail of the cell always says the turn used more than one model. A
-/// plain truncation of the joined ids would spend the whole budget on the
-/// first long id and hide the switch the column exists to report.
+/// A turn that switched models names the first id and counts the rest, so the
+/// tail of the cell always says the turn used more than one model. A plain
+/// truncation of the joined ids would spend the whole budget on the first long
+/// id and hide the switch the column exists to report.
 fn model_cell(t: &TrajectoryTurn, budget: usize) -> String {
     let Some((first, rest)) = t.models.split_first() else {
         return String::new();
@@ -138,22 +124,25 @@ fn model_cell(t: &TrajectoryTurn, budget: usize) -> String {
     )
 }
 
-/// The turn's tool calls, or that it made none.
-fn calls_cell(t: &TrajectoryTurn) -> String {
+/// The turn's tool calls, or that it made none, split into the figure and its
+/// unit so the counts line up under each other.
+fn calls_parts(t: &TrajectoryTurn) -> (String, String) {
     if t.tool_count > 0 {
-        count_label(t.tool_count, "call")
+        let unit = if t.tool_count == 1 { "call" } else { "calls" };
+        (t.tool_count.to_string(), unit.to_string())
     } else {
-        "direct".to_string()
+        (String::new(), "direct".to_string())
     }
 }
 
-/// Only a turn that had a failure states one; a zero would be noise on every
-/// clean row.
-fn fails_cell(t: &TrajectoryTurn) -> String {
+/// Only a turn that had a failure states one, split into figure and unit; a
+/// zero would be noise on every clean row.
+fn fails_parts(t: &TrajectoryTurn) -> (String, String) {
     if t.tool_fail > 0 {
-        count_label(t.tool_fail, "fail")
+        let unit = if t.tool_fail == 1 { "fail" } else { "fails" };
+        (t.tool_fail.to_string(), unit.to_string())
     } else {
-        String::new()
+        (String::new(), String::new())
     }
 }
 
@@ -166,6 +155,72 @@ fn max_cell_width<F: Fn(&TrajectoryTurn) -> String>(turns: &[&TrajectoryTurn], c
         .unwrap_or(0)
 }
 
+/// A metric column split into a right-aligned figure slot and a left-aligned
+/// unit slot, so the unit word starts at one x on every row and the trailing
+/// status glyph after the columns lands at one x too.
+struct SplitColumn {
+    number: usize,
+    unit: usize,
+    width: usize,
+}
+
+/// Measure a split column from the rows on screen. None when no row fills it.
+fn split_column<F>(turns: &[&TrajectoryTurn], parts: F) -> Option<SplitColumn>
+where
+    F: Fn(&TrajectoryTurn) -> (String, String),
+{
+    let mut number = 0usize;
+    let mut unit = 0usize;
+    let mut filled = false;
+    for t in turns {
+        let (n, u) = parts(t);
+        if n.is_empty() && u.is_empty() {
+            continue;
+        }
+        filled = true;
+        number = number.max(UnicodeWidthStr::width(n.as_str()));
+        unit = unit.max(UnicodeWidthStr::width(u.as_str()));
+    }
+    if !filled {
+        return None;
+    }
+    // A figure slot of at least one column keeps a unit-only cell, such as the
+    // no-call row's direct, starting where a counted row's unit starts.
+    let number = number.max(1);
+    let width = number + 1 + unit + COLUMN_GAP_W;
+    Some(SplitColumn {
+        number,
+        unit,
+        width,
+    })
+}
+
+/// Render one split cell into its column: the figure right-aligned, the unit
+/// left-aligned, both padded to the column so the next column never moves.
+fn split_cell(number: &str, unit: &str, col: &SplitColumn) -> String {
+    let body = format!(
+        "{:>number_w$} {:<unit_w$}",
+        number,
+        unit,
+        number_w = col.number,
+        unit_w = col.unit,
+    );
+    pad(&body, col.width)
+}
+
+/// Right-align a cell in its column, padding on the left, so the figure's right
+/// edge holds the same x on every row.
+fn pad_start(text: &str, width: usize) -> String {
+    let text = sanitize_display(text);
+    let w = UnicodeWidthStr::width(text.as_str());
+    if w >= width {
+        return text;
+    }
+    let mut out = " ".repeat(width - w);
+    out.push_str(&text);
+    out
+}
+
 /// The column widths for one render of the turn list.
 ///
 /// A table's columns are one decision for the whole screen rather than a
@@ -175,18 +230,21 @@ fn max_cell_width<F: Fn(&TrajectoryTurn) -> String>(turns: &[&TrajectoryTurn], c
 /// screen, and a column no visible row fills is dropped, because a column of
 /// blanks costs the row width while saying nothing.
 pub(super) struct TurnColumns {
+    /// The turn label column, sized to the widest turn number on screen.
+    label_width: usize,
     /// The token cell's two subcolumns: one cell on the row, sized as two, so
     /// the figures line up under each other instead of drifting with the width
-    /// of the figure beside them. The suffix keeps each width apart from the
-    /// count of the same name on the turn.
+    /// of the figure beside them.
     in_width: usize,
     out_width: usize,
     /// The whole token cell: both subcolumns plus the keywords between them.
     tokens_width: usize,
-    cached: bool,
+    cached: Option<SplitColumn>,
     model: bool,
-    calls: Option<usize>,
-    fails: Option<usize>,
+    calls: Option<SplitColumn>,
+    fails: Option<SplitColumn>,
+    /// The duration column's right-align width, the widest figure on screen.
+    duration_width: usize,
 }
 
 impl TurnColumns {
@@ -201,31 +259,33 @@ impl TurnColumns {
             .collect();
         let in_width = max_cell_width(&turns, |t| tokens_or_dash(t.tokens_in));
         let out_width = max_cell_width(&turns, |t| tokens_or_dash(t.tokens_out));
-        let filled = |cell: fn(&TrajectoryTurn) -> String| -> Option<usize> {
-            match max_cell_width(&turns, cell) {
-                0 => None,
-                w => Some(w + COLUMN_GAP_W),
-            }
-        };
+        let label_width = turns
+            .iter()
+            .map(|t| UnicodeWidthStr::width(format!("T{}", t.n).as_str()) + COLUMN_GAP_W)
+            .max()
+            .unwrap_or(0)
+            .max(TURN_LABEL_MIN_W);
         TurnColumns {
+            label_width,
             in_width,
             out_width,
             tokens_width: in_width + out_width + TOKENS_FIXED_W + COLUMN_GAP_W,
-            cached: max_cell_width(&turns, cached_cell) > 0,
+            cached: split_column(&turns, cached_parts),
             // The model column joins as soon as the row can hold it: a turn
             // that switched models states that fact here, and hiding the column
             // on a common terminal hid the switch itself.
             model: show_per_turn_model && width >= MODEL_MIN_WIDTH,
             calls: if width >= CALLS_MIN_WIDTH {
-                filled(calls_cell)
+                split_column(&turns, calls_parts)
             } else {
                 None
             },
             fails: if width >= CALLS_MIN_WIDTH {
-                filled(fails_cell)
+                split_column(&turns, fails_parts)
             } else {
                 None
             },
+            duration_width: max_cell_width(&turns, |t| format_span_ms(t.duration_ms)),
         }
     }
 
@@ -270,15 +330,16 @@ pub(super) fn turn_row(
     let gc = if t.success { Color::Green } else { Color::Red };
     let mut spans = vec![
         sp(prefix, Color::Cyan),
-        sp(pad(&format!("T{}", t.n), TURN_LABEL_W), Color::Cyan),
+        sp(pad(&format!("T{}", t.n), cols.label_width), Color::Cyan),
         sp(
             pad(&truncate_width(&t.title, TURN_TITLE_W - 2), TURN_TITLE_W),
             Color::White,
         ),
         sp(pad(&cols.tokens_cell(t), cols.tokens_width), Color::Gray),
     ];
-    if cols.cached {
-        spans.push(sp(pad(&cached_cell(t), CACHED_W), Color::Indexed(208)));
+    if let Some(col) = &cols.cached {
+        let (number, unit) = cached_parts(t);
+        spans.push(sp(split_cell(&number, &unit, col), Color::Indexed(208)));
     }
     if cols.model {
         spans.push(sp(
@@ -286,12 +347,14 @@ pub(super) fn turn_row(
             Color::DarkGray,
         ));
     }
-    if let Some(w) = cols.calls {
-        spans.push(sp(pad(&calls_cell(t), w), Color::Gray));
+    if let Some(col) = &cols.calls {
+        let (number, unit) = calls_parts(t);
+        spans.push(sp(split_cell(&number, &unit, col), Color::Gray));
     }
-    if let Some(w) = cols.fails {
+    if let Some(col) = &cols.fails {
+        let (number, unit) = fails_parts(t);
         spans.push(sp(
-            pad(&fails_cell(t), w),
+            split_cell(&number, &unit, col),
             if t.tool_fail > 0 {
                 Color::Red
             } else {
@@ -299,10 +362,9 @@ pub(super) fn turn_row(
             },
         ));
     }
-    spans.push(sp(
-        format!("{:>7} ", format_span_ms(t.duration_ms)),
-        Color::Gray,
-    ));
+    let mut duration = pad_start(&format_span_ms(t.duration_ms), cols.duration_width);
+    duration.push(' ');
+    spans.push(sp(duration, Color::Gray));
     spans.push(sp(glyph, gc));
     out.push(line(spans));
     out

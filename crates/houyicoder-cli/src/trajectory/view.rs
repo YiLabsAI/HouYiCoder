@@ -41,13 +41,38 @@ mod page_fold;
 /// line). The L2 detail carries the full content separately.
 pub(super) fn preview(s: &str) -> String {
     const MAX: usize = 80;
-    if s.chars().count() <= MAX {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(MAX).collect();
-        out.push('…');
-        out
+    let mut out = String::with_capacity(MAX + 1);
+    let mut count = 0;
+    let mut pending_space = false;
+    let mut truncated = false;
+    for c in s.chars() {
+        if c.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if c.is_control() {
+            continue;
+        }
+        if pending_space {
+            if count >= MAX {
+                truncated = true;
+                break;
+            }
+            out.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        if count >= MAX {
+            truncated = true;
+            break;
+        }
+        out.push(c);
+        count += 1;
     }
+    if truncated {
+        out.push('…');
+    }
+    out
 }
 
 /// Index every tool call in the stream by its call id. Done in a pass of its

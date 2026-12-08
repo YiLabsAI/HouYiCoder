@@ -6,8 +6,10 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use super::super::list;
 use super::super::*;
 use super::fixtures::{lines_text, turn, view};
-use ratatui::layout::Rect;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
+use ratatui::widgets::{Paragraph, Widget};
 use std::slice::from_ref;
 
 /// The index of the first cell matching probe, and the display column it starts
@@ -494,4 +496,106 @@ fn test_turn_list_keeps_tail() {
             "the failure count must survive at {width} columns: {text:?}"
         );
     }
+}
+
+/// The display column where needle first starts, read from the cells ratatui
+/// actually drew. A cell that measures one width but draws another shows up
+/// here as a column the width measure would not have predicted.
+fn rendered_column(buf: &Buffer, y: u16, needle: &str) -> Option<u16> {
+    let area = *buf.area();
+    let chars: Vec<char> = needle.chars().collect();
+    'cells: for x in 0..area.width {
+        if x as usize + chars.len() > area.width as usize {
+            break;
+        }
+        for (i, ch) in chars.iter().enumerate() {
+            let symbol = buf
+                .cell(Position::new(x + i as u16, y))
+                .map(|c| c.symbol())
+                .unwrap_or("");
+            if symbol != ch.to_string().as_str() {
+                continue 'cells;
+            }
+        }
+        return Some(x);
+    }
+    None
+}
+
+/// The last non-blank cell of a row, where the outcome glyph sits.
+fn last_drawn_column(buf: &Buffer, y: u16) -> u16 {
+    let area = *buf.area();
+    let mut last = 0u16;
+    for x in 0..area.width {
+        if let Some(cell) = buf.cell(Position::new(x, y))
+            && !cell.symbol().trim().is_empty()
+        {
+            last = x;
+        }
+    }
+    last
+}
+
+/// The whole table holds one vertical alignment under real rendering: a title
+/// carrying a newline and double-width glyphs, cached shares, call and failure
+/// counts of different digit counts, and durations of different shapes all keep
+/// every column and the trailing outcome glyph at the same display column. The
+/// row is drawn to a real buffer, so a cell that measures one width and draws
+/// another -- the newline counted as a column but dropped by the renderer -- is
+/// caught where a width-only check would pass.
+#[test]
+fn test_columns_align_in_buffer() {
+    let row = |n: usize, title: &str, calls: usize, fails: usize, cache: u64, dur: u64| {
+        TrajectoryRow::Turn(TrajectoryTurn {
+            tokens_in: Some(1_000),
+            tokens_out: Some(200),
+            cache_read: Some(cache),
+            cache_write: Some(0),
+            usage_provenance: UsageProvenance::ALL_REPORTED,
+            tool_count: calls,
+            tool_fail: fails,
+            duration_ms: dur,
+            ..turn(n, title)
+        })
+    };
+    let view = TrajectoryView {
+        tokens_in: Some(3_000),
+        tokens_out: Some(600),
+        ..view(vec![
+            row(1, "Gosling:\n你说的没错，确实如此", 1, 1, 0, 5_200),
+            row(2, "short", 765, 12, 996, 1_092_000),
+            row(
+                3,
+                "a much longer title that fills the whole column",
+                0,
+                0,
+                500,
+                16_800_000,
+            ),
+        ])
+    };
+    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 160, 20));
+    let height = body.len() as u16;
+    let area = Rect::new(0, 0, 160, height);
+    let mut buf = Buffer::empty(area);
+    Paragraph::new(body.clone()).render(area, &mut buf);
+
+    for needle in [" in ", " out", "cached", "call", "fail"] {
+        let columns: Vec<u16> = (0..height)
+            .filter_map(|y| rendered_column(&buf, y, needle))
+            .collect();
+        assert!(
+            columns.len() >= 2,
+            "{needle:?} must appear on at least two rows to compare: {columns:?}"
+        );
+        assert!(
+            columns.windows(2).all(|w| w[0] == w[1]),
+            "{needle:?} holds one display column across rows: {columns:?}"
+        );
+    }
+    let glyphs: Vec<u16> = (0..height).map(|y| last_drawn_column(&buf, y)).collect();
+    assert!(
+        glyphs.windows(2).all(|w| w[0] == w[1]),
+        "the outcome glyph holds one display column across rows: {glyphs:?}"
+    );
 }

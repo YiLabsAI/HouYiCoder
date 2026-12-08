@@ -28,6 +28,27 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(crate) const DISPLAY_HEAD_CHARS: usize = 2_500;
 pub(crate) const DISPLAY_TAIL_CHARS: usize = 2_500;
 
+/// Clean a string for one-line display without disturbing its alignment: a tab,
+/// newline, or carriage return becomes a space, and any other control character
+/// is dropped. Plain spaces are kept as they are, because a cell that pads a
+/// figure on the left is aligned by them. A newline is one display column to
+/// the width measure but zero to the renderer, so a cell still holding one
+/// measures wider than it draws and shifts every column after it; cleaning
+/// before measuring keeps the two in step.
+pub(crate) fn sanitize_display(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                Some(' ')
+            } else if c.is_control() {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect()
+}
+
 /// Truncate a string so its display width is at most max_width columns,
 /// appending an ellipsis when truncation occurs. Width-aware: a CJK
 /// ideograph (width 2) is counted correctly, and the cut point never
@@ -41,12 +62,13 @@ pub(crate) fn truncate_width(s: &str, max_width: usize) -> String {
     if max_width == 0 {
         return String::new();
     }
-    if s.is_empty() {
+    let sanitized = sanitize_display(s);
+    if sanitized.is_empty() {
         return String::new();
     }
-    let total = UnicodeWidthStr::width(s);
+    let total = UnicodeWidthStr::width(sanitized.as_str());
     if total <= max_width {
-        return s.to_string();
+        return sanitized;
     }
     let ellipsis = detect_glyph_set().ellipsis();
     let ellipsis_width = UnicodeWidthStr::width(ellipsis);
@@ -69,7 +91,7 @@ pub(crate) fn truncate_width(s: &str, max_width: usize) -> String {
     let target = max_width - ellipsis_width;
     let mut acc = 0usize;
     let mut out = String::new();
-    for grapheme in s.graphemes(true) {
+    for grapheme in sanitized.graphemes(true) {
         let width = UnicodeWidthStr::width(grapheme);
         if acc + width > target {
             break;

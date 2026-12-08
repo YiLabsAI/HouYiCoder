@@ -24,7 +24,7 @@ use ratatui::widgets::Paragraph;
 use crate::command::render::format_tokens;
 use crate::state::{TrajectoryDrill, TrajectoryPaneState, TrajectoryTurnKey};
 use crate::view::byte_size::format_byte_size;
-use crate::view::line_wrap::{truncate_width, wrap_line};
+use crate::view::line_wrap::{sanitize_display, truncate_width, wrap_line};
 use crate::view::navigation::key_hint;
 use crate::view::relative_time::{format_span_ms, now_epoch_secs, relative_time};
 use houyicoder_protocol::llm::{UsageProvenance, count_visible};
@@ -369,11 +369,12 @@ fn sp(text: impl Into<String>, color: Color) -> Span<'static> {
 /// Pad a string to a display width, counting columns rather than characters
 /// so a wide glyph cannot shift the columns after it.
 fn pad(text: &str, width: usize) -> String {
-    let w = UnicodeWidthStr::width(text);
+    let text = sanitize_display(text);
+    let w = UnicodeWidthStr::width(text.as_str());
     if w >= width {
-        return text.to_string();
+        return text;
     }
-    let mut out = text.to_string();
+    let mut out = text;
     out.push_str(&" ".repeat(width - w));
     out
 }
