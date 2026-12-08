@@ -9,6 +9,7 @@ pub(crate) mod display_rows_cache;
 pub(crate) mod last_row_keys;
 pub(crate) mod row_set;
 pub(crate) mod slots_key;
+pub(crate) mod snapshot;
 
 #[cfg(test)]
 mod tests;

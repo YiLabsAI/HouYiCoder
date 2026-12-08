@@ -15,6 +15,7 @@ use crate::composition;
 use crate::pending_prompt::PendingPrompt;
 use crate::records::Approval;
 use crate::records::{ToolOutcome, TranscriptLine};
+use crate::rows::snapshot::TextRows;
 use crate::selection::RecordingClipboard;
 use crate::state::App;
 use crate::state::Screen;
@@ -455,7 +456,11 @@ fn test_word_select_follows_collapse() {
     assert!(ri > opened, "opening the group pushes the target down");
     let word_col = {
         let rows = app.ui.frame.layout.last_all_rows.borrow();
-        rows[ri].1.find("target").expect("the word is on its row") as u16
+        rows.text_at(ri)
+            .expect("the target row is resident")
+            .1
+            .find("target")
+            .expect("the word is on its row") as u16
     };
     let x = rect.x + word_col + 1;
     let y = screen_y(&app, ri);

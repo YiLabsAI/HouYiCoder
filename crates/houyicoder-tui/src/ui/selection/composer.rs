@@ -11,6 +11,7 @@ use super::region::{
     ApprovalSelection, PaneRegion, Region, RegionParts, RegionView, StatusRegion, TranscriptRegion,
     paint_overlay, pane_mouse_to_content,
 };
+use crate::rows::snapshot::RowsRef;
 use crate::state::App;
 
 /// The composer selection surface.
@@ -21,7 +22,7 @@ pub(crate) struct InputRegion<'a> {
 impl Region for InputRegion<'_> {
     fn parts(&mut self) -> RegionParts<'_> {
         let layout = &self.view.frame.layout;
-        let rows = layout.last_input_rows.borrow();
+        let rows = RowsRef::Vec(layout.last_input_rows.borrow());
         RegionParts {
             sel: &mut self.view.selections.input,
             rows,
@@ -121,7 +122,7 @@ pub(crate) fn paint(buf: &mut Buffer, app: &App) {
     paint_overlay(
         buf,
         app.ui.frame.layout.input_rect.get(),
-        &rows,
+        &*rows,
         &app.ui.selection.input,
         0,
     );

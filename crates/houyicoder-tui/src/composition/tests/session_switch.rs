@@ -8,6 +8,7 @@ use crate::records::Approval;
 use crate::records::ToolOutcome;
 use crate::records::TranscriptLine;
 use crate::row_id::RowId;
+use crate::rows::snapshot::SnapshotRows;
 use crate::state::Pane;
 use crate::state::Screen;
 use crate::state::history_read::{HistoryReadOutcome, HistoryStamp};
@@ -477,12 +478,8 @@ fn test_clears_session_local_state() {
     ));
     app.ui.selection.transcript.anchor = Some((0, 5));
     app.ui.selection.transcript.is_dragging = true;
-    app.ui
-        .frame
-        .layout
-        .last_all_rows
-        .borrow_mut()
-        .push((0, "stale row".into()));
+    *app.ui.frame.layout.last_all_rows.borrow_mut() =
+        SnapshotRows::from_rows(vec![(0, "stale row".into())]);
     app.ui
         .frame
         .keys

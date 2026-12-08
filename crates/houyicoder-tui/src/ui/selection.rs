@@ -10,6 +10,8 @@ use unicode_width::UnicodeWidthStr;
 
 use text::word_bounds_at;
 
+use crate::rows::snapshot::TextRows;
+
 /// Multi-click window: a second press within this time and within this many
 /// cells of the previous press counts as a double/triple click.
 const MULTI_CLICK_TIMEOUT_MS: u128 = 500;
@@ -207,14 +209,14 @@ impl Selection {
     /// any nudge selects the entire blank stretch in one gesture instead of
     /// growing cell by cell. No-op when a span already exists, the anchor
     /// is inside text, or the row is not selectable.
-    pub fn promote_blank_anchor(&mut self, all_rows: &[(u8, String)], rect: Rect) {
+    pub(crate) fn promote_blank_anchor(&mut self, all_rows: &dyn TextRows, rect: Rect) {
         if self.span_origin.is_some() {
             return;
         }
         let Some((col, content_row)) = self.anchor else {
             return;
         };
-        let Some((tag, text)) = all_rows.get(content_row) else {
+        let Some((tag, text)) = all_rows.text_at(content_row) else {
             return;
         };
         if is_non_selectable(*tag) {
@@ -293,14 +295,14 @@ impl Selection {
     /// graphemes left/right in the full row set. Sets anchor/focus to the
     /// word bounds and records the span origin so a following drag extends
     /// word-wise. Whitespace click → single cell.
-    pub fn select_word(
+    pub(crate) fn select_word(
         &mut self,
-        all_rows: &[(u8, String)],
+        all_rows: &dyn TextRows,
         rect: Rect,
         col: u16,
         content_row: usize,
     ) {
-        let Some((tag, row)) = all_rows.get(content_row) else {
+        let Some((tag, row)) = all_rows.text_at(content_row) else {
             return;
         };
         if is_non_selectable(*tag) {
@@ -345,9 +347,9 @@ impl Selection {
     /// drag goes backward — the anchor swaps to the FAR span edge so the
     /// original word/line is never partially deselected. No-op if no span
     /// origin (char-mode drag).
-    pub fn extend_span(
+    pub(crate) fn extend_span(
         &mut self,
-        all_rows: &[(u8, String)],
+        all_rows: &dyn TextRows,
         rect: Rect,
         col: u16,
         content_row: usize,
@@ -359,7 +361,7 @@ impl Selection {
         // mode falls back to the raw cell when no row text is available so
         // dragging over blank rows still extends.
         let (m_lo, m_hi) = match span.kind {
-            SpanKind::Word => match all_rows.get(content_row) {
+            SpanKind::Word => match all_rows.text_at(content_row) {
                 Some((_, row)) => {
                     let (lo, hi) = word_bounds_at(
                         row,
@@ -462,7 +464,7 @@ pub(crate) use anchor::anchor_row;
 #[cfg(test)]
 pub use clipboard::RecordingClipboard;
 pub use clipboard::{ClipboardWriter, CopyReceipt, CopyReport, CopyResultQueue, SystemClipboard};
-pub use text::extract_text;
+pub(crate) use text::extract_text;
 pub(crate) use text::snap_to_glyphs;
 
 /// Paint every region's held selection over the frame.
@@ -488,7 +490,7 @@ pub(crate) fn paint_regions(buf: &mut Buffer, app: &App) {
             &app.ui.selection.approval,
         ),
     ] {
-        region::paint_overlay(buf, rect, &rows.borrow(), sel, 0);
+        region::paint_overlay(buf, rect, &*rows.borrow(), sel, 0);
     }
     composer::paint(buf, app);
 }

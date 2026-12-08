@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
+use std::io::Error;
+
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_async::PFut;
 use houyicoder_client::{Client, InProcTransport, Transport};
@@ -63,6 +65,25 @@ pub(crate) fn render_text(app: &App, w: u16, h: u16) -> String {
         apply_selection_overlay(f, app);
     })
     .expect("draw");
+    dump_buffer(term.backend().buffer())
+}
+
+/// Render through the production frame handoff: stage the frame aside, draw
+/// into the fresh one, then settle it, exactly as the terminal writer does per
+/// frame. A test that must prove behavior holds when the layout is cleared
+/// between frames renders this way rather than with render_text, which draws
+/// into the live frame.
+pub(crate) fn render_text_staged(app: &mut App, w: u16, h: u16) -> String {
+    let backend = TestBackend::new(w, h);
+    let mut term = Terminal::new(backend).expect("test backend");
+    let published = app.ui.stage_frame();
+    let drawn = term
+        .draw(|f| {
+            draw(f, app);
+            apply_selection_overlay(f, app);
+        })
+        .map_err(Error::other);
+    app.ui.settle_frame(published, drawn).expect("draw");
     dump_buffer(term.backend().buffer())
 }
 

@@ -162,11 +162,13 @@ ACTIVE_OWNERS = {
     },
     "crates/houyicoder-tui/src/ui/rows/display_rows_cache.rs:DisplayRowsCache": {
         # The cached rows split into a frozen prefix and an active tail, each
-        # beside its key, plus the single key a one-segment view uses and the
-        # call ids the prefix holds. The two halves are what let an append to
-        # the active turn reuse the prefix rows; the key of each half carries
-        # every input behind it, so no separate scalar field is needed.
-        "fields": 6,
+        # beside its key, plus the single key a one-segment view uses, the
+        # call ids the prefix holds, and each half's shared snapshot segment.
+        # The two halves let an append to the active turn reuse the prefix
+        # rows; the segments are each half's rows as shared slices, built once
+        # per rebuild so a frame stitches the selection snapshot by cloning
+        # them instead of copying the history.
+        "fields": 8,
     },
     "crates/houyicoder-tui/src/ui/rows/row_set.rs:RowSet": {
         # The rows of one view with the metadata each row carries, the identity

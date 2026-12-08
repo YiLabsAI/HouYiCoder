@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::row_set::RowSet;
 use super::slots_key::{ActiveSlotsKey, PrefixSlotsKey, SlotsKey};
@@ -12,8 +13,32 @@ use crate::row_id::RowId;
 use crate::scroll::ScrollAnchor;
 use crate::state::App;
 
+/// One half of the stitched snapshot: the rows' text pairs and their
+/// identities as shared slices, built once when the half is rebuilt so every
+/// frame after clones them by pointer instead of copying a stored row.
+///
+/// The text and identity slices are a second retained copy of the half's rows
+/// beside the RowSet the draw itself reads. They buy the per-frame stitch its
+/// pointer bump at the cost of holding each half twice, which is the trade this
+/// makes for the large-diff scrollback it targets.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Segment {
+    pub(crate) text: Arc<[(u8, String)]>,
+    pub(crate) ids: Arc<[Option<RowId>]>,
+}
+
+impl Segment {
+    /// Build the shared slices from a row set's text and identities.
+    fn of(text: Vec<(u8, String)>, ids: Vec<Option<RowId>>) -> Self {
+        Self {
+            text: Arc::from(text),
+            ids: Arc::from(ids),
+        }
+    }
+}
+
 /// The cached rows: a frozen prefix and an active tail, each beside the key it
-/// was built for.
+/// was built for, plus each half's shared snapshot segment.
 #[derive(Debug, Default)]
 pub(crate) struct DisplayRowsCache {
     prefix: RefCell<RowSet>,
@@ -27,6 +52,10 @@ pub(crate) struct DisplayRowsCache {
     /// prefix was built. The per-frame prefix key checks the small set of
     /// running calls against this instead of scanning the prefix every frame.
     prefix_call_ids: RefCell<HashSet<String>>,
+    /// The shared snapshot segment of each half, built once per rebuild. The
+    /// draw clones these by pointer to stitch the selection snapshot.
+    prefix_segment: RefCell<Segment>,
+    active_segment: RefCell<Segment>,
 }
 
 impl DisplayRowsCache {
@@ -48,8 +77,10 @@ impl DisplayRowsCache {
     /// Replace the single-segment rows, clearing the active half: a child or
     /// search view has no tail.
     pub(crate) fn replace_single(&self, key: SlotsKey, rows: RowSet) {
+        *self.prefix_segment.borrow_mut() = Segment::of(rows.text_rows(), rows.row_ids().to_vec());
         *self.prefix.borrow_mut() = rows;
         *self.prefix_key.borrow_mut() = None;
+        *self.active_segment.borrow_mut() = Segment::default();
         *self.active.borrow_mut() = RowSet::default();
         *self.active_key.borrow_mut() = None;
         *self.single.borrow_mut() = Some(key);
@@ -63,6 +94,7 @@ impl DisplayRowsCache {
         rows: RowSet,
         call_ids: HashSet<String>,
     ) {
+        *self.prefix_segment.borrow_mut() = Segment::of(rows.text_rows(), rows.row_ids().to_vec());
         *self.prefix.borrow_mut() = rows;
         *self.prefix_key.borrow_mut() = Some(key);
         *self.prefix_call_ids.borrow_mut() = call_ids;
@@ -87,6 +119,7 @@ impl DisplayRowsCache {
     /// Replace the active tail rows for this key. The key carries the two
     /// scalars the prefix build produced, so they need no field of their own.
     pub(crate) fn replace_active(&self, key: ActiveSlotsKey, rows: RowSet) {
+        *self.active_segment.borrow_mut() = Segment::of(rows.text_rows(), rows.row_ids().to_vec());
         *self.active.borrow_mut() = rows;
         *self.active_key.borrow_mut() = Some(key);
         *self.single.borrow_mut() = None;
@@ -118,25 +151,11 @@ impl DisplayRowsCache {
         self.prefix.borrow().len() + self.active.borrow().len()
     }
 
-    /// The frozen prefix's row count, for a test that needs the segment boundary.
+    /// The frozen prefix's row count, for a test that needs the segment
+    /// boundary.
     #[cfg(test)]
     pub(crate) fn prefix_len_for_test(&self) -> usize {
         self.prefix.borrow().len()
-    }
-
-    /// Every row's text, prefix then active, for the copy buffer and the
-    /// selection path.
-    pub(crate) fn text_rows(&self) -> Vec<(u8, String)> {
-        let mut out = self.prefix.borrow().text_rows();
-        out.extend(self.active.borrow().text_rows());
-        out
-    }
-
-    /// Every row's identity, prefix then active.
-    pub(crate) fn row_ids(&self) -> Vec<Option<RowId>> {
-        let mut out = self.prefix.borrow().row_ids().to_vec();
-        out.extend_from_slice(self.active.borrow().row_ids());
-        out
     }
 
     /// The visible window over both halves followed by a live tail, sliced by
@@ -195,7 +214,10 @@ impl DisplayRowsCache {
         })
     }
 
-    /// The screen row an anchor resolves to across both halves.
+    /// The screen row an anchor resolves to across both halves. The prefix is never
+    /// the last segment, so its last line clamps rather than standing into the
+    /// active rows; the active tail is the last segment and may stand past its
+    /// end into the live tail.
     pub(crate) fn row_of(&self, anchor: &ScrollAnchor) -> Option<usize> {
         let prefix = self.prefix.borrow();
         if let Some(row) = prefix.row_of(anchor, false) {
@@ -206,6 +228,16 @@ impl DisplayRowsCache {
         active.row_of(anchor, true).map(|row| row + prefix_len)
     }
 
+    /// The shared snapshot segments this cache can donate to a frame, in draw
+    /// order: the prefix half then the active half, each shared by pointer.
+    /// An empty half donates an empty segment, which reads as no rows.
+    pub(crate) fn segments(&self) -> (Segment, Segment) {
+        (
+            self.prefix_segment.borrow().clone(),
+            self.active_segment.borrow().clone(),
+        )
+    }
+
     /// Drop all cached rows and keys, so the next draw rebuilds.
     pub(crate) fn reset(&self) {
         *self.prefix.borrow_mut() = RowSet::default();
@@ -213,6 +245,8 @@ impl DisplayRowsCache {
         *self.prefix_key.borrow_mut() = None;
         *self.active_key.borrow_mut() = None;
         *self.single.borrow_mut() = None;
+        *self.prefix_segment.borrow_mut() = Segment::default();
+        *self.active_segment.borrow_mut() = Segment::default();
         self.prefix_call_ids.borrow_mut().clear();
     }
 }

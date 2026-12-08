@@ -17,8 +17,6 @@
 //! clipboard — and split-borrowing them through &mut App is the same
 //! pattern the prior inline glue already relied on.
 
-use std::cell::Ref;
-
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
@@ -26,6 +24,7 @@ use ratatui::{
 };
 
 use crate::renderer::PreparedFrame;
+use crate::rows::snapshot::{RowsRef, TextRows};
 use crate::selection::{
     self, ClipboardWriter, CopyResultQueue, Selection, anchor_row, extract_text, snap_to_glyphs,
 };
@@ -39,7 +38,7 @@ use crate::state::App;
 /// mouse→content mapping and any pre-click interaction (fold toggle).
 pub(crate) fn apply_click(
     sel: &mut Selection,
-    rows: &[(u8, String)],
+    rows: &dyn TextRows,
     rect: Rect,
     col: u16,
     content_row: usize,
@@ -57,7 +56,7 @@ pub(crate) fn apply_click(
 /// + rect; the surface owns cursor bookkeeping and edge auto-scroll.
 pub(crate) fn extend_drag(
     sel: &mut Selection,
-    rows: &[(u8, String)],
+    rows: &dyn TextRows,
     rect: Rect,
     col: u16,
     content_row: usize,
@@ -79,7 +78,7 @@ pub(crate) fn extend_drag(
 pub(crate) fn finish_release(
     sel: &mut Selection,
     rect: Rect,
-    rows: &[(u8, String)],
+    rows: &dyn TextRows,
     clipboard: &dyn ClipboardWriter,
     copy_results: &CopyResultQueue,
     persist: bool,
@@ -148,7 +147,7 @@ pub(crate) fn transcript_mouse_to_content(
     let rect = frame.layout.transcript_rect.get();
     // The rows the frame drew are the total: the same set the hit test maps
     // into, so the clamp cannot disagree with the drawing.
-    let total = frame.layout.last_all_rows.borrow().len();
+    let total = frame.layout.last_all_rows.borrow().text_len();
     let col = x.clamp(rect.x, rect.x + rect.width.saturating_sub(1));
     let last_content = last_visible_content_row(rect, total, scroll_top);
     let row = y
@@ -176,7 +175,7 @@ pub(crate) fn pane_mouse_to_content(rect: Rect, x: u16, y: u16) -> (u16, usize) 
 /// free functions without holding &mut self and &self at once.
 pub(crate) struct RegionParts<'a> {
     pub sel: &'a mut Selection,
-    pub rows: Ref<'a, Vec<(u8, String)>>,
+    pub rows: RowsRef<'a>,
     pub rect: Rect,
     pub clipboard: &'a dyn ClipboardWriter,
     pub copy_results: &'a CopyResultQueue,
@@ -283,7 +282,8 @@ pub(crate) trait Region {
         self.reanchor();
         let persist = self.persist();
         let p = self.parts();
-        match finish_release(p.sel, p.rect, &p.rows, p.clipboard, p.copy_results, persist) {
+        let rows = p.rows.as_rows();
+        match finish_release(p.sel, p.rect, rows, p.clipboard, p.copy_results, persist) {
             Some(_) => RegionIntent::Copied,
             None => RegionIntent::None,
         }
@@ -305,7 +305,7 @@ pub(crate) trait Region {
         if !p.sel.has_selection() {
             return RegionIntent::None;
         }
-        let text = extract_text(&p.rows, p.rect, p.sel);
+        let text = extract_text(p.rows.as_rows(), p.rect, p.sel);
         if text.trim().is_empty() {
             return RegionIntent::None;
         }
@@ -326,7 +326,7 @@ fn down_body<S: Region + ?Sized>(s: &mut S, x: u16, y: u16) {
         drop(finish_release(
             p.sel,
             p.rect,
-            &p.rows,
+            p.rows.as_rows(),
             p.clipboard,
             p.copy_results,
             persist,
@@ -334,7 +334,7 @@ fn down_body<S: Region + ?Sized>(s: &mut S, x: u16, y: u16) {
     }
     let count = p.sel.on_click(x, y);
     p.sel.cursor = Some((x, y));
-    apply_click(p.sel, &p.rows, p.rect, col, cr, count);
+    apply_click(p.sel, p.rows.as_rows(), p.rect, col, cr, count);
 }
 
 /// Shared drag body: gate on is_dragging, map to content, set the cursor,
@@ -348,7 +348,7 @@ fn drag_body<S: Region + ?Sized>(s: &mut S, x: u16, y: u16) {
     let (col, cr) = s.to_content(x, y);
     let p = s.parts();
     p.sel.cursor = Some((x, y));
-    extend_drag(p.sel, &p.rows, p.rect, col, cr);
+    extend_drag(p.sel, p.rows.as_rows(), p.rect, col, cr);
 }
 
 /// The edge auto-scroll a drag onto the transcript's top or bottom row asks
@@ -381,7 +381,7 @@ pub(crate) struct TranscriptRegion<'a> {
 impl Region for TranscriptRegion<'_> {
     fn parts(&mut self) -> RegionParts<'_> {
         let layout = &self.view.frame.layout;
-        let rows = layout.last_all_rows.borrow();
+        let rows = RowsRef::Snapshot(layout.last_all_rows.borrow());
         RegionParts {
             sel: &mut self.view.selections.transcript,
             rows,
@@ -493,13 +493,13 @@ impl TranscriptRegion<'_> {
     fn resolve_ends(&mut self) {
         let ids = self.view.frame.layout.last_all_ids.borrow();
         let sel = &mut self.view.selections.transcript;
-        *sel = sel.resolved(&ids);
+        *sel = sel.resolved(&*ids);
     }
 
     /// Name the line each end stands on, from the rows the last frame drew.
     fn bind_ends(&mut self) {
         let ids = self.view.frame.layout.last_all_ids.borrow();
-        self.view.selections.transcript.bind(&ids);
+        self.view.selections.transcript.bind(&*ids);
     }
 
     /// The visible row the selection anchor sits on, or None when it scrolled
@@ -509,7 +509,7 @@ impl TranscriptRegion<'_> {
     /// gesture used, so the row it names is the one that top was applied to.
     fn anchor_visible_row(&self) -> Option<usize> {
         let ids = self.view.frame.layout.last_all_ids.borrow();
-        let content_row = anchor_row(&self.view.selections.transcript, &ids)?;
+        let content_row = anchor_row(&self.view.selections.transcript, &*ids)?;
         let ri = content_row.checked_sub(self.view.scroll_top)?;
         let height = self.view.frame.layout.transcript_rect.get().height as usize;
         (ri < height).then_some(ri)
@@ -529,7 +529,7 @@ pub(crate) struct PaneRegion<'a> {
 impl Region for PaneRegion<'_> {
     fn parts(&mut self) -> RegionParts<'_> {
         let layout = &self.view.frame.layout;
-        let rows = layout.last_pane_rows.borrow();
+        let rows = RowsRef::Vec(layout.last_pane_rows.borrow());
         RegionParts {
             sel: &mut self.view.selections.pane,
             rows,
@@ -558,7 +558,7 @@ pub(crate) struct ApprovalSelection<'a> {
 impl Region for ApprovalSelection<'_> {
     fn parts(&mut self) -> RegionParts<'_> {
         let layout = &self.view.frame.layout;
-        let rows = layout.last_approval_rows.borrow();
+        let rows = RowsRef::Vec(layout.last_approval_rows.borrow());
         RegionParts {
             sel: &mut self.view.selections.approval,
             rows,
@@ -621,7 +621,7 @@ pub(crate) struct StatusRegion<'a> {
 impl Region for StatusRegion<'_> {
     fn parts(&mut self) -> RegionParts<'_> {
         let layout = &self.view.frame.layout;
-        let rows = layout.last_status_rows.borrow();
+        let rows = RowsRef::Vec(layout.last_status_rows.borrow());
         RegionParts {
             sel: &mut self.view.selections.status,
             rows,
@@ -651,7 +651,7 @@ impl Region for StatusRegion<'_> {
 pub(crate) fn paint_overlay(
     buf: &mut Buffer,
     rect: Rect,
-    rows: &[(u8, String)],
+    rows: &dyn TextRows,
     sel: &Selection,
     scroll_top: usize,
 ) {
@@ -671,7 +671,7 @@ pub(crate) fn paint_overlay(
     let last = bot_row.min(scroll_top + vh - 1);
     for cr in first..=last {
         let ri = cr - scroll_top;
-        let Some((_, row)) = rows.get(ri) else {
+        let Some((_, row)) = rows.text_at(ri) else {
             continue;
         };
         let y = rect.y + ri as u16;

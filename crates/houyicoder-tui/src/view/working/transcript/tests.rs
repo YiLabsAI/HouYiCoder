@@ -1,4 +1,6 @@
+use crate::test_harness::render_text_staged;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::run::ContentBlock;
@@ -978,5 +980,130 @@ fn test_prefix_end_anchor_clamps() {
     assert_eq!(
         split_row, whole_row,
         "a prefix-end anchor resolves the same split as whole"
+    );
+}
+
+/// A repeat draw over an unchanged history reuses the slot cache shared segments
+/// by pointer rather than copying the history again, and a repeat draw with a live
+/// row still presents that row. The snapshot is rebuilt every frame, but its
+/// stored halves are the same allocations, which is what makes the per-frame
+/// cost a pointer bump. A test that bypasses the real terminal writer still
+/// exercises the same per-frame composition, because the draw always stitches
+/// from the cache segments; nothing here depends on frame state surviving.
+#[test]
+fn test_repeat_draw_shares_segments() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("hello".into()));
+    app.sessions.current.transcript.push(bash_call("ls"));
+    app.sessions.current.transcript.bump_revision();
+
+    drop(render_text(&app, 80, 24));
+    let (prefix_first, _) = app.ui.renderer.slots.segments();
+    let first_rows: Vec<(u8, String)> = app
+        .ui
+        .frame
+        .layout
+        .last_all_rows
+        .borrow()
+        .iter()
+        .cloned()
+        .collect();
+
+    drop(render_text(&app, 80, 24));
+    let (prefix_second, _) = app.ui.renderer.slots.segments();
+    assert!(
+        Arc::ptr_eq(&prefix_first.text, &prefix_second.text),
+        "an idle repeat draw reuses the same prefix allocation"
+    );
+    let second_rows: Vec<(u8, String)> = app
+        .ui
+        .frame
+        .layout
+        .last_all_rows
+        .borrow()
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(
+        second_rows, first_rows,
+        "an idle repeat draw presents the same rows"
+    );
+
+    // A live streaming row joins the stitched set. The first frame after the
+    // run starts rebuilds the prefix because the busy flag moved; two later
+    // frames with the run steady share that prefix, which is the streaming
+    // case the per-frame stitch keeps cheap.
+    app.start_run_for_test(0);
+    {
+        let p = app.run_progress_mut().expect("active run");
+        p.live_active = true;
+        p.live_assistant_text = "streaming".into();
+    }
+    drop(render_text(&app, 80, 24));
+    let live_rows: Vec<(u8, String)> = app
+        .ui
+        .frame
+        .layout
+        .last_all_rows
+        .borrow()
+        .iter()
+        .cloned()
+        .collect();
+    assert!(
+        live_rows.len() > first_rows.len(),
+        "the live row is stitched in after the stored rows"
+    );
+    let (prefix_stream_a, _) = app.ui.renderer.slots.segments();
+    drop(render_text(&app, 80, 24));
+    let (prefix_stream_b, _) = app.ui.renderer.slots.segments();
+    assert!(
+        Arc::ptr_eq(&prefix_stream_a.text, &prefix_stream_b.text),
+        "two steady streaming frames share the stored prefix"
+    );
+}
+
+/// The snapshot is built every frame from the cache shared segments, so it
+/// survives the production frame handoff that clears the layout between
+/// frames. Rendering through stage_frame and settle_frame, as the terminal
+/// writer does, still leaves the same stitched rows available to the next
+/// frame selection and copy reads.
+#[test]
+fn test_snapshot_survives_frame_stage() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::User("staged hello".into()));
+    app.sessions.current.transcript.push(bash_call("ls"));
+    app.sessions.current.transcript.bump_revision();
+
+    let _screen = render_text_staged(&mut app, 80, 24);
+    let first_rows: Vec<(u8, String)> = app
+        .ui
+        .frame
+        .layout
+        .last_all_rows
+        .borrow()
+        .iter()
+        .cloned()
+        .collect();
+    assert!(!first_rows.is_empty(), "the staged frame stitched rows");
+
+    let _screen = render_text_staged(&mut app, 80, 24);
+    let second_rows: Vec<(u8, String)> = app
+        .ui
+        .frame
+        .layout
+        .last_all_rows
+        .borrow()
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(
+        first_rows, second_rows,
+        "a stage cycle that clears the layout still stitches the same rows"
     );
 }

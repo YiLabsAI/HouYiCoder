@@ -524,7 +524,7 @@ fn test_copy_preserves_scrolled_content() {
     sel.start(0, top);
     sel.update(79, top + 1);
     sel.finish();
-    let text = extract_text(&all_rows, rect, &sel);
+    let text = extract_text(&*all_rows, rect, &sel);
     assert!(
         !text.is_empty(),
         "copy must produce text from the full row set"

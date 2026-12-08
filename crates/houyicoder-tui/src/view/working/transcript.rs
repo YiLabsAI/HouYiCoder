@@ -20,6 +20,7 @@ use super::tail_rows::build_tail_rows;
 use crate::records::TranscriptLine;
 use crate::rows::row_set::{Row, RowSet};
 use crate::rows::slots_key::SlotsKey;
+use crate::rows::snapshot::{SnapshotIds, SnapshotRows};
 use crate::selection::{
     TAG_AGENT_FIRST, TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_FOLD, TAG_PLAIN,
     TAG_SPINNER, TAG_SYSTEM, TAG_USER,
@@ -27,12 +28,14 @@ use crate::selection::{
 use crate::state::App;
 use crate::state::enums::LiveBlock;
 use crate::toggle_hint::ToggleHint;
+use crate::transcript::row_id::RowId;
 use crate::ui::render_cache::{ToolCacheKey, resolve_pre};
 use crate::view::context_view;
 use crate::view::line_wrap::wrap_line;
 use crate::view::markers::{diff_row, styled_row};
 use crate::view::spinner::{spinner_line, stall_intensity, stall_intensity_reasoning};
 use ratatui::buffer::CellDiffOption;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use unicode_width::UnicodeWidthStr;
 
@@ -53,7 +56,7 @@ pub(crate) fn ensure_cached_slots(area: Rect, app: &App) {
         let slots = &app.ui.renderer.slots;
         let prefix_key = slots.prefix_key(app, area.width);
         if !slots.holds_prefix(&prefix_key) {
-            // A new prefix is a new pair of scalars, so the tail rebuilds with
+            // A new prefix comes with new prefix values, so the tail rebuilds with
             // it and its key is computed from the fresh build's outputs.
             let (non_empty, notice_count) = {
                 let (rows, non_empty, notice_count, call_ids) =
@@ -115,18 +118,24 @@ pub(super) fn draw_transcript(f: &mut Frame, area: Rect, app: &App) {
     // One traversal over (slots ++ live) slices the six arrays by the same
     // bounds, so the visible window stays in step by construction.
     let visible = app.ui.renderer.slots.visible(&live, top, cap);
-    // Stash the full row set (slots + live) for selection/copy, with each
-    // row's identity beside it: a selection resolves its ends through these
-    // names, and a row set whose text and names came from different frames
-    // would hand the ends the wrong rows.
-    {
-        let mut all = app.ui.renderer.slots.text_rows();
-        all.extend(live.text_rows());
-        *app.ui.frame.layout.last_all_rows.borrow_mut() = all;
-        let mut ids = app.ui.renderer.slots.row_ids();
-        ids.extend_from_slice(live.row_ids());
-        *app.ui.frame.layout.last_all_ids.borrow_mut() = ids;
-    }
+    // Stitch the full row set (slots + live) for selection/copy, each row's
+    // identity beside it, from one frame so text and names agree. The slot
+    // cache's two halves donate shared slices, reused by pointer, and only the
+    // few live rows are materialized, so an unchanged history is never copied
+    // out again.
+    let (prefix_seg, active_seg) = app.ui.renderer.slots.segments();
+    let live_text: Arc<[(u8, String)]> = Arc::from(live.text_rows());
+    let live_ids: Arc<[Option<RowId>]> = Arc::from(live.row_ids().to_vec());
+    *app.ui.frame.layout.last_all_rows.borrow_mut() = SnapshotRows::from_segments(vec![
+        prefix_seg.text.clone(),
+        active_seg.text.clone(),
+        live_text,
+    ]);
+    *app.ui.frame.layout.last_all_ids.borrow_mut() = SnapshotIds::from_segments(vec![
+        prefix_seg.ids.clone(),
+        active_seg.ids.clone(),
+        live_ids,
+    ]);
     // Stash the visible rows + callid table for mouse/copy/Ctrl+O.
     *app.ui.frame.layout.last_transcript_rows.borrow_mut() = visible.text_rows();
     app.ui.frame.keys.borrow_mut().replace(&visible);

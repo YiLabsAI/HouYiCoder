@@ -56,7 +56,7 @@ impl App {
     /// anchor row is scrolled out of the viewport.
     pub(crate) fn anchor_visible_row(&self) -> Option<usize> {
         let ids = self.ui.frame.layout.last_all_ids.borrow();
-        let content_row = anchor_row(&self.ui.selection.transcript, &ids)?;
+        let content_row = anchor_row(&self.ui.selection.transcript, &*ids)?;
         let top = self.active_scroll().top_offset();
         let ri = content_row.checked_sub(top)?;
         (ri < self.ui.frame.layout.transcript_rect.get().height as usize).then_some(ri)
@@ -332,7 +332,7 @@ impl App {
             self.ui.verbose,
         );
         let ids = self.ui.frame.layout.last_all_ids.borrow();
-        let content_row = anchor_row(&self.ui.selection.transcript, &ids)?;
+        let content_row = anchor_row(&self.ui.selection.transcript, &*ids)?;
         let mut row = 0usize;
         let mut first = true;
         for slot in &slots {

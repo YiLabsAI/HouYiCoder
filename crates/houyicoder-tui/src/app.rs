@@ -173,11 +173,11 @@ pub(crate) fn apply_selection_overlay(f: &mut Frame, app: &App) {
         // The ends are named by the lines under them, so resolve them into
         // the rows this frame drew before the range is mapped to screen rows.
         let ids = app.ui.frame.layout.last_all_ids.borrow();
-        let sel = app.ui.selection.transcript.resolved(&ids);
+        let sel = app.ui.selection.transcript.resolved(&*ids);
         paint_overlay(
             buf,
             app.ui.frame.layout.transcript_rect.get(),
-            &rows,
+            &*rows,
             &sel,
             scroll_top,
         );

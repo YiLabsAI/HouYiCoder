@@ -13,6 +13,7 @@ use super::{
     Selection, TAG_AGENT_FIRST, TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, diff_gutter_skip,
     is_non_selectable,
 };
+use crate::rows::snapshot::TextRows;
 
 /// Extract the selected text from a transcript row set indexed by content
 /// row. Cells are addressed by display column (CJK width 2), so the
@@ -21,14 +22,14 @@ use super::{
 /// row (correct for all four drag directions). Spinner and fold rows are
 /// skipped so the live indicator and collapsed-group summaries never
 /// pollute the copied text.
-pub fn extract_text(rows: &[(u8, String)], rect: Rect, sel: &Selection) -> String {
+pub(crate) fn extract_text(rows: &dyn TextRows, rect: Rect, sel: &Selection) -> String {
     let Some(((start_col, start_row), (end_col, end_row))) = sel.bounds() else {
         return String::new();
     };
     let mut out = String::new();
     let mut wrote = false;
     for ri in start_row..=end_row {
-        let Some((tag, row)) = rows.get(ri) else {
+        let Some((tag, row)) = rows.text_at(ri) else {
             continue;
         };
         if is_non_selectable(*tag) {

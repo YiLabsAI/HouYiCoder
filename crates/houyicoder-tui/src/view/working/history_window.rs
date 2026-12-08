@@ -13,12 +13,15 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Paragraph},
 };
+use std::sync::Arc;
 
 use crate::rows::row_set::RowSet;
+use crate::rows::snapshot::{SnapshotIds, SnapshotRows};
 use crate::selection::{
     TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_SYSTEM, TAG_USER,
 };
 use crate::state::App;
+use crate::transcript::row_id::RowId;
 use crate::ui::render_cache::resolve_pre;
 use crate::view::markers::{diff_row, styled_row};
 use crate::view::working::transcript::{
@@ -51,13 +54,15 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
     app.window_scroll().total.set(total);
     // Stash the full + visible row sets so copy can extract selected text from
     // the window (selection past the visible edge, viewport scrolled between
-    // draw and copy). The full set keeps its rows' identities so a step, a
+    // draw and copy). The window rebuilds these rows each frame and keeps no
+    // shared cache, so its snapshot is one fresh segment rather than a stitch
+    // of stored halves. The full set keeps its rows' identities so a step, a
     // rebuild, or the anchor resolution can name the row the window stands on.
-    // These stashes are the rendered-row cache, not TranscriptScroll --
-    // distinct from the five total consumers. The stash lands before the
-    // resolution, which reads the rows back through it.
-    *app.ui.frame.layout.last_all_rows.borrow_mut() = sink.text_rows();
-    *app.ui.frame.layout.last_all_ids.borrow_mut() = sink.row_ids().to_vec();
+    let window_text: Arc<[(u8, String)]> = Arc::from(sink.text_rows());
+    let window_ids: Arc<[Option<RowId>]> = Arc::from(sink.row_ids().to_vec());
+    *app.ui.frame.layout.last_all_rows.borrow_mut() =
+        SnapshotRows::from_segments(vec![window_text]);
+    *app.ui.frame.layout.last_all_ids.borrow_mut() = SnapshotIds::from_segments(vec![window_ids]);
     *app.ui.frame.layout.last_window_rows.borrow_mut() = sink;
     // Name the window these rows describe, so a step that lands before the
     // next frame can tell them from the rows of the window this one replaced.
