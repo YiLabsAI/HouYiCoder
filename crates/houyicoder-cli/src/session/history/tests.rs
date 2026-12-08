@@ -331,6 +331,31 @@ fn test_page_at_log_start() {
     assert!(!page.oldest_partial);
 }
 
+/// The head keeps whole turns only: when the forward walk stops inside a turn
+/// wider than one page, the trailing half-read turn is cut at its own opening
+/// so the head never presents a fragment as a turn.
+#[test]
+fn test_head_cuts_trailing_fragment() {
+    let (history, _root) = session_with_wide_middle();
+    // Two turns per head page. The walk opens prompt 0 and prompt 1, then
+    // enters the wide middle turn's body and runs past budget before prompt 2,
+    // so the middle turn is incomplete and must be cut at its own opening.
+    let page = history.head_turns(None, 2, PAGE_MAX_BYTES, &live());
+    let prompts: Vec<String> = page
+        .events
+        .iter()
+        .filter_map(|e| match &e.entry.event {
+            SessionEvent::UserInput { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        prompts,
+        vec!["prompt 0".to_string()],
+        "the head holds the one whole turn, not a fragment of the wide one after it"
+    );
+}
+
 /// A single event wider than one read step must still be found: the reverse
 /// read returns nothing until its budget can reach a line's start, so the step
 /// has to grow rather than the page giving up.
@@ -1423,4 +1448,92 @@ fn test_scan_state_baseline() {
     write(run_dir.join("scan_state.csv"), &rows).expect("write rows");
     println!("history index baseline ({})", run_dir.display());
     print!("{rows}");
+}
+
+/// A session of three turns where the middle turn's body spans more than one
+/// page budget, written as many tool results so no single line is unreadable.
+fn session_with_wide_middle() -> (SessionHistory, PathBuf) {
+    let root = temp_dir().join(format!("houyi_wide_mid_{}_{}", SessionId::new(), id()));
+    create_dir_all(&root).expect("create temp root");
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
+    let rt = Runtime::new().expect("test runtime");
+    let session = SessionId::new();
+    let mut ts = 0u64;
+    let mut push = |kind: SessionEvent| {
+        rt.block_on(store.append(SessionLogEntry {
+            session,
+            ..ev(ts, kind)
+        }))
+        .expect("append");
+        ts += 1;
+    };
+    push(SessionEvent::UserInput {
+        text: "prompt 0".into(),
+    });
+    push(SessionEvent::UserInput {
+        text: "prompt 1".into(),
+    });
+    // About ten mebibytes of body for the middle turn, each line well under the
+    // one-mebibyte single-line read limit.
+    for k in 0..520u32 {
+        let chunk = format!("{k:0>6}").repeat(3000);
+        push(SessionEvent::ToolResult {
+            call_id: format!("big-{k}"),
+            output: serde_json::json!({ "stdout": chunk }),
+            duration_ms: 0,
+        });
+    }
+    push(SessionEvent::UserInput {
+        text: "prompt 2".into(),
+    });
+    let history = SessionHistory::new(Arc::new(store), session);
+    (history, root)
+}
+
+/// Reading back across a turn wider than one page reaches that turn's opening
+/// rather than stopping on a fragment: the page is anchored at the wide turn's
+/// own opening and reports that older history remains behind it. Without the
+/// single-turn span the walk would stop mid-body, return no anchor, and the
+/// window would read the fragment as the history's start.
+#[test]
+fn test_wide_turn_page_anchored() {
+    let (history, _root) = session_with_wide_middle();
+    // Read the page older than the last turn's opening. With one turn per page
+    // the walk must cross the whole ten-mebibyte body to find the middle turn's
+    // opening.
+    let last_opening = {
+        let page = history.turns_before(history.log_size(), 1, PAGE_MAX_BYTES);
+        page.oldest_anchor
+            .expect("the last turn anchors")
+            .byte_offset
+    };
+    let page = history.turns_before(last_opening, 1, PAGE_MAX_BYTES);
+    let prompts: Vec<String> = page
+        .events
+        .iter()
+        .filter_map(|e| match &e.entry.event {
+            SessionEvent::UserInput { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !page.events.is_empty(),
+        "the walk across a wide turn returns a non-empty page rather than nothing"
+    );
+    assert!(
+        !page.reached_epoch_start,
+        "older history remains behind the wide turn, so the page is not the start"
+    );
+    assert!(
+        prompts.iter().any(|p| p == "prompt 1" || p == "prompt 0"),
+        "the page reaches a turn opening behind the wide body, not only a fragment: {prompts:?}"
+    );
+    // The page opens at a turn, so it carries the anchor the next read walks
+    // behind, rather than only a raw byte fragment.
+    assert!(
+        page.oldest_anchor.is_some() || page.oldest_byte > 0,
+        "the page can be walked behind from an anchor or its own first byte"
+    );
 }

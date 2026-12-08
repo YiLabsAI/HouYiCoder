@@ -80,7 +80,7 @@ impl SessionLogTrajectory {
             // was read behind. The window slides rather than grows, so
             // the page furthest from the walk, the newest one, is the
             // one dropped.
-            PageRead::Older(_) => {
+            PageRead::Older(_) | PageRead::OlderBytes(_) => {
                 let arrived = outcome;
                 if arrived.events.is_empty() {
                     // The anchor no longer names the turn it did, so
@@ -94,7 +94,7 @@ impl SessionLogTrajectory {
                     Self::drop_view(state);
                     return false;
                 }
-                let reached_start = arrived.oldest_anchor.is_none();
+                let reached_start = arrived.reached_epoch_start;
                 let arrived_turns = arrived.turn_count();
                 note_page_built(state);
                 let page = resident_page(arrived);

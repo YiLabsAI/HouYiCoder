@@ -22,6 +22,9 @@ use std::sync::atomic::Ordering::Relaxed;
 
 mod head;
 pub(crate) mod log_index;
+mod page;
+use page::page_start;
+pub(crate) use page::{TurnAnchor, TurnPage};
 
 /// One reverse-read chunk of the epoch scan: the scan reads the log backward
 /// by this much per call. At 60 fps this completes a 310 MB / 90k-event scan
@@ -119,11 +122,21 @@ pub(crate) struct EventWindow {
 /// The most a page holds in memory once read.
 pub(crate) const PAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-/// The most a page spends on the disk before it gives up. The walk doubles its
-/// step to find a line wider than one read, and each attempt re-reads from the
-/// same anchor, so the bytes a page actually pulls can be twice its resident
-/// bound. The two are kept apart so the budget cannot claim to bound both.
+/// The most a page spends on the disk before it gives up, once a turn has
+/// opened. The walk doubles its step to find a line wider than one read, and
+/// each attempt re-reads from the same anchor, so the bytes a page actually
+/// pulls can be twice its resident bound. The two are kept apart so the budget
+/// cannot claim to bound both. While no turn has opened yet the walk may run to
+/// SINGLE_TURN_MAX_BYTES to reach a wide turn's opening, so this is the bound
+/// once at least one turn is in hand, not the absolute ceiling.
 pub(crate) const PAGE_READ_MAX_BYTES: u64 = 2 * PAGE_MAX_BYTES;
+
+/// The most a single turn may span when a page keeps reading past its byte
+/// budget to reach the turn's opening, so the page holds whole turns rather
+/// than a fragment that cannot anchor the next read. A turn wider than this
+/// is read as a fragment rather than walked whole: the ceiling keeps one
+/// pathologically large turn from pulling the whole log into one read.
+pub(crate) const SINGLE_TURN_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// One reverse-read step of a page: the log is walked back in this much at a
 /// time, so a page never holds more than the turns it needs.
@@ -133,74 +146,6 @@ pub(crate) const PAGE_STEP_BYTES: u64 = 256 * 1024;
 /// read at a mebibyte, so a wider line cannot be read whole by growing the
 /// step: a caller that needs a whole line must give up instead of looping.
 pub(crate) const MAX_READABLE_LINE_BYTES: u64 = 1024 * 1024;
-
-/// A durable identity for one turn, and where its opening event sits.
-///
-/// The id is the identity; the offset is what makes the turn re-readable
-/// without an index. Both are needed: the id alone cannot seek, and the offset
-/// alone cannot say whether the bytes still describe the same turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TurnAnchor {
-    pub user_input_id: houyicoder_context::EventId,
-    pub byte_offset: u64,
-}
-
-/// A page of turns read backwards from a byte anchor.
-#[derive(Debug, Default, Clone)]
-pub(crate) struct TurnPage {
-    /// The page's events in log order.
-    pub events: Vec<LocatedEvent>,
-    /// The turn the page starts at, or None when it starts at the log's first
-    /// event. The anchor is what a caller holds to keep its place: a byte
-    /// offset alone cannot say whether the bytes still describe that turn.
-    pub oldest_anchor: Option<TurnAnchor>,
-    /// True when the oldest turn in the page was cut short by the byte budget,
-    /// so a caller must not present it as a whole turn.
-    pub oldest_partial: bool,
-    /// Lines in this page that did not parse. The page still holds the rest,
-    /// so this is reported rather than treated as a failed read.
-    pub skipped: usize,
-    /// The byte the page ends at: the offset a later append starts from. The
-    /// page is read backwards from here, so this is what says whether the bytes
-    /// after the page are still the ones it stopped at.
-    pub end_offset: u64,
-}
-
-impl TurnPage {
-    /// Drop the fragment before the page's first turn.
-    ///
-    /// A page whose oldest turn was cut short by the byte budget starts inside
-    /// a turn. What is left of it belongs to a turn the page does not hold, so
-    /// it is dropped rather than drawn as a turn the session never had.
-    pub(crate) fn drop_leading_fragment(&mut self) {
-        if !self.oldest_partial {
-            return;
-        }
-        match self
-            .events
-            .iter()
-            .position(|event| is_user_input(&event.entry))
-        {
-            Some(cut) => {
-                self.events.drain(..cut);
-            }
-            // No turn opens in the page at all: everything it holds belongs to
-            // a turn it does not, so there is nothing left to draw.
-            None => self.events.clear(),
-        }
-        self.oldest_partial = false;
-    }
-
-    /// How many turns this page opens. A page is read as a count of turns, so
-    /// this is the unit a caller moves a window by: the tail page's count says
-    /// what it hides, and an older page's count says how far back it reached.
-    pub(crate) fn turn_count(&self) -> usize {
-        self.events
-            .iter()
-            .filter(|event| is_user_input(&event.entry))
-            .count()
-    }
-}
 
 /// What a history reader actually asked the disk for.
 ///
@@ -407,13 +352,19 @@ impl SessionHistory {
     /// a line, since one event can be wider than a step. Returns the window
     /// and the bytes it spent. A read failure returns an empty batch, not the
     /// log's end.
-    fn page_batch(&self, anchor: u64, budget: u64, io_bytes: u64) -> (EventWindow, u64) {
+    fn page_batch(
+        &self,
+        anchor: u64,
+        budget: u64,
+        io_bytes: u64,
+        io_limit: u64,
+    ) -> (EventWindow, u64) {
         let mut step = PAGE_STEP_BYTES.min(budget);
         let mut spent = 0u64;
         loop {
             let attempt = step
                 .min(anchor)
-                .min(PAGE_READ_MAX_BYTES.saturating_sub(io_bytes + spent));
+                .min(io_limit.saturating_sub(io_bytes + spent));
             if attempt == 0 {
                 return (EventWindow::default(), spent);
             }
@@ -428,7 +379,7 @@ impl SessionHistory {
             if window.lines_read > 0 {
                 return (window, spent);
             }
-            if step >= budget || step >= anchor || io_bytes + spent >= PAGE_READ_MAX_BYTES {
+            if step >= budget || step >= anchor || io_bytes + spent >= io_limit {
                 return (window, spent);
             }
             step = step.saturating_mul(2).min(budget);
@@ -454,6 +405,11 @@ impl SessionHistory {
         let mut anchor = from_byte;
         let mut budget = max_bytes;
         let mut io_bytes = 0u64;
+        // A real page budget (a step or more) may extend past itself to reach a
+        // wide turn's opening. A caller that asked for less than one step is
+        // testing a deliberately tiny budget, and its answer must stay exactly
+        // that small rather than reading on.
+        let may_extend = max_bytes >= PAGE_STEP_BYTES;
         // Batches are kept apart and merged once: prepending each batch would
         // copy everything read so far, which costs more than the read itself
         // on a page that takes many steps.
@@ -465,8 +421,35 @@ impl SessionHistory {
         // One more turn than the page keeps: the extra opening marks where the
         // oldest kept turn begins, so the page can start there.
         let wanted = page_turns + 1;
-        while opened < wanted && anchor > 0 && budget > 0 && io_bytes < PAGE_READ_MAX_BYTES {
-            let (window, spent) = self.page_batch(anchor, budget, io_bytes);
+        // The read keeps going past its byte budget while it has opened no turn
+        // at all: the budget ran out inside a turn wider than one page, and
+        // stopping there would leave a fragment with no opening to anchor the
+        // next read behind. It continues up to a whole-turn ceiling so a single
+        // wide turn is walked to its opening rather than lost.
+        while opened < wanted
+            && anchor > 0
+            && (budget > 0 || (may_extend && opened == 0 && io_bytes < SINGLE_TURN_MAX_BYTES))
+            && io_bytes < SINGLE_TURN_MAX_BYTES
+        {
+            // While no turn has opened yet, the read may run past the page's
+            // byte budget up to the single-turn ceiling, so it can reach the
+            // opening of a turn wider than one page; past that it stops at the
+            // page's own disk bound.
+            let io_limit = if may_extend && opened == 0 {
+                SINGLE_TURN_MAX_BYTES
+            } else {
+                PAGE_READ_MAX_BYTES
+            };
+            // Respect the caller's budget while it can still hold a step; once
+            // it is nearly spent with no turn opened, the walk keeps going to
+            // the wide turn's opening, reading in large steps bounded by the
+            // single-turn ceiling rather than crawling in tiny residual chunks.
+            let batch_budget = if may_extend && opened == 0 && budget < PAGE_STEP_BYTES {
+                SINGLE_TURN_MAX_BYTES
+            } else {
+                budget
+            };
+            let (window, spent) = self.page_batch(anchor, batch_budget, io_bytes, io_limit);
             io_bytes = io_bytes.saturating_add(spent);
             if window.lines_read == 0 || window.lines_start_offset >= anchor {
                 // Nothing left to parse, or no progress: stop rather than read
@@ -500,32 +483,13 @@ impl SessionHistory {
             collected.extend(batch);
         }
         let oldest_partial = !reached_start && !reached_clear && opened <= page_turns;
-        // The page starts at the clear when the walk reached one: what came
-        // before belongs to a session view the log no longer counts. Otherwise
-        // it starts at the opening of the oldest turn it keeps, which is one
-        // opening further in than the page holds.
-        let (keep_from, at_epoch_start) = if reached_clear {
-            (
-                collected
-                    .iter()
-                    .rposition(|e| matches!(e.entry.event, SessionEvent::ContextCleared { .. }))
-                    .unwrap_or(0),
-                true,
-            )
-        } else if opened > page_turns {
-            (
-                collected
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| is_user_input(&e.entry))
-                    .map(|(i, _)| i)
-                    .nth(opened - page_turns)
-                    .unwrap_or(0),
-                false,
-            )
-        } else {
-            (0, reached_start)
-        };
+        let (keep_from, at_epoch_start) =
+            page_start(&collected, opened, page_turns, reached_start, reached_clear);
+        // When the walk ran out mid-turn and no opening was read at all (a turn
+        // wider than the whole-turn ceiling), keep the fragment but still
+        // report that older history remains behind it, so a later walk reads
+        // again from the byte this page stopped at rather than reading the page
+        // as the history's start.
         let oldest_anchor = if at_epoch_start {
             None
         } else {
@@ -534,9 +498,21 @@ impl SessionHistory {
                 .filter(|event| event.byte_offset > 0)
                 .and_then(anchor_of)
         };
+        // The byte a later walk reads behind the page: the kept page's first
+        // byte when the walk is not at the start. When the page opens at a
+        // turn, this equals the anchor's byte; when it is a fragment of a turn
+        // too wide to walk whole, it is the fragment's own first byte, so the
+        // next walk still makes progress.
+        let oldest_byte = if at_epoch_start {
+            0
+        } else {
+            collected.get(keep_from).map_or(0, |e| e.byte_offset)
+        };
         TurnPage {
             events: collected.split_off(keep_from),
             oldest_anchor,
+            reached_epoch_start: at_epoch_start,
+            oldest_byte,
             oldest_partial,
             skipped,
             end_offset: from_byte,

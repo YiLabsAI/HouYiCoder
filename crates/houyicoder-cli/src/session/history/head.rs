@@ -10,8 +10,8 @@ use houyicoder_context::EventId;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
-    EPOCH_CHUNK_BYTES, EventWindow, LocatedEvent, PAGE_STEP_BYTES, SessionHistory, TurnPage,
-    is_user_input, parse_lines,
+    EPOCH_CHUNK_BYTES, EventWindow, LocatedEvent, PAGE_STEP_BYTES, SINGLE_TURN_MAX_BYTES,
+    SessionHistory, TurnPage, is_user_input, parse_lines,
 };
 
 impl SessionHistory {
@@ -50,7 +50,16 @@ impl SessionHistory {
         // One more turn than the page keeps, so the opening of the oldest kept
         // turn is in hand and the page can start there.
         let wanted = page_turns + 1;
-        while opened < wanted && anchor < total && budget > 0 {
+        // A forward read also keeps going past its byte budget while no turn
+        // has opened yet, up to the whole-turn ceiling, so the head holds whole
+        // turns rather than a fragment when the first turn is wider than one
+        // page. Past that ceiling it stops at the page's own bound.
+        let mut consumed = 0u64;
+        while opened < wanted
+            && anchor < total
+            && (budget > 0 || opened < 2)
+            && consumed < SINGLE_TURN_MAX_BYTES
+        {
             if cancel.load(Ordering::Acquire) {
                 break;
             }
@@ -59,7 +68,7 @@ impl SessionHistory {
             // doubles until it holds a line or the budget is spent. Without
             // this the page would come back empty on a log whose first event
             // is wide.
-            let mut step = PAGE_STEP_BYTES.min(budget);
+            let mut step = PAGE_STEP_BYTES.min(budget.max(PAGE_STEP_BYTES));
             let window = loop {
                 let attempt = step.min(total - anchor);
                 if attempt == 0 {
@@ -69,14 +78,15 @@ impl SessionHistory {
                 if window.lines_read > 0 {
                     break window;
                 }
-                if step >= budget || step >= total - anchor {
+                if step >= budget.max(PAGE_STEP_BYTES) || step >= total - anchor {
                     break window;
                 }
-                step = step.saturating_mul(2).min(budget);
+                step = step.saturating_mul(2).min(budget.max(PAGE_STEP_BYTES));
             };
             if window.lines_read == 0 || window.next_offset <= anchor {
                 break;
             }
+            consumed = consumed.saturating_add(window.next_offset - anchor);
             budget = budget.saturating_sub(window.next_offset - anchor);
             skipped += window.skipped;
             opened += window
@@ -88,14 +98,32 @@ impl SessionHistory {
             anchor = window.next_offset;
         }
         // The page keeps the FIRST turns of the history, so it is cut where the
-        // turn after them opens rather than where the newest ones begin.
-        if let Some(cut) = collected
+        // turn after them opens rather than where the newest ones begin. When
+        // the walk stopped short of page_turns whole turns (the whole-turn
+        // ceiling hit mid-turn), the last opened turn is incomplete, so it is
+        // cut at its own opening and only whole turns remain.
+        let cut = collected
             .iter()
             .enumerate()
             .filter(|(_, event)| is_user_input(&event.entry))
             .map(|(i, _)| i)
-            .nth(page_turns)
-        {
+            .nth(page_turns);
+        // Only when the walk stopped before the log's end is the last opened
+        // turn incomplete: a walk that reached the end opened every turn whole.
+        let stopped_early = anchor < total;
+        let cut = cut.or_else(|| {
+            if stopped_early && opened <= page_turns && opened > 0 {
+                collected
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, event)| is_user_input(&event.entry))
+                    .map(|(i, _)| i)
+                    .nth(opened - 1)
+            } else {
+                None
+            }
+        });
+        if let Some(cut) = cut {
             collected.truncate(cut);
         }
         TurnPage {
@@ -103,6 +131,10 @@ impl SessionHistory {
             // The head is where the history begins, so there is nothing older
             // to anchor a walk behind it.
             oldest_anchor: None,
+            // The head begins at the history's epoch start by definition: there
+            // is no older history for a walk behind it to reach.
+            reached_epoch_start: true,
+            oldest_byte: 0,
             oldest_partial: false,
             skipped,
             // A head page is not where the log ends, so it never anchors an

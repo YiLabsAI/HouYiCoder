@@ -94,6 +94,10 @@ enum PageRead {
     Append { from: u64, to: u64 },
     /// The complete turns older than a durable anchor.
     Older(TurnAnchor),
+    /// The turns older than a byte, for a page whose oldest turn was too wide
+    /// to walk to an opening, so it carries no anchor. The byte is the page's
+    /// own first byte, so the read still moves behind it rather than stalling.
+    OlderBytes(u64),
     /// The oldest turns, read forward from the start of the log.
     Head,
 }
@@ -257,13 +261,21 @@ impl SessionLogTrajectory {
         (state.pages_built, state.delta_events_applied)
     }
 
+    /// Test-only: set the turns a page holds, so a small fixture can be forced
+    /// to page instead of reading its whole history in one tail read.
+    #[cfg(test)]
+    pub(crate) fn set_page_turns(&self, turns: usize) {
+        self.loaded_turns.store(turns, Ordering::Relaxed);
+    }
+
     fn max_turns(&self) -> usize {
         self.loaded_turns.load(Ordering::Relaxed)
     }
 
     /// Start a page read on a worker thread. The page is bounded, so the worker
-    /// finishes on its own; a reader that is dropped first simply leaves its
-    /// result unclaimed.
+    /// finishes on its own: at most a page budget once a turn has opened, or up
+    /// to the single-turn ceiling to reach the opening of a turn wider than one
+    /// page. A reader that is dropped first simply leaves its result unclaimed.
     fn dispatch(
         &self,
         state: &mut TrajectoryState,
@@ -285,6 +297,8 @@ impl SessionLogTrajectory {
                     TurnPage {
                         events: window.events,
                         oldest_anchor: None,
+                        reached_epoch_start: false,
+                        oldest_byte: window.lines_start_offset,
                         oldest_partial: false,
                         skipped: window.skipped,
                         end_offset: window.next_offset,
@@ -300,6 +314,12 @@ impl SessionLogTrajectory {
                     } else {
                         TurnPage::default()
                     }
+                }
+                // A page whose oldest turn was too wide to walk to an opening
+                // carries no anchor; its own first byte is the place to read
+                // behind, so the walk still moves rather than stalling.
+                PageRead::OlderBytes(byte) => {
+                    history.turns_before(byte, page_turns, PAGE_MAX_BYTES)
                 }
                 // The head is the start of the history in hand, not of the
                 // file: a cleared session's first turn is the one after the
@@ -480,12 +500,25 @@ impl TrajectoryLog for SessionLogTrajectory {
         };
         // The oldest resident page carries the anchor that continues behind
         // the window; the newest page's would re-fetch a page already held.
-        let Some(anchor) = state
-            .pages
-            .front()
-            .and_then(|page| page.source.oldest_anchor)
-        else {
+        // A page at the history's start has nothing behind it. A page whose
+        // oldest turn was too wide to walk to an opening has no anchor but is
+        // not the start, so it continues from its own first byte.
+        let Some(front) = state.pages.front() else {
             return;
+        };
+        if front.source.reached_epoch_start {
+            return;
+        }
+        let read = match front.source.oldest_anchor {
+            Some(anchor) => PageRead::Older(anchor),
+            None => {
+                // A page that is not the history's start always carries a
+                // positive first byte: byte zero is the log's first event, and
+                // a walk that reached it reports reached_epoch_start. So a page
+                // here pages behind from its own first byte rather than
+                // stalling.
+                PageRead::OlderBytes(front.source.oldest_byte)
+            }
         };
         let head = self.session_log.trajectory_head(self.session_id);
         // A window read before a clear describes turns the session no longer
@@ -505,11 +538,7 @@ impl TrajectoryLog for SessionLogTrajectory {
             return;
         }
         // The same walk asked for again is already on its way.
-        if Self::pending_is(
-            &state,
-            PageRead::Older(anchor),
-            head.revision.epoch_event_id,
-        ) {
+        if Self::pending_is(&state, read, head.revision.epoch_event_id) {
             return;
         }
         // Walking back is the moment the window stops following the tail. The
@@ -521,7 +550,7 @@ impl TrajectoryLog for SessionLogTrajectory {
         Self::supersede(&mut state);
         self.dispatch(
             &mut state,
-            PageRead::Older(anchor),
+            read,
             watermark_of(&head),
             head.summary.total_turns,
         );
