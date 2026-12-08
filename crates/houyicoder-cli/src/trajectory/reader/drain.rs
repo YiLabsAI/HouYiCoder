@@ -183,8 +183,58 @@ impl SessionLogTrajectory {
                 state.pages.clear();
                 state.pages.push_back(page);
             }
+            PageRead::Newer(from) => {
+                if let Some(applied) = Self::apply_newer(state, from, outcome) {
+                    return applied;
+                }
+            }
         }
         true
+    }
+
+    /// Slide the window forward onto a page read from a byte toward the tail.
+    /// Returns Some when the outcome of the whole read is already decided (a
+    /// page that did not abut the window is dropped, an empty page means the
+    /// tail), or None when the caller should fall through to the common apply
+    /// tail.
+    ///
+    /// A forward page abuts the newest resident turn: the oldest page is
+    /// dropped and its turns become hidden behind the window, so the older count
+    /// grows by them. The page must still abut: if the newest page no longer
+    /// ends where the read started, the window moved and the page describes a
+    /// different history, so it is dropped rather than spliced into the wrong
+    /// place.
+    fn apply_newer(state: &mut TrajectoryState, from: u64, outcome: TurnPage) -> Option<bool> {
+        if state
+            .pages
+            .back()
+            .is_none_or(|page| page.source.end_offset != from)
+        {
+            Self::drop_view(state);
+            return Some(false);
+        }
+        // An empty page means the walk stood at the log's end, so the window is
+        // the tail again.
+        if outcome.events.is_empty() {
+            state.follow_tail = true;
+            return Some(true);
+        }
+        note_page_built(state);
+        let reached_tail = outcome.reached_tail;
+        let page = resident_page(outcome);
+        state.pages.push_back(page);
+        if state.pages.len() > RESIDENT_PAGES
+            && let Some(dropped) = state.pages.pop_front()
+        {
+            state.older_hidden += dropped.source.turn_count();
+        }
+        // The window now holds the newest turns the session has, so it follows
+        // the tail again: a later append extends it rather than being counted as
+        // newer.
+        if reached_tail {
+            state.follow_tail = true;
+        }
+        None
     }
 
     /// Refuse a read that cannot be applied, the way a dead worker is refused:
@@ -222,9 +272,14 @@ impl SessionLogTrajectory {
                 }
                 // A read that claims the end of the history must have reached
                 // it: a short page describes less than the watermark it would
-                // be applied under. The check comes before anything resident
+                // be applied under. A forward page claims the end only when it
+                // reported reaching it. The check comes before anything resident
                 // changes, so a refused read leaves the window as it was.
-                let claims_end = matches!(read, PageRead::Tail { .. } | PageRead::Append { .. });
+                let claims_end = match read {
+                    PageRead::Tail { .. } | PageRead::Append { .. } => true,
+                    PageRead::Newer(_) => outcome.reached_tail,
+                    _ => false,
+                };
                 if claims_end && !Self::reaches_watermark(&outcome, dispatched) {
                     Self::refuse(state, dispatched);
                     return;

@@ -25,6 +25,7 @@ impl TrajectoryLog for LongBodyLog {
     }
 
     fn load_older(&self) {}
+    fn load_newer(&self) {}
     fn load_earliest(&self) {}
     fn return_to_tail(&self) {}
     fn request_detail(&self, _drill: &TrajectoryDrill) {}

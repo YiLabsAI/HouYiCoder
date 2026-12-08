@@ -1110,6 +1110,102 @@ fn test_append_after_evict() {
     assert_eq!(after.total_turns, 501);
 }
 
+/// Walking forward toward the tail from a window the user walked back to keeps
+/// the rows contiguous: each dropped oldest page moves its turns into the hidden
+/// count, so the numbering continues rather than repeating or skipping.
+#[test]
+fn test_newer_walk_turn_numbers() {
+    let (_store, reader, _sid) = disk_reader(500);
+    drop(pump(&reader));
+    // Walk back three pages so more than one page of turns is still newer: one
+    // forward step then slides the window without reaching the tail, which is
+    // the state a dropped page's turns must be counted into.
+    for _ in 0..3 {
+        reader.load_older();
+        drop(pump(&reader));
+    }
+    let back = pump(&reader);
+    assert!(back.hidden_turns > 0, "turns sit behind the window");
+    assert!(back.newer_hidden > 0, "turns sit in front of the window");
+
+    // One forward step slides the window toward the tail, dropping the oldest
+    // page behind it. The window is not yet the tail, so it is numbered from the
+    // hidden count they left behind: that count must grow by the dropped page.
+    reader.load_newer();
+    let forward = pump(&reader);
+    assert!(
+        !forward.rows.is_empty() && forward.newer_hidden > 0,
+        "the window moved forward but is not yet the tail: {}",
+        forward.newer_hidden
+    );
+    for (n, input) in &turn_rows(&forward) {
+        assert_eq!(
+            input,
+            &format!("prompt {}", n - 1),
+            "a forward step keeps every row naming its own turn: {:?}",
+            turn_rows(&forward)
+        );
+    }
+    assert!(
+        forward.hidden_turns > back.hidden_turns,
+        "the forward step moved turns behind the window: {} -> {}",
+        back.hidden_turns,
+        forward.hidden_turns
+    );
+    assert!(
+        forward.newer_hidden < back.newer_hidden,
+        "and brought turns in front into the window: {} -> {}",
+        back.newer_hidden,
+        forward.newer_hidden
+    );
+}
+
+/// A forward walk that reaches the log's end puts the window back on the tail:
+/// an append after it is read into the window, not counted as newer turns the
+/// user walked away from. Without the tail signal the window stays detached and
+/// the new turn never appears.
+#[test]
+fn test_newer_walk_follows_tail() {
+    let (store, reader, sid) = disk_reader(500);
+    drop(pump(&reader));
+    reader.load_earliest();
+    drop(pump(&reader));
+    // Walk forward until the newest turn is back in the window.
+    for _ in 0..8 {
+        if turn_numbers(&pump(&reader)).last().copied() == Some(500) {
+            break;
+        }
+        reader.load_newer();
+        drop(pump(&reader));
+    }
+    let at_tail = pump(&reader);
+    assert_eq!(
+        turn_numbers(&at_tail).last().copied(),
+        Some(500),
+        "the forward walk reached the tail"
+    );
+    assert_eq!(at_tail.newer_hidden, 0, "nothing newer than the tail");
+
+    block_on(store.append(SessionLogEntry {
+        id: EventId::new(),
+        session: sid,
+        ts: 999_000,
+        prev_hash: None,
+        event: SessionEvent::UserInput {
+            text: "prompt 500".into(),
+        },
+    }))
+    .expect("append");
+
+    let after = pump(&reader);
+    assert_eq!(
+        turn_numbers(&after).last().copied(),
+        Some(501),
+        "the appended turn is read into the window that reached the tail"
+    );
+    assert_eq!(after.newer_hidden, 0);
+}
+
 /// An anchor whose bytes no longer describe the turn it named is refused, not
 /// paged: the window is dropped and the tail read again, because nothing
 /// resident can be trusted to abut a log whose offsets moved.

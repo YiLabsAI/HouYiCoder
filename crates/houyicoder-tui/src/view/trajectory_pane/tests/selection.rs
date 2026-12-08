@@ -23,6 +23,7 @@ struct ScriptedLog {
     views: Mutex<VecDeque<TrajectoryView>>,
     earliest: AtomicUsize,
     older: AtomicUsize,
+    newer: AtomicUsize,
     tail: AtomicUsize,
     /// What a drill is answered with, when the test sets one.
     detail: Mutex<Option<TrajectoryDetailView>>,
@@ -34,6 +35,7 @@ impl ScriptedLog {
             views: Mutex::new(views.into()),
             earliest: AtomicUsize::new(0),
             older: AtomicUsize::new(0),
+            newer: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             detail: Mutex::new(None),
         }
@@ -66,6 +68,10 @@ impl TrajectoryLog for ScriptedLog {
 
     fn load_older(&self) {
         self.older.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn load_newer(&self) {
+        self.newer.fetch_add(1, Ordering::Relaxed);
     }
 
     fn load_earliest(&self) {

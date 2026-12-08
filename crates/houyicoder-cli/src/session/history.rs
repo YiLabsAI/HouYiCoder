@@ -516,6 +516,7 @@ impl SessionHistory {
             oldest_partial,
             skipped,
             end_offset: from_byte,
+            reached_tail: false,
         }
     }
 

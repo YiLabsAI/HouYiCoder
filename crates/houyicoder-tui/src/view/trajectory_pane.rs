@@ -75,6 +75,11 @@ pub trait TrajectoryLog: Send + Sync {
     /// compile while the user's walk silently did nothing.
     fn load_older(&self);
 
+    /// Load the turns immediately newer than the window's newest turn, toward
+    /// the tail. Called when the user walks past the newest loaded turn while
+    /// the window is not following the tail; at the tail there is nothing newer.
+    fn load_newer(&self);
+
     /// Replace the window with the session's oldest turns. Called when the user
     /// asks for the head; an implementation with nothing to page does nothing.
     fn load_earliest(&self);

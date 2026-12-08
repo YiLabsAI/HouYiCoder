@@ -98,6 +98,10 @@ enum PageRead {
     /// to walk to an opening, so it carries no anchor. The byte is the page's
     /// own first byte, so the read still moves behind it rather than stalling.
     OlderBytes(u64),
+    /// The turns from a byte toward the log's end, read forward. Used when the
+    /// window is not following the tail and the user walks toward newer turns
+    /// that have not been loaded yet.
+    Newer(u64),
     /// The oldest turns, read forward from the start of the log.
     Head,
 }
@@ -302,6 +306,7 @@ impl SessionLogTrajectory {
                         oldest_partial: false,
                         skipped: window.skipped,
                         end_offset: window.next_offset,
+                        reached_tail: false,
                     }
                 }
                 // The offset alone cannot say whether it still names the turn
@@ -320,6 +325,12 @@ impl SessionLogTrajectory {
                 // behind, so the walk still moves rather than stalling.
                 PageRead::OlderBytes(byte) => {
                     history.turns_before(byte, page_turns, PAGE_MAX_BYTES)
+                }
+                // Forward from a byte toward the tail: the window is not
+                // following the tail, and the user walked past its newest turn
+                // toward newer turns that are not resident yet.
+                PageRead::Newer(from) => {
+                    history.turns_after(from, page_turns, PAGE_MAX_BYTES, &worker_cancel)
                 }
                 // The head is the start of the history in hand, not of the
                 // file: a cleared session's first turn is the one after the
@@ -574,6 +585,56 @@ impl TrajectoryLog for SessionLogTrajectory {
         self.dispatch(
             &mut state,
             PageRead::Head,
+            watermark_of(&head),
+            head.summary.total_turns,
+        );
+    }
+
+    /// Load the turns immediately newer than the window's newest resident turn,
+    /// read forward toward the tail. Called when the user walks toward newer
+    /// turns that are not resident yet (the window is not following the tail).
+    fn load_newer(&self) {
+        // The resident path has no pages: there is no forward window to widen.
+        if !self.history.byte_windows() {
+            return;
+        }
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        // A window following the tail is already current; nothing is newer.
+        if state.follow_tail {
+            return;
+        }
+        let Some(back) = state.pages.back() else {
+            return;
+        };
+        let from = back.source.end_offset;
+        let head = self.session_log.trajectory_head(self.session_id);
+        // A window read before a clear describes turns the session no longer
+        // counts, and its byte offsets belong to the history the clear ended.
+        // Stamp the new history onto a page read from those bytes and it would
+        // carry that page past the drain's epoch check, so the window is reset
+        // here instead of walked forward.
+        if state
+            .window_watermark
+            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
+        {
+            state.pages.clear();
+            state.older_hidden = 0;
+            state.follow_tail = true;
+            state.window_watermark = None;
+            Self::supersede(&mut state);
+            Self::drop_view(&mut state);
+            return;
+        }
+        let read = PageRead::Newer(from);
+        if Self::pending_is(&state, read, head.revision.epoch_event_id) {
+            return;
+        }
+        Self::supersede(&mut state);
+        self.dispatch(
+            &mut state,
+            read,
             watermark_of(&head),
             head.summary.total_turns,
         );

@@ -50,6 +50,10 @@ pub(crate) struct TurnPage {
     /// page is read backwards from here, so this is what says whether the bytes
     /// after the page are still the ones it stopped at.
     pub end_offset: u64,
+    /// True when a forward read reached the log's end, so the bytes after the
+    /// page are the newest the session holds. A window that arrives here is the
+    /// tail again and follows it: reads forwards rather than backwards from it.
+    pub reached_tail: bool,
 }
 
 impl TurnPage {

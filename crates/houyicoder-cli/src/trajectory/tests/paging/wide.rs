@@ -123,3 +123,73 @@ fn test_wide_turn_pages_across() {
         "the walk passed through the wide turn with its neighbors intact"
     );
 }
+
+/// Walking toward newer turns from a non-tail window reads the next page toward
+/// the tail and reaches it, across the wide turn, with every row still naming
+/// its own turn: the forward walk is the inverse of load_older and does not
+/// split the wide turn into a phantom turn of its own.
+#[test]
+fn test_newer_returns_to_tail() {
+    let (_store, reader, _sid) = disk_reader_wide_turn();
+    reader.set_page_turns(2);
+
+    // Open at the tail: the newest turn is on screen.
+    let first = pump(&reader);
+    assert!(
+        turn_titles(&first).contains(&"prompt 4".to_string()),
+        "opens at the tail"
+    );
+
+    // Walk back to the head so newer turns are hidden.
+    for _ in 0..10 {
+        reader.load_older();
+        let view = pump(&reader);
+        if turn_titles(&view).contains(&"prompt 0".to_string()) {
+            break;
+        }
+    }
+    let at_head = pump(&reader);
+    assert!(
+        at_head.newer_hidden > 0,
+        "walking back leaves newer turns to come: {}",
+        at_head.newer_hidden
+    );
+
+    // Walk forward toward the tail. Each step reads the next page; the window
+    // slides toward the tail, so it holds a contiguous run of turns with no
+    // phantom turn where the wide turn was split. Once the window follows the
+    // tail (nothing newer) and its last row is the newest turn, the walk is
+    // done.
+    let mut reached_tail = false;
+    for _ in 0..12 {
+        reader.load_newer();
+        let view = pump(&reader);
+        let titles = turn_titles(&view);
+        // Every row names a real turn, and the runs are consecutive: a split
+        // wide turn would show its tail content as a bare fragment row.
+        let numbers: Vec<usize> = titles
+            .iter()
+            .map(|title| {
+                title
+                    .strip_prefix("prompt ")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or_else(|| panic!("no phantom turn splits the wide turn: {titles:?}"))
+            })
+            .collect();
+        for pair in numbers.windows(2) {
+            assert_eq!(
+                pair[1],
+                pair[0] + 1,
+                "the window holds a contiguous run of turns: {titles:?}"
+            );
+        }
+        if view.newer_hidden == 0 && numbers.last().copied() == Some(4) {
+            reached_tail = true;
+            break;
+        }
+    }
+    assert!(
+        reached_tail,
+        "walking toward newer turns reaches the tail, whole"
+    );
+}

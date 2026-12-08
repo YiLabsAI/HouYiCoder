@@ -2,6 +2,7 @@
 //! of turns, the byte budget bounds the walk rather than the page, and a cut
 //! turn is reported rather than presented as whole.
 
+use super::head::walk_reached_tail;
 use super::*;
 use houyicoder_context::{
     ENTRY_LEN, EventId, LogIndex, LogIndexEntry, LogIndexHeader, SAMPLE_INTERVAL_BYTES,
@@ -10,6 +11,7 @@ use houyicoder_context::{
 };
 use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
+use std::collections::HashSet;
 use std::env::consts::ARCH;
 use std::env::consts::OS;
 use std::env::temp_dir;
@@ -331,6 +333,177 @@ fn test_page_at_log_start() {
     assert!(!page.oldest_partial);
 }
 
+/// A forward page holds the turns at and after a byte, read toward the tail,
+/// ending where the next turn opens so a later walk continues from there.
+#[test]
+fn test_turns_after_advances() {
+    let (history, _, _) = session_of(6);
+    // Read the first turns from byte 0, two at a time.
+    let first = history.turns_after(0, 2, PAGE_MAX_BYTES, &live());
+    let prompts: Vec<String> = first
+        .events
+        .iter()
+        .filter_map(|e| match &e.entry.event {
+            SessionEvent::UserInput { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts, vec!["prompt 0", "prompt 1"], "the first two turns");
+    assert!(first.end_offset > 0, "the page names where to continue");
+    // Read again from where it stopped: the next two turns follow.
+    let next = history.turns_after(first.end_offset, 2, PAGE_MAX_BYTES, &live());
+    let next_prompts: Vec<String> = next
+        .events
+        .iter()
+        .filter_map(|e| match &e.entry.event {
+            SessionEvent::UserInput { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        next_prompts,
+        vec!["prompt 2", "prompt 3"],
+        "the next page continues from the prior end, forward"
+    );
+    assert!(next.end_offset > first.end_offset, "the end moves forward");
+}
+
+/// A forward page whose start byte sits inside a turn begins with that turn's
+/// tail content, which the page before it already holds. The page reports
+/// itself partial so the drain drops the fragment instead of opening it again.
+#[test]
+fn test_turns_after_partial_start() {
+    let (history, _, _) = session_of(4);
+    // The first turn opens at byte zero; its answer sits just after. Starting a
+    // forward read at the answer's byte lands inside turn 0.
+    let answer_at = history
+        .window(0, PAGE_MAX_BYTES)
+        .events
+        .iter()
+        .find(|e| matches!(e.entry.event, SessionEvent::AssistantMessage { .. }))
+        .map(|e| e.byte_offset)
+        .expect("turn 0 has an answer");
+    let page = history.turns_after(answer_at, 2, PAGE_MAX_BYTES, &live());
+    assert!(
+        page.oldest_partial,
+        "a page starting inside a turn is partial"
+    );
+    assert!(
+        page.events
+            .first()
+            .is_some_and(|e| !is_user_input(&e.entry)),
+        "the page begins on the held turn's tail content, not an opening"
+    );
+}
+
+/// A forward walk that stops at the log's end has its last turn whole, so the
+/// page is the tail; a walk that cut on a later turn's opening is not.
+#[test]
+fn test_walk_reached_tail() {
+    assert!(
+        walk_reached_tail(None, 100, 100),
+        "no cut at the end is the tail"
+    );
+    assert!(
+        !walk_reached_tail(None, 90, 100),
+        "no cut but short of the end is not the tail"
+    );
+    assert!(
+        !walk_reached_tail(Some(3), 100, 100),
+        "a cut leaves a turn for a later read, so not the tail"
+    );
+}
+
+/// A forward page reads whole turns within the page byte budget, and stitching
+/// consecutive forward pages loses nothing: a run of turns each several
+/// mebibytes (written as readable sub-mebibyte events) stops a page on a whole
+/// turn boundary near the budget, and the pages together reproduce every event
+/// exactly once.
+#[test]
+fn test_turns_after_bounded() {
+    let root = temp_dir().join(format!(
+        "houyi_history_fwd_bounded_{}_{}",
+        SessionId::new(),
+        id()
+    ));
+    create_dir_all(&root).expect("create temp root");
+    let session = SessionId::new();
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root).with_sync_policy(SyncPolicy::None),
+    ));
+    let rt = Runtime::new().expect("test runtime");
+    // Four turns, each a prompt plus four ~900 KiB tool results: about three and
+    // a half mebibytes per turn, so two turns already pass the eight mebibyte
+    // page budget while any single event stays readable.
+    let chunk = "y".repeat(900 * 1024);
+    let mut appended = 0usize;
+    for i in 0..4u64 {
+        rt.block_on(store.append(SessionLogEntry {
+            session,
+            ..ev(
+                i * 1000,
+                SessionEvent::UserInput {
+                    text: format!("prompt {i}"),
+                },
+            )
+        }))
+        .expect("append prompt");
+        appended += 1;
+        for k in 0..4u64 {
+            rt.block_on(store.append(SessionLogEntry {
+                session,
+                ..ev(
+                    i * 1000 + 1 + k,
+                    SessionEvent::ToolResult {
+                        call_id: format!("call {i}-{k}"),
+                        output: serde_json::json!({ "stdout": chunk }),
+                        duration_ms: 0,
+                    },
+                )
+            }))
+            .expect("append tool result");
+            appended += 1;
+        }
+    }
+    let history = SessionHistory::new(Arc::new(store), session);
+
+    // Walk forward with a page budget far below the whole log, collecting every
+    // event, until the walk reaches the end.
+    let mut from = 0u64;
+    let mut seen: Vec<EventId> = Vec::new();
+    let mut pages = 0usize;
+    for _ in 0..20 {
+        let page = history.turns_after(from, 100, PAGE_MAX_BYTES, &live());
+        assert!(!page.events.is_empty(), "each step makes progress");
+        // A page that stops short of the end must stop on a whole turn: its
+        // first event opens a turn, so no turn is split across the boundary.
+        if !page.reached_tail {
+            assert!(
+                is_user_input(&page.events[0].entry),
+                "a page short of the end starts at a turn opening"
+            );
+        }
+        seen.extend(page.events.iter().map(|e| e.entry.id));
+        pages += 1;
+        if page.reached_tail || page.end_offset <= from {
+            break;
+        }
+        from = page.end_offset;
+    }
+    assert!(pages > 1, "the log spans more than one forward page");
+    assert_eq!(
+        seen.len(),
+        appended,
+        "stitching every forward page reproduces each event exactly once"
+    );
+    let unique: HashSet<&EventId> = seen.iter().collect();
+    assert_eq!(
+        unique.len(),
+        seen.len(),
+        "no event is read twice across the stitched pages"
+    );
+}
+
 /// The head keeps whole turns only: when the forward walk stops inside a turn
 /// wider than one page, the trailing half-read turn is cut at its own opening
 /// so the head never presents a fragment as a turn.
@@ -353,6 +526,44 @@ fn test_head_cuts_trailing_fragment() {
         prompts,
         vec!["prompt 0".to_string()],
         "the head holds the one whole turn, not a fragment of the wide one after it"
+    );
+}
+
+/// A forward page keeps whole turns only: when the budget runs out inside a
+/// turn wider than one page, the trailing half-read turn is cut at its own
+/// opening. Its byte becomes where the next forward read starts, so the wide
+/// turn is read whole next time rather than losing its tail.
+#[test]
+fn test_forward_cuts_half_turn() {
+    let (history, _root) = session_with_wide_middle();
+    // Two turns per forward page, over a three-turn history (prompt 0, a wide
+    // prompt 1, prompt 2). The walk opens prompt 0 and the wide prompt 1, then
+    // runs past budget inside the wide turn before prompt 2, so prompt 1 is
+    // incomplete and no third turn opens: the page must cut it at its own
+    // opening rather than present half of it.
+    let page = history.turns_after(0, 2, PAGE_MAX_BYTES, &live());
+    let prompts: Vec<String> = page
+        .events
+        .iter()
+        .filter_map(|e| match &e.entry.event {
+            SessionEvent::UserInput { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        prompts,
+        vec!["prompt 0".to_string()],
+        "the page holds the complete turn before the wide one, not half of the wide one"
+    );
+    assert!(
+        !page.reached_tail,
+        "the walk stopped inside a turn, not at the log end"
+    );
+    // Reading on from where it stopped picks up the wide turn at its opening.
+    let next = history.turns_after(page.end_offset, 2, PAGE_MAX_BYTES, &live());
+    assert!(
+        next.events.first().is_some_and(|e| is_user_input(&e.entry)),
+        "the next page starts at a turn opening, so the wide turn is read whole"
     );
 }
 

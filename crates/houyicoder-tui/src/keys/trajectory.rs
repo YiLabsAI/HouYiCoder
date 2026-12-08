@@ -1,5 +1,6 @@
 //! /trajectory pane key handlers: 3-level drill-down.
-//! Level 0: turn list — Up/Down select, Enter expands, Esc closes.
+//! Level 0: turn list — Up/Down select, PageUp/PageDown page the list and
+//! widen the window at either end, Enter expands, Esc closes.
 //! Level 1: turn detail — Up/Down select events, Enter shows detail, Esc back.
 //! Level 2: event detail — Up/Down and PageUp/PageDown scroll the body, Esc
 //! back to level 1.
@@ -8,6 +9,7 @@ use crate::state::App;
 use crate::state::TrajectoryPaneState;
 use crate::state::enums::Pane;
 use crate::view::trajectory_pane;
+use crate::view::trajectory_pane::TrajectoryLog;
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The lines a key moves the level-2 body, the step the sibling detail panes
@@ -15,15 +17,104 @@ use crossterm::event::{KeyCode, KeyEvent};
 /// so the step does not change with the terminal.
 const DETAIL_PAGE_LINES: i16 = 10;
 
+/// How many rows a PageUp or PageDown moves the level-0 and level-1 lists: the
+/// same fixed ten-line step the sibling panes use, so a page key moves the list
+/// the same distance a scroll key moves a body.
+const LIST_PAGE_ROWS: usize = 10;
+
 /// Record the turn the L0 cursor sits on, so a page that arrives under it can
 /// put the cursor back on the same turn instead of the same row index.
 fn note_selected_turn(app: &App) {
-    if app.ui.trajectory.level() != 0 {
+    note_turn(
+        &app.ui.trajectory,
+        app.sessions.persistence.trajectory_log.as_deref(),
+    );
+}
+
+/// The narrowed form of note_selected_turn the page helpers use, so they hold a
+/// trajectory-state borrow and the log rather than the whole app.
+fn note_turn(state: &TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) {
+    if state.level() != 0 {
         return;
     }
-    if let Some(log) = app.sessions.persistence.trajectory_log.as_ref() {
-        trajectory_pane::note_selected_turn(&app.ui.trajectory, &log.trajectory());
+    if let Some(log) = log {
+        trajectory_pane::note_selected_turn(state, &log.trajectory());
     }
+}
+
+/// Move the list cursor up a page, and widen the turn list at its top. A record
+/// list has nothing behind it to read, so only the turn list pages.
+fn page_up(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
+    let c = state.cursor();
+    let went_up = c.saturating_sub(LIST_PAGE_ROWS);
+    state.set_cursor(went_up);
+    if state.level() == 0
+        && went_up == 0
+        && let Some(log) = log
+    {
+        log.load_older();
+    }
+    note_turn(state, log);
+    true
+}
+
+/// Move the list cursor down a page, stopping at the last row, and read toward
+/// the tail at the turn list's last row when newer turns are hidden.
+fn page_down(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
+    let c = state.cursor();
+    let last = state.list_len().saturating_sub(1);
+    let went_down = c.saturating_add(LIST_PAGE_ROWS).min(last);
+    state.set_cursor(went_down);
+    if state.level() == 0
+        && went_down == last
+        && let Some(log) = log
+        && log.trajectory().newer_hidden > 0
+    {
+        log.load_newer();
+    }
+    note_turn(state, log);
+    true
+}
+
+/// Jump to the head of the history at the turn list, and to the top of the list
+/// in hand at the record levels.
+fn trajectory_home(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
+    if state.level() == 0
+        && let Some(log) = log
+    {
+        log.load_earliest();
+        // The history's first turn, so the cursor lands on it once the head
+        // page arrives.
+        let generation = log.trajectory().history_generation;
+        state.select(1, generation);
+    }
+    if state.level() < 2 {
+        state.set_cursor(0);
+    }
+    true
+}
+
+/// Jump to the tail of the history at the turn list, and to the last row of the
+/// list in hand at the record levels or when there is no paged history.
+fn trajectory_end(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
+    match (state.level(), log) {
+        (0, Some(log)) => {
+            log.return_to_tail();
+            // The history's newest turn, so the cursor lands on it once the
+            // tail page arrives. The cursor itself is left alone: until then it
+            // names a row of the window being replaced.
+            let view = log.trajectory();
+            trajectory_pane::select_newest_turn(state, &view);
+        }
+        // A record list, or a turn list with no paged history: the rows in
+        // hand are the whole list, so the last one is the end.
+        (1, _) | (0, None) => {
+            let last = state.list_len().saturating_sub(1);
+            state.set_cursor(last);
+        }
+        _ => {}
+    }
+    true
 }
 
 /// Move the record body when the record level is showing, and report whether
@@ -84,8 +175,28 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             // last row, and before the first page lands there is no row to
             // clamp it against.
             app.ui.trajectory.set_cursor(c.saturating_add(1).min(last));
+            // At the last loaded row there is nowhere to move, so widen the
+            // window toward newer turns, the same step-at-a-time read Up
+            // does at the top. Only the turn list widens, and only when the
+            // window has newer turns hidden: at the tail there is nothing
+            // newer to read.
+            if app.ui.trajectory.level() == 0
+                && c == last
+                && let Some(log) = app.sessions.persistence.trajectory_log.as_ref()
+                && log.trajectory().newer_hidden > 0
+            {
+                log.load_newer();
+            }
             note_selected_turn(app);
             true
+        }
+        KeyCode::PageUp => {
+            let log = app.sessions.persistence.trajectory_log.as_deref();
+            page_up(&mut app.ui.trajectory, log)
+        }
+        KeyCode::PageDown => {
+            let log = app.sessions.persistence.trajectory_log.as_deref();
+            page_down(&mut app.ui.trajectory, log)
         }
         // At the turn list these are the ends of the history, not the ends of
         // the loaded window: the window slides, so its first and last rows are
@@ -93,43 +204,12 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         // tail. At the record levels they stay the ends of the list in hand,
         // which the window moves would otherwise re-point under the drill.
         KeyCode::Home => {
-            if app.ui.trajectory.level() == 0
-                && let Some(log) = app.sessions.persistence.trajectory_log.as_ref()
-            {
-                log.load_earliest();
-                // The history's first turn, so the cursor lands on it once the
-                // head page arrives.
-                let generation = log.trajectory().history_generation;
-                app.ui.trajectory.select(1, generation);
-            }
-            if app.ui.trajectory.level() < 2 {
-                app.ui.trajectory.set_cursor(0);
-            }
-            true
+            let log = app.sessions.persistence.trajectory_log.as_deref();
+            trajectory_home(&mut app.ui.trajectory, log)
         }
         KeyCode::End => {
-            match (
-                app.ui.trajectory.level(),
-                app.sessions.persistence.trajectory_log.as_ref(),
-            ) {
-                (0, Some(log)) => {
-                    log.return_to_tail();
-                    // The history's newest turn, so the cursor lands on it
-                    // once the tail page arrives. The cursor itself is left
-                    // alone: until then it names a row of the window being
-                    // replaced.
-                    let view = log.trajectory();
-                    trajectory_pane::select_newest_turn(&app.ui.trajectory, &view);
-                }
-                // A record list, or a turn list with no paged history: the
-                // rows in hand are the whole list, so the last one is the end.
-                (1, _) | (0, None) => {
-                    let last = app.ui.trajectory.list_len().saturating_sub(1);
-                    app.ui.trajectory.set_cursor(last);
-                }
-                _ => {}
-            }
-            true
+            let log = app.sessions.persistence.trajectory_log.as_deref();
+            trajectory_end(&mut app.ui.trajectory, log)
         }
         KeyCode::Enter if app.ui.input.editor.is_empty() => {
             let level = app.ui.trajectory.level();
@@ -216,3 +296,6 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests;
