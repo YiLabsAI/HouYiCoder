@@ -4,7 +4,7 @@
 use super::resume_nudge_text;
 
 #[test]
-fn test_convergence_nudge_asks_answer() {
+fn test_reasoning_nudge_asks_answer() {
     let text = resume_nudge_text(true);
     assert!(
         text.contains("reasoning") && text.contains("conclusion"),

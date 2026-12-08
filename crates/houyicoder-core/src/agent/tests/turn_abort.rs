@@ -633,3 +633,75 @@ async fn test_mid_stream_drop_recovers() {
         result.outcome
     );
 }
+
+/// A provider that streams a distinct visible body on every call, then fails
+/// with a retryable transport error, never succeeding, so the resume-as-length-
+/// cut recovery exhausts and fails.
+struct BodyThenErrorProvider {
+    calls: AtomicU32,
+}
+
+impl ModelProvider for BodyThenErrorProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Network) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let items = vec![
+            Ok(LlmEvent::TextStart { id: "t".into() }),
+            Ok(LlmEvent::TextDelta {
+                id: "t".into(),
+                text: format!("body-round-{n}"),
+            }),
+            Ok(LlmEvent::TextEnd { id: "t".into() }),
+            Err(ProviderError::Network),
+        ];
+        Box::pin(iter(items))
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// Every resume-as-length-cut attempt streams a body and then fails on a
+/// retryable transport error, so recovery exhausts and the run fails. The
+/// final round's body must be flushed before the fatal verdict, not dropped,
+/// so a user never loses text the model already produced.
+#[tokio::test]
+async fn test_transport_error_flushes_body() {
+    let provider: Arc<dyn ModelProvider> = Arc::new(BodyThenErrorProvider {
+        calls: AtomicU32::new(0),
+    });
+    let runner = Arc::new(runner_with(provider, ToolRegistry::new()));
+    let session = SessionId::new();
+    let r = runner.clone();
+    let task = tokio::spawn(async move { r.run(session, "hi".into()).await });
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .expect("run resolved in time")
+        .expect("run task");
+    assert!(
+        matches!(result, Err(RunError::ProviderFatal(ProviderError::Network))),
+        "recovery-exhausted transport error fails with Network: {result:?}"
+    );
+    let events = runner.store().replay(session).await.expect("replay");
+    // The last call is the one that exhausts recovery, so its body is the one
+    // the old fatal path dropped. Count the bodies flushed to prove the final
+    // partial survived.
+    let flushed: Vec<String> = events
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::AssistantMessage { text, .. } if text.starts_with("body-round-") => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        flushed.iter().any(|t| t == "body-round-4"),
+        "the final round body flushes before the fatal verdict, got {flushed:?}"
+    );
+}

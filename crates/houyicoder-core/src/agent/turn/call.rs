@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 use houyicoder_context::{SessionEvent, SessionId};
 use houyicoder_protocol::frontend::model::SpeedMode;
 use houyicoder_protocol::llm::{
-    CompletionResponse, EffortLevel, ModelSettings, ProviderError, Usage,
+    CompletionResponse, EffortLevel, LlmEvent, ModelSettings, ProviderError, Usage,
 };
 
 use crate::agent::compaction::{CompactionSuppression, SuppressionCause};
@@ -36,13 +36,29 @@ mod tests;
 use request::request_output_cap;
 use stream_recovery::{StreamRecovery, retry_wait, stall_recovery};
 
+/// What the stream select produced on one loop turn, so the recovery a stall
+/// needs is handled once for both triggers rather than duplicated per branch.
+enum StreamStep {
+    /// A decoded event to fold.
+    Event(LlmEvent),
+    /// The stream ended cleanly.
+    Done,
+    /// A retryable transport error, carrying the error so its server-directed
+    /// retry delay is honored.
+    Recover(ProviderError),
+}
+
 /// Max gap between stream chunks before the run aborts the call as a stall
 /// (dead socket / half-open gateway). On by default; without it a dead socket
-/// hangs the run forever unless the user presses Esc. Tests use a tiny value
-/// so the stall path runs instantly — a normal test stream emits chunks far faster than 50ms, so only a truly pending stream (no chunks at all) trips it.
+/// hangs the run forever unless the user presses Esc. It sits just above the
+/// transport read timeout so that timer fires first and surfaces the specific
+/// transport error, leaving this one a backstop for a socket that never trips
+/// the transport. Tests use a tiny value so the stall path runs instantly, a
+/// normal test stream emits chunks far faster than 50ms, so only a truly
+/// pending stream (no chunks at all) trips it.
 #[cfg(not(test))]
 fn stream_idle_timeout() -> Duration {
-    Duration::from_secs(90)
+    Duration::from_secs(95)
 }
 #[cfg(test)]
 fn stream_idle_timeout() -> Duration {
@@ -439,7 +455,7 @@ impl Runner {
                     .await?;
             }
             loop {
-                let ev = tokio::select! {
+                let step = tokio::select! {
                     biased;
                     _ = token.cancelled() => {
                         let response = state.clone().into_response(inference.model.clone());
@@ -453,50 +469,19 @@ impl Runner {
                         return Ok(call);
                     }
                     ev = stream.next() => match ev {
-                        Some(Ok(e)) => e,
-                        Some(Err(e)) if e.retryable() => {
-                            match stall_recovery(
-                                !state.assistant_text.is_empty(),
-                                attempts,
-                                max_attempts,
-                                length_retries,
-                                MAX_LENGTH_RETRIES,
-                            ) {
-                                StreamRecovery::Reopen => {
-                                    attempts += 1;
-                                    let wait = self.config.retry.delay_for(attempts, e.retry_after_delay());
-                                    if !retry_wait(wait, token, turn_token).await {
-                                        return Ok(call);
-                                    }
-                                    state = StreamFold::default();
-                                    blocks = BlockSpans::default();
-                                    first_token_elapsed = None;
-                                    stream = provider.stream(request.clone());
-                                    continue;
-                                }
-                                StreamRecovery::ResumeLength => {
-                                    let wait = self.config.retry.delay_for(1, e.retry_after_delay());
-                                    if !retry_wait(wait, token, turn_token).await {
-                                        // Cancelled mid-backoff: keep the partial
-                                        // body the user already saw before returning.
-                                        let response = state.clone().into_response(inference.model.clone());
-                                        self.append_response_events(session, &response).await?;
-                                        return Ok(call);
-                                    }
-                                    state.finish_reason = Some("length".to_string());
-                                    break;
-                                }
-                                StreamRecovery::Fatal => return Err(RunError::ProviderFatal(e)),
-                            }
-                        }
+                        Some(Ok(e)) => StreamStep::Event(e),
+                        Some(Err(e)) if e.retryable() => StreamStep::Recover(e),
                         Some(Err(e)) => return Err(RunError::ProviderFatal(e)),
-                        None => break,
+                        None => StreamStep::Done,
                     },
-                    _ = sleep(stream_idle_timeout()) => {
-                        // Stall mid-stream enters the same recovery a retryable
-                        // transport error does: re-open while no body is out,
-                        // resume as a length cut once part of the reply is, so
-                        // a silent socket recovers instead of failing the turn.
+                    // A silent socket recovers the way a retryable transport
+                    // error does, so a stall is not fatal on its own.
+                    _ = sleep(stream_idle_timeout()) => StreamStep::Recover(ProviderError::Network),
+                };
+                let ev = match step {
+                    StreamStep::Event(ev) => ev,
+                    StreamStep::Done => break,
+                    StreamStep::Recover(e) => {
                         match stall_recovery(
                             !state.assistant_text.is_empty(),
                             attempts,
@@ -506,7 +491,8 @@ impl Runner {
                         ) {
                             StreamRecovery::Reopen => {
                                 attempts += 1;
-                                let wait = self.config.retry.delay_for(attempts, None);
+                                let wait =
+                                    self.config.retry.delay_for(attempts, e.retry_after_delay());
                                 if !retry_wait(wait, token, turn_token).await {
                                     return Ok(call);
                                 }
@@ -517,11 +503,12 @@ impl Runner {
                                 continue;
                             }
                             StreamRecovery::ResumeLength => {
-                                let wait = self.config.retry.delay_for(1, None);
+                                let wait = self.config.retry.delay_for(1, e.retry_after_delay());
                                 if !retry_wait(wait, token, turn_token).await {
                                     // Cancelled mid-backoff: keep the partial
                                     // body the user already saw before returning.
-                                    let response = state.clone().into_response(inference.model.clone());
+                                    let response =
+                                        state.clone().into_response(inference.model.clone());
                                     self.append_response_events(session, &response).await?;
                                     return Ok(call);
                                 }
@@ -533,7 +520,7 @@ impl Runner {
                                 // fail rather than hang.
                                 let response = state.clone().into_response(inference.model.clone());
                                 self.append_response_events(session, &response).await?;
-                                return Err(RunError::ProviderFatal(ProviderError::Network));
+                                return Err(RunError::ProviderFatal(e));
                             }
                         }
                     }
