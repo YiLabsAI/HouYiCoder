@@ -383,7 +383,7 @@ async fn test_stall_partial_resumes() {
 
 /// A retryable transport error after part of the body streamed out takes the
 /// same resume path the idle timeout does: the partial is kept and the step
-/// continues as a length cut, so the error arm and the idle arm agree.
+/// continues as a length cut, so the error branch and the idle branch agree.
 #[tokio::test]
 async fn test_error_partial_resumes() {
     let prefix = vec![
