@@ -14,10 +14,12 @@ mod prompt_render;
 mod recall;
 pub(crate) mod selector;
 
+use futures::future::join_all;
 use std::collections::HashSet;
 use std::mem::take;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio::time::timeout_at;
@@ -93,7 +95,11 @@ pub struct MemoryRuntime {
     /// Serializes the turn pipelines. Two turns can end within seconds of
     /// each other; without this lock the second pipeline could start the
     /// dream beside the first turn's still-running extraction.
-    background_lock: Arc<tokio::sync::Mutex<()>>,
+    background_lock: Arc<AsyncMutex<()>>,
+    /// Cancelled at the start of join_background so an active network call
+    /// in the background pipeline stops at its next await point instead of
+    /// waiting out the full timeout budget.
+    shutdown_token: CancellationToken,
 }
 
 impl MemoryRuntime {
@@ -111,7 +117,8 @@ impl MemoryRuntime {
             recall_tasks: RecallTasks::default(),
             failure_signatures: Mutex::new(HashSet::new()),
             background_pipeline: Mutex::new(Vec::new()),
-            background_lock: Arc::new(tokio::sync::Mutex::new(())),
+            background_lock: Arc::new(AsyncMutex::new(())),
+            shutdown_token: CancellationToken::new(),
         }
     }
 
@@ -123,6 +130,15 @@ impl MemoryRuntime {
         extractor: Option<Arc<MemoryExtractor>>,
         dream: Option<Arc<DreamRunner>>,
     ) -> Self {
+        let shutdown_token = CancellationToken::new();
+        // Share the token with the extractor and dream so an active network
+        // pass aborts at once when the release path cancels it.
+        if let Some(ext) = &extractor {
+            ext.set_shutdown_token(shutdown_token.clone());
+        }
+        if let Some(dream) = &dream {
+            dream.set_shutdown_token(shutdown_token.clone());
+        }
         Self {
             store,
             provider,
@@ -135,7 +151,8 @@ impl MemoryRuntime {
             recall_tasks: RecallTasks::default(),
             failure_signatures: Mutex::new(HashSet::new()),
             background_pipeline: Mutex::new(Vec::new()),
-            background_lock: Arc::new(tokio::sync::Mutex::new(())),
+            background_lock: Arc::new(AsyncMutex::new(())),
+            shutdown_token,
         }
     }
 
@@ -153,6 +170,14 @@ impl MemoryRuntime {
             .extractor
             .as_ref()
             .and_then(|e| e.turn_frontier(session))
+    }
+
+    /// Signal the memory pipeline to stop: an active network call in the
+    /// extractor, dream, or recall path aborts at its next await point, so
+    /// the release path does not wait out the join budget. Called by the
+    /// release path before joining the pipeline.
+    pub(crate) fn shutdown(&self) {
+        self.shutdown_token.cancel();
     }
 
     /// Return the configured provider.
@@ -480,6 +505,10 @@ impl MemoryRuntime {
         let track_extractor = extractor.clone();
         let serial = Arc::clone(&self.background_lock);
         let handler = self.memory_changed.lock().expect("memory_changed").clone();
+        // The extractor and dream each select on the shared shutdown token at
+        // their network boundaries, so a slow call aborts at once on release
+        // while a local write already in progress completes. Wrapping this
+        // task in an outer cancel would cut a local write mid-flight.
         let handle = tokio::spawn(async move {
             let _serial = serial.lock().await;
             if let Some(ext) = wait_extractor.as_ref() {
@@ -495,10 +524,10 @@ impl MemoryRuntime {
             } else {
                 false
             };
-            // The dream's merges and archives move counts and topics, so
-            // scope reconciliation runs after it in the same batch: an
-            // entry the dream just consolidated gets its promotion decided
-            // in this pass instead of waiting for the next turn's pipeline.
+            // The dream's merges and archives move counts and topics, so scope
+            // reconciliation runs after it in the same batch: an entry the
+            // dream just consolidated gets its promotion decided this pass
+            // instead of waiting for the next turn's pipeline.
             if let Some(provider) = reconcile_provider.as_ref() {
                 let moved = provider.reconcile_scopes(now_secs());
                 pipeline_log.extend(moved);
@@ -523,16 +552,21 @@ impl MemoryRuntime {
     /// Await running background tasks — recall selections first, then dream
     /// passes — until they finish or the timeout expires.
     pub(crate) async fn join_background(&self, timeout: Duration) {
-        // One deadline for every stage: each stage waiting its own full budget
-        // would let shutdown take a multiple of it.
         let deadline = Instant::now() + timeout;
         let remaining = || deadline.saturating_duration_since(Instant::now());
         self.recall_tasks.drain(remaining()).await;
         let pipeline: Vec<JoinHandle<()>> =
             take(&mut *self.background_pipeline.lock().expect("pipeline"));
-        for handle in pipeline {
-            drop(timeout_at(deadline, handle).await);
-        }
+        join_all(pipeline.into_iter().map(|mut handle| async move {
+            match timeout_at(deadline, &mut handle).await {
+                Ok(result) => drop(result),
+                Err(_) => {
+                    handle.abort();
+                    drop(handle.await);
+                }
+            }
+        }))
+        .await;
         if let Some(extractor) = self.background.extractor.as_ref() {
             extractor.wait_idle(remaining()).await;
             extractor.drain_pending(remaining()).await;

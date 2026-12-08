@@ -11,12 +11,14 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::future::join_all;
 use houyicoder_api::memory::{MemoryProvider, MemoryReranker, RerankOutcome};
 use houyicoder_context::{MemoryEntry, MemoryRankHit, SessionId};
 use std::mem::take;
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::Instant;
 use tokio::time::timeout;
+use tokio::time::timeout_at;
 
 /// Maximum keys one recall selection injects.
 pub(crate) const RECALL_SELECT_CAP: usize = 5;
@@ -273,7 +275,8 @@ impl RecallTasks {
     }
 
     /// Await running selection tasks until they finish or the timeout
-    /// expires; the rest detach and the runtime aborts them at shutdown.
+    /// expires; a task still running at the deadline is aborted so it
+    /// cannot append a recall event after the session releases its lock.
     /// Taking the list releases every reservation at once, so drain must
     /// run where no recall for the same session can interleave, such as a
     /// turn join or shutdown.
@@ -282,13 +285,18 @@ impl RecallTasks {
         if tracked.is_empty() {
             return;
         }
-        let mut deadline = Box::pin(sleep(timeout));
-        for entry in tracked {
-            tokio::select! {
-                _ = entry.handle => {}
-                _ = &mut deadline => return,
+        let deadline = Instant::now() + timeout;
+        join_all(tracked.into_iter().map(|entry| async move {
+            let mut handle = entry.handle;
+            match timeout_at(deadline, &mut handle).await {
+                Ok(result) => drop(result),
+                Err(_) => {
+                    handle.abort();
+                    drop(handle.await);
+                }
             }
-        }
+        }))
+        .await;
     }
 
     /// Drop selections still running for one session. Called when the run

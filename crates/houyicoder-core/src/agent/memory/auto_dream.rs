@@ -1,27 +1,10 @@
-//! Background memory consolidation.
-//!
-//! Fires a forked agent when the time-gate (default 24h) passes and the
-//! lock is acquirable. The agent merges near-duplicate topics, resolves
-//! contradictions, converts relative dates to absolute, prunes stale
-//! entries — all through the structured memory tools (show / save / delete
-//! by key), never raw file access. Runs off the hot path as a
-//! fire-and-forget task with a turn budget as backstop.
-//!
-//! A scan throttle (ten minutes) backs off when the gate has passed but a
-//! prior dream failed: a failed dream never advances the mtime of the last
-//! success, so the gate keeps passing and the throttle prevents a retry
-//! storm.
-//!
-//! The index is rebuilt in code before and after the LLM run, so the agent
-//! sees a clean store on entry and the derived index regenerates from the
-//! final topic set on exit — no hand-maintained index that can drift.
-//!
-//! Scope promote/demote runs as host-side deterministic maintenance: auto
-//! memories with repeated signals promote to project scope, while explicit
-//! memory_promote / memory_demote tools remain available to the primary agent.
-//! memory_write is pinned to the auto root for the dream, with one host-side
-//! exception: refreshing a key that already lives in the project root writes
-//! that root in place, so the explicit entry is updated rather than shadowed.
+//! Background memory consolidation. A forked agent merges duplicates,
+//! resolves contradictions, and prunes stale entries through the structured
+//! memory tools when the time-gate passes and the lock is free; a scan
+//! throttle backs off after a failed dream. The index is rebuilt in code
+//! around the run, and the dream's write is kept in the auto root except
+//! when refreshing a key already in the project root, which updates it in
+//! place.
 
 use std::fs::File;
 use std::fs::FileTimes;
@@ -48,19 +31,18 @@ use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::session::SessionLog;
 use houyicoder_async::PFut;
-use houyicoder_context::{
-    MemoryChangeId, MemoryOrigin, MemoryRecallStats, MemoryScope, MemorySummary, SessionId,
-};
+use houyicoder_context::{MemoryChangeId, MemoryRecallStats, MemorySummary};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::agent::prompt::reward_lesson::build_reward_lesson_prompt;
 use crate::agent::reward_snapshot::RewardSnapshot;
 use crate::agent::reward_snapshot::format_reward;
 use crate::agent::runner_config::RunnerConfig;
-use crate::agent::tools::{MemoryArchiveTool, MemoryDeleteTool, MemoryReadTool, MemoryWriteTool};
-use crate::agent::{RunError, RunResult, Runner, ToolRegistry};
-use tokio::time::sleep;
+use tokio::time::{Instant, timeout_at};
+
+use futures::future::join_all;
 
 const LOCK_FILE: &str = ".consolidate-lock";
 pub(crate) const INDEX_FILE: &str = "MEMORY.md";
@@ -69,32 +51,26 @@ pub(crate) const INDEX_FILE: &str = "MEMORY.md";
 const DEFAULT_MIN_HOURS: u64 = 24;
 /// Minimum new memories since the last dream for the base fire path. The
 /// dream consolidates NEW material, so a quiet store (fewer than this many
-/// new topic files since the last dream) does not pay a forked LLM run. This
-/// replaces a session-count proxy with a direct "new material" metric.
+/// new topic files since the last dream) does not pay a forked LLM run.
 const MIN_NEW_MEMORIES: usize = 5;
 /// Early-fire path: when a burst of new memories lands, consolidate sooner
-/// rather than waiting for the full interval. The floor prevents a churn
-/// spike from firing back-to-back dreams.
+/// rather than waiting for the full interval.
 const EARLY_FIRE_SECS: u64 = 4 * 3600;
 const EARLY_FIRE_NEW: usize = 10;
 /// Scan throttle: once the time-gate has passed, do not re-attempt the lock
 /// more often than this. This is the retry backoff when a prior dream failed
 /// (a failure leaves the last-success mtime untouched, so the time-gate
-/// keeps passing every turn — the throttle prevents a retry storm).
+/// keeps passing every turn -- the throttle prevents a retry storm).
 const SCAN_INTERVAL_SECS: u64 = 600;
 /// Reward-dream: a lighter, sooner pass fired by reward signal (failure
-/// clusters / redundant calls) rather than the 24h memory-delta gate. Stays
-/// under a small max_turns so it is a quick lesson-extraction, not a full
-/// consolidation. The 15min floor + the scan throttle prevent a reward
-/// storm from firing back-to-back reward-dreams.
+/// clusters / redundant calls) rather than the 24h memory-delta gate. The
+/// floor plus the scan throttle prevent a reward storm from firing
+/// back-to-back reward-dreams.
 const REWARD_DREAM_MIN_INTERVAL_SECS: u64 = 15 * 60;
 /// Blind retries (same-input call re-issued after a prior failure, no
 /// intervening write) needed to wake the reward-dream. This is an
-/// agent-decision signal, not a world-state failure count — fail_count
-/// measures a command failed, retry_after_error measures the agent chose
-/// to retry it without changing anything. 2 = a pattern (one retry is
-/// noise, two is a signal the agent is stuck); 1 would fire on every
-/// transient blip; 3 would waste 3 retries before the dream wakes.
+/// agent-decision signal, not a world-state failure count; two is a stuck
+/// pattern, one is noise.
 const REWARD_DREAM_RETRY_THRESHOLD: u32 = 2;
 const REWARD_DREAM_MAX_TURNS: u32 = 8;
 /// Max turns for the forked consolidation agent. Generous: the agent lists,
@@ -373,55 +349,9 @@ pub(crate) fn build_consolidation_prompt(
     )
 }
 
-/// Build an isolated consolidation runner with memory management tools.
-/// Recall stays disabled because the consolidation prompt contains the index.
-pub(crate) fn build_forked_dream_runner(
-    store: Arc<dyn SessionLog>,
-    provider: Arc<dyn ModelProvider>,
-    memory: Arc<dyn MemoryProvider>,
-    cwd: &Path,
-    config: RunnerConfig,
-    recorder: Arc<MutationLog>,
-) -> Runner {
-    let mut tools = ToolRegistry::new();
-    tools.register(Arc::new(
-        MemoryWriteTool::new(memory.clone())
-            .with_recorder(recorder.clone())
-            .with_origin(MemoryOrigin::Dream)
-            .with_pinned_scope(MemoryScope::Auto),
-    ));
-    tools.register(Arc::new(MemoryReadTool::new(memory.clone())));
-    tools.register(Arc::new(
-        MemoryDeleteTool::new_pinned(memory.clone(), MemoryScope::Auto)
-            .with_recorder(recorder.clone())
-            .with_origin(MemoryOrigin::Dream),
-    ));
-    tools.register(Arc::new(
-        MemoryArchiveTool::new_pinned(memory.clone(), MemoryScope::Auto)
-            .with_recorder(recorder)
-            .with_origin(MemoryOrigin::Dream),
-    ));
-    Runner::new(store, provider, tools, config).with_cwd(cwd.to_path_buf())
-}
+mod fork;
 
-/// Drive a forked consolidation run on a fresh ephemeral session. No prefix
-/// — the dream is pure consolidation (the Stop-hook extractor plus
-/// before-compact markers already gather new signal). Returns the run
-/// result. Bounded by the config max_turns. The recorder is drained after
-/// the run so the caller reads the exact successful operations.
-pub(crate) async fn run_forked_dream(
-    store: Arc<dyn SessionLog>,
-    provider: Arc<dyn ModelProvider>,
-    memory: Arc<dyn MemoryProvider>,
-    cwd: &Path,
-    config: RunnerConfig,
-    prompt: &str,
-    recorder: Arc<MutationLog>,
-) -> Result<RunResult, RunError> {
-    let runner = build_forked_dream_runner(store, provider, memory, cwd, config, recorder);
-    let session = SessionId::new();
-    runner.run_forked(session, &[], prompt.to_string()).await
-}
+pub(crate) use fork::run_forked_dream;
 
 /// The consolidation dream: a gate around the forked run. Holds the shared
 /// provider, memory, ephemeral store, and config so it can drive a forked
@@ -447,6 +377,9 @@ pub struct DreamRunner {
     /// sessions' logs, because a retry total without the failures behind it
     /// cannot be turned into a lesson.
     pub(crate) session_log_root: Option<PathBuf>,
+    /// Cancelled by the host on release so an active network consolidation
+    /// aborts at its next await point. None in tests that never install one.
+    shutdown: Mutex<Option<CancellationToken>>,
 }
 
 impl DreamRunner {
@@ -473,7 +406,14 @@ impl DreamRunner {
             consumed_retries: Mutex::new(0),
             memory_changed: Mutex::new(None),
             session_log_root: None,
+            shutdown: Mutex::new(None),
         }
+    }
+
+    /// Share the host's shutdown token so an active network consolidation
+    /// aborts at its next await point when the session releases.
+    pub(crate) fn set_shutdown_token(&self, token: CancellationToken) {
+        *self.shutdown.lock().expect("shutdown") = Some(token);
     }
 
     /// Install the durable session log root for cross-session reward
@@ -670,7 +610,8 @@ impl DreamRunner {
             } else {
                 self.config.clone()
             };
-            let result = run_forked_dream(
+            let token = self.shutdown.lock().expect("shutdown").clone();
+            let fork = run_forked_dream(
                 Arc::clone(&self.store),
                 Arc::clone(&self.provider),
                 Arc::clone(&self.memory),
@@ -678,8 +619,17 @@ impl DreamRunner {
                 config,
                 &prompt,
                 Arc::clone(&recorder),
-            )
-            .await;
+            );
+            // Select on the shutdown token at the network boundary so a slow
+            // consolidation aborts at once on release; an in-progress memory
+            // write inside the fork is atomic and completes before the drop.
+            let result = match token {
+                Some(cancel) => tokio::select! {
+                    r = fork => r,
+                    _ = cancel.cancelled() => return Vec::new(),
+                },
+                None => fork.await,
+            };
             match result {
                 Ok(r) => {
                     let dream_msg = format!("dream outcome: {:?}", r.outcome);
@@ -704,22 +654,25 @@ impl DreamRunner {
         })
     }
 
-    /// Drain in-flight dream tasks before shutdown. Awaits every spawned
-    /// handle up to the timeout; on timeout the remaining handles are
-    /// dropped (detached) so the caller can proceed. No-op when nothing is
-    /// in flight.
+    /// Drain in-flight dream tasks before shutdown: join them under the
+    /// deadline, then abort and confirm any still running so no writer
+    /// outlives the session lock. No-op when nothing is in flight.
     pub async fn drain_pending(&self, timeout: Duration) {
         let handles: Vec<JoinHandle<()>> = take(&mut *self.in_flight.lock().expect("in_flight"));
         if handles.is_empty() {
             return;
         }
-        let mut deadline = Box::pin(sleep(timeout));
-        for handle in handles {
-            tokio::select! {
-                _ = handle => {}
-                _ = &mut deadline => return,
+        let deadline = Instant::now() + timeout;
+        join_all(handles.into_iter().map(|mut h| async move {
+            match timeout_at(deadline, &mut h).await {
+                Ok(r) => drop(r),
+                Err(_) => {
+                    h.abort();
+                    drop(h.await);
+                }
             }
-        }
+        }))
+        .await;
     }
 }
 

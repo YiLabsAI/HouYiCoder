@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::process::id;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
+use tokio::time::sleep;
 
 fn summary(key: &str, source: MemoryType, scope: MemoryScope) -> MemorySummary {
     MemorySummary::new(key, "one line", source, scope, 0)
@@ -631,4 +632,33 @@ async fn test_watermark_gate_removed() {
         "a large store with no evidence stays untouched"
     );
     drop(remove_dir_all(&root));
+}
+
+/// A pipeline task that outlives the shutdown budget is aborted and
+/// confirmed ended, so the join returns within the budget rather than
+/// waiting for the task's own completion.
+#[tokio::test]
+async fn test_pipeline_abort_on_shutdown() {
+    let runtime = MemoryRuntime::from_parts(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        None,
+        MemoryGates::new(true, true),
+        None,
+        None,
+    );
+    // Inject a task that sleeps well past the shutdown budget.
+    runtime
+        .background_pipeline
+        .lock()
+        .expect("pipeline")
+        .push(tokio::spawn(async {
+            sleep(Duration::from_secs(10)).await;
+        }));
+    let start = Instant::now();
+    runtime.join_background(Duration::from_millis(200)).await;
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(400),
+        "join_background took {elapsed:?}, expected under 400ms with abort"
+    );
 }

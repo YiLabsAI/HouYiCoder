@@ -4,6 +4,8 @@ use crate::agent::extract::run_forked_extract;
 use crate::agent::memory::{MemoryGates, MemoryRuntime, MutationLog};
 use crate::agent::reward_snapshot::RewardSnapshot;
 use crate::agent::{Runner, ToolRegistry};
+use futures::future::pending as pending_future;
+use futures::stream::pending as pending_stream;
 use houyicoder_api::agent_event::{
     AgentEventHandlers, MemoryChangeCausality, MemoryChangeOrigin, MemoryChangedEvent,
 };
@@ -17,6 +19,9 @@ use houyicoder_protocol::llm::{
 };
 use houyicoder_session::SessionStore;
 use std::sync::{Arc, Mutex as StdMutex};
+use tokio::time::Instant;
+use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
 
 use crate::agent::RunOutcome;
 use crate::agent::auto_dream::DreamRunner;
@@ -1525,4 +1530,50 @@ async fn test_pipeline_single_notice() {
     assert_eq!(notices[0].origin, MemoryChangeOrigin::AutoDream);
     assert_eq!(notices[0].changes.len(), 2);
     remove_dir_all(&root).ok();
+}
+
+/// A provider whose calls never resolve stands in for a slow network call.
+struct SlowProvider;
+
+impl ModelProvider for SlowProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(pending_future())
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        Box::pin(pending_stream())
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// A real extraction blocked on a slow provider aborts promptly when the
+/// host cancels the shutdown token, instead of waiting out the network call.
+#[tokio::test]
+async fn test_shutdown_aborts_extraction() {
+    let (ext, _memory) = extractor(Arc::new(SlowProvider) as Arc<dyn ModelProvider>);
+    let token = CancellationToken::new();
+    ext.set_shutdown_token(token.clone());
+    let msgs = conversation();
+    let start = Instant::now();
+    let run = tokio::spawn({
+        let ext = Arc::clone(&ext);
+        async move { ext.run_extraction_once(&msgs).await }
+    });
+    // Let the extraction reach its network await before cancelling.
+    sleep(Duration::from_millis(20)).await;
+    token.cancel();
+    let outcome = run.await.expect("the pass returns");
+    assert!(
+        start.elapsed() < Duration::from_millis(150),
+        "the pass aborted promptly, took {:?}",
+        start.elapsed()
+    );
+    assert!(
+        matches!(outcome, Ok(ExtractOutcome::Skipped(ExtractSkip::Shutdown))),
+        "the cancelled pass reports shutdown, got {outcome:?}"
+    );
 }

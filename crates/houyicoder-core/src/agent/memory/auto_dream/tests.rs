@@ -1,3 +1,4 @@
+use super::fork::build_forked_dream_runner;
 use super::*;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -936,7 +937,7 @@ async fn test_dream_pins_save_scope() {
     ]));
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let recorder = Arc::new(MutationLog::new());
-    let runner = super::build_forked_dream_runner(
+    let runner = build_forked_dream_runner(
         store,
         Arc::new(FakeProvider::new(vec![])),
         memory.clone(),

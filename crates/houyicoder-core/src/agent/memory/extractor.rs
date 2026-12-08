@@ -7,6 +7,7 @@
 //! skips the pass and re-seeds to the snapshot tail, never widening to the
 //! full history.
 
+use std::future::pending;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,7 +21,10 @@ use houyicoder_api::session::SessionLog;
 use houyicoder_context::{EventId, MemoryChangeId, SessionEvent, SessionId, SessionLogEntry};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio_util::sync::CancellationToken;
+
+use futures::future::join_all;
 
 use crate::agent::extract::ForkedExtractDeps;
 use crate::agent::extract::run_forked_extract;
@@ -53,6 +57,8 @@ pub enum ExtractSkip {
     NoQueryTurn,
     /// The cursor names an event this snapshot does not hold.
     CursorLost,
+    /// The host began shutting down before the network pass finished.
+    Shutdown,
 }
 
 /// The two logs an extraction pass reads and writes: the durable session
@@ -87,6 +93,9 @@ pub struct MemoryExtractor {
     cwd: PathBuf,
     config: RunnerConfig,
     memory_changed: Mutex<Option<Arc<dyn EventHandler<MemoryChangedEvent>>>>,
+    /// Cancelled by the host on release so an active network extraction
+    /// aborts at its next await point. None in tests that never install one.
+    shutdown: Mutex<Option<CancellationToken>>,
 }
 
 impl MemoryExtractor {
@@ -112,7 +121,14 @@ impl MemoryExtractor {
             cwd,
             config,
             memory_changed: Mutex::new(None),
+            shutdown: Mutex::new(None),
         }
+    }
+
+    /// Share the host's shutdown token so an active network extraction
+    /// aborts at its next await point when the session releases.
+    pub(crate) fn set_shutdown_token(&self, token: CancellationToken) {
+        *self.shutdown.lock().expect("shutdown") = Some(token);
     }
 
     /// Seed the cursor to a restored history's last event, but only while it
@@ -249,7 +265,23 @@ impl MemoryExtractor {
             config: self.config.clone(),
             recorder: Arc::clone(&recorder),
         };
-        let result = run_forked_extract(setup, &window).await;
+        // Select on the shutdown token at the network boundary so a slow
+        // extraction aborts at once on release. An in-progress memory write
+        // inside the fork is atomic and completes before the drop.
+        let token = self.shutdown.lock().expect("shutdown").clone();
+        let result = match token {
+            Some(cancel) => {
+                tokio::select! {
+                    r = run_forked_extract(setup, &window) => r,
+                    _ = cancel.cancelled() => return (
+                        Ok(ExtractOutcome::Skipped(ExtractSkip::Shutdown)),
+                        None,
+                        Vec::new(),
+                    ),
+                }
+            }
+            None => run_forked_extract(setup, &window).await,
+        };
         if result.is_ok() {
             advance_cursor(&self.cursor, messages);
             let causality = self.causality_for(window.session(), window.trigger_user_event());
@@ -386,6 +418,7 @@ impl MemoryExtractor {
     /// find an empty list and start the dream beside a running pass.
     pub async fn wait_idle(&self, budget: Duration) {
         let deadline = Instant::now() + budget;
+        let shutdown = self.shutdown.lock().expect("shutdown").clone();
         loop {
             let notified = self.idle_notify.notified();
             tokio::pin!(notified);
@@ -396,34 +429,39 @@ impl MemoryExtractor {
             if Instant::now() >= deadline {
                 return;
             }
+            let cancelled = async {
+                match &shutdown {
+                    Some(token) => token.cancelled().await,
+                    None => pending().await,
+                }
+            };
             tokio::select! {
                 () = &mut notified => {}
                 () = sleep_until(deadline) => return,
+                () = cancelled => return,
             }
         }
     }
 
-    /// Drain in-flight extraction tasks before shutdown. Awaits every spawned
-    /// handle up to the timeout; on timeout the remaining handles are dropped
-    /// (detached) so the caller can proceed — the runtime's abort handles the
-    /// stragglers. No-op when nothing is in flight. Soft-timeout drain
-    /// shape.
+    /// Drain in-flight extraction tasks before shutdown: join them under the
+    /// deadline, then abort and confirm any still running so no writer
+    /// outlives the session lock. No-op when nothing is in flight.
     pub async fn drain_pending(&self, timeout: Duration) {
         let handles: Vec<JoinHandle<()>> = take(&mut *self.in_flight.lock().expect("in_flight"));
         if handles.is_empty() {
             return;
         }
-        let mut deadline = Box::pin(sleep(timeout));
-        for handle in handles {
-            tokio::select! {
-                _ = handle => {}
-                _ = &mut deadline => {
-                    // Timed out; the rest detach. The caller proceeds (the
-                    // runtime aborts the stragglers on shutdown).
-                    return;
+        let deadline = Instant::now() + timeout;
+        join_all(handles.into_iter().map(|mut h| async move {
+            match timeout_at(deadline, &mut h).await {
+                Ok(r) => drop(r),
+                Err(_) => {
+                    h.abort();
+                    drop(h.await);
                 }
             }
-        }
+        }))
+        .await;
     }
 }
 

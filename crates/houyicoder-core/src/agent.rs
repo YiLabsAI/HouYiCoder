@@ -445,6 +445,12 @@ impl Runner {
         self.memory.dream_session_log_root()
     }
 
+    /// Cancel the memory pipeline's shutdown token so active network calls
+    /// stop immediately rather than waiting out the join budget.
+    pub fn shutdown_memory(&self) {
+        self.memory.shutdown();
+    }
+
     /// Last message id the extraction consumed or was seeded to, else None.
     pub fn extractor_cursor(&self) -> Option<EventId> {
         self.memory.extractor_cursor()
