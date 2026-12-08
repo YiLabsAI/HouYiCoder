@@ -254,6 +254,223 @@ async fn test_idle_timeout_to_fatal() {
     }
 }
 
+/// A provider whose first stream call emits a scripted prefix, then parks
+/// forever so the mid-stream idle timeout fires; every later call returns the
+/// programmed response so the recovery can complete the step. Lets a test drive
+/// a specific stall shape (reasoning-only, or a partial visible body).
+struct PrefixThenStallProvider {
+    prefix: Vec<Result<LlmEvent, ProviderError>>,
+    finish: Arc<FakeProvider>,
+    calls: AtomicU32,
+}
+
+impl PrefixThenStallProvider {
+    fn new(prefix: Vec<Result<LlmEvent, ProviderError>>, finish: Arc<FakeProvider>) -> Self {
+        Self {
+            prefix,
+            finish,
+            calls: AtomicU32::new(0),
+        }
+    }
+}
+
+impl ModelProvider for PrefixThenStallProvider {
+    fn complete(
+        &self,
+        req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        self.finish.complete(req)
+    }
+    fn stream(&self, req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            Box::pin(iter(self.prefix.clone()).chain(pending()))
+        } else {
+            self.finish.stream(req)
+        }
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        self.finish.capabilities()
+    }
+}
+
+/// A stall mid-stream while only reasoning has arrived (no visible body) is
+/// recovered by re-opening the stream, not failed: the step completes on the
+/// second call. Before the idle branch shared the recovery contract this
+/// returned ProviderFatal(Network).
+#[tokio::test]
+async fn test_stall_reasoning_retries() {
+    let prefix = vec![
+        Ok(LlmEvent::ReasoningStart { id: "r".into() }),
+        Ok(LlmEvent::ReasoningDelta {
+            id: "r".into(),
+            text: "thinking...".into(),
+        }),
+    ];
+    let inner = Arc::new(FakeProvider::new(vec![CompletionResponse {
+        output: vec![OutputItem::Text {
+            text: "done".into(),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }]));
+    let provider = Arc::new(PrefixThenStallProvider::new(prefix, inner));
+    let runner = Arc::new(runner_with(provider, ToolRegistry::new()));
+    let session = SessionId::new();
+    let r = runner.clone();
+    let task = tokio::spawn(async move { r.run(session, "hi".into()).await });
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .expect("run resolved in time")
+        .expect("run task")
+        .expect("run ok: a reasoning-only stall reconnects and completes");
+    match result.outcome {
+        RunOutcome::FinalOutput(t) => assert_eq!(
+            t, "done",
+            "the run completes on the reconnected stream, not failing fatally"
+        ),
+        other => panic!("expected final output from the reconnected stream, got {other:?}"),
+    }
+}
+
+/// A stall mid-stream after part of the visible body streamed out cannot be
+/// retracted: the step is resumed as a length cut, the partial text is kept,
+/// and the outer loop continues from it. Asserts the first half survives.
+#[tokio::test]
+async fn test_stall_partial_resumes() {
+    let prefix = vec![
+        Ok(LlmEvent::TextStart { id: "t".into() }),
+        Ok(LlmEvent::TextDelta {
+            id: "t".into(),
+            text: "first half ".into(),
+        }),
+    ];
+    let inner = Arc::new(FakeProvider::new(vec![CompletionResponse {
+        output: vec![OutputItem::Text {
+            text: "second half".into(),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }]));
+    let provider = Arc::new(PrefixThenStallProvider::new(prefix, inner));
+    let runner = Arc::new(runner_with(provider, ToolRegistry::new()));
+    let session = SessionId::new();
+    let r = runner.clone();
+    let task = tokio::spawn(async move { r.run(session, "hi".into()).await });
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .expect("run resolved in time")
+        .expect("run task")
+        .expect("run ok: a partial-body stall resumes as a length cut");
+    assert!(
+        matches!(result.outcome, RunOutcome::FinalOutput(_)),
+        "the run completes via the length resume, got {:?}",
+        result.outcome
+    );
+    // The partial body is persisted before the continuation is requested, so
+    // the first half survives in the durable log rather than being lost when
+    // the stream died mid-reply.
+    let events = runner.store().replay(session).await.expect("replay");
+    let kept_first_half = events.iter().any(|e| {
+        matches!(&e.event, SessionEvent::AssistantMessage { text, .. } if text.contains("first half"))
+    });
+    assert!(
+        kept_first_half,
+        "the streamed first half is kept in the session log"
+    );
+}
+
+/// A retryable transport error after part of the body streamed out takes the
+/// same resume path the idle timeout does: the partial is kept and the step
+/// continues as a length cut, so the error arm and the idle arm agree.
+#[tokio::test]
+async fn test_error_partial_resumes() {
+    let prefix = vec![
+        Ok(LlmEvent::TextStart { id: "t".into() }),
+        Ok(LlmEvent::TextDelta {
+            id: "t".into(),
+            text: "first half ".into(),
+        }),
+        Err(ProviderError::Network),
+    ];
+    let inner = Arc::new(FakeProvider::new(vec![CompletionResponse {
+        output: vec![OutputItem::Text {
+            text: "second half".into(),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }]));
+    let provider = Arc::new(PrefixThenStallProvider::new(prefix, inner));
+    let runner = Arc::new(runner_with(provider, ToolRegistry::new()));
+    let session = SessionId::new();
+    let r = runner.clone();
+    let task = tokio::spawn(async move { r.run(session, "hi".into()).await });
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .expect("run resolved in time")
+        .expect("run task")
+        .expect("run ok: a body-present transport error resumes as a length cut");
+    assert!(
+        matches!(result.outcome, RunOutcome::FinalOutput(_)),
+        "the run completes via the length resume, got {:?}",
+        result.outcome
+    );
+    let events = runner.store().replay(session).await.expect("replay");
+    let kept_first_half = events.iter().any(|e| {
+        matches!(&e.event, SessionEvent::AssistantMessage { text, .. } if text.contains("first half"))
+    });
+    assert!(
+        kept_first_half,
+        "the streamed first half is kept in the session log"
+    );
+}
+
+/// A provider that emits one reasoning event on every call then stalls forever,
+/// so a reasoning-only stall never produces a body: the idle recovery keeps
+/// re-opening until transport attempts are spent, then fails rather than hang.
+struct ReasoningThenStallProvider;
+
+impl ModelProvider for ReasoningThenStallProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Network) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        let prefix = vec![Ok(LlmEvent::ReasoningDelta {
+            id: "r".into(),
+            text: "thinking...".into(),
+        })];
+        Box::pin(iter(prefix).chain(pending()))
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// A reasoning-only stall on every attempt re-opens until transport retries
+/// are spent, then fails with ProviderFatal(Network): the recovery is bounded,
+/// not an infinite reconnect loop.
+#[tokio::test]
+async fn test_stall_no_body_fatal() {
+    let provider: Arc<dyn ModelProvider> = Arc::new(ReasoningThenStallProvider);
+    let runner = Arc::new(runner_with(provider, ToolRegistry::new()));
+    let session = SessionId::new();
+    let r = runner.clone();
+    let task = tokio::spawn(async move { r.run(session, "hi".into()).await });
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .expect("run resolved in time (idle retries)")
+        .expect("run task");
+    match result {
+        Err(RunError::ProviderFatal(ProviderError::Network)) => {}
+        other => panic!("expected ProviderFatal(Network) once retries are spent, got {other:?}"),
+    }
+}
+
 /// A provider whose first stream call yields one event, then parks at a
 /// test-controlled gate before draining the rest, so a test can make the
 /// mid-stream select's cancel branch and stream branch ready at once and

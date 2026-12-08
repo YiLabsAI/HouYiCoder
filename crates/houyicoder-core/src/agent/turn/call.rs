@@ -30,6 +30,8 @@ use tokio::time::sleep;
 
 mod fold;
 mod request;
+mod stream_recovery;
+use stream_recovery::{StreamRecovery, retry_wait, stall_recovery};
 
 /// Max gap between stream chunks before the run aborts the call as a stall
 /// (dead socket / half-open gateway). On by default; without it a dead socket
@@ -109,10 +111,12 @@ impl Runner {
     /// One streaming model call sequence: re-assemble the event log into input,
     /// build the request, drive the provider stream, and fold it into a
     /// CompletionResponse while appending each text delta to the session log and
-    /// notifying the live sink. Retry wraps only stream establishment (a
-    /// retryable error before the first real event retries the whole call); once
-    /// an event lands the turn is committed — a mid-stream error is terminal;
-    /// there is no partial-recovery path here yet.
+    /// notifying the live sink. Retry wraps stream establishment (a retryable
+    /// error or a stall before the first real event re-opens the whole call).
+    /// Once an event lands, a mid-stream error or stall still recovers: with no
+    /// visible body yet the stream is re-opened, and with part of the reply out
+    /// it is kept and the step resumes as a length cut. Only when those retries
+    /// are spent does the call fail.
     ///
     /// The result reports the turn's calls and their total usage; the caller
     /// folds that usage, not the response's, so a recovery retry reaches the
@@ -324,7 +328,9 @@ impl Runner {
                             // max-delay tick.
                             let wait = self.config.retry.delay_for(attempts, e.retry_after_delay());
                             tracing::debug!(attempt = attempts, wait = ?wait, "retrying after error");
-                            sleep(wait).await;
+                            if !retry_wait(wait, token, turn_token).await {
+                                return Ok(call);
+                            }
                             stream = provider.stream(request.clone());
                             continue;
                         }
@@ -390,7 +396,9 @@ impl Runner {
                         if attempts + 1 < max_attempts {
                             attempts += 1;
                             let wait = self.config.retry.delay_for(attempts, None);
-                            sleep(wait).await;
+                            if !retry_wait(wait, token, turn_token).await {
+                                return Ok(call);
+                            }
                             stream = provider.stream(request.clone());
                             continue;
                         }
@@ -429,30 +437,88 @@ impl Runner {
                     }
                     ev = stream.next() => match ev {
                         Some(Ok(e)) => e,
-                        Some(Err(e)) if e.retryable() && state.assistant_text.is_empty() && attempts + 1 < max_attempts => {
-                            attempts += 1;
-                            let wait = self.config.retry.delay_for(attempts, e.retry_after_delay());
-                            sleep(wait).await;
-                            state = StreamFold::default();
-                            blocks = BlockSpans::default();
-                            first_token_elapsed = None;
-                            stream = provider.stream(request.clone());
-                            continue;
-                        }
-                        Some(Err(e)) if e.retryable() && !state.assistant_text.is_empty() && length_retries < MAX_LENGTH_RETRIES => {
-                            let wait = self.config.retry.delay_for(1, e.retry_after_delay());
-                            sleep(wait).await;
-                            state.finish_reason = Some("length".to_string());
-                            break;
+                        Some(Err(e)) if e.retryable() => {
+                            match stall_recovery(
+                                !state.assistant_text.is_empty(),
+                                attempts,
+                                max_attempts,
+                                length_retries,
+                                MAX_LENGTH_RETRIES,
+                            ) {
+                                StreamRecovery::Reopen => {
+                                    attempts += 1;
+                                    let wait = self.config.retry.delay_for(attempts, e.retry_after_delay());
+                                    if !retry_wait(wait, token, turn_token).await {
+                                        return Ok(call);
+                                    }
+                                    state = StreamFold::default();
+                                    blocks = BlockSpans::default();
+                                    first_token_elapsed = None;
+                                    stream = provider.stream(request.clone());
+                                    continue;
+                                }
+                                StreamRecovery::ResumeLength => {
+                                    let wait = self.config.retry.delay_for(1, e.retry_after_delay());
+                                    if !retry_wait(wait, token, turn_token).await {
+                                        // Cancelled mid-backoff: keep the partial
+                                        // body the user already saw before returning.
+                                        let response = state.clone().into_response(inference.model.clone());
+                                        self.append_response_events(session, &response).await?;
+                                        return Ok(call);
+                                    }
+                                    state.finish_reason = Some("length".to_string());
+                                    break;
+                                }
+                                StreamRecovery::Fatal => return Err(RunError::ProviderFatal(e)),
+                            }
                         }
                         Some(Err(e)) => return Err(RunError::ProviderFatal(e)),
                         None => break,
                     },
                     _ = sleep(stream_idle_timeout()) => {
-                        // Stall mid-stream: flush the partial so text is not lost, then fail (no retry — would replay emitted events).
-                        let response = state.clone().into_response(inference.model.clone());
-                        self.append_response_events(session, &response).await?;
-                        return Err(RunError::ProviderFatal(ProviderError::Network));
+                        // Stall mid-stream enters the same recovery a retryable
+                        // transport error does: re-open while no body is out,
+                        // resume as a length cut once part of the reply is, so
+                        // a silent socket recovers instead of failing the turn.
+                        match stall_recovery(
+                            !state.assistant_text.is_empty(),
+                            attempts,
+                            max_attempts,
+                            length_retries,
+                            MAX_LENGTH_RETRIES,
+                        ) {
+                            StreamRecovery::Reopen => {
+                                attempts += 1;
+                                let wait = self.config.retry.delay_for(attempts, None);
+                                if !retry_wait(wait, token, turn_token).await {
+                                    return Ok(call);
+                                }
+                                state = StreamFold::default();
+                                blocks = BlockSpans::default();
+                                first_token_elapsed = None;
+                                stream = provider.stream(request.clone());
+                                continue;
+                            }
+                            StreamRecovery::ResumeLength => {
+                                let wait = self.config.retry.delay_for(1, None);
+                                if !retry_wait(wait, token, turn_token).await {
+                                    // Cancelled mid-backoff: keep the partial
+                                    // body the user already saw before returning.
+                                    let response = state.clone().into_response(inference.model.clone());
+                                    self.append_response_events(session, &response).await?;
+                                    return Ok(call);
+                                }
+                                state.finish_reason = Some("length".to_string());
+                                break;
+                            }
+                            StreamRecovery::Fatal => {
+                                // Retries exhausted: keep any partial body, then
+                                // fail rather than hang.
+                                let response = state.clone().into_response(inference.model.clone());
+                                self.append_response_events(session, &response).await?;
+                                return Err(RunError::ProviderFatal(ProviderError::Network));
+                            }
+                        }
                     }
                 };
                 self.heartbeat(LivenessPhase::Streaming);
