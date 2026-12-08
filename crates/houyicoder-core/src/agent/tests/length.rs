@@ -243,6 +243,65 @@ async fn test_length_recovery_resumes_completes() {
 }
 
 #[tokio::test]
+async fn test_reasoning_cut_asks_answer() {
+    // A cut that spent its whole budget on reasoning with no visible body is
+    // not a mid-thought cut, because the model cannot see its own reasoning
+    // next time, so a resume-mid-thought nudge sends it to re-derive from
+    // scratch. The drive loop must detect the reasoning-only cut and append
+    // the converge nudge instead. The continuation then answers, so the turn
+    // completes.
+    let p = Arc::new(ScriptRawProvider::new(vec![
+        vec![
+            LlmEvent::StepStart { index: 0 },
+            LlmEvent::ReasoningStart { id: "r1".into() },
+            LlmEvent::ReasoningDelta {
+                id: "r1".into(),
+                text: "thinking hard about the answer".into(),
+            },
+            LlmEvent::ReasoningEnd { id: "r1".into() },
+            LlmEvent::Finish {
+                reason: "length".into(),
+                usage: None,
+            },
+        ],
+        vec![
+            LlmEvent::StepStart { index: 0 },
+            LlmEvent::TextStart { id: "t2".into() },
+            LlmEvent::TextDelta {
+                id: "t2".into(),
+                text: "the answer".into(),
+            },
+            LlmEvent::TextEnd { id: "t2".into() },
+            LlmEvent::Finish {
+                reason: "stop".into(),
+                usage: None,
+            },
+        ],
+    ]));
+    let runner = runner_with(p, ToolRegistry::new());
+    let session = SessionId::new();
+    runner.run(session, "hi".into()).await.expect("run");
+    let replay = runner.store().replay(session).await.expect("replay");
+    let nudge = replay
+        .iter()
+        .find_map(|e| match &e.event {
+            SessionEvent::MetaUser { text } if text.contains("internal reasoning") => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("a reasoning-only cut must append a converge nudge");
+    assert!(
+        nudge.contains("conclusion"),
+        "the reasoning-only nudge asks the model to converge: {nudge}"
+    );
+    assert!(
+        !nudge.contains("Pick up mid-thought"),
+        "a thought the model cannot see must not be resumed mid-thought: {nudge}"
+    );
+}
+
+#[tokio::test]
 async fn test_recovery_counts_both_calls() {
     // A recovery run charges the endpoint for the cut call and the re-call. The
     // session tally must cover both, the same set the per-model rows and the

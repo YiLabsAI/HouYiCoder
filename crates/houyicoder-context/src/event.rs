@@ -445,7 +445,9 @@ pub enum SessionEvent {
         /// Self-counted output tokens via the shared Tokenizer. Cross-checks
         /// the server count and covers the case where the proxy omitted usage.
         self_count_output_tokens: u32,
-        /// The configured max_output_tokens cap for the turn.
+        /// The per-step output cap the request ran under. A retried turn that
+        /// escalated records a larger value on its later verdicts than its
+        /// first, so this is the cap for the step, not a constant per turn.
         max_output_tokens: u32,
         /// How many length-recovery attempts the drive loop made so far.
         recovery_attempts: u32,

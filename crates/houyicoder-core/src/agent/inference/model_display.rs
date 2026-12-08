@@ -16,9 +16,11 @@ use crate::agent::effort::effort_levels_for;
 use crate::agent::{ModelCatalogResolver, Runner, model_window};
 use model_window::EffortDialect;
 
-/// The resolved request facts a frozen inference snapshot carries: the
-/// context window the pre-flight gate uses and the output cap the request
-/// body sends, both from the same chain the pane displays.
+/// The resolved request facts a frozen inference snapshot carries, the context
+/// window the pre-flight gate uses and the model's output-token ceiling, both
+/// from the same chain the pane displays. The request body sends a per-step cap
+/// derived from this ceiling, and an escalated retry can ask for more, so this
+/// is the ceiling the pane advertises rather than the value on the wire.
 pub struct ResolvedRequestCapabilities {
     pub context_window: u32,
     pub max_output_tokens: u32,
@@ -54,12 +56,17 @@ impl Runner {
             .as_deref()
             .and_then(|r| r.catalog_max_output_tokens(model))
             .unwrap_or(fallback);
-        // The provider's declared cap is its own real limit; take the min so
-        // a provider reporting a smaller cap (tests, a constrained gateway)
-        // is respected — the catalog default is a fallback for unknown
-        // families, not a floor that overstates the provider's actual room.
+        // A provider that declares a real output cap, whether a constrained
+        // gateway or a test double, is taken as the ceiling, so a smaller
+        // declared cap is respected. A provider reporting zero means it does
+        // not know the cap, which is the OpenAI-compatible norm, so the
+        // resolved value stands rather than being clamped to zero.
         let provider_cap = self.provider.capabilities().max_output_tokens;
-        resolved.min(provider_cap)
+        if provider_cap > 0 {
+            resolved.min(provider_cap)
+        } else {
+            resolved
+        }
     }
 
     /// The capabilities a request on this model is gated by — the same values

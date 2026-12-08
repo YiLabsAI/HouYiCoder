@@ -10,7 +10,13 @@ use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{ModelCatalogResolver, Runner};
 use crate::provider::test_support::FakeProvider;
+use futures::stream::empty;
+use houyicoder_api::provider::ModelProvider;
+use houyicoder_async::{PFut, PStream};
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_protocol::llm::{
+    CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, ProviderError,
+};
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -233,4 +239,84 @@ fn test_switch_updates_output_cap() {
         runner.resolve_max_output_tokens_for("deepseek-v4.1-flash-1017"),
         8_000
     );
+}
+
+/// A provider that does not know a model's output cap, reporting zero the way
+/// an OpenAI-compatible gateway does, leaves the catalog value standing, so the
+/// model's real cap is not clamped down to the provider default. A provider
+/// that does declare a cap keeps it as the ceiling.
+#[test]
+fn test_unknown_cap_kept() {
+    let unknown = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(UnknownCapProvider),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "deepseek-v4.1-flash-1017".into(),
+            ..RunnerConfig::default()
+        },
+    );
+    let cap = unknown.resolve_max_output_tokens_for("deepseek-v4.1-flash-1017");
+    assert!(
+        cap > 8_000,
+        "a provider that does not know the cap must not clamp the model's: {cap}"
+    );
+    let small = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(DeclaredCapProvider(500)),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "deepseek-v4.1-flash-1017".into(),
+            ..RunnerConfig::default()
+        },
+    );
+    assert_eq!(
+        small.resolve_max_output_tokens_for("deepseek-v4.1-flash-1017"),
+        500,
+        "a provider that declares a smaller cap is still respected"
+    );
+}
+
+/// A provider that reports not knowing a model's output cap, as an
+/// OpenAI-compatible gateway does.
+struct UnknownCapProvider;
+
+impl ModelProvider for UnknownCapProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Network) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        Box::pin(empty())
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            max_output_tokens: 0,
+            ..ModelCapabilities::default()
+        }
+    }
+}
+
+/// A provider that declares a real (small) output cap, as a constrained
+/// gateway or a test double does.
+struct DeclaredCapProvider(u32);
+
+impl ModelProvider for DeclaredCapProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Network) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        Box::pin(empty())
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities {
+            max_output_tokens: self.0,
+            ..ModelCapabilities::default()
+        }
+    }
 }

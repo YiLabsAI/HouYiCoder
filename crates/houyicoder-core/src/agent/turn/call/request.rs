@@ -6,6 +6,55 @@ use crate::agent::Runner;
 use crate::agent::context::AssembledContext;
 use crate::agent::model_window::normalize_model_for_api;
 
+/// The output cap a normal step asks for. It leaves room for a long
+/// multi-file reply while staying well below a large model's ceiling, so the
+/// near-cap detector, which compares measured output to this value, still fires
+/// on a real cut rather than sitting hundreds of thousands of tokens away from
+/// any reply.
+const WORKING_OUTPUT_CAP: u32 = 32_768;
+
+/// The output cap a step retried from a length cut escalates to. It is roughly
+/// twice the working cap, so a reply that genuinely needed more room gets one,
+/// yet it stays far below a large model's ceiling.
+const ESCALATED_OUTPUT_CAP: u32 = 64_000;
+
+/// The output cap one request asks for, from the model's resolved ceiling, the
+/// window it runs in, the input already counted, and whether this step retries
+/// a length cut.
+///
+/// A normal step asks for the working cap, not the model's full ceiling. That
+/// working value is also the near-cap detector's threshold, so asking for the
+/// ceiling on every step would push the detector out of reach of any real
+/// reply. A step retried from a length cut asks for the escalated cap, but
+/// never beyond what the model supports or what the window can still hold
+/// after the input and a safety margin, so the request never exceeds the
+/// window on either side. The small positive floor keeps a window already past
+/// its limit from asking the provider for nothing.
+pub(super) fn request_output_cap(
+    resolved: u32,
+    window: u32,
+    input_tokens: u32,
+    escalated: bool,
+) -> u32 {
+    const WINDOW_SAFETY_MARGIN: u32 = 2_000;
+    let target = if escalated {
+        resolved.min(ESCALATED_OUTPUT_CAP)
+    } else {
+        resolved.min(WORKING_OUTPUT_CAP)
+    };
+    // A zero window means the window is unknown, so the request's cap is the
+    // only bound and the target stands.
+    if window == 0 {
+        return target;
+    }
+    // Leave room for the input and a margin so input plus this cap fits the
+    // window. A tiny window still yields a small positive cap rather than zero.
+    let room = window
+        .saturating_sub(input_tokens)
+        .saturating_sub(WINDOW_SAFETY_MARGIN);
+    target.min(room).max(1)
+}
+
 impl Runner {
     /// Build the request this turn sends: the instructions with the dynamic
     /// suffix, the assembled messages and their boundary, the tools, and the

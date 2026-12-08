@@ -31,6 +31,9 @@ use tokio::time::sleep;
 mod fold;
 mod request;
 mod stream_recovery;
+#[cfg(test)]
+mod tests;
+use request::request_output_cap;
 use stream_recovery::{StreamRecovery, retry_wait, stall_recovery};
 
 /// Max gap between stream chunks before the run aborts the call as a stall
@@ -159,7 +162,7 @@ impl Runner {
             let snapshot = self.store.current_view(session).await?;
             // A model switch must invalidate the cached prefix before context
             // assembly; the request and the context report use that same view.
-            let (inference, assembled) = self.assemble_request(
+            let (mut inference, assembled) = self.assemble_request(
                 &snapshot.events,
                 snapshot.manifest.as_ref(),
                 length_retries > 0,
@@ -168,18 +171,32 @@ impl Runner {
             // token_count() can't run after that. Fallback for
             // provider-omits-usage, passed to record_turn at turn end.
             let estimated_input_tokens = assembled.measurement.token_count();
+            // The two-tier output cap. A normal step asks for a working cap, not
+            // the model's full ceiling, so the near-cap detector's threshold
+            // stays within reach of a real reply. A step retried from a length
+            // cut asks for more, bounded by what the model supports and what
+            // the window can still hold after the input. This per-step cap is
+            // what the request body sends and what the near-cap detector
+            // measures against, while the model pane shows the model's own
+            // ceiling, a different question, so the two need not match.
+            inference.max_output_tokens = request_output_cap(
+                inference.max_output_tokens,
+                inference.context_window,
+                estimated_input_tokens,
+                length_retries > 0,
+            );
 
             // Pre-flight: an absolute reserve (response room, capped, +
             // estimation margin) beats a 95% ratio, which on a 200k window
             // left only 10k headroom. Fail closed so an oversized request
             // never reaches the provider. The window and the output cap come
-            // frozen on the inference snapshot, so the gate, the request
-            // body and the pane row read one value.
+            // frozen on the inference snapshot, so the gate and the request
+            // body read one value for this step.
             let window = inference.context_window;
             if window > 0 {
-                // The reserve uses the frozen output cap — the same value
-                // the request body sends — so the room the gate reserves
-                // matches the room the request asks for.
+                // The reserve uses the frozen output cap, the same value the
+                // request body sends, so the room the gate reserves matches
+                // the room the request asks for.
                 let threshold = pre_flight_threshold(window, inference.max_output_tokens);
                 // Floor the estimate to the last observed input tokens so a
                 // tiktoken undercount on a non-native model cannot false-trip
@@ -615,7 +632,14 @@ impl Runner {
                 // The break detector reads the previous completion clock, so
                 // the cache state advances after the usage is recorded.
                 self.record_turn_cache(&partial.usage);
-                self.append_resume_nudge(session).await?;
+                // A reply cut with no visible body but reasoning spent means the
+                // whole budget went into thinking the model cannot see on the
+                // next request, so a mid-thought nudge would send it to
+                // re-derive from scratch. Ask it to converge instead. Content,
+                // not delta count, tells whether reasoning was actually spent.
+                let reasoning_only = state.assistant_text.is_empty()
+                    && state.reasoning.iter().any(|chunk| !chunk.is_empty());
+                self.append_resume_nudge(session, reasoning_only).await?;
                 continue 'outer;
             }
             note_exhausted_truncation(&mut state);

@@ -3,6 +3,9 @@
 //! triggers enter the same decision here, so a silent socket recovers the way a
 //! dropped connection does instead of failing the turn fatally.
 
+#[cfg(test)]
+mod tests;
+
 use std::time::Duration;
 
 use tokio::time::sleep;

@@ -1,6 +1,9 @@
 //! Stream event folding, truncation classification, and length-recovery nudge
 //! emission for a single model call.
 
+#[cfg(test)]
+mod tests;
+
 use houyicoder_api::agent_event::{EventHandler, ResponseStreamEvent};
 use houyicoder_context::{SessionEvent, SessionId, TruncationSignal};
 use houyicoder_protocol::llm::{LlmEvent, OutputItem, ProviderError};
@@ -95,19 +98,46 @@ impl Runner {
 
     /// Append the resume-direct nudge as a persisted MetaUser event so the
     /// next serve picks it up and the model continues the cut reply.
-    pub(super) async fn append_resume_nudge(&self, session: SessionId) -> Result<(), RunError> {
-        const NUDGE: &str = "Output token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.";
+    ///
+    /// A reply that spent its whole budget on reasoning with no visible body is
+    /// the exception. The next request does not carry that reasoning back, so a
+    /// mid-thought nudge would make the model re-derive the same thinking from
+    /// scratch and hit the cap again. When the cut was reasoning only, the
+    /// nudge asks it to converge instead, trimming the internal reasoning and
+    /// putting the conclusion or the next call out directly.
+    pub(super) async fn append_resume_nudge(
+        &self,
+        session: SessionId,
+        reasoning_only: bool,
+    ) -> Result<(), RunError> {
+        let text = resume_nudge_text(reasoning_only);
         self.store
             .append(new_event(
                 session,
                 SessionEvent::MetaUser {
-                    text: NUDGE.to_string(),
+                    text: text.to_string(),
                 },
             ))
             .await?;
         Ok(())
     }
+}
 
+/// The continuation nudge for a length cut, the ordinary mid-thought resume,
+/// or, when the cut spent its whole budget on reasoning with no visible body,
+/// a prompt to converge instead. The old reasoning is not carried back, so
+/// rethinking it would only hit the cap again.
+pub(super) fn resume_nudge_text(reasoning_only: bool) -> &'static str {
+    const NUDGE: &str = "Output token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.";
+    const REASONING_NUDGE: &str = "The last reply spent its whole output budget on internal reasoning and produced no visible answer; that reasoning was not kept, so rethinking it from scratch would only hit the cap again. Cut the internal reasoning short and output the conclusion, the next tool call, or a concise summary, working in smaller pieces.";
+    if reasoning_only {
+        REASONING_NUDGE
+    } else {
+        NUDGE
+    }
+}
+
+impl Runner {
     /// Fold one streamed LlmEvent into turn state and emit response events.
     /// A ProviderError event is terminal for the turn.
     pub(super) async fn fold_event(

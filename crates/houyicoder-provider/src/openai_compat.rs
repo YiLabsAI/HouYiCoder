@@ -264,14 +264,14 @@ impl ModelProvider for OpenAiCompatibleProvider {
     }
 
     fn capabilities(&self) -> ModelCapabilities {
-        // The provider does not know the per-model context window —
-        // OpenAI-compatible /v1/models returns only ids, not context-length.
-        // Report 0 (unknown) so resolve_capabilities falls through to the
-        // catalog (family table) + [1m] suffix + learned limits, which are
-        // model-specific. A gateway that DOES report a real window would
-        // override here and be trusted (non-zero wins over catalog).
+        // The provider cannot learn a model's window or output cap, because
+        // /v1/models returns only ids. Report zero, which means unknown, so
+        // resolve falls through to the catalog, the suffix and learned limits,
+        // and a model's output cap is not clamped to a provider default. A
+        // gateway that does declare a real value is a ceiling, never a floor.
         ModelCapabilities {
             context_window: 0,
+            max_output_tokens: 0,
             ..ModelCapabilities::default()
         }
     }

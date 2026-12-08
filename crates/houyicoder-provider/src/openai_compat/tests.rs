@@ -47,6 +47,24 @@ fn marker_count(body: &Value) -> usize {
 }
 
 #[test]
+fn test_capabilities_leave_unknown_zero() {
+    // The OpenAI-compatible provider cannot learn a model's window or output
+    // cap from /v1/models, so it reports 0 for both rather than inheriting a
+    // default. A non-zero default here would clamp every model to it in the
+    // resolver, which is exactly the bug this guards against regressing.
+    let provider = OpenAiCompatibleProvider::new(
+        "https://example.test/v1".to_string(),
+        "test-key".to_string(),
+    );
+    let caps = provider.capabilities();
+    assert_eq!(caps.context_window, 0, "unknown window reports as 0");
+    assert_eq!(
+        caps.max_output_tokens, 0,
+        "unknown output cap reports as 0, not an inherited default"
+    );
+}
+
+#[test]
 fn test_build_body_user_assistant() {
     let r = req(
         vec![
