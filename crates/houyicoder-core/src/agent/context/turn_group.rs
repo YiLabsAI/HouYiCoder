@@ -19,8 +19,8 @@ use std::collections::HashSet;
 
 use crate::agent::context::retention::AssemblyScope;
 use crate::agent::context::retention::RetentionContext;
+use crate::agent::context::retention::RetentionIndex;
 use crate::agent::context::retention::materialize_block;
-use crate::agent::context::retention::superseded_by_later;
 use crate::agent::context::retention::{AgeRetentionPolicy, RetentionPolicy};
 use crate::agent::context::shell_history::ShellHistoryPlan;
 use crate::agent::context::shell_history::plan_shell_history;
@@ -136,7 +136,7 @@ impl HeldUserText {
         plan: &ShellHistoryPlan,
     ) {
         for call_id in self.open.drain(..) {
-            let output = match find_late_result(events, from, &call_id) {
+            let output = match walk.index.first_result(&call_id, from) {
                 Some((idx, raw)) => materialize_result(events, idx, raw, walk, plan),
                 None => serde_json::json!({"error": "no tool result recorded"}),
             };
@@ -151,23 +151,6 @@ impl HeldUserText {
             append_user_text(items, &text);
         }
     }
-}
-
-/// Find a tool result for call_id at or after index from in the event slice.
-fn find_late_result<'a>(
-    events: &'a [SessionLogEntry],
-    from: usize,
-    target_id: &str,
-) -> Option<(usize, &'a serde_json::Value)> {
-    events[from..]
-        .iter()
-        .enumerate()
-        .find_map(|(offset, entry)| match &entry.event {
-            SessionEvent::ToolResult {
-                call_id, output, ..
-            } if call_id == target_id => Some((from + offset, output)),
-            _ => None,
-        })
 }
 
 /// Extract user-role text from an event when it is one of the user or
@@ -242,6 +225,7 @@ struct RetentionWalk<'a> {
     backend: Option<&'a dyn ContextBackend>,
     policy: &'a dyn RetentionPolicy,
     scope: AssemblyScope,
+    index: &'a RetentionIndex<'a>,
 }
 
 /// Assemble the model-input history from a replayed event log with an explicit
@@ -258,10 +242,12 @@ pub fn assemble_model_input_with(
     #[cfg(debug_assertions)]
     let mut seen_call_ids: HashSet<String> = HashSet::new();
     let plan = charged_shell_plan(events, policy, scope.id);
+    let index = RetentionIndex::new(events);
     let walk = RetentionWalk {
         backend,
         policy,
         scope,
+        index: &index,
     };
     let mut items = Vec::with_capacity(events.len());
     let mut i = 0;
@@ -433,11 +419,8 @@ fn materialize_result(
     walk: RetentionWalk<'_>,
     plan: &ShellHistoryPlan,
 ) -> serde_json::Value {
-    let age_in_turns = events[i + 1..]
-        .iter()
-        .filter(|e| matches!(e.event, SessionEvent::AssistantMessage { .. }))
-        .count() as u32;
-    let is_superseded = superseded_by_later(events, i);
+    let age_in_turns = walk.index.assistant_after(i);
+    let is_superseded = walk.index.is_superseded(i);
     // The plan may already count this result as the log holds it. A retrieval
     // of the block replaces that logged form, so the decision needs the term
     // to keep one result from spending the assembly's quota twice.

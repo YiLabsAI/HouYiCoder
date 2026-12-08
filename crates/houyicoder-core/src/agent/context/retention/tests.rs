@@ -1,5 +1,10 @@
 use super::*;
 
+/// Whether the result at a position is superseded in this log.
+fn superseded(events: &[SessionLogEntry], i: usize) -> bool {
+    RetentionIndex::new(events).is_superseded(i)
+}
+
 use std::sync::Arc;
 
 use super::Tokenizer;
@@ -506,13 +511,10 @@ fn test_superseded_file_re_read() {
         tr("c2"),
     ];
     assert!(
-        superseded_by_later(&events, 1),
+        superseded(&events, 1),
         "first read superseded by the later read"
     );
-    assert!(
-        !superseded_by_later(&events, 3),
-        "the latest read is not superseded"
-    );
+    assert!(!superseded(&events, 3), "the latest read is not superseded");
 }
 
 #[test]
@@ -558,7 +560,7 @@ fn test_ranged_reads_not_superseded() {
         tr("c2"),
     ];
     assert!(
-        !superseded_by_later(&disjoint, 1),
+        !superseded(&disjoint, 1),
         "reading another line range does not supersede the earlier slice"
     );
 
@@ -577,7 +579,7 @@ fn test_ranged_reads_not_superseded() {
         tr("c2"),
     ];
     assert!(
-        superseded_by_later(&same_slice, 1),
+        superseded(&same_slice, 1),
         "re-reading the identical line range supersedes the earlier slice"
     );
 
@@ -592,7 +594,7 @@ fn test_ranged_reads_not_superseded() {
         tr("c2"),
     ];
     assert!(
-        superseded_by_later(&full_covers_slice, 1),
+        superseded(&full_covers_slice, 1),
         "a later full-file read supersedes an earlier ranged slice"
     );
 }
@@ -629,7 +631,7 @@ fn test_pending_not_superseded() {
     // result is not. The older result is the only readable copy, so it stays.
     let events = vec![tc("c1"), tr("c1"), tc("c2")];
     assert!(
-        !superseded_by_later(&events, 1),
+        !superseded(&events, 1),
         "a pending call has not replaced the older result"
     );
 }
@@ -664,10 +666,7 @@ fn test_different_file_not_superseded() {
     }
     // read a.rs, then read b.rs — different files, not superseded.
     let events = vec![tc("c1", "a.rs"), tr("c1"), tc("c2", "b.rs"), tr("c2")];
-    assert!(
-        !superseded_by_later(&events, 1),
-        "different file is not superseded"
-    );
+    assert!(!superseded(&events, 1), "different file is not superseded");
 }
 
 #[test]
@@ -710,7 +709,7 @@ fn test_edit_supersedes_prior_read() {
         tr("c2"),
     ];
     assert!(
-        superseded_by_later(&events, 1),
+        superseded(&events, 1),
         "a later edit of the same file supersedes the read"
     );
 }

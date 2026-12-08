@@ -91,6 +91,13 @@ struct LogState {
     /// The byte position the current epoch starts at in the log, which is what
     /// resolves a position that carries no byte offset of its own.
     epoch_byte_offset: Option<u64>,
+    /// Whether the window holds every durable record of the current epoch
+    /// from the epoch's start. Only such a window can serve a full assembly
+    /// read without going to the log; trimming a durable row clears it.
+    epoch_complete: bool,
+    /// A clear dropped the state, so the next durable append opens an epoch
+    /// the window will hold from its first record.
+    clear_pending: bool,
     /// Durable records this session holds, in the window or not.
     durable_events: usize,
     last_durable_id: Option<EventId>,
@@ -157,6 +164,9 @@ impl LogState {
             self.dropped_rows += 1;
             if !is_display_delta(&dropped.event) {
                 self.base_index += 1;
+                // The window no longer begins at the epoch, so it cannot
+                // answer a full assembly read on its own.
+                self.epoch_complete = false;
             }
         }
     }
@@ -244,13 +254,60 @@ impl LogStates {
     /// holds describe a history that no longer counts.
     pub(super) fn start_epoch(&self, session: SessionId, byte_offset: u64) {
         let mut states = self.lock();
+        // A clear opens this epoch in the window itself; an empty log does
+        // too. A log that already held records belongs to an earlier process,
+        // and the window will hold only what follows this append.
+        let mut complete = byte_offset == 0;
+        if let Some(previous) = states.remove(&session) {
+            complete |= previous.clear_pending;
+        }
         states.insert(
             session,
             LogState {
                 epoch_byte_offset: Some(byte_offset),
+                epoch_complete: complete,
                 ..LogState::default()
             },
         );
+    }
+
+    /// Drop a session's log state at a clear. The marker makes the epoch the
+    /// next append opens complete from its first record: the window then
+    /// holds exactly the history the clear kept.
+    pub(super) fn reset_for_clear(&self, session: SessionId) {
+        self.lock().insert(
+            session,
+            LogState {
+                clear_pending: true,
+                ..LogState::default()
+            },
+        );
+    }
+
+    /// The current epoch's durable records, when the window holds all of
+    /// them. None means the caller must read the log: the window is missing
+    /// records, holds no state, or never began at this epoch.
+    ///
+    /// The read belongs to a turn boundary, not to a moment concurrent with
+    /// an append for the same session: the window gains a record after the
+    /// backend write returns, so a read that races one may miss it.
+    pub(super) fn full_epoch(&self, session: SessionId) -> Option<Vec<SessionLogEntry>> {
+        let states = self.lock();
+        let state = states.get(&session)?;
+        // Complete means the window began at the epoch and dropped nothing;
+        // a state that violates it is answered from the log rather than
+        // trusted, whatever flag a future path set.
+        if !state.epoch_complete || state.base_index != 0 {
+            return None;
+        }
+        Some(
+            state
+                .window
+                .iter()
+                .filter(|entry| !is_display_delta(&entry.event))
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Install a history folded from a session's log. An empty history leaves
@@ -260,11 +317,15 @@ impl LogStates {
             self.reset(session);
             return;
         }
+        let complete =
+            restored.base_index == 0 && restored.skipped_bytes == 0 && !restored.gap_after_run;
         let state = LogState {
             window: restored.window,
             dropped_rows: restored.dropped_rows,
             base_index: restored.base_index,
             epoch_byte_offset: restored.epoch_byte_offset,
+            epoch_complete: complete,
+            clear_pending: false,
             durable_events: restored.rows,
             last_durable_id: restored.last_durable_id,
             last_event_id: restored.last_event_id,
@@ -476,6 +537,7 @@ impl RestoredHistory {
         self.dropped_rows = 0;
         self.base_index = 0;
         self.gap_after_run = false;
+        self.skipped_bytes = 0;
         self.epoch_byte_offset = Some(byte_offset);
         self.last_durable_id = None;
         self.last_event_id = None;

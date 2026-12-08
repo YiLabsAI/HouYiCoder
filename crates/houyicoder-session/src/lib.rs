@@ -474,7 +474,7 @@ impl SessionStore {
     /// The backend's append-only log is untouched — this only frees the
     /// viewable state so /trajectory reads fresh after a clear.
     pub fn reset_trajectory(&self, session: SessionId) {
-        self.states.reset(session);
+        self.states.reset_for_clear(session);
     }
 
     /// Backfill the in-memory log state from the backend log for a
@@ -615,17 +615,16 @@ impl SessionStore {
         self.backend.list_checkpoints(session).await
     }
 
-    /// Assemble the context. Reads the event log from the session's last clear
-    /// boundary onward and, if a checkpoint exists, loads the latest manifest
-    /// so the caller can apply the per-event Disposition plan (Verbatim /
-    /// Summarized / Referenced). No checkpoint means no plan applied.
-    ///
-    /// The durable log keeps the turns a clear archived, because /resume reads
-    /// them back; the live session's context is what followed the boundary. A
-    /// manifest whose last event predates the boundary folded turns this
-    /// context no longer holds, so it is dropped rather than applied.
+    /// Assemble the context: the session's events from its last clear boundary
+    /// onward, plus the latest manifest when a checkpoint exists. The
+    /// in-memory window answers the read when it holds the whole epoch. The
+    /// log keeps the turns a clear archived because /resume reads them back;
+    /// a manifest whose last event predates the boundary is dropped.
     pub async fn current_view(&self, session: SessionId) -> Result<ContextSnapshot, ContextError> {
-        let mut events = self.backend.replay(session).await?;
+        let mut events = match self.states.full_epoch(session) {
+            Some(events) => events,
+            None => self.backend.replay(session).await?,
+        };
         let boundary = epoch_start(&events);
         if boundary > 0 {
             events.drain(..boundary);

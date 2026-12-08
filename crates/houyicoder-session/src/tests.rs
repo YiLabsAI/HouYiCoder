@@ -1,7 +1,9 @@
 use std::env::temp_dir;
-use std::fs::{OpenOptions, create_dir_all, metadata, read_to_string, remove_dir_all, write};
+use std::fs::{
+    OpenOptions, create_dir_all, metadata, read_dir, read_to_string, remove_dir_all, write,
+};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::id;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1285,6 +1287,170 @@ async fn test_torn_tail_hash() {
         ))
         .await
         .unwrap();
+    remove_dir_all(&root).ok();
+}
+
+/// Empty every JSONL log under a session root, so a read that reached the
+/// disk would find nothing where a read that used memory still answers.
+fn truncate_session_logs(root: &Path) {
+    for entry in read_dir(root).expect("read root") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            truncate_session_logs(&path);
+        } else if path.extension().is_some_and(|ext| ext == "jsonl") {
+            write(&path, b"").expect("truncate log");
+        }
+    }
+}
+
+/// A running session's assembly read comes from the append mirror: while
+/// the window holds the whole epoch, the log on disk is not consulted.
+#[tokio::test]
+async fn test_current_view_serves_window() {
+    let root = temp_dir().join(format!("view-window-{}-{}", id(), EventId::new()));
+    create_dir_all(&root).expect("mkdir root");
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
+    let session = SessionId::new();
+    appended_event(
+        &store,
+        session,
+        SessionEvent::UserInput {
+            text: "first".into(),
+        },
+    )
+    .await;
+    appended_event(
+        &store,
+        session,
+        SessionEvent::AssistantMessage {
+            text: "answer".into(),
+            thinking: None,
+        },
+    )
+    .await;
+    truncate_session_logs(&root);
+    let view = store.current_view(session).await.expect("view");
+    assert_eq!(view.events.len(), 2, "the window answered without the log");
+    remove_dir_all(&root).ok();
+}
+
+/// A store that opens on a log written earlier holds no epoch in its window,
+/// so the assembly read must take the log or the earlier turns vanish.
+#[tokio::test]
+async fn test_seeded_log_visible() {
+    let root = temp_dir().join(format!("view-seeded-{}-{}", id(), EventId::new()));
+    create_dir_all(&root).expect("mkdir root");
+    let session = SessionId::new();
+    {
+        let seeded = SessionStore::new(Box::new(
+            LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+        ));
+        appended_event(
+            &seeded,
+            session,
+            SessionEvent::UserInput {
+                text: "earlier".into(),
+            },
+        )
+        .await;
+        appended_event(
+            &seeded,
+            session,
+            SessionEvent::AssistantMessage {
+                text: "answer".into(),
+                thinking: None,
+            },
+        )
+        .await;
+    }
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
+    appended_event(
+        &store,
+        session,
+        SessionEvent::UserInput {
+            text: "later".into(),
+        },
+    )
+    .await;
+    let view = store.current_view(session).await.expect("view");
+    assert_eq!(view.events.len(), 3, "the seeded turns survive the reopen");
+    remove_dir_all(&root).ok();
+}
+
+/// A clear keeps the window complete for the new epoch: the assembly read
+/// answers from memory and holds only the turns after the boundary.
+#[tokio::test]
+async fn test_current_view_after_clear() {
+    let root = temp_dir().join(format!("view-clear-{}-{}", id(), EventId::new()));
+    create_dir_all(&root).expect("mkdir root");
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
+    let session = SessionId::new();
+    appended_event(
+        &store,
+        session,
+        SessionEvent::UserInput { text: "old".into() },
+    )
+    .await;
+    store.reset_trajectory(session);
+    store
+        .append(evt(
+            session,
+            EventId::new(),
+            SessionEvent::ContextCleared { prior_turn: 1 },
+        ))
+        .await
+        .expect("clear marker");
+    appended_event(
+        &store,
+        session,
+        SessionEvent::UserInput { text: "new".into() },
+    )
+    .await;
+    truncate_session_logs(&root);
+    let view = store.current_view(session).await.expect("view");
+    assert_eq!(
+        view.events.len(),
+        2,
+        "the boundary marker and the turn after it"
+    );
+    assert!(matches!(
+        view.events[0].event,
+        SessionEvent::ContextCleared { .. }
+    ));
+    assert!(matches!(
+        view.events[1].event,
+        SessionEvent::UserInput { .. }
+    ));
+    remove_dir_all(&root).ok();
+}
+
+/// A window that trimmed a durable row no longer covers the epoch, so the
+/// assembly read takes the log rather than serving a short history from
+/// memory.
+#[tokio::test]
+async fn test_trimmed_window_falls_back() {
+    let root = temp_dir().join(format!("view-trim-{}-{}", id(), EventId::new()));
+    create_dir_all(&root).expect("mkdir root");
+    let store = SessionStore::with_resident_budget(
+        Box::new(LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None)),
+        300,
+    );
+    let session = SessionId::new();
+    for text in ["a".repeat(200), "b".repeat(200), "c".repeat(200)] {
+        appended_event(&store, session, SessionEvent::UserInput { text }).await;
+    }
+    assert!(
+        store.states.full_epoch(session).is_none(),
+        "a trimmed window does not claim the whole epoch"
+    );
+    let view = store.current_view(session).await.expect("view");
+    assert_eq!(view.events.len(), 3, "the log answered the full history");
     remove_dir_all(&root).ok();
 }
 

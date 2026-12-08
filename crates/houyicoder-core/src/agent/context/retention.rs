@@ -27,7 +27,6 @@
 //! when the cache is already dead) and TTL, using the provider
 //! microcompact vocabulary (trigger/keep/clear_at_least).
 
-use std::collections::HashSet;
 use std::str;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
@@ -36,123 +35,16 @@ use std::sync::atomic::Ordering;
 
 use super::Tokenizer;
 use crate::agent::context::cas_views::CasViewState;
-use houyicoder_context::{
-    BlockHash, ContextBackend, ContextError, SessionEvent, SessionLogEntry, ViewForm,
-};
+use houyicoder_context::{BlockHash, ContextBackend, ContextError, ViewForm};
 use houyicoder_protocol::block_ref::BLOCK_BYTES_KEY;
 use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
 use houyicoder_protocol::block_ref::HINT_KEY;
 use houyicoder_protocol::block_ref::PREVIEW_KEY;
 use serde_json::Value;
 
-/// A resource key for supersession: a later tool call for the same resource
-/// supersedes the earlier result. The key is the file path for file tools +
-/// the command for bash. Returns None when the call has no comparable key,
-/// so two unrelated calls never mark each other superseded.
-fn resource_key(tool: &str, input: &Value) -> Option<String> {
-    match tool {
-        "read" | "write" | "edit" | "multiedit" => input
-            .get("path")
-            .and_then(|v| v.as_str())
-            .map(|p| p.to_string()),
-        "bash" => input
-            .get("command")
-            .and_then(|v| v.as_str())
-            .map(|c| c.to_string()),
-        _ => None,
-    }
-}
+mod index;
 
-/// A mutating tool changes the resource, so its result supersedes any prior
-/// result for that resource (a prior read is now stale). A read is not a
-/// mutation — a read after an edit does not supersede the edit (the edit's
-/// effect is permanent).
-fn is_mutation(tool: &str) -> bool {
-    matches!(tool, "write" | "edit" | "multiedit")
-}
-
-/// Extract a range parameter as a normalized string so numeric and string
-/// representations compare equal.
-fn range_field(input: &Value, key: &str) -> Option<String> {
-    match input.get(key)? {
-        Value::Null => None,
-        Value::String(s) => Some(s.clone()),
-        v => Some(v.to_string()),
-    }
-}
-
-/// The line-window and byte-cap parameters of a read call. None in all three
-/// positions means an unbounded full-file read.
-fn read_range(input: &Value) -> (Option<String>, Option<String>, Option<String>) {
-    let limit = range_field(input, "limit").or_else(|| range_field(input, "context"));
-    (
-        range_field(input, "offset"),
-        limit,
-        range_field(input, "max_bytes"),
-    )
-}
-
-/// Whether a later read of the same path covers the lines of an earlier read:
-/// a full-file read covers any slice, and an identical slice covers itself,
-/// while a disjoint slice leaves the earlier lines as the only copy in view.
-fn read_covers(own_input: &Value, later_input: &Value) -> bool {
-    let later = read_range(later_input);
-    later == (None, None, None) || later == read_range(own_input)
-}
-
-/// Whether a later tool call in the window supersedes the result at index i.
-/// A result is superseded when a later answered call touches the same resource
-/// and either mutates it or re-reads a covering range.
-pub(crate) fn superseded_by_later(events: &[SessionLogEntry], i: usize) -> bool {
-    let SessionEvent::ToolResult { call_id, .. } = &events[i].event else {
-        return false;
-    };
-    let mut own: Option<(&str, &Value, String)> = None;
-    for ev in events[..i].iter().rev() {
-        if let SessionEvent::ToolCall {
-            call_id: cid,
-            tool,
-            input,
-        } = &ev.event
-            && cid == call_id
-        {
-            own = resource_key(tool, input).map(|k| (tool.as_str(), input, k));
-            break;
-        }
-    }
-    let Some((own_tool, own_input, key)) = own else {
-        return false;
-    };
-    // Only a call whose result is also in the window has replaced the older
-    // result. A pending call has not answered yet, so the older content is
-    // still the best copy the model can read; evicting it early would lose
-    // content on a call that fails or is cancelled.
-    let answered: HashSet<&str> = events[i + 1..]
-        .iter()
-        .filter_map(|ev| match &ev.event {
-            SessionEvent::ToolResult { call_id, .. } => Some(call_id.as_str()),
-            _ => None,
-        })
-        .collect();
-    events[i + 1..].iter().any(|ev| match &ev.event {
-        SessionEvent::ToolCall {
-            call_id: later_call,
-            tool,
-            input,
-        } => {
-            let Some(later_key) = resource_key(tool, input) else {
-                return false;
-            };
-            let later_tool = tool.as_str();
-            let same_tool_covers =
-                later_tool == own_tool && (own_tool != "read" || read_covers(own_input, input));
-            later_key == key
-                && (is_mutation(later_tool) || same_tool_covers)
-                && answered.contains(later_call.as_str())
-        }
-        _ => false,
-    })
-}
+pub(crate) use index::RetentionIndex;
 
 /// How a block_ref ToolResult reaches the assembled model input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

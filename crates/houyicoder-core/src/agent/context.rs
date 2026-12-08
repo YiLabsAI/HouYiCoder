@@ -28,8 +28,10 @@ pub(crate) mod selection;
 pub(crate) mod shell_history;
 pub(crate) mod turn_group;
 
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, VecDeque};
 use std::env::{current_dir, var};
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -133,9 +135,52 @@ struct SkillCost {
     rows: Vec<ContextSkillEntry>,
 }
 
+/// How many per-message token counts the builder remembers. One entry per
+/// distinct message form the session has assembled; the bound keeps a very
+/// long session from growing the map without limit.
+const MESSAGE_TOKEN_CACHE_ENTRIES: usize = 8_192;
+
+/// Token counts remembered by the message they measured.
+///
+/// An assembly counts every message it carries, and the carried messages are
+/// mostly the same bytes as the previous turn. The count depends only on the
+/// message, so it is remembered under a hash of the assembled item and reused
+/// until the oldest entries age out.
+#[derive(Default)]
+struct MessageTokenCache {
+    counts: HashMap<(u64, u64), u32>,
+    order: VecDeque<(u64, u64)>,
+}
+
+impl MessageTokenCache {
+    fn remember(&mut self, key: (u64, u64), tokens: u32) {
+        if self.counts.insert(key, tokens).is_none() {
+            self.order.push_back(key);
+            while self.order.len() > MESSAGE_TOKEN_CACHE_ENTRIES {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.counts.remove(&oldest);
+                }
+            }
+        }
+    }
+}
+
+/// A stable 128-bit content key: two hashes of the serialized message under
+/// different seeds, so a collision practically cannot merge two counts.
+fn content_key(bytes: &[u8]) -> (u64, u64) {
+    let mut first = DefaultHasher::new();
+    bytes.hash(&mut first);
+    let mut second = DefaultHasher::new();
+    1u8.hash(&mut second);
+    bytes.hash(&mut second);
+    (first.finish(), second.finish())
+}
+
 /// Assembles model context from durable events and runtime capabilities.
 pub struct ContextBuilder {
     tokenizer: Tokenizer,
+    /// Per-message token counts, remembered between assemblies.
+    message_tokens: Mutex<MessageTokenCache>,
     /// Runtime cwd shared with worktree switching.
     cwd: Arc<RwLock<PathBuf>>,
     /// Last turn's measurement, cached for the reported occupancy. Only
@@ -176,6 +221,7 @@ impl ContextBuilder {
         let cwd = current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
             tokenizer: Tokenizer::new(),
+            message_tokens: Mutex::new(MessageTokenCache::default()),
             cwd: Arc::new(RwLock::new(cwd)),
             last_measurement: Mutex::new(None),
             retention_policy: Mutex::new(None),
@@ -294,6 +340,30 @@ impl ContextBuilder {
         assembled
     }
 
+    /// The token count of one assembled message, reused from an earlier
+    /// assembly when the same message bytes were counted before.
+    fn message_tokens(&self, message: &InputItem) -> u32 {
+        let Ok(bytes) = serde_json::to_vec(message) else {
+            return self.tokenizer.count_input(message);
+        };
+        let key = content_key(&bytes);
+        if let Some(tokens) = self
+            .message_tokens
+            .lock()
+            .ok()
+            .and_then(|cache| cache.counts.get(&key).copied())
+        {
+            return tokens;
+        }
+        // Count outside the lock: the encode is the expensive part, and a
+        // second assembly of the same bytes must not wait on it.
+        let tokens = self.tokenizer.count_input(message);
+        if let Ok(mut cache) = self.message_tokens.lock() {
+            cache.remember(key, tokens);
+        }
+        tokens
+    }
+
     fn assemble(
         &self,
         events: &[SessionLogEntry],
@@ -310,7 +380,7 @@ impl ContextBuilder {
         let messages = self.assemble_messages(&filtered, backend, mode);
         let msg_tokens: u32 = messages
             .iter()
-            .map(|message| self.tokenizer.count_input(message))
+            .map(|message| self.message_tokens(message))
             .sum();
 
         let cwd = self.cwd.read().expect("cwd lock").clone();

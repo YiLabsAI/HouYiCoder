@@ -1664,3 +1664,38 @@ fn test_continuation_reuses_id() {
         "the continuation reuses the first assembly's id"
     );
 }
+
+/// A message counted once is remembered by its bytes; a different message is
+/// counted on its own and answers with its own count.
+#[test]
+fn test_message_tokens_cached() {
+    let builder = ContextBuilder::new();
+    let item = InputItem::User {
+        content: "hello world".into(),
+    };
+    let first = builder.message_tokens(&item);
+    assert_eq!(first, builder.tokenizer.count_input(&item));
+    assert_eq!(
+        builder.message_tokens(&item),
+        first,
+        "the same bytes answer with the remembered count"
+    );
+    assert_eq!(
+        builder
+            .message_tokens
+            .lock()
+            .expect("token cache")
+            .counts
+            .len(),
+        1,
+        "one entry per distinct message"
+    );
+    let longer = InputItem::User {
+        content: "hello world, said again".into(),
+    };
+    assert_eq!(
+        builder.message_tokens(&longer),
+        builder.tokenizer.count_input(&longer),
+        "a new form is counted on its own"
+    );
+}
