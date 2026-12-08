@@ -7,6 +7,8 @@
 //! An included module is private to this binary, so an unused item inside one
 //! warns where the same item at a test-file root did not.
 
+#[path = "assembly_baseline.rs"]
+mod assembly_baseline;
 #[path = "budget_pressure_gate.rs"]
 mod budget_pressure_gate;
 #[path = "cache_prefix_reuse.rs"]
@@ -17,6 +19,8 @@ mod cas_records;
 mod compaction_pipeline;
 #[path = "concurrent_snapshots.rs"]
 mod concurrent_snapshots;
+#[path = "context_scaling.rs"]
+mod context_scaling;
 #[cfg(unix)]
 #[path = "grep_subprocess.rs"]
 mod grep_subprocess;

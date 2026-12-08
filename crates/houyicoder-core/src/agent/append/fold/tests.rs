@@ -105,7 +105,7 @@ fn aged_result(session: SessionId, rounds: usize, result_len: usize) -> Vec<Sess
 async fn test_fold_aged_result() {
     let runner = runner();
     let session = SessionId::new();
-    let events = aged_result(session, 24, 2_048);
+    let events = aged_result(session, 24, 8_192);
     runner
         .plan_payload_folds(session, &events, "test")
         .await
@@ -134,6 +134,14 @@ async fn test_fold_aged_result() {
     assert!(
         stub["head"].as_str().is_some_and(|head| !head.is_empty()),
         "the head preview survives: {stub}"
+    );
+    let full = serde_json::to_string(&serde_json::json!({"stdout": "x".repeat(8_192)}))
+        .expect("payload serializes")
+        .len();
+    let stub_len = serde_json::to_string(stub).expect("stub serializes").len();
+    assert!(
+        stub_len * 2 < full,
+        "the stub is under half the payload: {stub_len} against {full}"
     );
     let paired = items.iter().any(|item| {
         matches!(item, InputItem::Assistant { tool_calls, .. }
