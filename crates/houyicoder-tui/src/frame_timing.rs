@@ -22,6 +22,9 @@ const SIZES: &[(u16, u16)] = &[(40, 16), (80, 24), (160, 48)];
 const SCALES: &[usize] = &[100, 1000, 10000];
 const WARMUP: usize = 50;
 const SAMPLES: usize = 300;
+/// How many large diff rows the big-diff workload holds; a history long enough
+/// that scrolling moves new diff rows into the viewport.
+const DIFF_ROWS: usize = 400;
 
 struct Lcg(u64);
 
@@ -94,11 +97,50 @@ fn synth_lines(n: usize, seed: u64) -> Vec<TranscriptLine> {
     lines
 }
 
+/// A transcript of large diffs: each result row carries a unified diff body of
+/// many change sections of real Rust code, the shape that makes the lazy
+/// per-viewport highlight and the two-generation render cache earn their keep.
+/// The body opens with the summary line the diff planner expects before any
+/// change section, so the rows colour as a structured diff rather than falling
+/// back to plain text. Scrolling such a history moves new diff rows through the
+/// viewport, which is the workload this measures.
+fn large_diff_lines(n: usize) -> Vec<TranscriptLine> {
+    let mut lines = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut body = String::from("Added 8 lines, removed 8 lines\n");
+        for h in 0..4u32 {
+            let start = h * 20 + 1;
+            body.push_str(&format!(
+                "@@ -{start},8 +{start},9 @@ fn handler_{h}(input: &str) -> usize {{\n"
+            ));
+            for l in 0..8u32 {
+                body.push_str(&format!(
+                    "     let value_{l}: usize = compute(&input, {l});\n"
+                ));
+            }
+            body.push_str("-    let old = legacy_call(&input);\n");
+            body.push_str("+    let new = modern_call(&input, \"delta\")?;\n");
+        }
+        lines.push(TranscriptLine::Tool {
+            name: "result".into(),
+            tool: "edit".into(),
+            status: "ok".into(),
+            invocation: format!("src/mod_{i}.rs"),
+            outcome: ToolOutcome::Success,
+            call_id: format!("diff-{i}"),
+            background_task: None,
+            body,
+            is_diff: true,
+        });
+    }
+    lines
+}
+
 fn corpus_hash() -> String {
     // FNV-1a over the rendered parameters: stable across toolchains, unlike
     // the std default hasher, so the corpus id keeps comparing across runs.
     // Both constants are the FNV-1a 64 spec's offset basis and prime.
-    let text = format!("{SIZES:?}{SCALES:?}{WARMUP}{SAMPLES}");
+    let text = format!("{SIZES:?}{SCALES:?}{WARMUP}{SAMPLES}{DIFF_ROWS}");
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.as_bytes() {
         hash ^= u64::from(*byte);
@@ -372,6 +414,97 @@ fn test_frame_timing_benchmark() {
         "parent-child",
         (80, 24),
         1000,
+        &durations,
+        watch.count,
+    );
+
+    // Large diff: a history of large diffs of real Rust code, tool groups open
+    // so each change section colours. One record scrolls a line at a time so
+    // new diff rows enter the viewport and the lazy highlight runs; the other
+    // is a settled screen streamed upon while scrolled back, the talking case.
+    let diff_lines = large_diff_lines(DIFF_ROWS);
+    let mut app = default_app();
+    app.ui.navigation.screen = Screen::Working;
+    app.ui.verbose = true;
+    app.sessions.current.transcript = diff_lines.clone().into();
+    app.sessions
+        .current
+        .transcript
+        .current_turn_mut()
+        .line_index = diff_lines.len();
+    app.sessions.current.transcript.bump_revision();
+    render(&app, (160, 48));
+    // A structured diff colours rows through the render cache; zero runs means
+    // the corpus parsed as plain text and the whole workload measured nothing.
+    assert!(
+        app.ui.renderer.lines.borrow().diff_colour_runs() > 0,
+        "the large-diff corpus must colour at least one diff block"
+    );
+
+    // diff-scroll: a line at a time, so new diff rows cross into view.
+    let mut watch = RebuildWatch::new();
+    let mut durations = Vec::with_capacity(100);
+    for _ in 0..100 {
+        app.scroll_transcript_line_up(1);
+        watch.before_frame(&app, 160);
+        durations.push(render(&app, (160, 48)));
+        assert!(
+            app.ui
+                .renderer
+                .slots
+                .holds_prefix(&app.ui.renderer.slots.prefix_key(&app, 160)),
+            "the frozen prefix of diff rows is reused across stream appends"
+        );
+    }
+    record(
+        &run_dir,
+        "diff-scroll",
+        (160, 48),
+        diff_lines.len(),
+        &durations,
+        watch.count,
+    );
+
+    // diff-stream: scrolled back into the diff history, an answer streams in
+    // below while the viewport stays parked. The stored diff rows are reused;
+    // only the live tail changes.
+    let mut app = default_app();
+    app.ui.navigation.screen = Screen::Working;
+    app.ui.verbose = true;
+    app.sessions.current.transcript = diff_lines.clone().into();
+    app.sessions.current.transcript.bump_revision();
+    render(&app, (160, 48));
+    // The stream case's history must colour its diff rows too: a corpus or
+    // planner regression here would otherwise time a plain-text screen. Each
+    // diff case asserts its own colour so one cannot mask the other.
+    assert!(
+        app.ui.renderer.lines.borrow().diff_colour_runs() > 0,
+        "the diff-stream history must colour at least one diff block"
+    );
+    for _ in 0..40 {
+        app.scroll_transcript_line_up(1);
+    }
+    let mut lcg = Lcg(0xD1FF);
+    let mut watch = RebuildWatch::new();
+    let mut durations = Vec::with_capacity(100);
+    for i in 0..100 {
+        app.sessions
+            .current
+            .transcript
+            .push(TranscriptLine::Agent(format!(
+                "tok {i}: {} {}",
+                word(&mut lcg, 8),
+                word(&mut lcg, 12)
+            )));
+        app.sessions.current.transcript.bump_revision();
+        watch.before_frame(&app, 160);
+        durations.push(render(&app, (160, 48)));
+    }
+    record(
+        &run_dir,
+        "diff-stream",
+        (160, 48),
+        diff_lines.len(),
         &durations,
         watch.count,
     );
