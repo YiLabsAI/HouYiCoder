@@ -452,15 +452,19 @@ pub struct ModelSwitchBoundary {
     pub at_secs: u64,
 }
 
-/// Facts for a compaction boundary between turns. The token counts bracket
-/// the fold, so the separator shows what it reclaimed. Both are zero on a log
-/// written before the counts were recorded.
+/// Facts for a compaction boundary. The token counts bracket the fold, so the
+/// separator shows what it reclaimed. Both are zero on a log written before the
+/// counts were recorded. A compaction that happened inside the running model
+/// step of the turn before it names that turn, so the line above the next turn
+/// reads as having happened during it rather than between the two; one recorded
+/// with no step running names none.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CompactedBoundary {
     pub checkpoint_id: String,
     pub pre_tokens: u64,
     pub post_tokens: u64,
     pub at_secs: u64,
+    pub during_previous: bool,
 }
 
 /// A stored block a tool result was replaced by: its address, shortened where

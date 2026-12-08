@@ -15,6 +15,7 @@ use houyicoder_tui::view::trajectory_pane::{
 };
 use std::collections::VecDeque;
 
+mod compaction;
 mod cross_page;
 mod delegation;
 mod switch;
@@ -1212,6 +1213,15 @@ fn test_compaction_boundary_attached() {
                 call_in_turn: 0,
             },
         ),
+        // The turn's step completed before the compaction, so the compaction
+        // falls between turns rather than inside a running step.
+        ev(
+            140,
+            SessionEvent::RunCompleted {
+                ms: Some(1_000),
+                outcome: None,
+            },
+        ),
         ev(
             150,
             SessionEvent::CompactionBoundary {
@@ -1242,6 +1252,7 @@ fn test_compaction_boundary_attached() {
             pre_tokens: 0,
             post_tokens: 0,
             at_secs: 0,
+            during_previous: false,
         }))]
     );
 }
@@ -1777,6 +1788,7 @@ fn test_join_keeps_boundaries() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                during_previous: true,
             })),
             TurnBoundary::ModelSwitch(Box::new(ModelSwitchBoundary {
                 from: "qwen".into(),
@@ -1835,12 +1847,14 @@ fn test_join_survives_empty_page() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                during_previous: false,
             })),
             TurnBoundary::Compacted(Box::new(CompactedBoundary {
                 checkpoint_id: second_ck.to_string(),
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                during_previous: false,
             })),
         ],
         "both boundaries reach the turn after them, in the order they happened"

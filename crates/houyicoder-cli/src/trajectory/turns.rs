@@ -81,6 +81,11 @@ pub(super) struct TurnBuilder {
     first_ts: Option<u64>,
     last_ts: u64,
     run_completed_ms: u64,
+    /// Whether a model step is running right now: set when a TurnStarted opens
+    /// a step and cleared when it ends in RunCompleted or TurnAborted. A
+    /// compaction seen while this is true happened inside the running step;
+    /// one seen while a completed turn still sits open is between turns.
+    step_active: bool,
     success: bool,
     /// Index of the model record currently open, so its thinking, reply, usage,
     /// and timing attach to one row instead of scattering across several.
@@ -143,6 +148,7 @@ impl TurnBuilder {
             first_ts: None,
             last_ts: 0,
             run_completed_ms: 0,
+            step_active: false,
             success: true,
             open_model: None,
             open_tools: HashMap::new(),
@@ -194,6 +200,7 @@ impl TurnBuilder {
         self.first_ts = Some(ts);
         self.last_ts = ts;
         self.run_completed_ms = 0;
+        self.step_active = false;
         self.success = true;
         self.open_model = None;
         self.open_tools.clear();
@@ -207,6 +214,19 @@ impl TurnBuilder {
     /// Whether an event has opened a turn in this builder.
     pub(super) fn is_open(&self) -> bool {
         self.key.is_some()
+    }
+
+    /// Whether a model step is running in this turn right now. False when the
+    /// step ended in RunCompleted or TurnAborted, and false before the first
+    /// TurnStarted of a turn.
+    pub(super) fn step_active(&self) -> bool {
+        self.step_active
+    }
+
+    /// Mark a model step as running or ended, so a compaction seen at the
+    /// boundary can be told from one inside the step.
+    pub(super) fn set_step_active(&mut self, active: bool) {
+        self.step_active = active;
     }
 
     /// Open a turn on the event that opened it.

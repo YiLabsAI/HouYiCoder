@@ -1349,6 +1349,7 @@ fn test_turn_list_other_boundaries() {
                     pre_tokens: 128_000,
                     post_tokens: 32_000,
                     at_secs: 0,
+                    during_previous: false,
                 })),
             )),
         ])
@@ -1393,6 +1394,7 @@ fn test_compaction_without_counts() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                during_previous: false,
             })),
         ))])
     };
@@ -1409,6 +1411,48 @@ fn test_compaction_without_counts() {
     assert!(
         !text.contains("→"),
         "and claims no fold it cannot show: {text}"
+    );
+}
+
+/// A compaction that ran inside the step before the turn names the turn it
+/// happened in, so the line above the next turn reads as an in-step fold
+/// rather than one between turns. The first turn has none before it, so it
+/// names no earlier turn even when the flag is set.
+#[test]
+fn test_compaction_names_running_turn() {
+    let render = |n: usize, during: bool| {
+        let boundary = TurnBoundary::Compacted(Box::new(CompactedBoundary {
+            checkpoint_id: "ck-7".into(),
+            pre_tokens: 408_300,
+            post_tokens: 3_100,
+            at_secs: 0,
+            during_previous: during,
+        }));
+        let row = TrajectoryTurn {
+            boundary_before: vec![boundary],
+            ..turn(n, "after")
+        };
+        let view = view(vec![TrajectoryRow::Turn(row)]);
+        let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 6));
+        body.iter()
+            .flat_map(|l| l.spans.iter())
+            .map(|s| s.content.as_ref())
+            .collect::<String>()
+    };
+    let mid = render(22, true);
+    assert!(
+        mid.contains("context compacted during T21"),
+        "an in-step compaction names its turn: {mid}"
+    );
+    let between = render(22, false);
+    assert!(
+        !between.contains("during T"),
+        "a between-turns compaction names no turn: {between}"
+    );
+    let first = render(1, true);
+    assert!(
+        !first.contains("during T"),
+        "the first turn has no earlier turn to name: {first}"
     );
 }
 

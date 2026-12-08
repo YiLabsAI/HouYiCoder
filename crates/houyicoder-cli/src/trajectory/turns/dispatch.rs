@@ -42,11 +42,19 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             pre_tokens,
             post_tokens,
         } => {
+            // A compaction inside a running model step is told from one that
+            // happens between turns: an automatic compaction runs inside the
+            // step it folds, while a manual one after the step ended in
+            // RunCompleted or TurnAborted has no active step. A run paused or
+            // crashed before the step ends leaves the flag set, so it still
+            // reads as the turn it was working on.
+            let during_previous = builder.is_open() && builder.step_active();
             pending_boundary.push(TurnBoundary::Compacted(Box::new(CompactedBoundary {
                 checkpoint_id: checkpoint.to_string(),
                 pre_tokens: *pre_tokens,
                 post_tokens: *post_tokens,
                 at_secs: ev.ts / 1000,
+                during_previous,
             })));
         }
         SessionEvent::TurnUsage { model, .. } => {
@@ -105,6 +113,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
                 builder.reset(ev, String::new(), take(pending_boundary));
             }
             builder.open_model_call(None, ev.ts);
+            builder.set_step_active(true);
         }
         _ => return false,
     }
@@ -195,6 +204,7 @@ pub(in crate::trajectory) fn apply_turn_content(
         } => apply_hook_signal(builder, verdict, reason, hook_name, ev.ts),
         SessionEvent::TurnAborted { reason } => {
             builder.success = false;
+            builder.set_step_active(false);
             builder.push_signal(TrajectoryRecordKind::Error, None, reason, ev.ts);
         }
         SessionEvent::Summary { text } => {
@@ -212,8 +222,11 @@ pub(in crate::trajectory) fn apply_turn_content(
                 ev.ts,
             );
         }
-        SessionEvent::RunCompleted { ms: Some(ms), .. } => {
-            builder.run_completed_ms = *ms;
+        SessionEvent::RunCompleted { ms, .. } => {
+            if let Some(ms) = ms {
+                builder.run_completed_ms = *ms;
+            }
+            builder.set_step_active(false);
         }
         SessionEvent::CasModelView {
             assembly_id, views, ..

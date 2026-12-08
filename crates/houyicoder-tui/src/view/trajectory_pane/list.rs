@@ -13,8 +13,10 @@ use crate::view::relative_time::{format_span_ms, session_span_label};
 
 // Rendering
 
-/// Render a boundary separator between turns, when the turn carried one.
-fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
+/// Render a boundary separator between turns, when the turn carried one. The
+/// turn number is the row the boundary sits above, so a compaction during the
+/// step before it names that turn.
+fn boundary_line(boundary: &TurnBoundary, turn_n: usize, now_secs: u64) -> Line<'static> {
     match boundary {
         TurnBoundary::ContextCleared { at_secs, .. } => line(vec![sp(
             format!(
@@ -46,9 +48,17 @@ fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
             } else {
                 String::new()
             };
+            // A compaction that ran inside the step before this turn names
+            // that turn, so the line reads as the in-step fold it was rather
+            // than one between the two.
+            let during = if b.during_previous && turn_n > 1 {
+                format!(" during T{}", turn_n - 1)
+            } else {
+                String::new()
+            };
             line(vec![sp(
                 format!(
-                    "  ── context compacted{bracket} (checkpoint {}) · {} ──",
+                    "  ── context compacted{during}{bracket} (checkpoint {}) · {} ──",
                     b.checkpoint_id,
                     relative_time(now_secs, b.at_secs)
                 ),
@@ -319,7 +329,7 @@ pub(super) fn turn_row(
     let prefix = if selected { "▸ " } else { "  " };
     let mut out = Vec::new();
     for boundary in &t.boundary_before {
-        out.push(boundary_line(boundary, now_secs));
+        out.push(boundary_line(boundary, t.n, now_secs));
     }
     let set = detect_glyph_set();
     let glyph = if t.success {
