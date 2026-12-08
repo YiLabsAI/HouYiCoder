@@ -9,15 +9,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 
+use tokio::runtime::Runtime;
+
+use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_client::{Client, InProcTransport};
 use houyicoder_config::{config_home, resolve_model};
+use houyicoder_context::SessionDescriptorStore;
 use houyicoder_core::agent::Runner;
+use houyicoder_core::snapshot::file_transaction::FileTransaction;
 use houyicoder_permission::{FileRuleStore, ModeGate};
 use houyicoder_protocol::frontend::SessionId as WireSessionId;
 use houyicoder_service::composition::host_lifecycle::HostLifecycle;
 use houyicoder_service::composition::{
-    AssembledRunner, ProviderResolution, build_runner, build_runner_for_resume_export,
-    fleet_status_relay, notification_drain, session_log_root,
+    AssembledRunner, ProviderFacts, ProviderResolution, build_runner,
+    build_runner_for_resume_export, fleet_status_relay, notification_drain, session_log_root,
 };
 use houyicoder_service::lsp::LspConnections;
 use houyicoder_service::mcp::McpRuntime;
@@ -228,14 +233,50 @@ fn arm_lsp_shutdown(host: &mut HostLifecycle, lsp: Option<Arc<LspConnections>>) 
     }
 }
 
+/// Refresh the served-model cache at startup. A fetch still active when
+/// the host begins shutting down is dropped at once; failure is silent and
+/// the old cache stays. Tracked so a session switch releases the runner.
+fn start_model_refresh(runtime: &Arc<Runtime>, host: &mut HostLifecycle, runner: &Arc<Runner>) {
+    let cancel = host.cancel_token();
+    let runner = Arc::clone(runner);
+    host.track(runtime.spawn(async move {
+        tokio::select! {
+            _ = runner.refresh_served_models() => {}
+            _ = cancel.cancelled() => {}
+        }
+    }));
+}
+
+/// Apply the optional server collaborators a local session may carry.
+fn apply_server_options(
+    mut server: Server,
+    sandbox_session: Option<Arc<dyn SandboxSession>>,
+    file_transaction: Option<Arc<FileTransaction>>,
+    provider_facts: ProviderFacts,
+    descriptor_store: Option<Arc<dyn SessionDescriptorStore>>,
+) -> Server {
+    if let Some(s) = sandbox_session {
+        server = server.with_session(s);
+    }
+    if let Some(j) = file_transaction {
+        server = server.with_file_transaction(j);
+    }
+    if let Ok(cwd) = current_dir() {
+        server = server.with_project_path(cwd);
+    }
+    server = server.with_provider_facts(provider_facts);
+    if let Some(s) = descriptor_store {
+        server = server.with_descriptor_store(s);
+    }
+    server
+}
+
 /// Pair an in-memory protocol server and client around a runner. The session
 /// event sequencer receives runtime events before the runner is shared, then
 /// becomes the sole ordering authority for durable event frames, model
 /// deltas, and fleet status. The server is the only carrier writer.
 ///
-/// The sessions root is passed in rather than read from the environment: the
-/// prompt backfill walks and writes that directory, and a test building this
-/// host over in-memory stores would otherwise walk the real one.
+/// The sessions root is passed in rather than read from the environment.
 pub(crate) fn start_local_server(
     assembled: AssembledRunner,
     settings_path: PathBuf,
@@ -319,91 +360,50 @@ pub(crate) fn start_local_server(
     ) {
         host.track(handle);
     }
+    let recap_shutdown = recap.clone();
     let server_io = FrameCarrier::new(s2c_tx, c2s_rx);
-    // The server takes the composition's gate — the same Arc the GuardedTool
-    // wrappers hold — so wire /mode and /rules writes reach the gate that
-    // actually guards the tools. The TUI holds no gate handle. The sandbox
-    // session is threaded in too so the /permissions Workspace verbs can
-    // extend the fence at runtime (the same Arc the tools' exec path holds).
     let gate_dyn: Arc<dyn ModeGate> = gate;
-    let mut server =
+    let server =
         Server::new_with_event_sequencer(runner.clone(), session, gate_dyn, event_sequencer)
             .with_append_notify(append_notify)
             .with_recap(recap)
             .with_bus(server_bus)
-            .with_background_tasks(background_tasks);
-    if let Some(s) = sandbox_session {
-        server = server.with_session(s);
-    }
-    // The journal the file tools record through, so the sandbox pane lists and
-    // restores the writes this session made rather than a second instance.
-    if let Some(journal) = file_transaction {
-        server = server.with_file_transaction(journal);
-    }
-    // Gate the run loop on the startup workspace-trust prompt: an
-    // unacknowledged project path asks the TUI client once (the trust card),
-    // persists the answer, then enters the frame loop. None when the cwd
-    // cannot be read — no prompt fires.
-    if let Ok(cwd) = current_dir() {
-        server = server.with_project_path(cwd);
-    }
-    // What the provider was built from, so /status names the host this session
-    // actually contacts instead of re-resolving the environment.
-    server = server.with_provider_facts(provider_facts);
-    // Attach the descriptor so /status renders the identity fields (version /
-    // name / cwd / provenance). None on paths without a store (tests).
-    if let Some(store) = descriptor_store {
-        server = server.with_descriptor_store(store);
-    }
+            .with_background_tasks(background_tasks)
+            .with_settle_on_close(true);
+    let mut server = apply_server_options(
+        server,
+        sandbox_session,
+        file_transaction,
+        provider_facts,
+        descriptor_store,
+    );
     server = server.with_settings_path(settings_path);
     server = server.with_mcp(mcp_manager);
-    // The language manager reaches the pane through the server, the same
-    // instance the tools query and the shutdown arm stops.
     server = server.with_lsp(lsp);
-    let server = server;
     let runtime = shared_runtime();
-    // The serve task is pure serve: it returns when its client drops, and
-    // the host's shutdown budget may abort it — so it must not be the owner
-    // of child completion. A join placed in its tail would be dropped with
-    // the aborted future, detaching the child JoinHandles exactly when the
-    // lock is about to release.
+    // A recap started by the last turn must not outlive the lock.
+    let recap_cancel = host.cancel_token();
+    host.track(runtime.spawn(async move {
+        recap_cancel.cancelled().await;
+        recap_shutdown.shutdown();
+    }));
+    // The serve task must not own child completion: aborting it would drop
+    // the child JoinHandles exactly when the lock is about to release.
     let serve_handle = runtime.spawn(async move {
-        let _serve = server.serve(server_io).await;
+        drop(server.serve(server_io).await);
     });
     host.track(serve_handle);
-    // Fire background housekeeping (session prune) on the shared runtime.
-    // The 10min delay + spawn_blocking run fire-and-forget; the task dies
-    // with the process. A short session that exits before 10min simply
-    // does not prune this run.
+    // Fire background housekeeping (session prune) fire-and-forget.
     runtime.spawn(async move {
         fire_after_bundle(session);
     });
-    // Fill legacy session prompts off the frame loop. The picker answers from
-    // records alone, so a record written before prompts were recorded would
-    // leave its session untitled; the pass is bounded per launch and follows
-    // the host's shutdown signal, so a session switch stops it between
-    // records instead of holding the closing host's store until the pass
-    // finishes.
+    // Fill legacy session prompts off the frame loop, bounded per launch.
     if let Some(store) = backfill_store {
         let shutdown = host.cancel_token();
         let handle = runtime.spawn(run_background(sessions_root, backfill_log, store, shutdown));
         host.track(handle);
     }
-    // Ask the provider which model ids it serves and cache them for catalog
-    // existence validation. A no-op for the stub provider; a /v1/models fetch
-    // for the real one. Failure is silent — the old cache stays, nothing
-    // surfaces to the user. Never eprintln here: the TUI is in alt-screen
-    // mode and stderr writes corrupt the rendered surface (the cursor sits in
-    // the input box, so the text lands there). Tracked by the host so a
-    // session switch aborts a running fetch and releases the runner it
-    // holds a strong arc to, instead of letting it outlive the session.
-    let refresh_handle = runtime.spawn({
-        let runner_for_refresh = runner.clone();
-        async move {
-            drop(runner_for_refresh.refresh_served_models().await);
-        }
-    });
-    host.track(refresh_handle);
+    start_model_refresh(&runtime, &mut host, &runner);
     let transport = InProcTransport::from_halves(c2s_tx, s2c_rx);
     let client = Client::new(Box::new(transport));
     (runner, client, startup_warnings, host)

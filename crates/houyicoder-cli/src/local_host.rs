@@ -5,13 +5,19 @@
 //! drivers before dropping the lock, guaranteeing that writers finish before
 //! another process can acquire.
 
+use std::io::IsTerminal;
+use std::io::stderr;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 
+use futures::future::join_all;
 use houyicoder_core::agent::Runner;
 use houyicoder_service::composition::host_lifecycle::{HostLifecycle, ShutdownReport};
 use houyicoder_tui::composition::shared_runtime;
 use tokio::runtime::Handle;
+use tokio::task::JoinError;
 use tokio::task::JoinHandle;
+use tokio::time::sleep;
 
 use crate::session::lock::SessionLock;
 use crate::session::lock::StoreIdentity;
@@ -122,11 +128,29 @@ impl HostLease {
         let lock = self.lock;
         let children = self.children;
         handle.spawn(async move {
-            let report = shutdown.await;
-            if let Some(runner) = children {
-                runner.join_children().await;
-                runner.join_dreams(Duration::from_secs(5)).await;
+            // Abort the active turn first so a run blocked on a tool call
+            // or approval stops immediately, not after the tracked-task join.
+            if let Some(runner) = children.as_ref() {
+                runner.abort();
+                runner.shutdown_memory();
             }
+            // Run the host shutdown, child join, and dream join
+            // concurrently: each cancels its own set of tasks and waits
+            // independently, so a slow member does not block the rest.
+            let dream_runner = children.clone();
+            let (report, _, _) = tokio::join!(
+                shutdown,
+                async {
+                    if let Some(runner) = children.as_ref() {
+                        runner.join_children().await;
+                    }
+                },
+                async {
+                    if let Some(runner) = dream_runner.as_ref() {
+                        runner.join_dreams(Duration::from_millis(500)).await;
+                    }
+                },
+            );
             drop(lock);
             report
         })
@@ -214,8 +238,30 @@ pub(crate) fn release_all(host_slot: &HostLeaseSlot) {
     if let Some(lease) = current {
         pending.push(lease.begin_release(handle));
     }
-    for release in pending {
-        match handle.block_on(release) {
+    handle.block_on(async move {
+        let mut join_fut = pin!(join_all(pending));
+        tokio::select! {
+            results = &mut join_fut => trace_releases(results),
+            _ = sleep(Duration::from_millis(150)) => {
+                let slow = stderr().is_terminal();
+                if slow {
+                    eprint!("\r\x1b[2KStopping session…");
+                }
+                let results = join_fut.await;
+                if slow {
+                    eprint!("\r\x1b[2K");
+                }
+                trace_releases(results);
+            }
+        }
+    });
+}
+
+/// Log the outcome of each release task: a panicked writer is reported,
+/// not swallowed.
+fn trace_releases(results: Vec<Result<ShutdownReport, JoinError>>) {
+    for result in results {
+        match result {
             Ok(report) => report.trace_failures("host lease release"),
             Err(e) => tracing::warn!("host lease release task did not finish: {e}"),
         }

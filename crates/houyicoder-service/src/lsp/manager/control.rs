@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use futures::future::join_all;
 use houyicoder_protocol::lsp::LspServerState;
-use tokio::time::timeout;
+use tokio::time::Instant;
+use tokio::time::timeout_at;
 
 use super::LspConnections;
 use super::ServerSlot;
@@ -18,12 +20,10 @@ use super::clear_diagnostics;
 impl LspConnections {
     /// Stop every server gracefully and join their children.
     pub async fn shutdown(&self) {
-        // Set before anything is taken, so a watcher waking from a backoff
-        // sleep cannot launch a replacement for a session that ended.
         self.closed.store(true, Ordering::Relaxed);
         let slots: Vec<Arc<ServerSlot>> = self.slots.read().await.values().cloned().collect();
-        for slot in slots {
-            stop_connection(&slot).await;
+        join_all(slots.iter().map(|slot| stop_connection(slot))).await;
+        for slot in &slots {
             *slot.state.write().await = LspServerState::Idle;
         }
     }
@@ -84,9 +84,12 @@ async fn stop_connection(slot: &ServerSlot) {
     clear_diagnostics(slot);
     let connection = slot.live.lock().await.take();
     if let Some(connection) = connection {
-        let budget = Duration::from_millis(slot.config.shutdown_timeout_ms);
-        connection.client.shutdown(budget).await;
-        drop(timeout(budget, connection.client.wait_closed()).await);
+        let deadline = Instant::now() + Duration::from_millis(slot.config.shutdown_timeout_ms);
+        // Both the shutdown notification and the close wait share one
+        // deadline, so a slow server cannot spend the budget twice.
+        let remaining = || deadline.saturating_duration_since(Instant::now());
+        connection.client.shutdown(remaining()).await;
+        drop(timeout_at(deadline, connection.client.wait_closed()).await);
         drop(connection.child);
     }
 }

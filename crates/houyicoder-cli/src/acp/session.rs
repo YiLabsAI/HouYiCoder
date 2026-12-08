@@ -7,6 +7,7 @@ use std::env;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::Runner;
@@ -233,17 +234,29 @@ pub(crate) fn workspace_for(
     }))
 }
 
-/// Release one session's resources in teardown order: cancel its background
-/// work, release its lock, then close its external tool and language servers.
-/// The lock releases before the servers close, so a process opening the same
-/// session is admitted as soon as this one stops driving it.
+/// Release one session's resources in teardown order. The runner is
+/// aborted first so an active turn stops, then its background work,
+/// children, and external servers are joined concurrently, and the lock
+/// drops last. The lock must outlive every writer, so it is not
+/// released until the joins confirm.
 pub(crate) async fn shutdown_parts(parts: AcpSessionParts) {
+    parts.runner.abort();
+    parts.runner.shutdown_memory();
     parts.background_tasks.shutdown();
+    let children_runner = Arc::clone(&parts.runner);
+    let dreams_runner = Arc::clone(&parts.runner);
+    let join_children = async move { children_runner.join_children().await };
+    let join_dreams = async move { dreams_runner.join_dreams(Duration::from_millis(500)).await };
+    let mcp_shutdown = async {
+        if let Some(manager) = parts.mcp {
+            manager.shutdown().await;
+        }
+    };
+    let lsp_shutdown = async {
+        if let Some(manager) = parts.lsp {
+            manager.shutdown().await;
+        }
+    };
+    tokio::join!(join_children, join_dreams, mcp_shutdown, lsp_shutdown);
     drop(parts.lease);
-    if let Some(manager) = parts.mcp {
-        manager.shutdown().await;
-    }
-    if let Some(manager) = parts.lsp {
-        manager.shutdown().await;
-    }
 }

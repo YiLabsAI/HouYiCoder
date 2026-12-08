@@ -144,6 +144,9 @@ struct State {
     running_turns: usize,
     resume_pending: bool,
     running: Option<Running>,
+    /// Set by shutdown so a late take_due cannot start a new job after the
+    /// session begun its release.
+    closed: bool,
 }
 
 impl State {
@@ -157,6 +160,7 @@ impl State {
             running_turns: 0,
             resume_pending: false,
             running: None,
+            closed: false,
         }
     }
 
@@ -369,7 +373,7 @@ impl RecapSession {
     /// armed.
     pub fn next_due(&self, now: Instant) -> Option<Instant> {
         let state = self.lock();
-        if state.running.is_some() || !state.settings.usable() {
+        if state.closed || state.running.is_some() || !state.settings.usable() {
             return None;
         }
         if state.resume_pending {
@@ -381,7 +385,7 @@ impl RecapSession {
     /// Take the entry that is due, if any, and mark it running.
     pub fn take_due(&self, now: Instant) -> Option<RecapJob> {
         let mut state = self.lock();
-        if state.running.is_some() || !state.settings.usable() {
+        if state.closed || state.running.is_some() || !state.settings.usable() {
             return None;
         }
         if state.resume_pending {
@@ -401,6 +405,17 @@ impl RecapSession {
             }
             _ => None,
         }
+    }
+
+    /// Close the session and cancel any active recap. Called by the release
+    /// path so a recap started by the last turn does not outlive the lock.
+    pub fn shutdown(&self) {
+        let mut state = self.lock();
+        state.closed = true;
+        if let Some(running) = &state.running {
+            running.cancel.cancel();
+        }
+        state.running = None;
     }
 
     fn begin(state: &mut State, entry: Entry) -> RecapJob {

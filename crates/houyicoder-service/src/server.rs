@@ -142,23 +142,17 @@ pub struct Server {
     diagnostics: Option<DiagnosticsHandle>,
     bus: Option<Arc<AgentBus>>,
     child_perm_rx: Arc<DelegatedAskReceiver>,
-    /// The session's recap state. One instance per session, shared across
-    /// connections; None on a server assembled without the feature, which
-    /// never starts a request.
+    /// The session's recap state. One instance per session.
     recap: Option<Arc<RecapSession>>,
-    /// The session's background command registry, so the tasks list, the
-    /// detail view, and the kill request read the same instance the shell
-    /// tool passes runs to. None on a server built without one, which reports
-    /// an empty list.
+    /// The session's background command registry.
     background_tasks: Option<Arc<BackgroundTasks>>,
-    /// This connection's registration with the recap state. Dropping it
-    /// detaches the client, so a closed connection cannot keep a summary
-    /// waiting for nobody.
+    /// This connection's recap registration; dropping detaches the client.
     recap_client: Option<RecapAttachment>,
     /// The session's external tool servers, for the /mcp handler.
     pub(super) mcp: Option<Arc<McpConnections>>,
     /// The session's language servers, for the /lsp handler.
     pub(super) lsp: Option<Arc<LspConnections>>,
+    close: OnClose,
 }
 
 pub(crate) mod child_permission;
@@ -209,19 +203,28 @@ impl Server {
             mcp: None,
             lsp: None,
             background_tasks: None,
+            close: OnClose::Abandon,
         }
     }
 
-    /// Attach the session's background command registry, so the tasks
-    /// requests answer from the instance the shell tool passes runs to.
+    /// Set the client-disconnect policy: true settles the active turn (local
+    /// TUI, ACP exit), false abandons it (serve detach keeps the session).
+    pub fn with_settle_on_close(mut self, settle: bool) -> Self {
+        self.close = if settle {
+            OnClose::Settle
+        } else {
+            OnClose::Abandon
+        };
+        self
+    }
+
+    /// Attach the session's background command registry.
     pub fn with_background_tasks(mut self, tasks: Arc<BackgroundTasks>) -> Self {
         self.background_tasks = Some(tasks);
         self
     }
 
-    /// Attach the session's recap state. The composition root passes the one
-    /// the session was assembled with; a server built without it never asks
-    /// for a summary.
+    /// Attach the session's recap state.
     pub fn with_recap(mut self, recap: Arc<RecapSession>) -> Self {
         self.recap = Some(recap);
         self
@@ -662,7 +665,8 @@ impl Server {
     ) -> Result<Result<RunResult, RunError>, ProtocolError> {
         let runner = Arc::clone(&self.runner);
         let run_fut = runner.run(self.session, text);
-        self.drive_while(io, run_fut, "client closed mid-run", true, OnClose::Abandon)
+        let on_close = self.close_policy();
+        self.drive_while(io, run_fut, "client closed mid-run", true, on_close)
             .await
     }
 
@@ -715,9 +719,13 @@ impl Server {
             resume_fut,
             "client closed mid-resume",
             true,
-            OnClose::Abandon,
+            self.close_policy(),
         )
         .await
+    }
+
+    fn close_policy(&self) -> OnClose {
+        self.close
     }
 }
 

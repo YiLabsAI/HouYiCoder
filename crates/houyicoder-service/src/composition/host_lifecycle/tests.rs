@@ -167,3 +167,27 @@ async fn test_shutdown_ends_background_commands() {
         sleep(Duration::from_millis(10)).await;
     }
 }
+
+/// Multiple tasks that each take a few milliseconds to stop must all
+/// complete within a single budget window, not a serial sum. This is the
+/// invariant the parallel join protects: eight tasks at 5ms each finish in
+/// about 5ms, not eight times 5ms.
+#[tokio::test]
+async fn test_parallel_shutdown_budget() {
+    let mut host = HostLifecycle::new();
+    for _ in 0..8 {
+        let token = host.cancel_token();
+        host.track(tokio::spawn(async move {
+            let _ = token.cancelled().await;
+            sleep(Duration::from_millis(5)).await;
+        }));
+    }
+    let start = Instant::now();
+    let report = host.begin_shutdown().await;
+    let elapsed = start.elapsed();
+    assert_eq!(report.panic_count(), 0);
+    assert!(
+        elapsed < Duration::from_millis(25),
+        "parallel shutdown took {elapsed:?}, expected under 25ms"
+    );
+}

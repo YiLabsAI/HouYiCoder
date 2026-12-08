@@ -372,7 +372,7 @@ fn default_startup_timeout_ms() -> u64 {
 }
 
 fn default_shutdown_timeout_ms() -> u64 {
-    2_000
+    1_500
 }
 
 fn default_restart_on_crash() -> bool {

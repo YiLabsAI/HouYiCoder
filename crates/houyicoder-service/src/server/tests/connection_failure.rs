@@ -12,7 +12,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
-use houyicoder_context::SessionId;
+use houyicoder_context::{SessionEvent, SessionId};
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{Runner, ToolRegistry};
 use houyicoder_memory::InMemoryBackend;
@@ -26,6 +26,7 @@ use houyicoder_protocol::error::ProtocolError;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::FrontendRequest;
+use houyicoder_protocol::frontend::SessionId as FrontendSessionId;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope};
 use houyicoder_protocol::frontend::trust::TrustAccept;
@@ -331,4 +332,83 @@ async fn test_client_closed_during_resume() {
     assert_eq!(err.message, "client closed mid-resume");
     drop(release_tx);
     drop(client_rx.next().await);
+}
+
+/// A local client that closes mid-run settles the active turn: the blocked
+/// tool call gets a paired not-run result and the turn closes, so the
+/// durable log has no orphan call.
+#[tokio::test]
+async fn test_settle_closes_blocked_tool() {
+    let session = SessionId::new();
+    let entered = Arc::new(Notify::new());
+    let (release_tx, release_rx) = oneshot::channel();
+    let release = Arc::new(Mutex::new(Some(release_rx)));
+    let responses = vec![
+        serve_loop_tool_call("toolu_blocking", "serve_loop_blocking"),
+        serve_loop_text("done"),
+    ];
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(BlockingTool {
+        entered: entered.clone(),
+        release,
+    }));
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let store_read = Arc::clone(&store);
+    let runner = Arc::new(Runner::new(
+        store,
+        Arc::new(FakeProvider::new(responses)),
+        tools,
+        RunnerConfig {
+            model: "test".into(),
+            instructions: "test".into(),
+            max_turns: 10,
+            ..RunnerConfig::default()
+        },
+    ));
+    let server =
+        Server::new(runner, session, Arc::new(DefaultModeGate::new())).with_settle_on_close(true);
+
+    let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
+    let (mut client_tx, server_rx) = mpsc::channel::<String>(256);
+    let io = FrameCarrier::new(server_tx, server_rx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
+    send_line(&mut client_tx, &Hello::local());
+    drop(client_rx.next().await);
+
+    send_line(
+        &mut client_tx,
+        &ClientFrame::Request(RequestEnvelope::new(
+            RequestId(1),
+            FrontendRequest::MessageSend {
+                session_id: FrontendSessionId::new(session.to_string()),
+                content: vec![ContentBlock::Text { text: "go".into() }],
+                disabled_skills: Default::default(),
+            },
+        )),
+    );
+    timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("the run reached the blocking tool");
+    drop(client_tx);
+    drop(handle.await);
+    drop(release_tx);
+
+    let log = store_read.replay(session).await.expect("replay the log");
+    let blocked = log.iter().find_map(|e| match &e.event {
+        SessionEvent::ToolResult {
+            call_id, output, ..
+        } if call_id == "toolu_blocking" => Some(output.clone()),
+        _ => None,
+    });
+    let output = blocked.expect("the blocked call has a paired result");
+    assert_eq!(
+        output.get("not_run"),
+        Some(&Value::Bool(true)),
+        "the blocked call settles as not run: {output}"
+    );
+    assert!(
+        log.iter()
+            .any(|e| matches!(e.event, SessionEvent::RunCompleted { .. })),
+        "the turn closes with a RunCompleted event"
+    );
 }

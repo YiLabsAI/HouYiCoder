@@ -2,6 +2,7 @@
 
 mod ask_rule;
 mod child_ask_replay;
+mod close_policy;
 mod connection_failure;
 mod git_ops;
 pub(super) mod notice_log;

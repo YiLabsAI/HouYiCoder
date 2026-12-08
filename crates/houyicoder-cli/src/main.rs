@@ -28,10 +28,15 @@ use std::process::exit;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc::channel;
+use std::time::Duration;
 
+use houyicoder_service::composition::background_tasks::BackgroundTasks;
 use houyicoder_service::composition::host_lifecycle::HostLifecycle;
 use houyicoder_service::composition::session_log_root;
+use houyicoder_service::lsp::LspConnections;
+use houyicoder_service::mcp::McpConnections;
 use houyicoder_tui::composition::{FrontendStartup, SessionHandoff, shared_runtime};
+use tokio::task::JoinHandle;
 use {
     houyicoder_service::composition::notification_drain,
     houyicoder_tui::agent_message::SessionMessage,
@@ -405,7 +410,7 @@ fn run_detached_host(
     background_tasks.attach(Some(event_sequencer.clone()), &runner);
     host.insert(
         session,
-        runner,
+        Arc::clone(&runner),
         event_sequencer,
         gate,
         bundle.append_notify,
@@ -430,28 +435,74 @@ fn run_detached_host(
         if let Err(e) = local_ipc::listen_local(host, session, listener).await {
             eprintln!("local listener exited: {e}");
         }
-        background_tasks.shutdown();
+        // Abort the active turn first so a run blocked on a tool stops, then
+        // join every writer and external server at once; the same teardown
+        // the local and ACP paths run so no path drifts.
         relay_cancel.cancel();
-        if let Some(handle) = relay_handle {
-            drop(handle.await);
-        }
         drain_cancel.cancel();
-        if let Some(handle) = drain_handle {
-            drop(handle.await);
-        }
-        // The session's servers end with the session they served, so no
-        // child process outlives the host that started it.
-        if let Some(manager) = mcp_manager {
-            manager.shutdown().await;
-        }
-        // The language servers end with the session too: a detached host
-        // that exits without this leaves their children behind.
-        if let Some(manager) = lsp_manager {
-            manager.shutdown().await;
-        }
+        teardown_detached(
+            &runner,
+            &background_tasks,
+            DetachedTail {
+                relay_handle,
+                drain_handle,
+                mcp: mcp_manager,
+                lsp: lsp_manager,
+            },
+        )
+        .await;
         Ok::<(), Box<dyn Error>>(())
     })?;
+    // Drop the runtime before the lease so the detached connection and
+    // recap tasks it owns stop while the session lock is still held. The
+    // declared order would drop the lease first.
+    drop(runtime);
     Ok(())
+}
+
+/// The handles a detached host joins when its listener exits.
+struct DetachedTail {
+    relay_handle: Option<JoinHandle<()>>,
+    drain_handle: Option<JoinHandle<()>>,
+    mcp: Option<Arc<McpConnections>>,
+    lsp: Option<Arc<LspConnections>>,
+}
+
+/// Tear a detached host down: abort the active turn, stop the memory
+/// pipeline, then join the relay, drain, children, dream, MCP, and LSP at
+/// once. The same shape the local and ACP paths run, so no path drifts.
+async fn teardown_detached(runner: &Runner, background: &BackgroundTasks, tail: DetachedTail) {
+    runner.abort();
+    runner.shutdown_memory();
+    background.shutdown();
+    let relay = async {
+        if let Some(handle) = tail.relay_handle {
+            drop(handle.await);
+        }
+    };
+    let drain = async {
+        if let Some(handle) = tail.drain_handle {
+            drop(handle.await);
+        }
+    };
+    let mcp = async {
+        if let Some(manager) = tail.mcp {
+            manager.shutdown().await;
+        }
+    };
+    let lsp = async {
+        if let Some(manager) = tail.lsp {
+            manager.shutdown().await;
+        }
+    };
+    tokio::join!(
+        relay,
+        drain,
+        runner.join_children(),
+        runner.join_dreams(Duration::from_millis(500)),
+        mcp,
+        lsp,
+    );
 }
 
 /// Attach a TUI to a detached session. Connects to the session's local

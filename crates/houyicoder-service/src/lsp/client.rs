@@ -25,8 +25,10 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::oneshot;
 use tokio::time::Duration;
+use tokio::time::Instant;
 use tokio::time::sleep;
 use tokio::time::timeout;
+use tokio::time::timeout_at;
 
 use super::framing::read_frame;
 use super::framing::write_frame;
@@ -203,7 +205,10 @@ impl LspClient {
         if self.is_closed() {
             return;
         }
-        drop(timeout(budget, self.request("shutdown", Value::Null)).await);
+        // One deadline for both steps so a slow server cannot spend the
+        // budget twice.
+        let deadline = Instant::now() + budget;
+        drop(timeout_at(deadline, self.request("shutdown", Value::Null)).await);
         // A static JSON object always serializes, so the encode cannot fail
         // here; the only failure the send can see is a closed connection,
         // which the bounded send reports by dropping the result.
@@ -211,7 +216,7 @@ impl LspClient {
             "jsonrpc": "2.0", "method": "exit", "params": Value::Null,
         }))
         .expect("a static JSON object always serializes");
-        drop(timeout(budget, self.outbound.send(body)).await);
+        drop(timeout_at(deadline, self.outbound.send(body)).await);
     }
 
     /// Whether the server reports background work in progress.

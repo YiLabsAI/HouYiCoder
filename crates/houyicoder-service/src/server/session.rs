@@ -20,6 +20,7 @@ use crate::lifecycle::LifecycleError;
 use crate::lifecycle::{LifecycleState, PendingPermission, PendingTurn};
 use crate::protocol_adapter::{build_approval_request, parse_approval_decision};
 use crate::server::recap::RecapSession;
+use crate::server::turn_loop::OnClose;
 use crate::server::{EventSequencer, FrameCarrier, Server};
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_core::agent::ApprovalRequest;
@@ -77,6 +78,7 @@ impl Server {
             // Attached by serve_session from the host, which is where the
             // process-scoped registry lives for a detached session.
             background_tasks: None,
+            close: OnClose::Abandon,
         }
     }
 

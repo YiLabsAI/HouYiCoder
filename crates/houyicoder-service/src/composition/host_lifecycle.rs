@@ -4,9 +4,11 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::future::join_all;
 use houyicoder_async::CancellationToken;
 use tokio::task::{JoinError, JoinHandle};
-use tokio::time::timeout;
+use tokio::time::Instant;
+use tokio::time::sleep_until;
 
 use super::background_tasks::BackgroundTasks;
 
@@ -130,31 +132,29 @@ impl HostLifecycle {
     /// stopped.
     pub fn begin_shutdown(self) -> impl Future<Output = ShutdownReport> + Send {
         self.cancel.cancel();
-        // Before the join below: a command still running would keep a child's
-        // turn open behind it, and the join would then wait on work the session
-        // no longer wants.
         if let Some(background) = &self.background {
             background.shutdown();
         }
         let tasks = self.tasks;
         async move {
-            let mut outcomes = Vec::with_capacity(tasks.len());
-            for mut task in tasks {
-                match timeout(SHUTDOWN_TIMEOUT, &mut task).await {
-                    Ok(Ok(())) => outcomes.push(TaskOutcome::Joined),
-                    Ok(Err(err)) if err.is_panic() => outcomes.push(TaskOutcome::Panicked(err)),
-                    // A task cancelled before the budget (an external abort we
-                    // did not issue) still counts as stopped, not panicked.
-                    Ok(Err(_)) => outcomes.push(TaskOutcome::Aborted),
-                    Err(_) => {
+            let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+            let outcomes = join_all(tasks.into_iter().map(|mut task| async move {
+                tokio::select! {
+                    result = &mut task => match result {
+                        Ok(()) => TaskOutcome::Joined,
+                        Err(err) if err.is_panic() => TaskOutcome::Panicked(err),
+                        Err(_) => TaskOutcome::Aborted,
+                    },
+                    _ = sleep_until(deadline) => {
                         task.abort();
-                        outcomes.push(match task.await {
+                        match task.await {
                             Err(err) if err.is_panic() => TaskOutcome::Panicked(err),
                             _ => TaskOutcome::Aborted,
-                        });
+                        }
                     }
                 }
-            }
+            }))
+            .await;
             ShutdownReport { outcomes }
         }
     }

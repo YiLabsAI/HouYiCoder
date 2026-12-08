@@ -15,7 +15,7 @@ fn test_entry_parses_with_defaults() {
     assert_eq!(server.command, "rust-analyzer");
     assert_eq!(server.args, Vec::<String>::new());
     assert_eq!(server.startup_timeout_ms, 10_000);
-    assert_eq!(server.shutdown_timeout_ms, 2_000);
+    assert_eq!(server.shutdown_timeout_ms, 1_500);
     assert!(server.restart_on_crash);
     assert_eq!(server.max_restarts, 3);
     assert!(!server.disabled);

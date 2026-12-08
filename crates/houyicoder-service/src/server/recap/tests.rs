@@ -157,6 +157,29 @@ fn test_last_detach_cancels() {
     );
 }
 
+/// Shutdown cancels an active recap and blocks any new one, so a recap
+/// started by the last turn does not outlive the session lock.
+#[test]
+fn test_shutdown_cancels_and_blocks() {
+    let recap = session(enabled());
+    recap.attach(1);
+    recap.report_focus(1, false, Instant::now());
+    let job = recap
+        .take_due(Instant::now() + AWAY_AFTER)
+        .expect("away fires");
+    recap.shutdown();
+    assert!(job.cancel.is_cancelled(), "shutdown stops the request");
+    assert!(!recap.is_running(Entry::Away));
+    assert!(
+        recap.take_due(Instant::now() + AWAY_AFTER).is_none(),
+        "a closed session takes no new recap"
+    );
+    assert!(
+        recap.next_due(Instant::now() + AWAY_AFTER).is_none(),
+        "a closed session schedules no next recap"
+    );
+}
+
 #[test]
 fn test_turn_finish_starts_clock() {
     let recap = session(enabled());

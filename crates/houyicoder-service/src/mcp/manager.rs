@@ -32,10 +32,16 @@ use tokio::time::sleep;
 use tokio::time::sleep_until;
 use tokio::time::timeout;
 
+use futures::future::join_all;
+
 use super::client::{ClientEvent, LaunchedMcpServer, McpClientError, launch_stdio};
 use super::http;
 use super::liveness::RestartPolicy;
 use crate::child_process::{STDERR_TAIL_LINES, StderrTail};
+
+/// The budget every task gets before the reaper aborts it during shutdown.
+/// Kept under the host shutdown budget so a task's own deadline fires first.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// The windows and limits one manager runs with. Production uses the
 /// defaults; a test injects millisecond values so no assertion waits on a
@@ -161,16 +167,25 @@ impl McpConnections {
     }
 
     /// Stop every server: cancel their services, wait for their tasks, and
-    /// let the launcher's on-drop kill end each process group.
+    /// let the launcher's on-drop kill end each process group. All tasks
+    /// join concurrently under one shared deadline so a slow server does
+    /// not block the rest.
     pub async fn shutdown(&self) {
         self.cancel.cancel();
         let tasks: Vec<JoinHandle<()>> = match self.tasks.lock() {
             Ok(mut tasks) => tasks.drain(..).collect(),
             Err(_) => Vec::new(),
         };
-        for task in tasks {
-            drop(task.await);
-        }
+        join_all(tasks.into_iter().map(|mut task| async move {
+            match timeout(SHUTDOWN_TIMEOUT, &mut task).await {
+                Ok(result) => drop(result),
+                Err(_) => {
+                    task.abort();
+                    drop(task.await);
+                }
+            }
+        }))
+        .await;
     }
 
     /// The supervisor for one server.
@@ -626,7 +641,7 @@ enum ServeEnd {
 }
 
 /// What one notice asked to refresh. Prompt-list changes are ignored until
-/// prompt forwarding is wired, so they do not open an empty refetch window.
+/// prompt forwarding is connected, so they do not open an empty refetch window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum NoticeKind {
     Tools,

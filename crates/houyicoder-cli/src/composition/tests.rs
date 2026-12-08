@@ -100,8 +100,8 @@ fn test_bus_tasks_joined() {
     assert_eq!(report.panic_count(), 0, "no task panicked during shutdown");
     assert_eq!(
         report.outcomes().len(),
-        5,
-        "serve, relay, drain, refresh, and backfill all tracked"
+        6,
+        "serve, relay, drain, refresh, backfill, and recap all tracked"
     );
     remove_dir_all(&root).ok();
 }
@@ -257,8 +257,8 @@ fn test_bus_events_consumed() {
     assert_eq!(report.panic_count(), 0, "no task panicked");
     assert_eq!(
         report.outcomes().len(),
-        5,
-        "serve, relay, drain, refresh, and backfill all tracked"
+        6,
+        "serve, relay, drain, refresh, backfill, and recap all tracked"
     );
     assert_eq!(bus.receiver_count(spawned_topic()), 0, "the relay ended");
     assert_eq!(

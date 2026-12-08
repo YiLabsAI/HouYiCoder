@@ -30,6 +30,7 @@ use houyicoder_core::agent::multi_agent::record_subagent_return_with_metrics;
 use houyicoder_core::agent::multi_agent::registry::AgentRegistry;
 
 use crate::mcp::McpConnections;
+use futures::future::join_all;
 use houyicoder_core::agent::multi_agent::registry::delegatable_agents;
 use houyicoder_core::agent::multi_agent::spawn::{ChildHandle, RunnerInheritance, TriggerSource};
 use houyicoder_core::agent::runner_config::RunnerConfig;
@@ -408,9 +409,12 @@ impl SpawnHandle for MultiAgentRuntime {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take_drained();
-            for (_, child) in pending {
-                join_child(child, CHILD_JOIN_TIMEOUT).await;
-            }
+            join_all(
+                pending
+                    .into_iter()
+                    .map(|(_, child)| join_child(child, CHILD_JOIN_TIMEOUT)),
+            )
+            .await;
             // A child force-aborted before its finalize tail skipped
             // cleanup_child, so its per-child worktree is only reachable
             // through the controller's reclaim map. Every child is joined by

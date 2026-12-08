@@ -12,11 +12,11 @@ use std::time::Duration;
 
 use tokio::time::timeout;
 
-/// The budget a disconnected host waits for a cancelled turn's in-flight tool
-/// to append its paired result before giving up. Long enough for a tool that
-/// already started its effect to record the outcome; short enough that a
-/// stuck backend does not pin the host.
-pub(crate) const CLOSE_SETTLE_BUDGET: Duration = Duration::from_secs(5);
+/// The budget a disconnected host waits for a cancelled turn's active tool
+/// to append its paired result before giving up. It must stay under the
+/// host shutdown budget so the settle finishes before the reaper aborts
+/// the serve task that owns it; a stuck backend does not pin the host.
+pub(crate) const CLOSE_SETTLE_BUDGET: Duration = Duration::from_millis(500);
 
 /// Settle one in-flight future when the client left. The first poll is where
 /// the operation installs the cancel handle it watches, so it must happen
