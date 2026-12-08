@@ -7,7 +7,7 @@ use super::super::reader::{
     DELTA_MAX_BYTES, RESIDENT_PAGES, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS,
 };
 use super::super::view::build_view;
-use super::test_support::gated_range_backend;
+use super::test_support::{ev, gated_range_backend};
 use crate::session::history::SessionHistory;
 use futures::executor::block_on;
 use houyicoder_api::session::SessionLog;
@@ -34,15 +34,7 @@ use std::thread::sleep;
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
-fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
-    SessionLogEntry {
-        id: EventId::new(),
-        session: SessionId::new(),
-        ts,
-        prev_hash: None,
-        event: kind,
-    }
-}
+mod resumed;
 
 /// The fold runs over the tail window only, and reports how many turns were
 /// left out, so a long session costs the same as a short one.

@@ -2,10 +2,11 @@
 //! timing and boundary facts it derives from the durable log.
 
 use super::super::reader::ResidentPage;
-use super::super::reader::window_view::seam_rows;
+use super::super::reader::window_view::join_rows;
 use super::super::turns::FoldMode;
 use super::super::view::*;
-use crate::session::history::TurnPage;
+use crate::session::history::{LocatedEvent, TurnPage};
+use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::CheckpointId;
 use houyicoder_context::{EventId, RecapSource, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_tui::view::trajectory_pane::{
@@ -14,6 +15,8 @@ use houyicoder_tui::view::trajectory_pane::{
 };
 use std::collections::VecDeque;
 
+mod cross_page;
+mod delegation;
 mod switch;
 
 pub(super) fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
@@ -1652,11 +1655,46 @@ fn test_delegation_split_across_batches() {
     );
 }
 
-/// The facts between two turns survive a page seam: a boundary the log recorded
+/// A resident page whose source carries the events, as a real read produces.
+/// The accumulator is folded from the slice; the source is populated to mirror
+/// what the production reseed reads when a page is inserted after another.
+fn resident_page_from(slice: &[SessionLogEntry]) -> ResidentPage {
+    resident_page_with_baseline(slice, ChildCountBaseline::default())
+}
+
+/// A resident page starting from the prior page's child tool-count baseline, the
+/// way a page inserted after another takes it when prepended.
+fn resident_page_with_baseline(
+    slice: &[SessionLogEntry],
+    baseline: ChildCountBaseline,
+) -> ResidentPage {
+    let events = slice
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| LocatedEvent {
+            byte_offset: i as u64,
+            entry: entry.clone(),
+        })
+        .collect();
+    ResidentPage {
+        source: TurnPage {
+            events,
+            ..Default::default()
+        },
+        accumulator: PageAccumulator::from_events_with_baseline(
+            slice,
+            1,
+            FoldMode::Summary,
+            baseline,
+        ),
+    }
+}
+
+/// The facts between two turns survive a page boundary: a boundary the log recorded
 /// and a model switch can sit between two pages, and the window must name the
 /// turn that follows them the way an accumulation over both pages would.
 #[test]
-fn test_seam_keeps_boundaries() {
+fn test_join_keeps_boundaries() {
     let ck = CheckpointId::new();
     let usage = |ts: u64, model: &str| {
         ev(
@@ -1713,14 +1751,11 @@ fn test_seam_keeps_boundaries() {
     let (whole, _) = fold_rows(&events, 1, FoldMode::Summary);
     let pages: VecDeque<ResidentPage> = [&events[..4], &events[4..]]
         .into_iter()
-        .map(|slice| ResidentPage {
-            source: TurnPage::default(),
-            accumulator: PageAccumulator::from_events(slice, 1, FoldMode::Summary),
-        })
+        .map(resident_page_from)
         .collect();
-    let stitched = seam_rows(&pages);
+    let joined = join_rows(&pages);
 
-    assert_eq!(stitched.len(), 2, "two turns");
+    assert_eq!(joined.len(), 2, "two turns");
     let boundaries = |rows: &[TrajectoryRow]| -> Vec<Vec<TurnBoundary>> {
         rows.iter()
             .filter_map(|row| match row {
@@ -1730,12 +1765,12 @@ fn test_seam_keeps_boundaries() {
             .collect()
     };
     assert_eq!(
-        boundaries(&stitched),
+        boundaries(&joined),
         boundaries(&whole),
-        "the seam names the turn after it the way one accumulation does"
+        "the page join names the turn after it the way one accumulation does"
     );
     assert_eq!(
-        boundaries(&stitched)[1],
+        boundaries(&joined)[1],
         vec![
             TurnBoundary::Compacted(Box::new(CompactedBoundary {
                 checkpoint_id: ck.to_string(),
@@ -1756,7 +1791,7 @@ fn test_seam_keeps_boundaries() {
 /// A page that drew no rows carries nothing of its own: the facts the page
 /// before it left must survive the empty page between them.
 #[test]
-fn test_seam_survives_empty_page() {
+fn test_join_survives_empty_page() {
     let ck = CheckpointId::new();
     let older = [
         ev(100, SessionEvent::UserInput { text: "t1".into() }),
@@ -1783,15 +1818,12 @@ fn test_seam_survives_empty_page() {
 
     let pages: VecDeque<ResidentPage> = [&older[..], &empty[..], &newer[..]]
         .into_iter()
-        .map(|slice| ResidentPage {
-            source: TurnPage::default(),
-            accumulator: PageAccumulator::from_events(slice, 1, FoldMode::Summary),
-        })
+        .map(resident_page_from)
         .collect();
-    let stitched = seam_rows(&pages);
+    let joined = join_rows(&pages);
 
-    assert_eq!(stitched.len(), 2, "two turns");
-    let second = match &stitched[1] {
+    assert_eq!(joined.len(), 2, "two turns");
+    let second = match &joined[1] {
         TrajectoryRow::Turn(turn) => turn,
         _ => panic!("a turn row"),
     };

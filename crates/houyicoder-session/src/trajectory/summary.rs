@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use houyicoder_api::session::{
-    ApprovalAudit, RecapSpend, SubagentUsage, TrajectorySummary, TrajectoryTimingSummary,
-    TrajectoryUsageSummary, TurnAudit, is_unmeasured_recovery_usage,
+    ApprovalAudit, ChildCountBaseline, RecapSpend, SubagentUsage, TrajectorySummary,
+    TrajectoryTimingSummary, TrajectoryUsageSummary, TurnAudit, is_unmeasured_recovery_usage,
 };
 use houyicoder_context::{PermissionVerdict, RunCompletionStatus, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::frontend::run::ApprovalScope;
@@ -25,6 +25,7 @@ use self::cas_usage::CasUsageFold;
 use self::ttft::TtftHistogram;
 
 mod cas_usage;
+mod subagent_return;
 mod ttft;
 
 /// What a tool call carried, so a later result can be judged against it.
@@ -335,9 +336,14 @@ pub(crate) struct TrajectorySummaryState {
 
     models: HashSet<Arc<str>>,
     /// Calls whose result has not arrived, and the order they were issued in,
-    /// so the oldest can be retired once the map is at its cap.
+    /// so the oldest can be dropped once the map is at its cap.
     pending_calls: HashMap<String, ToolCallFacts>,
     pending_order: VecDeque<String>,
+    /// The per-child tool-count baseline, so a resumed child's later return
+    /// counts only the growth since its prior leg. Held without a cap: an
+    /// evicted entry would make a later resume read as a first leg and
+    /// double-count, so every child the session ever delegated stays.
+    child_count_baseline: ChildCountBaseline,
 }
 
 impl TrajectorySummaryState {
@@ -425,31 +431,7 @@ impl TrajectorySummaryState {
                 estimate_unit,
             } => self.cas.fold_model_view(*assembly_id, views, estimate_unit),
             SessionEvent::CasRead { reads } => self.cas.fold_reads(reads),
-            SessionEvent::SubagentReturn {
-                tool_calls,
-                tool_failures,
-                ledger_measured,
-                ..
-            } => {
-                // A return whose writer could not read the child's log carries
-                // zeroes it never measured. Counting them would report a child
-                // that ran no tools, so they stay out of the totals. A payload
-                // written before the flag existed carried figures its writer
-                // measured, so the field defaults to measured.
-                if *ledger_measured {
-                    let calls = *tool_calls as usize;
-                    let failures = *tool_failures as usize;
-                    self.tool_calls = self.tool_calls.saturating_add(calls);
-                    self.failures = self.failures.saturating_add(failures);
-                    // The child's return reports its totals rather than its
-                    // individual results, so the remainder stands for the calls
-                    // that came back clean.
-                    self.successes = self
-                        .successes
-                        .saturating_add(calls.saturating_sub(failures));
-                }
-                self.subagent.record(event);
-            }
+            SessionEvent::SubagentReturn { .. } => self.fold_subagent_return(event),
             // A recap runs between turns, so its spend joins the session's own
             // account while moving no turn counter, and the model it named is
             // not added to the models the session ran: the user never switched

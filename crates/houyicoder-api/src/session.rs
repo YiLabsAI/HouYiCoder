@@ -18,6 +18,8 @@ use std::path::PathBuf;
 /// The block-store figures the trajectory summary reports.
 mod cas_usage;
 pub use cas_usage::{CasAssemblySummary, CasSizeUnit, CasUsageSummary};
+mod child_return;
+pub use child_return::ChildCountBaseline;
 
 /// The index of the session's last clear boundary, or None when the session
 /// was never cleared. The durable log keeps the archived turns so a reader
@@ -65,6 +67,13 @@ impl Default for SubagentUsage {
 impl SubagentUsage {
     /// Fold one durable event into the totals. Events other than a child
     /// return leave it unchanged.
+    ///
+    /// The token fields are summed as they stand: a child return carries the
+    /// leg's own spend rather than a running total, so adding every return
+    /// gives the child's whole spend. Of the per-event figures, this account
+    /// keeps tokens and the child-call count; the cumulative tool counts the
+    /// same event carries are deduped by the caller's ChildCountBaseline before
+    /// they reach a session total.
     pub fn record(&mut self, event: &SessionEvent) {
         let SessionEvent::SubagentReturn {
             input_tokens,
@@ -319,8 +328,8 @@ pub fn recorded_turn_usage(event: &SessionEvent) -> Option<(&str, Usage)> {
 /// Sum the delegated usage in a durable event slice.
 pub fn aggregate_subagent_usage(events: &[SessionLogEntry]) -> SubagentUsage {
     let mut total = SubagentUsage::default();
-    for event in events {
-        total.record(&event.event);
+    for entry in events {
+        total.record(&entry.event);
     }
     total
 }

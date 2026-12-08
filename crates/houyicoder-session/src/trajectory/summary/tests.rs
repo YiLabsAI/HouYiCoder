@@ -59,6 +59,48 @@ fn fold(events: &[SessionLogEntry]) -> TrajectorySummary {
     state.snapshot()
 }
 
+/// One measured child return carrying the given cumulative totals.
+fn measured_return(ts: u64, child: &str, calls: u32, failures: u32) -> SessionLogEntry {
+    measured_return_tokens(ts, child, calls, failures, 0)
+}
+
+/// One measured child return carrying cumulative tool counts and that leg's
+/// own input-token spend, so a test can assert the tokens sum across legs.
+fn measured_return_tokens(
+    ts: u64,
+    child: &str,
+    calls: u32,
+    failures: u32,
+    input_tokens: u64,
+) -> SessionLogEntry {
+    entry(
+        ts,
+        SessionEvent::SubagentReturn {
+            child_session_id: child.into(),
+            status: "completed".into(),
+            summary: String::new(),
+            result_ref: child.into(),
+            input_tokens,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            input_reported: input_tokens > 0,
+            cache_read_reported: false,
+            cache_write_reported: false,
+            tool_calls: calls,
+            tool_failures: failures,
+            duration_ms: 0,
+            ledger_measured: true,
+            orphaned: false,
+            cut_axis: None,
+            soft_wrapped: None,
+            wrap_rescued: None,
+            effective_tokens: None,
+        },
+    )
+}
+
 #[test]
 fn test_empty_is_unknown() {
     let summary = fold(&[]);
@@ -457,7 +499,7 @@ fn test_pending_calls_capped() {
     assert_eq!(
         state.pending_calls.len(),
         PENDING_CALLS_CAP,
-        "the oldest calls are retired once the cap is reached"
+        "the oldest calls are dropped once the cap is reached"
     );
     // The most recent call is still resolvable, so a late result keeps its
     // semantic-exit exemption.
@@ -1208,4 +1250,51 @@ fn test_recovery_stub_keeps_share() {
         summary.usage.input_tokens, 1_000,
         "the pre-retry estimated input is not double-counted beside the measured re-call"
     );
+}
+
+/// A child resumed across legs writes a second return whose cumulative tool
+/// counts grew since the first. The fold counts only the growth, so a child
+/// that ran 16 calls with 1 failure then 1 more call with 0 failures folds to
+/// 17 calls and 1 failure, not the 33/2 that adding each cumulative produces.
+/// The token fields are each leg's own spend, so they sum: 1000 + 1500. The
+/// baseline lives in the summary state, so a resident window that trims the
+/// prior return never loses it.
+#[test]
+fn test_resumed_child_counted_once() {
+    let events = vec![
+        measured_return_tokens(10, "child", 16, 1, 1000),
+        measured_return_tokens(20, "child", 17, 1, 1500),
+    ];
+    let summary = fold(&events);
+    let usage = summary.usage;
+    assert_eq!(
+        usage.tool_calls, 17,
+        "the second return's growth is counted, not its full cumulative"
+    );
+    assert_eq!(usage.failures, 1);
+    assert_eq!(
+        usage.successes, 16,
+        "the clean calls across both legs are 17 minus 1 failure"
+    );
+    assert_eq!(
+        usage.subagent.input_tokens, 2500,
+        "each leg's own token spend sums to the child's whole spend"
+    );
+    assert_eq!(
+        usage.input_tokens, 2500,
+        "the session total joins the summed child tokens"
+    );
+}
+
+/// Two distinct children each contribute their own figures, and the per-child
+/// baseline never crosses between them.
+#[test]
+fn test_distinct_children_folded() {
+    let events = vec![
+        measured_return(10, "child-a", 4, 1),
+        measured_return(20, "child-b", 3, 0),
+    ];
+    let usage = fold(&events).usage;
+    assert_eq!(usage.tool_calls, 7);
+    assert_eq!(usage.failures, 1);
 }

@@ -11,16 +11,54 @@ use super::{
     DurableWatermark, MAX_READ_RETRIES, PageRead, RESIDENT_PAGES, ResidentPage,
     SessionLogTrajectory, TrajectoryState, TurnPage,
 };
+use houyicoder_api::session::ChildCountBaseline;
 use std::sync::mpsc::TryRecvError;
 
 /// A page as the window keeps it: the fragment before its first turn dropped,
-/// and its rows folded once.
-fn resident_page(mut source: TurnPage) -> ResidentPage {
+/// and its rows folded once. The first page of a window has no predecessor, so
+/// it starts from an empty baseline.
+fn resident_page(source: TurnPage) -> ResidentPage {
+    resident_page_with_baseline(source, ChildCountBaseline::default())
+}
+
+/// A page folded from a given child tool-count baseline. A page the window
+/// builds on its own (an older page prepended, the head, the tail) starts from
+/// an empty baseline; the forward slide passes the page before it, so a child
+/// resumed across the two pages counts only the growth since its prior leg.
+fn resident_page_with_baseline(mut source: TurnPage, baseline: ChildCountBaseline) -> ResidentPage {
     source.drop_leading_fragment();
-    let accumulator = PageAccumulator::from_events(&events_of(&source), 1, FoldMode::Summary);
+    let accumulator = PageAccumulator::from_events_with_baseline(
+        &events_of(&source),
+        1,
+        FoldMode::Summary,
+        baseline,
+    );
     ResidentPage {
         source,
         accumulator,
+    }
+}
+
+/// Give each resident page after the first the child tool-count baseline the
+/// page before it left, so a child resumed across the two pages counts only the
+/// growth since its prior leg. Run when an older page is prepended (the only
+/// time a page's predecessor changes); the common follow-the-tail append never
+/// reaches here, so it keeps its O(delta) extend. The window's first page has no
+/// baseline because its predecessor is not resident.
+fn apply_child_baseline(state: &mut TrajectoryState) {
+    let mut baseline = state
+        .pages
+        .front()
+        .map(|page| page.accumulator.child_count_baseline())
+        .unwrap_or_default();
+    for page in state.pages.iter_mut().skip(1) {
+        page.accumulator = PageAccumulator::from_events_with_baseline(
+            &events_of(&page.source),
+            1,
+            FoldMode::Summary,
+            baseline,
+        );
+        baseline = page.accumulator.child_count_baseline();
     }
 }
 
@@ -36,7 +74,7 @@ fn note_page_built(state: &mut TrajectoryState) {
 fn note_page_built(_state: &mut TrajectoryState) {}
 
 /// A page's events, in log order.
-fn events_of(page: &TurnPage) -> Vec<houyicoder_context::SessionLogEntry> {
+pub(super) fn events_of(page: &TurnPage) -> Vec<houyicoder_context::SessionLogEntry> {
     page.events
         .iter()
         .map(|located| located.entry.clone())
@@ -110,6 +148,7 @@ impl SessionLogTrajectory {
                     state.pages.pop_back();
                     state.follow_tail = false;
                 }
+                apply_child_baseline(state);
             }
             // The head is the other end of the log, so the window
             // becomes it and nothing sits before it.
@@ -221,12 +260,34 @@ impl SessionLogTrajectory {
         }
         note_page_built(state);
         let reached_tail = outcome.reached_tail;
-        let page = resident_page(outcome);
+        // The new tail page follows the current newest page, so a child resumed
+        // across the two counts only the growth since the prior leg.
+        let baseline = state
+            .pages
+            .back()
+            .map(|page| page.accumulator.child_count_baseline())
+            .unwrap_or_default();
+        let page = resident_page_with_baseline(outcome, baseline);
         state.pages.push_back(page);
-        if state.pages.len() > RESIDENT_PAGES
-            && let Some(dropped) = state.pages.pop_front()
-        {
-            state.older_hidden += dropped.source.turn_count();
+        if state.pages.len() > RESIDENT_PAGES {
+            if let Some(dropped) = state.pages.pop_front() {
+                state.older_hidden += dropped.source.turn_count();
+            }
+            // The page that was second is now the window's first, so its
+            // predecessor (the dropped page) is no longer resident: fold it
+            // again from an empty baseline, so a child resumed from that page
+            // counts its own cumulative rather than growth past a page the
+            // window no longer shows. Its trailing ledger is unchanged, so the
+            // pages after it keep the baseline they were seeded with.
+            if let Some(front) = state.pages.front_mut() {
+                let events = events_of(&front.source);
+                front.accumulator = PageAccumulator::from_events_with_baseline(
+                    &events,
+                    1,
+                    FoldMode::Summary,
+                    ChildCountBaseline::default(),
+                );
+            }
         }
         // The window now holds the newest turns the session has, so it follows
         // the tail again: a later append extends it rather than being counted as

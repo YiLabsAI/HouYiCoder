@@ -151,6 +151,17 @@ impl TurnBuilder {
             || *cache_read_input_tokens > 0
             || *cache_write_input_tokens > 0
             || *reasoning_tokens > 0;
+        // The tool counts a return carries are the child's cumulative totals,
+        // so the growth since the last recorded for this child is what this
+        // turn counts. The token fields are this leg's own spend and are taken
+        // whole. An unmeasured return carries zeroes nobody measured, so its
+        // counts neither count nor reset the ledger.
+        let (delta_calls, delta_failures) = if *ledger_measured {
+            self.child_count_baseline
+                .record(child_session_id, *tool_calls, *tool_failures)
+        } else {
+            (0, 0)
+        };
         let usage = measured.then_some(EventUsage {
             input: Some(*input_tokens),
             output: Some(*output_tokens),
@@ -159,33 +170,21 @@ impl TurnBuilder {
             reasoning: Some(*reasoning_tokens),
             provenance,
         });
-        self.finish_agent(
-            child_session_id,
-            status,
-            summary,
-            usage,
-            provenance,
-            // A return whose writer could not read the child's log carries
-            // zeroes nobody measured, so the turn counts none of them. The
-            // session header applies the same gate, so the header and this
-            // turn count one return alike. The child's own row shows no count
-            // for the same reason: a number there would state a measurement
-            // nobody made.
-            if *ledger_measured {
-                ChildReturnStats {
-                    calls: *tool_calls,
-                    failures: *tool_failures,
-                    duration_ms: *duration_ms,
-                    ts: ev.ts,
-                }
-            } else {
-                ChildReturnStats {
-                    calls: 0,
-                    failures: 0,
-                    duration_ms: 0,
-                    ts: ev.ts,
-                }
-            },
-        );
+        let stats = if *ledger_measured {
+            ChildReturnStats {
+                calls: delta_calls as u32,
+                failures: delta_failures as u32,
+                duration_ms: *duration_ms,
+                ts: ev.ts,
+            }
+        } else {
+            ChildReturnStats {
+                calls: 0,
+                failures: 0,
+                duration_ms: 0,
+                ts: ev.ts,
+            }
+        };
+        self.finish_agent(child_session_id, status, summary, usage, provenance, stats);
     }
 }

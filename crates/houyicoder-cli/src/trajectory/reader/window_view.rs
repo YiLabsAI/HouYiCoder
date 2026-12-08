@@ -38,7 +38,7 @@ impl SessionLogTrajectory {
             state.view = Some(Arc::clone(&view));
             return view;
         }
-        let mut rows = seam_rows(&state.pages);
+        let mut rows = join_rows(&state.pages);
         let visible = rows.len();
         // While the window ends at the tail it hides only what is behind it, so
         // the count is derived, from the total the window was read at: the
@@ -169,18 +169,22 @@ impl SessionLogTrajectory {
     }
 }
 
-/// The pages' rows stitched into the window, carrying what each page leaves for
-/// the one after it across the seam.
+/// The pages' rows joined into the window, carrying what each page leaves for
+/// the one after it across the page boundary.
 ///
 /// A boundary the log recorded between two turns, and the model the last call
 /// used, can sit between two pages: only reading the two together names the
 /// turn that follows them the way a fold over both would.
-pub(in crate::trajectory) fn seam_rows(pages: &VecDeque<ResidentPage>) -> Vec<TrajectoryRow> {
+pub(in crate::trajectory) fn join_rows(pages: &VecDeque<ResidentPage>) -> Vec<TrajectoryRow> {
     let mut rows: Vec<TrajectoryRow> = Vec::new();
     let mut carried_boundaries: Vec<TurnBoundary> = Vec::new();
     let mut carried_model: Option<String> = None;
     for page in pages.iter() {
-        let mut page_rows = page.accumulator.rows();
+        // A page keeps its own folded rows; a newer page's cross-page child
+        // counting is fixed when the page is seeded at insert, not re-folded
+        // here, so a follow-the-tail append costs only the delta it extends.
+        let accumulator = &page.accumulator;
+        let mut page_rows = accumulator.rows();
         let drew_rows = !page_rows.is_empty();
         if let Some(TrajectoryRow::Turn(first)) = page_rows.first_mut() {
             if !carried_boundaries.is_empty() {
@@ -188,9 +192,9 @@ pub(in crate::trajectory) fn seam_rows(pages: &VecDeque<ResidentPage>) -> Vec<Tr
                 boundaries.append(&mut first.boundary_before);
                 first.boundary_before = boundaries;
             }
-            // A switch across the seam is dated by the call that shows it.
+            // A switch across the page boundary is dated by the call that shows it.
             if let (Some(prev), Some((next, ts))) =
-                (carried_model.as_ref(), page.accumulator.first_usage())
+                (carried_model.as_ref(), accumulator.first_usage())
                 && prev != next
             {
                 first
@@ -205,7 +209,7 @@ pub(in crate::trajectory) fn seam_rows(pages: &VecDeque<ResidentPage>) -> Vec<Tr
         // A page that drew no rows carries nothing of its own: what the page
         // before it left must not be dropped by an empty page between them, so
         // the two are merged rather than replaced.
-        let (trailing, last_usage) = page.accumulator.trailing();
+        let (trailing, last_usage) = accumulator.trailing();
         if drew_rows {
             carried_boundaries = trailing;
         } else {

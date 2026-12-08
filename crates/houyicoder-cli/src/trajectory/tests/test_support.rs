@@ -11,7 +11,7 @@ use std::sync::{Mutex, mpsc};
 
 use houyicoder_context::{
     CheckpointId, CheckpointManifest, ContextBackend, ContextError, EventId, LogRangeRead,
-    ReverseRead, SessionId, SessionLogEntry,
+    ReverseRead, SessionEvent, SessionId, SessionLogEntry,
 };
 use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use std::path::PathBuf;
@@ -20,6 +20,18 @@ use std::pin::Pin;
 /// The future type the backend trait spells, without depending on the crate
 /// that names its alias.
 type PFut<'a, T> = Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// One durable log entry at a timestamp, with a fresh id and session, so a test
+/// can spell a history without rebuilding each field.
+pub(super) fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
+    SessionLogEntry {
+        id: EventId::new(),
+        session: SessionId::new(),
+        ts,
+        prev_hash: None,
+        event: kind,
+    }
+}
 
 /// A file backend whose first range read waits for the test, so an append or a
 /// window move can land while a read is in flight.

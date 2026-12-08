@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use super::turns::{self, FoldMode};
 
 use houyicoder_api::session;
+use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_core::agent::multi_agent::aggregate_subagent_usage;
 use houyicoder_protocol::llm::{UsageProvenance, count_visible};
@@ -33,6 +34,8 @@ use turns::dispatch::apply_turn_content;
 /// and the index exists only during view assembly, so copying
 /// them would duplicate the session's writes for no gain.
 pub(super) type CallIndex = HashMap<String, (String, Value)>;
+
+mod page_fold;
 
 /// One line of preview text for an event (truncated so the L1 row stays one
 /// line). The L2 detail carries the full content separately.
@@ -387,7 +390,7 @@ pub(crate) struct PageAccumulator {
     next_number: usize,
     pending_boundaries: Vec<TurnBoundary>,
     /// The model the page's first call used, and when it landed: what the page
-    /// before this one needs to name a switch across their seam.
+    /// before this one needs to name a switch across their page boundary.
     first_usage: Option<(String, u64)>,
     /// The model the page's last call used, and when it landed.
     last_usage: Option<(String, u64)>,
@@ -412,20 +415,7 @@ impl PageAccumulator {
         first_turn: usize,
         mode: FoldMode,
     ) -> Self {
-        let mut accumulator = Self {
-            turns: Vec::new(),
-            open: TurnBuilder::new(mode),
-            next_number: first_turn.saturating_sub(1),
-            pending_boundaries: Vec::new(),
-            first_usage: None,
-            last_usage: None,
-            calls: CallIndex::new(),
-            spawned: HashSet::new(),
-            unclaimed: Vec::new(),
-            records: Vec::new(),
-        };
-        accumulator.apply(events);
-        accumulator
+        Self::build(events, first_turn, TurnBuilder::new(mode))
     }
 
     /// Apply the events a read brought, extending what this page already holds.
@@ -482,7 +472,7 @@ impl PageAccumulator {
     /// What the page leaves for whatever follows it.
     ///
     /// A boundary the log recorded between two turns, or the model the last
-    /// call used, can sit at a page seam: the page that follows needs both to
+    /// call used, can sit at a page boundary: the page that follows needs both to
     /// name its first turn the way a fold over the two would.
     pub(crate) fn trailing(&self) -> (Vec<TurnBoundary>, Option<(String, u64)>) {
         (self.pending_boundaries.clone(), self.last_usage.clone())
@@ -534,6 +524,9 @@ pub(crate) fn records_of(events: &[SessionLogEntry], turn: usize) -> Vec<Traject
 /// different question and must not feed it.
 fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
     let calls = index_calls(events);
+    // The per-child return ledger, so only the growth since a child's prior
+    // cumulative joins the tool totals rather than each cumulative.
+    let mut child_count_baseline = ChildCountBaseline::default();
     for ev in events {
         process_event_timing(&ev.event, acc);
         match &ev.event {
@@ -586,13 +579,16 @@ fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
             // ran no tools. The session header applies the same gate, so the
             // header and the turn rows count one log alike.
             SessionEvent::SubagentReturn {
+                child_session_id,
                 tool_calls,
                 tool_failures,
                 ledger_measured: true,
                 ..
             } => {
-                acc.tool_calls += *tool_calls as usize;
-                acc.failures += *tool_failures as usize;
+                let (calls, failures) =
+                    child_count_baseline.record(child_session_id, *tool_calls, *tool_failures);
+                acc.tool_calls += calls;
+                acc.failures += failures;
             }
             _ => {}
         }

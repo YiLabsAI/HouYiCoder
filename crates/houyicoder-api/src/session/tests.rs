@@ -1,6 +1,7 @@
 //! Tests for the session log port: a logged turn reads back as the usage the
 //! views show, and a paged read of a history ends on the store's terms.
 
+use super::ChildCountBaseline;
 use super::aggregate_recap_spend;
 use super::recorded_turn_usage;
 use houyicoder_async::PFut;
@@ -393,4 +394,46 @@ fn test_pages_end_on_failure() {
         TrajectoryPages::new(&log, session, TrajectoryPosition::start()).collect();
     assert_eq!(pages.len(), 1, "the walk reports the failure once");
     assert!(pages[0].is_err(), "and reports it as the failure it is");
+}
+
+/// A first return has no prior, so the full cumulative is the delta.
+#[test]
+fn test_child_delta_first_leg() {
+    let mut ledger = ChildCountBaseline::default();
+    let (calls, failures) = ledger.record("child", 16, 1);
+    assert_eq!((calls, failures), (16, 1));
+}
+
+/// A later return reports only the growth since the prior cumulative.
+#[test]
+fn test_child_delta_growth_only() {
+    let mut ledger = ChildCountBaseline::default();
+    ledger.record("child", 16, 1);
+    let (calls, failures) = ledger.record("child", 17, 1);
+    assert_eq!((calls, failures), (1, 0));
+}
+
+/// A cumulative that fell below the prior (the child's summary was reset)
+/// reports the post-reset figure as a fresh leg, not a clamped zero.
+#[test]
+fn test_child_delta_reset_fresh() {
+    let mut ledger = ChildCountBaseline::default();
+    ledger.record("child", 16, 1);
+    let (calls, failures) = ledger.record("child", 1, 0);
+    assert_eq!((calls, failures), (1, 0));
+}
+
+/// A reset that only one field reveals: calls grew but failures fell, so the
+/// return is a fresh leg, not growth. A count-only guard would read this as
+/// growth 1, 0; the guard must catch the failures drop.
+#[test]
+fn test_child_delta_failures_reset() {
+    let mut ledger = ChildCountBaseline::default();
+    ledger.record("child", 16, 1);
+    let (calls, failures) = ledger.record("child", 17, 0);
+    assert_eq!(
+        (calls, failures),
+        (17, 0),
+        "a failures drop marks a reset even when calls grew"
+    );
 }

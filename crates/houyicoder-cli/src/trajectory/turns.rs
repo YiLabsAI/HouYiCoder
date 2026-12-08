@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::view::preview;
-use houyicoder_api::session::is_unmeasured_recovery_usage;
+use houyicoder_api::session::{ChildCountBaseline, is_unmeasured_recovery_usage};
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_tui::result_body::extract_body;
@@ -102,10 +102,23 @@ pub(super) struct TurnBuilder {
     /// The block each stream of this turn's stored results lives in, keyed by
     /// the name the catalog gives that stream.
     stream_blocks: HashMap<String, String>,
+    /// The per-child tool-count baseline, preserved across turns so a resumed
+    /// child's later turn counts only the growth since its prior cumulative.
+    child_count_baseline: ChildCountBaseline,
 }
 
 impl TurnBuilder {
     pub(super) fn new(mode: FoldMode) -> Self {
+        Self::new_with_count_baseline(mode, ChildCountBaseline::default())
+    }
+
+    /// A builder starting from a prior page's child tool-count baseline, so a
+    /// child resumed across a page boundary counts only the growth since its
+    /// prior cumulative rather than as a fresh first leg.
+    pub(super) fn new_with_count_baseline(
+        mode: FoldMode,
+        child_count_baseline: ChildCountBaseline,
+    ) -> Self {
         Self {
             mode,
             key: None,
@@ -138,7 +151,14 @@ impl TurnBuilder {
             stored_results: Vec::new(),
             stored_reads: Vec::new(),
             stream_blocks: HashMap::new(),
+            child_count_baseline,
         }
+    }
+
+    /// The child tool-count baseline as it stands, so a page that follows starts
+    /// its first turn from what this page last counted.
+    pub(super) fn child_count_baseline(&self) -> ChildCountBaseline {
+        self.child_count_baseline.clone()
     }
 
     /// Open a turn on the event that opened it: the event is where the turn's

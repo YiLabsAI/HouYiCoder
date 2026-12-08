@@ -118,6 +118,11 @@ pub(super) fn read_detail(
     }
     let (events, reached_end) = one_turn(window.events.iter().map(|event| &event.entry));
     let truncated = !reached_end && window.next_offset < history.log_size();
+    // The detail reads one turn, so it has no baseline for a child resumed
+    // from an earlier turn: it counts that child's return as a first leg and
+    // shows the cumulative, while the transcript row counts the growth. Both
+    // detail paths fold this way, so they agree with each other; matching the
+    // row would need the turns before this one, which this read does not hold.
     let (rows, records) = fold_rows(&events, drill.number, FoldMode::Records);
     let mut turn = first_turn_of(rows);
     if let Some(turn) = turn.as_mut() {
