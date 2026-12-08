@@ -16,12 +16,15 @@ use crate::agent::hook::registry::HookRegistry;
 use crate::agent::hook::{
     CompactTrigger, Hook, HookContext, HookError, HookEvent, HookSource, HookVerdict,
 };
-use crate::agent::manifest::{CompressPolicy, SummarizeError, Summarizer, build_manifest};
+use crate::agent::manifest::{
+    CompressPolicy, SummarizeError, Summarizer, SummarizerSpend, SummaryOutcome, build_manifest,
+};
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::tool::ToolRegistry;
 use crate::provider::test_support::FakeProvider;
 use houyicoder_context::Disposition;
 use houyicoder_context::HookEventKind;
+use houyicoder_protocol::llm::Usage;
 use std::any::Any;
 
 /// CompactTrigger::as_str maps each variant to the wire/JSON string for
@@ -70,7 +73,7 @@ async fn test_fallback_preserves_hook_guidance() {
             &'a self,
             _events: &'a [SessionLogEntry],
             _custom_instructions: Option<&'a str>,
-        ) -> PFut<'a, Result<String, SummarizeError>> {
+        ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
             Box::pin(async { Err(SummarizeError::LlmFailed("forced failure".into())) })
         }
         fn as_any(&self) -> &dyn Any {
@@ -78,7 +81,9 @@ async fn test_fallback_preserves_hook_guidance() {
         }
     }
     let policy = CompressPolicy::default();
-    let manifest = build_manifest(&events, &policy, &FailingSummarizer, Some("custom hint")).await;
+    let manifest = build_manifest(&events, &policy, &FailingSummarizer, Some("custom hint"))
+        .await
+        .manifest;
     // The heuristic fallback produced a summary (the LlmFailed arm recovered).
     assert!(
         manifest.summary.is_some(),
@@ -137,11 +142,14 @@ impl Summarizer for SummaryCapture {
         &'a self,
         _events: &'a [SessionLogEntry],
         custom_instructions: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>> {
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
         let seen = custom_instructions.map(str::to_string);
         Box::pin(async move {
             *self.seen.lock().unwrap() = seen;
-            Ok("canned summary".to_string())
+            Ok(SummaryOutcome {
+                text: "canned summary".to_string(),
+                spend: None,
+            })
         })
     }
 
@@ -180,7 +188,7 @@ impl Summarizer for CapturingSummarizer {
         &'a self,
         events: &'a [SessionLogEntry],
         custom_instructions: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>> {
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
         self.0.summarize(events, custom_instructions)
     }
 
@@ -392,4 +400,81 @@ async fn test_auto_path_fires_precompact() {
         )),
         "auto path fired PreCompact"
     );
+}
+
+/// A summarizer whose pass reports provider spend, standing in for the
+/// endpoint call the production summarizer makes.
+struct SpendSummarizer;
+
+impl Summarizer for SpendSummarizer {
+    fn summarize<'a>(
+        &'a self,
+        _events: &'a [SessionLogEntry],
+        _custom_instructions: Option<&'a str>,
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
+        Box::pin(async {
+            Ok(SummaryOutcome {
+                text: "spent summary".into(),
+                spend: Some(SummarizerSpend {
+                    model: "compact-model".into(),
+                    usage: Usage {
+                        input_tokens: 900,
+                        output_tokens: 40,
+                        ..Usage::default()
+                    },
+                }),
+            })
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// The summarize pass runs outside the turn loop, so its spend lands as a
+/// marked TurnUsage: the session account counts it, and a reader can tell
+/// it apart from a call inside a turn.
+#[tokio::test]
+async fn test_compaction_records_summarizer_spend() {
+    let (s, events) = six_turn_session();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    append_events(&store, &events).await;
+    let runner = Runner::new(
+        store.clone(),
+        Arc::new(FakeProvider::text("unused")),
+        ToolRegistry::new(),
+        RunnerConfig {
+            max_turns: 5,
+            ..RunnerConfig::default()
+        },
+    )
+    .with_summarizer(Arc::new(SpendSummarizer));
+    runner.compact(s).await.expect("compact runs");
+    let replay = store.replay(s).await.unwrap();
+    let marked: Vec<&SessionLogEntry> = replay
+        .iter()
+        .filter(|e| {
+            matches!(
+                &e.event,
+                SessionEvent::TurnUsage {
+                    compaction: true,
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert_eq!(marked.len(), 1, "one spend record per compaction pass");
+    let SessionEvent::TurnUsage {
+        input_tokens,
+        output_tokens,
+        model,
+        ..
+    } = &marked[0].event
+    else {
+        unreachable!("filtered to TurnUsage");
+    };
+    assert_eq!(*input_tokens, 900, "the pass's input tokens are recorded");
+    assert_eq!(*output_tokens, 40, "and its output tokens");
+    assert_eq!(model, "compact-model", "and the model that billed them");
 }

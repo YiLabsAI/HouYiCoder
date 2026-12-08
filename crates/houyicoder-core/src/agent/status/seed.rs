@@ -35,6 +35,12 @@ impl SeedState {
             SessionEvent::CompactionBoundary { .. } => {
                 cached.clear_decisions();
             }
+            // A compaction pass is not a turn call: it must not become the
+            // cache baseline or break-detection predecessor a reopened
+            // session seeds from the log.
+            SessionEvent::TurnUsage {
+                compaction: true, ..
+            } => {}
             SessionEvent::TurnUsage {
                 model,
                 input_tokens,

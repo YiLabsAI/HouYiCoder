@@ -29,7 +29,9 @@ use crate::agent::backbone::{derive_backbone, merge_summary};
 use crate::agent::hook::{
     CompactTrigger, HookContext, HookEvent, HookPayload, HookVerdict, combine_verdicts,
 };
-use crate::agent::manifest::{CompressPolicy, build_manifest, estimate_transcript_tokens};
+use crate::agent::manifest::{
+    CompressPolicy, ManifestBuild, build_manifest, estimate_transcript_tokens,
+};
 use crate::agent::selection;
 use crate::agent::{RunError, Runner};
 
@@ -193,7 +195,10 @@ impl Runner {
             .await;
 
         let policy = CompressPolicy::default();
-        let mut manifest = build_manifest(
+        let ManifestBuild {
+            mut manifest,
+            summary_spend,
+        } = build_manifest(
             &events,
             &policy,
             self.summarizer.as_ref(),
@@ -233,6 +238,12 @@ impl Runner {
                 return Err(RunError::from(e));
             }
         };
+        // The summarize pass calls an endpoint outside the turn loop. Its
+        // spend lands as a marked TurnUsage so the session account carries
+        // it while per-turn figures can leave it out.
+        if let Some(spend) = summary_spend.as_ref() {
+            self.append_compaction_usage(session, spend).await?;
+        }
         self.set_compaction_suppression(CompactionSuppression::None);
         self.compaction_transient_failures
             .store(0, Ordering::Relaxed);

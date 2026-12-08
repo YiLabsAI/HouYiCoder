@@ -39,7 +39,9 @@ async fn build_and_record(
     events: &[SessionLogEntry],
     policy: &CompressPolicy,
 ) -> RecordedCompaction {
-    let manifest = build_manifest(events, policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(events, policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     // The counts are the boundary's own evidence, written verbatim, so a
     // distinctive pair proves the wiring without depending on what a
     // summarizer happens to produce.

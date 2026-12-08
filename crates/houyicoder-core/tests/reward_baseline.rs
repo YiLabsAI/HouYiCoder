@@ -81,6 +81,7 @@ fn test_dry_run_structure() {
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         }),
         mk(SessionEvent::MemoryRecall {
             text: "lesson".into(),

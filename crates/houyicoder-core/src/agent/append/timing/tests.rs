@@ -7,11 +7,14 @@
 use crate::provider::test_support::FakeProvider;
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
-use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_protocol::cache_policy::PromptCacheFormat;
+use houyicoder_protocol::llm::{
+    CompletionRequest, CompletionResponse, ModelSettings, OutputItem, Usage,
+};
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
 
-use super::{BlockSpans, is_first_output};
+use super::{BlockSpans, RequestClock, is_first_output};
 use crate::agent::{Runner, ToolRegistry, runner_config::RunnerConfig};
 use houyicoder_protocol::llm::LlmEvent;
 use std::time::{Duration, Instant};
@@ -26,6 +29,52 @@ struct ModelStepTiming {
     decode_ms: Option<u64>,
     reasoning_ms: Option<u64>,
     response_ms: Option<u64>,
+    prepare_ms: Option<u64>,
+    headers_ms: Option<u64>,
+    request_bytes: Option<u64>,
+}
+
+/// A minimal request, for the clock tests that only measure around it.
+fn request() -> CompletionRequest {
+    CompletionRequest {
+        model: "test".into(),
+        instructions: String::new(),
+        dynamic_boundary: None,
+        input: Vec::new(),
+        tools: Vec::new(),
+        settings: ModelSettings::default(),
+        cache_breakpoints: Vec::new(),
+        cache_format: PromptCacheFormat::AutoPrefix,
+    }
+}
+
+/// A retry keeps the first attempt's preparation time, while the header wait
+/// and body size describe the attempt that actually left.
+#[test]
+fn test_request_clock_retry_scopes() {
+    let mut clock = RequestClock::start();
+    clock.note_sent(&request());
+    assert_eq!(clock.timing().headers_ms, None, "no event has arrived");
+    clock.first_event();
+    let first = clock.timing();
+    assert!(first.headers_ms.is_some());
+    assert!(first.request_bytes.is_some());
+
+    clock.note_sent(&request());
+    let retried = clock.timing();
+    assert_eq!(
+        retried.prepare_ms, first.prepare_ms,
+        "preparation is measured on the first attempt"
+    );
+    assert_eq!(
+        retried.headers_ms, None,
+        "a retry's header wait starts over"
+    );
+    clock.first_event();
+    assert!(
+        clock.timing().headers_ms.is_some(),
+        "the retry's own wait is recorded"
+    );
 }
 
 fn test_runner(provider: FakeProvider) -> Arc<Runner> {
@@ -62,6 +111,9 @@ fn timing_events(events: &[SessionLogEntry]) -> Vec<ModelStepTiming> {
                 total_ms,
                 ttft_ms,
                 decode_ms,
+                prepare_ms,
+                headers_ms,
+                request_bytes,
             } => Some(ModelStepTiming {
                 turn,
                 step,
@@ -70,6 +122,9 @@ fn timing_events(events: &[SessionLogEntry]) -> Vec<ModelStepTiming> {
                 decode_ms,
                 reasoning_ms,
                 response_ms,
+                prepare_ms,
+                headers_ms,
+                request_bytes,
             }),
             _ => None,
         })
@@ -108,6 +163,18 @@ async fn test_model_step_timing_appended() {
         ttft + decode <= first.total_ms,
         "ttft {ttft} + decode {decode} must not exceed the total {}",
         first.total_ms
+    );
+    assert!(
+        first.prepare_ms.is_some(),
+        "the host timed its own preparation before the request left"
+    );
+    assert!(
+        first.headers_ms.is_some(),
+        "the first response event arrived, so the wait for headers is measured"
+    );
+    assert!(
+        first.request_bytes.is_some_and(|bytes| bytes > 0),
+        "a request that left carries a measured body size: {first:?}"
     );
 }
 

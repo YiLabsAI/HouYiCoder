@@ -9,9 +9,13 @@ use houyicoder_api::provider::ModelProvider;
 use houyicoder_async::PFut;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
-use houyicoder_protocol::llm::{CompletionRequest, CompletionResponse, ModelSettings, OutputItem};
+use houyicoder_protocol::llm::{
+    CompletionRequest, CompletionResponse, ModelSettings, OutputItem, Usage,
+};
 
-use crate::agent::manifest::{HeuristicSummarizer, SummarizeError, Summarizer};
+use crate::agent::manifest::{
+    HeuristicSummarizer, SummarizeError, Summarizer, SummarizerSpend, SummaryOutcome,
+};
 use crate::agent::turn_group;
 #[cfg(test)]
 use futures::stream::iter;
@@ -64,7 +68,7 @@ impl Summarizer for LlmSummarizer {
         &'a self,
         events: &'a [SessionLogEntry],
         custom_instructions: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>> {
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
         if events.is_empty() {
             return Box::pin(async move { Err(SummarizeError::Empty) });
         }
@@ -80,6 +84,10 @@ impl Summarizer for LlmSummarizer {
                 }
                 _ => SUMMARIZER_INSTRUCTION.to_string(),
             };
+            // Each answered batch bills the session, so its usage adds to the
+            // pass's total even when a later batch falls back to the
+            // deterministic summarizer: the endpoint still ran.
+            let mut spend: Option<Usage> = None;
             let mut summaries: Vec<String> = Vec::with_capacity(batches.len());
             for batch in &batches {
                 let input = turn_group::assemble_model_input(batch, None);
@@ -97,37 +105,70 @@ impl Summarizer for LlmSummarizer {
                     cache_format: PromptCacheFormat::AutoPrefix,
                 };
                 match provider.complete(req).await {
-                    Ok(resp) => match extract_text(&resp) {
-                        Some(text) if !text.is_empty() => summaries.push(text),
-                        _ => {
-                            let fallback = HeuristicSummarizer.summarize(events, None).await;
-                            return fallback.map_err(|_| {
-                                SummarizeError::LlmFailed("no text in provider response".into())
-                            });
-                        }
-                    },
-                    Err(e) => {
-                        let fallback = HeuristicSummarizer.summarize(events, None).await;
-                        return fallback.map_err(|_| {
-                            SummarizeError::LlmFailed(format!("provider error: {e}"))
+                    Ok(resp) => {
+                        spend = Some(match spend {
+                            Some(prev) => prev.saturating_add(&resp.usage),
+                            None => resp.usage.clone(),
                         });
+                        match extract_text(&resp) {
+                            Some(text) if !text.is_empty() => summaries.push(text),
+                            _ => {
+                                return self
+                                    .fallback_text(events, spend, "no text in provider response")
+                                    .await;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let reason = format!("provider error: {e}");
+                        return self.fallback_text(events, spend, &reason).await;
                     }
                 }
             }
             if summaries.is_empty() {
                 return Err(SummarizeError::LlmFailed("no batches summarized".into()));
             }
-            if summaries.len() == 1 {
-                return summaries
+            let text = if summaries.len() == 1 {
+                summaries
                     .pop()
-                    .ok_or_else(|| SummarizeError::LlmFailed("no batches summarized".into()));
-            }
-            Ok(summaries.join("\n\n---\n\n"))
+                    .ok_or_else(|| SummarizeError::LlmFailed("no batches summarized".into()))?
+            } else {
+                summaries.join("\n\n---\n\n")
+            };
+            Ok(SummaryOutcome {
+                text,
+                spend: spend.map(|usage| SummarizerSpend {
+                    model: model.clone(),
+                    usage,
+                }),
+            })
         })
     }
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+impl LlmSummarizer {
+    /// Summarize deterministically after the provider failed or answered no
+    /// text. The spend measured so far still travels with the fallback text.
+    async fn fallback_text(
+        &self,
+        events: &[SessionLogEntry],
+        spend: Option<Usage>,
+        reason: &str,
+    ) -> Result<SummaryOutcome, SummarizeError> {
+        let fallback = HeuristicSummarizer.summarize(events, None).await;
+        fallback
+            .map(|outcome| SummaryOutcome {
+                text: outcome.text,
+                spend: spend.map(|usage| SummarizerSpend {
+                    model: self.model.clone(),
+                    usage,
+                }),
+            })
+            .map_err(|_| SummarizeError::LlmFailed(reason.to_string()))
     }
 }
 

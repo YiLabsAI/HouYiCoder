@@ -83,7 +83,9 @@ async fn test_tail_summarizes_older() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[5]), Disposition::Verbatim);
     assert_eq!(disposition_of(&manifest, ids[4]), Disposition::Summarized);
     assert_eq!(disposition_of(&manifest, ids[3]), Disposition::Summarized);
@@ -115,7 +117,9 @@ async fn test_large_result_keeps_round() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[1]), Disposition::Summarized);
     assert_eq!(disposition_of(&manifest, ids[2]), Disposition::Summarized);
     assert_eq!(
@@ -145,7 +149,9 @@ async fn test_large_verbatim_kept() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[2]), Disposition::Verbatim);
     assert_eq!(disposition_of(&manifest, ids[3]), Disposition::Verbatim);
     // thinking (a1) and its tool_use (c1) share a group — the
@@ -181,7 +187,9 @@ async fn test_pair_integral() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[1]), Disposition::Summarized);
     assert_eq!(disposition_of(&manifest, ids[2]), Disposition::Summarized);
     assert_eq!(disposition_of(&manifest, ids[4]), Disposition::Summarized);
@@ -195,7 +203,9 @@ async fn test_pair_integral() {
 #[tokio::test]
 async fn test_empty_events() {
     let policy = CompressPolicy::default();
-    let manifest = build_manifest(&[], &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&[], &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert!(manifest.plan.is_empty());
     assert!(manifest.summary.is_none());
 }
@@ -210,7 +220,9 @@ async fn test_keeps_all_when_few() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[0]), Disposition::Verbatim);
     assert_eq!(disposition_of(&manifest, ids[1]), Disposition::Verbatim);
     assert!(manifest.summary.is_none());
@@ -234,7 +246,9 @@ async fn test_orphan_result_kept() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[1]), Disposition::Summarized);
 }
 
@@ -251,7 +265,9 @@ async fn test_pending_call_in_group() {
         ev(s, ids[2], assistant("a1")),
     ];
     let policy = CompressPolicy::default();
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert!(manifest.plan.iter().any(|g| g.event_ids.contains(&ids[1])));
 }
 
@@ -272,7 +288,9 @@ async fn test_policy_knobs_affect_boundary() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &one_turn, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &one_turn, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[5]), Disposition::Verbatim);
     assert_eq!(disposition_of(&manifest, ids[4]), Disposition::Summarized);
 
@@ -281,7 +299,9 @@ async fn test_policy_knobs_affect_boundary() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &two_turns, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &two_turns, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[4]), Disposition::Verbatim);
     assert_eq!(disposition_of(&manifest, ids[3]), Disposition::Summarized);
 
@@ -290,7 +310,9 @@ async fn test_policy_knobs_affect_boundary() {
         preserve_recent_tokens: 1,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &shrink, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &shrink, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert_eq!(disposition_of(&manifest, ids[5]), Disposition::Verbatim);
     assert_eq!(disposition_of(&manifest, ids[4]), Disposition::Summarized);
 }
@@ -302,9 +324,9 @@ async fn test_heuristic_summarizer_nonempty() {
         ev(s, EventId::new(), user("hi")),
         ev(s, EventId::new(), assistant("hello")),
     ];
-    let summary = HeuristicSummarizer.summarize(&events, None).await.unwrap();
-    assert!(!summary.is_empty());
-    assert!(summary.contains("1"));
+    let outcome = HeuristicSummarizer.summarize(&events, None).await.unwrap();
+    assert!(!outcome.text.is_empty());
+    assert!(outcome.text.contains("1"));
 }
 
 #[test]

@@ -578,6 +578,7 @@ fn test_compaction_keeps_dedup() {
             cache_read_reported: false,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     );
     let legacy_recap = new_entry(

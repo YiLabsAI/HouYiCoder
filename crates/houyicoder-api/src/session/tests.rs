@@ -40,6 +40,7 @@ fn turn_usage(model: &str) -> SessionLogEntry {
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     }
 }
@@ -195,6 +196,7 @@ fn test_unmeasured_recovery_skipped() {
         cache_read_reported: false,
         cache_write_reported: false,
         cas_recorded: true,
+        compaction: false,
     };
     let unmeasured = stub(true);
     assert!(super::is_unmeasured_recovery_usage(&unmeasured));

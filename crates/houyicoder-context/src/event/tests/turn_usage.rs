@@ -42,6 +42,7 @@ fn test_effort_absent_defaults_none() {
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     );
     let json = serde_json::to_string(&e).expect("serialize");
@@ -80,6 +81,7 @@ fn test_usage_effort_round_trips() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         );
         let json = serde_json::to_string(&e).expect("serialize");
@@ -112,6 +114,7 @@ fn test_flags_absent_read_unreported() {
             cache_read_reported: true,
             cache_write_reported: true,
             cas_recorded: false,
+            compaction: false,
         },
     );
     let json = serde_json::to_string(&e).expect("serialize");
@@ -161,6 +164,7 @@ fn test_cas_absent_reads_untracked() {
             cache_read_reported: false,
             cache_write_reported: false,
             cas_recorded: true,
+            compaction: false,
         },
     );
     let json = serde_json::to_string(&e).expect("serialize");
@@ -170,6 +174,44 @@ fn test_cas_absent_reads_untracked() {
     match back.event {
         SessionEvent::TurnUsage { cas_recorded, .. } => {
             assert!(!cas_recorded, "absent field reads as untracked");
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// An old log entry that predates the compaction marker still deserializes:
+/// its calls read as turn calls, which is what they were.
+#[test]
+fn test_compaction_absent_reads_turn() {
+    let s = SessionId::new();
+    let e = event(
+        s,
+        EventId::new(),
+        SessionEvent::TurnUsage {
+            turn: 1,
+            call_in_turn: 1,
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            model: "test".into(),
+            recovery: false,
+            effort: None,
+            input_reported: true,
+            cache_read_reported: true,
+            cache_write_reported: false,
+            cas_recorded: false,
+            compaction: true,
+        },
+    );
+    let json = serde_json::to_string(&e).expect("serialize");
+    let legacy = json.replace(r#","compaction":true"#, "");
+    assert!(!legacy.contains("compaction"), "field stripped: {legacy}");
+    let back: SessionLogEntry = serde_json::from_str(&legacy).expect("deserialize");
+    match back.event {
+        SessionEvent::TurnUsage { compaction, .. } => {
+            assert!(!compaction, "absent marker reads as an in-turn call");
         }
         _ => unreachable!(),
     }

@@ -36,6 +36,7 @@ use serde_json::Value;
 use super::compaction::CompactionOutcome;
 use super::hook::CompactTrigger;
 use super::hook::{HookEvent, wire::HookOutcome};
+use super::manifest::SummarizerSpend;
 use super::{CompletionResponse, RunError, RunOutcome, RunResult, Runner};
 use std::env::var;
 use std::sync::atomic::Ordering;
@@ -527,6 +528,7 @@ impl Runner {
                     cache_read_reported: usage.provenance.cache_read_reported,
                     cache_write_reported: usage.provenance.cache_write_reported,
                     cas_recorded: true,
+                    compaction: false,
                 },
             ))
             .await?;
@@ -557,6 +559,46 @@ impl Runner {
                 .prompt_hash()
                 .map(|fp| (fp, now_millis()));
         }
+        Ok(())
+    }
+
+    /// Append the provider spend of a compaction pass. The record is a
+    /// TurnUsage with the compaction marker, so the session account counts it
+    /// while per-turn figures and cache-liveness detection stay untouched: the
+    /// pass is not a call inside a turn and must not advance the turn's cache
+    /// baseline.
+    pub(crate) async fn append_compaction_usage(
+        &self,
+        session: SessionId,
+        spend: &SummarizerSpend,
+    ) -> Result<(), RunError> {
+        let (turn, call_in_turn) = match self.observability.lock() {
+            Ok(ol) => ol.turn_coords(),
+            Err(_) => (0, 0),
+        };
+        let usage = &spend.usage;
+        self.store
+            .append(new_event(
+                session,
+                SessionEvent::TurnUsage {
+                    turn,
+                    call_in_turn,
+                    input_tokens: usage.input_tokens as u64,
+                    output_tokens: usage.output_tokens as u64,
+                    cache_read_input_tokens: usage.cache_read_input_tokens as u64,
+                    cache_write_input_tokens: usage.cache_write_input_tokens as u64,
+                    reasoning_tokens: usage.reasoning_tokens as u64,
+                    model: spend.model.clone(),
+                    recovery: false,
+                    effort: None,
+                    input_reported: usage.provenance.input_reported,
+                    cache_read_reported: usage.provenance.cache_read_reported,
+                    cache_write_reported: usage.provenance.cache_write_reported,
+                    cas_recorded: true,
+                    compaction: true,
+                },
+            ))
+            .await?;
         Ok(())
     }
 

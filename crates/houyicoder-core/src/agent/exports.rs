@@ -24,7 +24,8 @@ pub use crate::agent::hook::{
     HookVerdict, ToolResult, combine_verdicts,
 };
 pub use crate::agent::manifest::{
-    CompressPolicy, HeuristicSummarizer, SummarizeError, Summarizer, build_manifest,
+    CompressPolicy, HeuristicSummarizer, ManifestBuild, SummarizeError, Summarizer,
+    SummarizerSpend, SummaryOutcome, build_manifest,
 };
 pub use crate::agent::memory::{MemoryGateState, MemoryGates, MemoryRuntime, render_child_memory};
 pub use crate::agent::prompt::SystemPrompt;

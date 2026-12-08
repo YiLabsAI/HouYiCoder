@@ -13,6 +13,7 @@ use houyicoder_context::TurnGroup;
 use houyicoder_context::{
     CheckpointId, CheckpointManifest, Disposition, SessionEvent, SessionLogEntry,
 };
+use houyicoder_protocol::llm::Usage;
 use std::any::Any;
 use std::collections::HashSet;
 use std::error::Error;
@@ -64,6 +65,33 @@ impl Display for SummarizeError {
 
 impl Error for SummarizeError {}
 
+/// The provider spend of one summarization pass, with the model that billed
+/// it. The summarizer calls an endpoint outside the turn loop, so the cost
+/// travels with the result and the caller records it against the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummarizerSpend {
+    pub model: String,
+    pub usage: Usage,
+}
+
+/// What a summarization pass produced: the text, and the provider spend when
+/// the pass called an endpoint. Heuristic summarization is free, so its spend
+/// is None.
+#[derive(Debug, Clone)]
+pub struct SummaryOutcome {
+    pub text: String,
+    pub spend: Option<SummarizerSpend>,
+}
+
+/// A built manifest together with the spend of the summarize pass that
+/// produced its summary. The caller records that spend against the session,
+/// because the pass runs outside the turn loop and no turn would carry it.
+#[derive(Debug, Clone)]
+pub struct ManifestBuild {
+    pub manifest: CheckpointManifest,
+    pub summary_spend: Option<SummarizerSpend>,
+}
+
 /// Produces summary text for events assigned a Summarized disposition.
 pub trait Summarizer: Send + Sync + Any {
     /// Summarize the folded events. Provider-backed implementations may merge
@@ -72,7 +100,7 @@ pub trait Summarizer: Send + Sync + Any {
         &'a self,
         events: &'a [SessionLogEntry],
         custom_instructions: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>>;
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>>;
 
     /// Type introspection for wiring verification (the composition root
     /// asserts the production runner carries an LlmSummarizer, not the
@@ -93,7 +121,7 @@ impl Summarizer for HeuristicSummarizer {
         &'a self,
         events: &'a [SessionLogEntry],
         _custom_instructions: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>> {
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
         if events.is_empty() {
             return Box::pin(async move { Err(SummarizeError::Empty) });
         }
@@ -103,9 +131,10 @@ impl Summarizer for HeuristicSummarizer {
             .count();
         let count = events.len();
         Box::pin(async move {
-            Ok(format!(
-                "Earlier conversation context ({turns} turns, {count} events)."
-            ))
+            Ok(SummaryOutcome {
+                text: format!("Earlier conversation context ({turns} turns, {count} events)."),
+                spend: None,
+            })
         })
     }
 
@@ -159,7 +188,7 @@ pub async fn build_manifest(
     policy: &CompressPolicy,
     summarizer: &dyn Summarizer,
     custom_instructions: Option<&str>,
-) -> CheckpointManifest {
+) -> ManifestBuild {
     let session = events.first().map(|e| e.session).unwrap_or_default();
     let last_event = events.last().map(|e| e.id).unwrap_or_default();
     let ts = SystemTime::now()
@@ -209,6 +238,7 @@ pub async fn build_manifest(
         })
         .map(|(e, _)| e)
         .collect();
+    let mut summary_spend = None;
     let summary = if folded.is_empty() {
         None
     } else {
@@ -217,14 +247,19 @@ pub async fn build_manifest(
             .summarize(&folded_owned, custom_instructions)
             .await
         {
-            Ok(text) => Some(text),
+            Ok(outcome) => {
+                summary_spend = outcome.spend;
+                Some(outcome.text)
+            }
             Err(SummarizeError::Empty) => None,
             Err(SummarizeError::LlmFailed(_)) => {
-                // Preserve progress when provider summarization fails.
+                // Preserve progress when provider summarization fails. A
+                // failed pass reports no usage, so no spend is recorded.
                 HeuristicSummarizer
                     .summarize(&folded_owned, custom_instructions)
                     .await
                     .ok()
+                    .map(|outcome| outcome.text)
             }
         }
     };
@@ -238,13 +273,16 @@ pub async fn build_manifest(
         "manifest groups do not cover every non-delta event"
     );
 
-    CheckpointManifest {
-        id: CheckpointId::new(),
-        session,
-        last_event,
-        summary,
-        plan,
-        ts,
+    ManifestBuild {
+        manifest: CheckpointManifest {
+            id: CheckpointId::new(),
+            session,
+            last_event,
+            summary,
+            plan,
+            ts,
+        },
+        summary_spend,
     }
 }
 

@@ -57,6 +57,11 @@ pub(in crate::trajectory) fn apply_turn_boundary(
                 during_previous,
             })));
         }
+        // A compaction pass is not a turn call: it neither switches the turn's
+        // model nor advances the last in-turn usage a boundary reads.
+        SessionEvent::TurnUsage {
+            compaction: true, ..
+        } => return false,
         SessionEvent::TurnUsage { model, .. } => {
             if !model.is_empty() {
                 if let Some((prev, _)) = last_usage.as_ref()

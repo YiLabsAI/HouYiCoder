@@ -14,7 +14,8 @@ use houyicoder_core::agent::RunError;
 use houyicoder_core::agent::RunOutcome;
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{
-    CompactionOutcome, ConversationSearchTool, Runner, SummarizeError, Summarizer, ToolRegistry,
+    CompactionOutcome, ConversationSearchTool, Runner, SummarizeError, Summarizer, SummaryOutcome,
+    ToolRegistry,
 };
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::{
@@ -278,12 +279,12 @@ impl Summarizer for FixedSummarizer {
         &'a self,
         events: &'a [SessionLogEntry],
         _custom: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>> {
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
         if events.is_empty() {
             return Box::pin(async move { Err(SummarizeError::Empty) });
         }
         let text = self.text.clone();
-        Box::pin(async move { Ok(text) })
+        Box::pin(async move { Ok(SummaryOutcome { text, spend: None }) })
     }
 
     fn as_any(&self) -> &dyn Any {

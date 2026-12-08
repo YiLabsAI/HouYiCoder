@@ -580,6 +580,7 @@ fn test_event_variants_round_trip() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
         event(
@@ -773,6 +774,9 @@ fn test_timing_and_clear_events() {
         decode_ms: Some(900),
         reasoning_ms: Some(400),
         response_ms: Some(500),
+        prepare_ms: Some(12),
+        headers_ms: Some(80),
+        request_bytes: Some(4096),
     };
     let e1 = event(s, EventId::new(), timing);
     let json1 = serde_json::to_string(&e1).expect("serialize");
@@ -789,6 +793,50 @@ fn test_timing_and_clear_events() {
     assert!(json2.contains("\"prior_turn\":2"));
     let back2: SessionLogEntry = serde_json::from_str(&json2).expect("deserialize");
     assert_eq!(back2, e2);
+}
+
+/// A timing record written before the request-side fields existed still
+/// deserializes: each reads as unknown, never as a measured zero.
+#[test]
+fn test_timing_legacy_reads_unknown() {
+    let s = SessionId::new();
+    let e = event(
+        s,
+        EventId::new(),
+        SessionEvent::ModelStepTiming {
+            turn: 1,
+            step: 0,
+            total_ms: 1_000,
+            ttft_ms: Some(200),
+            decode_ms: Some(800),
+            reasoning_ms: None,
+            response_ms: None,
+            prepare_ms: Some(12),
+            headers_ms: Some(80),
+            request_bytes: Some(4_096),
+        },
+    );
+    let json = serde_json::to_string(&e).expect("serialize");
+    let legacy = json
+        .replace(r#","prepare_ms":12"#, "")
+        .replace(r#","headers_ms":80"#, "")
+        .replace(r#","request_bytes":4096"#, "");
+    assert!(!legacy.contains("prepare_ms"), "field stripped: {legacy}");
+    let back: SessionLogEntry = serde_json::from_str(&legacy).expect("deserialize");
+    let SessionEvent::ModelStepTiming {
+        prepare_ms,
+        headers_ms,
+        request_bytes,
+        ..
+    } = back.event
+    else {
+        panic!("expected ModelStepTiming");
+    };
+    assert_eq!(
+        (prepare_ms, headers_ms, request_bytes),
+        (None, None, None),
+        "an old record leaves the request-side figures unknown"
+    );
 }
 
 #[test]
@@ -944,6 +992,9 @@ fn test_timing_spans_absent_unknown() {
             decode_ms: Some(900),
             reasoning_ms: None,
             response_ms: None,
+            prepare_ms: None,
+            headers_ms: None,
+            request_bytes: None,
         },
     );
     let json = serde_json::to_string(&event).expect("serialize");

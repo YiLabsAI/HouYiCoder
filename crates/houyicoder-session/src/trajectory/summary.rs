@@ -480,6 +480,7 @@ impl TrajectorySummaryState {
             cache_read_reported,
             cache_write_reported,
             cas_recorded,
+            compaction,
             model,
             ..
         } = event
@@ -494,6 +495,7 @@ impl TrajectorySummaryState {
             }
             return;
         }
+        // A compaction pass bills the session, not the turn it sits beside.
         self.fold_usage(
             *input_tokens,
             *output_tokens,
@@ -504,6 +506,7 @@ impl TrajectorySummaryState {
                 cache_write_reported: *cache_write_reported,
             },
             model,
+            !*compaction,
         );
     }
 
@@ -514,8 +517,9 @@ impl TrajectorySummaryState {
         cache_read: u64,
         provenance: UsageProvenance,
         model: &str,
+        counts_toward_turn: bool,
     ) {
-        self.open_turn_has_usage = true;
+        self.open_turn_has_usage |= counts_toward_turn;
         self.input_tokens = self.input_tokens.saturating_add(input);
         self.output_tokens = self.output_tokens.saturating_add(output);
         self.cache_read_tokens = self.cache_read_tokens.saturating_add(cache_read);
@@ -523,9 +527,10 @@ impl TrajectorySummaryState {
             Some(folded) => folded.merge(provenance),
             None => provenance,
         });
-        // Decode speed is measured against the tokens the model produced,
-        // which is what the output count reports.
-        self.decode_tokens = self.decode_tokens.saturating_add(output);
+        if counts_toward_turn {
+            // Decode speed divides by the tokens the model produced.
+            self.decode_tokens = self.decode_tokens.saturating_add(output);
+        }
         if !model.is_empty() {
             self.models.insert(Arc::from(model));
         }

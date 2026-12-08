@@ -18,7 +18,9 @@ use crate::agent::{RequestInferenceConfig, RunError, Runner, new_event, obs_wire
 use houyicoder_api::agent_event::LivenessPhase;
 
 use super::stream_fold;
-use crate::agent::append::timing::{BlockSpans, is_first_output};
+use crate::agent::append::timing::{
+    BlockSpans, ModelStepTimingFields, RequestClock, is_first_output,
+};
 use crate::agent::apply_effort_settings;
 use crate::agent::compaction::pre_flight_threshold;
 use crate::agent::resolve_applied_effort;
@@ -174,6 +176,7 @@ impl Runner {
         const MAX_LENGTH_RETRIES: u32 = 3;
         let mut length_retries = 0u32;
         let mut call = TurnCall::started();
+        let mut request_clock = RequestClock::start();
         'outer: loop {
             let snapshot = self.store.current_view(session).await?;
             // A model switch must invalidate the cached prefix before context
@@ -254,6 +257,8 @@ impl Runner {
                             p = self.compress(session) => p?,
                         };
                         if progress {
+                            // Time the rebuilt request, not the compaction.
+                            request_clock = RequestClock::start();
                             continue 'outer;
                         }
                     }
@@ -285,6 +290,7 @@ impl Runner {
                         return Err(RunError::ContextOverflowNoProgress);
                     }
                     overflow_retries += 1;
+                    request_clock = RequestClock::start();
                     continue 'outer;
                 }
             }
@@ -336,6 +342,7 @@ impl Runner {
             // transport retries inside the first-event loop (without_retries
             // would split those off — deferred, passed 0).
             let api_start = Instant::now();
+            request_clock.note_sent(&request);
             tracing::debug!(
                 attempt = attempts,
                 overflow_retries,
@@ -350,6 +357,7 @@ impl Runner {
                     _ = turn_token.cancelled() => return Ok(call),
                     item = stream.next() => match item {
                         Some(Ok(ev)) => {
+                            request_clock.first_event();
                             tracing::debug!(elapsed = ?api_start.elapsed(), "first event received");
                             break Some(ev);
                         }
@@ -416,9 +424,9 @@ impl Runner {
                                 return Err(RunError::ContextOverflowNoProgress);
                             }
                             overflow_retries += 1;
-                            // Re-announce skills: the compact folded the
-                            // listing out; the scan resets and re-surfaces it.
+                            // Re-announce skills: the compact folded the listing out.
                             self.inject_skill_listing_and_body(session).await?;
+                            request_clock = RequestClock::start();
                             continue 'outer;
                         }
                         Some(Err(e)) => return Err(RunError::ProviderFatal(e)),
@@ -440,6 +448,7 @@ impl Runner {
                 }
             };
 
+            let request_timing = request_clock.timing();
             let mut state = StreamFold::default();
             let mut first_token_elapsed: Option<u64> = None;
             let mut blocks = BlockSpans::default();
@@ -598,11 +607,14 @@ impl Runner {
                 if let Err(e) = self
                     .append_model_step_timing(
                         session,
-                        total_dur_ms,
-                        first_token_elapsed,
-                        decode_dur_ms,
-                        reasoning_ms,
-                        response_ms,
+                        ModelStepTimingFields {
+                            total_ms: total_dur_ms,
+                            ttft_ms: first_token_elapsed,
+                            decode_ms: decode_dur_ms,
+                            reasoning_ms,
+                            response_ms,
+                            request: request_timing,
+                        },
                     )
                     .await
                 {
@@ -672,11 +684,14 @@ impl Runner {
             if let Err(e) = self
                 .append_model_step_timing(
                     session,
-                    total_dur_ms,
-                    first_token_elapsed,
-                    decode_dur_ms,
-                    reasoning_ms,
-                    response_ms,
+                    ModelStepTimingFields {
+                        total_ms: total_dur_ms,
+                        ttft_ms: first_token_elapsed,
+                        decode_ms: decode_dur_ms,
+                        reasoning_ms,
+                        response_ms,
+                        request: request_timing,
+                    },
                 )
                 .await
             {

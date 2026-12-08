@@ -36,7 +36,7 @@ use crate::snapshot::UndoStack;
 use houyicoder_api::session::TrajectoryPages;
 use houyicoder_api::session::TrajectoryPosition;
 use houyicoder_api::session::last_clear_index;
-use houyicoder_api::session::recorded_turn_usage;
+use houyicoder_api::session::{is_compaction_usage, recorded_turn_usage};
 use houyicoder_api::skill::SkillSnapshot;
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use seed::SeedState;
@@ -160,7 +160,9 @@ impl UsageAccumulator {
                 continue;
             };
             self.cumulative = self.cumulative.saturating_add(&turn);
-            self.last_input_tokens = turn.input_tokens;
+            if !is_compaction_usage(&entry.event) {
+                self.last_input_tokens = turn.input_tokens;
+            }
         }
     }
 

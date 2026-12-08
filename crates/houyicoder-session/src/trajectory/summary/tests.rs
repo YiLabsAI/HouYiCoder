@@ -32,6 +32,7 @@ fn usage(ts: u64, input: u64, output: u64, model: &str) -> SessionLogEntry {
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     )
 }
@@ -47,6 +48,9 @@ fn timing(ts: u64, total_ms: u64, ttft_ms: u64, decode_ms: u64) -> SessionLogEnt
             decode_ms: Some(decode_ms),
             reasoning_ms: None,
             response_ms: None,
+            prepare_ms: None,
+            headers_ms: None,
+            request_bytes: None,
         },
     )
 }
@@ -133,6 +137,84 @@ fn test_totals_fold() {
     assert_eq!(summary.models_used, 1);
     assert_eq!(summary.single_model.as_deref(), Some("m"));
     assert_eq!(summary.duration_ms, 30);
+}
+
+/// The spend of a compaction pass, written by the runner between turns.
+fn compaction_spend(ts: u64, input: u64, output: u64) -> SessionLogEntry {
+    entry(
+        ts,
+        SessionEvent::TurnUsage {
+            turn: 0,
+            call_in_turn: 0,
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            model: "compact-model".into(),
+            recovery: false,
+            effort: None,
+            input_reported: true,
+            cache_read_reported: false,
+            cache_write_reported: false,
+            cas_recorded: true,
+            compaction: true,
+        },
+    )
+}
+
+/// A compaction pass bills the session's account: its tokens join the same
+/// totals the model calls report.
+#[test]
+fn test_compaction_spend_joins_account() {
+    let events = vec![
+        entry(0, SessionEvent::UserInput { text: "a".into() }),
+        usage(9, 100, 20, "m"),
+        compaction_spend(10, 900, 40),
+        entry(
+            20,
+            SessionEvent::RunCompleted {
+                ms: Some(1),
+                outcome: None,
+            },
+        ),
+    ];
+    let summary = fold(&events);
+    assert_eq!(
+        summary.usage.input_tokens, 1000,
+        "the pass's input adds to the session account"
+    );
+    assert_eq!(summary.usage.output_tokens, 60, "and its output");
+    assert!(
+        summary.usage.totals_known,
+        "the measured call keeps the totals a real figure"
+    );
+}
+
+/// A compaction pass is not a call inside a turn, so it does not stand in for
+/// a turn that reached its end without reporting usage.
+#[test]
+fn test_lone_compaction_spend_unknown() {
+    let events = vec![
+        entry(0, SessionEvent::UserInput { text: "a".into() }),
+        compaction_spend(4, 900, 40),
+        entry(
+            10,
+            SessionEvent::RunCompleted {
+                ms: Some(1),
+                outcome: None,
+            },
+        ),
+    ];
+    let summary = fold(&events);
+    assert_eq!(
+        summary.usage.input_tokens, 900,
+        "the spend is still counted"
+    );
+    assert!(
+        !summary.usage.totals_known,
+        "the turn never reported its own usage"
+    );
 }
 
 /// A turn that reaches its end without usage leaves the session total a lower
@@ -1284,6 +1366,7 @@ fn test_recovery_stub_keeps_share() {
                 cache_read_reported: false,
                 cache_write_reported: false,
                 cas_recorded: true,
+                compaction: false,
             },
         ),
         usage(2, 1_000, 100, "m"),

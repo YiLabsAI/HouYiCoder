@@ -21,7 +21,7 @@ use crate::agent::multi_agent::registry::IsolationMode;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{
     Hook, HookContext, HookError, HookEvent, HookRegistry, HookSource, HookVerdict, SummarizeError,
-    Summarizer, ToolRegistry,
+    Summarizer, SummaryOutcome, ToolRegistry,
 };
 use crate::provider::test_support::FakeProvider;
 use houyicoder_async::bus::MessageBus;
@@ -783,9 +783,9 @@ impl Summarizer for FixedText {
         &'a self,
         _events: &'a [SessionLogEntry],
         _custom_instructions: Option<&'a str>,
-    ) -> PFut<'a, Result<String, SummarizeError>> {
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
         let text = self.0.to_string();
-        Box::pin(async move { Ok(text) })
+        Box::pin(async move { Ok(SummaryOutcome { text, spend: None }) })
     }
 
     fn as_any(&self) -> &dyn Any {

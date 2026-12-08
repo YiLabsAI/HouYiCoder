@@ -88,6 +88,7 @@ fn usage_events(sid: SessionId) -> Vec<SessionLogEntry> {
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         }),
     ]
 }

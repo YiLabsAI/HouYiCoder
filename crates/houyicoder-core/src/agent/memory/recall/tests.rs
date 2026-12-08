@@ -150,7 +150,9 @@ async fn test_planner_folds_recall() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let disp = manifest
         .plan
         .iter()

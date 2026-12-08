@@ -9,6 +9,7 @@ use houyicoder_context::{EventId, SessionId};
 use houyicoder_protocol::llm::{ProviderError, Usage};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn ev(session: SessionId, id: EventId, kind: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {
@@ -82,8 +83,112 @@ async fn test_llm_summarizer_produces_summary() {
         ev(s, EventId::new(), assistant("working on it")),
         ev(s, EventId::new(), assistant("done")),
     ];
-    let summary = summarizer.summarize(&events, None).await.unwrap();
-    assert!(summary.contains("summary"));
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(outcome.text.contains("summary"));
+}
+
+/// Every answered batch bills the endpoint, so the pass reports the summed
+/// usage with the model that ran it. Without this the compaction call spends
+/// tokens no session record accounts for.
+#[tokio::test]
+async fn test_llm_summarizer_reports_spend() {
+    let resp = |input: u32, output: u32| CompletionResponse {
+        output: vec![OutputItem::Text { text: "s".into() }],
+        usage: Usage {
+            input_tokens: input,
+            output_tokens: output,
+            ..Usage::default()
+        },
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![
+        resp(10, 1),
+        resp(20, 2),
+        resp(30, 3),
+    ]));
+    let mut summarizer = LlmSummarizer::new(provider, "test".into());
+    // A one-token budget splits the three events into three batches.
+    summarizer.batch_token_limit = 1;
+    let s = SessionId::new();
+    let events = vec![
+        ev(s, EventId::new(), user("do the task")),
+        ev(s, EventId::new(), assistant("working on it")),
+        ev(s, EventId::new(), assistant("done")),
+    ];
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    let spend = outcome.spend.expect("the pass called the endpoint");
+    assert_eq!(spend.model, "test", "the model that billed is carried");
+    assert_eq!(
+        spend.usage.input_tokens, 60,
+        "every batch's input adds to the pass"
+    );
+    assert_eq!(
+        spend.usage.output_tokens, 6,
+        "and every batch's output adds"
+    );
+}
+
+/// A pass whose first batch answered still reports the spend it incurred when
+/// a later batch fails and the deterministic fallback takes over. Without
+/// this the first call's tokens would vanish from the account.
+#[tokio::test]
+async fn test_llm_summarizer_keeps_spend() {
+    struct HalfProvider {
+        calls: AtomicUsize,
+    }
+    impl ModelProvider for HalfProvider {
+        fn complete(
+            &self,
+            _req: CompletionRequest,
+        ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+            let first = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
+            Box::pin(async move {
+                if first {
+                    Ok(CompletionResponse {
+                        output: vec![OutputItem::Text { text: "s".into() }],
+                        usage: Usage {
+                            input_tokens: 10,
+                            output_tokens: 1,
+                            ..Usage::default()
+                        },
+                        model: "test".into(),
+                        finish_reason: None,
+                    })
+                } else {
+                    Err(ProviderError::Unknown("second batch failed".into()))
+                }
+            })
+        }
+        fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+            Box::pin(iter(Vec::new()))
+        }
+        fn capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities::default()
+        }
+    }
+    let provider: Arc<dyn ModelProvider> = Arc::new(HalfProvider {
+        calls: AtomicUsize::new(0),
+    });
+    let mut summarizer = LlmSummarizer::new(provider, "test".into());
+    // A one-token budget splits the three events into three batches: the
+    // first answers, the second fails.
+    summarizer.batch_token_limit = 1;
+    let s = SessionId::new();
+    let events = vec![
+        ev(s, EventId::new(), user("do the task")),
+        ev(s, EventId::new(), assistant("working on it")),
+        ev(s, EventId::new(), assistant("done")),
+    ];
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(
+        outcome.text.contains("Earlier conversation"),
+        "the deterministic fallback took over: {}",
+        outcome.text
+    );
+    let spend = outcome.spend.expect("the answered batch billed");
+    assert_eq!(spend.usage.input_tokens, 10, "the answered batch's input");
+    assert_eq!(spend.usage.output_tokens, 1, "and its output");
 }
 
 /// A provider that records each request it receives and answers with one
@@ -182,8 +287,11 @@ async fn test_llm_summarizer_fallback_error() {
         ev(s, EventId::new(), user("hi")),
         ev(s, EventId::new(), assistant("hello")),
     ];
-    let summary = summarizer.summarize(&events, None).await.unwrap();
-    assert!(!summary.is_empty(), "heuristic fallback must produce text");
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(
+        !outcome.text.is_empty(),
+        "heuristic fallback must produce text"
+    );
 }
 
 #[tokio::test]
@@ -206,11 +314,11 @@ async fn test_llm_summarizer_merges_instructions() {
         ev(s, EventId::new(), user("do the task")),
         ev(s, EventId::new(), assistant("working on it")),
     ];
-    let summary = summarizer
+    let outcome = summarizer
         .summarize(&events, Some("focus on the API design"))
         .await
         .unwrap();
-    assert!(summary.contains("merged summary"));
+    assert!(outcome.text.contains("merged summary"));
 }
 
 /// Empty custom instructions fall to the default instruction branch.
@@ -223,8 +331,8 @@ async fn test_llm_summarizer_empty_instructions() {
         ev(s, EventId::new(), user("hi")),
         ev(s, EventId::new(), assistant("hello")),
     ];
-    let summary = summarizer.summarize(&events, Some("")).await.unwrap();
-    assert!(summary.contains("summary"));
+    let outcome = summarizer.summarize(&events, Some("")).await.unwrap();
+    assert!(outcome.text.contains("summary"));
 }
 
 /// A provider that returns a response with no text output triggers the
@@ -244,8 +352,8 @@ async fn test_llm_fallback_no_text() {
         ev(s, EventId::new(), user("hi")),
         ev(s, EventId::new(), assistant("hello")),
     ];
-    let summary = summarizer.summarize(&events, None).await.unwrap();
-    assert!(!summary.is_empty(), "heuristic fallback on no-text");
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(!outcome.text.is_empty(), "heuristic fallback on no-text");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Durable model-step timing events: time to first token and decode time.
 
 use houyicoder_context::{SessionEvent, SessionId};
-use houyicoder_protocol::llm::LlmEvent;
+use houyicoder_protocol::llm::{CompletionRequest, LlmEvent};
 
 use super::{RunError, Runner};
 use crate::agent::append::new_event;
@@ -104,6 +104,81 @@ impl BlockSpans {
     }
 }
 
+/// The request-side figures of one model step: what the host spent preparing
+/// the request, the wait for its first response event, and the body size.
+#[derive(Clone, Copy)]
+pub(crate) struct RequestTiming {
+    pub(crate) prepare_ms: Option<u64>,
+    pub(crate) headers_ms: Option<u64>,
+    pub(crate) request_bytes: Option<u64>,
+}
+
+/// Request-side timing for one model step. Started at the turn's beginning,
+/// it notes the request leaving and the first response event, measuring the
+/// host's own preparation on the first attempt only. A compaction the turn
+/// triggers restarts it, so a summarizer round trip is not counted as the
+/// request's preparation.
+pub(crate) struct RequestClock {
+    started: Instant,
+    sent_at: Option<Instant>,
+    prepare_ms: Option<u64>,
+    headers_ms: Option<u64>,
+    request_bytes: Option<u64>,
+}
+
+impl RequestClock {
+    /// Start the clock at the turn's beginning.
+    pub(crate) fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            sent_at: None,
+            prepare_ms: None,
+            headers_ms: None,
+            request_bytes: None,
+        }
+    }
+
+    /// Note the request sent. Preparation is measured once, on the first
+    /// attempt; the wait and the body size describe the attempt that left, so
+    /// a retry clears the previous attempt's header wait.
+    pub(crate) fn note_sent(&mut self, request: &CompletionRequest) {
+        let now = Instant::now();
+        if self.prepare_ms.is_none() {
+            self.prepare_ms = Some(now.saturating_duration_since(self.started).as_millis() as u64);
+        }
+        self.sent_at = Some(now);
+        self.headers_ms = None;
+        self.request_bytes = serde_json::to_vec(request).ok().map(|b| b.len() as u64);
+    }
+
+    /// Note the first response event arriving.
+    pub(crate) fn first_event(&mut self) {
+        if self.headers_ms.is_none() {
+            self.headers_ms = self.sent_at.map(|at| at.elapsed().as_millis() as u64);
+        }
+    }
+
+    /// The figures measured so far.
+    pub(crate) fn timing(&self) -> RequestTiming {
+        RequestTiming {
+            prepare_ms: self.prepare_ms,
+            headers_ms: self.headers_ms,
+            request_bytes: self.request_bytes,
+        }
+    }
+}
+
+/// The measured fields of one model-step timing record. A struct rather than
+/// a long parameter list keeps the call sites named at the field.
+pub(crate) struct ModelStepTimingFields {
+    pub(crate) total_ms: u64,
+    pub(crate) ttft_ms: Option<u64>,
+    pub(crate) decode_ms: Option<u64>,
+    pub(crate) reasoning_ms: Option<u64>,
+    pub(crate) response_ms: Option<u64>,
+    pub(crate) request: RequestTiming,
+}
+
 impl Runner {
     /// Append model step timing for latency analysis.
     ///
@@ -113,11 +188,7 @@ impl Runner {
     pub(crate) async fn append_model_step_timing(
         &self,
         session: SessionId,
-        total_ms: u64,
-        ttft_ms: Option<u64>,
-        decode_ms: Option<u64>,
-        reasoning_ms: Option<u64>,
-        response_ms: Option<u64>,
+        timing: ModelStepTimingFields,
     ) -> Result<(), RunError> {
         let (turn, step) = match self.observability.lock() {
             Ok(ol) => ol.turn_coords(),
@@ -129,11 +200,14 @@ impl Runner {
                 SessionEvent::ModelStepTiming {
                     turn,
                     step,
-                    total_ms,
-                    ttft_ms,
-                    decode_ms,
-                    reasoning_ms,
-                    response_ms,
+                    total_ms: timing.total_ms,
+                    ttft_ms: timing.ttft_ms,
+                    decode_ms: timing.decode_ms,
+                    reasoning_ms: timing.reasoning_ms,
+                    response_ms: timing.response_ms,
+                    prepare_ms: timing.request.prepare_ms,
+                    headers_ms: timing.request.headers_ms,
+                    request_bytes: timing.request.request_bytes,
                 },
             ))
             .await?;

@@ -64,6 +64,7 @@ fn turn_usage(
             cache_read_reported: reported,
             cache_write_reported: reported,
             cas_recorded: false,
+            compaction: false,
         },
     }
 }

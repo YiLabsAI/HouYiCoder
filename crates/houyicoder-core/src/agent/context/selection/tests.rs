@@ -78,7 +78,9 @@ async fn test_manifest_verbatim_keeps() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let result = apply_manifest(&events, &manifest, None);
     assert_eq!(result.len(), 3);
     assert_eq!(result[0].id, ids[0]);
@@ -104,7 +106,9 @@ async fn test_manifest_summarized_injects() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     assert!(manifest.summary.is_some(), "manifest must have a summary");
     let result = apply_manifest(&events, &manifest, None);
     // Summary UserInput + the one verbatim assistant turn = 2 items.
@@ -154,7 +158,9 @@ async fn test_materialize_block_restores_output() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let filtered = apply_manifest(&events, &manifest, Some(&backend as &dyn ContextBackend));
     // The marker-bearing result stays in the verbatim tail, unchanged.
     let tr = filtered
@@ -244,7 +250,9 @@ async fn test_materialize_fail_closed() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let backend = StubBackend;
     let filtered = apply_manifest(&events, &manifest, Some(&backend as &dyn ContextBackend));
     let items = assemble_model_input(&filtered, Some(&backend as &dyn ContextBackend));
@@ -307,7 +315,9 @@ async fn test_manifest_new_events_verbatim() {
         preserve_recent_tokens: 0,
         large_output_bytes: 0,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     // Now append an event NOT covered by the manifest.
     let extra_id = EventId::new();
     let mut events_with_extra = events.clone();
@@ -346,7 +356,9 @@ async fn test_pair_integral() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let result = apply_manifest(&events, &manifest, None);
     assert!(pairs_intact(&result), "pair invariant must hold");
     // The big pair is Summarized (both dropped); the small pair is
@@ -416,7 +428,9 @@ async fn test_manifest_verbatim_and_summarized() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let result = apply_manifest(&events, &manifest, None);
     // The pair invariant must hold: no orphan ToolResult in the view.
     assert!(pairs_intact(&result));

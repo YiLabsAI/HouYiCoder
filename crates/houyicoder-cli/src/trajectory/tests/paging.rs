@@ -36,6 +36,27 @@ use tokio::runtime::Runtime;
 
 mod resumed;
 
+/// One parent turn's usage row, naming only the fields these tests vary.
+fn usage_event(turn: u32, input: u64, output: u64, cache_read: u64) -> SessionEvent {
+    SessionEvent::TurnUsage {
+        turn,
+        call_in_turn: 1,
+        input_tokens: input,
+        output_tokens: output,
+        cache_read_input_tokens: cache_read,
+        cache_write_input_tokens: 0,
+        reasoning_tokens: 0,
+        model: "test".into(),
+        recovery: false,
+        effort: None,
+        input_reported: true,
+        cache_read_reported: true,
+        cache_write_reported: false,
+        cas_recorded: false,
+        compaction: false,
+    }
+}
+
 /// The fold runs over the tail window only, and reports how many turns were
 /// left out, so a long session costs the same as a short one.
 #[test]
@@ -215,25 +236,7 @@ fn test_reader_loads_older() {
 fn test_session_totals_cover_hidden() {
     let usage = |ts: u64, tin: u64, tout: u64, fail: bool| {
         vec![
-            ev(
-                ts,
-                SessionEvent::TurnUsage {
-                    turn: 1,
-                    call_in_turn: 1,
-                    input_tokens: tin,
-                    output_tokens: tout,
-                    cache_read_input_tokens: tin / 2,
-                    cache_write_input_tokens: 0,
-                    reasoning_tokens: 0,
-                    model: "test".into(),
-                    recovery: false,
-                    effort: None,
-                    input_reported: true,
-                    cache_read_reported: true,
-                    cache_write_reported: false,
-                    cas_recorded: false,
-                },
-            ),
+            ev(ts, usage_event(1, tin, tout, tin / 2)),
             ev(
                 ts + 10,
                 SessionEvent::ToolResult {
@@ -256,6 +259,9 @@ fn test_session_totals_cover_hidden() {
                     decode_ms: Some(80),
                     reasoning_ms: None,
                     response_ms: None,
+                    prepare_ms: None,
+                    headers_ms: None,
+                    request_bytes: None,
                 },
             ),
         ]
@@ -351,25 +357,7 @@ fn test_subagent_usage_summed() {
                 call_in_turn: 0,
             },
         ),
-        ev(
-            110,
-            SessionEvent::TurnUsage {
-                turn: 1,
-                call_in_turn: 1,
-                input_tokens: 1_000,
-                output_tokens: 100,
-                cache_read_input_tokens: 900,
-                cache_write_input_tokens: 0,
-                reasoning_tokens: 0,
-                model: "test".into(),
-                recovery: false,
-                effort: None,
-                input_reported: true,
-                cache_read_reported: true,
-                cache_write_reported: false,
-                cas_recorded: false,
-            },
-        ),
+        ev(110, usage_event(1, 1_000, 100, 900)),
         child("child-1", 180_000, 4_000, 170_000),
         child("child-2", 32_000, 1_000, 30_000),
     ];
@@ -466,25 +454,7 @@ fn test_subagent_usage_unmeasured_unknown() {
                 call_in_turn: 0,
             },
         ),
-        ev(
-            110,
-            SessionEvent::TurnUsage {
-                turn: 1,
-                call_in_turn: 1,
-                input_tokens: 1_000,
-                output_tokens: 100,
-                cache_read_input_tokens: 0,
-                cache_write_input_tokens: 0,
-                reasoning_tokens: 0,
-                model: "test".into(),
-                recovery: false,
-                effort: None,
-                input_reported: true,
-                cache_read_reported: true,
-                cache_write_reported: false,
-                cas_recorded: false,
-            },
-        ),
+        ev(110, usage_event(1, 1_000, 100, 0)),
         ev(
             500,
             SessionEvent::SubagentReturn {

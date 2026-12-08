@@ -371,6 +371,7 @@ async fn test_head_model_interned() {
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     )
     .await;
@@ -428,6 +429,7 @@ async fn test_restore_respects_last_clear() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
         .await;
@@ -461,6 +463,7 @@ async fn test_restore_respects_last_clear() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
         .await;

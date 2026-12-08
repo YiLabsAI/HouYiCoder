@@ -300,6 +300,11 @@ pub enum SessionEvent {
         /// view as unknown rather than infer zero blocks.
         #[serde(default)]
         cas_recorded: bool,
+        /// True when this record is the provider spend of a compaction pass
+        /// rather than a call inside a turn: it joins the session account and
+        /// stays out of per-turn figures. False on older logs.
+        #[serde(default)]
+        compaction: bool,
     },
     /// A reward-loop observation: redundant + blind-retry counts flagged this
     /// batch. Durable so a later dream can scan cross-session reward trends
@@ -691,6 +696,15 @@ pub enum SessionEvent {
         /// call arguments), summed the same way.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         response_ms: Option<u64>,
+        /// Time the host spent preparing the request before it left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prepare_ms: Option<u64>,
+        /// Time from sending the request to its first response event.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        headers_ms: Option<u64>,
+        /// The serialized size of the request body in bytes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_bytes: Option<u64>,
     },
     /// Recorded when the user clears the conversation context. prior_turn is
     /// the model-call turn count at the moment of the clear, so a replay can

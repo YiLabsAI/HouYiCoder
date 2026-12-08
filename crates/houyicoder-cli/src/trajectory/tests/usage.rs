@@ -555,6 +555,7 @@ fn usage_entry(
             cache_read_reported: reported,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     }
 }
@@ -675,6 +676,7 @@ fn test_recovery_stub_keeps_header() {
                     cache_read_reported: false,
                     cache_write_reported: false,
                     cas_recorded: true,
+                    compaction: false,
                 },
             },
             usage_entry(sid, 110, 1_000, 10, 900, true),
@@ -689,5 +691,65 @@ fn test_recovery_stub_keeps_header() {
         view.usage_provenance
             .cache_hit_display_pct(view.cache_read.unwrap(), view.tokens_in.unwrap() as u64),
         Some(90.0)
+    );
+}
+
+/// A compaction pass bills the session's account but not the turn it sits
+/// beside: the header counts it and the turn row keeps only its own calls.
+#[test]
+fn test_compaction_spend_session_only() {
+    let sid = SessionId::new();
+    let mut compaction = usage_entry(sid, 20, 900, 40, 0, true);
+    if let SessionEvent::TurnUsage {
+        compaction: marked, ..
+    } = &mut compaction.event
+    {
+        *marked = true;
+    }
+    let events = vec![
+        ev(0, SessionEvent::UserInput { text: "go".into() }),
+        usage_entry(sid, 10, 100, 20, 50, true),
+        ev(
+            15,
+            SessionEvent::ModelStepTiming {
+                turn: 1,
+                step: 0,
+                total_ms: 1_000,
+                ttft_ms: Some(0),
+                decode_ms: Some(1_000),
+                reasoning_ms: None,
+                response_ms: None,
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
+            },
+        ),
+        compaction,
+        ev(
+            30,
+            SessionEvent::UserInput {
+                text: "next".into(),
+            },
+        ),
+        usage_entry(sid, 40, 200, 30, 100, true),
+    ];
+    let view = build_view(&events, "test", 0);
+    assert_eq!(
+        view.tokens_in,
+        Some(1_200),
+        "the session header counts the pass"
+    );
+    assert_eq!(
+        view.timing.decode_tok_per_sec,
+        Some(50.0),
+        "decode speed divides the turns' output by their decode time, not the pass's"
+    );
+    let TrajectoryRow::Turn(first) = &view.rows[0] else {
+        panic!("a turn row opens the view");
+    };
+    assert_eq!(
+        first.tokens_in,
+        Some(100),
+        "the turn keeps only its own call"
     );
 }

@@ -284,6 +284,19 @@ pub fn is_unmeasured_recovery_usage(event: &SessionEvent) -> bool {
     )
 }
 
+/// Whether a TurnUsage records the spend of a compaction pass rather than a
+/// call inside a turn. A session's per-turn figures leave it out; its account
+/// totals keep it.
+pub fn is_compaction_usage(event: &SessionEvent) -> bool {
+    matches!(
+        event,
+        SessionEvent::TurnUsage {
+            compaction: true,
+            ..
+        }
+    )
+}
+
 /// The usage one recorded turn accounts for, together with the model that ran
 /// it. None for an event that records no usage.
 ///

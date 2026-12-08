@@ -65,6 +65,7 @@ fn logged_turn(
             cache_read_reported: reported,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     )
 }
@@ -727,6 +728,7 @@ fn logged_turn_on(session: SessionId, model: &str, cache_read: u64) -> SessionLo
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     )
 }
@@ -742,6 +744,67 @@ fn decisions(rows: &[(&str, &str)], model: &str) -> SessionEvent {
             .collect(),
         model: model.into(),
     }
+}
+
+/// A compaction pass in the log adds its spend to a reopened session's tally
+/// but is not the window footprint the last turn presented.
+#[test]
+fn test_seed_compaction_keeps_footprint() {
+    let session = SessionId::new();
+    let mut pass = logged_turn(session, 900, 40, 0, true);
+    if let SessionEvent::TurnUsage {
+        compaction: marked, ..
+    } = &mut pass.event
+    {
+        *marked = true;
+    }
+    let logged = vec![logged_turn(session, 9_000, 400, 7_200, true), pass];
+    let mut acc = UsageAccumulator::default();
+    acc.seed_from_events(&logged);
+    assert_eq!(
+        acc.cumulative().input_tokens,
+        9_900,
+        "the pass's spend joins the account"
+    );
+    assert_eq!(
+        acc.last_input_tokens(),
+        9_000,
+        "the window footprint stays the last turn's"
+    );
+}
+
+/// A compaction pass in the log is not a turn call, so a reopened session
+/// seeds its cache baseline from the last in-turn usage and keeps the
+/// provider's evidence that the prefix is still cached.
+#[tokio::test]
+async fn test_seed_skips_compaction_usage() {
+    let session = SessionId::new();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    store
+        .append(logged_turn(session, 9_000, 400, 7_200, true))
+        .await
+        .expect("the log accepts a turn");
+    let mut pass = logged_turn(session, 900, 40, 0, true);
+    if let SessionEvent::TurnUsage {
+        compaction: marked, ..
+    } = &mut pass.event
+    {
+        *marked = true;
+    }
+    store.append(pass).await.expect("the log accepts the pass");
+    let runner = Runner::new(
+        store,
+        Arc::new(FakeProvider::text("x")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    runner.seed_session_from_log(session);
+
+    assert!(
+        runner.cached_prefix().cache_live(),
+        "the pass's zero cache read must not erase the turn's live prefix"
+    );
+    assert_eq!(runner.cached_prefix().last_cache_read_tokens(), 7_200);
 }
 
 /// A reopened session restores the cache baseline and the frozen decisions

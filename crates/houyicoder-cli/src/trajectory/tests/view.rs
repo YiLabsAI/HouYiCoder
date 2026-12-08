@@ -56,6 +56,7 @@ pub(super) fn usage_ev(
             cache_read_reported: true,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     )
 }
@@ -85,6 +86,7 @@ pub(super) fn usage_ev_unreported(
             cache_read_reported: false,
             cache_write_reported: false,
             cas_recorded: false,
+            compaction: false,
         },
     )
 }
@@ -142,6 +144,7 @@ fn test_turn_groups_by_input() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
         ev(
@@ -191,6 +194,7 @@ fn test_turn_groups_by_input() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
     ];
@@ -362,6 +366,7 @@ fn test_recovery_retry_same_turn() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
         ev(
@@ -388,6 +393,7 @@ fn test_recovery_retry_same_turn() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
     ];
@@ -904,6 +910,7 @@ fn test_timing_percentiles_and_speed() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
         ev(
@@ -916,6 +923,9 @@ fn test_timing_percentiles_and_speed() {
                 decode_ms: Some(800),
                 reasoning_ms: None,
                 response_ms: None,
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
             },
         ),
         ev(
@@ -928,6 +938,9 @@ fn test_timing_percentiles_and_speed() {
                 decode_ms: Some(900),
                 reasoning_ms: None,
                 response_ms: None,
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
             },
         ),
     ];
@@ -957,6 +970,9 @@ fn test_reasoning_span_sums_calls() {
                 decode_ms: Some(800),
                 reasoning_ms,
                 response_ms: Some(100),
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
             },
         )
     };
@@ -1154,6 +1170,7 @@ fn test_model_switch_boundary() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1181,6 +1198,7 @@ fn test_model_switch_boundary() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
     ];
@@ -1281,6 +1299,7 @@ fn test_two_boundaries_kept() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
     };
@@ -1356,6 +1375,7 @@ fn test_switch_inside_turn() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
     };
@@ -1561,6 +1581,7 @@ fn test_fold_modes_agree() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         ),
         ev(
@@ -1725,6 +1746,7 @@ fn test_join_keeps_boundaries() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
     };
@@ -1883,6 +1905,9 @@ fn test_total_excludes_idle_gap() {
         decode_ms: None,
         reasoning_ms: None,
         response_ms: None,
+        prepare_ms: None,
+        headers_ms: None,
+        request_bytes: None,
     };
     let events = vec![
         user(1_000, "first"),
@@ -1941,6 +1966,9 @@ fn test_total_excludes_recap_gap() {
         decode_ms: None,
         reasoning_ms: None,
         response_ms: None,
+        prepare_ms: None,
+        headers_ms: None,
+        request_bytes: None,
     };
     let recap = |ts: u64| {
         ev(

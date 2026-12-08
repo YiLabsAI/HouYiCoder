@@ -60,6 +60,7 @@ async fn test_cas_summary_folds_log() {
                 cache_read_reported: true,
                 cache_write_reported: true,
                 cas_recorded: true,
+                compaction: false,
             },
         ))
         .await

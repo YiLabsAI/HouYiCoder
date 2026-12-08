@@ -294,7 +294,9 @@ async fn test_loop_applies_manifest() {
         preserve_recent_tokens: 0,
         large_output_bytes: 50,
     };
-    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None).await;
+    let manifest = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
     let summary = manifest.summary.clone().expect("manifest has summary");
     backend.write_checkpoint(manifest).await.unwrap();
 

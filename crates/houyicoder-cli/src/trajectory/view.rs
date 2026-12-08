@@ -480,7 +480,11 @@ impl PageAccumulator {
                 self.open.open(ev, boundaries);
             }
             if self.first_usage.is_none()
-                && let SessionEvent::TurnUsage { model, .. } = &ev.event
+                && let SessionEvent::TurnUsage {
+                    model,
+                    compaction: false,
+                    ..
+                } = &ev.event
                 && !model.is_empty()
             {
                 self.first_usage = Some((model.clone(), ev.ts));
@@ -563,19 +567,26 @@ fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
                 input_reported,
                 cache_read_reported,
                 cache_write_reported,
+                compaction,
                 ..
             } => {
-                if !model.is_empty() {
+                // A compaction pass bills the session's account, so its
+                // tokens land in the totals. It is not a turn's call: it
+                // names no session model, counts no measured turn, and has
+                // no decode time to divide its output by.
+                if !*compaction && !model.is_empty() {
                     acc.models.insert(model.clone());
                 }
                 if session::is_unmeasured_recovery_usage(&ev.event) {
                     continue;
                 }
+                if !*compaction {
+                    acc.decode_tokens += *output_tokens;
+                    acc.usage_events += 1;
+                }
                 acc.total_in += *input_tokens;
                 acc.total_out += *output_tokens;
                 acc.cache_read += *cache_read_input_tokens;
-                acc.decode_tokens += *output_tokens;
-                acc.usage_events += 1;
                 let provenance = UsageProvenance {
                     input_reported: *input_reported,
                     cache_read_reported: *cache_read_reported,

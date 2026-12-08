@@ -679,6 +679,7 @@ fn switch_session_events() -> Vec<SessionEvent> {
         cache_read_reported: true,
         cache_write_reported: false,
         cas_recorded: false,
+        compaction: false,
     };
     let timing = |turn: u32, step: u32| SessionEvent::ModelStepTiming {
         turn,
@@ -688,6 +689,9 @@ fn switch_session_events() -> Vec<SessionEvent> {
         decode_ms: Some(600),
         reasoning_ms: None,
         response_ms: None,
+        prepare_ms: None,
+        headers_ms: None,
+        request_bytes: None,
     };
     let events = vec![
         SessionEvent::UserInput {

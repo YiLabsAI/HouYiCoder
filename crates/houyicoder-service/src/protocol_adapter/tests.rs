@@ -303,6 +303,9 @@ fn test_every_kind_maps() {
                 decode_ms: None,
                 reasoning_ms: None,
                 response_ms: None,
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
             },
             false,
             false,
@@ -1206,6 +1209,9 @@ fn test_timing_cleared_name() {
         decode_ms: None,
         reasoning_ms: None,
         response_ms: None,
+        prepare_ms: None,
+        headers_ms: None,
+        request_bytes: None,
     };
     assert_eq!(event_name(&t), "timing");
     let c = SessionEvent::ContextCleared { prior_turn: 1 };

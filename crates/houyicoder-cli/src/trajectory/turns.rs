@@ -415,11 +415,17 @@ impl TurnBuilder {
             input_reported,
             cache_read_reported,
             cache_write_reported,
+            compaction,
             ..
         } = ev
         else {
             return;
         };
+        // A compaction pass spends the session's account, which the session
+        // totals fold; it is not this turn's call, so the turn keeps its own.
+        if *compaction {
+            return;
+        }
         self.touch(ts);
         let unmeasured_recovery = is_unmeasured_recovery_usage(ev);
         let call_provenance = UsageProvenance {

@@ -26,6 +26,7 @@ fn test_intra_turn_switch_stated() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
     };
@@ -126,6 +127,7 @@ fn test_switch_states_empty_summary() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
     };
@@ -190,6 +192,7 @@ fn test_switch_roundtrip_chain() {
                 cache_read_reported: true,
                 cache_write_reported: false,
                 cas_recorded: false,
+                compaction: false,
             },
         )
     };
