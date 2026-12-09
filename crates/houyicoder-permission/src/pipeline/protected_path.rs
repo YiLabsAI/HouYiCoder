@@ -25,12 +25,13 @@ use houyicoder_api::tool::{is_shell_tool, writes_files};
 use crate::compound::{
     protected_segments_waived, reads_credential_content, writes_fence_denied_path,
 };
-use crate::decision::{AskReason, AskSource, Decision};
+use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::mode::ToolRequest;
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
 use crate::rule::input_content;
 use crate::safety::{marker_hit, safety_check, writes_git_config};
 use dunce::canonicalize;
+use houyicoder_api::sandbox::{ProtectedPathHits, names_credential_path, protected_path_hits};
 
 /// Protected paths: the version-control directory, the agent's own config
 /// directory, and shell rc files. Always asks; never silently allowed; never
@@ -145,10 +146,50 @@ impl Validator for ProtectedPathValidator {
             source: AskSource::SystemSafety,
             validator: self.name(),
             detail: "accessing a protected path needs confirmation".into(),
-            tier: None,
+            tier: Some(self.tier_for(req)),
             containment_note: None,
         }))
     }
+}
+
+impl ProtectedPathValidator {
+    /// The autonomy level for this ask. A direct write or edit that updates a
+    /// markdown note inside the agent memory directory, touching no control,
+    /// startup, instruction, or credential path, is the agent keeping a note
+    /// and is a glance; every other protected write is a hard confirm.
+    fn tier_for(&self, req: &ToolRequest<'_>) -> RiskTier {
+        if memory_note_write(req) {
+            RiskTier::Glance
+        } else {
+            RiskTier::Confirm
+        }
+    }
+}
+
+/// Whether the request is a direct write or edit that updates a markdown note
+/// inside the agent memory directory only. Mirrors the approval card's
+/// judgement so the card and the tier agree: a path with traversal or an
+/// expansion is not a plain note, and a name that also reaches a control,
+/// startup, instruction, or credential path is not one.
+fn memory_note_write(req: &ToolRequest<'_>) -> bool {
+    if !req.tool_name.eq_ignore_ascii_case("write") && !req.tool_name.eq_ignore_ascii_case("edit") {
+        return false;
+    }
+    let supplied = input_content(req.tool_name, req.input);
+    if supplied.contains("..") || supplied.contains(['$', '`', '\0']) {
+        return false;
+    }
+    if !supplied.to_ascii_lowercase().ends_with(".md") {
+        return false;
+    }
+    !names_credential_path(&supplied)
+        && protected_path_hits(&supplied)
+            == ProtectedPathHits {
+                control: false,
+                startup: false,
+                instruction: false,
+                memory: true,
+            }
 }
 
 #[cfg(test)]

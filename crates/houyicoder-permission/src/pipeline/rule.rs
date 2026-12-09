@@ -7,7 +7,9 @@
 //! the builtin seed rules (a git checkpoint ask) surface before the
 //! detection + safety ladders run.
 
-use crate::decision::{AllowReason, AskReason, AskSource, Decision, DenyReason, DenySource};
+use crate::decision::{
+    AllowReason, AskReason, AskSource, Decision, DenyReason, DenySource, RiskTier,
+};
 use crate::git_safety::should_ask_before_git;
 use crate::mode::ToolRequest;
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
@@ -79,7 +81,7 @@ impl Validator for RuleAskValidator {
             source: AskSource::UserRule,
             validator: self.name(),
             detail,
-            tier: None,
+            tier: Some(RiskTier::Confirm),
             containment_note: None,
         }))
     }

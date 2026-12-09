@@ -23,7 +23,7 @@ pub mod protected_path;
 pub mod rule;
 
 use crate::consent::{ConsentStore, args_key};
-use crate::decision::Decision;
+use crate::decision::{AskReason, Decision, RiskTier};
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::rule::{Effect, Rule};
 use detection::{
@@ -226,15 +226,64 @@ impl Pipeline {
     /// none do, the mode-default fallback applies. The post transform runs
     /// last so an early return cannot bypass it.
     pub fn decide(&self, req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> Decision {
-        for v in &self.validators {
-            if let Some(d) = v.check(req, ctx) {
-                return d;
+        // A deny rule rejects before anything else can run.
+        if let Some(deny) =
+            self.validators_in(Stage::RuleDeny)
+                .find_map(|v| match v.check(req, ctx) {
+                    Some(Decision::Deny(d)) => Some(Decision::Deny(d)),
+                    _ => None,
+                })
+        {
+            return deny;
+        }
+        // First pass: every validator in the authoritative stages runs, and
+        // their asks are all collected. A compound command can trip more than
+        // one (a destructive step and a network step), and the strictest tier
+        // across all of them is the one that counts, so a shallow ask can never
+        // shadow a deeper one. A deny from any of these stages still stops the
+        // walk at once.
+        let mut top: Option<(RiskTier, AskReason)> = None;
+        for stage in [Stage::UserAsk, Stage::SystemSafety, Stage::Detection] {
+            for v in self.validators_in(stage) {
+                match v.check(req, ctx) {
+                    Some(Decision::Deny(d)) => return Decision::Deny(d),
+                    Some(Decision::Ask(reason)) => {
+                        // An unset tier is fail-closed to confirm.
+                        let tier = reason.tier.unwrap_or(RiskTier::Confirm);
+                        if top.as_ref().is_none_or(|(t, _)| tier > *t) {
+                            top = Some((tier, reason));
+                        }
+                    }
+                    // An allow here is a consent hit that the Consent stage
+                    // re-derives in the second pass; collecting asks is what
+                    // this pass is for, so it is not short-circuited.
+                    _ => {}
+                }
             }
         }
-        // The mode-default validator is registered last and always returns a
-        // concrete verdict, so reaching here is a programming error: someone
-        // removed it from the registry or made it return None.
+        if let Some((tier, mut reason)) = top {
+            reason.tier = Some(tier);
+            return Decision::Ask(reason);
+        }
+        // Second pass: only when the authoritative stages produced no ask do
+        // the allow and consent stages, then the mode fallback, run in order.
+        // The mode fallback always returns a verdict, so it always terminates.
+        for stage in [Stage::RuleAllow, Stage::Consent, Stage::ModeDefault] {
+            for v in self.validators_in(stage) {
+                if let Some(d) = v.check(req, ctx) {
+                    return d;
+                }
+            }
+        }
         unreachable!("the mode-default validator must always fire")
+    }
+
+    /// The validators registered at one stage, in registration order.
+    fn validators_in(&self, stage: Stage) -> impl Iterator<Item = &dyn Validator> {
+        self.validators
+            .iter()
+            .filter(move |v| v.stage() == stage)
+            .map(|v| v.as_ref())
     }
 
     /// The ladder as data, for the invariant test and for the permission view

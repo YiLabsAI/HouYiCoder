@@ -6,6 +6,7 @@
 //! vocabulary.
 
 use crate::compound::{is_attestable, is_effect_safe, starts_with_supported_command};
+use crate::pipeline::detection::request_sends_data;
 use crate::shell::{ShellCommand, canonical_scan};
 
 /// The risk sentence for a destructive ask, naming the verb the scan found
@@ -103,7 +104,7 @@ pub(super) fn describe_egress_reason(content: &str, outputs_safe: bool) -> Strin
             "ssh" | "scp" | "sftp" | "rsync" => {
                 return format!("{program} opens a remote host connection or file transfer");
             }
-            "curl" | "wget" if sends_data(command) => {
+            "curl" | "wget" if request_sends_data(command) => {
                 return format!("{program} sends data to a remote endpoint");
             }
             _ => {}
@@ -134,47 +135,6 @@ fn git_reason(command: &ShellCommand) -> Option<String> {
         )),
         _ => None,
     }
-}
-
-/// Short flags that carry a request body out, one letter each. Case matters:
-/// the request-method flag is upper case while the proxy flag is lower.
-const CURL_DATA_SHORT: &[&str] = &["-X", "-d", "-F", "-T"];
-
-/// Long flags under which a request program sends a body, an upload, or a
-/// method of its own choosing.
-const CURL_DATA_LONG: &[&str] = &["--request", "--data", "--form", "--upload-file"];
-const WGET_DATA_LONG: &[&str] = &[
-    "--method",
-    "--post-data",
-    "--post-file",
-    "--body-data",
-    "--body-file",
-];
-
-/// Whether a request program's arguments carry data out: a body, a form, an
-/// upload, or a write method. The programs spell these differently, and a
-/// short flag that means a retry count for one means data for the other, so
-/// each program is read against its own list.
-fn sends_data(command: &ShellCommand) -> bool {
-    let program = command.program().to_ascii_lowercase();
-    let (short, long) = if program == "wget" {
-        (&[][..], WGET_DATA_LONG)
-    } else {
-        (CURL_DATA_SHORT, CURL_DATA_LONG)
-    };
-    command.args().iter().any(|word| {
-        short.iter().any(|flag| carries_short_flag(word, flag))
-            || long
-                .iter()
-                .any(|flag| word.to_ascii_lowercase().starts_with(flag))
-    })
-}
-
-/// Whether the word is the flag itself or the flag with a value glued on. A
-/// longer word that merely starts with the same letters is another flag.
-fn carries_short_flag(word: &str, flag: &str) -> bool {
-    word.strip_prefix(flag)
-        .is_some_and(|rest| rest.is_empty() || !rest.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
 /// Whether the word at an index is the named word, compared without case.

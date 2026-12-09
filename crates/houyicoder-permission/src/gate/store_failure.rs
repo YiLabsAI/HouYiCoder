@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use crate::decision::{AskReason, AskSource, Decision};
+use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::store::StoreError;
 
 /// Identifier every decision produced by this rule carries as its validator,
@@ -46,7 +46,7 @@ impl StoreFailure {
                 source: AskSource::SystemSafety,
                 validator: STORE_UNREADABLE,
                 detail,
-                tier: None,
+                tier: Some(RiskTier::Confirm),
                 containment_note: None,
             }),
             None => decided,

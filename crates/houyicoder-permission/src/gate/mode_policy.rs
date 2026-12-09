@@ -3,7 +3,7 @@
 //! of the request and its side-effect level, so they can be read and tested
 //! apart from the gate that dispatches to them.
 
-use crate::decision::{AllowReason, AskReason, AskSource, Decision};
+use crate::decision::{AllowReason, AskReason, AskSource, Decision, RiskTier};
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::pipeline::mode_default::MODE_DEFAULT;
 use crate::side_effect::side_effect_for;
@@ -36,16 +36,20 @@ impl ModePolicy for DefaultPolicy {
         match se {
             SideEffect::None => {
                 if req.native_requires_approval {
-                    Decision::Ask(mode_ask_reason("tool declares it needs approval"))
+                    Decision::Ask(mode_ask_reason("tool declares it needs approval", req))
                 } else if req.is_destructive || !req.is_read_only {
                     Decision::Ask(mode_ask_reason(
                         "manual mode asks before a tool that may change state",
+                        req,
                     ))
                 } else {
                     Decision::Allow(AllowReason::ModeDefault)
                 }
             }
-            _ => Decision::Ask(mode_ask_reason("manual mode asks before this side effect")),
+            _ => Decision::Ask(mode_ask_reason(
+                "manual mode asks before this side effect",
+                req,
+            )),
         }
     }
 }
@@ -65,27 +69,37 @@ impl ModePolicy for AutoPolicy {
             SideEffect::Filesystem => Decision::Allow(AllowReason::ModeDefault),
             SideEffect::None => {
                 if req.native_requires_approval {
-                    Decision::Ask(mode_ask_reason("tool declares it needs approval"))
+                    Decision::Ask(mode_ask_reason("tool declares it needs approval", req))
                 } else if req.is_destructive {
-                    Decision::Ask(mode_ask_reason("auto mode asks before a destructive tool"))
+                    Decision::Ask(mode_ask_reason(
+                        "auto mode asks before a destructive tool",
+                        req,
+                    ))
                 } else {
                     Decision::Allow(AllowReason::ModeDefault)
                 }
             }
-            _ => Decision::Ask(mode_ask_reason("auto mode asks before network egress")),
+            _ => Decision::Ask(mode_ask_reason("auto mode asks before network egress", req)),
         }
     }
 }
 
 /// Build the reason the mode-default validator attaches to an Ask it produces.
 /// Every mode-default ask shares the same source and validator name; only the
-/// one-sentence detail varies.
-fn mode_ask_reason(detail: &str) -> AskReason {
+/// one-sentence detail varies. The tier is a glance unless the call is one a
+/// countdown must not auto-approve: a tool that declares it needs approval, or
+/// a call the tool marks destructive.
+fn mode_ask_reason(detail: &str, req: &ToolRequest) -> AskReason {
+    let tier = if req.native_requires_approval || req.is_destructive {
+        RiskTier::Confirm
+    } else {
+        RiskTier::Glance
+    };
     AskReason {
         source: AskSource::ToolNative,
         validator: MODE_DEFAULT,
         detail: detail.into(),
-        tier: None,
+        tier: Some(tier),
         containment_note: None,
     }
 }

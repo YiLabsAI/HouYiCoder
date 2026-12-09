@@ -16,7 +16,7 @@ use crate::compound::{
     compound_safe, is_effect_safe, is_literal_output_segment, is_readonly_compound,
     removes_only_temp, split_compound, ssh_prints_local_config,
 };
-use crate::decision::{AskReason, AskSource, Decision};
+use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::egress::{egress_outputs_safe, egress_scope_list};
 use crate::git_safety::collect_git_ask_ops;
 use crate::mode::{PermissionMode, ToolRequest};
@@ -24,9 +24,12 @@ use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
 use crate::rule::{Effect, RuleContent, evaluate};
 use crate::shell::{ShellCommand, ShellScan, canonical_scan};
 
+mod egress_send;
 mod gh;
 mod signal;
 
+use egress_send::egress_sends_work;
+pub(super) use egress_send::request_sends_data;
 use gh::gh_reads_only;
 use signal::should_ask_signal;
 
@@ -48,7 +51,8 @@ const DESTRUCTIVE_PROGRAMS: &[&str] = &["dd", "rm", "rmdir", "su", "sudo", "trun
 
 /// Programs that leave the machine unconditionally.
 const EGRESS_TOOLS: &[&str] = &[
-    "curl", "ftp", "httpie", "nc", "netcat", "scp", "sftp", "ssh", "telnet", "wget",
+    "curl", "ftp", "http", "https", "httpie", "nc", "netcat", "scp", "sftp", "ssh", "telnet",
+    "wget",
 ];
 
 /// Destructive verbs (rm, sudo, dd, …) escalate to Ask even when the mode
@@ -89,7 +93,7 @@ fn destructive_command(scan: &ShellScan) -> Option<&ShellCommand> {
 }
 
 /// Whether an invocation reaches outside the machine.
-fn reaches_network(command: &ShellCommand) -> bool {
+pub(super) fn reaches_network(command: &ShellCommand) -> bool {
     if command.runs("ssh") {
         return !ssh_prints_local_config(&word_refs(command.args()));
     }
@@ -137,7 +141,7 @@ fn word_is(command: &ShellCommand, index: usize, name: &str) -> bool {
 
 /// The words of an invocation as references, for a classifier that takes a
 /// plain word slice.
-fn word_refs(words: &[String]) -> Vec<&str> {
+pub(super) fn word_refs(words: &[String]) -> Vec<&str> {
     words.iter().map(String::as_str).collect()
 }
 
@@ -351,7 +355,7 @@ impl Validator for DestructiveCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_destructive(ctx.content),
-            tier: None,
+            tier: Some(RiskTier::Glance),
             containment_note: None,
         }))
     }
@@ -388,7 +392,7 @@ impl Validator for SignalCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: "a command that signals another process needs confirmation".into(),
-            tier: None,
+            tier: Some(RiskTier::Glance),
             containment_note: None,
         }))
     }
@@ -451,7 +455,7 @@ impl Validator for GitCheckpointValidator {
                 source: AskSource::Detection,
                 validator: self.name(),
                 detail,
-                tier: None,
+                tier: Some(git_op_tier(git_word)),
                 containment_note: None,
             }));
         }
@@ -519,7 +523,7 @@ impl Validator for NetworkEgressValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_egress_reason(ctx.content, outputs_safe),
-            tier: None,
+            tier: Some(egress_tier(ctx.content)),
             containment_note: None,
         }))
     }
@@ -558,6 +562,30 @@ fn remembered_network_op(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
             && rule.action.eq_ignore_ascii_case(req.tool_name)
             && matches!(&rule.content, Some(RuleContent::Prefix(p)) if *p == prefix)
     })
+}
+
+/// The autonomy level for a git checkpoint ask. A forced push rewrites
+/// published remote history, so it never auto-approves; every other checkpoint
+/// (commit, rebase, reset that moves the pointer, tag) stays a glance. The
+/// discard word for a push is only produced when a force flag is present.
+fn git_op_tier(git_word: &str) -> RiskTier {
+    if git_word == "push" {
+        RiskTier::Confirm
+    } else {
+        RiskTier::Glance
+    }
+}
+
+/// The autonomy level for a network ask. A call that sends local work out (a
+/// push, a publish, an upload, a transfer, or a request carrying a body) never
+/// auto-approves; a plain read or fetch stays a glance, so a countdown cannot
+/// publish the user's work.
+fn egress_tier(content: &str) -> RiskTier {
+    if egress_sends_work(content) {
+        RiskTier::Confirm
+    } else {
+        RiskTier::Glance
+    }
 }
 
 /// A compound shell command that is not statically attestable.
@@ -610,7 +638,7 @@ impl Validator for CompoundCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail,
-            tier: None,
+            tier: Some(RiskTier::Glance),
             containment_note: None,
         }))
     }
@@ -664,7 +692,7 @@ impl Validator for PathBoundsValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail,
-            tier: None,
+            tier: Some(RiskTier::Confirm),
             containment_note: None,
         }))
     }
