@@ -33,6 +33,10 @@ path = "tests/consent_parity.rs"
 name = "ttft_ab"
 path = "tests/ttft_ab.rs"
 
+[[test]]
+name = "ttft_cas"
+path = "tests/ttft_cas.rs"
+
 [lib]
 path = "src/lib.rs"
 

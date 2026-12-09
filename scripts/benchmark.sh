@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
-    echo "expected one benchmark: reward | tui | history | cache | ttft" >&2
+    echo "expected one benchmark: reward | tui | history | cache | ttft | ttft-cas" >&2
     exit 2
 fi
 BENCHMARK="$1"
@@ -45,6 +45,12 @@ case "$BENCHMARK" in
         run "$CARGO" test -p houyicoder-service --test ttft_ab \
             --release -- --ignored --nocapture
         ;;
+    ttft-cas)
+        # Live A/B inline vs CAS-isolated large tool outputs. Same endpoint
+        # and model. Spends real tokens.
+        run "$CARGO" test -p houyicoder-service --test ttft_cas \
+            --release -- --ignored --nocapture
+        ;;
     tui)
         run env HOUYI_GIT_SHA="$(git rev-parse --short HEAD)" \
             HOUYI_BENCH_RUN_ID="$(date +%Y-%m-%d-%H%M%S)-$(git rev-parse --short HEAD)" \
@@ -68,11 +74,11 @@ case "$BENCHMARK" in
             -- --ignored --nocapture
         ;;
     "")
-        echo "benchmark name required: reward | tui | history | cache | ttft" >&2
+        echo "benchmark name required: reward | tui | history | cache | ttft | ttft-cas" >&2
         exit 2
         ;;
     *)
-        echo "unknown benchmark: '$BENCHMARK' (expected: reward | tui | history | cache | ttft)" >&2
+        echo "unknown benchmark: '$BENCHMARK' (expected: reward | tui | history | cache | ttft | ttft-cas)" >&2
         exit 2
         ;;
 esac
