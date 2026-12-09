@@ -84,7 +84,41 @@ fn command_reads_secret(command: &ShellCommand) -> bool {
     if SECRET_STORE_TOOLS.contains(&program.as_str()) {
         return secret_store_call_reads(command, &program);
     }
-    ENV_PRINTERS.contains(&program.as_str()) && env_dump_names_secret(command)
+    if ENV_PRINTERS.contains(&program.as_str()) && env_dump_names_secret(command) {
+        return true;
+    }
+    // A printer that echoes a secret-named variable hands the value to the
+    // terminal and any log beside it: echo $API_KEY, printf '%s' $TOKEN. The
+    // expansion is read by name because its value is not text the scan sees.
+    PRINTER_PROGRAMS.contains(&program.as_str()) && echoes_secret_variable(command)
+}
+
+/// The programs that print their arguments to the terminal, where an expanded
+/// secret lands in scrollback and any captured log.
+const PRINTER_PROGRAMS: &[&str] = &["echo", "printf"];
+
+/// Whether a printer's arguments expand a secret-named variable. A bare $NAME
+/// or ${NAME...} whose name carries a secret fragment counts; the literal text
+/// of the rest of the command is ignored so a commit message naming a secret
+/// is not read as printing one.
+fn echoes_secret_variable(command: &ShellCommand) -> bool {
+    command.args().iter().any(|arg| {
+        let lower = arg.to_ascii_lowercase();
+        let mut rest = lower.as_str();
+        while let Some(at) = rest.find('$') {
+            let after = &rest[at + 1..];
+            let name: String = after
+                .trim_start_matches('{')
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if SECRET_NAME_FRAGMENTS.iter().any(|frag| name.contains(frag)) {
+                return true;
+            }
+            rest = after;
+        }
+        false
+    })
 }
 
 /// Whether a secret-store tool invocation reads a stored secret rather than

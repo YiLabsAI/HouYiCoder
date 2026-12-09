@@ -18,7 +18,8 @@ mod reader;
 mod unwrapper;
 
 use interpreter::{
-    classify_interpreter_input, code_reader, inline_code, shell_interpreter, takes_inline_code,
+    classify_interpreter_input, code_reader, inline_code, runs_script_file, shell_interpreter,
+    takes_inline_code,
 };
 pub(crate) use launcher::is_launcher;
 use launcher::{
@@ -216,7 +217,146 @@ pub(crate) fn canonical_scan(content: &str) -> ShellScan {
     }
     scan_text(content, MAX_DEPTH, None, &mut scan);
     scan_pipelines(content, MAX_DEPTH, &mut scan);
+    // A command that writes a file with a redirect or heredoc and then runs a
+    // script naming that same file executes code the scan wrote but did not
+    // read: the body is the threat, not the script name. Compare the two sets,
+    // and when a written file is the executed script, read every heredoc body
+    // as command text so an egress or destructive step it carries is judged and
+    // escalated, then hold the code opaque for the file's unseen remainder. A
+    // command that writes a data file (a commit message, a JSON body) and runs
+    // a separate tracked helper is judged by the ordinary read paths.
+    if runs_written_script(content, &scan.commands) {
+        for body in program_bodies(content) {
+            scan_text(&body.body, MAX_DEPTH, None, &mut scan);
+            scan_pipelines(&body.body, MAX_DEPTH, &mut scan);
+        }
+        scan.opaque_code = true;
+    }
     scan
+}
+
+/// Whether the command writes a file and then runs a script naming that same
+/// file. Both sides are compared by base name, so a redirect to a scratch path
+/// and a script invoked through another directory still match. The run may be
+/// through an interpreter operand (sh script), a direct execution of the file
+/// (./script), or a shell reading the file on stdin (sh < script).
+fn runs_written_script(content: &str, commands: &[ShellCommand]) -> bool {
+    let written = written_targets(content);
+    if written.is_empty() {
+        return false;
+    }
+    let matches_written = |candidate: &str| {
+        written
+            .iter()
+            .any(|target| base_name(candidate) == base_name(target))
+    };
+    // A shell reading a written file on stdin (sh < script) has no operand, so
+    // the redirect target itself is the script the shell will run.
+    let stdin_reads_written = commands.iter().any(|command| {
+        shell_interpreter(command.program())
+            && read_targets(content).iter().any(|t| matches_written(t))
+    });
+    if stdin_reads_written {
+        return true;
+    }
+    commands.iter().any(|command| {
+        // A direct execution of the written file: the program itself is the
+        // script, as in ./s.sh or /tmp/s.sh.
+        if matches_written(command.program()) {
+            return true;
+        }
+        // The written file as a script operand to an interpreter, or as the
+        // stdin a shell reads: sh script, sh < script.
+        runs_script_file(command)
+            && script_operands(command)
+                .into_iter()
+                .any(|op| matches_written(&op))
+    })
+}
+
+/// The base name of a path, so a redirect target and a script operand compare
+/// equal regardless of the directory each is spelled through.
+fn base_name(path: &str) -> &str {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .trim_matches(|c| c == '"' || c == '\'')
+}
+
+/// The files a command writes with a redirect (the word after > or >>, or the
+/// text glued to it). A heredoc operator line carries its target the same way.
+fn written_targets(content: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    let bytes = content.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'>' {
+            let mut j = i + 1;
+            if j < bytes.len() && bytes[j] == b'>' {
+                j += 1;
+            }
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len()
+                && !bytes[j].is_ascii_whitespace()
+                && !matches!(bytes[j], b';' | b'&' | b'|' | b'<' | b'>')
+            {
+                j += 1;
+            }
+            if j > start {
+                targets.push(content[start..j].to_string());
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    targets
+}
+
+/// The files a command reads with an input redirect (the word after <). A shell
+/// that reads a written script this way has no operand naming it, so the
+/// redirect target is how the file reaches the interpreter.
+fn read_targets(content: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    let bytes = content.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'<' && !(i + 1 < bytes.len() && bytes[i + 1] == b'<') {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j] == b' ' {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len()
+                && !bytes[j].is_ascii_whitespace()
+                && !matches!(bytes[j], b';' | b'&' | b'|' | b'<' | b'>')
+            {
+                j += 1;
+            }
+            if j > start {
+                targets.push(content[start..j].to_string());
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    targets
+}
+
+/// The script file an interpreter invocation runs: the first non-option,
+/// non-heredoc operand. The words after it are the script's own arguments, not
+/// further scripts, so they are not returned.
+fn script_operands(command: &ShellCommand) -> Vec<String> {
+    command
+        .args()
+        .iter()
+        .find(|w| !w.starts_with('-') && !w.starts_with("<<") && !w.is_empty())
+        .map(|w| vec![w.clone()])
+        .unwrap_or_default()
 }
 
 /// Read one stage: the program at its head with the words it is passed.

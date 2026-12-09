@@ -1001,3 +1001,63 @@ fn test_copy_protected_source_scratch() {
         );
     }
 }
+
+/// A git ssh command is stepped over only when it is a plain keepalive: the
+/// program is ssh, every option that carries a value is a name=value tuning
+/// setting, and no forward, proxy, or trailing command rides along.
+#[test]
+fn test_safe_ssh_keepalive() {
+    for value in [
+        "ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=40",
+        "/usr/bin/ssh -o ServerAliveInterval=15",
+        "ssh -o 'ServerAliveInterval=15'",
+        "ssh -o ServerAliveInterval=15 -4",
+        "ssh",
+    ] {
+        assert!(is_safe_ssh_keepalive(value), "plain keepalive: {value}");
+    }
+    // Empty, a non-ssh program, a proxy, a forward, a command spawner, and a
+    // trailing host or command are all held.
+    for value in [
+        "",
+        "  ",
+        "git",
+        "ssh -o ProxyCommand=evil",
+        "ssh -o LocalCommand=sh",
+        "ssh -o PermitLocalCommand=yes",
+        "ssh -o Match=all",
+        "ssh -o ServerAliveInterval",
+        "ssh -o",
+        "ssh -L 8080:host:80",
+        "ssh -R 80:host:80",
+        "ssh -W host:22",
+        "ssh -F config",
+        "ssh host",
+        "ssh host command",
+    ] {
+        assert!(!is_safe_ssh_keepalive(value), "held: {value:?}");
+    }
+}
+
+/// rsync reads a fence-denied path named by an exclusion option rather than
+/// writing it, so a backup that excludes a control file stays unguarded, while
+/// a real destination under the control path is still a write.
+#[test]
+fn test_rsync_excluded_reads() {
+    for cmd in [
+        "rsync -a --exclude .git/hooks src/ /tmp/backup/",
+        "rsync -a --exclude=.git/hooks src/ /tmp/backup/",
+        "rsync -a --exclude-dir .houyicoder/skills src/ /tmp/backup/",
+        "rsync -a --include-dir .claude/skills src/ /tmp/backup/",
+        "rsync -a --filter=.git/hooks src/ /tmp/backup/",
+    ] {
+        assert!(!writes_fence_denied_path(cmd), "excludes, reads: {cmd}");
+    }
+    for cmd in [
+        "rsync -a src/ .git/hooks/",
+        "rsync -a --exclude foo src/ .houyicoder/skills/x",
+        "rsync src/ .claude/settings.json",
+    ] {
+        assert!(writes_fence_denied_path(cmd), "writes target: {cmd}");
+    }
+}

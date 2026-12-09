@@ -360,6 +360,7 @@ async fn test_add_rule_empty_action() {
                 action: " ".into(),
                 content: None,
                 effect: PermissionEffect::Allow,
+                tier: None,
                 destination: RuleDestination::Session,
             },
         },

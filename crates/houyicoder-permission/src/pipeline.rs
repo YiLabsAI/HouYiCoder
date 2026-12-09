@@ -23,7 +23,7 @@ pub mod protected_path;
 pub mod rule;
 
 use crate::consent::{ConsentStore, args_key};
-use crate::decision::{AskReason, Decision, RiskTier};
+use crate::decision::{AskReason, AskTier, Decision, RiskTier};
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::rule::{Effect, Rule};
 use detection::{
@@ -110,6 +110,10 @@ pub struct GateCtx<'a> {
     /// top of the ladder so the rule-stage validators read a shared value
     /// instead of each re-running the rule matcher.
     pub effect: Option<Effect>,
+    /// The prompt level of the ask rule that decided this request, when an Ask
+    /// rule matched. None means no ask rule matched, or a matched rule set the
+    /// safe default and the validator falls back to Confirm.
+    pub rule_tier: Option<AskTier>,
     /// The network destinations the session remembered, as the strings the
     /// egress derivation produces. A text rule cannot name a destination,
     /// so the network check reads this list instead of the rule set.

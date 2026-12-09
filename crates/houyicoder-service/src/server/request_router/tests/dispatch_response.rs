@@ -380,6 +380,7 @@ async fn test_rule_add_then_remove() {
         action: "Bash".into(),
         content: None,
         effect: PermissionEffect::Allow,
+        tier: None,
         destination: RuleDestination::Project,
     };
     let payloads = dispatch_responses(
@@ -450,6 +451,7 @@ async fn test_rule_save_failure_reply() {
                 action: "Bash".into(),
                 content: None,
                 effect: PermissionEffect::Allow,
+                tier: None,
                 destination: RuleDestination::Project,
             },
         }],

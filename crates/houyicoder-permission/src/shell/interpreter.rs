@@ -165,6 +165,25 @@ pub(super) fn inline_code(command: &ShellCommand) -> Option<String> {
     None
 }
 
+/// Whether an interpreter invocation runs a script file: an interpreter whose
+/// code reader is known, carrying no inline code, with a non-option operand
+/// that names a file rather than a heredoc. The file's contents are opaque to
+/// this scan, so a command that runs one is treated like unreadable code.
+pub(super) fn runs_script_file(command: &ShellCommand) -> bool {
+    let program = command.program();
+    let is_source = program == "source" || program == ".";
+    if !is_source && code_reader(program).is_none() {
+        return false;
+    }
+    if !is_source && inline_code(command).is_some() {
+        return false;
+    }
+    command
+        .args()
+        .iter()
+        .any(|word| !word.starts_with('-') && !word.starts_with("<<") && !word.is_empty())
+}
+
 /// The value a word carries for a long option, either as the next word or
 /// glued after an equals sign.
 fn long_option_value<'a>(word: &'a str, names: &[&str]) -> Option<OptionValue<'a>> {

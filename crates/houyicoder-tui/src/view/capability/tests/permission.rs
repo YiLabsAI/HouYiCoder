@@ -391,6 +391,7 @@ fn test_destination_arrows_match_direction() {
         action: "bash".into(),
         content: None,
         effect: PermissionEffect::Allow,
+        tier: None,
         destination: RuleDestination::Project,
     };
     let dest = |app: &App| match &app.ui.permission_pane.input {

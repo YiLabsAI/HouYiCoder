@@ -618,3 +618,56 @@ pub(super) fn find_matching_paren(chars: &[char], open: usize) -> Option<usize> 
     }
     None
 }
+
+/// Whether an ssh command carried in a git ssh env variable only sets
+/// keepalive-style options. The program is ssh (bare or through a path), and
+/// every option that takes a value is a plain connection-tuning option, none of
+/// which forwards a port, tunnels a proxy, or runs a remote command. Anything
+/// else, such as a ProxyCommand, a -L/-R forward, a -o that runs a helper, or a
+/// trailing host and command, is not a plain keepalive and lets the value stay
+/// unread.
+pub(crate) fn is_safe_ssh_keepalive(value: &str) -> bool {
+    let tokens: Vec<&str> = value
+        .trim_matches(|c| c == '\'' || c == '"')
+        .split_whitespace()
+        .collect();
+    let Some((program, rest)) = tokens.split_first() else {
+        return false;
+    };
+    if program.rsplit('/').next().unwrap_or(program) != "ssh" {
+        return false;
+    }
+    let mut index = 0;
+    while index < rest.len() {
+        let token = rest[index];
+        match token {
+            "-o" => {
+                let Some(option) = rest.get(index + 1) else {
+                    return false;
+                };
+                let lower = option.to_ascii_lowercase();
+                // A keepalive option is a name=value setting; a proxy or a
+                // command-spawning option is not.
+                if lower.contains("proxycommand")
+                    || lower.contains("localcommand")
+                    || lower.contains("permitlocalcommand")
+                    || lower.contains("match")
+                {
+                    return false;
+                }
+                if !lower.contains('=') {
+                    return false;
+                }
+                index += 2;
+            }
+            // These take a value the keepalive could carry, but each also opens
+            // a forward or runs a command, so the call is held.
+            "-L" | "-R" | "-D" | "-W" | "-E" | "-F" | "-I" | "-J" => return false,
+            _ if token.starts_with('-') => index += 1,
+            // A bare word after the options is a host or a remote command, not
+            // part of a keepalive setting.
+            _ => return false,
+        }
+    }
+    true
+}

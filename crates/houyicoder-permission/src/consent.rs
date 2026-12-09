@@ -9,12 +9,33 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::decision::AskTier;
+
 /// A consent store records and recalls user approvals keyed by tool + args.
 /// recall returns true only if a matching entry exists and has not exceeded
-/// its TTL. record stores a fresh entry (restarting the TTL clock).
+/// its TTL, and — when the caller names the level it is asking at — only when
+/// the stored grant's level is at least that strict. A glance grant (recorded
+/// after the countdown, a low-risk call) never covers a confirm ask (a call
+/// that must always wait for a human). record stores a fresh entry, restarting
+/// the TTL clock, tagged with the level the grant was made at.
 pub trait ConsentStore: Send + Sync {
     fn recall(&self, tool: &str, args_key: &str) -> bool;
+
+    /// Recall the grant and confirm it covers an ask at the given level. The
+    /// default compares only existence, so an impl that does not track levels
+    /// (an older store) keeps its prior behavior; the in-memory store below
+    /// tracks the level so a glance grant cannot wave through a confirm ask.
+    fn recall_at(&self, tool: &str, args_key: &str, _ask_tier: AskTier) -> bool {
+        self.recall(tool, args_key)
+    }
+
     fn record(&self, tool: &str, args_key: &str);
+
+    /// Record the grant at the level it was approved. The default ignores the
+    /// level, so an impl that does not track levels keeps its prior behavior.
+    fn record_at(&self, tool: &str, args_key: &str, _grant_tier: AskTier) {
+        self.record(tool, args_key);
+    }
 }
 
 /// A process-scoped in-memory consent store. Entries expire after the
@@ -33,6 +54,7 @@ struct Entry {
     tool: String,
     args_key: String,
     recorded_at: Instant,
+    grant_tier: AskTier,
 }
 
 impl InMemoryConsentStore {
@@ -69,6 +91,10 @@ impl InMemoryConsentStore {
 
 impl ConsentStore for InMemoryConsentStore {
     fn recall(&self, tool: &str, args_key: &str) -> bool {
+        self.recall_at(tool, args_key, AskTier::Confirm)
+    }
+
+    fn recall_at(&self, tool: &str, args_key: &str, ask_tier: AskTier) -> bool {
         let mut entries = self.entries.lock().expect("consent mutex");
         let now = self.effective_now();
         let mut hit = false;
@@ -77,7 +103,15 @@ impl ConsentStore for InMemoryConsentStore {
             if !fresh {
                 return false;
             }
-            if e.tool == tool && e.args_key == args_key {
+            // A grant covers an ask only when its own level is at least as
+            // strict: a glance grant (Glance) never covers a confirm ask, but a
+            // confirm grant covers a glance ask.
+            let covers = match (e.grant_tier, ask_tier) {
+                (AskTier::Confirm, _) => true,
+                (AskTier::Glance, AskTier::Glance) => true,
+                (AskTier::Glance, AskTier::Confirm) => false,
+            };
+            if covers && e.tool == tool && e.args_key == args_key {
                 hit = true;
             }
             true
@@ -86,6 +120,10 @@ impl ConsentStore for InMemoryConsentStore {
     }
 
     fn record(&self, tool: &str, args_key: &str) {
+        self.record_at(tool, args_key, AskTier::Confirm);
+    }
+
+    fn record_at(&self, tool: &str, args_key: &str, grant_tier: AskTier) {
         let mut entries = self.entries.lock().expect("consent mutex");
         // Replace any existing entry for the same key (refresh the TTL).
         let now = self.effective_now();
@@ -94,6 +132,7 @@ impl ConsentStore for InMemoryConsentStore {
             tool: tool.into(),
             args_key: args_key.into(),
             recorded_at: now,
+            grant_tier,
         });
     }
 }

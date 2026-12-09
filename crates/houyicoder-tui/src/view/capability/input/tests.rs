@@ -69,6 +69,7 @@ fn test_pane_nav_and_modes() {
         action: "bash".into(),
         content: None,
         effect: PermissionEffect::Allow,
+        tier: None,
         destination: RuleDestination::Project,
     };
     drop(pane.handle_key(KeyCode::Right, true, None, 0));

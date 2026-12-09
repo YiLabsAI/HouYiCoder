@@ -51,6 +51,16 @@ impl Default for PermissionEffect {
     }
 }
 
+/// The prompt level an ask rule requests, wire form. Only the two prompt
+/// levels are selectable; a rule that wants silence sets the allow effect.
+/// Absent on the rule means confirm (the safe default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionAskTier {
+    Glance,
+    Confirm,
+}
+
 /// A content pattern matched against the tool input string, wire form. The
 /// three tiers mirror the engine rule shape: exact (literal full-string
 /// match), prefix (input starts with this string), and glob (a case-insensitive
@@ -106,6 +116,10 @@ pub struct PermissionRule {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<PermissionRuleContent>,
     pub effect: PermissionEffect,
+    /// The prompt level an ask rule requests. Absent means confirm (the safe
+    /// default), so a rule written before tiers existed keeps a hard ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<PermissionAskTier>,
     #[serde(default)]
     pub destination: RuleDestination,
 }

@@ -75,3 +75,29 @@ fn test_args_key_differs_input() {
 fn test_args_key_none_empty() {
     assert_eq!(args_key(None), "");
 }
+
+/// A glance grant (recorded after a countdown) covers a glance ask but never a
+/// confirm ask: a low-risk grant cannot wave through a call that must always
+/// wait for a human. A confirm grant covers both.
+#[test]
+fn test_glance_grant_holds_confirm() {
+    let s = InMemoryConsentStore::non_expiring();
+    s.record_at("bash", "push", AskTier::Glance);
+    assert!(
+        s.recall_at("bash", "push", AskTier::Glance),
+        "a glance grant covers a glance ask"
+    );
+    assert!(
+        !s.recall_at("bash", "push", AskTier::Confirm),
+        "a glance grant does not cover a confirm ask"
+    );
+    s.record_at("bash", "push", AskTier::Confirm);
+    assert!(
+        s.recall_at("bash", "push", AskTier::Confirm),
+        "a confirm grant covers a confirm ask"
+    );
+    assert!(
+        s.recall_at("bash", "push", AskTier::Glance),
+        "a confirm grant covers a glance ask too"
+    );
+}

@@ -435,11 +435,18 @@ impl Validator for GitCheckpointValidator {
                 continue;
             }
             if git_word != "stash" {
-                let rule_allows = (single_op && ctx.effect == Some(Effect::Allow))
-                    || (is_checkpoint
-                        && evaluate(ctx.rules, req.tool_name, &format!("git {git_word}"))
-                            == Some(Effect::Allow));
-                if rule_allows || (single_op && consent_allows(req, ctx)) {
+                // A forced push rewrites published remote history, which no
+                // stored allow and no consent may wave through: it is held
+                // here as an immune hard floor. Every other checkpoint honors
+                // the single-command allow and the stored consent.
+                let immune = git_word == "push";
+                let rule_allows = !immune
+                    && ((single_op && ctx.effect == Some(Effect::Allow))
+                        || (is_checkpoint
+                            && evaluate(ctx.rules, req.tool_name, &format!("git {git_word}"))
+                                == Some(Effect::Allow)));
+                let consented = !immune && single_op && consent_allows(req, ctx);
+                if rule_allows || consented {
                     continue;
                 }
             }

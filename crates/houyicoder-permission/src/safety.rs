@@ -87,10 +87,17 @@ fn reads_only(content: &str) -> bool {
         return true;
     }
     // The read-only classifier does not admit an interpreter by name, so an
-    // inline one-liner is proven here instead. Every segment must be an
-    // interpreter whose attested body carries no trailing operator, so a
-    // segment the classifier rejected for another reason stays rejected.
+    // inline one-liner is proven per segment here instead. Each segment must be
+    // read-only on its own: either a literal directory move or a plain read the
+    // classifier accepts (a leading cd, a grep, an echo), or an interpreter
+    // whose attested inline body carries no trailing operator. Judging each
+    // segment separately lets a real command shaped cd somewhere && python3 -c
+    // read only, where a whole-compound check rejected it the moment cd was
+    // not an interpreter.
     refs.iter().all(|segment| {
+        if is_readonly_compound(&[segment]) {
+            return true;
+        }
         let first = segment.split_whitespace().next().unwrap_or("");
         is_interpreter_name(first) && verified_inline_body(segment)
     })

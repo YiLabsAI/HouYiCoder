@@ -28,7 +28,7 @@ pub(crate) use protected_read::{
 };
 pub(crate) use protected_write::writes_fence_denied_path;
 pub use readonly::is_readonly_compound;
-pub(crate) use readonly::{git_config_reads_only, ssh_prints_local_config};
+pub(crate) use readonly::{git_config_reads_only, is_safe_ssh_keepalive, ssh_prints_local_config};
 pub(crate) use temp_cwd::{TempCwd, chain_links, scratch_target, starts_a_subshell};
 
 /// Split a compound command into its top-level segments on and/or, semicolon,
@@ -336,8 +336,6 @@ pub(crate) fn is_env_assignment(word: &str) -> bool {
             | "http_proxy"
             | "https_proxy"
             | "all_proxy"
-            | "GIT_SSH_COMMAND"
-            | "GIT_SSH"
             | "GIT_ASKPASS"
             | "SSH_ASKPASS"
             | "GIT_DIR"
@@ -351,6 +349,13 @@ pub(crate) fn is_env_assignment(word: &str) -> bool {
         || name.contains('[')
     {
         return false;
+    }
+    // A git ssh command sets how git talks to its remote. A keepalive option
+    // is safe, so it is stepped over like any assignment and the git call
+    // behind it is judged on its own. An ssh command that injects a proxy or
+    // runs something else stays unread, so the whole call is held.
+    if matches!(name, "GIT_SSH_COMMAND" | "GIT_SSH") {
+        return is_safe_ssh_keepalive(value);
     }
     let mut chars = name.chars();
     match chars.next() {

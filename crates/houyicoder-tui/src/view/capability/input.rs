@@ -9,7 +9,7 @@ use std::ptr::eq;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use houyicoder_protocol::frontend::permission::{
-    PermissionEffect, PermissionRule, PermissionRuleContent, RuleDestination,
+    PermissionAskTier, PermissionEffect, PermissionRule, PermissionRuleContent, RuleDestination,
 };
 
 use crate::agent_message::ClientCommand;
@@ -25,6 +25,7 @@ pub(crate) struct PermissionRuleSpec {
     pub action: String,
     pub content: Option<PermissionRuleContent>,
     pub effect: PermissionEffect,
+    pub tier: Option<PermissionAskTier>,
 }
 
 /// What the permission pane decided the shell should do with a key.
@@ -53,51 +54,8 @@ pub(crate) enum PermissionDecision {
     CancelNotice(&'static str),
 }
 
-/// Parse a typed rule spec. Two shapes: action + content:effect (content
-/// present) or action + effect (tool-level). Content tier by delimiter: a
-/// quoted token is an Exact match, anything else is a Prefix.
-pub(crate) fn parse_rule_spec(s: &str) -> Result<PermissionRuleSpec, String> {
-    let mut iter = s.split_whitespace();
-    let action = iter
-        .next()
-        .ok_or_else(|| "empty tool name".to_string())?
-        .to_string();
-    if action.is_empty() {
-        return Err("empty tool name".to_string());
-    }
-    let second = match iter.next() {
-        Some(t) => t,
-        None => return Err("missing effect (allow, ask, or deny)".to_string()),
-    };
-    let (content, effect_str) = match second.rsplit_once(':') {
-        Some((c, e)) if !c.is_empty() && !e.is_empty() => {
-            let tier = if c.starts_with('"') && c.ends_with('"') && c.len() >= 2 {
-                PermissionRuleContent::Exact {
-                    value: c[1..c.len() - 1].to_string(),
-                }
-            } else {
-                PermissionRuleContent::Prefix {
-                    value: c.to_string(),
-                }
-            };
-            (Some(tier), e)
-        }
-        _ => (None, second),
-    };
-    let effect = match effect_str.to_ascii_lowercase().as_str() {
-        "allow" | "yes" => PermissionEffect::Allow,
-        "deny" | "reject" | "no" => PermissionEffect::Reject,
-        "ask" => PermissionEffect::Ask,
-        other => {
-            return Err(format!("unknown effect {other} (allow, ask, or deny)"));
-        }
-    };
-    Ok(PermissionRuleSpec {
-        action,
-        content,
-        effect,
-    })
-}
+mod spec;
+pub(crate) use spec::parse_rule_spec;
 
 /// The rules shown in the current tab, filtered by the live search query when
 /// the Search sub-mode is active. Returns references into rules_cache.
@@ -271,6 +229,7 @@ impl PermissionPaneState {
                 action,
                 content,
                 effect,
+                tier,
                 destination,
             } => match code {
                 KeyCode::Left => {
@@ -290,6 +249,7 @@ impl PermissionPaneState {
                         action: action.clone(),
                         content: content.clone(),
                         effect: *effect,
+                        tier: *tier,
                     };
                     let destination = *destination;
                     self.clear_input();
@@ -494,6 +454,7 @@ impl App {
             action: spec.action,
             content: spec.content,
             effect: spec.effect,
+            tier: spec.tier,
             destination,
         };
         let label = permission_effect_label(spec.effect);
@@ -545,6 +506,7 @@ impl App {
                         action: spec.action,
                         content: spec.content,
                         effect: spec.effect,
+                        tier: spec.tier,
                         destination: RuleDestination::default(),
                     };
                 }

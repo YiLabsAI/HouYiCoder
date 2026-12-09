@@ -89,7 +89,23 @@ pub(crate) fn git_discard_consent_word(sub: &str, args: &[&str]) -> Option<&'sta
             "branch"
         }
         "push" => {
-            if !args.iter().any(|a| a.starts_with("--force") || *a == "-f") {
+            // A push rewrites or deletes published remote refs when it forces,
+            // mirrors every ref, prunes refs gone from the remote set, deletes
+            // a named ref, or forces a single refspec with a leading plus or
+            // deletes one with a leading colon. All of those destroy history a
+            // plain push only appends to, so they take the same discard
+            // handling and are never waived by a remembered plain push.
+            let destructive = args.iter().any(|a| {
+                a.starts_with("--force")
+                    || *a == "-f"
+                    || a.starts_with("--mirror")
+                    || a.starts_with("--prune")
+                    || a.starts_with("--delete")
+                    || *a == "-d"
+                    || a.starts_with('+')
+                    || a.starts_with(':')
+            });
+            if !destructive {
                 return None;
             }
             "push"

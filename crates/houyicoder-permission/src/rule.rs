@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::compound::is_attestable;
 use crate::compound::normalize_shell_command;
 use crate::compound::split_compound;
+use crate::decision::AskTier;
 use crate::mode::ModeError;
 use crate::store::Scope;
 use std::collections::HashSet;
@@ -136,6 +137,12 @@ pub struct Rule {
     pub action: String,
     pub content: Option<RuleContent>,
     pub effect: Effect,
+    /// The prompt level an Ask rule requests. None means Confirm (the safe
+    /// default), so a rule written before tiers existed keeps a hard ask.
+    /// Only the two prompt levels are selectable here; a rule that wants
+    /// silence sets Effect::Allow instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<AskTier>,
     /// Where the rule persists. Defaults to project (repo-shared) so a rule
     /// constructed by name-only callers lands in the default write scope.
     #[serde(default)]
@@ -159,6 +166,7 @@ impl Rule {
             action: action.to_string(),
             content: None,
             effect,
+            tier: None,
             scope: Scope::default(),
             unknown_members: Map::new(),
         })
@@ -178,9 +186,17 @@ impl Rule {
             action: action.to_string(),
             content: Some(content),
             effect,
+            tier: None,
             scope: Scope::default(),
             unknown_members: Map::new(),
         })
+    }
+
+    /// Set the prompt level an Ask rule requests. Builder; returns the rule
+    /// for chaining.
+    pub fn with_tier(mut self, tier: AskTier) -> Self {
+        self.tier = Some(tier);
+        self
     }
 
     /// Set the persistence scope (destination) the rule lands in. Builder;
@@ -203,6 +219,7 @@ impl Rule {
         self.action.eq_ignore_ascii_case(&other.action)
             && self.content == other.content
             && self.effect == other.effect
+            && self.tier == other.tier
             && self.scope == other.scope
     }
 }
@@ -250,16 +267,21 @@ pub fn bash_always_allow_prefix(command: &str) -> Option<String> {
     Some(first.to_string())
 }
 
-/// The four history-checkpoint subcommands that ship as builtin ask rules:
+/// The git history-checkpoint subcommands that ship as builtin ask rules:
 /// each is recoverable via reflog (not destructive) and local (not egress),
 /// so they would silently Allow in Auto without a rule. A human checkpoint
-/// before commit / rebase / reset / tag is the intent — the user sees the
-/// op before history moves. git push is NOT here: a plain push is not a
-/// checkpoint (the force-push discard form stays a detection validator, not
-/// a rule, because it needs argument semantics a glob cannot express).
-pub(crate) const BUILTIN_GIT_CHECKPOINTS: &[&str] = &["commit", "rebase", "reset", "tag"];
+/// before commit / rebase / tag is the intent — the user sees the op before
+/// history moves. These are seeded as glance asks, not hard confirms, so the
+/// countdown resolves them: a reflog-recoverable history edit is a look, not
+/// a block. git reset is NOT here: the path-unstage form deletes nothing and
+/// a pointer-moving reset is already held by the detection checkpoint, so a
+/// seeded rule would only turn a L0 unstage into a hard ask. git push is NOT
+/// here either: a plain push is not a checkpoint (the force-push discard form
+/// stays a detection validator, not a rule, because it needs argument
+/// semantics a glob cannot express).
+pub(crate) const BUILTIN_GIT_CHECKPOINTS: &[&str] = &["commit", "rebase", "tag"];
 
-/// The builtin seed rules: one ask rule per git history-checkpoint
+/// The builtin seed rules: one glance ask rule per git history-checkpoint
 /// subcommand, scoped so the prefix matches that subcommand only. Seeded
 /// into the rule set at construction and never written to disk; the user
 /// shadows one by adding a rule of their own in any writable scope. The
@@ -276,6 +298,11 @@ pub fn builtin_rules() -> Vec<Rule> {
                 action: "bash".to_string(),
                 content: Some(content),
                 effect: Effect::Ask,
+                // A reflog-recoverable history edit is a glance: a countdown
+                // that lands on yes-once costs the user nothing they cannot
+                // undo, and a hard confirm on every commit is the regression
+                // this avoids.
+                tier: Some(AskTier::Glance),
                 scope: Scope::Builtin,
                 unknown_members: Map::new(),
             }
@@ -350,6 +377,23 @@ pub(crate) fn strictest(a: Option<Effect>, b: Option<Effect>) -> Option<Effect> 
         (Some(Effect::Allow), _) | (_, Some(Effect::Allow)) => Some(Effect::Allow),
         _ => None,
     }
+}
+
+/// The prompt level of the ask rule that decided the request, for the ask
+/// validator to carry. Mirrors evaluate's last-match-wins over Ask rules: a
+/// later Ask rule shadows an earlier one, and a matching rule with no tier
+/// means Confirm (the safe default). Returns None when no Ask rule matched.
+pub fn evaluate_ask_tier(rules: &[Rule], tool_name: &str, input: &str) -> Option<AskTier> {
+    let mut last: Option<Option<AskTier>> = None;
+    for r in rules {
+        if r.action.eq_ignore_ascii_case(tool_name) && r.effect == Effect::Ask {
+            let matched = r.content.as_ref().is_none_or(|c| c.matches(input));
+            if matched {
+                last = Some(r.tier);
+            }
+        }
+    }
+    last.map(|tier| tier.unwrap_or(AskTier::Confirm))
 }
 
 /// Evaluate the rule set against a tool name and its input string. Returns the

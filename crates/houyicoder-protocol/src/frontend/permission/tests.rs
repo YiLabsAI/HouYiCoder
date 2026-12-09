@@ -81,6 +81,7 @@ fn test_rule_round_trips_content() {
             value: "npm".into(),
         }),
         effect: PermissionEffect::Allow,
+        tier: None,
         destination: RuleDestination::User,
     };
     let json = serde_json::to_string(&rule).expect("serialize");
@@ -94,6 +95,7 @@ fn test_round_trips_without_content() {
         action: "bash".into(),
         content: None,
         effect: PermissionEffect::Reject,
+        tier: None,
         destination: RuleDestination::default(),
     };
     let json = serde_json::to_string(&rule).expect("serialize");
@@ -119,6 +121,7 @@ fn test_rule_camel_case_keys() {
         action: "bash".into(),
         content: None,
         effect: PermissionEffect::Allow,
+        tier: None,
         destination: RuleDestination::default(),
     };
     let json = serde_json::to_string(&rule).expect("serialize");
@@ -250,4 +253,22 @@ fn test_allow_reason_round_trips() {
         let back: AllowReason = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, r);
     }
+}
+
+#[test]
+fn test_ask_tier_round_trips() {
+    for tier in [PermissionAskTier::Glance, PermissionAskTier::Confirm] {
+        let json = serde_json::to_string(&tier).expect("serialize");
+        let back: PermissionAskTier = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, tier);
+    }
+}
+
+/// A rule written before tiers existed carries no tier field, so it
+/// deserializes to None, which the gate reads as the safe confirm default.
+#[test]
+fn test_rule_without_tier() {
+    let json = r#"{"action":"bash","effect":"ask"}"#;
+    let rule: PermissionRule = serde_json::from_str(json).expect("deserialize");
+    assert_eq!(rule.tier, None);
 }

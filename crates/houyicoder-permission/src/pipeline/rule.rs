@@ -8,7 +8,7 @@
 //! detection + safety ladders run.
 
 use crate::decision::{
-    AllowReason, AskReason, AskSource, Decision, DenyReason, DenySource, RiskTier,
+    AllowReason, AskReason, AskSource, AskTier, Decision, DenyReason, DenySource,
 };
 use crate::git_safety::should_ask_before_git;
 use crate::mode::ToolRequest;
@@ -81,7 +81,10 @@ impl Validator for RuleAskValidator {
             source: AskSource::UserRule,
             validator: self.name(),
             detail,
-            tier: Some(RiskTier::Confirm),
+            // The matched ask rule's own level overrides the default: a glance
+            // rule lets the countdown resolve it, a rule with no level stays a
+            // hard confirm.
+            tier: Some(ctx.rule_tier.unwrap_or(AskTier::Confirm).into()),
             containment_note: None,
         }))
     }

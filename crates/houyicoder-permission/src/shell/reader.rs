@@ -35,7 +35,8 @@ pub(super) struct ProgramBody {
     quoted: bool,
     /// The privilege the command runs under, when a launcher grants one.
     escalation: Option<String>,
-    body: String,
+    /// The literal text of the body, readable by the scan that judges it.
+    pub(super) body: String,
 }
 
 /// The heredoc bodies of a command, each paired with the program that reads

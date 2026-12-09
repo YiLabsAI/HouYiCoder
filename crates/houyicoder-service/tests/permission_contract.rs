@@ -142,6 +142,7 @@ async fn test_add_rule_takes_effect() {
             value: "npm".into(),
         }),
         effect: PermissionEffect::Reject,
+        tier: None,
         destination: RuleDestination::Project,
     };
     let req = RequestEnvelope::new(RequestId(11), FrontendRequest::PermissionAddRule { rule });

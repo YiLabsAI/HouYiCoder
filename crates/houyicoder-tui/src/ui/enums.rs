@@ -3,6 +3,7 @@
 //! gate. Re-exported by state.rs as state::Screen etc., so callers are
 //! unchanged.
 
+use houyicoder_protocol::frontend::permission::PermissionAskTier;
 use houyicoder_protocol::frontend::permission::PermissionEffect;
 use houyicoder_protocol::frontend::permission::PermissionRuleContent;
 use houyicoder_protocol::frontend::permission::RuleDestination;
@@ -191,6 +192,7 @@ pub enum PermissionInput {
         action: String,
         content: Option<PermissionRuleContent>,
         effect: PermissionEffect,
+        tier: Option<PermissionAskTier>,
         destination: RuleDestination,
     },
     /// Confirm removing the rule at idx; Left/Right picks Yes/No, Enter fires.

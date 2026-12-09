@@ -28,7 +28,9 @@ use crate::pipeline::post_transform::post_transform;
 use crate::pipeline::{GateCtx, Pipeline};
 use crate::rule::builtin_rule_id;
 use crate::rule::builtin_rules;
-use crate::rule::{Effect, Rule, evaluate, input_content, root_relative_content, strictest};
+use crate::rule::{
+    Effect, Rule, evaluate, evaluate_ask_tier, input_content, root_relative_content, strictest,
+};
 use crate::store::RuleStore;
 use crate::store::Scope;
 use crate::store::StoreError;
@@ -351,6 +353,7 @@ impl DefaultModeGate {
             raw_content
         };
         let effect = rule_effect(&rules, req, &content, self.containment.as_deref());
+        let rule_tier = evaluate_ask_tier(&rules, req.tool_name, &content);
         let segments = split_compound(&content);
         let mode = *self.mode.lock().expect("mode gate mutex");
         let egress_allow = self.egress_allow.lock().expect("mode gate mutex").clone();
@@ -362,6 +365,7 @@ impl DefaultModeGate {
             rules: &rules,
             consent: self.consent.as_deref(),
             effect,
+            rule_tier,
             egress_allow: &egress_allow,
             git_checkpoint_enabled: self.git_checkpoint_enabled(),
         };

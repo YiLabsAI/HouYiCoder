@@ -57,13 +57,39 @@ pub fn remap_stale_session_tmpdir(path: &Path, current: &Path) -> Option<PathBuf
         if !is_session_temp_name(name) {
             continue;
         }
-        if prefix.parent() != current.parent() {
+        if prefix.parent() != current.parent()
+            && !same_parent_ignoring_private(prefix.parent(), current.parent())
+        {
             continue;
         }
         let rest = path.strip_prefix(&prefix).ok()?;
         return Some(current.join(rest));
     }
     None
+}
+
+/// Whether two parent paths name the same directory once the macOS private
+/// prefix is set aside. On macOS the system temporary root is reached as both
+/// /var/... and /private/var/... (the former is a symlink to the latter), so a
+/// stale session directory and the current one can differ only by that prefix.
+/// Comparing the paths with a leading private component removed lets them match
+/// without a filesystem canonicalize, which a since-removed directory cannot
+/// satisfy.
+fn same_parent_ignoring_private(a: Option<&Path>, b: Option<&Path>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => strip_private(a) == strip_private(b),
+        _ => false,
+    }
+}
+
+/// The path as text with a leading /private component removed, so /private/var/x
+/// and /var/x compare equal. The comparison is textual and keeps the leading
+/// slash, since a path strip_prefix would drop the absolute root.
+fn strip_private(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    text.strip_prefix("/private/")
+        .map(|rest| format!("/{rest}"))
+        .unwrap_or_else(|| text.to_string())
 }
 
 /// Whether a directory name is the shape a session gives its temporary
@@ -223,3 +249,6 @@ pub(crate) fn glob_pattern_dir(pattern: &str, windows_style: bool) -> String {
         directory.to_string()
     }
 }
+
+#[cfg(test)]
+mod tests;
