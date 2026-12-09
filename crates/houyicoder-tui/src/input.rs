@@ -32,7 +32,7 @@ use unicode_width::UnicodeWidthStr;
 /// The composer mode. Chat is the default conversation; DirectShell is the
 /// dollar-prefixed mode that submits a command to the host sandbox without a
 /// model turn. Entry is keyed on a leading dollar followed by a space (or a
-/// lone dollar), so a dollar immediately followed by a letter or digit stays
+/// bare dollar), so a dollar immediately followed by a letter or digit stays
 /// in Chat and never false-triggers.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputMode {
@@ -43,7 +43,7 @@ pub(crate) enum InputMode {
 
 impl InputMode {
     /// Whether a draft text should enter DirectShell mode: a leading dollar
-    /// followed by a space, or a lone dollar awaiting the space. A dollar
+    /// followed by a space, or a bare dollar awaiting the space. A dollar
     /// followed by anything else (a variable like HOME, a number) stays Chat.
     fn from_text(text: &str) -> Self {
         let mut chars = text.chars();
@@ -546,7 +546,7 @@ impl Input {
     /// Re-check the editor text for a DirectShell entry. Called after a
     /// keystroke lands: when the draft gains a leading dollar plus a space, the
     /// mode switches and the prefix is consumed so the editor holds the bare
-    /// command. A lone dollar stays in Chat until the space arrives.
+    /// command. A bare dollar stays in Chat until the space arrives.
     pub(crate) fn recompute_mode(&mut self) {
         if self.mode == InputMode::DirectShell {
             return;

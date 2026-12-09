@@ -99,7 +99,7 @@ impl ShellHistory {
 
     /// Find the first command in history that starts with the exact input
     /// (spaces included) and is not the input itself. Returns None for input
-    /// shorter than two characters or an empty trim, so a lone dollar or a
+    /// shorter than two characters or an empty trim, so a bare dollar or a
     /// single keystroke is not offered a completion.
     pub(crate) fn completion(&mut self, input: &str, now: Instant) -> Option<ShellHistoryMatch> {
         if input.len() < 2 || input.trim().is_empty() {

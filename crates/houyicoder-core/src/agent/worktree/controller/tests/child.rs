@@ -496,7 +496,7 @@ fn test_reclaim_keeps_leased_worktree() {
 
 /// The shutdown sweep removes an abandoned clean worktree without firing
 /// WorktreeRemove, unlike the normal cleanup path: an aborted child's silent
-/// recovery is physical-only, so the lone event is the WorktreeCreate its
+/// recovery is physical-only, so the single event is the WorktreeCreate its
 /// enter fired.
 #[tokio::test]
 async fn test_reclaim_skips_remove_hook() {

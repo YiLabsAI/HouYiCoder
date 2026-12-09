@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use serde_json::Value;
 
-use crate::git_op::{self, GitOp};
+use crate::git_operation::{self, GitOperation};
 use crate::records::{ToolOutcome, TranscriptLine};
 
 /// Per-type counters for one turn's tool calls. Drives the summary line.
@@ -20,7 +20,7 @@ pub(crate) struct ToolStats {
     pub read_paths: HashSet<String>,
     /// Pathless read operations (e.g. cat, head, tail bash commands
     /// with no file_path to dedup on). Counted by occurrence.
-    pub read_ops: u32,
+    pub read_operations: u32,
     pub list: u32,
     pub edit: u32,
     pub write: u32,
@@ -41,7 +41,7 @@ impl ToolStats {
     /// Total reads: distinct paths plus pathless operations, added rather
     /// than either-or, so cat calls stay visible beside file reads.
     pub fn read_count(&self) -> u32 {
-        self.read_paths.len() as u32 + self.read_ops
+        self.read_paths.len() as u32 + self.read_operations
     }
 
     pub fn total(&self) -> u32 {
@@ -132,21 +132,21 @@ pub(crate) fn accumulate(stats: &mut ToolStats, tool: &str, input: &Value) {
             match classify_bash(cmd) {
                 BashKind::Search => stats.search += 1,
                 // cat/head/tail have no file_path to dedup on: count by
-                // occurrence (read_ops), not into read_paths.
-                BashKind::Read => stats.read_ops += 1,
+                // occurrence (read_operations), not into read_paths.
+                BashKind::Read => stats.read_operations += 1,
                 BashKind::List => stats.list += 1,
                 BashKind::Bash => stats.bash += 1,
             }
         }
         // Read tool: dedup by file_path so re-reading the same file counts
         // once (a read-path set). A missing
-        // file_path (malformed input) falls back to read_ops so the call is
+        // file_path (malformed input) falls back to read_operations so the call is
         // still surfaced.
         "read" => {
             if let Some(p) = input.get("file_path").and_then(|v| v.as_str()) {
                 stats.read_paths.insert(p.to_string());
             } else {
-                stats.read_ops += 1;
+                stats.read_operations += 1;
             }
         }
         "grep" => stats.search += 1,
@@ -169,7 +169,7 @@ pub(crate) fn accumulate_brief(stats: &mut ToolStats, tool: &str, invocation: &s
     match tool {
         "bash" => match classify_bash(invocation) {
             BashKind::Search => stats.search += 1,
-            BashKind::Read => stats.read_ops += 1,
+            BashKind::Read => stats.read_operations += 1,
             BashKind::List => stats.list += 1,
             BashKind::Bash => stats.bash += 1,
         },
@@ -219,7 +219,7 @@ pub(crate) struct FoldGroup {
     /// pushed to main, created PR #42") so the load-bearing outcome reads
     /// first; the bash count excludes these calls (a git commit is not
     /// also "ran 1 shell command").
-    pub git_ops: Vec<GitOp>,
+    pub git_operations: Vec<GitOperation>,
 }
 
 impl FoldGroup {
@@ -231,7 +231,11 @@ impl FoldGroup {
     /// produced content, so the renderer and row counter agree to skip
     /// the group entirely.
     pub(crate) fn has_summary(&self) -> bool {
-        self.stats.total() > 0 || self.git_ops.iter().any(|op| !op.is_empty())
+        self.stats.total() > 0
+            || self
+                .git_operations
+                .iter()
+                .any(|operation| !operation.is_empty())
     }
 }
 
@@ -299,9 +303,10 @@ pub(crate) fn fold_groups_in(
         let key = format!("{call_id}#{n}");
         *n += 1;
         let mut stats = ToolStats::default();
-        let mut git_ops: Vec<GitOp> = Vec::new();
-        if let Some(op) = detect_gitop_for_call(lines, start, call_id, name, status) {
-            git_ops.push(op);
+        let mut git_operations: Vec<GitOperation> = Vec::new();
+        if let Some(operation) = detect_git_operation_for_call(lines, start, call_id, name, status)
+        {
+            git_operations.push(operation);
         } else {
             accumulate_brief(&mut stats, name, status);
         }
@@ -324,8 +329,8 @@ pub(crate) fn fold_groups_in(
                 break;
             }
             let call_idx = i;
-            if let Some(op) = detect_gitop_for_call(lines, call_idx, cid, nm, st) {
-                git_ops.push(op);
+            if let Some(operation) = detect_git_operation_for_call(lines, call_idx, cid, nm, st) {
+                git_operations.push(operation);
             } else {
                 accumulate_brief(&mut stats, nm, st);
             }
@@ -338,7 +343,7 @@ pub(crate) fn fold_groups_in(
         let end = i;
         let active = agent_busy && start >= last_turn_start;
         let hint = last_call.and_then(|(t, inv)| compute_hint(&t, &inv));
-        if stats.total() > 0 || !git_ops.is_empty() {
+        if stats.total() > 0 || !git_operations.is_empty() {
             groups.push(FoldGroup {
                 key,
                 call_id: call_id.to_string(),
@@ -347,25 +352,25 @@ pub(crate) fn fold_groups_in(
                 stats,
                 active,
                 hint,
-                git_ops,
+                git_operations,
             });
         }
     }
     groups
 }
 
-/// Detect a git op for one bash call: the command (invocation) + the
+/// Detect a git operation for one bash call: the command (invocation) + the
 /// matching result's body (raw stdout+stderr). Returns None for non-bash,
-/// non-git-op, or in-flight calls whose result has not landed yet (the
-/// git op surfaces once the result arrives).
-fn detect_gitop_for_call(
+/// non-git-operation, or active calls whose result has not landed yet (the
+/// git operation renders once the result arrives).
+fn detect_git_operation_for_call(
     transcript: &[TranscriptLine],
     call_idx: usize,
     call_id: &str,
     name: &str,
     invocation: &str,
-) -> Option<GitOp> {
-    if name != "bash" || !git_op::is_git_op_command(invocation) {
+) -> Option<GitOperation> {
+    if name != "bash" || !git_operation::is_git_operation_command(invocation) {
         return None;
     }
     let result_idx = call_idx + 1;
@@ -373,8 +378,8 @@ fn detect_gitop_for_call(
         return None;
     }
     let (body, _) = transcript.get(result_idx)?.result_body();
-    let op = git_op::detect_git_operation(invocation, &body);
-    (!op.is_empty()).then_some(op)
+    let operation = git_operation::detect_git_operation(invocation, &body);
+    (!operation.is_empty()).then_some(operation)
 }
 
 /// Cap on the ⎿ $ <command> hint so a 200-line bash heredoc does not dump

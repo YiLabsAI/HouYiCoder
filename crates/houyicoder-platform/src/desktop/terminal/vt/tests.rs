@@ -81,7 +81,7 @@ fn test_text_decodes() {
 /// stream that delivers its escape and its sequence in separate reads still
 /// decodes one event.
 #[test]
-fn test_lone_escape_waits() {
+fn test_bare_escape_waits() {
     let mut decoder = VtDecoder::default();
     assert!(
         decoder.feed(&[0x1b]).is_empty(),

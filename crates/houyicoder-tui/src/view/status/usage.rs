@@ -239,7 +239,7 @@ pub(super) fn render_usage(app: &App) -> String {
     s.push_str(&f("Input tokens", &ft(u.input_tokens as u64)));
     // Reasoning is a component of the output total, not a separate one, so it
     // rides on the output row. Its own row made a reader compare two figures
-    // to see how much of the answer was thinking, and a lone "incl. in
+    // to see how much of the answer was thinking, and a bare "incl. in
     // output" note to learn they overlapped at all.
     let output_value = if u.reasoning_tokens > 0 {
         format!(

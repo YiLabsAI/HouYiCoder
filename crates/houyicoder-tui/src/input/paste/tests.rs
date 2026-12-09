@@ -89,7 +89,7 @@ fn test_crlf_normalized_to_lf() {
 }
 
 #[test]
-fn test_lone_cr_becomes_newline() {
+fn test_bare_cr_becomes_newline() {
     let mut s = PasteStore::default();
     // Old-Mac \r-only: 3 \r = 3 \n after normalization.
     let text = "line1\rline2\rline3\rline4";

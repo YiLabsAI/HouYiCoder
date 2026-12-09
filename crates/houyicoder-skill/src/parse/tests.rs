@@ -276,7 +276,7 @@ fn test_paths_strip_suffix() {
 
 #[test]
 fn test_paths_allstar_unconditional() {
-    // A lone ** matches everything, so the skill is unconditional
+    // A bare ** matches everything, so the skill is unconditional
     // (empty = always visible).
     let map = paths_map(Value::String("**".into()));
     assert!(parse_skill_paths(&map).is_empty());

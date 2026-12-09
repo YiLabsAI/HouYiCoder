@@ -31,7 +31,7 @@ impl PasteStore {
     /// and return either the placeholder token or the raw text (small pastes
     /// go inline).
     pub fn ingest(&mut self, text: &str) -> String {
-        // Normalize line endings: \r\n -> \n, lone \r -> \n, so the line
+        // Normalize line endings: \r\n -> \n, bare \r -> \n, so the line
         // count and stored text are consistent regardless of the clipboard's
         // line-ending style (some apps/tmux send \r-only).
         let text = text.replace("\r\n", "\n").replace('\r', "\n");

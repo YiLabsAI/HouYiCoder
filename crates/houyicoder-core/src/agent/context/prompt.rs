@@ -609,7 +609,7 @@ fn tool_docs_section() -> String {
 /// name present in the first directory that holds any of them loads, primary
 /// name first, so both established spellings coexist instead of shadowing.
 /// Case-insensitive filesystems satisfy both spellings of a name with one
-/// file, so candidates dedupe by canonical path before joining — a lone
+/// file, so candidates dedupe by canonical path before joining — a single
 /// CLAUDE.md loads once, never twice. Walk-up kept sync because the
 /// ContextBuilder is sync.
 fn find_memory_files(cwd: &Path) -> Option<Vec<MemoryFile>> {

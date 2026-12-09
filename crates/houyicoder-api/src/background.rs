@@ -141,7 +141,7 @@ impl CommandTail {
     /// Flush each decoder's buffered trailing unit into the window.
     ///
     /// The last chunk of a stream can cut a character in half: UTF-8 keeps
-    /// the leading bytes, UTF-16 keeps an odd byte or a lone high surrogate.
+    /// the leading bytes, UTF-16 keeps an odd byte or an unpaired high surrogate.
     /// At end of stream those bytes never gain a partner, so they are decoded
     /// once here and the window ends with the character the command printed
     /// rather than dropping it.

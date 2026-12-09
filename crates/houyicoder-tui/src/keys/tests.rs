@@ -655,7 +655,7 @@ fn test_skill_picker_enter_submit() {
     );
 }
 
-/// Enter with no skills closes the picker. The lone @ from the trigger
+/// Enter with no skills closes the picker. The bare @ from the trigger
 /// stays in the input (no skill text to replace it with).
 #[test]
 fn test_skill_picker_enter_empty() {
@@ -668,7 +668,7 @@ fn test_skill_picker_enter_empty() {
     );
     assert!(
         app.ui.input.editor.value().contains('@'),
-        "lone @ stays in input when no skill selected"
+        "bare @ stays in input when no skill selected"
     );
 }
 
@@ -699,7 +699,7 @@ fn test_skill_picker_char() {
     );
 }
 
-/// Backspace on a lone @ closes the picker + clears the input.
+/// Backspace on a bare @ closes the picker + clears the input.
 #[test]
 fn test_skill_picker_backspace_close() {
     let mut app = working_app();
@@ -716,7 +716,7 @@ fn test_skill_picker_backspace_close() {
     handle_working(&mut app, key(KeyCode::Backspace));
     assert!(
         !app.ui.navigation.skill_picker.open,
-        "backspace on lone @ closes picker"
+        "backspace on bare @ closes picker"
     );
     assert!(app.ui.input.editor.is_empty(), "input cleared");
 }

@@ -8,7 +8,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::fold::ToolStats;
-use crate::git_op::{self, GitOp};
+use crate::git_operation::{self, GitOperation};
 use crate::toggle_hint::ToggleHint;
 
 /// Rendered summary: a styled Line (bold counts + dim verb/noun + a
@@ -32,7 +32,7 @@ struct SummaryPart {
 }
 
 /// Build the per-bucket summary parts in render order. Memory store ops
-/// lead the file-op counts (after git ops): a memory save/delete is a
+/// lead the file-operation counts (after git operations): a memory save/delete is a
 /// meta-operation on the agent's own state, so it reads before "read N
 /// files". Memory writes lead search/read counts in the summary.
 /// Verbs are present participle when active, past tense when completed;
@@ -108,15 +108,15 @@ fn summary_count_parts(stats: &ToolStats, active: bool) -> Vec<SummaryPart> {
 /// currently offers, or None for a group still in flight.
 pub(crate) fn render_summary(
     stats: &ToolStats,
-    git_ops: &[GitOp],
+    git_operations: &[GitOperation],
     active: bool,
     toggle: Option<ToggleHint>,
 ) -> SummaryRender {
     let count_parts = summary_count_parts(stats, active);
 
-    // Git ops lead the line (the load-bearing outcome reads first), then the
-    // search/read/bash counts. The first part's verb is capitalized.
-    let git_parts = git_op::git_op_parts(git_ops);
+    // Git operations lead the line (the load-bearing outcome reads first),
+    // then the search/read/bash counts. The first part's verb is capitalized.
+    let git_parts = git_operation::git_operation_parts(git_operations);
     let total_parts = git_parts.len() + count_parts.len();
 
     let dim = Style::new().fg(Color::DarkGray);

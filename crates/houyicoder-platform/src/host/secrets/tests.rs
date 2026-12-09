@@ -25,7 +25,7 @@ fn test_utf16_decodes_text() {
     );
 }
 
-/// A lone trailing byte is not a code unit, so the value is rejected rather
+/// An unpaired trailing byte is not a code unit, so the value is rejected rather
 /// than decoded one character short.
 #[test]
 fn test_odd_length_rejects() {

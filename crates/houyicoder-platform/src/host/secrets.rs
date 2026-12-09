@@ -70,7 +70,7 @@ pub fn decode_secret(bytes: &[u8], encoding: SecretEncoding) -> Option<String> {
     is_secret_shaped(&text).then_some(text)
 }
 
-/// Little-endian code units, paired before decoding so a lone trailing byte
+/// Little-endian code units, paired before decoding so an unpaired trailing byte
 /// is a rejection rather than a truncated character.
 fn decode_utf16(bytes: &[u8]) -> Option<String> {
     if !bytes.len().is_multiple_of(2) {

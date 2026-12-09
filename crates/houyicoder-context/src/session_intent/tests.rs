@@ -306,7 +306,7 @@ fn test_title_uses_last_prompt() {
 fn test_title_uses_first_prompt() {
     let mut d = fresh();
     d.first_prompt = Some(record("opening task"));
-    let title = display_title(&d).expect("a lone first prompt is a title");
+    let title = display_title(&d).expect("a single first prompt is a title");
     assert_eq!(title.text, "opening task");
     assert_eq!(title.source, TitleSource::FirstPrompt);
 }

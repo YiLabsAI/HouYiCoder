@@ -316,7 +316,7 @@ _VAGUE_SUFFIX_BASELINE: frozenset[str] = frozenset({
     "crates/houyicoder-cli/src/export_view.rs:ExportData",
     "crates/houyicoder-permission/src/pipeline.rs:ValidatorInfo",
     "crates/houyicoder-tui/src/workflow/evidence.rs:DiffData",
-    "crates/houyicoder-tui/src/transcript/git_op.rs:PrInfo",
+    "crates/houyicoder-tui/src/transcript/git_operation.rs:PrInfo",
 })
 
 

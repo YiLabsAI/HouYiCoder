@@ -215,7 +215,7 @@ fn test_drain_without_boundary() {
     assert_eq!(
         t.drain_front_to_budget(1),
         0,
-        "a lone frame above the budget is not drained away"
+        "a single frame above the budget is not drained away"
     );
 }
 

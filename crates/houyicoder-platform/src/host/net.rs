@@ -331,7 +331,7 @@ fn merge_no_proxy(mut resolution: ProxyResolution, raw_no_proxy: Option<&str>) -
 
 /// Bypass rules in the comma-separated form the HTTP client accepts. Desktop
 /// settings write domain suffixes with a leading star-dot and address prefixes
-/// with a trailing star, whereas the HTTP client only treats a lone star as a
+/// with a trailing star, whereas the HTTP client only treats a bare star as a
 /// wildcard and matches domain suffixes through a leading dot and subnets
 /// through CIDR notation.
 pub(crate) fn expand_bypass_rules(raw: &str) -> String {

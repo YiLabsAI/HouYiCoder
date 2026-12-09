@@ -33,7 +33,7 @@ pub(crate) use session::{
     ask_question_model, model_receipt, run_metrics, run_state, sessions, shell_run, todo_view,
     turn_driver,
 };
-pub(crate) use transcript::{brief, fold, git_op, markdown, scroll};
+pub(crate) use transcript::{brief, fold, git_operation, markdown, scroll};
 pub use transcript::{records, redaction, result_body, row_id};
 pub(crate) use ui::{
     layout_feedback, layout_snapshot, notifications, renderer, rows, selections, toggle_hint,

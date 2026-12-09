@@ -28,9 +28,9 @@ fn event_id() -> DurableEventId {
 fn test_slot_follows_category() {
     // The notification is the entry's only frame; its slot is still the
     // notification's position in the frame order, not zero.
-    let lone = RowId::of(&acpx_frame(), Some(&event_id()), 9);
+    let notice = RowId::of(&acpx_frame(), Some(&event_id()), 9);
     assert_eq!(
-        lone,
+        notice,
         RowId::Durable {
             event: event_id(),
             slot: 1

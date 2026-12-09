@@ -66,17 +66,17 @@ pub(crate) struct PrInfo {
 /// One git operation parsed from a bash command + its output. Stored per
 /// fold group so the summary can surface "committed abc123, pushed to main".
 #[derive(Debug, Clone)]
-pub(crate) struct GitOp {
+pub(crate) struct GitOperation {
     pub commit: Option<(String, CommitKind)>,
     pub push: Option<String>,
     pub branch: Option<(String, BranchAction)>,
     pub pr: Option<PrInfo>,
 }
 
-impl GitOp {
+impl GitOperation {
     /// Whether every field is None. A git command that produced no SHA,
     /// branch, or PR (git push with Everything up-to-date, git merge with
-    /// Already up to date) yields an empty GitOp that must not surface as a
+    /// Already up to date) yields an empty GitOperation that must not render as a
     /// fold-group summary.
     pub(crate) fn is_empty(&self) -> bool {
         self.commit.is_none() && self.push.is_none() && self.branch.is_none() && self.pr.is_none()
@@ -86,11 +86,11 @@ impl GitOp {
 /// Whether a bash command is a git operation worth surfacing. Splits the
 /// command into shell segments so a git verb appearing inside a grep
 /// pattern, echo string, or comment does not match.
-pub(crate) fn is_git_op_command(command: &str) -> bool {
+pub(crate) fn is_git_operation_command(command: &str) -> bool {
     for seg in split_command_segments(command) {
         let parsed = ParsedSegment::new(seg);
         if let Some(sub) = parsed.git_subcommand()
-            && is_git_op_subcommand(sub)
+            && is_git_operation_subcommand(sub)
         {
             return true;
         }
@@ -102,7 +102,7 @@ pub(crate) fn is_git_op_command(command: &str) -> bool {
 }
 
 /// The git subcommands whose output the fold summary surfaces.
-fn is_git_op_subcommand(sub: &str) -> bool {
+fn is_git_operation_subcommand(sub: &str) -> bool {
     matches!(sub, "commit" | "cherry-pick" | "push" | "merge" | "rebase")
 }
 
@@ -149,8 +149,8 @@ fn parse_pr_number_from_text(output: &str) -> Option<u32> {
 /// operations to surface. Splits the command into shell segments so a git
 /// verb inside a grep pattern does not match; parses the SHA, branch, or
 /// PR from the output of the matching segment.
-pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOp {
-    let mut op = GitOp {
+pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOperation {
+    let mut operation = GitOperation {
         commit: None,
         push: None,
         branch: None,
@@ -169,26 +169,26 @@ pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOp {
                         } else {
                             CommitKind::Committed
                         };
-                        op.commit = Some((sha, kind));
+                        operation.commit = Some((sha, kind));
                     }
                 }
                 "push" => {
                     if let Some(branch) = parse_push_branch(output) {
-                        op.push = Some(branch);
+                        operation.push = Some(branch);
                     }
                 }
                 "merge" => {
                     if (output.contains("Fast-forward") || output.contains("Merge made by"))
                         && let Some(ref_) = parse_ref_from_args(parsed.git_args())
                     {
-                        op.branch = Some((ref_, BranchAction::Merged));
+                        operation.branch = Some((ref_, BranchAction::Merged));
                     }
                 }
                 "rebase" => {
                     if output.contains("Successfully rebased")
                         && let Some(ref_) = parse_ref_from_args(parsed.git_args())
                     {
-                        op.branch = Some((ref_, BranchAction::Rebased));
+                        operation.branch = Some((ref_, BranchAction::Rebased));
                     }
                 }
                 _ => {}
@@ -196,19 +196,19 @@ pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOp {
         }
         if let Some(action) = parsed.gh_pr_action() {
             if let Some((num, _)) = find_pr_in_output(output) {
-                op.pr = Some(PrInfo {
+                operation.pr = Some(PrInfo {
                     number: num,
                     action,
                 });
             } else if let Some(num) = parse_pr_number_from_text(output) {
-                op.pr = Some(PrInfo {
+                operation.pr = Some(PrInfo {
                     number: num,
                     action,
                 });
             }
         }
     }
-    op
+    operation
 }
 
 /// Extract the target ref from a git merge or rebase segment's arguments:
@@ -240,11 +240,11 @@ fn parse_ref_from_args(args: &[String]) -> Option<String> {
 /// (branches deduped), branch merges/rebases, PRs. Each pair renders as
 /// verb-dim + value-bold (the SHA/branch/ref/PR#N is the load-bearing part).
 /// Commits group by kind so "committed abc, def" reads as one part, not two.
-pub(crate) fn git_op_parts(ops: &[GitOp]) -> Vec<(String, String)> {
+pub(crate) fn git_operation_parts(operations: &[GitOperation]) -> Vec<(String, String)> {
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut by_kind: HashMap<CommitKind, Vec<String>> = HashMap::new();
-    for op in ops {
-        if let Some((sha, kind)) = &op.commit {
+    for operation in operations {
+        if let Some((sha, kind)) = &operation.commit {
             by_kind.entry(*kind).or_default().push(sha.clone());
         }
     }
@@ -265,14 +265,14 @@ pub(crate) fn git_op_parts(ops: &[GitOp]) -> Vec<(String, String)> {
             parts.push((verb.to_string(), shas.join(", ")));
         }
     }
-    let mut pushes: Vec<String> = ops.iter().filter_map(|o| o.push.clone()).collect();
+    let mut pushes: Vec<String> = operations.iter().filter_map(|o| o.push.clone()).collect();
     pushes.sort();
     pushes.dedup();
     if !pushes.is_empty() {
         parts.push(("pushed to".into(), pushes.join(", ")));
     }
-    for op in ops {
-        if let Some((ref_, action)) = &op.branch {
+    for operation in operations {
+        if let Some((ref_, action)) = &operation.branch {
             let verb = match action {
                 BranchAction::Merged => "merged",
                 BranchAction::Rebased => "rebased onto",
@@ -280,8 +280,8 @@ pub(crate) fn git_op_parts(ops: &[GitOp]) -> Vec<(String, String)> {
             parts.push((verb.to_string(), ref_.clone()));
         }
     }
-    for op in ops {
-        if let Some(pr) = &op.pr {
+    for operation in operations {
+        if let Some(pr) = &operation.pr {
             let verb = match pr.action {
                 PrAction::Created => "created",
                 PrAction::Edited => "edited",

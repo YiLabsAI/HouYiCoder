@@ -505,7 +505,7 @@ fn push_escape(text: &mut String, raw: &[u8]) {
     }
 }
 
-/// The character one unicode escape spells. A lone surrogate has no character
+/// The character one unicode escape spells. An unpaired surrogate has no character
 /// of its own, so it decodes to the replacement character rather than
 /// dropping the byte the producer wrote.
 fn unicode_char(raw: &[u8]) -> char {

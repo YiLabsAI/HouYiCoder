@@ -119,7 +119,7 @@ fn test_code_span_across_lines() {
 /// A backtick with no closing run anywhere is literal text, so the prose
 /// around it is still rewritten.
 #[test]
-fn test_lone_backtick_is_prose() {
+fn test_bare_backtick_is_prose() {
     assert_eq!(prose("a ` b ①"), "a ` b (1)");
 }
 

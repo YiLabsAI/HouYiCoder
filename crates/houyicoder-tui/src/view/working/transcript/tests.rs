@@ -14,7 +14,7 @@ use crate::agent_message::fleet::FleetEntry;
 use crate::agent_message::{ServerResponse, SessionMessage};
 use crate::brief::tool_call_brief;
 use crate::fold::{FoldGroup, ToolStats, compute_fold_groups};
-use crate::git_op::GitOp;
+use crate::git_operation::GitOperation;
 use crate::records::{
     SubagentFinished, SubagentOutcome, TeammateView, ToolOutcome, TranscriptLine,
 };
@@ -533,7 +533,7 @@ fn test_empty_fold_group_skipped() {
         stats: ToolStats::default(),
         active: false,
         hint: Some("$ git push".into()),
-        git_ops: vec![GitOp {
+        git_operations: vec![GitOperation {
             commit: None,
             push: None,
             branch: None,

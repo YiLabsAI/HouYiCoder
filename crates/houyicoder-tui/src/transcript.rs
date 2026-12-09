@@ -15,7 +15,7 @@ pub(crate) mod expand;
 pub(crate) mod fold;
 pub(crate) mod frame;
 pub use frame::{FrontendRow, TranscriptFrame};
-pub(crate) mod git_op;
+pub(crate) mod git_operation;
 pub(crate) mod history_state;
 pub(crate) mod markdown;
 pub(crate) mod parked_view_states;

@@ -144,7 +144,7 @@ fn test_primary_name_loads_first() {
 }
 
 /// A case-insensitive filesystem satisfies both spellings of the same name
-/// with one file, so a lone CLAUDE.md must load exactly once — the candidate
+/// with one file, so a single CLAUDE.md must load exactly once — the candidate
 /// list dedupes by canonical path before joining.
 #[test]
 fn test_case_fold_loads_once() {

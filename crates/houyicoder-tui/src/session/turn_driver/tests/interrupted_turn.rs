@@ -71,8 +71,8 @@ fn test_tool_call_preserves() {
 }
 
 #[test]
-fn test_lone_result_restores() {
-    // A lone tool result is not model-authored output and may be restored.
+fn test_single_result_restores() {
+    // A single tool result is not model-authored output and may be restored.
     let frames = vec![
         user_msg("hi"),
         tool_result("c1", serde_json::json!({"error": "interrupted by user"})),

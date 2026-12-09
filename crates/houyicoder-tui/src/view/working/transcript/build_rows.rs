@@ -144,7 +144,7 @@ fn build_range_rows(
                 // the expanded region and not the collapsed handle.
                 let enclosing = fold_groups.contains(&g.key).then(|| g.key.clone());
                 let toggle = ToggleHint::for_group(g.active, enclosing.is_some());
-                let sr = render_summary(&g.stats, &g.git_ops, g.active, toggle);
+                let sr = render_summary(&g.stats, &g.git_operations, g.active, toggle);
                 sink.push(
                     Row::new(TAG_FOLD, sr.plain)
                         .fold_key(Some(g.key.clone()))

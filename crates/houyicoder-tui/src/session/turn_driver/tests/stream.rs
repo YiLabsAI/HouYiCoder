@@ -793,16 +793,16 @@ fn test_batch_delivers_via_drain() {
     );
 }
 
-/// A lone Interrupted notice is cleared by the next submission. A turn with
+/// A single Interrupted notice is cleared by the next submission. A turn with
 /// real output gets no restore line, so the notice cannot be dropped as a
 /// trailing pair: left in place it survives every rebuild and reads as a fresh
 /// interruption at each later run's start.
 #[test]
-fn test_submit_clears_lone_interrupt() {
+fn test_submit_clears_single_interrupt() {
     let mut app = composition::app();
     connect_session(&mut app);
     app.ui.navigation.screen = Screen::Working;
-    // A run with real output, interrupted: a lone notice, no restore pair.
+    // A run with real output, interrupted: a single notice, no restore pair.
     app.spawn_run("first".into());
     app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
         user_msg("first").into(),

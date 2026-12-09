@@ -67,7 +67,7 @@ fn test_accumulate_per_tool() {
             list: 1,
             bash: 1,
             read_paths: ["a.rs"].into_iter().map(str::to_string).collect(),
-            read_ops: 0,
+            read_operations: 0,
             search: 1,
             edit: 1,
             write: 0,
@@ -226,16 +226,16 @@ fn test_read_dedup_same_path() {
 }
 
 /// Distinct paths count each; mixed with pathless bash cat calls, the cats
-/// surface too (read_paths.len() + read_ops, not len-if-nonempty-else-ops).
+/// render too (read_paths.len() + read_operations, not len-if-nonempty-else-operations).
 #[test]
-fn test_read_paths_plus_ops() {
+fn test_read_paths_plus_operations() {
     let mut s = ToolStats::default();
     accumulate_brief(&mut s, "read", "a.rs");
     accumulate_brief(&mut s, "read", "b.rs");
-    // Two bash cats (no file_path to dedup on) → read_ops.
+    // Two bash cats (no file_path to dedup on) → read_operations.
     accumulate_brief(&mut s, "bash", "cat x.txt");
     accumulate_brief(&mut s, "bash", "cat y.txt");
-    assert_eq!(s.read_count(), 4, "2 paths + 2 ops = 4");
+    assert_eq!(s.read_count(), 4, "2 paths + 2 operations = 4");
     let out = render_summary(&s, &[], false, Some(ToggleHint::Expand));
     assert!(out.plain.contains("Read 4 files"), "{:?}", out);
 }
@@ -388,8 +388,13 @@ fn test_git_commit_surfaces_summary() {
     let g = compute_fold_groups(&t, false);
     assert_eq!(g.len(), 1);
     assert_eq!(g[0].stats.bash, 0, "git-op bash not counted as bash");
-    assert_eq!(g[0].git_ops.len(), 1, "one git op detected");
-    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    assert_eq!(g[0].git_operations.len(), 1, "one git operation detected");
+    let out = render_summary(
+        &g[0].stats,
+        &g[0].git_operations,
+        false,
+        Some(ToggleHint::Expand),
+    );
     assert!(
         out.plain.contains("Committed abc123"),
         "summary leads with commit: {}",
@@ -417,7 +422,12 @@ fn test_git_push_surfaces_summary() {
         TranscriptLine::Agent("done".into()),
     ];
     let g = compute_fold_groups(&t, false);
-    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    let out = render_summary(
+        &g[0].stats,
+        &g[0].git_operations,
+        false,
+        Some(ToggleHint::Expand),
+    );
     assert!(
         out.plain.contains("Pushed to main"),
         "push surfaces: {}",
@@ -436,9 +446,17 @@ fn test_git_log_counts_bash() {
         TranscriptLine::Agent("done".into()),
     ];
     let g = compute_fold_groups(&t, false);
-    assert!(g[0].git_ops.is_empty(), "git log is not a surfaced op");
+    assert!(
+        g[0].git_operations.is_empty(),
+        "git log is not a surfaced operation"
+    );
     assert_eq!(g[0].stats.bash, 1, "git log counts as a bash command");
-    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    let out = render_summary(
+        &g[0].stats,
+        &g[0].git_operations,
+        false,
+        Some(ToggleHint::Expand),
+    );
     assert!(
         out.plain.contains("Ran 1 shell command"),
         "git log is bash: {}",
@@ -754,9 +772,17 @@ fn test_grep_pattern_bash() {
     ];
     let g = compute_fold_groups(&t, false);
     assert_eq!(g.len(), 1);
-    assert!(g[0].git_ops.is_empty(), "no git op from grep pattern");
+    assert!(
+        g[0].git_operations.is_empty(),
+        "no git operation from grep pattern"
+    );
     assert_eq!(g[0].stats.total(), 1, "counted as one bash command");
-    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    let out = render_summary(
+        &g[0].stats,
+        &g[0].git_operations,
+        false,
+        Some(ToggleHint::Expand),
+    );
     assert!(!out.plain.is_empty(), "summary is non-empty");
 }
 
@@ -772,9 +798,17 @@ fn test_push_noop_bash() {
     ];
     let g = compute_fold_groups(&t, false);
     assert_eq!(g.len(), 1);
-    assert!(g[0].git_ops.is_empty(), "no git op from no-op push");
+    assert!(
+        g[0].git_operations.is_empty(),
+        "no git operation from a no-op push"
+    );
     assert_eq!(g[0].stats.bash, 1, "counted as bash");
-    let out = render_summary(&g[0].stats, &g[0].git_ops, false, Some(ToggleHint::Expand));
+    let out = render_summary(
+        &g[0].stats,
+        &g[0].git_operations,
+        false,
+        Some(ToggleHint::Expand),
+    );
     assert!(
         out.plain.contains("shell command"),
         "summary shows bash count: {}",
@@ -794,7 +828,7 @@ fn test_empty_group_no_summary() {
         stats: ToolStats::default(),
         active: false,
         hint: Some("$ cmd".into()),
-        git_ops: vec![GitOp {
+        git_operations: vec![GitOperation {
             commit: None,
             push: None,
             branch: None,

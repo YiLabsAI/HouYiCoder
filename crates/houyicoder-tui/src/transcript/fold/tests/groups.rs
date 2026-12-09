@@ -379,11 +379,11 @@ fn test_memory_plural_and_order() {
     assert_eq!(summary.plain, "  Wrote 2 memories, deleted 1 memory");
 }
 
-/// Memory ops lead the file-op counts: a turn that saves a memory AND
+/// Memory operations lead the file-operation counts: a turn that saves a memory AND
 /// reads a file renders "wrote 1 memory, read 1 file" (memory first), not
 /// the reverse. The memory-before-read ordering.
 #[test]
-fn test_memory_leads_file_ops() {
+fn test_memory_leads_file_operations() {
     let mut s = ToolStats::default();
     accumulate_brief(&mut s, "read", "src/foo.rs");
     accumulate_brief(&mut s, "save_memory", "note");
