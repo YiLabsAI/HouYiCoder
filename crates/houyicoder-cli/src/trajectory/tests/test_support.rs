@@ -118,3 +118,64 @@ impl ContextBackend for GatedRangeBackend {
         self.inner.read_log_range(session, from, max)
     }
 }
+
+/// One model call's recorded usage. The figures are marked reported: the
+/// fixture stands for an endpoint that reported its input and cache read.
+pub(super) fn usage_ev(
+    ts: u64,
+    turn: u32,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+) -> SessionLogEntry {
+    ev(
+        ts,
+        SessionEvent::TurnUsage {
+            turn,
+            call_in_turn: 1,
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_input_tokens: cache_read,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            model: "test".into(),
+            recovery: false,
+            effort: None,
+            input_reported: true,
+            cache_read_reported: true,
+            cache_write_reported: false,
+            cas_recorded: false,
+            compaction: false,
+        },
+    )
+}
+
+/// One model call's recorded usage as a log written before the reported flags
+/// existed: the counts are on the record, the account behind them is unstated.
+pub(super) fn usage_ev_unreported(
+    ts: u64,
+    turn: u32,
+    input: u64,
+    cache_read: u64,
+) -> SessionLogEntry {
+    ev(
+        ts,
+        SessionEvent::TurnUsage {
+            turn,
+            call_in_turn: 1,
+            input_tokens: input,
+            output_tokens: 0,
+            cache_read_input_tokens: cache_read,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            model: "test".into(),
+            recovery: false,
+            effort: None,
+            input_reported: false,
+            cache_read_reported: false,
+            cache_write_reported: false,
+            cas_recorded: false,
+            compaction: false,
+        },
+    )
+}

@@ -15,9 +15,8 @@ use crate::records::{ToolOutcome, TranscriptLine};
 pub(crate) struct ToolStats {
     pub bash: u32,
     pub search: u32,
-    /// Distinct file paths read via the Read tool (or a path-bearing bash
-    /// read). Dedup'd by path so re-reading the same file counts once —
-    /// a read-path set. See read_count.
+    /// Distinct file paths read (Read tool or a path-bearing bash read),
+    /// dedup'd by path so re-reading a file counts once.
     pub read_paths: HashSet<String>,
     /// Pathless read operations (e.g. cat, head, tail bash commands
     /// with no file_path to dedup on). Counted by occurrence.
@@ -27,29 +26,20 @@ pub(crate) struct ToolStats {
     pub write: u32,
     pub todo: u32,
     pub other: u32,
-    /// Memory store writes via the save_memory tool. Tracked apart from the
-    /// edit/write file buckets so the summary reads "wrote N memory" (a
-    /// memory-write bucket) instead of "edited N files" — a
-    /// memory save is a meta-operation on the agent's own state, not a
-    /// source-file edit.
+    /// Memory store writes, tracked apart from file edits: a memory save is a
+    /// meta-operation on the agent's own state, not a source-file edit.
     pub mem_write: u32,
-    /// Memory store deletes via the delete_memory tool. Houyi has a
-    /// dedicated delete tool; folding it into mem_write
-    /// would read "wrote" for a delete, so it gets its own count and the
-    /// "deleted N memory" verb. Destructive op, surfaced for visibility.
+    /// Memory store deletes, kept apart from writes so a delete never reads
+    /// as "wrote". Destructive, so it stays visible.
     pub mem_delete: u32,
-    /// Memory store reads via the show_memory and search_memory tools. The
-    /// two share one bucket so a mixed group sums; the summary reads
-    /// "read N memory", telling the user the agent consulted its own state
-    /// instead of landing in the anonymous other bucket.
+    /// Memory store reads: both tools share one bucket, so a mixed group sums
+    /// and the summary reads "read N memory" rather than an anonymous other.
     pub mem_read: u32,
 }
 
 impl ToolStats {
-    /// Total read count: distinct paths read + pathless read operations.
-    /// Adding both (not paths.len() if !empty else ops) keeps cat calls
-    /// visible alongside file reads — "read 3 files" + "ran 2 cat" must
-    /// surface the cats, not drop them when a path read also occurred.
+    /// Total reads: distinct paths plus pathless operations, added rather
+    /// than either-or, so cat calls stay visible beside file reads.
     pub fn read_count(&self) -> u32 {
         self.read_paths.len() as u32 + self.read_ops
     }

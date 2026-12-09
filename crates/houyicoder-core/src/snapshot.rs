@@ -60,10 +60,8 @@ const PRUNE_DIRS: &[&str] = &[".houyicoder", ".claude", "target", "node_modules"
 pub enum UndoEntry {
     CoWSnapshot {
         store_path: PathBuf,
-        /// Additional writable roots snapshotted alongside the workspace
-        /// (user-added working dirs). Stored so restore can map the
-        /// __extra/<i>/ sub-tree back to its original root. Empty for a
-        /// workspace-only snapshot.
+        /// Additional writable roots snapshotted with the workspace. Restore
+        /// maps the __extra sub-tree back to each root.
         extra_roots: Vec<PathBuf>,
         /// The store lease that keeps prune away from this snapshot for as
         /// long as the entry is alive.
@@ -76,14 +74,10 @@ pub enum UndoEntry {
 }
 
 impl UndoEntry {
-    /// A human-readable description of what was undone, for the restore reply.
-    /// Does not oversell: says "restored N files from snapshot" (honest about
-    /// the full-restore semantics — new files created after the snapshot
-    /// are NOT deleted, .git is pruned from snapshots, symlinks are skipped).
-    /// A snapshot without the complete marker is usually older than the
-    /// marker, and a marker lost after publication cannot be told apart from
-    /// that, so the reply says the tree is unverified rather than claiming a
-    /// whole copy.
+    /// A human-readable description of what was undone. It does not oversell:
+    /// the count respects full-restore semantics (later files survive, .git
+    /// and symlinks are skipped), and a snapshot without the complete marker
+    /// is reported as unverified rather than as a whole copy.
     pub fn description(&self) -> String {
         match self {
             UndoEntry::CoWSnapshot { store_path, .. } => {
@@ -99,9 +93,8 @@ impl UndoEntry {
     }
 }
 
-/// The outcome of a restore attempt. Distinguishes empty stack, success, and
-/// restore failure — the caller surfaces each to the user so a restore
-/// failure is never confused with an empty stack.
+/// The outcome of a restore attempt: empty, restored, or failed, kept apart
+/// so a failure is never read as an empty stack.
 #[derive(Debug)]
 pub enum UndoOutcome {
     /// The undo stack is empty — nothing to undo.
@@ -135,12 +128,9 @@ impl UndoStack {
         Self::default()
     }
 
-    /// Keep at most MAX_UNDO_DEPTH snapshot entries. Each one holds an open
-    /// lease file for as long as it is alive, so an unbounded stack would
-    /// exhaust the process file table over a long session. The oldest
-    /// snapshot entry is dropped instead, which releases its lease and lets
-    /// prune reclaim the tree. Before-image entries hold no handle and are
-    /// not counted.
+    /// Keep at most MAX_UNDO_DEPTH snapshot entries: each holds an open lease,
+    /// so an unbounded stack would exhaust the file table. Evicting the
+    /// oldest releases its lease for prune; before-image entries hold none.
     pub fn push(&mut self, entry: UndoEntry) {
         drop(self.push_evicting(entry));
     }

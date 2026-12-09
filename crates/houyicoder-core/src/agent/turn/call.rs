@@ -221,8 +221,7 @@ impl Runner {
                 // How many turns the run can still take; the economy gate below
                 // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);
-                // The economy band may fire only at a natural boundary: the turn's
-                // first step, or while the provider's cache is dead.
+                // The economy band needs a turn boundary or a dead cache.
                 let at_turn_start = self
                     .observability
                     .lock()
@@ -230,7 +229,6 @@ impl Runner {
                     .map(|ol| ol.turn_coords().1 == 0)
                     .unwrap_or(true);
                 let soft_allowed = at_turn_start || !self.cached_prefix.cache_live();
-                // Past the force threshold the gate compacts at any step.
                 if !economy_fired_this_turn
                     && self.compaction_due(
                         conservative_input_tokens,
@@ -240,9 +238,7 @@ impl Runner {
                         soft_allowed,
                     )
                 {
-                    // Mark fired before the await so a re-entry after
-                    // continue cannot re-fire (the compact itself is
-                    // abortable; a cancel returns Ok(None) first).
+                    // Mark before the await so a re-entry cannot re-fire.
                     economy_fired_this_turn = true;
                     let progress = tokio::select! {
                         biased;
@@ -334,8 +330,7 @@ impl Runner {
             // First provider.stream call → stream end (Finish event); covers
             // transport retries inside the first-event loop (without_retries
             // would split those off — deferred, passed 0).
-            // The body is serialized for its size before the clock starts,
-            // so that work is preparation, not send-to-first-event.
+            // Body-size serialization is preparation, not send time.
             request_clock.note_sent(&request);
             let api_start = Instant::now();
             tracing::debug!(

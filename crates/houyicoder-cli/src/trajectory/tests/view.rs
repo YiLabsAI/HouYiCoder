@@ -8,7 +8,7 @@ use super::super::view::*;
 use crate::session::history::{LocatedEvent, TurnPage};
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::CheckpointId;
-use houyicoder_context::{EventId, RecapSource, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{EventId, RecapSource, SessionEvent, SessionLogEntry};
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, RecordOutcome, TrajectoryRecord, TrajectoryRecordKind,
     TrajectoryRow, TrajectoryTurn, TurnBoundary,
@@ -20,76 +20,7 @@ mod cross_page;
 mod delegation;
 mod switch;
 
-pub(super) fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
-    SessionLogEntry {
-        id: EventId::new(),
-        session: SessionId::new(),
-        ts,
-        prev_hash: None,
-        event: kind,
-    }
-}
-
-/// One model call's recorded usage. The figures are marked reported: the
-/// fixture stands for an endpoint that reported its input and cache read.
-pub(super) fn usage_ev(
-    ts: u64,
-    turn: u32,
-    input: u64,
-    output: u64,
-    cache_read: u64,
-) -> SessionLogEntry {
-    ev(
-        ts,
-        SessionEvent::TurnUsage {
-            turn,
-            call_in_turn: 1,
-            input_tokens: input,
-            output_tokens: output,
-            cache_read_input_tokens: cache_read,
-            cache_write_input_tokens: 0,
-            reasoning_tokens: 0,
-            model: "test".into(),
-            recovery: false,
-            effort: None,
-            input_reported: true,
-            cache_read_reported: true,
-            cache_write_reported: false,
-            cas_recorded: false,
-            compaction: false,
-        },
-    )
-}
-
-/// One model call's recorded usage as a log written before the reported flags
-/// existed: the counts are on the record, the account behind them is unstated.
-pub(super) fn usage_ev_unreported(
-    ts: u64,
-    turn: u32,
-    input: u64,
-    cache_read: u64,
-) -> SessionLogEntry {
-    ev(
-        ts,
-        SessionEvent::TurnUsage {
-            turn,
-            call_in_turn: 1,
-            input_tokens: input,
-            output_tokens: 0,
-            cache_read_input_tokens: cache_read,
-            cache_write_input_tokens: 0,
-            reasoning_tokens: 0,
-            model: "test".into(),
-            recovery: false,
-            effort: None,
-            input_reported: false,
-            cache_read_reported: false,
-            cache_write_reported: false,
-            cas_recorded: false,
-            compaction: false,
-        },
-    )
-}
+pub(super) use super::test_support::{ev, usage_ev, usage_ev_unreported};
 
 #[expect(clippy::too_many_lines, reason = "long by design, kept whole")]
 #[test]

@@ -264,28 +264,18 @@ pub enum SessionEvent {
         reasoning_tokens: u64,
         #[serde(default)]
         model: String,
-        /// True when this call was a length-recovery continuation — the prior
-        /// call hit max_tokens and the loop re-called to pick up mid-thought.
-        /// Lets /trajectory + the self-evolution loop isolate retry cost
-        /// per-call without correlating against TruncationVerdict. False for
-        /// the terminal (non-retry) call. Old logs deserialize to false.
+        /// True when this call was a length-recovery continuation, so retry cost
+        /// is isolable per call. False for the terminal call and old logs.
         #[serde(default)]
         recovery: bool,
-        /// The effort level actually sent on this call (low/medium/high today;
-        /// xhigh/max land here when a dialect offers them), or None when no
-        /// None when no effort parameter was sent (the model does not support
-        /// it, the user left it on auto, or an old log predates the field).
-        /// Inlined as a string rather than the typed enum so the context crate
-        /// stays a serde-only leaf with no protocol dependency; the wire form
-        /// matches the enum's lowercase serde so a typed caller round-trips
-        /// through the same bytes. Unknown is None, never a fake default.
+        /// The effort level actually sent, or None when no effort parameter
+        /// was sent or the log predates the field. A string keeps the context
+        /// crate a serde-only leaf; unknown is None, never a fake default.
         #[serde(default)]
         effort: Option<String>,
         /// Whether this call's endpoint reported the inclusive input total.
-        /// A tally rebuilt from the log folds each turn's completeness from
-        /// these flags instead of trusting a count that went unreported to be
-        /// a genuine zero. Defaults to false so a log that predates the field
-        /// reads as unknown; the other two default the same way.
+        /// A tally rebuilt from the log treats an unreported count as unknown,
+        /// not zero. False for old logs; the next two default the same way.
         #[serde(default)]
         input_reported: bool,
         /// Whether this call's endpoint reported the cache-read count.
@@ -294,15 +284,12 @@ pub enum SessionEvent {
         /// Whether this call's endpoint reported the cache-write count.
         #[serde(default)]
         cache_write_reported: bool,
-        /// Whether the build that wrote this record also records what its
-        /// assemblies carried from the block store. False on a log written
-        /// before that record existed, where a reader must report the model
-        /// view as unknown rather than infer zero blocks.
+        /// Whether the build wrote the block-store view record. False on an old
+        /// log, where a reader reports the model view as unknown.
         #[serde(default)]
         cas_recorded: bool,
-        /// True when this record is the provider spend of a compaction pass
-        /// rather than a call inside a turn: it joins the session account and
-        /// stays out of per-turn figures. False on older logs.
+        /// True for a compaction pass's spend: it joins the session account
+        /// and stays out of per-turn figures. False on older logs.
         #[serde(default)]
         compaction: bool,
     },
