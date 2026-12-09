@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use houyicoder_api::sandbox::protected_path_hits;
 use houyicoder_api::shell::heredoc::strip_quoted_heredoc_bodies;
+use houyicoder_api::shell::interpreter::{is_interpreter_name, without_read_only_code};
 use houyicoder_api::tool::is_shell_tool;
 
 use crate::compound::{git_config_reads_only, is_readonly_compound, split_compound};
@@ -71,11 +72,45 @@ pub(crate) fn writes_git_config(content: &str) -> bool {
 }
 
 /// Whether a shell command is one the read-only classifier statically
-/// attests: no redirect, no substitution, no write option.
+/// attests: no redirect, no substitution, no write option. An interpreter
+/// whose inline body the read-only program proof attests also counts: a
+/// python one-liner that only opens a file for reading decides nothing, so a
+/// memory or instruction read through it does not escalate. An interpreter
+/// run as a file, or one whose body the proof refuses, does not count.
 fn reads_only(content: &str) -> bool {
     let segments = split_compound(content);
     let refs: Vec<&str> = segments.iter().map(String::as_str).collect();
-    !refs.is_empty() && is_readonly_compound(&refs)
+    if refs.is_empty() {
+        return false;
+    }
+    if is_readonly_compound(&refs) {
+        return true;
+    }
+    // The read-only classifier does not admit an interpreter by name, so an
+    // inline one-liner is proven here instead. Every segment must be an
+    // interpreter whose attested body carries no trailing operator, so a
+    // segment the classifier rejected for another reason stays rejected.
+    refs.iter().all(|segment| {
+        let first = segment.split_whitespace().next().unwrap_or("");
+        is_interpreter_name(first) && verified_inline_body(segment)
+    })
+}
+
+/// Whether an interpreter segment carries an inline body or a quoted heredoc
+/// body that the read-only program proof attests, with nothing else in the
+/// segment that could act on its own. The proof replaces the body with a no-op
+/// token, so a segment whose text changes had a body it verified; a segment it
+/// returns unchanged runs a file, which it did not attest. The remaining text
+/// after the replacement must carry no redirect, substitution, pipe, or list
+/// separator: those run something the body proof never judged, so a writing
+/// redirect after an attested read is not a plain read.
+fn verified_inline_body(segment: &str) -> bool {
+    let Some(stripped) = without_read_only_code(segment) else {
+        return false;
+    };
+    stripped != segment
+        && !stripped.contains(['>', '<', '`', ';', '|', '&'])
+        && !stripped.contains("$(")
 }
 
 /// Whether a string names a protected path, case-insensitively. Split out

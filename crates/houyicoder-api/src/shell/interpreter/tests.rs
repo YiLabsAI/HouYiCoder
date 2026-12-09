@@ -38,15 +38,35 @@ fn test_data_program_reads_only() {
 /// literal, so the read-only scan is the only rule that sees it.
 #[test]
 fn test_credential_path_refused() {
+    // A credential read is still the user's decision: a secret line or a
+    // startup file is not a plain read however the open is spelled.
     for code in [
-        "print(open('/Users/von/.bashrc').read())",
         "print(open('/Users/von/.ssh/id_rsa').read())",
         "print(open('/Users/von/.aws/credentials').read())",
-        "print(open('.houyicoder/settings.json').read())",
-        "print(open('AGENTS.md').read())",
+        "print(open('/Users/von/.bashrc').read())",
     ] {
         assert!(!is_read_only_program(code), "not a plain read: {code}");
     }
+    // A protected control file read is refused: the body cannot prove a
+    // control-plane read stays a read. A memory or instruction file read only
+    // inspects it, so that read passes while a write fails.
+    assert!(
+        !is_read_only_program("print(open('.houyicoder/settings.json').read())"),
+        "a control read still asks"
+    );
+    for code in [
+        "print(open('AGENTS.md').read())",
+        "print(open('.houyicoder/projects/p/memory/notes.md').read())",
+    ] {
+        assert!(
+            is_read_only_program(code),
+            "a protected read is plain: {code}"
+        );
+    }
+    assert!(
+        !is_read_only_program("f = open('AGENTS.md', 'w'); f.write('x')"),
+        "a protected write is not a plain read"
+    );
     assert!(
         is_read_only_program("print(open('report.json').read())"),
         "an ordinary file still reads"

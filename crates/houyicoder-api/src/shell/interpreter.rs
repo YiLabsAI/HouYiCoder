@@ -153,11 +153,18 @@ const READ_MODES: &[&str] = &["r", "rb", "rt"];
 /// file for reading. Code with no import at all passes the import half, which
 /// is what a short one-liner looks like.
 pub fn is_read_only_program(code: &str) -> bool {
-    // A credential or a protected file is refused before the string literals
-    // are blanked. The path the code reaches sits inside a literal, so the
-    // scans that guard it read the command line, and a heredoc hands the body
-    // to the program without the path ever appearing there.
-    if names_credential_path(code) || protected_path_hits(code).any() {
+    // A credential is refused outright: reading a secret line is still the
+    // user's decision. A control or startup path is refused too, because a
+    // read of the settings store or a startup file is a control-plane read
+    // the body cannot be trusted to keep read-only. A memory store or an
+    // instruction file is different: a read of one decides nothing, so the
+    // open scan below proves every open is read-mode and lets the read pass,
+    // while an open for writing still fails it.
+    if names_credential_path(code) {
+        return false;
+    }
+    let hits = protected_path_hits(code);
+    if hits.control || hits.startup {
         return false;
     }
     let lower = code.to_ascii_lowercase();
@@ -204,7 +211,7 @@ pub fn without_read_only_code(command: &str) -> Option<String> {
             index += 1;
         }
         let word: String = chars[start..index].iter().collect();
-        if !is_interpreter(&word) {
+        if !is_interpreter_name(&word) {
             out.push_str(&word);
             continue;
         }
@@ -234,7 +241,7 @@ pub fn without_read_only_code(command: &str) -> Option<String> {
 /// Whether a word names an interpreter whose code this rule can read. Only
 /// Python: the check reads import statements, and an interpreter without them
 /// has no form to read.
-fn is_interpreter(word: &str) -> bool {
+pub fn is_interpreter_name(word: &str) -> bool {
     matches!(
         word.to_ascii_lowercase().as_str(),
         "python" | "python2" | "python3"

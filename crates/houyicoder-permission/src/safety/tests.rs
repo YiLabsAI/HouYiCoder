@@ -173,6 +173,9 @@ fn test_memory_read_no_ask() {
     for command in [
         "cat ~/.houyicoder/memory/MEMORY.md",
         "head -20 .houyicoder/memory/notes/topic.md",
+        // A python one-liner that only opens the store for reading is the
+        // same read: the program proof attests every open is read-mode.
+        "python3 -c \"import json; print(json.load(open('~/.houyicoder/projects/p/memory/.stats.json')))\"",
     ] {
         let v = serde_json::json!({ "command": command });
         assert_eq!(safety_check("bash", Some(&v)), None, "{command}");
@@ -180,6 +183,15 @@ fn test_memory_read_no_ask() {
     for command in [
         "echo x >> ~/.houyicoder/memory/MEMORY.md",
         "cp notes.md .houyicoder/memory/",
+        // A python body that opens the store for writing is not a plain read.
+        "python3 -c \"open('.houyicoder/memory/notes.md', 'w').write('x')\"",
+        // A writing redirect after an attested read body still writes the
+        // store: the body proof judged only the body, not the redirect.
+        "python3 -c \"print(open('.houyicoder/memory/MEMORY.md').read())\" > .houyicoder/memory/MEMORY.md",
+        "python3 -c \"print(1)\" >> ~/.houyicoder/memory/MEMORY.md",
+        // A substitution that writes the store runs a program the body proof
+        // never saw.
+        "python3 -c \"print(1)\" $(echo x > .houyicoder/memory/MEMORY.md)",
     ] {
         let v = serde_json::json!({ "command": command });
         assert_eq!(
