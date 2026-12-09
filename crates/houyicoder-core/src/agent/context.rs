@@ -232,6 +232,10 @@ pub struct ContextBuilder {
     tokenizer: Tokenizer,
     /// Per-message token counts, remembered between assemblies.
     message_tokens: Mutex<MessageTokenCache>,
+    /// Folded forms keyed by their fold key, so the assembly does not
+    /// rebuild them every turn. A fold decision is stable for the session,
+    /// and the payload it replaces is immutable in the log.
+    folded_forms: Mutex<HashMap<String, serde_json::Value>>,
     /// Runtime cwd shared with worktree switching.
     cwd: Arc<RwLock<PathBuf>>,
     /// Last turn's measurement, cached for the reported occupancy. Only
@@ -273,6 +277,7 @@ impl ContextBuilder {
         Self {
             tokenizer: Tokenizer::new(),
             message_tokens: Mutex::new(MessageTokenCache::default()),
+            folded_forms: Mutex::new(HashMap::new()),
             cwd: Arc::new(RwLock::new(cwd)),
             last_measurement: Mutex::new(None),
             retention_policy: Mutex::new(None),
@@ -421,11 +426,17 @@ impl ContextBuilder {
         cost: ConversationCost,
         mode: AssemblyMode,
     ) -> AssembledContext {
-        let filtered = match manifest {
-            Some(manifest) => selection::apply_manifest(events, manifest, backend),
-            None => events.to_vec(),
+        // When the caller already selected the events (manifest is None),
+        // borrow them directly instead of cloning the whole epoch.
+        let owned_filtered;
+        let filtered: &[SessionLogEntry] = match manifest {
+            Some(manifest) => {
+                owned_filtered = selection::apply_manifest(events, manifest, backend);
+                &owned_filtered
+            }
+            None => events,
         };
-        let messages = self.assemble_messages(&filtered, backend, mode);
+        let messages = self.assemble_messages(filtered, backend, mode);
         let msg_tokens: u32 = messages
             .iter()
             .map(|message| self.message_tokens(message))
@@ -449,40 +460,9 @@ impl ContextBuilder {
             &freeze,
         );
         let prompt_tokens = self.tokenizer.count(&prompt.text);
+        let (memory_files, memory_tokens, recall_tokens) = self.memory_breakdown(&prompt, filtered);
 
-        // The prompt's memory blocks are memory, not prompt framing: charging
-        // them here is what makes a project memory file visible as a category
-        // of its own instead of hiding inside the prompt's total.
-        let memory_files: Vec<ContextFileEntry> = prompt
-            .memory_blocks
-            .iter()
-            .map(|block| ContextFileEntry {
-                label: block.label.clone(),
-                tokens: self.tokenizer.count(&block.text),
-            })
-            .collect();
-        let block_tokens: u32 = memory_files.iter().map(|row| row.tokens).sum();
-
-        // Recalled memories ride the message stream; they are memory too, and
-        // one aggregate row reports them rather than one row per entry.
-        let mut recall_tokens = 0u32;
-        let mut recall_entries = 0usize;
-        for ev in &filtered {
-            if let SessionEvent::MemoryRecall { text, keys, .. } = &ev.event {
-                recall_tokens += self.tokenizer.count(text);
-                recall_entries += keys.len();
-            }
-        }
-        let mut memory_files = memory_files;
-        if recall_entries > 0 {
-            memory_files.push(ContextFileEntry {
-                label: format!("Recalled memories ({})", memory_entry_label(recall_entries)),
-                tokens: recall_tokens,
-            });
-        }
-        let memory_tokens = block_tokens + recall_tokens;
-
-        let skills = self.skill_cost(&filtered, input.announced_skills, input.discovered_skills);
+        let skills = self.skill_cost(filtered, input.announced_skills, input.discovered_skills);
         self.record_prompt_hash(&prompt, input.tool_defs);
 
         // Tool schemas consume context despite traveling outside messages.
@@ -498,7 +478,7 @@ impl ContextBuilder {
         let sections = vec![
             Section {
                 kind: SectionKind::SystemPrompt,
-                tokens: prompt_tokens.saturating_sub(block_tokens),
+                tokens: prompt_tokens.saturating_sub(memory_tokens.saturating_sub(recall_tokens)),
             },
             Section {
                 kind: SectionKind::Tools,
@@ -520,7 +500,7 @@ impl ContextBuilder {
             },
         ];
 
-        let (tool_footprints, delegated) = self.conversation_cost(&filtered, cost);
+        let (tool_footprints, delegated) = self.conversation_cost(filtered, cost);
         let measurement = ContextMeasurement {
             tool_footprints,
             delegated,
@@ -600,6 +580,41 @@ impl ContextBuilder {
         }
     }
 
+    /// Memory blocks from the prompt plus recalled memories from the stream,
+    /// as the /context rows report them. Returns the rows, their total, and
+    /// the recall portion (so the messages section can subtract it).
+    fn memory_breakdown(
+        &self,
+        prompt: &SystemPrompt,
+        filtered: &[SessionLogEntry],
+    ) -> (Vec<ContextFileEntry>, u32, u32) {
+        let memory_files: Vec<ContextFileEntry> = prompt
+            .memory_blocks
+            .iter()
+            .map(|block| ContextFileEntry {
+                label: block.label.clone(),
+                tokens: self.tokenizer.count(&block.text),
+            })
+            .collect();
+        let block_tokens: u32 = memory_files.iter().map(|row| row.tokens).sum();
+        let mut recall_tokens = 0u32;
+        let mut recall_entries = 0usize;
+        for ev in filtered {
+            if let SessionEvent::MemoryRecall { text, keys, .. } = &ev.event {
+                recall_tokens += self.tokenizer.count(text);
+                recall_entries += keys.len();
+            }
+        }
+        let mut memory_files = memory_files;
+        if recall_entries > 0 {
+            memory_files.push(ContextFileEntry {
+                label: format!("Recalled memories ({})", memory_entry_label(recall_entries)),
+                tokens: recall_tokens,
+            });
+        }
+        (memory_files, block_tokens + recall_tokens, recall_tokens)
+    }
+
     fn assemble_messages(
         &self,
         events: &[SessionLogEntry],
@@ -623,7 +638,7 @@ impl ContextBuilder {
         } else {
             self.assembly_seq.load(Ordering::Relaxed)
         };
-        turn_group::assemble_model_input_with(
+        turn_group::assemble_model_input_cached(
             events,
             backend,
             &*policy,
@@ -631,6 +646,7 @@ impl ContextBuilder {
                 id: assembly_id,
                 mutating: mode.mutating,
             },
+            Some(&self.folded_forms),
         )
     }
 

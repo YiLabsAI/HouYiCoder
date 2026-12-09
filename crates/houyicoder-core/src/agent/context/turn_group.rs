@@ -15,8 +15,10 @@ use houyicoder_context::{ContextBackend, NotificationTopic, SessionEvent, Sessio
 use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
 use houyicoder_protocol::llm::{AssistantToolCall, InputItem};
 use houyicoder_protocol::tool::is_user_shell_call_id;
+use std::collections::HashMap;
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 use crate::agent::context::fold::{PayloadKind, folded_args, folded_result};
 use crate::agent::context::retention::AssemblyScope;
@@ -228,6 +230,9 @@ struct RetentionWalk<'a> {
     policy: &'a dyn RetentionPolicy,
     scope: AssemblyScope,
     index: &'a RetentionIndex<'a>,
+    /// Cached folded forms, so the assembly does not rebuild them every
+    /// turn. None in test paths that go through assemble_model_input_with.
+    folded_cache: Option<&'a Mutex<HashMap<String, serde_json::Value>>>,
 }
 
 /// Assemble the model-input history from a replayed event log with an explicit
@@ -241,6 +246,16 @@ pub fn assemble_model_input_with(
     policy: &dyn RetentionPolicy,
     scope: AssemblyScope,
 ) -> Vec<InputItem> {
+    assemble_model_input_cached(events, backend, policy, scope, None)
+}
+
+pub(crate) fn assemble_model_input_cached(
+    events: &[SessionLogEntry],
+    backend: Option<&dyn ContextBackend>,
+    policy: &dyn RetentionPolicy,
+    scope: AssemblyScope,
+    folded_cache: Option<&Mutex<HashMap<String, serde_json::Value>>>,
+) -> Vec<InputItem> {
     #[cfg(debug_assertions)]
     let mut seen_call_ids: HashSet<String> = HashSet::new();
     let plan = charged_shell_plan(events, policy, scope.id);
@@ -250,6 +265,7 @@ pub fn assemble_model_input_with(
         policy,
         scope,
         index: &index,
+        folded_cache,
     };
     let mut items = Vec::with_capacity(events.len());
     let mut i = 0;
@@ -385,10 +401,24 @@ fn fold_arguments(
 ) -> serde_json::Value {
     let key = PayloadKind::Arguments.key(call_id);
     if walk.policy.payload_folded(&key) {
+        // Check the cache before serializing the payload: a hit skips the
+        // to_vec entirely.
+        if let Some(cache) = walk.folded_cache
+            && let Ok(map) = cache.lock()
+            && let Some(value) = map.get(&key)
+        {
+            return value.clone();
+        }
         let bytes = serde_json::to_vec(input)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
-        return folded_args(tool, call_id, bytes, input);
+        let value = folded_args(tool, call_id, bytes, input);
+        if let Some(cache) = walk.folded_cache
+            && let Ok(mut map) = cache.lock()
+        {
+            map.insert(key, value.clone());
+        }
+        return value;
     }
     input.clone()
 }
@@ -453,11 +483,26 @@ fn materialize_result(
             .policy
             .payload_folded(&PayloadKind::Result.key(call_id))
     {
+        let cache_key = PayloadKind::Result.key(call_id);
+        // Check the cache before serializing the payload: a hit skips the
+        // to_vec entirely.
+        if let Some(cache) = walk.folded_cache
+            && let Ok(map) = cache.lock()
+            && let Some(value) = map.get(&cache_key)
+        {
+            return value.clone();
+        }
         let tool = walk.index.call_tool(call_id, i).unwrap_or("");
         let bytes = serde_json::to_vec(output)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
-        return folded_result(tool, call_id, bytes, output);
+        let value = folded_result(tool, call_id, bytes, output);
+        if let Some(cache) = walk.folded_cache
+            && let Ok(mut map) = cache.lock()
+        {
+            map.insert(cache_key, value.clone());
+        }
+        return value;
     }
     // The plan may already count this result as the log holds it. A retrieval
     // of the block replaces that logged form, so the decision needs the term
