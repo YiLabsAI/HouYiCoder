@@ -316,7 +316,7 @@ fn test_trajectory_older_keeps_rows() {
     sleep(Duration::from_millis(600));
     let plain = s.output_plain();
     assert!(
-        !plain.contains("loading older turns"),
+        !plain.contains("loading turns"),
         "an older read with nothing behind it settles: {plain}"
     );
     s.clear_output();

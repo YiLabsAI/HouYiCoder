@@ -1214,7 +1214,7 @@ fn pump_settled(reader: &SessionLogTrajectory) -> Arc<TrajectoryView> {
         let view = reader.trajectory();
         if !matches!(
             view.state,
-            TrajectoryViewState::Loading | TrajectoryViewState::LoadingOlder
+            TrajectoryViewState::Loading | TrajectoryViewState::LoadingMore
         ) {
             return view;
         }
@@ -1500,7 +1500,7 @@ fn test_older_supersedes_tail_refresh() {
 
     // One draw dispatches the refresh the append called for, leaving it in
     // flight, and the walk back then asks for the older page.
-    assert_eq!(reader.trajectory().state, TrajectoryViewState::LoadingOlder);
+    assert_eq!(reader.trajectory().state, TrajectoryViewState::LoadingMore);
     reader.load_older();
 
     let view = pump(&reader);
@@ -1543,7 +1543,7 @@ fn test_append_keeps_window_numbers() {
     // The draw after the append asks for a refreshed page; the one in hand is
     // the old one until it lands.
     let stale = reader.trajectory();
-    assert_eq!(stale.state, TrajectoryViewState::LoadingOlder);
+    assert_eq!(stale.state, TrajectoryViewState::LoadingMore);
     assert_eq!(
         stale.newer_hidden, 1,
         "the appended turn is newer, not renumbered into the window"

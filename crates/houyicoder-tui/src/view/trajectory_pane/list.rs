@@ -429,25 +429,10 @@ pub(super) fn draw_turn_list(
             .unwrap_or_default(),
         _ => String::new(),
     };
-    // Both ends can be unloaded at once: the window is walked back from the
-    // tail, so the turns it dropped are newer than the ones it shows, not
-    // only older ones behind it.
-    let mut not_loaded = Vec::new();
-    if traj.hidden_turns > 0 {
-        not_loaded.push(format!("{} older not loaded", traj.hidden_turns));
-    }
-    if traj.newer_hidden > 0 {
-        not_loaded.push(format!("{} newer not loaded", traj.newer_hidden));
-    }
-    let turns_label = if not_loaded.is_empty() {
-        count_label(traj.total_turns, "turn")
-    } else {
-        format!(
-            "{} ({})",
-            count_label(traj.total_turns, "turn"),
-            not_loaded.join(", ")
-        )
-    };
+    // The header states the session's turn count, not how the window is
+    // sliding: the loaded-turn counts behind it are an internal paging detail,
+    // and showing them made the number flicker as the user scrolled.
+    let turns_label = count_label(traj.total_turns, "turn");
     let mut header_spans = vec![sp(turns_label, Color::Cyan)];
     // A session with no token figures drops the tokens segment and its
     // separator rather than printing a placeholder dash between the turns and
@@ -556,8 +541,8 @@ pub(super) fn draw_turn_list(
         }
         // Older turns are on their way and the rows already loaded stay: the
         // line is an addition to the list, not a replacement for it.
-        TrajectoryViewState::LoadingOlder => {
-            body.push(line(vec![sp("  loading older turns...", Color::DarkGray)]));
+        TrajectoryViewState::LoadingMore => {
+            body.push(line(vec![sp("  loading turns...", Color::DarkGray)]));
         }
         // A session that has run nothing yet is ready and empty, which is a
         // fact about the session rather than a read still running: say so

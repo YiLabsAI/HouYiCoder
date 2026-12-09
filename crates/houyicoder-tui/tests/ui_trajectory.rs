@@ -156,10 +156,11 @@ fn test_trajectory_older_loads_page() {
     );
     s.clear_output();
     run_slash_command(&mut s, "trajectory");
-    // The first page holds the newest hundred turns, so fifty are not loaded.
+    // The header states the session's turn count; how many are still to read is
+    // an internal paging detail, not a line the user has to parse.
     assert!(
-        s.wait_for_screen("150 turns (50 older not loaded)", RENDER_TIMEOUT),
-        "the first page reports the turns it has not read:\n{}",
+        s.wait_for_screen("150 turns", RENDER_TIMEOUT),
+        "the header states the session turn count:\n{}",
         s.screen().contents()
     );
     assert!(
@@ -167,23 +168,13 @@ fn test_trajectory_older_loads_page() {
         "and it holds the newest turn:\n{}",
         s.screen().contents()
     );
-    // Walk to the top of the window, where Up reads the older page.
+    // Walk to the top of the window, where Up reads the older page. The page
+    // lands behind the cursor, so the walk continues until it reaches the
+    // session's oldest turn: seeing the oldest prompt proves both that the page
+    // arrived and that the widened window is walkable to its top.
     for _ in 0..110 {
         s.send_key(&Key::Up);
     }
-    let loaded = (0..80).any(|_| {
-        sleep(Duration::from_millis(100));
-        !s.screen().contents().contains("older not loaded")
-    });
-    assert!(
-        loaded,
-        "the older page lands and the header stops hiding turns:\n{}",
-        s.screen().contents()
-    );
-    // The selection keeps the turn it was on across the load, so the window
-    // grew above the user rather than pulling the oldest turns into view.
-    // Walking on to the top of the widened window reaches the session's first
-    // turn.
     let showing_oldest = (0..40).any(|_| {
         for _ in 0..5 {
             s.send_key(&Key::Up);
@@ -193,7 +184,7 @@ fn test_trajectory_older_loads_page() {
     });
     assert!(
         showing_oldest,
-        "and the walk reaches the session's oldest turn:\n{}",
+        "the older page lands and the walk reaches the oldest turn:\n{}",
         s.screen().contents()
     );
     drop(s);
@@ -263,7 +254,7 @@ fn test_trajectory_esc_restores_turn() {
     sleep(Duration::from_millis(200));
     let detail = s.screen().contents();
     assert!(
-        detail.contains("T2") && !detail.contains("older not loaded"),
+        detail.contains("T2"),
         "Up at the record list stays on the record list:\n{detail}"
     );
 

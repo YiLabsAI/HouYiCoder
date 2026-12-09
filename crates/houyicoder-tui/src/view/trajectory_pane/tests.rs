@@ -1463,7 +1463,7 @@ fn test_list_renders_read_states() {
     let area = Rect::new(0, 0, 100, 30);
     for (state, needle) in [
         (TrajectoryViewState::Loading, "loading trajectory"),
-        (TrajectoryViewState::LoadingOlder, "loading older turns"),
+        (TrajectoryViewState::LoadingMore, "loading turns"),
         (
             TrajectoryViewState::Failed,
             "could not read trajectory history",
@@ -1480,7 +1480,7 @@ fn test_list_renders_read_states() {
         );
         // Only the states with nothing to list replace the body; a read of
         // older turns adds a line above the rows already loaded.
-        if state != TrajectoryViewState::LoadingOlder {
+        if state != TrajectoryViewState::LoadingMore {
             assert_eq!(body.len(), 1, "{state:?} shows only its line");
         }
     }
@@ -1491,12 +1491,12 @@ fn test_list_renders_read_states() {
 #[test]
 fn test_loading_older_keeps_rows() {
     let mut view = sample_trajectory();
-    view.state = TrajectoryViewState::LoadingOlder;
+    view.state = TrajectoryViewState::LoadingMore;
     let rows_before = view.rows.len();
     let area = Rect::new(0, 0, 120, 40);
     let (_header, body, _footer, _sel) = list::draw_turn_list(&view, 0, area);
     let text: String = body.iter().map(|line| line.to_string()).collect();
-    assert!(text.contains("loading older turns"), "{text:?}");
+    assert!(text.contains("loading turns"), "{text:?}");
     assert!(
         body.len() > rows_before,
         "the loaded rows are still rendered: {} lines for {rows_before} rows",

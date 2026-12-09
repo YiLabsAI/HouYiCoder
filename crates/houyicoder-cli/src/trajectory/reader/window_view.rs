@@ -39,7 +39,13 @@ impl SessionLogTrajectory {
             return view;
         }
         let mut rows = join_rows(&state.pages);
-        let visible = rows.len();
+        // Only turn rows count toward the hidden totals: a background-event row
+        // sits between turns and is not one, so counting it would shrink
+        // older_hidden while the total it is measured against is a turn count.
+        let visible_turns = rows
+            .iter()
+            .filter(|row| matches!(row, TrajectoryRow::Turn(_)))
+            .count();
         // While the window ends at the tail it hides only what is behind it, so
         // the count is derived, from the total the window was read at: the
         // session's total moves on every append, and numbering a page still in
@@ -47,7 +53,7 @@ impl SessionLogTrajectory {
         // walks away, the count is the one they left it at, moved by each page
         // that arrived, because the turns in front are the ones being dropped.
         let older_hidden = if state.follow_tail {
-            state.window_total.saturating_sub(visible)
+            state.window_total.saturating_sub(visible_turns)
         } else {
             state.older_hidden
         };
@@ -55,7 +61,7 @@ impl SessionLogTrajectory {
         let newer_hidden = head
             .summary
             .total_turns
-            .saturating_sub(older_hidden + visible);
+            .saturating_sub(older_hidden + visible_turns);
         let mut number = older_hidden;
         for row in rows.iter_mut() {
             if let TrajectoryRow::Turn(turn) = row {

@@ -222,20 +222,21 @@ fn test_home_end_move_window() {
     );
 }
 
-/// The header says which ends of the session are not loaded. A window walked
-/// back from the tail hides newer turns, not only older ones, and a header
-/// that named only the older count would leave the newest turns unaccounted.
+/// The header states the session's turn count only. The loaded-window paging
+/// counts behind the list are an internal detail: showing them made the number
+/// flicker as the user scrolled, so the header names no unloaded end even when
+/// one is hidden.
 #[test]
-fn test_header_reports_newer() {
+fn test_header_shows_count_only() {
     let view = window_view(301, 400, 500, 1);
     let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::ZERO);
     let text: String = header
         .iter()
         .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref().to_string()))
         .collect();
-    assert!(text.contains("300 older not loaded"), "{text}");
-    assert!(text.contains("100 newer not loaded"), "{text}");
-    // With nothing hidden the label is just the count, as before.
+    assert!(text.contains("500 turns"), "{text}");
+    assert!(!text.contains("not loaded"), "{text}");
+    // With nothing hidden the label is the same count.
     let whole = window_view(1, 20, 20, 1);
     let (header, _, _, _) = list::draw_turn_list(&whole, 0, Rect::ZERO);
     let text: String = header

@@ -491,8 +491,10 @@ impl TrajectoryLog for SessionLogTrajectory {
             || (state.follow_tail && state.window_watermark != Some(watermark))
         {
             // A read is in flight, or one is due behind a window that follows
-            // the tail: the rows stay, and the pane says more is coming.
-            TrajectoryViewState::LoadingOlder
+            // the tail: the rows stay, and the pane says more is coming. The
+            // line names no direction, because a page can arrive toward either
+            // end and an append extends the tail in place.
+            TrajectoryViewState::LoadingMore
         } else {
             TrajectoryViewState::Ready
         };
