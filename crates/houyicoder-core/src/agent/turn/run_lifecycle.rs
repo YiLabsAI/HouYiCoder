@@ -152,6 +152,16 @@ impl Runner {
         self.user_turn.lock().expect("user_turn lock").begin();
     }
 
+    /// Take the turn's silent window for the model call about to start. The
+    /// call keeps it across its own retries; a length recovery that commits a
+    /// partial reply closes it, because that reply was already shown.
+    pub(crate) fn take_silent_window(&self) -> bool {
+        self.user_turn
+            .lock()
+            .expect("user_turn lock")
+            .take_silent_window()
+    }
+
     /// Send a liveness heartbeat in the given phase. A delegated child runs
     /// under a watchdog that cuts it after a stretch with no progress. The
     /// heartbeat is the only signal that distinguishes slow work from a
@@ -292,6 +302,12 @@ impl Runner {
         self.spawn_prune_snapshots();
         self.reset_run_state();
         self.reset_user_turn();
+        // Nobody wrote to this turn, so its first reply may be silence. The
+        // boundary below withdraws that if it takes in a written message.
+        self.user_turn
+            .lock()
+            .expect("user_turn lock")
+            .arm_silent_window();
         self.reapply_skill_entitlements();
         let token = CancellationToken::new();
         *self.cancel.lock().expect("cancel mutex") = Some(token.clone());

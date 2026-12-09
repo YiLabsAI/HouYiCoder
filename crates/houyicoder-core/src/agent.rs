@@ -554,6 +554,9 @@ impl Runner {
                             acc.record(billed);
                         }
                     }
+                    if let Some(ended) = self.silent_ending(called.silent, turn, &usage) {
+                        return Ok(ended);
+                    }
                     let response = match called.response {
                         Some(r) => r,
                         None if token.is_cancelled() => {
@@ -612,6 +615,23 @@ impl Runner {
                 }
             }
         }
+    }
+
+    /// End a turn that background endings opened and that answered nothing
+    /// needs saying. It stops before the epilogue a spoken reply pays for: no
+    /// unfinished-work nudge, no answer check, and no memory pass over a turn
+    /// that changed nothing. None when the call was not silent.
+    fn silent_ending(&self, silent: bool, turn: u32, usage: &Usage) -> Option<RunResult> {
+        if !silent {
+            return None;
+        }
+        self.set_turn_cancel(None);
+        tracing::info!(turn, "notification turn ended silently");
+        Some(RunResult {
+            outcome: RunOutcome::FinalOutput(String::new()),
+            turns: turn,
+            usage: usage.clone(),
+        })
     }
 
     async fn try_continue_incomplete(

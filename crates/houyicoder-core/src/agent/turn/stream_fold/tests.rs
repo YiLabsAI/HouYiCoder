@@ -70,3 +70,49 @@ fn test_response_keeps_ids_distinct() {
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1], "two calls cannot answer to one id");
 }
+
+/// Text that is still a prefix of the silent reply stays held; the first
+/// fragment that leaves the prefix asks for a release.
+#[test]
+fn test_hold_releases_on_divergence() {
+    let mut fold = StreamFold::holding(true);
+    fold.assistant_text.push_str("<sil");
+    assert!(
+        !fold.hold(HeldDelta::Text("<sil".into())),
+        "a prefix stays held"
+    );
+    fold.assistant_text.push_str("ent/> but also");
+    assert!(
+        fold.hold(HeldDelta::Text("ent/> but also".into())),
+        "text past the silent reply is a real reply"
+    );
+    assert_eq!(fold.take_held().len(), 2, "both fragments are released");
+    assert!(!fold.is_holding(), "nothing is held after the release");
+}
+
+/// Held output past the limit is released even when it could still be
+/// silent, so a long reasoning pass is not withheld from the reader.
+#[test]
+fn test_hold_releases_past_limit() {
+    let mut fold = StreamFold::holding(true);
+    let long = "x".repeat(HOLDBACK_LIMIT + 1);
+    fold.reasoning.push(long.clone());
+    assert!(fold.hold(HeldDelta::Reasoning(long)));
+}
+
+/// Only a held call whose whole text is the silent reply, with no tool call,
+/// ended silently; a fold that never held is never silent.
+#[test]
+fn test_ended_silently_rules() {
+    let mut fold = StreamFold::holding(true);
+    fold.assistant_text.push_str(" <silent/>\n");
+    assert!(fold.ended_silently());
+    fold.tool_calls.push(tool_call("c1"));
+    assert!(!fold.ended_silently(), "a tool call is never silent");
+    let mut plain = StreamFold::default();
+    plain.assistant_text.push_str(SILENT_REPLY);
+    assert!(
+        !plain.ended_silently(),
+        "a call outside the window is not silent"
+    );
+}

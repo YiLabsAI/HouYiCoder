@@ -21,6 +21,11 @@ pub(crate) struct QueuedNotification {
     /// durable record carries it, and the reclaim pass reads the address from
     /// there; a block no record names is released.
     pub(crate) capture: Option<Value>,
+    /// Whether this ending is a reason to wake an idle session. A passive one
+    /// still reaches the model at the next turn boundary, but it opens no
+    /// turn of its own: a command stopped on purpose tells the model nothing
+    /// it has to come back and act on.
+    pub(crate) wakes: bool,
 }
 
 /// Mid-turn user inputs awaiting durable commitment.
@@ -40,11 +45,19 @@ pub(crate) struct NotificationQueue {
 }
 
 impl NotificationQueue {
-    /// Apply one transition, returning the stamp it owns and the depth left.
+    /// Apply one transition, returning the stamp it owns and how many of the
+    /// items left would wake an idle session. Passive items are not counted:
+    /// the level is the wake signal, and a passive item is drained by the
+    /// next boundary whatever opens it.
     fn transition(&mut self, change: impl FnOnce(&mut VecDeque<QueuedNotification>)) -> (u64, u32) {
         change(&mut self.items);
         self.generation = self.generation.wrapping_add(1);
-        (self.generation, self.items.len() as u32)
+        (self.generation, self.waking())
+    }
+
+    /// The items that would wake an idle session.
+    fn waking(&self) -> u32 {
+        self.items.iter().filter(|item| item.wakes).count() as u32
     }
 }
 
@@ -78,6 +91,31 @@ impl Runner {
         text: String,
         capture: Option<Value>,
     ) {
+        self.push_notification(source_id, topic, text, capture, true);
+    }
+
+    /// Enqueue an ending the model should read at the next turn boundary
+    /// without waking an idle session for it: a command the user or the
+    /// model stopped on purpose. It rides along with whatever turn comes
+    /// next, so the model still learns the command ended.
+    pub fn enqueue_passive_notification(
+        &self,
+        source_id: String,
+        topic: NotificationTopic,
+        text: String,
+        capture: Option<Value>,
+    ) {
+        self.push_notification(source_id, topic, text, capture, false);
+    }
+
+    fn push_notification(
+        &self,
+        source_id: String,
+        topic: NotificationTopic,
+        text: String,
+        capture: Option<Value>,
+        wakes: bool,
+    ) {
         let (generation, count) = {
             let mut q = self
                 .queued_notifications
@@ -89,6 +127,7 @@ impl Runner {
                     topic,
                     text,
                     capture,
+                    wakes,
                 });
             })
         };
@@ -199,16 +238,16 @@ impl Runner {
             .collect()
     }
 
-    /// How many notifications currently wait for a turn boundary to consume
-    /// them. The drain task reports this to the frontend as the wake signal;
-    /// the count is read after the enqueue in the same lock domain, so a
-    /// client that wakes consumes at least the reported figure.
+    /// How many queued notifications would wake an idle session. The drain
+    /// task reports this to the frontend as the wake signal; the count is read
+    /// after the enqueue in the same lock domain, so a client that wakes
+    /// consumes at least the reported figure. Passive items are left out, so
+    /// a queue holding only those opens no paid turn.
     pub fn queued_notification_count(&self) -> u32 {
         self.queued_notifications
             .lock()
             .expect("queued_notifications lock")
-            .items
-            .len() as u32
+            .waking()
     }
 
     /// Test-only snapshot of the queued texts in FIFO order.
@@ -291,6 +330,12 @@ impl Runner {
         } else {
             Vec::new()
         };
+        if !pending_user.is_empty() || !inbox_pending.is_empty() {
+            self.user_turn
+                .lock()
+                .expect("user_turn lock")
+                .close_silent_window();
+        }
         let had_pending = !pending_user.is_empty()
             || !inbox_pending.is_empty()
             || !pending_notifications.is_empty();

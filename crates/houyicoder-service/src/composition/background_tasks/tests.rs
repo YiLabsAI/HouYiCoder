@@ -420,11 +420,17 @@ async fn test_runner_alone_reports_ending() {
         text.contains("status=\"finished\""),
         "names the ending: {text}"
     );
+    assert_eq!(
+        runner.queued_notification_count(),
+        1,
+        "a finished task wakes the session"
+    );
 }
 
 /// A session with no frontend still reports a task the user stopped: the
 /// cancel resolves the run's ending, and the runner is the only reader such
-/// a session has, so stopping work is never silent for it.
+/// a session has, so stopping work is never silent for it. The stop was a
+/// decision someone made, so it rides the next turn rather than waking one.
 #[tokio::test]
 async fn test_runner_alone_reports_kill() {
     let tasks = BackgroundTasks::new();
@@ -442,6 +448,11 @@ async fn test_runner_alone_reports_kill() {
     assert!(
         text.contains("status=\"killed\""),
         "names the ending: {text}"
+    );
+    assert_eq!(
+        runner.queued_notification_count(),
+        0,
+        "a stopped task is queued but is no reason to wake"
     );
 }
 

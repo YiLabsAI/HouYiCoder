@@ -6,9 +6,9 @@ mod tests;
 
 use houyicoder_api::agent_event::{EventHandler, ResponseStreamEvent};
 use houyicoder_context::{SessionEvent, SessionId, TruncationSignal};
-use houyicoder_protocol::llm::{LlmEvent, OutputItem, ProviderError};
+use houyicoder_protocol::llm::{CompletionResponse, LlmEvent, OutputItem, ProviderError};
 
-use super::stream_fold::StreamFold;
+use super::stream_fold::{HeldDelta, StreamFold};
 use crate::agent::Tokenizer;
 use crate::agent::truncation::{classify_truncation_signal, is_length_reason};
 use crate::agent::{RunError, Runner, new_event};
@@ -149,22 +149,27 @@ impl Runner {
     ) -> Result<(), RunError> {
         match ev {
             LlmEvent::TextDelta { text, .. } => {
-                if let Some(handler) = response_handler {
-                    handler.handle(ResponseStreamEvent::AssistantTextDelta { text: text.clone() });
-                }
-                self.store
-                    .append(new_event(
-                        session,
-                        SessionEvent::AssistantTextDelta { text: text.clone() },
-                    ))
-                    .await?;
                 state.assistant_text.push_str(&text);
+                if state.is_holding() {
+                    if state.hold(HeldDelta::Text(text)) {
+                        self.release_held(state, session, response_handler).await?;
+                    }
+                    return Ok(());
+                }
+                self.emit_text_delta(session, response_handler, text)
+                    .await?;
             }
             LlmEvent::ReasoningDelta { text, .. } => {
-                if let Some(handler) = response_handler {
-                    handler.handle(ResponseStreamEvent::ReasoningDelta { text: text.clone() });
+                state.reasoning.push(text.clone());
+                if state.is_holding() {
+                    if state.hold(HeldDelta::Reasoning(text)) {
+                        self.release_held(state, session, response_handler).await?;
+                    }
+                    return Ok(());
                 }
-                state.reasoning.push(text);
+                if let Some(handler) = response_handler {
+                    handler.handle(ResponseStreamEvent::ReasoningDelta { text });
+                }
             }
             // The arguments of a tool call are model output, and a call that
             // writes a large file streams them for many seconds. Forwarding
@@ -172,11 +177,13 @@ impl Runner {
             // the view sees silence while the model is writing, and reports a
             // stall on a turn that is going as expected.
             LlmEvent::ToolInputDelta { text, .. } => {
+                self.release_held(state, session, response_handler).await?;
                 if let Some(handler) = response_handler {
                     handler.handle(ResponseStreamEvent::ToolInputDelta { text });
                 }
             }
             LlmEvent::ToolCall { id, name, input } => {
+                self.release_held(state, session, response_handler).await?;
                 state
                     .tool_calls
                     .push(OutputItem::ToolCall { id, name, input });
@@ -203,6 +210,87 @@ impl Runner {
             | LlmEvent::StepStart { .. }
             | LlmEvent::StepFinish { .. } => {}
         }
+        Ok(())
+    }
+
+    /// Commit the call's output as it stands: release anything held back,
+    /// then append the response the fold has built. Every path that keeps a
+    /// call's output goes through here, so a held fragment can never be
+    /// recorded in the message without first reaching the live view.
+    pub(super) async fn commit_reply(
+        &self,
+        state: &mut StreamFold,
+        session: SessionId,
+        response_handler: Option<&dyn EventHandler<ResponseStreamEvent>>,
+        model: &str,
+    ) -> Result<CompletionResponse, RunError> {
+        self.release_held(state, session, response_handler).await?;
+        let response = state.clone().into_response(model.to_string());
+        self.append_response_events(session, &response).await?;
+        Ok(response)
+    }
+
+    /// Commit a finished call, reporting whether it ended silently. A silent
+    /// ending leaves no assistant message: the notification it answered stays
+    /// the newest user-side text, and the next message merges into it. The
+    /// caller still records the call's cost either way.
+    pub(super) async fn commit_final(
+        &self,
+        mut state: StreamFold,
+        session: SessionId,
+        response_handler: Option<&dyn EventHandler<ResponseStreamEvent>>,
+        model: &str,
+    ) -> Result<(CompletionResponse, bool), RunError> {
+        if state.ended_silently() {
+            return Ok((state.into_response(model.to_string()), true));
+        }
+        let response = self
+            .commit_reply(&mut state, session, response_handler, model)
+            .await?;
+        Ok((response, false))
+    }
+
+    /// Release what a possibly-silent call held back, in the order it
+    /// arrived, and stream normally from here on. A no-op once nothing is
+    /// held, so every path that commits the call's output can call it.
+    pub(super) async fn release_held(
+        &self,
+        state: &mut StreamFold,
+        session: SessionId,
+        response_handler: Option<&dyn EventHandler<ResponseStreamEvent>>,
+    ) -> Result<(), RunError> {
+        for delta in state.take_held() {
+            match delta {
+                HeldDelta::Text(text) => {
+                    self.emit_text_delta(session, response_handler, text)
+                        .await?;
+                }
+                HeldDelta::Reasoning(text) => {
+                    if let Some(handler) = response_handler {
+                        handler.handle(ResponseStreamEvent::ReasoningDelta { text });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Send one fragment of reply text to the live view and the log.
+    async fn emit_text_delta(
+        &self,
+        session: SessionId,
+        response_handler: Option<&dyn EventHandler<ResponseStreamEvent>>,
+        text: String,
+    ) -> Result<(), RunError> {
+        if let Some(handler) = response_handler {
+            handler.handle(ResponseStreamEvent::AssistantTextDelta { text: text.clone() });
+        }
+        self.store
+            .append(new_event(
+                session,
+                SessionEvent::AssistantTextDelta { text },
+            ))
+            .await?;
         Ok(())
     }
 }

@@ -81,6 +81,8 @@ pub(crate) struct TurnCall {
     /// behind, so a zero here would state a measured cost nobody measured and
     /// would reset the window footprint the status bar reads.
     pub usage: Option<Usage>,
+    /// Whether a turn background endings opened ended this call silently.
+    pub silent: bool,
 }
 
 impl TurnCall {
@@ -89,6 +91,7 @@ impl TurnCall {
         Self {
             response: None,
             usage: None,
+            silent: false,
         }
     }
 
@@ -164,6 +167,7 @@ impl Runner {
         let mut length_retries = 0u32;
         let mut call = TurnCall::started();
         let mut request_clock = RequestClock::start();
+        let mut silent_window = self.take_silent_window();
         'outer: loop {
             let snapshot = self.store.current_view(session).await?;
             // The snapshot resets decisions on a model switch; the fold plan
@@ -316,6 +320,8 @@ impl Runner {
             let request = self.build_request(&active_model, assembled, settings);
             let provider = self.provider.clone();
             let response_handler = self.events.response_stream_handler();
+            let sink = response_handler.as_deref();
+            let model = inference.model.as_str();
             let max_attempts = self.config.retry.max_attempts.max(1);
 
             // Retry-to-first-event: a retryable transport error before any event
@@ -442,7 +448,7 @@ impl Runner {
             };
 
             let request_timing = request_clock.timing();
-            let mut state = StreamFold::default();
+            let mut state = StreamFold::holding(silent_window);
             let mut first_token_elapsed: Option<u64> = None;
             let mut blocks = BlockSpans::default();
             // Process events as they arrive so response handlers and the log
@@ -453,21 +459,18 @@ impl Runner {
                 if is_first_output(&ev) {
                     first_token_elapsed = Some(api_start.elapsed().as_millis() as u64);
                 }
-                self.fold_event(ev, &mut state, session, response_handler.as_deref())
-                    .await?;
+                self.fold_event(ev, &mut state, session, sink).await?;
             }
             loop {
                 let step = tokio::select! {
                     biased;
                     _ = token.cancelled() => {
-                        let response = state.clone().into_response(inference.model.clone());
-                        self.append_response_events(session, &response).await?;
+                        self.commit_reply(&mut state, session, sink, model).await?;
                         return Ok(call);
                     }
                     _ = turn_token.cancelled() => {
                         // Per-turn abort mid-stream: flush partial; drive loop appends marker + next turn.
-                        let response = state.clone().into_response(inference.model.clone());
-                        self.append_response_events(session, &response).await?;
+                        self.commit_reply(&mut state, session, sink, model).await?;
                         return Ok(call);
                     }
                     ev = stream.next() => match ev {
@@ -498,7 +501,7 @@ impl Runner {
                                 if !retry_wait(wait, token, turn_token).await {
                                     return Ok(call);
                                 }
-                                state = StreamFold::default();
+                                state = StreamFold::holding(silent_window);
                                 blocks = BlockSpans::default();
                                 first_token_elapsed = None;
                                 stream = provider.stream(request.clone());
@@ -509,9 +512,7 @@ impl Runner {
                                 if !retry_wait(wait, token, turn_token).await {
                                     // Cancelled mid-backoff: keep the partial
                                     // body the user already saw before returning.
-                                    let response =
-                                        state.clone().into_response(inference.model.clone());
-                                    self.append_response_events(session, &response).await?;
+                                    self.commit_reply(&mut state, session, sink, model).await?;
                                     return Ok(call);
                                 }
                                 state.finish_reason = Some("length".to_string());
@@ -520,8 +521,7 @@ impl Runner {
                             StreamRecovery::Fatal => {
                                 // Retries exhausted: keep any partial body, then
                                 // fail rather than hang.
-                                let response = state.clone().into_response(inference.model.clone());
-                                self.append_response_events(session, &response).await?;
+                                self.commit_reply(&mut state, session, sink, model).await?;
                                 return Err(RunError::ProviderFatal(e));
                             }
                         }
@@ -532,8 +532,7 @@ impl Runner {
                 if first_token_elapsed.is_none() && is_first_output(&ev) {
                     first_token_elapsed = Some(api_start.elapsed().as_millis() as u64);
                 }
-                self.fold_event(ev, &mut state, session, response_handler.as_deref())
-                    .await?;
+                self.fold_event(ev, &mut state, session, sink).await?;
             }
             let (reasoning_ms, response_ms) = (blocks.reasoning_ms(), blocks.response_ms());
             let server_measured = state.usage.provenance.input_reported
@@ -567,8 +566,8 @@ impl Runner {
                     ))
                     .await?;
                 self.drop_cut_tool_calls(&mut state);
-                let partial = state.clone().into_response(inference.model.clone());
-                self.append_response_events(session, &partial).await?;
+                silent_window = false;
+                let partial = self.commit_reply(&mut state, session, sink, model).await?;
                 // Record the partial call's cost before the nudge (the nudge
                 // is the next call's input; the usage is this call's). A
                 // length-recovery retry burns real tokens — and each retry's
@@ -642,8 +641,7 @@ impl Runner {
             // distinguishes the two cases — no separate emission needed.
             let normalized_reason = state.finish_reason.clone();
             let server_output_tokens = state.usage.output_tokens;
-            let response = state.into_response(inference.model.clone());
-            self.append_response_events(session, &response).await?;
+            let (response, silent) = self.commit_final(state, session, sink, model).await?;
             self.store
                 .append(new_event(
                     session,
@@ -703,6 +701,7 @@ impl Runner {
             self.record_turn_cache(&response.usage);
             call.account(&response.usage);
             call.response = Some(response);
+            call.silent = silent;
             return Ok(call);
         }
     }

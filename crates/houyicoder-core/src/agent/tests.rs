@@ -49,6 +49,9 @@ mod turn_usage_emit;
 mod mid_turn;
 
 #[cfg(test)]
+mod silent_turn;
+
+#[cfg(test)]
 mod queue_lifecycle;
 
 #[cfg(test)]

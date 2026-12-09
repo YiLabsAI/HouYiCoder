@@ -300,7 +300,15 @@ fn system_section() -> String {
      before continuing.\n\
      - Earlier conversation may be folded by the system to maintain a \
 working window. This is a normal mechanism; you do not manage \
-session length."
+session length.\n\
+     - A turn can open with background notifications and no new message \
+     from the user: a command or subagent you started has ended. If such a \
+     turn needs no tool call and tells the user nothing they need to hear (an \
+     ending you already expected and reported, a repeat of an earlier ending, \
+     a stop that was asked for), reply with exactly <silent/> and nothing \
+     else; that reply is not shown. Report a failure, a result the user is \
+     waiting on, or anything that changes the plan normally. Never use \
+     <silent/> in a turn that carries a user message."
         .to_string()
 }
 

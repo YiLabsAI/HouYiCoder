@@ -8,6 +8,7 @@
 //! turn that waited an hour read as an hour of thinking.
 
 use houyicoder_context::EventId;
+use std::mem::take;
 use std::time::Duration;
 
 /// The per-user-turn facts. The runner holds one behind a lock, so a turn's
@@ -33,6 +34,10 @@ pub(crate) struct UserTurn {
     wrap_up_notice: Option<String>,
     /// Durable event id of the MetaUser wrap-up directive once written.
     wrap_up_event_id: Option<EventId>,
+    /// Whether the turn's first model call may end silently. Armed only for
+    /// a turn background endings opened, withdrawn once the turn takes in a
+    /// message someone wrote, and consumed by the first call either way.
+    silent_window: bool,
 }
 
 impl UserTurn {
@@ -56,6 +61,26 @@ impl UserTurn {
         self.extra_wrap_turn = false;
         self.wrap_up_notice = None;
         self.wrap_up_event_id = None;
+        self.silent_window = false;
+    }
+
+    /// Allow the turn's first model call to end silently: the turn was opened
+    /// by background endings alone, and nobody is waiting on a reply to it.
+    pub(crate) fn arm_silent_window(&mut self) {
+        self.silent_window = true;
+    }
+
+    /// Withdraw the silent window: the turn took in a message a person or a
+    /// peer wrote, and a written message is always answered.
+    pub(crate) fn close_silent_window(&mut self) {
+        self.silent_window = false;
+    }
+
+    /// Take the silent window for the call about to start. Only the first
+    /// call can use it: a later call follows tool work the turn already
+    /// showed, and ending that work silently would hide its outcome.
+    pub(crate) fn take_silent_window(&mut self) -> bool {
+        take(&mut self.silent_window)
     }
 
     /// Enter final wrap-up mode, returning true on the first transition.

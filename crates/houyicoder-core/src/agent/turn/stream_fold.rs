@@ -10,6 +10,30 @@ use std::collections::HashSet;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 use houyicoder_protocol::tool::unique_model_call_id;
 
+/// The whole reply a turn opened by background endings gives when it has
+/// nothing the user needs to hear. The runtime recognizes it only on the first
+/// call of such a turn; anywhere else it is ordinary text.
+pub(crate) const SILENT_REPLY: &str = "<silent/>";
+
+/// The most held output before it is released regardless. A reply this long
+/// is not a silent one, and holding it longer would only delay what the user
+/// is about to read.
+const HOLDBACK_LIMIT: usize = 64 * 1024;
+
+/// One streamed fragment kept back while a call may still end silently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HeldDelta {
+    Text(String),
+    Reasoning(String),
+}
+
+/// The fragments a possibly-silent call has produced, in arrival order.
+#[derive(Default, Clone)]
+pub(crate) struct Holdback {
+    deltas: Vec<HeldDelta>,
+    bytes: usize,
+}
+
 /// The accumulator the drive loop folds streaming events into. The fields are
 /// pub(crate) so call.rs's fold_event mutates them inline as deltas land; the
 /// response is built once at stream end via into_response. finish_reason drives
@@ -23,9 +47,58 @@ pub(crate) struct StreamFold {
     pub(crate) usage: Usage,
     /// The provider's finish_reason for the stream (stop / length / ...).
     pub(crate) finish_reason: Option<String>,
+    /// Present while the call may still end silently. Its fragments have not
+    /// reached the frontend or the log; they are released in order the moment
+    /// the call shows it has something to say.
+    holdback: Option<Holdback>,
 }
 
 impl StreamFold {
+    /// A fold for one call, holding its output back when the call is allowed
+    /// to end silently.
+    pub(crate) fn holding(silent_window: bool) -> Self {
+        Self {
+            holdback: silent_window.then(Holdback::default),
+            ..Self::default()
+        }
+    }
+
+    /// Whether output is still being held back.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.holdback.is_some()
+    }
+
+    /// Keep one fragment back. Returns true when the call can no longer end
+    /// silently, so the caller releases everything held: the text left the
+    /// silent reply's prefix, or the held output outgrew what a silent reply
+    /// could be.
+    pub(crate) fn hold(&mut self, delta: HeldDelta) -> bool {
+        let Some(held) = self.holdback.as_mut() else {
+            return false;
+        };
+        held.bytes += match &delta {
+            HeldDelta::Text(text) | HeldDelta::Reasoning(text) => text.len(),
+        };
+        held.deltas.push(delta);
+        held.bytes > HOLDBACK_LIMIT || !SILENT_REPLY.starts_with(self.assistant_text.trim())
+    }
+
+    /// Stop holding and hand back what was held, oldest first.
+    pub(crate) fn take_held(&mut self) -> Vec<HeldDelta> {
+        self.holdback
+            .take()
+            .map(|held| held.deltas)
+            .unwrap_or_default()
+    }
+
+    /// Whether the finished call ended silently: it held its output to the
+    /// end, called no tool, and its whole text is the silent reply.
+    pub(crate) fn ended_silently(&self) -> bool {
+        self.is_holding()
+            && self.tool_calls.is_empty()
+            && self.assistant_text.trim() == SILENT_REPLY
+    }
+
     /// Build the authoritative CompletionResponse from the folded state. The
     /// loop appends it (deltas + this AssistantMessage + ToolCalls) to the log.
     pub(crate) fn into_response(self, model: String) -> CompletionResponse {

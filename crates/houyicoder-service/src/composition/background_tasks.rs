@@ -427,6 +427,7 @@ async fn finish_run(
     };
     let report = EndingReport::of(&command, outcome);
     let status = report.status.clone();
+    let killed = status == BackgroundTaskStatus::Killed;
     let exit_code = report.exit_code;
     tracing::debug!(
         task = id.0,
@@ -462,12 +463,24 @@ async fn finish_run(
         tracing::debug!(task = id.0, "background task ended after its session");
         return;
     };
-    runner.enqueue_notification(
-        task_source_id(id),
-        NotificationTopic::Task,
-        text,
-        report.capture,
-    );
+    // A stopped command was stopped on purpose, from the tasks pane or by the
+    // model's own stop call, so its ending is not news worth a turn of its
+    // own. It still reaches the model with whatever turn comes next.
+    if killed {
+        runner.enqueue_passive_notification(
+            task_source_id(id),
+            NotificationTopic::Task,
+            text,
+            report.capture,
+        );
+    } else {
+        runner.enqueue_notification(
+            task_source_id(id),
+            NotificationTopic::Task,
+            text,
+            report.capture,
+        );
+    }
 }
 
 /// The state a finished run reports. A run that never produced a normal
