@@ -369,6 +369,10 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
     fn cas_views(&self) -> Option<&CasViewState> {
         self.cas_views.as_deref()
     }
+
+    fn payload_folded(&self, key: &str) -> bool {
+        self.inner.payload_folded(key)
+    }
 }
 
 /// Decide how a block_ref ToolResult output is served. When the output

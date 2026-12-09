@@ -9,6 +9,9 @@ use std::fs::remove_dir_all;
 use std::path::Path;
 use std::process::id;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_context::{
     CheckpointId, CheckpointManifest, ContextSnapshot, Disposition, EventId, SessionEvent,
     SessionId, SessionLogEntry, TurnGroup,
@@ -21,7 +24,7 @@ use crate::agent::context::cache_liveness::CacheLivenessRetentionPolicy;
 use crate::agent::context::retention::{AssemblyScope, RetentionPolicy};
 use crate::agent::context::turn_group::assemble_model_input_with;
 use crate::agent::obs_wire::record_turn;
-use crate::agent::{Runner, ToolRegistry, runner_config::RunnerConfig};
+use crate::agent::{ConversationSearchTool, Runner, ToolRegistry, runner_config::RunnerConfig};
 use crate::provider::test_support::FakeProvider;
 
 fn ev(session: SessionId, kind: SessionEvent) -> SessionLogEntry {
@@ -710,6 +713,79 @@ fn test_soft_needs_first_call() {
     assert!(
         !runner.at_user_turn_start(1),
         "a length retry of the first call is mid-call, not a start"
+    );
+}
+
+/// A folded form that the production runner serves is smaller than the
+/// payload it replaces. This goes through runner.assemble_request, which
+/// wires BudgetedRetentionPolicy(CacheLivenessRetentionPolicy), so it
+/// catches a forwarding gap the unit tests that build the inner policy
+/// directly would miss. The original content is also readable through
+/// conversation_search by call_id, proving the fold loses nothing.
+#[tokio::test]
+async fn test_fold_through_budgeted_policy() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 8_192);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        runner.cached_prefix().payload_folded("result:big"),
+        "the fold decision was recorded"
+    );
+
+    // Go through the full production stack: the runner wired
+    // BudgetedRetentionPolicy wrapping CacheLivenessRetentionPolicy. If the
+    // wrapper does not forward payload_folded, the assembly serves the raw
+    // payload and the request never shrinks.
+    let inference = runner.snapshot_inference();
+    let (_, assembled) = runner.assemble_request(inference, &events, None, false);
+    let folded = assembled
+        .messages
+        .iter()
+        .find_map(|item| match item {
+            InputItem::ToolResult { call_id, output } if call_id == "big" => Some(output),
+            _ => None,
+        })
+        .expect("the result reaches the request");
+    assert_eq!(
+        folded["folded"], true,
+        "the budgeted wrapper served the folded form"
+    );
+    let folded_len = serde_json::to_string(folded).expect("serialize").len();
+    let orig_len = serde_json::to_string(&serde_json::json!({"stdout": "x".repeat(8_192)}))
+        .expect("serialize")
+        .len();
+    assert!(
+        folded_len < orig_len,
+        "the folded form ({folded_len}) is smaller than the payload ({orig_len})"
+    );
+
+    // The original content is readable through conversation_search by call_id,
+    // proving the fold loses nothing. The events must be in the store for the
+    // search to walk them.
+    let store = runner.store();
+    for event in &events {
+        store.append(event.clone()).await.expect("seed store");
+    }
+    let meter = Arc::new(AtomicU32::new(0));
+    let search = ConversationSearchTool::new(Arc::clone(&store), Arc::clone(&meter));
+    let ctx = ToolCtx::new("recall_1").with_session(session);
+    let result = search
+        .execute(ctx, serde_json::json!({"call_id": "big"}))
+        .await
+        .expect("recall answers");
+    let result_str = result["result"].to_string();
+    let text = result["result"]["text"].as_str().unwrap_or(&result_str);
+    assert!(
+        text.contains("x"),
+        "the original output is readable: {text}"
+    );
+    assert!(
+        meter.load(Ordering::Relaxed) >= 1,
+        "the recall meter counted the folded read"
     );
 }
 

@@ -29,6 +29,10 @@ path = "tests/diagnostics_reload.rs"
 name = "consent_parity"
 path = "tests/consent_parity.rs"
 
+[[test]]
+name = "ttft_ab"
+path = "tests/ttft_ab.rs"
+
 [lib]
 path = "src/lib.rs"
 
