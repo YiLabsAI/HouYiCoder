@@ -13,6 +13,7 @@ use crate::agent_message::ClientCommand;
 #[cfg(test)]
 use crate::state::Stage;
 use crate::state::{App, Pane, TrustChoice, ViewportMode};
+use crate::view::todo_list::is_expandable;
 
 mod input;
 pub(crate) mod pane_predicates;
@@ -258,7 +259,7 @@ pub(crate) fn handle_ctrl_o(app: &mut App) {
     // the tail fallback so a result, a reasoning summary, or a delegation the
     // user just produced expands before the checklist does; the checklist is
     // the fallback when no tail block is on screen.
-    if !app.sessions.current.todos.items.is_empty() {
+    if is_expandable(app) {
         app.sessions.current.todos.expanded = !app.sessions.current.todos.expanded;
         return;
     }

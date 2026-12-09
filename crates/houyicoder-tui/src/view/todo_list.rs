@@ -19,13 +19,16 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crate::state::App;
-use crate::todo_view::RECENT_COMPLETION_TTL;
-use crate::todo_view::{TodoStatus, TodoView};
 use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
+use unicode_width::UnicodeWidthStr;
+
+use crate::state::App;
+use crate::todo_view::RECENT_COMPLETION_TTL;
+use crate::todo_view::{TodoStatus, TodoView};
+use crate::view::line_wrap::truncate_width;
 
 /// Glyph and color for each checklist lifecycle state.
 fn glyph_for(status: TodoStatus) -> (&'static str, Color, bool) {
@@ -115,11 +118,29 @@ fn item_label(item: &TodoView) -> String {
     }
 }
 
-/// Render one item line: glyph plus content (or the active form for the
-/// in-progress item). Completed items are struck through and dimmed.
-fn item_line(item: &TodoView) -> Line<'static> {
-    let (glyph, color, strike) = glyph_for(item.status);
+/// The item label as a row of this width can hold, clipped with an ellipsis.
+/// Width zero means the width is unknown and nothing is clipped, the same
+/// convention the wrap helper uses.
+fn clip_label(item: &TodoView, width: u16) -> String {
     let label = item_label(item);
+    if width == 0 {
+        return label;
+    }
+    let (glyph, _, _) = glyph_for(item.status);
+    let prefix_width = UnicodeWidthStr::width(glyph) + 1;
+    let max_width = width as usize;
+    if UnicodeWidthStr::width(label.as_str()) + prefix_width <= max_width {
+        label
+    } else {
+        truncate_width(&label, max_width.saturating_sub(prefix_width))
+    }
+}
+
+/// Render one item line: glyph plus content (or the active form for the
+/// in-progress item), clipped to the row width. Completed items are struck
+/// through and dimmed.
+fn item_line(item: &TodoView, width: u16) -> Line<'static> {
+    let (glyph, color, strike) = glyph_for(item.status);
     let mut style = Style::default().fg(color);
     if strike {
         style = style.add_modifier(Modifier::CROSSED_OUT | Modifier::DIM);
@@ -128,12 +149,13 @@ fn item_line(item: &TodoView) -> Line<'static> {
     }
     Line::from(vec![
         Span::styled(format!("{glyph} "), style),
-        Span::styled(label, style),
+        Span::styled(clip_label(item, width), style),
     ])
 }
 
-/// The plain, selectable text of one item line: glyph plus label. Matches the
-/// styled line column-for-column so a drag lifts the visible text.
+/// The plain, selectable text of one item line: glyph plus the whole label.
+/// The drawn line clips to the row width while this keeps the whole task, so
+/// a drag lifts the task itself rather than the clipped form of it.
 fn item_plain(item: &TodoView) -> String {
     let (glyph, _, _) = glyph_for(item.status);
     format!("{glyph} {}", item_label(item))
@@ -184,35 +206,51 @@ const COLLAPSE_HINT: &str = "ctrl+o to collapse";
 /// the click hit-test. Fixed, because the session holds one checklist.
 pub(crate) const TODO_FOLD_KEY: &str = "todos";
 
-/// The collapsed hidden-summary footer line, dim.
+/// The collapsed hidden-summary footer line, dim. The plain text stays whole
+/// while the drawn line clips to the width, so the summary is still found by
+/// its own wording on a narrow terminal.
 fn hidden_summary(
     hidden_pending: usize,
     hidden_completed: usize,
     hidden_active: usize,
     hidden_paused: usize,
-) -> Line<'static> {
-    Line::from(Span::styled(
-        hidden_summary_body(
-            hidden_pending,
-            hidden_completed,
-            hidden_active,
-            hidden_paused,
-        ),
+    width: u16,
+) -> (String, Line<'static>) {
+    let body = hidden_summary_body(
+        hidden_pending,
+        hidden_completed,
+        hidden_active,
+        hidden_paused,
+    );
+    let drawn = if width > 0 {
+        truncate_width(&body, width as usize)
+    } else {
+        body.clone()
+    };
+    let line = Line::from(Span::styled(
+        drawn,
         Style::default()
             .fg(Color::DarkGray)
             .add_modifier(Modifier::DIM),
-    ))
+    ));
+    (body, line)
 }
 
 /// Render the checklist as selectable transcript rows: one (plain text, styled
 /// line) pair per row. The plain text drives selection and copy; the styled
 /// line keeps the glyph colors and strikethrough on screen. Empty when there
 /// is no checklist, so the caller adds no rows.
-pub fn render_rows(app: &App) -> Vec<(String, Line<'static>)> {
+pub fn render_rows(app: &App, width: u16) -> Vec<(String, Line<'static>)> {
     let todos = &app.sessions.current.todos.items;
     if todos.is_empty() {
         return Vec::new();
     }
+    let term_rows = app.ui.frame.feedback.terminal_rows.get();
+    // The drawn state is derived, not read straight from the stored flag: a
+    // list that no longer hides rows draws collapsed, so the header can never
+    // offer a collapse for rows the reader is already looking at.
+    let is_expanded = app.sessions.current.todos.expanded && is_expandable(app);
+
     // Header counts the whole list while recent completion rows remain visible.
     let done = count_by_status(todos, TodoStatus::Completed);
     let active = count_by_status(todos, TodoStatus::InProgress);
@@ -242,20 +280,29 @@ pub fn render_rows(app: &App) -> Vec<(String, Line<'static>)> {
     } else {
         format!("{} tasks ({})", todos.len(), parts.join(", "))
     };
-    let h = if app.sessions.current.todos.expanded {
+    let h = if is_expanded {
         format!("{h} ({COLLAPSE_HINT})")
     } else {
         h
     };
-    let mut out = vec![(
-        h.clone(),
-        Line::from(Span::styled(h, Style::default().fg(Color::DarkGray))),
-    )];
-    let term_rows = app.ui.frame.feedback.terminal_rows.get();
-    let body = if app.sessions.current.todos.expanded {
-        render_expanded(todos, term_rows)
+    let h_drawn = if width > 0 {
+        truncate_width(&h, width as usize)
     } else {
-        render_collapsed(todos, &app.sessions.current.todos.completion_at, term_rows)
+        h.clone()
+    };
+    let mut out = vec![(
+        h,
+        Line::from(Span::styled(h_drawn, Style::default().fg(Color::DarkGray))),
+    )];
+    let body = if is_expanded {
+        render_expanded(todos, term_rows, width)
+    } else {
+        render_collapsed(
+            todos,
+            &app.sessions.current.todos.completion_at,
+            term_rows,
+            width,
+        )
     };
     out.extend(body);
     out
@@ -267,6 +314,7 @@ fn render_collapsed(
     todos: &[TodoView],
     completion_at: &HashMap<String, Instant>,
     term_rows: u16,
+    width: u16,
 ) -> Vec<(String, Line<'static>)> {
     let max = collapsed_max(term_rows);
     if max == 0 {
@@ -275,15 +323,13 @@ fn render_collapsed(
         let hc = count_by_status(todos, TodoStatus::Completed);
         let ha = count_by_status(todos, TodoStatus::InProgress);
         let hz = count_by_status(todos, TodoStatus::Paused);
-        return vec![(
-            hidden_summary_body(hp, hc, ha, hz),
-            hidden_summary(hp, hc, ha, hz),
-        )];
+        let (body, line) = hidden_summary(hp, hc, ha, hz, width);
+        return vec![(body, line)];
     }
     let visible = visible_collapsed(todos, completion_at, max);
     let mut out: Vec<(String, Line<'static>)> = visible
         .iter()
-        .map(|t| (item_plain(t), item_line(t)))
+        .map(|t| (item_plain(t), item_line(t, width)))
         .collect();
     let vis = |s: TodoStatus| visible.iter().filter(|t| t.status == s).count();
     let hp = count_by_status(todos, TodoStatus::Pending).saturating_sub(vis(TodoStatus::Pending));
@@ -293,10 +339,8 @@ fn render_collapsed(
         count_by_status(todos, TodoStatus::InProgress).saturating_sub(vis(TodoStatus::InProgress));
     let hz = count_by_status(todos, TodoStatus::Paused).saturating_sub(vis(TodoStatus::Paused));
     if hp + hc + ha + hz > 0 {
-        out.push((
-            hidden_summary_body(hp, hc, ha, hz),
-            hidden_summary(hp, hc, ha, hz),
-        ));
+        let (body, line) = hidden_summary(hp, hc, ha, hz, width);
+        out.push((body, line));
     }
     out
 }
@@ -310,15 +354,17 @@ pub fn collapsed_summary_row(rows: &[(String, Line<'static>)]) -> Option<usize> 
         .position(|(plain, _)| plain.starts_with(" … hidden:"))
 }
 
-/// The header row, which is always row zero when the checklist has rows. It
-/// publishes the fold key too, so the same gesture that opened the list from
-/// the hidden-summary row closes it from the header, and a click on the header
-/// does either.
+/// The header row, which is always row zero when the checklist has rows. When
+/// the list holds rows the collapsed view cannot show, it publishes the fold
+/// key too, so the same gesture that opened the list from the hidden-summary
+/// row closes it from the header, and a click on the header does either. A
+/// list whose items all fit stays a plain row, because there is nothing for
+/// the gesture to reveal or hide.
 pub const HEADER_ROW: usize = 0;
 
 /// Render the expanded view: all items grouped by status, truncated by
 /// terminal height with a hidden summary footer.
-fn render_expanded(todos: &[TodoView], term_rows: u16) -> Vec<(String, Line<'static>)> {
+fn render_expanded(todos: &[TodoView], term_rows: u16, width: u16) -> Vec<(String, Line<'static>)> {
     let mut grouped: Vec<&TodoView> = Vec::with_capacity(todos.len());
     grouped.extend(todos.iter().filter(|t| t.status == TodoStatus::InProgress));
     grouped.extend(todos.iter().filter(|t| t.status == TodoStatus::Paused));
@@ -335,7 +381,7 @@ fn render_expanded(todos: &[TodoView], term_rows: u16) -> Vec<(String, Line<'sta
     let hidden = grouped.len().saturating_sub(visible.len());
     let mut out: Vec<(String, Line<'static>)> = visible
         .iter()
-        .map(|t| (item_plain(t), item_line(t)))
+        .map(|t| (item_plain(t), item_line(t, width)))
         .collect();
     if hidden > 0 {
         let vis = |s: TodoStatus| visible.iter().filter(|t| t.status == s).count();
@@ -346,10 +392,8 @@ fn render_expanded(todos: &[TodoView], term_rows: u16) -> Vec<(String, Line<'sta
         let ha = count_by_status(todos, TodoStatus::InProgress)
             .saturating_sub(vis(TodoStatus::InProgress));
         let hz = count_by_status(todos, TodoStatus::Paused).saturating_sub(vis(TodoStatus::Paused));
-        out.push((
-            hidden_summary_body(hp, hc, ha, hz),
-            hidden_summary(hp, hc, ha, hz),
-        ));
+        let (body, line) = hidden_summary(hp, hc, ha, hz, width);
+        out.push((body, line));
     }
     out
 }
@@ -365,6 +409,26 @@ fn collapsed_max(term_rows: u16) -> usize {
     } else {
         COLLAPSED_MAX
     }
+}
+
+/// Whether the collapsed view leaves any item out, which is what makes the
+/// checklist foldable. It asks the same selection the collapsed render uses
+/// rather than comparing the item count with the slot budget: the collapsed
+/// view fills its slots by lifecycle priority, so a list that fits the budget
+/// can still hide rows (one active item plus two pending ones shows two and
+/// hides one), and a hint offered for a row nothing can reveal is a lie.
+pub(crate) fn is_expandable(app: &App) -> bool {
+    let todos = &app.sessions.current.todos.items;
+    if todos.is_empty() {
+        return false;
+    }
+    let term_rows = app.ui.frame.feedback.terminal_rows.get();
+    let visible = visible_collapsed(
+        todos,
+        &app.sessions.current.todos.completion_at,
+        collapsed_max(term_rows),
+    );
+    visible.len() < todos.len()
 }
 
 #[cfg(test)]

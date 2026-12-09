@@ -1,5 +1,6 @@
 use super::*;
 use crate::todo_view::{TodoStatus, TodoView};
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 fn item(content: &str, status: TodoStatus) -> TodoView {
     let active_form = if status == TodoStatus::InProgress {
@@ -120,7 +121,7 @@ fn test_collapsed_max_degrades_height() {
 
 #[test]
 fn test_active_item_uses_form() {
-    let line = item_line(&item("run tests", TodoStatus::InProgress));
+    let line = item_line(&item("run tests", TodoStatus::InProgress), 0);
     let joined: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(joined.contains("doing run tests"));
     assert!(joined.contains("◼"));
@@ -128,7 +129,7 @@ fn test_active_item_uses_form() {
 
 #[test]
 fn test_completed_item_strikes_through() {
-    let line = item_line(&item("done", TodoStatus::Completed));
+    let line = item_line(&item("done", TodoStatus::Completed), 0);
     assert!(
         line.spans
             .iter()
@@ -144,6 +145,91 @@ fn test_item_plain_matches_label() {
     );
     assert_eq!(item_plain(&item("done", TodoStatus::Completed)), "✔ done");
     assert_eq!(item_plain(&item("wait", TodoStatus::Pending)), "◻ wait");
+}
+
+/// The drawn row clips to the width, while the plain text a drag copies keeps
+/// the whole task so the clipped tail is still recoverable.
+#[test]
+fn test_item_clip_keeps_plain() {
+    let long_text = "a very long task description that extends beyond the available width limit";
+    let todo = item(long_text, TodoStatus::Pending);
+
+    let line = item_line(&todo, 30);
+    let drawn: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(drawn.starts_with("◻ "));
+    assert!(drawn.ends_with(detect_glyph_set().ellipsis()));
+    assert!(UnicodeWidthStr::width(drawn.as_str()) <= 30);
+
+    let plain = item_plain(&todo);
+    assert!(plain.ends_with(long_text), "the copy keeps the whole task");
+}
+
+/// A narrow terminal clips the drawn summary but the row still carries its
+/// whole wording, which is what the tail matches to tag the fold affordance.
+#[test]
+fn test_summary_keeps_whole_plain() {
+    let (plain, line) = hidden_summary(3, 0, 0, 0, 9);
+    let drawn: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(UnicodeWidthStr::width(drawn.as_str()) <= 9);
+    assert!(
+        plain.contains("hidden:") && plain.contains(EXPAND_HINT),
+        "the plain summary keeps its wording: {plain:?}"
+    );
+    let rows = vec![(plain, line)];
+    assert!(
+        collapsed_summary_row(&rows).is_some(),
+        "the clipped summary row is still found by the tail"
+    );
+}
+
+fn app_with(items: Vec<TodoView>, term_rows: u16) -> App {
+    let mut app = crate::composition::app();
+    app.sessions.current.todos.items = items;
+    app.ui.frame.feedback.terminal_rows.set(term_rows);
+    app
+}
+
+/// The collapsed view fills its slots by lifecycle priority, so the fold gate
+/// follows what the render leaves out, not the item count against the slot
+/// budget. One active item plus two pending ones fits the budget of three and
+/// still hides a row; two completed items plus an active one hides nothing.
+#[test]
+fn test_expandable_follows_hidden_rows() {
+    let mixed = vec![
+        item("now", TodoStatus::InProgress),
+        item("next", TodoStatus::Pending),
+        item("later", TodoStatus::Pending),
+    ];
+    assert!(
+        is_expandable(&app_with(mixed, 24)),
+        "two slots hold three items, so one row is hidden"
+    );
+
+    let fits = vec![
+        item("did", TodoStatus::Completed),
+        item("also did", TodoStatus::Completed),
+        item("now", TodoStatus::InProgress),
+    ];
+    assert!(
+        !is_expandable(&app_with(fits.clone(), 24)),
+        "every item is on screen"
+    );
+
+    let pending_only = vec![
+        item("a", TodoStatus::Pending),
+        item("b", TodoStatus::Pending),
+    ];
+    assert!(
+        is_expandable(&app_with(pending_only, 24)),
+        "one pending slot holds one of the two"
+    );
+
+    assert!(!is_expandable(&app_with(Vec::new(), 24)), "no checklist");
+
+    // A short terminal keeps only the active item, and a tiny one keeps only
+    // the summary line, so both hide rows a normal terminal would show.
+    assert!(is_expandable(&app_with(fits.clone(), 10)));
+    assert!(is_expandable(&app_with(fits, 6)));
 }
 
 #[test]

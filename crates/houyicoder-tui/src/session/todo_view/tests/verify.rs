@@ -281,6 +281,7 @@ fn test_expanded_header_hints() {
         ("one", TodoStatus::Completed),
         ("two", TodoStatus::InProgress),
         ("three", TodoStatus::Pending),
+        ("four", TodoStatus::Pending),
     ]);
     app.sessions.current.todos.expanded = true;
     let out = render_text(&app, 100, 30);
@@ -291,6 +292,27 @@ fn test_expanded_header_hints() {
     assert!(
         header.contains("ctrl+o to collapse"),
         "the expanded header names the chord that closes it: {header}"
+    );
+}
+
+/// An unexpandable checklist has all items visible and never offers a collapse hint.
+#[test]
+fn test_unexpandable_header_quiet() {
+    let mut app = working_app();
+    app.sessions.current.todos.items = seeded_todos(&[
+        ("one", TodoStatus::Completed),
+        ("two", TodoStatus::InProgress),
+        ("three", TodoStatus::Pending),
+    ]);
+    app.sessions.current.todos.expanded = true;
+    let out = render_text(&app, 100, 30);
+    let header = out
+        .lines()
+        .find(|l| l.contains("tasks ("))
+        .unwrap_or_else(|| panic!("no header:\n{out}"));
+    assert!(
+        !header.contains("collapse"),
+        "a 3-item checklist cannot be expanded: {header}"
     );
 }
 

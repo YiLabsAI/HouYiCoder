@@ -3,6 +3,7 @@
 use super::*;
 
 mod lifecycle;
+mod todo_fold;
 
 use crate::agent_message::fleet::FleetEntry;
 use crate::agent_message::{ConnectionEvent, ServerResponse, SessionMessage};

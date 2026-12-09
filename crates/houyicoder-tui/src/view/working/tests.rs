@@ -889,6 +889,35 @@ fn test_todo_rows_are_selectable() {
     }
 }
 
+/// A long checklist item that exceeds the terminal width is truncated with an
+/// ellipsis instead of running past the boundary.
+#[test]
+fn test_todo_item_truncation() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    app.sessions.current.transcript = vec![TranscriptLine::User("go".to_string())].into();
+    let long_desc = "C1 + C2 + C3a(7f5dc8a62) + C3b#3(32118fa98) + C3b#4(e6d980aa0) + C3b#5 credential_access validator";
+    app.sessions.current.todos.items = vec![TodoView {
+        content: long_desc.into(),
+        status: TodoStatus::Completed,
+        active_form: None,
+    }];
+    let width = 60;
+    let out = render_text(&app, width, 24);
+    let row = out
+        .lines()
+        .find(|l| l.contains('✔'))
+        .expect("completed item rendered");
+    assert!(
+        row.contains(detect_glyph_set().ellipsis()),
+        "long item must be truncated with an ellipsis: {row}"
+    );
+    assert!(
+        !row.contains("credential_access"),
+        "the tail of the long item must be cut off: {row}"
+    );
+}
+
 /// Eager tool callers reuse one call_id across distinct calls. Two groups
 /// sharing a call_id must get distinct expanded-set keys (call_id#ordinal) so
 /// expanding one does not expand the other — a bare call_id collides on the

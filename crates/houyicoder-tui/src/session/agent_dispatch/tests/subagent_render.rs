@@ -310,11 +310,13 @@ fn test_ctrl_o_fallthrough() {
 fn test_ctrl_o_todo_expand() {
     let mut app = app();
     app.ui.navigation.screen = Screen::Working;
-    app.sessions.current.todos.items.push(TodoView {
-        content: "do the thing".into(),
-        status: TodoStatus::Pending,
-        active_form: None,
-    });
+    for i in 0..4 {
+        app.sessions.current.todos.items.push(TodoView {
+            content: format!("task {i}"),
+            status: TodoStatus::Pending,
+            active_form: None,
+        });
+    }
     assert!(!app.sessions.current.todos.expanded);
     handle_ctrl_o(&mut app);
     assert!(

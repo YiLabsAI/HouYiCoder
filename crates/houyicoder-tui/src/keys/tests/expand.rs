@@ -400,6 +400,16 @@ fn test_ctrl_o_reaches_checklist() {
             active_form: Some("running the gate".into()),
             status: TodoStatus::Pending,
         },
+        TodoView {
+            content: "step three".into(),
+            active_form: None,
+            status: TodoStatus::Pending,
+        },
+        TodoView {
+            content: "step four".into(),
+            active_form: None,
+            status: TodoStatus::Pending,
+        },
     ];
     assert!(!app.sessions.current.todos.expanded);
     handle_ctrl_o(&mut app);
@@ -411,6 +421,35 @@ fn test_ctrl_o_reaches_checklist() {
     assert!(
         !app.sessions.current.todos.expanded,
         "and the same chord closes it again"
+    );
+}
+
+/// A checklist with items <= collapsed_max has no hidden rows and must not expand.
+#[test]
+fn test_ctrl_o_unexpandable() {
+    let mut app = working_app();
+    app.sessions.current.todos.items = vec![
+        TodoView {
+            content: "task 1".into(),
+            active_form: None,
+            status: TodoStatus::Completed,
+        },
+        TodoView {
+            content: "task 2".into(),
+            active_form: None,
+            status: TodoStatus::Completed,
+        },
+        TodoView {
+            content: "task 3".into(),
+            active_form: None,
+            status: TodoStatus::InProgress,
+        },
+    ];
+    assert!(!app.sessions.current.todos.expanded);
+    handle_ctrl_o(&mut app);
+    assert!(
+        !app.sessions.current.todos.expanded,
+        "a 3-item checklist on a normal terminal is not expandable"
     );
 }
 

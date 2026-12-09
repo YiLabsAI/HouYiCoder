@@ -204,7 +204,7 @@ impl App {
             n += 1;
         }
         // Session checklist rows at the transcript tail, plus leading spacer.
-        let todo_n = render_rows(self).len();
+        let todo_n = render_rows(self, w).len();
         if todo_n > 0 {
             if n > 0 || !prefix_empty {
                 n += 1;

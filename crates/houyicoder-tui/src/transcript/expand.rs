@@ -12,7 +12,7 @@ use crate::records::TranscriptLine;
 use crate::state::App;
 use crate::ui::selection::anchor_row;
 use crate::view::markers::collapse_limit;
-use crate::view::todo_list::TODO_FOLD_KEY;
+use crate::view::todo_list::{TODO_FOLD_KEY, is_expandable};
 use houyicoder_protocol::frontend::SessionId;
 
 /// The child a transcript row names, as a key target. The two forms answer
@@ -117,8 +117,11 @@ impl App {
         // key would be consumed, nothing would open, and the checklist branch
         // further down would never run.
         if key == TODO_FOLD_KEY {
-            self.sessions.current.todos.expanded = !self.sessions.current.todos.expanded;
-            return true;
+            if is_expandable(self) {
+                self.sessions.current.todos.expanded = !self.sessions.current.todos.expanded;
+                return true;
+            }
+            return false;
         }
         self.ui.transcript_view.toggle_fold(key);
         true
@@ -479,7 +482,9 @@ impl App {
         // a click both reach it. It is not a transcript fold, so it toggles the
         // checklist state rather than a fold group.
         if key == TODO_FOLD_KEY {
-            self.sessions.current.todos.expanded = !self.sessions.current.todos.expanded;
+            if is_expandable(self) {
+                self.sessions.current.todos.expanded = !self.sessions.current.todos.expanded;
+            }
             return;
         }
         self.ui.transcript_view.toggle_fold(key);

@@ -39,11 +39,13 @@ fn feed(app: &mut App, filter: &mut KeyFilter, key: KeyEvent) -> bool {
 
 /// Give the transcript a checklist so the fold chord has a block to act on.
 fn with_checklist(app: &mut App) {
-    app.sessions.current.todos.items.push(TodoView {
-        content: "run the gate".to_string(),
-        status: TodoStatus::Pending,
-        active_form: None,
-    });
+    for i in 0..4 {
+        app.sessions.current.todos.items.push(TodoView {
+            content: format!("task {i}"),
+            status: TodoStatus::Pending,
+            active_form: None,
+        });
+    }
 }
 
 /// A release never types and never asks for a frame.
