@@ -619,9 +619,8 @@ impl SnapshotStore {
         Ok(())
     }
 
-    /// Restore the workspace from an undo entry. Full restore from a CoW
-    /// snapshot (no 3-way conflict check — a future refinement would refuse
-    // if the target was manually changed after the snapshot, with a diff).
+    /// Restore the workspace from an undo entry. Full CoW restore with no
+    /// conflict check.
     pub fn restore(&self, entry: &UndoEntry) -> std::io::Result<()> {
         let result = self.restore_inner(entry);
         if result.is_ok()
@@ -665,9 +664,7 @@ impl SnapshotStore {
         }
     }
 
-    /// Restore a single root (workspace or one additional dir) from its
-    /// snapshot sub-tree. When skip_extra is true, the __extra sub-tree is
-    /// skipped (it belongs to additional roots, restored in a separate pass).
+    /// Restore one root from its snapshot sub-tree.
     fn restore_root_from(
         &self,
         snap_src: &Path,
@@ -700,11 +697,9 @@ impl SnapshotStore {
         Ok(())
     }
 
-    /// Prune expired snapshots + enforce a size cap. Removes snapshots older
-    /// than the TTL, then if the total store size exceeds the cap, removes
-    /// the oldest until under. Snapshots whose paths appear in protected
-    /// (entries still referenced by the undo stack) are never removed, and a
-    /// snapshot another process holds a lease on is always kept.
+    /// Prune expired snapshots and enforce a size cap. Older-than-TTL
+    /// entries go first, then the oldest until under the cap. Protected
+    /// entries and leased snapshots are never removed.
     pub fn prune(&self, ttl_secs: u64, max_size: u64, protected: &[PathBuf]) -> usize {
         let removed = enforce_retention(&self.store_root, ttl_secs, max_size, protected);
         if let Some(a) = &self.audit {
@@ -713,8 +708,7 @@ impl SnapshotStore {
         removed
     }
 
-    /// Reclaim a single snapshot entry evicted from the live undo stack while
-    /// its exclusive lease is still held.
+    /// Reclaim an evicted snapshot entry whose lease is still held.
     pub(crate) fn reclaim_evicted(&self, entry: UndoEntry) {
         reclaim_single(&self.store_root, entry);
     }
@@ -724,8 +718,7 @@ impl SnapshotStore {
         reclaim_single(store_root, entry);
     }
 
-    /// Acquire the single-flight background prune flag; returns false when a
-    /// background prune is already running for this store.
+    /// Acquire the single-flight prune flag. False when one is running.
     pub(crate) fn try_acquire_prune(&self) -> bool {
         self.pruning
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

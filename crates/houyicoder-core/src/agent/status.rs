@@ -555,6 +555,14 @@ impl Runner {
         self.memory.set_auto_dream(enabled);
     }
 
+    /// Enable or disable inline payload folding. When disabled the fold
+    /// planner skips its batch, so the request carries the full unfolded
+    /// payload history. The benchmark uses this to compare folded and
+    /// unfolded context at the same token volume.
+    pub fn set_payload_folding(&self, enabled: bool) {
+        self.cached_prefix.set_folding_enabled(enabled);
+    }
+
     /// The measurement of the most recent turn. None before this process has
     /// run one. Carries the sections, which is what the reported occupancy
     /// reads; the /context pane measures the session instead.

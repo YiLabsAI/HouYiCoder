@@ -66,7 +66,7 @@ impl Runner {
         events: &[SessionLogEntry],
         model: &str,
     ) -> Result<(), RunError> {
-        if events.is_empty() {
+        if events.is_empty() || !self.cached_prefix.folding_enabled() {
             return Ok(());
         }
         let index = RetentionIndex::new(events);

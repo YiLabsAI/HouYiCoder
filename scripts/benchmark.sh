@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
-    echo "expected one benchmark: reward | tui | history | cache" >&2
+    echo "expected one benchmark: reward | tui | history | cache | ttft" >&2
     exit 2
 fi
 BENCHMARK="$1"
@@ -38,6 +38,13 @@ case "$BENCHMARK" in
         run "$CARGO" test -p houyicoder-service --test cache_hit_rate \
             -- --ignored --nocapture
         ;;
+    ttft)
+        # Live A/B unfolded vs folded context, same endpoint and model.
+        # HOUYI_BENCH_MODEL selects the model. The endpoint and credential
+        # come from the resolved settings. Spends real tokens.
+        run "$CARGO" test -p houyicoder-service --test ttft_ab \
+            --release -- --ignored --nocapture
+        ;;
     tui)
         run env HOUYI_GIT_SHA="$(git rev-parse --short HEAD)" \
             HOUYI_BENCH_RUN_ID="$(date +%Y-%m-%d-%H%M%S)-$(git rev-parse --short HEAD)" \
@@ -61,11 +68,11 @@ case "$BENCHMARK" in
             -- --ignored --nocapture
         ;;
     "")
-        echo "benchmark name required: reward | tui | history | cache" >&2
+        echo "benchmark name required: reward | tui | history | cache | ttft" >&2
         exit 2
         ;;
     *)
-        echo "unknown benchmark: '$BENCHMARK' (expected: reward | tui | history | cache)" >&2
+        echo "unknown benchmark: '$BENCHMARK' (expected: reward | tui | history | cache | ttft)" >&2
         exit 2
         ;;
 esac

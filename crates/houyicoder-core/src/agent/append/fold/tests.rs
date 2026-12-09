@@ -725,6 +725,17 @@ fn test_soft_needs_first_call() {
 #[tokio::test]
 async fn test_fold_through_budgeted_policy() {
     let runner = runner();
+    // Verify the folding switch is wired through the runner to the state.
+    runner.set_payload_folding(false);
+    assert!(
+        !runner.cached_prefix().folding_enabled(),
+        "the runner forwards the switch"
+    );
+    runner.set_payload_folding(true);
+    assert!(
+        runner.cached_prefix().folding_enabled(),
+        "and turns it back on"
+    );
     let session = SessionId::new();
     let events = aged_result(session, 24, 8_192);
     runner

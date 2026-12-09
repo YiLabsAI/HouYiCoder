@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::mem::{replace, take};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use houyicoder_context::CachedBlockDecision;
 
@@ -115,6 +115,9 @@ pub struct CachedPrefixState {
     last_completion_ts: AtomicU64,
     last_cache_read_tokens: AtomicU64,
     state: Mutex<CacheState>,
+    /// Whether the fold planner may run. A benchmark disables this to
+    /// carry the full unfolded context as the control group.
+    folding_enabled: AtomicBool,
 }
 
 impl CachedPrefixState {
@@ -124,7 +127,18 @@ impl CachedPrefixState {
             last_completion_ts: AtomicU64::new(0),
             last_cache_read_tokens: AtomicU64::new(0),
             state: Mutex::new(CacheState::new()),
+            folding_enabled: AtomicBool::new(true),
         }
+    }
+
+    /// Whether the fold planner may run.
+    pub fn folding_enabled(&self) -> bool {
+        self.folding_enabled.load(Ordering::Relaxed)
+    }
+
+    /// Enable or disable inline payload folding.
+    pub fn set_folding_enabled(&self, enabled: bool) {
+        self.folding_enabled.store(enabled, Ordering::Relaxed);
     }
 
     /// Current cache generation. Bumped by compaction and a model switch.
@@ -257,8 +271,8 @@ impl CachedPrefixState {
             .unwrap_or(false)
     }
 
-    /// Whether a fold replaced this inline payload with a stub.
-    pub(crate) fn payload_folded(&self, key: &str) -> bool {
+    /// Whether a fold replaced this inline payload with a folded form.
+    pub fn payload_folded(&self, key: &str) -> bool {
         self.state
             .lock()
             .map(|state| state.folded_payloads.contains(key))

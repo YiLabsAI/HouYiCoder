@@ -605,6 +605,18 @@ fn test_one_exemption_per_change() {
     );
 }
 
+/// The folding switch gates the fold planner. When off, no batch runs and
+/// no folded form reaches the request.
+#[test]
+fn test_folding_switch() {
+    let s = CachedPrefixState::new();
+    assert!(s.folding_enabled(), "folding is on by default");
+    s.set_folding_enabled(false);
+    assert!(!s.folding_enabled(), "the switch turns it off");
+    s.set_folding_enabled(true);
+    assert!(s.folding_enabled(), "and back on");
+}
+
 /// A fold lives outside the block map: a cache collapse that clears every
 /// block decision, and the assembly prunes that follow, leave it in place.
 #[test]
