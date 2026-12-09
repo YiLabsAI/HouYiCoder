@@ -1,7 +1,7 @@
-//! Shell command classifiers used to separate Level 1 auto-approvable
-//! operations from Level 2 manual confirmations on approval cards.
-
-use std::mem::take;
+//! Whether a command that reaches the network only reads, so its ask may
+//! count down. The gate is the single authority on the risk tier: it reads the
+//! whole command here rather than leaving the approval card to re-derive the
+//! level from the text.
 
 use houyicoder_api::shell::interpreter::without_read_only_code;
 
@@ -59,8 +59,11 @@ pub(super) fn reads_network(command: &str) -> bool {
                 // A local repository verb says nothing about a destination.
                 _ => {}
             },
+            // A body or a write method marks a send, which egress_sends_work
+            // decides with wget's own flag meanings; this walk only has to know
+            // the request program reads and stays where the steps keep it.
             "curl" | "wget" => {
-                if words.iter().any(|w| sends_body(w)) || names_write_method(&words) {
+                if names_write_method(&words) {
                     return false;
                 }
                 saw_network_read = true;
@@ -113,46 +116,6 @@ pub(super) fn reads_network(command: &str) -> bool {
         }
     }
     saw_network_read
-}
-
-/// Whether a command invokes git push with force or verification-skip flags,
-/// without being fooled by unrelated flags like rm -f or message strings.
-pub(super) fn command_has_forced_push(command: &str, depth: u8) -> bool {
-    if depth == 0 {
-        return false;
-    }
-    let cleaned = without_stream_redirects(command);
-    for step in split_steps(&cleaned) {
-        let owned = split_shell_words(step.text);
-        let words: Vec<&str> = owned
-            .iter()
-            .map(String::as_str)
-            .filter(|w| !w.is_empty() && !is_assignment(w))
-            .collect();
-        let words = skip_control_shell(words);
-        let words = skip_timeout(words);
-        let Some(&first) = words.first() else {
-            continue;
-        };
-        let prog = program_name(first);
-        let args = &words[1..];
-        if prog.eq_ignore_ascii_case("git") && git_subcommand(args).eq_ignore_ascii_case("push") {
-            let sub_args = git_subcommand_args(args);
-            if push_args_force(sub_args) {
-                return true;
-            }
-        }
-        if matches!(
-            prog.to_ascii_lowercase().as_str(),
-            "bash" | "sh" | "dash" | "zsh"
-        ) && let Some(pos) = args.iter().position(|a| *a == "-c" || *a == "-lc")
-            && let Some(inner) = args.get(pos + 1)
-            && command_has_forced_push(inner, depth - 1)
-        {
-            return true;
-        }
-    }
-    false
 }
 
 /// Remove the redirects that only move a stream.
@@ -393,43 +356,6 @@ fn git_push_dry_run(args: &[&str]) -> bool {
     saw_dry_run
 }
 
-fn git_subcommand_args<'a, 'b>(args: &'a [&'b str]) -> &'a [&'b str] {
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index];
-        if arg.starts_with('-') {
-            index += if matches!(
-                arg,
-                "-C" | "-c" | "--exec-path" | "--git-dir" | "--namespace" | "--work-tree"
-            ) {
-                2
-            } else {
-                1
-            };
-            continue;
-        }
-        return &args[index + 1..];
-    }
-    &[]
-}
-
-fn push_args_force(args: &[&str]) -> bool {
-    for &arg in args {
-        if arg == "--" {
-            break;
-        }
-        if matches!(
-            arg,
-            "--force" | "--force-with-lease" | "--force-if-includes" | "--no-verify"
-        ) || arg.starts_with("--force-with-lease=")
-            || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('f'))
-        {
-            return true;
-        }
-    }
-    false
-}
-
 fn rsync_uses_remote(args: &[&str]) -> bool {
     args.iter().any(|&arg| {
         matches!(
@@ -454,68 +380,5 @@ fn rsync_uses_remote(args: &[&str]) -> bool {
     })
 }
 
-fn split_shell_words(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_word = false;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' if !in_double => {
-                in_single = !in_single;
-                in_word = true;
-            }
-            '"' if !in_single => {
-                in_double = !in_double;
-                in_word = true;
-            }
-            '\\' if !in_single => {
-                if let Some(next) = chars.next() {
-                    cur.push(next);
-                    in_word = true;
-                }
-            }
-            c if c.is_ascii_whitespace() && !in_single && !in_double => {
-                if in_word {
-                    out.push(take(&mut cur));
-                    in_word = false;
-                }
-            }
-            other => {
-                cur.push(other);
-                in_word = true;
-            }
-        }
-    }
-    if in_word {
-        out.push(cur);
-    }
-    out
-}
-
-/// Whether an argument turns a curl or wget request into an upload or a write
-/// on the far side.
-fn sends_body(word: &str) -> bool {
-    if let Some(long) = word.strip_prefix("--") {
-        let name = long.split('=').next().unwrap_or(long);
-        return matches!(
-            name,
-            "data"
-                | "data-raw"
-                | "data-binary"
-                | "data-urlencode"
-                | "form"
-                | "upload-file"
-                | "json"
-                | "post-data"
-                | "post-file"
-                | "body-data"
-        );
-    }
-    let Some(short) = word.strip_prefix('-') else {
-        return false;
-    };
-    !short.starts_with('-') && short.chars().any(|c| matches!(c, 'd' | 'F' | 'T'))
-}
+#[cfg(test)]
+mod tests;

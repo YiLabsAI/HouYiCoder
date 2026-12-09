@@ -338,9 +338,10 @@ impl App {
         // hide persistent approval because consent cannot override them.
         let args = ask.input.to_string();
         let selected = self.initial_cursor(&tool);
-        let (reason, source, validator, containment_note) = if tool == ENTITLEMENT_TOOL {
+        let (reason, source, validator, tier, containment_note) = if tool == ENTITLEMENT_TOOL {
             (
                 "denied during the last command".to_string(),
+                None,
                 None,
                 None,
                 None,
@@ -351,9 +352,16 @@ impl App {
                     r.detail.clone(),
                     Some(r.source),
                     Some(r.validator.clone()),
+                    r.tier,
                     r.containment_note.clone(),
                 ),
-                None => ("agent wants to run this tool".to_string(), None, None, None),
+                None => (
+                    "agent wants to run this tool".to_string(),
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
             }
         };
         let mut card = Approval {
@@ -362,6 +370,7 @@ impl App {
             reason,
             source,
             validator,
+            tier,
             delegation: ask.delegation,
             containment_note,
             selected,

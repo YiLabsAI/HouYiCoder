@@ -25,11 +25,14 @@ use crate::rule::{Effect, RuleContent, evaluate};
 use crate::shell::{ShellCommand, ShellScan, canonical_scan};
 
 mod credential;
+mod egress_read;
 mod egress_send;
 mod gh;
+mod scratch_local;
 mod signal;
 
 pub use credential::CredentialAccessValidator;
+use egress_read::reads_network;
 use egress_send::egress_sends_work;
 pub(super) use egress_send::request_sends_data;
 use gh::gh_reads_only;
@@ -580,10 +583,14 @@ fn git_op_tier(git_word: &str) -> RiskTier {
 
 /// The autonomy level for a network ask. A call that sends local work out (a
 /// push, a publish, an upload, a transfer, or a request carrying a body) never
-/// auto-approves; a plain read or fetch stays a glance, so a countdown cannot
-/// publish the user's work.
+/// auto-approves, and neither does one the read walk cannot prove only reads: a
+/// download that unpacks its archive by running a program, or extracts outside
+/// the scratch space, can carry code the countdown would run unattended. A call
+/// the walk proves is a plain read or fetch stays a glance, so a countdown that
+/// lands on yes-once can neither publish the user's work nor run what it
+/// fetched.
 fn egress_tier(content: &str) -> RiskTier {
-    if egress_sends_work(content) {
+    if egress_sends_work(content) || !reads_network(content) {
         RiskTier::Confirm
     } else {
         RiskTier::Glance

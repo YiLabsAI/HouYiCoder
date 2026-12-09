@@ -41,13 +41,13 @@ fn is_proven_read(command: &ShellCommand) -> bool {
     }
 }
 
-/// Whether a request program's arguments carry a body, a form, an upload, or a
-/// write method. The short flags are curl's; wget spells every data option as a
-/// long flag, and its short letters mean other things (a timeout, a retry
-/// count, debug), so it takes none of curl's.
+/// Whether a request program's arguments carry a body, a form, an upload, a
+/// json payload, or a write method. The short flags are curl's; wget spells
+/// every data option as a long flag, and its short letters mean other things (a
+/// timeout, a retry count, debug), so it takes none of curl's.
 pub(in crate::pipeline) fn request_sends_data(command: &ShellCommand) -> bool {
     const SHORT: &[&str] = &["-X", "-d", "-F", "-T"];
-    const LONG: &[&str] = &["--request", "--data", "--form", "--upload-file"];
+    const LONG: &[&str] = &["--request", "--data", "--form", "--upload-file", "--json"];
     const WGET_LONG: &[&str] = &[
         "--method",
         "--post-data",

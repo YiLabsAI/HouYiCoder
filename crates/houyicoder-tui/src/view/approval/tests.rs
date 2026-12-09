@@ -18,7 +18,7 @@ use crate::test_harness::render_text;
 use houyicoder_protocol::acp_wire::{PermissionOption, PermissionOptionKind};
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
-use houyicoder_protocol::frontend::permission::AskSource;
+use houyicoder_protocol::frontend::permission::{AskSource, RiskTier};
 use serde_json::json;
 
 #[test]
@@ -1127,6 +1127,7 @@ fn card_app(selected: usize) -> App {
             args: r#"{"command":"rm -rf /tmp/scratch"}"#.into(),
             reason: "this command removes a directory".into(),
             selected,
+            tier: Some(RiskTier::Glance),
             call_id: String::new(),
             options: vec![
                 PermissionOption {
@@ -1167,6 +1168,7 @@ fn app_with_draft_card(selected: usize) -> App {
             reason: "this command writes outside the workspace".into(),
             source: Some(AskSource::Detection),
             selected,
+            tier: Some(RiskTier::Glance),
             call_id: String::new(),
             options: Vec::new(),
             ..Default::default()
@@ -1371,6 +1373,7 @@ fn test_eligible_card_stays_plain() {
                 args: r#"{"command":"ls"}"#.into(),
                 reason: "runs a command".into(),
                 selected: 0,
+                tier: Some(RiskTier::Glance),
                 call_id: String::new(),
                 options: Vec::new(),
                 ..Default::default()

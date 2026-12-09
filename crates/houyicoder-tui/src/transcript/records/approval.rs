@@ -2,12 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use houyicoder_api::sandbox::{ProtectedPathHits, names_credential_path, protected_path_hits};
 use houyicoder_protocol::acp_wire::{PermissionOption, PermissionOptionKind};
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
-use houyicoder_protocol::frontend::permission::AskSource;
+use houyicoder_protocol::frontend::permission::{AskSource, RiskTier};
 use houyicoder_protocol::frontend::run::{ApprovalScope, DelegationSource};
-use serde_json::Value;
 
 /// Tool-approval prompt state. Three options: approve, reject, or
 /// always-allow (approve + add a permission rule so the same tool no
@@ -31,6 +29,13 @@ pub struct Approval {
     /// that widens the workspace bounds, touches the network, or forces a
     /// push never auto-approves.
     pub validator: Option<String>,
+    /// The autonomy tier the gate assigned this ask, when the wire carried a
+    /// reason. The gate is the sole authority on the level: it reads the whole
+    /// command and the stored rules, so the card renders its countdown from
+    /// this rather than re-deriving a level from the command text. None fails
+    /// closed to the confirm level, so an older engine or an unclassified ask
+    /// waits for a human press instead of counting down.
+    pub tier: Option<RiskTier>,
     /// The child delegation this ask was routed up from, when the ask
     /// originates from a spawned child rather than the parent's own run.
     /// None for a parent tool call. The card labels the child type so the
@@ -110,111 +115,19 @@ impl Approval {
     }
 
     /// Whether this card may auto-approve in Auto mode after the countdown.
-    /// Level 2 asks never do: a safety check, a request to widen the
-    /// workspace bounds, a network call, a forced push, or a native tool call
-    /// the user did not flag as discarding all need a human press. The rest
-    /// (a fenced compound command, a destructive command, a local git
-    /// checkpoint, a discard-flagged native call) recover or stay inside the
-    /// fence, so a countdown that lands on Yes-once is safe.
+    ///
+    /// The gate is the sole authority on the level: it reads the whole command
+    /// and the stored rules and stamps each ask with its risk tier, so the card
+    /// counts down only a glance ask and waits for a human on a confirm one.
+    /// The card must not re-derive the level from the command text, because two
+    /// copies of that judgement can disagree and the gate is the one that saw
+    /// every validator. A card that carried no tier, or one the engine could
+    /// not classify, waits for a human press: an unknown level fails closed.
     pub fn auto_approve_eligible(&self) -> bool {
         if self.is_entitlement() {
             return false;
         }
-        if matches!(self.source, Some(AskSource::SystemSafety)) {
-            return self.writes_memory_note();
-        }
-        match self.validator.as_deref() {
-            Some(
-                "path_bounds" | "path-bounds" | "directory_capability" | "directory-capability",
-            ) => {
-                return false;
-            }
-            // A read that the fence already contains may land on yes
-            // unattended; sending the user's work to a remote may not.
-            Some("network_egress" | "network-egress") => {
-                return !self.egress_sends_work();
-            }
-            Some("git_checkpoint") => return !self.is_forced_push(),
-            Some("tool_native") => return self.discards_changes(),
-            _ => {}
-        }
-        true
-    }
-
-    /// Whether the network access this ask describes sends local work out.
-    ///
-    /// A read is recognized positively: every segment of the command must be a
-    /// form this walk knows to read. Anything it does not recognize is held for
-    /// a human, because a countdown that publishes the user's work is the
-    /// failure this exists to prevent.
-    fn egress_sends_work(&self) -> bool {
-        !reads_network(&self.egress_command())
-    }
-
-    /// The command a shell ask carries, read out of the serialized arguments.
-    ///
-    /// The classifiers work on a command line, not on the argument record, so
-    /// the two are not interchangeable. A record that does not parse falls back
-    /// to its own text, which still contains the command.
-    fn egress_command(&self) -> String {
-        serde_json::from_str::<Value>(&self.args)
-            .ok()
-            .and_then(|value| {
-                value
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| self.args.clone())
-    }
-
-    /// Whether the serialized args name a forced git push, the checkpoint form
-    /// that rewrites published remote history rather than local state.
-    fn is_forced_push(&self) -> bool {
-        command_has_forced_push(&self.egress_command(), 2)
-    }
-
-    /// Whether the serialized args carry an explicit discard_changes true, the
-    /// flag a native tool call uses to say it throws uncommitted work away.
-    fn discards_changes(&self) -> bool {
-        self.args.contains("\"discard_changes\"") && self.args.contains("true")
-    }
-
-    /// Whether a safety ask is a direct file-tool update to a markdown note
-    /// inside the agent memory directory, touching no control, startup,
-    /// instruction, or credential path.
-    fn writes_memory_note(&self) -> bool {
-        if self.validator.as_deref() != Some("protected_path") {
-            return false;
-        }
-        if !self.tool.eq_ignore_ascii_case("write") && !self.tool.eq_ignore_ascii_case("edit") {
-            return false;
-        }
-        let Some(path) = serde_json::from_str::<Value>(&self.args)
-            .ok()
-            .and_then(|val| {
-                val.get("file_path")
-                    .or_else(|| val.get("path"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-        else {
-            return false;
-        };
-        if path.contains("..") || path.contains(['$', '`', '\0']) {
-            return false;
-        }
-        if !path.to_ascii_lowercase().ends_with(".md") {
-            return false;
-        }
-        !names_credential_path(&path)
-            && protected_path_hits(&path)
-                == ProtectedPathHits {
-                    control: false,
-                    startup: false,
-                    instruction: false,
-                    memory: true,
-                }
+        matches!(self.tier, Some(RiskTier::Glance))
     }
 
     /// Start the auto-approve countdown if the card is eligible and the delay
@@ -341,7 +254,3 @@ impl Approval {
 
 #[cfg(test)]
 mod tests;
-
-mod scratch_local;
-mod shell_classify;
-use shell_classify::{command_has_forced_push, reads_network};

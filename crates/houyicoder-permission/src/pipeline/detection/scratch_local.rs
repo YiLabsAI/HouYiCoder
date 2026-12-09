@@ -187,7 +187,7 @@ const SAFE_TAR_BUNDLE: &[char] = &['x', 't', 'f', 'z', 'j', 'J', 'v', 'p', 'm'];
 /// Whether an extraction step unpacks a relative archive name in place.
 ///
 /// Unpacking is the one step of the session that has to run beside a download,
-/// and it is read narrowly: the program is tar or unzip, no flag names another
+/// and it is read strictly: the program is tar or unzip, no flag names another
 /// program or another directory, no operand bundles a tar short flag this walk
 /// does not know is safe, and every path is a plain relative name, which can
 /// only resolve inside the directory the walk put the shell in.
