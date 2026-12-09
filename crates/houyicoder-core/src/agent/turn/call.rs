@@ -169,14 +169,14 @@ impl Runner {
             // The snapshot resets decisions on a model switch; the fold plan
             // and the request it serves then read one frozen model.
             let inference = self.snapshot_inference();
-            self.plan_payload_folds(session, &snapshot.events, &inference.model)
+            // The selection runs once: the plan and the request must see the
+            // same events, and a plan over the raw log would treat events a
+            // compaction already folded out as reclaimable.
+            let selected = self
+                .prepare_turn_events(session, &snapshot, &inference.model)
                 .await?;
-            let (mut inference, assembled) = self.assemble_request(
-                inference,
-                &snapshot.events,
-                snapshot.manifest.as_ref(),
-                length_retries > 0,
-            );
+            let (mut inference, assembled) =
+                self.assemble_request(inference, &selected, None, length_retries > 0);
             // Capture before assembled.messages moves into the request;
             // token_count() can't run after that. Fallback for
             // provider-omits-usage, passed to record_turn at turn end.
@@ -221,13 +221,10 @@ impl Runner {
                 // How many turns the run can still take; the economy gate below
                 // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);
-                // The economy band needs a turn boundary or a dead cache.
-                let at_turn_start = self
-                    .observability
-                    .lock()
-                    .ok()
-                    .map(|ol| ol.turn_coords().1 == 0)
-                    .unwrap_or(true);
+                // The economy band needs the user turn's first model call, or a dead
+                // cache. The per-call counter resets per model call, so the
+                // user-turn count is the one that tells a tool step apart.
+                let at_turn_start = self.at_user_turn_start(length_retries);
                 let soft_allowed = at_turn_start || !self.cached_prefix.cache_live();
                 if !economy_fired_this_turn
                     && self.compaction_due(

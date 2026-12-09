@@ -589,6 +589,7 @@ impl RestoredHistory {
     pub(super) fn restart_epoch(&mut self, byte_offset: u64) {
         self.window.clear();
         self.assembly.clear();
+        self.assembly_bytes = 0;
         self.assembly_complete = true;
         self.rows = 0;
         self.dropped_rows = 0;
@@ -675,3 +676,6 @@ fn value_bytes(value: &Value) -> usize {
 fn is_display_delta(event: &SessionEvent) -> bool {
     matches!(event, SessionEvent::AssistantTextDelta { .. })
 }
+
+#[cfg(test)]
+mod tests;

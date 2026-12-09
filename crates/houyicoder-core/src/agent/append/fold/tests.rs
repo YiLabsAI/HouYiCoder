@@ -9,7 +9,10 @@ use std::fs::remove_dir_all;
 use std::path::Path;
 use std::process::id;
 
-use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    CheckpointId, CheckpointManifest, ContextSnapshot, Disposition, EventId, SessionEvent,
+    SessionId, SessionLogEntry, TurnGroup,
+};
 use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
 use houyicoder_protocol::llm::{InputItem, Usage, UsageProvenance};
 use houyicoder_session::SessionStore;
@@ -582,5 +585,122 @@ async fn test_fold_clears_observed() {
             .last_turn_delta()
             .is_none(),
         "the pre-fold observation no longer floors the estimate"
+    );
+}
+
+/// A compaction folds old events out of the request but leaves them in the
+/// log. The fold plan must see the selection, or every turn above the
+/// pressure floor re-counts that old payload as reclaimable and rewrites
+/// the prefix for no saving.
+#[tokio::test]
+async fn test_compacted_events_not_folded() {
+    let runner = runner();
+    let session = SessionId::new();
+    let mut events = vec![ev(session, SessionEvent::UserInput { text: "go".into() })];
+    let call = ev(
+        session,
+        SessionEvent::ToolCall {
+            call_id: "old".into(),
+            tool: "bash".into(),
+            input: serde_json::json!({"command": "cargo test"}),
+        },
+    );
+    let result = ev(
+        session,
+        SessionEvent::ToolResult {
+            call_id: "old".into(),
+            output: serde_json::json!({"stdout": "x".repeat(120_000)}),
+            duration_ms: 1,
+        },
+    );
+    let (call_id, result_id) = (call.id, result.id);
+    events.push(call);
+    events.push(result);
+    for round in 0..24 {
+        events.push(ev(
+            session,
+            SessionEvent::AssistantMessage {
+                text: format!("round {round}"),
+                thinking: None,
+            },
+        ));
+    }
+    let last_event = events.last().expect("events").id;
+    let manifest = CheckpointManifest {
+        id: CheckpointId::new(),
+        session,
+        last_event,
+        summary: Some("old work folded".into()),
+        plan: vec![TurnGroup {
+            turn_id: call_id,
+            disposition: Disposition::Summarized,
+            event_ids: vec![call_id, result_id],
+        }],
+        ts: 0,
+    };
+    let snapshot = ContextSnapshot {
+        session,
+        events,
+        last_checkpoint: Some(manifest.id),
+        rewind_points: vec![manifest.id],
+        manifest: Some(manifest),
+    };
+    // A live, recently used prefix with a large observed input: only the
+    // pressure branch could open a batch.
+    let usage = live_turn(120_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        120_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    runner
+        .cached_prefix()
+        .record_turn(super::now_millis(), 119_000);
+    let selected = runner
+        .prepare_turn_events(session, &snapshot, "test")
+        .await
+        .expect("selection runs");
+    assert!(
+        !selected.iter().any(|event| event.id == result_id),
+        "the summarized result is not in the request"
+    );
+    assert!(
+        selected.iter().any(|event| matches!(
+            &event.event,
+            SessionEvent::UserInput { text } if text == "old work folded"
+        )),
+        "the summary stands in for it"
+    );
+    assert_eq!(
+        fold_records(&runner, session),
+        0,
+        "an event the request no longer carries is not reclaimable"
+    );
+}
+
+/// Only the user turn's first model call opens the economy band. The
+/// per-call index resets on every model call, so a tool step deeper in the
+/// turn must not read as the start; a length retry of the first call is not
+/// a fresh start either.
+#[test]
+fn test_soft_needs_first_call() {
+    let runner = runner();
+    assert!(runner.at_user_turn_start(0), "no call spent yet");
+    let _ = runner.advance_turn_budget();
+    assert!(runner.at_user_turn_start(0), "the turn's first model call");
+    let _ = runner.advance_turn_budget();
+    assert!(
+        !runner.at_user_turn_start(0),
+        "a tool step mid-turn does not open the band"
+    );
+    runner.reset_user_turn();
+    let _ = runner.advance_turn_budget();
+    assert!(
+        !runner.at_user_turn_start(1),
+        "a length retry of the first call is mid-call, not a start"
     );
 }

@@ -4,12 +4,13 @@
 //! process restores the same decisions from the log, so the request bytes
 //! stay identical across processes while the cache is live.
 
-use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{ContextSnapshot, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_protocol::block_ref::block_addresses;
 
 use super::Runner;
 use super::cache_break::now_millis;
 use crate::agent::RunError;
+use crate::agent::apply_manifest;
 use crate::agent::context::cache_liveness::CACHE_TTL_MS;
 use crate::agent::context::fold::{FOLD_STUB_EDGE_BYTES, PayloadKind, eligible};
 use crate::agent::context::retention::RetentionIndex;
@@ -31,6 +32,26 @@ struct FoldPayload {
 }
 
 impl Runner {
+    /// The events this turn's request and its fold plan both read: the
+    /// manifest's selection, computed once. A compaction folds old events
+    /// out of the request but leaves them in the log, so a plan that walked
+    /// the log directly would count them as reclaimable every turn.
+    pub(crate) async fn prepare_turn_events(
+        &self,
+        session: SessionId,
+        snapshot: &ContextSnapshot,
+        model: &str,
+    ) -> Result<Vec<SessionLogEntry>, RunError> {
+        let selected = match snapshot.manifest.as_ref() {
+            Some(manifest) => {
+                apply_manifest(&snapshot.events, manifest, Some(self.store.backend()))
+            }
+            None => snapshot.events.clone(),
+        };
+        self.plan_payload_folds(session, &selected, model).await?;
+        Ok(selected)
+    }
+
     /// Fold every eligible inline payload when a fold window is due, persist
     /// the decisions, and leave the next assembly to serve the stubs.
     ///

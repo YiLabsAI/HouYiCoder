@@ -140,6 +140,13 @@ impl Runner {
         self.user_turn.lock().expect("user_turn lock").calls()
     }
 
+    /// Whether this model call opens the user's turn: the first call the
+    /// turn spends, and not a retry of it. The per-call index resets on
+    /// every model call, so a tool step mid-turn must read this count.
+    pub(crate) fn at_user_turn_start(&self, length_retries: u32) -> bool {
+        self.user_turn() <= 1 && length_retries == 0
+    }
+
     /// Start a fresh user turn: a new max_turns budget and no work measured.
     pub(crate) fn reset_user_turn(&self) {
         self.user_turn.lock().expect("user_turn lock").begin();
