@@ -18,7 +18,7 @@ use houyicoder_protocol::tool::is_user_shell_call_id;
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
 
-use crate::agent::context::fold::{PayloadKind, args_stub, result_stub};
+use crate::agent::context::fold::{PayloadKind, folded_args, folded_result};
 use crate::agent::context::retention::AssemblyScope;
 use crate::agent::context::retention::RetentionContext;
 use crate::agent::context::retention::RetentionIndex;
@@ -127,7 +127,7 @@ impl HeldUserText {
 
     /// Close any still-open calls before a new assistant message or at the end
     /// of the window. If a matching tool result appears later in the log, pull
-    /// that real result forward; otherwise emit a stub result so the assistant
+    /// that real result forward; otherwise emit a folded result so the assistant
     /// tool-call message is never left unanswered.
     fn finish_open_group(
         &mut self,
@@ -388,7 +388,7 @@ fn fold_arguments(
         let bytes = serde_json::to_vec(input)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
-        return args_stub(tool, call_id, bytes, input);
+        return folded_args(tool, call_id, bytes, input);
     }
     input.clone()
 }
@@ -457,7 +457,7 @@ fn materialize_result(
         let bytes = serde_json::to_vec(output)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
-        return result_stub(tool, call_id, bytes, output);
+        return folded_result(tool, call_id, bytes, output);
     }
     // The plan may already count this result as the log holds it. A retrieval
     // of the block replaces that logged form, so the decision needs the term

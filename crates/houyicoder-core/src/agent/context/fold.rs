@@ -2,8 +2,8 @@
 //!
 //! A tool result or a call's arguments lives inline in the event log, below
 //! the size that externalizes it. Once a payload is old enough, the assembly
-//! carries a stub with its head, tail, size, and how to read the rest; the
-//! log keeps the full payload.
+//! carries a folded form with its head, tail, size, and how to read the
+//! rest; the log keeps the full payload, so nothing is lost.
 
 //! Folding happens only inside a fold window, opened when the provider's
 //! cache already lost the prefix or when context pressure pays for the one
@@ -13,7 +13,7 @@
 use serde_json::Value;
 
 /// Inline results larger than this (serialized bytes) are worth folding.
-/// Set above the stub's own size so every fold is a net saving.
+/// Set above the folded form's own size so every fold is a net saving.
 pub(crate) const FOLD_RESULT_MIN_BYTES: u64 = 768;
 
 /// Call arguments larger than this are worth folding.
@@ -27,9 +27,9 @@ pub(crate) const FOLD_PROTECTED_TURNS: u32 = 20;
 /// already replaced it, so the content is known stale.
 pub(crate) const FOLD_SUPERSEDED_TURNS: u32 = 6;
 
-/// Characters of head and tail kept in a folded stub. Small enough that
-/// the stub's two edges plus its JSON shell stay well under the minimum
-/// payload size, so no fold ever makes the request larger.
+/// Characters of head and tail kept in a folded form. Small enough that
+/// the two edges plus the JSON shell stay well under the minimum payload
+/// size, so no fold ever makes the request larger.
 const FOLD_EDGE_CHARS: usize = 150;
 
 /// Decision-key prefixes: a folded result and a folded call's arguments.
@@ -91,10 +91,10 @@ fn is_mutation(tool: &str) -> bool {
     matches!(tool, "write" | "edit" | "multiedit")
 }
 
-/// The compact stand-in for a folded tool result. The stub names the tool and
-/// the call so the model can ask for the content again, and keeps the head and
+/// The compact folded form for a tool result. It names the tool and the
+/// call so the model can ask for the content again, and keeps the head and
 /// tail so the shape of the answer stays visible.
-pub(crate) fn result_stub(tool: &str, call_id: &str, bytes: u64, output: &Value) -> Value {
+pub(crate) fn folded_result(tool: &str, call_id: &str, bytes: u64, output: &Value) -> Value {
     let text = output.to_string();
     serde_json::json!({
         "folded": true,
@@ -107,8 +107,8 @@ pub(crate) fn result_stub(tool: &str, call_id: &str, bytes: u64, output: &Value)
     })
 }
 
-/// The compact stand-in for folded call arguments.
-pub(crate) fn args_stub(tool: &str, call_id: &str, bytes: u64, input: &Value) -> Value {
+/// The compact folded form for a call's arguments.
+pub(crate) fn folded_args(tool: &str, call_id: &str, bytes: u64, input: &Value) -> Value {
     let text = input.to_string();
     serde_json::json!({
         "folded": true,
@@ -127,7 +127,7 @@ fn edge(text: &str, tail: bool) -> String {
     let chars = text.chars().count();
     if chars <= FOLD_EDGE_CHARS * 2 {
         // The whole text fits one preview window. Returning it for both
-        // head and tail would duplicate it and bloat the stub, so only
+        // head and tail would duplicate it and bloat the folded form, so only
         // the head carries it; the tail stays empty.
         if tail {
             return String::new();

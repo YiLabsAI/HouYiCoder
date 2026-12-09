@@ -1,6 +1,6 @@
 //! Plan a fold batch for inline payloads and record it before the request.
 //!
-//! The assembly serves the stub once the decision is held, and a resumed
+//! The assembly serves the folded form once the decision is held, and a resumed
 //! process restores the same decisions from the log, so the request bytes
 //! stay identical across processes while the cache is live.
 
@@ -12,7 +12,7 @@ use super::cache_break::now_millis;
 use crate::agent::RunError;
 use crate::agent::apply_manifest;
 use crate::agent::context::cache_liveness::CACHE_TTL_MS;
-use crate::agent::context::fold::{PayloadKind, args_stub, eligible, result_stub};
+use crate::agent::context::fold::{PayloadKind, eligible, folded_args, folded_result};
 use crate::agent::context::retention::RetentionIndex;
 
 /// Context pressure that lets a fold batch run while the cache is live.
@@ -53,7 +53,7 @@ impl Runner {
     }
 
     /// Fold every eligible inline payload when a fold window is due, persist
-    /// the decisions, and leave the next assembly to serve the stubs.
+    /// the decisions, and leave the next assembly to serve the folded forms.
     ///
     /// Called before the request is built: the decision record must be on the
     /// log before the provider sees the folded bytes, so a crash between the
@@ -135,20 +135,20 @@ impl Runner {
             if self.cached_prefix.payload_folded(&key) {
                 continue;
             }
-            // Build the stub the assembly would serve and measure its real
+            // Build the folded form the assembly would serve and measure its real
             // size, so no payload is ever folded into something larger than
             // itself.
-            let stub = match kind {
-                PayloadKind::Result => result_stub(tool, call_id, bytes, payload),
-                PayloadKind::Arguments => args_stub(tool, call_id, bytes, payload),
+            let folded = match kind {
+                PayloadKind::Result => folded_result(tool, call_id, bytes, payload),
+                PayloadKind::Arguments => folded_args(tool, call_id, bytes, payload),
             };
-            let stub_bytes = serialized_len(&stub);
-            if stub_bytes >= bytes {
+            let folded_bytes = serialized_len(&folded);
+            if folded_bytes >= bytes {
                 continue;
             }
             payloads.push(FoldPayload {
                 key,
-                saved_bytes: bytes - stub_bytes,
+                saved_bytes: bytes - folded_bytes,
             });
         }
         payloads

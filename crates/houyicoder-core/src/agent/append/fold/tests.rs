@@ -129,23 +129,28 @@ async fn test_fold_aged_result() {
             mutating: true,
         },
     );
-    let stub = items.iter().find_map(|item| match item {
+    let folded_form = items.iter().find_map(|item| match item {
         InputItem::ToolResult { call_id, output } if call_id == "big" => Some(output),
         _ => None,
     });
-    let stub = stub.expect("the result still reaches the request");
-    assert_eq!(stub["folded"], true, "the result is a stub: {stub}");
+    let folded_form = folded_form.expect("the result still reaches the request");
+    assert_eq!(
+        folded_form["folded"], true,
+        "the result is a folded form: {folded_form}"
+    );
     assert!(
-        stub["head"].as_str().is_some_and(|head| !head.is_empty()),
-        "the head preview survives: {stub}"
+        folded_form["head"]
+            .as_str()
+            .is_some_and(|head| !head.is_empty()),
+        "the head preview survives: {folded_form}"
     );
     let full = serde_json::to_string(&serde_json::json!({"stdout": "x".repeat(8_192)}))
         .expect("payload serializes")
         .len();
-    let stub_len = serde_json::to_string(stub).expect("stub serializes").len();
+    let folded_len = serde_json::to_string(folded_form).expect("serialize").len();
     assert!(
-        stub_len * 2 < full,
-        "the stub is under half the payload: {stub_len} against {full}"
+        folded_len * 2 < full,
+        "the folded form is under half the payload: {folded_len} against {full}"
     );
     let paired = items.iter().any(|item| {
         matches!(item, InputItem::Assistant { tool_calls, .. }
@@ -238,7 +243,10 @@ async fn test_fold_plan_folds_args() {
         _ => None,
     });
     let folded = folded.expect("the edit call reaches the request");
-    assert_eq!(folded["folded"], true, "the arguments are a stub: {folded}");
+    assert_eq!(
+        folded["folded"], true,
+        "the arguments are a folded form: {folded}"
+    );
 }
 
 /// One turn's usage row for the model that ran it.
@@ -705,12 +713,12 @@ fn test_soft_needs_first_call() {
     );
 }
 
-/// A folded stub is always smaller than the payload it replaces, even for
+/// A folded form is always smaller than the payload it replaces, even for
 /// the smallest result that qualifies. Without the edge fix, a result under
 /// twice the edge chars duplicated its full text in both head and tail and
-/// the stub grew larger than the original.
+/// the folded form grew larger than the original.
 #[tokio::test]
-async fn test_fold_stub_never_grows() {
+async fn test_fold_form_never_grows() {
     let runner = runner();
     let session = SessionId::new();
     let events = aged_result(session, 24, 800);
@@ -728,33 +736,33 @@ async fn test_fold_stub_never_grows() {
             mutating: true,
         },
     );
-    let stub = items
+    let folded = items
         .iter()
         .find_map(|item| match item {
             InputItem::ToolResult { call_id, output } if call_id == "big" => Some(output),
             _ => None,
         })
         .expect("the result reaches the request");
-    let stub_len = serde_json::to_string(stub).expect("serialize").len();
+    let folded_len = serde_json::to_string(folded).expect("serialize").len();
     let orig_len = serde_json::to_string(&serde_json::json!({"stdout": "x".repeat(800)}))
         .expect("serialize")
         .len();
     assert!(
-        stub_len < orig_len,
-        "the stub ({stub_len}) is smaller than the payload ({orig_len})"
+        folded_len < orig_len,
+        "the folded form ({folded_len}) is smaller than the payload ({orig_len})"
     );
 }
 
-/// A payload whose stub would grow larger than the original is never folded.
-/// Multi-byte text under the edge window makes the stub's full-text head
+/// A payload whose folded form would grow larger than the original is never
+/// folded. Multi-byte text under the edge window makes the full-text head
 /// heavier than the payload, so the hard invariant skips it.
 #[tokio::test]
-async fn test_fold_skips_growing_stub() {
+async fn test_fold_skips_growing_form() {
     let runner = runner();
     let session = SessionId::new();
-    // 256 CJK chars = 768 bytes: above the result minimum, but the stub's
-    // head carries the full text (under 300 chars), so its serialized form
-    // exceeds the payload.
+    // 256 CJK chars = 768 bytes: above the result minimum, but the folded
+    // form's head carries the full text (under 300 chars), so its serialized
+    // form exceeds the payload.
     let cjk = "你".repeat(256);
     let mut events = vec![
         ev(session, SessionEvent::UserInput { text: "go".into() }),
@@ -797,6 +805,6 @@ async fn test_fold_skips_growing_stub() {
         .expect("plan runs");
     assert!(
         !runner.cached_prefix().payload_folded("result:big"),
-        "a stub that grows the request is never folded"
+        "a folded form that grows the request is never folded"
     );
 }
