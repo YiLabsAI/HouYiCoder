@@ -571,6 +571,11 @@ fn test_self_hosted_calls_allow() {
         "cat >> crates/foo/tests.rs <<'RSEOF'\nassert!(true);\nRSEOF",
         // A copy whose destination is a session-temporary child.
         "cp crates/foo.rs /tmp/foo.bak",
+        // A copy that reads a protected source into a session-temporary child:
+        // the copy reads the source and writes only the scratch destination, so
+        // the protected path is never written.
+        "cp .git/BISECT_LOG $TMPDIR/bisect.log",
+        "cp .git/COMMIT_EDITMSG \"$TMPDIR/last-commit.txt\"",
         // A read-only sed paging a protected skill file.
         "sed -n '1,120p' /Users/von/.claude/skills/deep-review/SKILL.md",
         // A double-quoted argument with an escaped quote, which the scan once
@@ -693,6 +698,10 @@ fn test_session_security_boundaries_ask() {
         "git config set user.name Alice",
         "git config --file /etc/passwd --list",
         "rsync -a /tmp/x .claude/hooks/",
+        "cp $TMPDIR/evil .git/config",
+        // A target-directory copy puts the destination in the option, so the
+        // last operand is a source and the copy writes the protected target.
+        "cp -t .git/ $TMPDIR/x",
     ] {
         let decision = gate.decide(&bash_req(command));
         assert_eq!(

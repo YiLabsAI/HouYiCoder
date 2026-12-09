@@ -967,3 +967,37 @@ fn test_readonly_arithmetic() {
         assert!(!is_readonly_compound(&refs), "asks: {cmd}");
     }
 }
+
+/// A copy that reads a protected source into a session-temporary child is
+/// waived (the protected path is on the read side), while a copy that writes a
+/// protected path, a target-directory copy whose destination sits in the
+/// option, and a copy into a workspace path all stay guarded.
+#[test]
+fn test_copy_protected_source_scratch() {
+    // Read a protected source, write the scratch destination: waived.
+    for cmd in [
+        "cp .git/BISECT_LOG $TMPDIR/x",
+        "cp .git/COMMIT_EDITMSG \"$TMPDIR/last.txt\"",
+        "install .git/config $TMPDIR/cfg",
+        "ln .git/config $TMPDIR/link",
+    ] {
+        assert!(protected_segments_waived(cmd, false), "reads source: {cmd}");
+    }
+    // Write a protected target, or a destination that is not scratch: guarded.
+    for cmd in [
+        "cp $TMPDIR/evil .git/config",
+        "cp .git/config .git/x",
+        "cp .git/config src/leak.json",
+        "cp -t .git/ $TMPDIR/x",
+        "cp --target-directory=.git/ $TMPDIR/x",
+        "cp --target-directory .git/ $TMPDIR/x",
+        "cp -t.git/ $TMPDIR/x",
+        "cp --target-dir=.git/ $TMPDIR/x",
+        "cp --target=.git/ $TMPDIR/x",
+    ] {
+        assert!(
+            !protected_segments_waived(cmd, false),
+            "writes target: {cmd}"
+        );
+    }
+}

@@ -4,6 +4,7 @@
 use houyicoder_api::sandbox::{fence_covers_all_hits, names_credential_path};
 use houyicoder_api::shell::heredoc::strip_quoted_heredoc_bodies;
 
+use super::effect::is_temp_output_target;
 use super::protected_write::writes_fence_denied_path;
 use super::readonly::{
     command_reads_only, expand_readonly_clauses, strip_readonly_constructs, substitutions_read_only,
@@ -81,7 +82,15 @@ fn is_readonly_protected_segment(segment: &str) -> bool {
             continue;
         }
         let Some(decoded) = decode_shell_word(raw) else {
-            return false;
+            // A copy into a session-temporary child names its destination with
+            // $TMPDIR, which the decoder refuses because of the expansion. The
+            // copy still only reads its source, so the protected path it names
+            // is on the read side; the scratch-destination check reads the raw
+            // spelling, so it can still clear the segment. Any other command
+            // with an undecodable word is not a provable read.
+            let first = rewritten.split_whitespace().next().unwrap_or("");
+            let is_copy = matches!(first, "cp" | "install" | "ln");
+            return is_copy && bodies.is_empty() && raw_copy_writes_only_scratch(&rewritten);
         };
         words.push(decoded);
     }
@@ -94,7 +103,48 @@ fn is_readonly_protected_segment(segment: &str) -> bool {
             && args.len() <= 1
             && args.iter().all(|a| !a.contains(['$', '`', '>', '<']));
     }
+    // A copy whose destination is a session-temporary child only reads its
+    // source, so a protected path it names sits on the read side and the copy
+    // does not write it. The destination must be provably scratch, so a copy
+    // of a protected file into a location the copy could leave behind is not
+    // waived.
+    if matches!(cmd, "cp" | "install" | "ln")
+        && bodies.is_empty()
+        && raw_copy_writes_only_scratch(segment)
+    {
+        return true;
+    }
     command_reads_only(cmd, &args, &rewritten, false)
+}
+
+/// Whether a copy command's destination operand names a session-temporary
+/// scratch path, reading the raw spelling so a $TMPDIR destination the word
+/// decoder refuses is still recognized. The destination is the last
+/// non-option, non-assignment word. A target-directory option puts the
+/// destination in the option's value rather than the last operand, so a copy
+/// carrying one is not proven scratch here and stays guarded.
+fn raw_copy_writes_only_scratch(segment: &str) -> bool {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    // A target-directory option moves the destination out of the last operand
+    // and into the option's value, so the last operand is then a source. Match
+    // every spelling: the short flag alone, with an attached value (-t DIR,
+    // -tDIR), or inside a short cluster (-rt DIR); and the long flag, including
+    // a GNU unambiguous abbreviation (--target-dir, --target). Any such token
+    // makes the copy unprovable here and it stays guarded.
+    if tokens.iter().any(|t| {
+        (t.starts_with('-') && !t.starts_with("--") && t.len() > 1 && t[1..].contains('t'))
+            || t.starts_with("--target")
+    }) {
+        return false;
+    }
+    let mut destination: Option<&str> = None;
+    for token in tokens.iter().skip(1) {
+        if token.is_empty() || token.starts_with('-') || is_env_assignment(token) {
+            continue;
+        }
+        destination = Some(token);
+    }
+    destination.is_some_and(|d| is_temp_output_target(d.trim_matches(['\'', '"'])))
 }
 
 /// Whether every expanded segment touching a protected or credential path
