@@ -164,6 +164,11 @@ fn test_background_notice_arrives_once() {
         "completion notice should wake the parent once:\n{}",
         s.screen().contents()
     );
+    assert!(
+        s.wait_for_screen("Agent \"find auth\" finished", RENDER_TIMEOUT * 2),
+        "finished trace should appear before follow-up:\n{}",
+        s.screen().contents()
+    );
     s.send_str("update");
     s.send_str("\r");
     assert!(

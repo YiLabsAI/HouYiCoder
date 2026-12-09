@@ -31,8 +31,10 @@ const PARK_PRESSES: usize = 6;
 const PRESS_WINDOW: Duration = Duration::from_secs(3);
 
 /// How many presses the walk back through the history takes. A read landing
-/// above the view pushes it back down, so the walk needs room for that.
-const WALK_PRESSES: usize = 200;
+/// above the view pushes it back down, and larger prepend batches expand the
+/// 4 MiB fixture (~6,000 rows) in fewer steps, so the ceiling must clear all of
+/// them before line 1 is reached (~300 presses at ~20 rows per PageUp).
+const WALK_PRESSES: usize = 350;
 
 /// The presses of the walk that have to land. A view whose rows ran out behind
 /// it stops moving, and the floor sits under what a working walk reaches.

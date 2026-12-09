@@ -1,4 +1,5 @@
 use super::*;
+use crate::common::PtySession;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -7,6 +8,8 @@ use houyicoder_tui::keys::handle_working;
 use houyicoder_tui::records::TranscriptLine;
 use houyicoder_tui::state::Pane;
 use houyicoder_tui::state::Screen;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// A delegation in the transcript must not swallow Ctrl+O for the blocks
 /// that follow it. The delegation runs first, then the parent answers with
@@ -36,26 +39,39 @@ fn test_multi_ctrl_o_thought() {
     s.clear_output();
     s.send_key(&Key::Ctrl('o'));
     assert!(
-        s.wait_for_compact("weighingtheauthoptions", RENDER_TIMEOUT),
+        s.wait_for_screen_compact("weighingtheauthoptions", RENDER_TIMEOUT),
         "Ctrl+O should expand the reasoning, not the earlier delegation:\n{}",
-        s.output()
+        s.screen().contents()
     );
+    let screen_compact = |s: &PtySession| -> String {
+        s.screen()
+            .contents()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect()
+    };
     assert!(
-        !s.output_compact().contains("childtranscript"),
+        !screen_compact(&s).contains("childtranscript"),
         "the delegation should stay collapsed:\n{}",
-        s.output()
+        s.screen().contents()
     );
     s.clear_output();
     s.send_key(&Key::Ctrl('o'));
+    // Wait specifically for the ThoughtFor collapse hint to disappear so the
+    // earlier delegation's "(ctrl+o to expand)" cannot satisfy the wait early.
+    let deadline = Instant::now() + RENDER_TIMEOUT;
+    while Instant::now() < deadline && screen_compact(&s).contains("ctrl+otocollapse") {
+        sleep(Duration::from_millis(20));
+    }
     assert!(
-        s.wait_for_compact("expand)", RENDER_TIMEOUT),
-        "a second Ctrl+O should offer expand again:\n{}",
-        s.output()
+        !screen_compact(&s).contains("ctrl+otocollapse"),
+        "a second Ctrl+O should replace collapse with expand:\n{}",
+        s.screen().contents()
     );
     assert!(
-        !s.output_compact().contains("weighingtheauthoptions"),
+        !screen_compact(&s).contains("weighingtheauthoptions"),
         "collapsing should drop the reasoning body:\n{}",
-        s.output()
+        s.screen().contents()
     );
 }
 

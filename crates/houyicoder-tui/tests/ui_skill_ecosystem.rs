@@ -5,8 +5,11 @@
 use crate::common::{
     self, Key, RENDER_TIMEOUT, fresh_temp_dir, pty_session_with_home, run_skill_command,
 };
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use std::fs::create_dir_all;
 use std::fs::write;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 /// Build a PTY session with a temp HOME (containing a .claude/skills/
 /// ecosystem skill) and a temp workspace (containing a native skill).
@@ -102,9 +105,35 @@ fn test_long_skill_description_wraps() {
     s.wait_for("let's build", RENDER_TIMEOUT);
     common::run_slash_command(&mut s, "skills");
     assert!(
-        s.wait_for("mock-long", RENDER_TIMEOUT),
-        "the skill is listed: {}",
-        s.output()
+        s.wait_for_screen("- mock-long:", RENDER_TIMEOUT),
+        "the skill is listed:\n{}",
+        s.screen().contents()
+    );
+    // Managed bundled skills (e.g. skillify) sort ahead of User skills, so step
+    // down to mock-long rather than assuming it sits at cursor 0.
+    let cursor = detect_glyph_set().picker_cursor().trim();
+    for _ in 0..8 {
+        if s.screen()
+            .contents()
+            .lines()
+            .any(|l| l.contains("- mock-long:") && l.trim_start().starts_with(cursor))
+        {
+            break;
+        }
+        let before = s.screen().contents();
+        s.send_key(&Key::Down);
+        let deadline = Instant::now() + RENDER_TIMEOUT;
+        while Instant::now() < deadline && s.screen().contents() == before {
+            sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        s.screen()
+            .contents()
+            .lines()
+            .any(|l| l.contains("- mock-long:") && l.trim_start().starts_with(cursor)),
+        "mock-long must be selected before opening:\n{}",
+        s.screen().contents()
     );
     s.send_key(&Key::Enter);
     assert!(

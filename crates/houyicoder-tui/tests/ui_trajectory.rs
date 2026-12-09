@@ -802,11 +802,13 @@ fn test_trajectory_switch_visible_narrow() {
     s.clear_output();
     s.send_key(&Key::Enter);
     assert!(
-        s.wait_for_plain("-> deepseek-v4.1-flash", RENDER_TIMEOUT),
+        s.wait_for_screen("-> deepseek-v4.1-flash", RENDER_TIMEOUT),
         "the drill must state the switch:\n{}",
-        s.output_plain()
+        s.screen().contents()
     );
-    let detail = s.output_plain();
+    // Read the VT100 screen buffer rather than raw output_plain(), because
+    // cursor-forward diffs strip characters unchanged from the prior view.
+    let detail = s.screen().contents();
     assert!(
         detail.contains("models: deepseek-v4-pro-0813 → deepseek-v4.1-flash"),
         "the detail header states the chain:\n{detail}"
@@ -840,9 +842,9 @@ fn test_trajectory_switch_visible_narrow() {
     }
     s.send_key(&Key::Enter);
     assert!(
-        s.wait_for_plain("switched", RENDER_TIMEOUT)
-            && s.wait_for_plain("deepseek-v4-pro-0813", RENDER_TIMEOUT),
+        s.wait_for_screen("switched", RENDER_TIMEOUT)
+            && s.wait_for_screen("deepseek-v4-pro-0813", RENDER_TIMEOUT),
         "the record detail states what the call switched from:\n{}",
-        s.output_plain()
+        s.screen().contents()
     );
 }
