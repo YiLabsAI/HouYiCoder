@@ -37,18 +37,18 @@ fn test_estimate_never_grows() {
     assert_eq!(p.summarizer_input_tokens, 0);
 }
 
-/// The proactive and hard watermarks scale with the window up to their caps,
+/// The economy and force thresholds scale with the window up to their caps,
 /// so a large window compacts earlier than half of it.
 #[test]
-fn test_watermarks_scale() {
-    assert_eq!(proactive_watermark(200_000), 100_000, "half a small window");
-    assert_eq!(hard_watermark(200_000), 100_000);
+fn test_limits_scale() {
+    assert_eq!(economy_threshold(200_000), 100_000, "half a small window");
+    assert_eq!(force_threshold(200_000), 100_000);
     assert_eq!(
-        proactive_watermark(1_000_000),
-        PROACTIVE_COMPACT_TOKENS,
-        "the proactive cap"
+        economy_threshold(1_000_000),
+        ECONOMY_COMPACT_TOKENS,
+        "the economy cap"
     );
-    assert_eq!(hard_watermark(1_000_000), HARD_COMPACT_TOKENS);
+    assert_eq!(force_threshold(1_000_000), FORCE_COMPACT_TOKENS);
 }
 
 #[test]
@@ -206,37 +206,43 @@ fn test_horizon_capped() {
     assert_eq!(small.summarizer_input_tokens, huge.summarizer_input_tokens);
 }
 
-/// A view past the hard watermark compacts without the estimate; below the
-/// proactive watermark nothing fires, and no turns left has nothing to pay.
+/// A view past the force threshold compacts without the estimate at any
+/// step; the economy band needs the caller's permission and a view worth
+/// compacting; no turns left has nothing to pay.
 #[tokio::test]
-async fn test_proactive_gate_watermarks() {
+async fn test_compaction_gate() {
     let runner = Runner::new(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
         Arc::new(FakeProvider::text("done")),
         ToolRegistry::new(),
         RunnerConfig::default(),
     );
-    // Past the hard watermark, with turns left, a large-window view compacts
-    // without the estimate having to say so.
-    assert!(runner.proactive_compaction_due(330_000, 1_000_000, 10, 10_000));
-    assert!(!runner.proactive_compaction_due(100_000, 1_000_000, 10, 10_000));
-    assert!(!runner.proactive_compaction_due(330_000, 1_000_000, 0, 10_000));
-    // A window at or below 440k has no estimate band: crossing half of it
-    // is already past the hard watermark.
-    assert!(runner.proactive_compaction_due(101_000, 200_000, 10, 10_000));
-    assert!(!runner.proactive_compaction_due(99_000, 200_000, 10, 10_000));
-    // A large window between the caps consults the estimate; this view
-    // cannot recover the summarizer cost, so it skips.
+    assert!(runner.compaction_due(330_000, 1_000_000, 10, 10_000, true));
+    assert!(!runner.compaction_due(100_000, 1_000_000, 10, 10_000, true));
+    assert!(!runner.compaction_due(330_000, 1_000_000, 0, 10_000, true));
+    // A window at or below 440k has no estimate band: half of it is already
+    // past the force threshold.
+    assert!(runner.compaction_due(101_000, 200_000, 10, 10_000, true));
+    assert!(!runner.compaction_due(99_000, 200_000, 10, 10_000, true));
+    // A large window between the thresholds consults the estimate; this
+    // view cannot recover the summarizer cost, so it skips.
     let estimate = estimate_compaction(250_000, 10, 10_000);
     let expected = economy_decision(estimate, &anthropic()).compact;
     assert_eq!(
-        runner.proactive_compaction_due(250_000, 1_000_000, 10, 10_000),
+        runner.compaction_due(250_000, 1_000_000, 10, 10_000, true),
         expected,
         "the economy band runs the estimate"
     );
+    // The same view mid-turn does not take the lossy path.
+    assert!(
+        !runner.compaction_due(250_000, 1_000_000, 10, 10_000, false),
+        "the economy band waits for a turn boundary"
+    );
+    // The force threshold still fires mid-turn.
+    assert!(runner.compaction_due(330_000, 1_000_000, 10, 10_000, false));
     runner.set_compaction_suppression(CompactionSuppression::Sticky);
     assert!(
-        !runner.proactive_compaction_due(330_000, 1_000_000, 10, 10_000),
+        !runner.compaction_due(330_000, 1_000_000, 10, 10_000, true),
         "a suppressed session does not compact"
     );
 }

@@ -11,12 +11,13 @@ use std::process::id;
 
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
-use houyicoder_protocol::llm::InputItem;
+use houyicoder_protocol::llm::{InputItem, Usage, UsageProvenance};
 use houyicoder_session::SessionStore;
 
 use crate::agent::context::cache_liveness::CacheLivenessRetentionPolicy;
 use crate::agent::context::retention::{AssemblyScope, RetentionPolicy};
 use crate::agent::context::turn_group::assemble_model_input_with;
+use crate::agent::obs_wire::record_turn;
 use crate::agent::{Runner, ToolRegistry, runner_config::RunnerConfig};
 use crate::provider::test_support::FakeProvider;
 
@@ -391,4 +392,195 @@ async fn test_fold_kept_on_switch() {
         "folds survive the model change"
     );
     remove_dir_all(&root).ok();
+}
+
+/// A provider turn with a live cache reading and a large input.
+fn live_turn(input: u32) -> Usage {
+    Usage {
+        input_tokens: input,
+        output_tokens: 100,
+        cache_read_input_tokens: input - 1_000,
+        provenance: UsageProvenance {
+            input_reported: true,
+            cache_read_reported: true,
+            cache_write_reported: false,
+        },
+        ..Usage::default()
+    }
+}
+
+/// The number of fold records the log holds.
+fn fold_records(runner: &Runner, session: SessionId) -> usize {
+    runner
+        .store()
+        .trajectory_tail(session)
+        .iter()
+        .filter(|entry| matches!(entry.event, SessionEvent::PayloadFolds { .. }))
+        .count()
+}
+
+/// A transcript whose first payload is huge and old, and whose second is
+/// small and young: only the first is eligible until the second ages.
+fn two_payloads(session: SessionId, later_rounds: usize) -> Vec<SessionLogEntry> {
+    let mut events = vec![ev(session, SessionEvent::UserInput { text: "go".into() })];
+    events.push(ev(
+        session,
+        SessionEvent::AssistantMessage {
+            text: "big".into(),
+            thinking: None,
+        },
+    ));
+    events.push(ev(
+        session,
+        SessionEvent::ToolCall {
+            call_id: "big".into(),
+            tool: "bash".into(),
+            input: serde_json::json!({"command": "cargo test"}),
+        },
+    ));
+    events.push(ev(
+        session,
+        SessionEvent::ToolResult {
+            call_id: "big".into(),
+            output: serde_json::json!({"stdout": "x".repeat(120_000)}),
+            duration_ms: 1,
+        },
+    ));
+    for round in 0..24 {
+        events.push(ev(
+            session,
+            SessionEvent::AssistantMessage {
+                text: format!("round {round}"),
+                thinking: None,
+            },
+        ));
+        if round == 9 {
+            events.push(ev(
+                session,
+                SessionEvent::ToolCall {
+                    call_id: "small".into(),
+                    tool: "read".into(),
+                    input: serde_json::json!({"path": "a.rs"}),
+                },
+            ));
+            events.push(ev(
+                session,
+                SessionEvent::ToolResult {
+                    call_id: "small".into(),
+                    output: serde_json::json!({"stdout": "y".repeat(2_048)}),
+                    duration_ms: 1,
+                },
+            ));
+        }
+    }
+    for round in 0..later_rounds {
+        events.push(ev(
+            session,
+            SessionEvent::AssistantMessage {
+                text: format!("later {round}"),
+                thinking: None,
+            },
+        ));
+    }
+    events
+}
+
+/// A payload once folded stops counting as reclaimable: under pressure with
+/// a live cache, a batch that would only re-count the folded payload does not
+/// run. Without the exclusion every turn above the threshold rewrote the
+/// prefix.
+#[tokio::test]
+async fn test_fold_batch_not_repeated() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = two_payloads(session, 0);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert_eq!(fold_records(&runner, session), 1);
+    assert!(runner.cached_prefix().payload_folded("result:big"));
+    assert!(
+        !runner.cached_prefix().payload_folded("result:small"),
+        "the young payload is not eligible yet"
+    );
+
+    // The provider reports a large, live-cached turn, so the next gate is
+    // the pressure branch. The young payload reaches the age threshold.
+    let usage = live_turn(120_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        120_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    // The prefix is live and was just used, so the TTL window is closed and
+    // only the pressure branch can open a batch.
+    runner
+        .cached_prefix()
+        .record_turn(super::now_millis(), 119_000);
+    let events = two_payloads(session, 15);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert_eq!(
+        fold_records(&runner, session),
+        1,
+        "the folded payload is not re-counted as reclaimable"
+    );
+    assert!(
+        !runner.cached_prefix().payload_folded("result:small"),
+        "a few hundred saved bytes do not pay for a rewrite"
+    );
+}
+
+/// A fold clears the last provider-observed input: the shrunken view must
+/// not be floored by the size the request had before the fold.
+#[tokio::test]
+async fn test_fold_clears_observed() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 8_192);
+    let usage = live_turn(230_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        230_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    assert!(
+        runner
+            .observability
+            .lock()
+            .expect("observability")
+            .last_turn_delta()
+            .is_some(),
+        "the provider observation is recorded"
+    );
+    // A reported collapse opens the unconditional window.
+    runner.cached_prefix().record_turn(1_000, 0);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        runner.cached_prefix().payload_folded("result:big"),
+        "the fold ran"
+    );
+    assert!(
+        runner
+            .observability
+            .lock()
+            .expect("observability")
+            .last_turn_delta()
+            .is_none(),
+        "the pre-fold observation no longer floors the estimate"
+    );
 }

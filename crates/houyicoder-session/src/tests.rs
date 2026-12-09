@@ -1,6 +1,7 @@
 use std::env::temp_dir;
 use std::fs::{
-    OpenOptions, create_dir_all, metadata, read_dir, read_to_string, remove_dir_all, write,
+    OpenOptions, create_dir_all, metadata, read_dir, read_to_string, remove_dir_all, remove_file,
+    write,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1430,11 +1431,11 @@ async fn test_current_view_after_clear() {
     remove_dir_all(&root).ok();
 }
 
-/// A window that trimmed a durable row no longer covers the epoch, so the
-/// assembly read takes the log rather than serving a short history from
-/// memory.
+/// Trimming the display window does not cost the assembly its epoch: the
+/// assembly cache keeps every record, so a long session never falls back to
+/// re-reading and re-parsing the whole log.
 #[tokio::test]
-async fn test_trimmed_window_falls_back() {
+async fn test_trimmed_window_keeps_assembly() {
     let root = temp_dir().join(format!("view-trim-{}-{}", id(), EventId::new()));
     create_dir_all(&root).expect("mkdir root");
     let store = SessionStore::with_resident_budget(
@@ -1446,12 +1447,96 @@ async fn test_trimmed_window_falls_back() {
         appended_event(&store, session, SessionEvent::UserInput { text }).await;
     }
     assert!(
+        store.trajectory_tail(session).len() < 3,
+        "the display window trimmed its oldest rows"
+    );
+    truncate_session_logs(&root);
+    let view = store.current_view(session).await.expect("view");
+    assert_eq!(
+        view.events.len(),
+        3,
+        "the assembly cache answered without the log"
+    );
+    remove_dir_all(&root).ok();
+}
+
+/// Past its budget the assembly cache gives up and the read goes back to the
+/// log, so the copy stays bounded instead of holding a huge session forever.
+#[tokio::test]
+async fn test_assembly_cache_budgeted() {
+    let root = temp_dir().join(format!("view-budget-{}-{}", id(), EventId::new()));
+    create_dir_all(&root).expect("mkdir root");
+    let store = SessionStore::with_assembly_budget(
+        Box::new(LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None)),
+        400,
+    );
+    let session = SessionId::new();
+    for text in ["a".repeat(200), "b".repeat(200), "c".repeat(200)] {
+        appended_event(&store, session, SessionEvent::UserInput { text }).await;
+    }
+    assert!(
         store.states.full_epoch(session).is_none(),
-        "a trimmed window does not claim the whole epoch"
+        "a session over the cache budget falls back to the log"
     );
     let view = store.current_view(session).await.expect("view");
     assert_eq!(view.events.len(), 3, "the log answered the full history");
     remove_dir_all(&root).ok();
+}
+
+/// The checkpoint list and manifest are read from the log once per write:
+/// a turn's assembly read does not re-read them.
+#[tokio::test]
+async fn test_current_view_caches_checkpoints() {
+    let root = temp_dir().join(format!("view-checkpoint-{}-{}", id(), EventId::new()));
+    create_dir_all(&root).expect("mkdir root");
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
+    let session = SessionId::new();
+    let last = appended_event(
+        &store,
+        session,
+        SessionEvent::UserInput { text: "go".into() },
+    )
+    .await;
+    let manifest = CheckpointManifest {
+        id: CheckpointId::new(),
+        session,
+        last_event: last.id,
+        summary: Some("folded".into()),
+        plan: Vec::new(),
+        ts: 0,
+    };
+    let id = manifest.id;
+    store
+        .write_checkpoint(manifest)
+        .await
+        .expect("checkpoint writes");
+    let first = store.current_view(session).await.expect("view");
+    assert_eq!(first.manifest.as_ref().map(|m| m.id), Some(id));
+    // Removing the checkpoint from disk leaves the cached view answering;
+    // without the cache the next read would fail on the missing file.
+    remove_checkpoint_files(&root);
+    let second = store.current_view(session).await.expect("view");
+    assert_eq!(
+        second.manifest.as_ref().map(|m| m.id),
+        Some(id),
+        "the manifest is cached, not re-read per turn"
+    );
+    assert_eq!(second.last_checkpoint, Some(id));
+    remove_dir_all(&root).ok();
+}
+
+/// Remove every stored checkpoint, leaving the event log alone.
+fn remove_checkpoint_files(root: &Path) {
+    for entry in read_dir(root).expect("read root") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            remove_checkpoint_files(&path);
+        } else if !path.to_string_lossy().ends_with(".jsonl") {
+            remove_file(&path).ok();
+        }
+    }
 }
 
 mod disk_verify;

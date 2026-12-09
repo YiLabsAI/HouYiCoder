@@ -51,6 +51,13 @@ use summary::TrajectorySummaryState;
 /// releases as they arrive.
 pub(super) const DEFAULT_RESIDENT_BYTES: usize = 8 * 1024 * 1024;
 
+/// Bytes the assembly cache may hold before it gives up and leaves the read
+/// to the log. The cache exists to skip a per-turn replay, not to keep a
+/// huge session resident forever: past this size the memory a persistent
+/// copy costs outweighs the parse it saves, so the store falls back to
+/// reading the log, as it did before the cache existed.
+pub(super) const DEFAULT_ASSEMBLY_BYTES: usize = 32 * 1024 * 1024;
+
 /// The variable a test sets to drive the resident window to a size it can
 /// observe. Unset in production, where the default applies. The frontend's
 /// transcript window reads the same variable, so one setting bounds both; the
@@ -91,12 +98,20 @@ struct LogState {
     /// The byte position the current epoch starts at in the log, which is what
     /// resolves a position that carries no byte offset of its own.
     epoch_byte_offset: Option<u64>,
-    /// Whether the window holds every durable record of the current epoch
-    /// from the epoch's start. Only such a window can serve a full assembly
-    /// read without going to the log; trimming a durable row clears it.
-    epoch_complete: bool,
+    /// Every durable record of the current epoch, kept apart from the display
+    /// window so trimming the view never forces a full log re-read. The
+    /// assembly needs the epoch; the window exists for the trajectory view.
+    /// The copy is bounded: past its budget it is dropped and the read goes
+    /// back to the log.
+    assembly: Vec<SessionLogEntry>,
+    /// Bytes the assembly holds, charged against its budget.
+    assembly_bytes: usize,
+    /// Whether the assembly holds every durable record of the epoch. A fold
+    /// that could not read a record, or a state created after the epoch had
+    /// records on disk, leaves it false and the read falls back to the log.
+    assembly_complete: bool,
     /// A clear dropped the state, so the next durable append opens an epoch
-    /// the window will hold from its first record.
+    /// the assembly will hold from its first record.
     clear_pending: bool,
     /// Durable records this session holds, in the window or not.
     durable_events: usize,
@@ -131,12 +146,29 @@ impl LogState {
     }
 
     /// Take one row into the window, counting the durable figures it moves.
-    fn push(&mut self, event: SessionLogEntry, budget_bytes: usize, bounded: bool) {
+    fn push(
+        &mut self,
+        event: SessionLogEntry,
+        budget_bytes: usize,
+        bounded: bool,
+        assembly_budget: usize,
+    ) {
         if !is_display_delta(&event.event) {
             self.durable_events += 1;
             self.last_durable_id = Some(event.id);
             if self.epoch_event_id.is_none() {
                 self.epoch_event_id = Some(event.id);
+            }
+            if self.assembly_complete {
+                self.assembly.push(event.clone());
+                self.assembly_bytes = self.assembly_bytes.saturating_add(resident_bytes(&event));
+                if self.assembly_bytes > assembly_budget {
+                    // Past the budget the copy costs more than the replay it
+                    // saves, so the read falls back to the log.
+                    self.assembly = Vec::new();
+                    self.assembly_bytes = 0;
+                    self.assembly_complete = false;
+                }
             }
         }
         if matches!(event.event, SessionEvent::UserInput { .. }) {
@@ -164,9 +196,6 @@ impl LogState {
             self.dropped_rows += 1;
             if !is_display_delta(&dropped.event) {
                 self.base_index += 1;
-                // The window no longer begins at the epoch, so it cannot
-                // answer a full assembly read on its own.
-                self.epoch_complete = false;
             }
         }
     }
@@ -196,6 +225,8 @@ pub(super) struct LogStates {
     /// exists.
     bounded: bool,
     budget_bytes: usize,
+    /// Bytes each session's assembly cache may hold.
+    assembly_bytes: usize,
 }
 
 impl LogStates {
@@ -206,7 +237,14 @@ impl LogStates {
             inner: Mutex::new(HashMap::new()),
             bounded,
             budget_bytes,
+            assembly_bytes: DEFAULT_ASSEMBLY_BYTES,
         }
+    }
+
+    /// The bytes the assembly cache may hold.
+    pub(super) fn with_assembly_budget(mut self, bytes: usize) -> Self {
+        self.assembly_bytes = bytes;
+        self
     }
 
     /// The bytes a history folded from the log may keep in the window. A
@@ -225,7 +263,7 @@ impl LogStates {
     pub(super) fn note_delta(&self, session: SessionId, event: SessionLogEntry) {
         let mut states = self.lock();
         let state = states.entry(session).or_default();
-        state.push(event, self.budget_bytes, self.bounded);
+        state.push(event, self.budget_bytes, self.bounded, self.assembly_bytes);
     }
 
     /// Note a durable event: the summary folds it, the revision moves, and the
@@ -233,7 +271,7 @@ impl LogStates {
     pub(super) fn note_durable(&self, session: SessionId, event: SessionLogEntry) {
         let mut states = self.lock();
         let state = states.entry(session).or_default();
-        state.push(event, self.budget_bytes, self.bounded);
+        state.push(event, self.budget_bytes, self.bounded, self.assembly_bytes);
     }
 
     /// Whether this session's log state still needs the byte position its epoch
@@ -265,7 +303,7 @@ impl LogStates {
             session,
             LogState {
                 epoch_byte_offset: Some(byte_offset),
-                epoch_complete: complete,
+                assembly_complete: complete,
                 ..LogState::default()
             },
         );
@@ -284,30 +322,20 @@ impl LogStates {
         );
     }
 
-    /// The current epoch's durable records, when the window holds all of
-    /// them. None means the caller must read the log: the window is missing
-    /// records, holds no state, or never began at this epoch.
+    /// The current epoch's durable records, when the assembly cache holds all
+    /// of them. None means the caller must read the log: the cache is
+    /// missing records or holds no state for the session.
     ///
     /// The read belongs to a turn boundary, not to a moment concurrent with
-    /// an append for the same session: the window gains a record after the
+    /// an append for the same session: the cache gains a record after the
     /// backend write returns, so a read that races one may miss it.
     pub(super) fn full_epoch(&self, session: SessionId) -> Option<Vec<SessionLogEntry>> {
         let states = self.lock();
         let state = states.get(&session)?;
-        // Complete means the window began at the epoch and dropped nothing;
-        // a state that violates it is answered from the log rather than
-        // trusted, whatever flag a future path set.
-        if !state.epoch_complete || state.base_index != 0 {
+        if !state.assembly_complete {
             return None;
         }
-        Some(
-            state
-                .window
-                .iter()
-                .filter(|entry| !is_display_delta(&entry.event))
-                .cloned()
-                .collect(),
-        )
+        Some(state.assembly.clone())
     }
 
     /// Install a history folded from a session's log. An empty history leaves
@@ -317,14 +345,14 @@ impl LogStates {
             self.reset(session);
             return;
         }
-        let complete =
-            restored.base_index == 0 && restored.skipped_bytes == 0 && !restored.gap_after_run;
         let state = LogState {
             window: restored.window,
             dropped_rows: restored.dropped_rows,
             base_index: restored.base_index,
             epoch_byte_offset: restored.epoch_byte_offset,
-            epoch_complete: complete,
+            assembly: restored.assembly,
+            assembly_bytes: restored.assembly_bytes,
+            assembly_complete: restored.assembly_complete,
             clear_pending: false,
             durable_events: restored.rows,
             last_durable_id: restored.last_durable_id,
@@ -416,6 +444,15 @@ impl LogStates {
 /// counts the whole epoch adds up to, and where in the log it begins.
 pub(super) struct RestoredHistory {
     window: VecDeque<SessionLogEntry>,
+    /// Every durable record of the current epoch, kept regardless of the
+    /// display budget: the assembly reads this, the view reads the window.
+    assembly: Vec<SessionLogEntry>,
+    /// Bytes the assembly holds, charged against its budget.
+    assembly_bytes: usize,
+    /// Bytes the assembly may hold before the fold gives up on it.
+    assembly_budget: usize,
+    /// Whether the fold read every record the epoch holds.
+    assembly_complete: bool,
     /// Durable ordinals on the session's current epoch, records the reader
     /// could not parse included.
     rows: usize,
@@ -463,6 +500,10 @@ impl RestoredHistory {
     pub(super) fn new(budget_bytes: usize, epoch_byte_offset: Option<u64>) -> Self {
         Self {
             window: VecDeque::new(),
+            assembly: Vec::new(),
+            assembly_bytes: 0,
+            assembly_budget: DEFAULT_ASSEMBLY_BYTES,
+            assembly_complete: true,
             rows: 0,
             dropped_rows: 0,
             base_index: 0,
@@ -503,6 +544,17 @@ impl RestoredHistory {
             self.last_user_input_id = Some(event.id);
         }
         self.summary.record(&event);
+        if self.assembly_complete {
+            self.assembly.push(event.clone());
+            self.assembly_bytes = self.assembly_bytes.saturating_add(resident_bytes(&event));
+            if self.assembly_bytes > self.assembly_budget {
+                // The same budget the append path keeps: a session too large
+                // to cache is read from the log instead.
+                self.assembly = Vec::new();
+                self.assembly_bytes = 0;
+                self.assembly_complete = false;
+            }
+        }
         self.resident_bytes += resident_bytes(&event);
         self.window.push_back(event);
         while self.resident_bytes > self.budget_bytes && self.window.len() > 1 {
@@ -520,12 +572,15 @@ impl RestoredHistory {
     pub(super) fn count_unread(&mut self) {
         self.rows += 1;
         self.gap_after_run = true;
+        // A record the reader could not hold is missing from the assembly.
+        self.assembly_complete = false;
     }
 
     /// Note bytes the fold passed over inside a record it did read, which is
     /// the tail of a record wider than one read.
     pub(super) fn note_skipped(&mut self, bytes: u64) {
         self.skipped_bytes = self.skipped_bytes.saturating_add(bytes);
+        self.assembly_complete = false;
     }
 
     /// Start a new epoch at a clear boundary: the rows folded so far belong to
@@ -533,6 +588,8 @@ impl RestoredHistory {
     /// opens the epoch, the way a drained replay does.
     pub(super) fn restart_epoch(&mut self, byte_offset: u64) {
         self.window.clear();
+        self.assembly.clear();
+        self.assembly_complete = true;
         self.rows = 0;
         self.dropped_rows = 0;
         self.base_index = 0;

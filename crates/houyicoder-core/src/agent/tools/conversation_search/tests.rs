@@ -8,8 +8,8 @@ use houyicoder_api::session::TrajectoryPage;
 use houyicoder_api::session::TrajectoryPosition;
 use houyicoder_context::CheckpointId;
 use houyicoder_context::{
-    CheckpointManifest, ContextBackend, ContextError, ContextSnapshot, EventId, RecapSource,
-    SessionId, SessionLogEntry, TurnGroup,
+    CachedBlockDecision, CheckpointManifest, ContextBackend, ContextError, ContextSnapshot,
+    EventId, RecapSource, SessionId, SessionLogEntry, TurnGroup,
 };
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
@@ -17,7 +17,7 @@ use houyicoder_protocol::extension::ToolError;
 use houyicoder_session::SessionStore;
 use serde_json::Map;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// An in-memory session log the tool tests drive directly. Records events
 /// in a Vec; current_view returns the manifest the test sets, so the
@@ -658,7 +658,7 @@ fn test_transcript_item_labels() {
                 tool: "glob".into(),
                 input: json!({"pattern": "*.rs"}),
             },
-            ("Assistant", "[glob]\n{\"pattern\":\"*.rs\"}"),
+            ("Assistant", "[glob] call_1\n{\"pattern\":\"*.rs\"}"),
         ),
         (
             SessionEvent::ToolResult {
@@ -666,7 +666,7 @@ fn test_transcript_item_labels() {
                 output: json!("found"),
                 duration_ms: 3,
             },
-            ("Tool", "\"found\""),
+            ("Tool", "[call_1] \"found\""),
         ),
         (
             SessionEvent::Reasoning { text: "k".into() },
@@ -900,4 +900,90 @@ fn test_turn_listing_counts_dropped() {
         "the cap still lists rows: {out}"
     );
     assert!(out.contains("... and 5 more events in that range"), "{out}");
+}
+
+/// A folded result is readable again by its call id: the full logged output,
+/// paged by characters, so a stub never costs the model the content.
+#[tokio::test]
+async fn test_call_id_reads_result() {
+    let long = "x".repeat(9_000);
+    let events = vec![
+        make_event(SessionEvent::ToolResult {
+            call_id: "big".into(),
+            output: json!({"stdout": long}),
+            duration_ms: 1,
+        }),
+        make_event(SessionEvent::PayloadFolds {
+            folds: vec![CachedBlockDecision {
+                block_ref: "result:big".into(),
+                decision: "fold".into(),
+            }],
+            model: "test".into(),
+        }),
+    ];
+    let (tool, ctx, meter) = harness(events, None);
+    let first = tool
+        .execute(ctx.clone(), json!({"call_id": "big"}))
+        .await
+        .expect("the read answers");
+    assert_eq!(
+        meter.load(Ordering::Relaxed),
+        1,
+        "reading a folded result counts as a recall"
+    );
+    let first = &first["result"];
+    assert_eq!(first["offset"], 0);
+    assert_eq!(first["total"], 9_013, "the whole logged result");
+    assert_eq!(
+        first["text"].as_str().expect("text").chars().count(),
+        8_000,
+        "the first page is bounded"
+    );
+    let second = tool
+        .execute(ctx, json!({"call_id": "big", "offset": 8_000}))
+        .await
+        .expect("the read answers");
+    assert_eq!(
+        second["result"]["text"]
+            .as_str()
+            .expect("text")
+            .chars()
+            .count(),
+        1_013,
+        "the second page carries the rest"
+    );
+    let missing = tool
+        .execute(
+            ToolCtx::new("call_2").with_session(make_session()),
+            json!({"call_id": "absent"}),
+        )
+        .await
+        .expect("the read answers");
+    assert!(
+        missing["result"]
+            .as_str()
+            .is_some_and(|text| text.contains("absent")),
+        "a missing call is reported, not guessed: {missing}"
+    );
+}
+
+/// A keyword query finds a call by its id, so the folded stub's own text
+/// leads back to the result.
+#[tokio::test]
+async fn test_call_id_searchable() {
+    let events = vec![make_event(SessionEvent::ToolResult {
+        call_id: "toolu_abc".into(),
+        output: json!({"line": "needle"}),
+        duration_ms: 1,
+    })];
+    let (tool, ctx, _meter) = harness(events, None);
+    let out = tool
+        .execute(ctx, json!({"query": "toolu_abc"}))
+        .await
+        .expect("the search answers");
+    let text = out.to_string();
+    assert!(
+        text.contains("toolu_abc"),
+        "the call id is part of the searchable text: {text}"
+    );
 }

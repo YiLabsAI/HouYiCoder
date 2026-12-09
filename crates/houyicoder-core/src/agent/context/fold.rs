@@ -37,10 +37,8 @@ pub(crate) const FOLD_STUB_EDGE_BYTES: u64 = (FOLD_EDGE_CHARS * 2) as u64;
 const RESULT_PREFIX: &str = "result:";
 const ARGS_PREFIX: &str = "args:";
 
-/// Whether a decision key names a fold rather than a block_ref.
-pub(crate) fn is_fold_key(key: &str) -> bool {
-    key.starts_with(RESULT_PREFIX) || key.starts_with(ARGS_PREFIX)
-}
+/// The durable label a fold decision carries.
+pub(crate) const FOLD_LABEL: &str = "fold";
 
 /// Which inline payload a fold decision names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,7 +104,7 @@ pub(crate) fn result_stub(tool: &str, call_id: &str, bytes: u64, output: &Value)
         "bytes": bytes,
         "head": edge(&text, false),
         "tail": edge(&text, true),
-        "hint": "this result was folded out of the request to save room; search the conversation for this call to read it in full",
+        "hint": "folded out of the request to save room; read it again with conversation_search using this call_id",
     })
 }
 
@@ -120,7 +118,7 @@ pub(crate) fn args_stub(tool: &str, call_id: &str, bytes: u64, input: &Value) ->
         "bytes": bytes,
         "head": edge(&text, false),
         "tail": edge(&text, true),
-        "hint": "these arguments were folded out of the request to save room; the call's result records what it changed",
+        "hint": "folded out of the request to save room; read them again with conversation_search using this call_id",
     })
 }
 

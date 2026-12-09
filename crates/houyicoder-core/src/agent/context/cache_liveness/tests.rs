@@ -604,3 +604,71 @@ fn test_one_exemption_per_change() {
         "the second collapse is not exempted by the first change"
     );
 }
+
+/// A fold lives outside the block map: a cache collapse that clears every
+/// block decision, and the assembly prunes that follow, leave it in place.
+#[test]
+fn test_fold_survives_block_recompute() {
+    let s = CachedPrefixState::new();
+    s.hold_payload_fold("result:big");
+    s.store_decision("h1", RetentionDecision::Summarize, 3, 0);
+    // A collapse after a hit clears the block map on the next assembly.
+    s.record_turn(1_000, 5_000);
+    s.record_turn(2_000, 0);
+    let _ = s.begin_assembly(1, 6);
+    assert_eq!(s.decision_snapshot().len(), 0, "the block map was cleared");
+    assert!(
+        s.payload_folded("result:big"),
+        "the fold is not part of the block map"
+    );
+    // Pruning assemblies do not age a fold out either.
+    for assembly in 2..6 {
+        let _ = s.begin_assembly(assembly, 6);
+    }
+    assert!(
+        s.payload_folded("result:big"),
+        "pruning left the fold alone"
+    );
+}
+
+/// The block-decision record never carries fold keys.
+#[test]
+fn test_fold_excluded_from_drain() {
+    let s = CachedPrefixState::new();
+    s.hold_payload_fold("result:big");
+    s.store_decision("h1", RetentionDecision::Summarize, 3, 1);
+    let rows = s.drain_if_dirty().expect("a dirty map drains");
+    assert!(
+        rows.iter().all(|row| row.block_ref == "h1"),
+        "the record states block tiers only: {rows:?}"
+    );
+}
+
+/// A model switch keeps the folds and does not arm a new batch; a
+/// compaction clears both and arms one.
+#[test]
+fn test_switch_keeps_folds() {
+    let switched = CachedPrefixState::new();
+    switched.hold_payload_fold("result:big");
+    switched.invalidate_for_model_switch();
+    assert!(
+        switched.payload_folded("result:big"),
+        "a folded form does not depend on the model"
+    );
+    assert!(
+        !switched.take_fold_pending(),
+        "a model switch does not reopen the fold window"
+    );
+
+    let compacted = CachedPrefixState::new();
+    compacted.hold_payload_fold("result:big");
+    compacted.invalidate();
+    assert!(
+        !compacted.payload_folded("result:big"),
+        "a compaction replaces the transcript the fold described"
+    );
+    assert!(
+        compacted.take_fold_pending(),
+        "a compaction reopens the fold window"
+    );
+}

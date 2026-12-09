@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::results::SessionResultCatalog;
 
+mod call_result;
 mod stored;
 
 /// Records one page read asks for while the transcript is walked.
@@ -81,6 +82,16 @@ struct SearchInput {
     stats: Option<bool>,
     #[serde(default)]
     results: Option<stored::Request>,
+    /// The call whose tool result to read verbatim, for a result the live
+    /// request carries as a folded stub.
+    #[serde(default)]
+    call_id: Option<String>,
+    /// First character of the result to return.
+    #[serde(default)]
+    offset: Option<usize>,
+    /// Characters to return, at most eight thousand.
+    #[serde(default)]
+    len: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,6 +183,19 @@ impl Tool for ConversationSearchTool {
                         }
                     },
                     "required": ["op"]
+                },
+                "call_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Tool call id whose result to read verbatim. Use for a result the request shows as a folded stub. Page with offset and len, in characters."
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "First character to read when call_id names a result."
+                },
+                "len": {
+                    "type": "integer",
+                    "description": "Characters to read when call_id names a result, at most 8000."
                 }
             },
             "additionalProperties": false
@@ -187,16 +211,24 @@ impl Tool for ConversationSearchTool {
                     "conversation_search: no session bound to this dispatch".to_string(),
                 )
             })?;
-            if params.results.is_some()
-                && (params.query.is_some() || params.turns.is_some() || params.stats.is_some())
-            {
-                // The two request families answer different questions, and
+            let families = usize::from(params.query.is_some())
+                + usize::from(params.turns.is_some())
+                + usize::from(params.stats.is_some())
+                + usize::from(params.results.is_some())
+                + usize::from(params.call_id.is_some());
+            if families > 1 {
+                // The request families answer different questions, and
                 // quietly preferring one would drop the other without saying
                 // so.
                 return Err(ToolError::InvalidInput(
-                    "conversation_search: ask for one of query, turns, stats or results, not several"
+                    "conversation_search: ask for one of query, turns, stats, results or call_id, not several"
                         .to_string(),
                 ));
+            }
+            if let Some(call_id) = params.call_id.as_deref() {
+                return self
+                    .read_call_result(session, call_id, params.offset, params.len)
+                    .await;
             }
             if let Some(request) = params.results {
                 let output = stored::serve(&*self.catalog, session, request, &*self.store).await?;
@@ -483,10 +515,16 @@ fn transcript_item(event: &SessionLogEntry) -> Option<(&'static str, Cow<'_, str
                 None => Cow::Borrowed(text.as_str()),
             },
         ),
-        SessionEvent::ToolCall { tool, input, .. } => {
-            ("Assistant", Cow::Owned(format!("[{tool}]\n{input}")))
-        }
-        SessionEvent::ToolResult { output, .. } => ("Tool", Cow::Owned(output.to_string())),
+        SessionEvent::ToolCall {
+            call_id,
+            tool,
+            input,
+        } => ("Assistant", Cow::Owned(format!("[{tool}] {call_id}\n{input}"))),
+        // The call id joins the searchable text, so a folded stub's hint can
+        // name it and the model can find the call by that name.
+        SessionEvent::ToolResult {
+            call_id, output, ..
+        } => ("Tool", Cow::Owned(format!("[{call_id}] {output}"))),
         SessionEvent::Reasoning { text } => ("Reasoning", Cow::Borrowed(text.as_str())),
         SessionEvent::Summary { text } => ("Summary", Cow::Borrowed(text.as_str())),
         SessionEvent::RewardObservation { .. }

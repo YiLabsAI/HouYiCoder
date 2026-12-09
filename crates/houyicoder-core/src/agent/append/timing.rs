@@ -142,13 +142,16 @@ impl RequestClock {
     /// attempt; the wait and the body size describe the attempt that left, so
     /// a retry clears the previous attempt's header wait.
     pub(crate) fn note_sent(&mut self, request: &CompletionRequest) {
+        // The body is serialized for its size before the clock speaks: that
+        // work is preparation, and it must not land in the header wait.
+        let bytes = serde_json::to_vec(request).ok().map(|b| b.len() as u64);
         let now = Instant::now();
         if self.prepare_ms.is_none() {
             self.prepare_ms = Some(now.saturating_duration_since(self.started).as_millis() as u64);
         }
         self.sent_at = Some(now);
         self.headers_ms = None;
-        self.request_bytes = serde_json::to_vec(request).ok().map(|b| b.len() as u64);
+        self.request_bytes = bytes;
     }
 
     /// Note the first response event arriving.

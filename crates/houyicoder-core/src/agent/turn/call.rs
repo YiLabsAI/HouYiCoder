@@ -108,7 +108,7 @@ impl Runner {
     /// The caller freezes the snapshot first because a model switch resets
     /// the cached-prefix decisions there, and a fold plan and the request it
     /// serves must read one model.
-    pub(crate) fn assemble_request_with(
+    pub(crate) fn assemble_request(
         &self,
         inference: RequestInferenceConfig,
         events: &[houyicoder_context::SessionLogEntry],
@@ -171,7 +171,7 @@ impl Runner {
             let inference = self.snapshot_inference();
             self.plan_payload_folds(session, &snapshot.events, &inference.model)
                 .await?;
-            let (mut inference, assembled) = self.assemble_request_with(
+            let (mut inference, assembled) = self.assemble_request(
                 inference,
                 &snapshot.events,
                 snapshot.manifest.as_ref(),
@@ -221,15 +221,23 @@ impl Runner {
                 // How many turns the run can still take; the economy gate below
                 // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);
-                // Compact proactively when the view crossed a watermark and
-                // the rewrite pays back; past the hard watermark it compacts
-                // whatever the estimate says.
+                // The economy band may fire only at a natural boundary: the turn's
+                // first step, or while the provider's cache is dead.
+                let at_turn_start = self
+                    .observability
+                    .lock()
+                    .ok()
+                    .map(|ol| ol.turn_coords().1 == 0)
+                    .unwrap_or(true);
+                let soft_allowed = at_turn_start || !self.cached_prefix.cache_live();
+                // Past the force threshold the gate compacts at any step.
                 if !economy_fired_this_turn
-                    && self.proactive_compaction_due(
+                    && self.compaction_due(
                         conservative_input_tokens,
                         window,
                         remaining,
                         assembled.measurement.retained_context_tokens(),
+                        soft_allowed,
                     )
                 {
                     // Mark fired before the await so a re-entry after
@@ -326,8 +334,10 @@ impl Runner {
             // First provider.stream call → stream end (Finish event); covers
             // transport retries inside the first-event loop (without_retries
             // would split those off — deferred, passed 0).
-            let api_start = Instant::now();
+            // The body is serialized for its size before the clock starts,
+            // so that work is preparation, not send-to-first-event.
             request_clock.note_sent(&request);
+            let api_start = Instant::now();
             tracing::debug!(
                 attempt = attempts,
                 overflow_retries,
@@ -357,6 +367,9 @@ impl Runner {
                             if !retry_wait(wait, token, turn_token).await {
                                 return Ok(call);
                             }
+                            // A new send: its own wait, body size, and
+                            // header clock, not the failed attempt's.
+                            request_clock.note_sent(&request);
                             stream = provider.stream(request.clone());
                             continue;
                         }
@@ -425,6 +438,9 @@ impl Runner {
                             if !retry_wait(wait, token, turn_token).await {
                                 return Ok(call);
                             }
+                            // A new send: its own wait, body size, and
+                            // header clock, not the failed attempt's.
+                            request_clock.note_sent(&request);
                             stream = provider.stream(request.clone());
                             continue;
                         }

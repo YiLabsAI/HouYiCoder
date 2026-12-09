@@ -74,7 +74,7 @@ impl Runner {
             && previous != cfg.model
         {
             self.clear_sticky_compaction_suppression();
-            self.cached_prefix.invalidate();
+            self.cached_prefix.invalidate_for_model_switch();
             if let Ok(mut ol) = self.observability.lock() {
                 ol.clear_last_turn_delta();
             }

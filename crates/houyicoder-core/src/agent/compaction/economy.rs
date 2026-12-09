@@ -86,13 +86,13 @@ pub enum EconomyReason {
 /// a reader would recognise rather than to a configuration number.
 pub const ECONOMY_HORIZON_CAP: u64 = 50;
 
-/// The context the proactive watermark allows before a compaction is
+/// The context the economy threshold allows before a compaction is
 /// considered, whatever the window.
-pub const PROACTIVE_COMPACT_TOKENS: u32 = 220_000;
+pub const ECONOMY_COMPACT_TOKENS: u32 = 220_000;
 
 /// The context past which a large-window session compacts regardless of the
 /// economy estimate.
-pub const HARD_COMPACT_TOKENS: u32 = 320_000;
+pub const FORCE_COMPACT_TOKENS: u32 = 320_000;
 
 /// The verbatim tail a compaction leaves behind, in tokens. The tail keeps
 /// the recent rounds; the rest of the request is the static prompt.
@@ -100,17 +100,17 @@ pub const POST_COMPACT_TAIL_TOKENS: u32 = 8_000;
 
 /// The size at which the economy gate considers a compaction.
 ///
-/// For a window of 440 thousand tokens or less this equals the hard
-/// watermark: half such a window is already past the cap, so crossing it
+/// For a window of 440 thousand tokens or less this equals the force
+/// threshold: half such a window is already past the cap, so crossing it
 /// compacts without the estimate. The estimate only has a band on larger
 /// windows, where the caps stay below half the window.
-pub fn proactive_watermark(window: u32) -> u32 {
-    (window / 2).min(PROACTIVE_COMPACT_TOKENS)
+pub fn economy_threshold(window: u32) -> u32 {
+    (window / 2).min(ECONOMY_COMPACT_TOKENS)
 }
 
 /// The size at which a large-window session compacts regardless of cost.
-pub fn hard_watermark(window: u32) -> u32 {
-    (window / 2).min(HARD_COMPACT_TOKENS)
+pub fn force_threshold(window: u32) -> u32 {
+    (window / 2).min(FORCE_COMPACT_TOKENS)
 }
 
 /// Build a compaction estimate from the current input-token count, the
@@ -230,24 +230,29 @@ fn summarizer_cost(estimate: CompactionEstimate, cost: &ProviderCost) -> f64 {
 }
 
 impl Runner {
-    /// Whether this request should compact before it is sent: past the
-    /// proactive watermark with turns left, when the view crossed the hard
-    /// watermark or the economy estimate says the rewrite pays back.
-    pub(crate) fn proactive_compaction_due(
+    /// Whether this request should compact before it is sent.
+    ///
+    /// A view past the force threshold compacts at any step of a turn. The
+    /// economy band compacts only when the caller allows it: at the turn's
+    /// first step, or while the provider's cache is dead. A lossy compaction
+    /// in the middle of a turn's tool loop would drop the context the model
+    /// is working from, so it waits for a natural boundary.
+    pub(crate) fn compaction_due(
         &self,
         conservative_input_tokens: u32,
         window: u32,
         remaining_turns: u32,
         static_overhead_tokens: u32,
+        soft_allowed: bool,
     ) -> bool {
-        if conservative_input_tokens <= proactive_watermark(window)
-            || remaining_turns == 0
-            || self.compaction_suppression() != CompactionSuppression::None
-        {
+        if remaining_turns == 0 || self.compaction_suppression() != CompactionSuppression::None {
             return false;
         }
-        if conservative_input_tokens > hard_watermark(window) {
+        if conservative_input_tokens > force_threshold(window) {
             return true;
+        }
+        if !soft_allowed || conservative_input_tokens <= economy_threshold(window) {
+            return false;
         }
         let estimate = estimate_compaction(
             conservative_input_tokens,

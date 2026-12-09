@@ -59,10 +59,6 @@ pub enum RetentionDecision {
     /// superseded result; the hint points the model at the stored result it
     /// can search for.
     Evict,
-    /// Serve a compact stand-in for an inline payload: the result's text or
-    /// a call's arguments, folded once the payload is old enough that the
-    /// model is unlikely to read it verbatim again.
-    Fold,
 }
 
 impl RetentionDecision {
@@ -73,7 +69,6 @@ impl RetentionDecision {
             Self::Materialize => "materialize",
             Self::Summarize => "summarize",
             Self::Evict => "evict",
-            Self::Fold => "fold",
         }
     }
 
@@ -84,7 +79,6 @@ impl RetentionDecision {
             "materialize" => Some(Self::Materialize),
             "summarize" => Some(Self::Summarize),
             "evict" => Some(Self::Evict),
-            "fold" => Some(Self::Fold),
             _ => None,
         }
     }
@@ -523,10 +517,6 @@ fn apply_tier(
                 (value, ViewForm::Evict, size)
             }
         }
-        // A fold decision names an inline payload, never a block_ref marker:
-        // the pointer is already the small form. A policy that returns it here
-        // gets the pointer, unchanged.
-        RetentionDecision::Fold => (marker.clone(), ViewForm::Evict, 0),
         RetentionDecision::Evict => {
             // The pointer alone, typed evicted so the model can distinguish
             // "removed by policy" from "backend cannot retrieve." No

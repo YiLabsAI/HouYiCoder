@@ -12,14 +12,14 @@
 //! updates an age and a record that marks a recompute cannot interleave into
 //! a state neither writer intended.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem::{replace, take};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use houyicoder_context::CachedBlockDecision;
 
-use crate::agent::context::fold::is_fold_key;
+use crate::agent::context::fold::FOLD_LABEL;
 use crate::agent::context::retention::RetentionDecision;
 
 /// How many over-age materialized blocks trigger one batch demotion.
@@ -60,6 +60,11 @@ enum Recompute {
 #[derive(Debug)]
 struct CacheState {
     decisions: HashMap<String, HeldDecision>,
+    /// Inline payloads a fold batch replaced. A separate set, not part of
+    /// the block map: assembly recomputes and pruning walk the block map,
+    /// while a fold lasts until a clear or a compaction replaces the
+    /// transcript.
+    folded_payloads: HashSet<String>,
     /// A recompute armed by a server miss or by the batch threshold. The
     /// next turn assembly consumes it; a measurement never does.
     pending: Recompute,
@@ -87,6 +92,7 @@ impl CacheState {
     fn new() -> Self {
         Self {
             decisions: HashMap::new(),
+            folded_payloads: HashSet::new(),
             pending: Recompute::None,
             dead_band: false,
             alive: false,
@@ -204,11 +210,31 @@ impl CachedPrefixState {
         self.last_cache_read_tokens.load(Ordering::Relaxed) > 0
     }
 
-    /// Compaction or a model switch replaced the provider-facing transcript:
-    /// bump the generation and clear the decisions so the next serve
-    /// recomputes against the new prefix. The prior prefix is no longer a
-    /// valid cache baseline.
+    /// Compaction replaced the provider-facing transcript: bump the generation,
+    /// clear both the block decisions and the folds, and arm a fold batch for
+    /// the rebuilt prefix. The prior prefix is no longer a cache baseline.
     pub fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.last_cache_read_tokens.store(0, Ordering::Relaxed);
+        if let Ok(mut state) = self.state.lock() {
+            state.decisions.clear();
+            state.folded_payloads.clear();
+            state.pending = Recompute::None;
+            state.dead_band = false;
+            state.alive = false;
+            state.dirty = false;
+            state.prefix_changed = false;
+            state.retention_demoted = false;
+            state.fold_pending = true;
+        }
+    }
+
+    /// A model switch replaced the block prefix. The block tiers belong to
+    /// the old model's cache and go; an inline payload's folded form does
+    /// not depend on the model, so the folds stay, and no fold batch is
+    /// armed: the bytes that follow the switch are the ones a replay of the
+    /// same log rebuilds.
+    pub fn invalidate_for_model_switch(&self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.last_cache_read_tokens.store(0, Ordering::Relaxed);
         if let Ok(mut state) = self.state.lock() {
@@ -219,9 +245,6 @@ impl CachedPrefixState {
             state.dirty = false;
             state.prefix_changed = false;
             state.retention_demoted = false;
-            // The transcript was replaced, so the next assembly may fold
-            // inline payloads into the new prefix for free.
-            state.fold_pending = true;
         }
     }
 
@@ -234,38 +257,21 @@ impl CachedPrefixState {
             .unwrap_or(false)
     }
 
-    /// Whether a held decision serves this inline payload as a folded stub.
+    /// Whether a fold replaced this inline payload with a stub.
     pub(crate) fn payload_folded(&self, key: &str) -> bool {
-        let generation = self.generation();
-        let Ok(state) = self.state.lock() else {
-            return false;
-        };
-        state.decisions.get(key).is_some_and(|held| {
-            held.generation == generation && held.decision == RetentionDecision::Fold
-        })
+        self.state
+            .lock()
+            .map(|state| state.folded_payloads.contains(key))
+            .unwrap_or(false)
     }
 
-    /// Hold a fold decision for an inline payload, to be persisted with the
-    /// next decision record.
-    pub(crate) fn hold_payload_fold(&self, key: &str, bytes: u64, age: u32) {
-        let generation = self.generation();
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        let last_seen_assembly = state.last_assembly.unwrap_or(0);
-        state.decisions.insert(
-            key.to_string(),
-            HeldDecision {
-                generation,
-                decision: RetentionDecision::Fold,
-                last_age: age,
-                bytes: Some(bytes),
-                last_seen_assembly,
-            },
-        );
-        // Folds are persisted by their own record before the request; they
-        // are not part of the block map the turn-end drain writes.
-        state.prefix_changed = true;
+    /// Hold a fold for an inline payload. The planner persists the set
+    /// before the request; nothing here touches the block map.
+    pub(crate) fn hold_payload_fold(&self, key: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.folded_payloads.insert(key.to_string());
+            state.prefix_changed = true;
+        }
     }
 
     /// Start one turn assembly and return whether the prefix is live for it.
@@ -528,14 +534,14 @@ impl CachedPrefixState {
 
     /// Replace the block decisions from a durable record. An unknown label is
     /// skipped rather than guessed, so a log written by a newer build cannot
-    /// turn into a wrong retention tier. Fold decisions are kept: they are
-    /// recorded by their own event and a block map states only block tiers.
+    /// turn into a wrong retention tier. Folds live elsewhere and are
+    /// untouched.
     pub fn replace_decisions(&self, decisions: &[CachedBlockDecision]) {
         let generation = self.generation();
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        state.decisions.retain(|key, _| is_fold_key(key));
+        state.decisions.clear();
         for row in decisions {
             if let Some(decision) = RetentionDecision::from_label(&row.decision) {
                 state.decisions.insert(
@@ -553,56 +559,43 @@ impl CachedPrefixState {
         state.dirty = false;
     }
 
-    /// Restore the fold decisions a durable record holds. Additive: a later
-    /// block map must not wipe them, and an earlier one may already have
-    /// restored some.
+    /// Restore the folds a durable record holds. Additive: a later block map
+    /// states block tiers only and must not wipe them.
     pub fn add_payload_folds(&self, folds: &[CachedBlockDecision]) {
-        let generation = self.generation();
         let Ok(mut state) = self.state.lock() else {
             return;
         };
         for row in folds {
-            if RetentionDecision::from_label(&row.decision) == Some(RetentionDecision::Fold) {
-                state.decisions.insert(
-                    row.block_ref.clone(),
-                    HeldDecision {
-                        generation,
-                        decision: RetentionDecision::Fold,
-                        last_age: 0,
-                        bytes: None,
-                        last_seen_assembly: 0,
-                    },
-                );
+            if row.decision == FOLD_LABEL {
+                state.folded_payloads.insert(row.block_ref.clone());
             }
         }
     }
 
-    /// The fold decisions held now, sorted by key, for the durable record a
-    /// fold batch writes.
+    /// The folds held now, sorted by key, for the durable record a fold
+    /// batch writes.
     pub fn payload_fold_snapshot(&self) -> Vec<CachedBlockDecision> {
-        let generation = self.generation();
         let Ok(state) = self.state.lock() else {
             return Vec::new();
         };
         let mut rows: Vec<CachedBlockDecision> = state
-            .decisions
+            .folded_payloads
             .iter()
-            .filter(|(key, held)| held.generation == generation && is_fold_key(key))
-            .map(|(key, held)| CachedBlockDecision {
+            .map(|key| CachedBlockDecision {
                 block_ref: key.clone(),
-                decision: held.decision.label().to_string(),
+                decision: FOLD_LABEL.to_string(),
             })
             .collect();
         rows.sort_by(|a, b| a.block_ref.cmp(&b.block_ref));
         rows
     }
 
-    /// Drop the block tiers, keeping the fold decisions. A model change
-    /// replaces the block prefix, while an inline payload's folded form does
-    /// not depend on the model.
+    /// Drop the block tiers, keeping the folds. A model change replaces the
+    /// block prefix, while an inline payload's folded form does not depend on
+    /// the model.
     pub fn clear_block_decisions(&self) {
         if let Ok(mut state) = self.state.lock() {
-            state.decisions.retain(|key, _| is_fold_key(key));
+            state.decisions.clear();
             state.pending = Recompute::None;
             state.dead_band = false;
             state.alive = false;
@@ -613,10 +606,11 @@ impl CachedPrefixState {
     }
 
     /// Drop every held decision. A compaction or a clear replaces the
-    /// prefix, so neither the block tiers nor the folds describe it.
+    /// transcript, so neither the block tiers nor the folds describe it.
     pub fn clear_decisions(&self) {
         if let Ok(mut state) = self.state.lock() {
             state.decisions.clear();
+            state.folded_payloads.clear();
             state.pending = Recompute::None;
             state.dead_band = false;
             state.alive = false;

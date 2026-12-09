@@ -41,12 +41,15 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::Notify;
 
 mod chain;
+mod checkpoint_views;
 mod log_windows;
+mod session_view;
 mod trajectory;
 
 use houyicoder_api::session::last_clear_index;
 
 use chain::LogChain;
+use checkpoint_views::CheckpointViews;
 use trajectory::{LogStates, RestoredHistory, WindowRead};
 
 /// The index the session's current epoch begins at: the last clear boundary,
@@ -103,11 +106,13 @@ pub struct SessionStore {
     /// trajectory a sync read and status a constant-time aggregate. Resume
     /// backfills both from the same durable revision.
     states: LogStates,
+    /// The checkpoint list and latest manifest, cached between turns: they
+    /// change only when a checkpoint is written.
+    checkpoints: CheckpointViews,
     /// Optional Notify fired on each append so a host draining mid-run wakes
     /// to push the new durable event without waiting for the run future to
-    /// resolve. None when no host wires the mid-run drain; behavior is then
-    /// today's (events push only at run resolve). Shared by Arc with the host
-    /// at the composition root.
+    /// resolve. None when no host wires the drain; events then push only at
+    /// run resolve.
     append_notify: Option<Arc<Notify>>,
     /// One-shot hook fired the first time a DURABLE event lands for a
     /// session (deltas do not trigger it). The composition root installs it
@@ -167,18 +172,32 @@ impl SessionStore {
         Self::with_resident_budget(backend, resident_budget_from_env())
     }
 
-    /// A store whose log state window holds at most budget_bytes of a session's
-    /// rows. The compiled default reaches this through new; a test states the
-    /// budget it wants to observe instead, because the variable new reads is
-    /// process-wide and every store in the same test process would share it.
+    /// A store whose window holds at most budget_bytes of a session's rows. A
+    /// test states the budget because the variable new reads is process-wide.
     fn with_resident_budget(backend: Box<dyn ContextBackend>, budget_bytes: usize) -> Self {
-        let states = LogStates::new(backend.supports_log_windows(), budget_bytes);
+        Self::with_budgets(backend, budget_bytes, trajectory::DEFAULT_ASSEMBLY_BYTES)
+    }
+
+    /// A store with a narrow assembly cache, for a test of the fallback.
+    #[cfg(test)]
+    fn with_assembly_budget(backend: Box<dyn ContextBackend>, assembly_bytes: usize) -> Self {
+        Self::with_budgets(backend, resident_budget_from_env(), assembly_bytes)
+    }
+
+    fn with_budgets(
+        backend: Box<dyn ContextBackend>,
+        budget_bytes: usize,
+        assembly_bytes: usize,
+    ) -> Self {
+        let states = LogStates::new(backend.supports_log_windows(), budget_bytes)
+            .with_assembly_budget(assembly_bytes);
         Self {
             backend,
             chain: LogChain::default(),
             append_lock: AsyncMutex::new(()),
             persisted: Mutex::new(HashMap::new()),
             states,
+            checkpoints: CheckpointViews::default(),
             append_notify: None,
             first_durable: None,
             first_durable_fired: Mutex::new(HashSet::new()),
@@ -595,7 +614,10 @@ impl SessionStore {
         &self,
         manifest: CheckpointManifest,
     ) -> Result<CheckpointId, ContextError> {
-        self.backend.write_checkpoint(manifest).await
+        let id = self.backend.write_checkpoint(manifest.clone()).await?;
+        self.checkpoints
+            .note_written(manifest.session, id, &manifest);
+        Ok(id)
     }
 
     /// Read a checkpoint manifest by id. Used for round-trip verification and
@@ -613,41 +635,6 @@ impl SessionStore {
         session: SessionId,
     ) -> Result<Vec<CheckpointId>, ContextError> {
         self.backend.list_checkpoints(session).await
-    }
-
-    /// Assemble the context: the session's events from its last clear boundary
-    /// onward, plus the latest manifest when a checkpoint exists. The
-    /// in-memory window answers the read when it holds the whole epoch. The
-    /// log keeps the turns a clear archived because /resume reads them back;
-    /// a manifest whose last event predates the boundary is dropped.
-    pub async fn current_view(&self, session: SessionId) -> Result<ContextSnapshot, ContextError> {
-        let mut events = match self.states.full_epoch(session) {
-            Some(events) => events,
-            None => self.backend.replay(session).await?,
-        };
-        let boundary = epoch_start(&events);
-        if boundary > 0 {
-            events.drain(..boundary);
-        }
-        let rewind_points = self.backend.list_checkpoints(session).await?;
-        let last_checkpoint = rewind_points.last().copied();
-        let manifest = match last_checkpoint {
-            Some(cp) => {
-                let manifest = self.backend.read_checkpoint(cp).await?;
-                events
-                    .iter()
-                    .any(|event| event.id == manifest.last_event)
-                    .then_some(manifest)
-            }
-            None => None,
-        };
-        Ok(ContextSnapshot {
-            session,
-            events,
-            last_checkpoint,
-            rewind_points,
-            manifest,
-        })
     }
 
     /// Record the absolute count of generated items flushed for this session

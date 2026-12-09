@@ -24,6 +24,12 @@ const FOLD_PRESSURE_RECLAIM_TOKENS: u64 = 25_000;
 /// upper bound on the tokens the same text costs.
 const BYTES_PER_TOKEN: u64 = 4;
 
+/// One payload a batch would fold: its decision key and net saved bytes.
+struct FoldPayload {
+    key: String,
+    saved_bytes: u64,
+}
+
 impl Runner {
     /// Fold every eligible inline payload when a fold window is due, persist
     /// the decisions, and leave the next assembly to serve the stubs.
@@ -37,11 +43,45 @@ impl Runner {
         events: &[SessionLogEntry],
         model: &str,
     ) -> Result<(), RunError> {
-        if events.is_empty() || !self.fold_window_due(events) {
+        if events.is_empty() {
             return Ok(());
         }
         let index = RetentionIndex::new(events);
-        let mut recorded = 0usize;
+        let payloads = self.fold_candidates(events, &index);
+        if !self.fold_batch_due(&payloads) {
+            return Ok(());
+        }
+        for payload in &payloads {
+            self.cached_prefix.hold_payload_fold(&payload.key);
+        }
+        // The folds ride their own record, additively restored: the block
+        // map a later turn writes states block tiers only.
+        let folds = self.cached_prefix.payload_fold_snapshot();
+        self.store
+            .append(super::new_event(
+                session,
+                SessionEvent::PayloadFolds {
+                    folds,
+                    model: model.to_string(),
+                },
+            ))
+            .await?;
+        // The request just shrank locally; the last provider-observed input
+        // must no longer floor the next estimate, or the fold's own saving
+        // would trigger a lossy compaction in the same turn.
+        if let Ok(mut ol) = self.observability.lock() {
+            ol.clear_last_turn_delta();
+        }
+        Ok(())
+    }
+
+    /// The payloads still eligible and not yet folded, in one index pass.
+    fn fold_candidates(
+        &self,
+        events: &[SessionLogEntry],
+        index: &RetentionIndex<'_>,
+    ) -> Vec<FoldPayload> {
+        let mut payloads = Vec::new();
         for (i, entry) in events.iter().enumerate() {
             let (kind, call_id, tool, bytes) = match &entry.event {
                 SessionEvent::ToolResult {
@@ -72,47 +112,35 @@ impl Runner {
                 _ => continue,
             };
             let age = index.assistant_after(i);
-            let superseded = index.is_superseded(i);
-            if !eligible(kind, tool, bytes, age, superseded) {
+            if !eligible(kind, tool, bytes, age, index.is_superseded(i)) {
                 continue;
             }
-            if self.cached_prefix.payload_folded(&kind.key(call_id)) {
+            let key = kind.key(call_id);
+            if self.cached_prefix.payload_folded(&key) {
                 continue;
             }
-            self.cached_prefix
-                .hold_payload_fold(&kind.key(call_id), bytes, age);
-            recorded += 1;
+            payloads.push(FoldPayload {
+                key,
+                // The stub keeps the payload's edges, so the net saving is
+                // below the payload size.
+                saved_bytes: bytes.saturating_sub(FOLD_STUB_EDGE_BYTES),
+            });
         }
-        if recorded > 0 {
-            // The folds ride their own record, additively restored: the
-            // block map a later turn writes states block tiers only and
-            // must not erase them.
-            let folds = self.cached_prefix.payload_fold_snapshot();
-            self.store
-                .append(super::new_event(
-                    session,
-                    SessionEvent::PayloadFolds {
-                        folds,
-                        model: model.to_string(),
-                    },
-                ))
-                .await?;
-        }
-        Ok(())
+        payloads
     }
 
-    /// Whether a fold batch may run now: the cache collapsed, the transcript
-    /// was replaced, the cache lifetime lapsed, or the request is large
-    /// enough that the reclaimed payloads pay for the one rewrite.
-    fn fold_window_due(&self, events: &[SessionLogEntry]) -> bool {
-        if self.cached_prefix.take_fold_pending() {
-            return true;
+    /// Whether to commit this batch: an unconditional window (a collapse, a
+    /// replaced transcript, an idle gap past the cache lifetime) takes what
+    /// is left, while a live cache pays for the rewrite only when the
+    /// unfolded leftovers are worth more than the floor.
+    fn fold_batch_due(&self, payloads: &[FoldPayload]) -> bool {
+        let window_open = self.cached_prefix.take_fold_pending()
+            || !self.cached_prefix.cache_live()
+            || now_millis().saturating_sub(self.cached_prefix.last_completion_ts()) >= CACHE_TTL_MS;
+        if payloads.is_empty() {
+            return false;
         }
-        if !self.cached_prefix.cache_live() {
-            return true;
-        }
-        let idle = now_millis().saturating_sub(self.cached_prefix.last_completion_ts());
-        if idle >= CACHE_TTL_MS {
+        if window_open {
             return true;
         }
         let observed = self
@@ -121,37 +149,15 @@ impl Runner {
             .ok()
             .and_then(|ol| ol.last_turn_delta().map(|delta| delta.input))
             .unwrap_or(0);
-        observed > FOLD_PRESSURE_INPUT_TOKENS
-            && reclaimable_tokens(events) >= FOLD_PRESSURE_RECLAIM_TOKENS
-    }
-}
-
-/// The tokens an eligible fold would reclaim, estimated from payload bytes.
-fn reclaimable_tokens(events: &[SessionLogEntry]) -> u64 {
-    let index = RetentionIndex::new(events);
-    let mut bytes: u64 = 0;
-    for (i, entry) in events.iter().enumerate() {
-        let (kind, tool, size) = match &entry.event {
-            SessionEvent::ToolResult {
-                call_id, output, ..
-            } if block_addresses(output).is_empty() => (
-                PayloadKind::Result,
-                index.call_tool(call_id.as_str(), i).unwrap_or(""),
-                serialized_len(output),
-            ),
-            SessionEvent::ToolCall { tool, input, .. } => {
-                (PayloadKind::Arguments, tool.as_str(), serialized_len(input))
-            }
-            _ => continue,
-        };
-        let age = index.assistant_after(i);
-        if eligible(kind, tool, size, age, index.is_superseded(i)) {
-            // The stub keeps the payload's edges, so the net reduction is
-            // below the payload size.
-            bytes = bytes.saturating_add(size.saturating_sub(FOLD_STUB_EDGE_BYTES));
+        if observed <= FOLD_PRESSURE_INPUT_TOKENS {
+            return false;
         }
+        let savings: u64 = payloads
+            .iter()
+            .map(|payload| payload.saved_bytes)
+            .fold(0, u64::saturating_add);
+        savings / BYTES_PER_TOKEN >= FOLD_PRESSURE_RECLAIM_TOKENS
     }
-    bytes / BYTES_PER_TOKEN
 }
 
 /// The serialized size of a payload, or zero when it cannot be serialized.

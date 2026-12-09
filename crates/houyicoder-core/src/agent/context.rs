@@ -33,6 +33,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, VecDeque};
 use std::env::{current_dir, var};
 use std::hash::{Hash, Hasher};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -166,14 +167,63 @@ impl MessageTokenCache {
     }
 }
 
-/// A stable 128-bit content key: two hashes of the serialized message under
-/// different seeds, so a collision practically cannot merge two counts.
-fn content_key(bytes: &[u8]) -> (u64, u64) {
+/// Feeds serialized bytes into a hasher without building a buffer.
+struct HashWriter<'a, H: Hasher>(&'a mut H);
+
+impl<H: Hasher> Write for HashWriter<'_, H> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Hash everything the token count of an item reads: its tag, text, tool
+/// call names and inputs, and a result's output.
+fn item_hash<H: Hasher>(item: &InputItem, hasher: &mut H) {
+    match item {
+        InputItem::User { content } => {
+            0u8.hash(hasher);
+            content.hash(hasher);
+        }
+        InputItem::Assistant {
+            content,
+            tool_calls,
+        } => {
+            1u8.hash(hasher);
+            content.hash(hasher);
+            tool_calls.len().hash(hasher);
+            for call in tool_calls {
+                call.id.hash(hasher);
+                call.name.hash(hasher);
+                if serde_json::to_writer(HashWriter(hasher), &call.input).is_err() {
+                    // A value that cannot serialize hashes a marker, so it
+                    // cannot share a key with an empty input.
+                    0xffu8.hash(hasher);
+                }
+            }
+        }
+        InputItem::ToolResult { call_id, output } => {
+            2u8.hash(hasher);
+            call_id.hash(hasher);
+            if serde_json::to_writer(HashWriter(hasher), output).is_err() {
+                0xffu8.hash(hasher);
+            }
+        }
+    }
+}
+
+/// A stable 128-bit content key: two hashes of the item under different
+/// seeds, so a collision practically cannot merge two counts.
+fn content_key(item: &InputItem) -> (u64, u64) {
     let mut first = DefaultHasher::new();
-    bytes.hash(&mut first);
+    item_hash(item, &mut first);
     let mut second = DefaultHasher::new();
     1u8.hash(&mut second);
-    bytes.hash(&mut second);
+    item_hash(item, &mut second);
     (first.finish(), second.finish())
 }
 
@@ -344,10 +394,7 @@ impl ContextBuilder {
     /// The token count of one assembled message, reused from an earlier
     /// assembly when the same message bytes were counted before.
     fn message_tokens(&self, message: &InputItem) -> u32 {
-        let Ok(bytes) = serde_json::to_vec(message) else {
-            return self.tokenizer.count_input(message);
-        };
-        let key = content_key(&bytes);
+        let key = content_key(message);
         if let Some(tokens) = self
             .message_tokens
             .lock()

@@ -211,7 +211,7 @@ fn test_switch_resets_before_assembly() {
         ),
     ];
     let (_inference, _assembled) =
-        runner.assemble_request_with(runner.snapshot_inference(), &events, None, false);
+        runner.assemble_request(runner.snapshot_inference(), &events, None, false);
     assert_eq!(
         *probe.seen.lock().expect("probe"),
         Some(1),

@@ -73,7 +73,7 @@ fn fastest(events: &[SessionLogEntry]) -> Duration {
 /// per-result scans this replaced were quadratic in the transcript. The
 /// bound also leaves room for a contended machine.
 #[test]
-fn test_assembly_scales_linearly() {
+fn test_assembly_cost_bounded() {
     let small = transcript(800);
     let large = transcript(2_400);
     black_box(assemble_model_input(&small, None));
@@ -89,7 +89,7 @@ fn test_assembly_scales_linearly() {
 /// A live turn appends to the previous request: every item the earlier
 /// assembly carried is still carried, unchanged, in the new one.
 #[test]
-fn test_appending_turn_preserves_prefix() {
+fn test_new_turn_preserves_prefix() {
     let session = SessionId::new();
     let mut events = transcript(40);
     let before = assemble_model_input(&events, None);
