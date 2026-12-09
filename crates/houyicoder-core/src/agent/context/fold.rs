@@ -13,7 +13,8 @@
 use serde_json::Value;
 
 /// Inline results larger than this (serialized bytes) are worth folding.
-pub(crate) const FOLD_RESULT_MIN_BYTES: u64 = 512;
+/// Set above the stub's own size so every fold is a net saving.
+pub(crate) const FOLD_RESULT_MIN_BYTES: u64 = 768;
 
 /// Call arguments larger than this are worth folding.
 pub(crate) const FOLD_ARGS_MIN_BYTES: u64 = 1_024;
@@ -26,12 +27,10 @@ pub(crate) const FOLD_PROTECTED_TURNS: u32 = 20;
 /// already replaced it, so the content is known stale.
 pub(crate) const FOLD_SUPERSEDED_TURNS: u32 = 6;
 
-/// Characters of head and tail kept in a folded stub.
-const FOLD_EDGE_CHARS: usize = 600;
-
-/// The bytes a stub keeps, so a reclaim estimate counts the net reduction
-/// rather than the whole payload.
-pub(crate) const FOLD_STUB_EDGE_BYTES: u64 = (FOLD_EDGE_CHARS * 2) as u64;
+/// Characters of head and tail kept in a folded stub. Small enough that
+/// the stub's two edges plus its JSON shell stay well under the minimum
+/// payload size, so no fold ever makes the request larger.
+const FOLD_EDGE_CHARS: usize = 150;
 
 /// Decision-key prefixes: a folded result and a folded call's arguments.
 const RESULT_PREFIX: &str = "result:";
@@ -127,6 +126,12 @@ pub(crate) fn args_stub(tool: &str, call_id: &str, bytes: u64, input: &Value) ->
 fn edge(text: &str, tail: bool) -> String {
     let chars = text.chars().count();
     if chars <= FOLD_EDGE_CHARS * 2 {
+        // The whole text fits one preview window. Returning it for both
+        // head and tail would duplicate it and bloat the stub, so only
+        // the head carries it; the tail stays empty.
+        if tail {
+            return String::new();
+        }
         return text.to_string();
     }
     if tail {

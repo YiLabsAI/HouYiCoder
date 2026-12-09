@@ -704,3 +704,99 @@ fn test_soft_needs_first_call() {
         "a length retry of the first call is mid-call, not a start"
     );
 }
+
+/// A folded stub is always smaller than the payload it replaces, even for
+/// the smallest result that qualifies. Without the edge fix, a result under
+/// twice the edge chars duplicated its full text in both head and tail and
+/// the stub grew larger than the original.
+#[tokio::test]
+async fn test_fold_stub_never_grows() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 800);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    let policy = CacheLivenessRetentionPolicy::new(Arc::clone(runner.cached_prefix()));
+    let items = assemble_model_input_with(
+        &events,
+        None,
+        &policy,
+        AssemblyScope {
+            id: 1,
+            mutating: true,
+        },
+    );
+    let stub = items
+        .iter()
+        .find_map(|item| match item {
+            InputItem::ToolResult { call_id, output } if call_id == "big" => Some(output),
+            _ => None,
+        })
+        .expect("the result reaches the request");
+    let stub_len = serde_json::to_string(stub).expect("serialize").len();
+    let orig_len = serde_json::to_string(&serde_json::json!({"stdout": "x".repeat(800)}))
+        .expect("serialize")
+        .len();
+    assert!(
+        stub_len < orig_len,
+        "the stub ({stub_len}) is smaller than the payload ({orig_len})"
+    );
+}
+
+/// A payload whose stub would grow larger than the original is never folded.
+/// Multi-byte text under the edge window makes the stub's full-text head
+/// heavier than the payload, so the hard invariant skips it.
+#[tokio::test]
+async fn test_fold_skips_growing_stub() {
+    let runner = runner();
+    let session = SessionId::new();
+    // 256 CJK chars = 768 bytes: above the result minimum, but the stub's
+    // head carries the full text (under 300 chars), so its serialized form
+    // exceeds the payload.
+    let cjk = "你".repeat(256);
+    let mut events = vec![
+        ev(session, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            session,
+            SessionEvent::AssistantMessage {
+                text: "start".into(),
+                thinking: None,
+            },
+        ),
+        ev(
+            session,
+            SessionEvent::ToolCall {
+                call_id: "big".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "cat"}),
+            },
+        ),
+        ev(
+            session,
+            SessionEvent::ToolResult {
+                call_id: "big".into(),
+                output: serde_json::json!({"stdout": cjk}),
+                duration_ms: 1,
+            },
+        ),
+    ];
+    for round in 0..24 {
+        events.push(ev(
+            session,
+            SessionEvent::AssistantMessage {
+                text: format!("round {round}"),
+                thinking: None,
+            },
+        ));
+    }
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        !runner.cached_prefix().payload_folded("result:big"),
+        "a stub that grows the request is never folded"
+    );
+}

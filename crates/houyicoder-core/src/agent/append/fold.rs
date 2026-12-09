@@ -12,7 +12,7 @@ use super::cache_break::now_millis;
 use crate::agent::RunError;
 use crate::agent::apply_manifest;
 use crate::agent::context::cache_liveness::CACHE_TTL_MS;
-use crate::agent::context::fold::{FOLD_STUB_EDGE_BYTES, PayloadKind, eligible};
+use crate::agent::context::fold::{PayloadKind, args_stub, eligible, result_stub};
 use crate::agent::context::retention::RetentionIndex;
 
 /// Context pressure that lets a fold batch run while the cache is live.
@@ -104,22 +104,16 @@ impl Runner {
     ) -> Vec<FoldPayload> {
         let mut payloads = Vec::new();
         for (i, entry) in events.iter().enumerate() {
-            let (kind, call_id, tool, bytes) = match &entry.event {
+            let (kind, call_id, tool, bytes, payload) = match &entry.event {
                 SessionEvent::ToolResult {
                     call_id, output, ..
-                } => {
-                    // A block_ref result is a pointer the tier policy already
-                    // bounds; folding it again would hide where it points.
-                    if !block_addresses(output).is_empty() {
-                        continue;
-                    }
-                    (
-                        PayloadKind::Result,
-                        call_id.as_str(),
-                        index.call_tool(call_id.as_str(), i).unwrap_or(""),
-                        serialized_len(output),
-                    )
-                }
+                } if block_addresses(output).is_empty() => (
+                    PayloadKind::Result,
+                    call_id.as_str(),
+                    index.call_tool(call_id.as_str(), i).unwrap_or(""),
+                    serialized_len(output),
+                    output,
+                ),
                 SessionEvent::ToolCall {
                     call_id,
                     tool,
@@ -129,6 +123,7 @@ impl Runner {
                     call_id.as_str(),
                     tool.as_str(),
                     serialized_len(input),
+                    input,
                 ),
                 _ => continue,
             };
@@ -140,11 +135,20 @@ impl Runner {
             if self.cached_prefix.payload_folded(&key) {
                 continue;
             }
+            // Build the stub the assembly would serve and measure its real
+            // size, so no payload is ever folded into something larger than
+            // itself.
+            let stub = match kind {
+                PayloadKind::Result => result_stub(tool, call_id, bytes, payload),
+                PayloadKind::Arguments => args_stub(tool, call_id, bytes, payload),
+            };
+            let stub_bytes = serialized_len(&stub);
+            if stub_bytes >= bytes {
+                continue;
+            }
             payloads.push(FoldPayload {
                 key,
-                // The stub keeps the payload's edges, so the net saving is
-                // below the payload size.
-                saved_bytes: bytes.saturating_sub(FOLD_STUB_EDGE_BYTES),
+                saved_bytes: bytes - stub_bytes,
             });
         }
         payloads
