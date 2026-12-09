@@ -113,6 +113,29 @@ pub(crate) fn should_ask_before_git(tool_name: &str, content: &str) -> Option<&'
     collect_git_ask_ops(tool_name, content).into_iter().next()
 }
 
+/// Whether a git reset only restores paths in the index rather than moving the
+/// branch pointer. A path list after -- is a path operation; without --, git
+/// reads one positional as the target commit and two or more as a tree-ish
+/// followed by the paths to restore. Flags that reset the working tree, or a
+/// soft reset that only ever moves the pointer, are never a path unstage.
+fn is_path_unstage(args: &[&str]) -> bool {
+    if args.contains(&"--soft") {
+        return false;
+    }
+    if args
+        .iter()
+        .any(|a| matches!(*a, "--hard" | "--merge" | "--keep"))
+    {
+        return false;
+    }
+    if let Some(at) = args.iter().position(|a| *a == "--")
+        && args[at + 1..].iter().any(|a| !a.starts_with('-'))
+    {
+        return true;
+    }
+    args.iter().filter(|a| !a.starts_with('-')).count() >= 2
+}
+
 /// Every git checkpoint or discard subcommand present across all segments of a
 /// shell command, in order of appearance.
 ///
@@ -140,7 +163,9 @@ pub(crate) fn collect_git_ask_ops(tool_name: &str, content: &str) -> Vec<&'stati
             "commit" => Some("commit"),
             "rebase" => Some("rebase"),
             "reset" => {
-                if args
+                if is_path_unstage(&args) {
+                    None
+                } else if args
                     .iter()
                     .take_while(|&&a| a != "--")
                     .any(|&a| matches!(a, "--hard" | "--merge" | "--keep"))

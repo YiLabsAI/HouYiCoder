@@ -54,7 +54,7 @@ pub fn remap_stale_session_tmpdir(path: &Path, current: &Path) -> Option<PathBuf
         let Some(name) = prefix.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if !is_session_temp_name(name) || prefix.is_dir() {
+        if !is_session_temp_name(name) {
             continue;
         }
         if prefix.parent() != current.parent() {

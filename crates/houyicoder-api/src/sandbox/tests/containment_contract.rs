@@ -305,3 +305,22 @@ fn test_stale_session_tmpdir_remaps() {
         "an unrelated path is not re-rooted"
     );
 }
+
+/// A stale sibling that still exists on disk is remapped the same as one that
+/// was removed: it belongs to an earlier process (a different pid), so a write
+/// to it under the current session re-roots onto the current directory rather
+/// than being judged as an outside path.
+#[test]
+fn test_existing_stale_tmpdir_remaps() {
+    let base = env::temp_dir();
+    let current = base.join("hy-tmp-991-2");
+    let stale = base.join("hy-tmp-73162-9");
+    fs::create_dir_all(&stale).expect("create the stale directory");
+    let remapped = remap_stale_session_tmpdir(&stale.join("note.txt"), &current);
+    let _unused = fs::remove_dir_all(&stale);
+    assert_eq!(
+        remapped,
+        Some(current.join("note.txt")),
+        "an existing stale sibling still re-roots onto the current directory"
+    );
+}

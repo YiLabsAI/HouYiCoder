@@ -82,3 +82,90 @@ fn test_fence_covers_only_denied() {
         assert!(!fence_covers_all_hits(text), "{text}");
     }
 }
+
+/// An argument that names a path to exclude is not the command touching it.
+/// rsync and tar skip the excluded path exactly so the copy leaves it alone,
+/// and a git pathspec that begins with a bang or the exclude magic does the
+/// same: the named path is the one the command will not touch.
+#[test]
+fn test_exclusion_not_protected() {
+    for text in [
+        "rsync -a --exclude='.git/hooks' src/ .deny/",
+        "rsync -a --exclude .git/hooks src/ .deny/",
+        "tar czf out.tgz --exclude=.houyicoder/skills src/",
+        "git checkout HEAD -- . ':(exclude).houyicoder/skills'",
+        "git add . ':!.houyicoder/skills'",
+    ] {
+        assert!(
+            !protected_path_hits(text).any(),
+            "an excluded protected path is not touched: {text}"
+        );
+    }
+}
+
+/// The same command that also names a protected path outside an exclusion
+/// still hits it, so stripping the exclusion does not mask a real write.
+#[test]
+fn test_real_write_beside_exclusion() {
+    assert!(
+        protected_path_hits("rsync -a --exclude='.git/hooks' src/ .git/config").control,
+        "a real write to a protected path beside an exclusion still hits"
+    );
+}
+
+/// Only the programs that carry an exclusion flag strip one. On any other
+/// program the flag-shaped token is a positional argument, so a protected path
+/// it names is a real target and still hits.
+#[test]
+fn test_exclusion_flag_scoped() {
+    for text in [
+        "rm -rf --exclude .git/config",
+        "touch --exclude=.git/config",
+        "cp src --exclude .houyicoder/settings.json dst",
+    ] {
+        assert!(
+            protected_path_hits(text).any(),
+            "a path after an exclusion flag on the wrong program still hits: {text}"
+        );
+    }
+}
+
+/// A longer flag with the same stem is not the exclusion form, so it does not
+/// strip the path it carries.
+#[test]
+fn test_longer_exclude_stem() {
+    for text in [
+        "rsync -a --exclude-dir=.git/hooks src/ dst/",
+        "rsync -a --exclude-from=.hintexclude src/ dst/ .git/config",
+    ] {
+        assert!(
+            protected_path_hits(text).any(),
+            "a longer exclusion stem does not strip its value: {text}"
+        );
+    }
+}
+
+/// A compound command is not one program: a later segment can run a different
+/// program that names a protected path as a real target, so no exclusion is
+/// stripped and the protected write still hits. A substitution or subshell
+/// hands a nested command to the shell, and even a substitution inside a
+/// double-quoted exclude value expands, so that path still hits too.
+#[test]
+fn test_compound_keeps_path() {
+    for text in [
+        "rsync -a src dst && rm -rf --exclude .houyicoder/skills",
+        "git status && rm -rf ':!.houyicoder/skills'",
+        "echo hi; rm --exclude=.git/config",
+        "rsync -a --exclude=\"$(rm .git/config)\" src/ dst/",
+        "tar czf out.tgz --exclude=`rm AGENTS.md` src/",
+        "rsync --exclude=<(rm .git/config) src/ dst/",
+        "rsync -a --exclude=it\\'s$(echo>.git/config) src/ dst/",
+        "rsync -a --exclude=\"it\\\"s$(echo>.git/config)\" src/ dst/",
+        "rsync -a --exclude=$'a\\'b$(echo>.git/config)' src/ dst/",
+    ] {
+        assert!(
+            protected_path_hits(text).any(),
+            "a protected write in a compound command still hits: {text}"
+        );
+    }
+}

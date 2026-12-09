@@ -182,3 +182,39 @@ fn test_git_discard_forms_ask() {
         Outcome::Allow
     ));
 }
+
+/// A git reset that only restores paths in the index rewrites nothing a
+/// reflog could not, so the checkpoint validator does not treat it as
+/// history-moving. A reset that moves the pointer, by --hard, --soft,
+/// --merge, --keep, or to a revision with no path, still asks. Builtin ask
+/// rules are omitted so this exercises the validator, not the seeded
+/// git-reset rule.
+#[test]
+fn test_git_reset_unstage_allows() {
+    let g = DefaultModeGate::new_without_builtins();
+    g.set_mode(PermissionMode::Auto, "test");
+    for cmd in [
+        "git reset -q HEAD src/main.rs",
+        "git reset HEAD src/main.rs",
+        "git reset --mixed HEAD src/main.rs",
+        "git reset -- src/main.rs",
+        "git reset origin/main src/main.rs",
+    ] {
+        assert!(
+            matches!(g.decide(&bash_req(cmd)).outcome(), Outcome::Allow),
+            "a path restore runs without a prompt: {cmd}"
+        );
+    }
+    for cmd in [
+        "git reset --hard HEAD~1",
+        "git reset --soft HEAD~1",
+        "git reset --merge",
+        "git reset HEAD~1",
+        "git reset",
+    ] {
+        assert!(
+            matches!(g.decide(&bash_req(cmd)).outcome(), Outcome::Ask),
+            "a reset that moves the pointer still asks: {cmd}"
+        );
+    }
+}

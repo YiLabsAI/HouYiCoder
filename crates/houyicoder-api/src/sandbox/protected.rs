@@ -7,6 +7,10 @@
 //! answer may resolve unattended share this judgement. A string is read as
 //! the shell would spell it, each name matched as a whole path component.
 
+mod exclusion;
+
+use exclusion::strip_exclusions;
+
 /// The version-control directory. Any path inside it decides the repository's
 /// state, so every occurrence escalates.
 const VERSION_CONTROL_DIR: &str = ".git/";
@@ -151,7 +155,7 @@ impl ProtectedPathHits {
 /// judging a command's effect reads this over the command text; a caller
 /// judging a resolved target reads it over the path.
 pub fn protected_path_hits(content: &str) -> ProtectedPathHits {
-    let forms = spellings(content);
+    let forms = spellings(&strip_exclusions(content));
     ProtectedPathHits {
         control: control_hit(&forms),
         startup: startup_hit(&forms),
@@ -163,7 +167,7 @@ pub fn protected_path_hits(content: &str) -> ProtectedPathHits {
 /// Whether a command names a path the execution fence refuses to let it write,
 /// so that running it can only end in a kernel refusal.
 pub fn fence_denied_path(content: &str) -> bool {
-    let forms = spellings(content);
+    let forms = spellings(&strip_exclusions(content));
     forms.iter().any(|lower| {
         lower
             .match_indices(FENCE_DENIED_GIT_PATH)
@@ -214,7 +218,7 @@ fn option_prefix(before: &str) -> bool {
 /// while the fence holds, so the read waiver in the gate rests on the kernel
 /// rather than on a classification of the command.
 pub fn fence_covers_all_hits(content: &str) -> bool {
-    let forms = spellings(content);
+    let forms = spellings(&strip_exclusions(content));
     if !forms.iter().any(|lower| fence_denied_path(lower)) {
         return false;
     }
