@@ -35,9 +35,22 @@ const SECRET_NAME_FRAGMENTS: &[&str] = &[
     "private_key",
     "private-key",
     "credential",
-    "auth",
     "bearer",
 ];
+
+/// Whether a name (an environment variable, or the argument text of a printer
+/// and its filter) names a credential. Most fragments match anywhere in the
+/// name. A bare auth is matched as a whole word split on the separators a shell
+/// word and an environment filter carry (underscore, hyphen, space, equals, a
+/// variable sigil, a quote), so $auth or grep -i "auth" marks a secret while
+/// $author does not, which a plain substring would wrongly flag.
+fn name_marks_secret(name: &str) -> bool {
+    if SECRET_NAME_FRAGMENTS.iter().any(|frag| name.contains(frag)) {
+        return true;
+    }
+    name.split(['_', '-', ' ', '\t', '=', '$', '{', '}', '"', '\'', '|'])
+        .any(|word| word == "auth" || word == "oauth")
+}
 
 /// Whether a command reads a system secret store or lists secret-named
 /// environment variables.
@@ -58,12 +71,11 @@ pub(super) fn reads_secret_store(tool_name: &str, content: &str) -> bool {
 }
 
 /// Whether the text mentions a fragment that marks a secret name, so a filter
-/// over an environment dump would select a secret.
+/// over an environment dump would select a secret. The auth word is matched the
+/// same whole-word way the variable check uses, so a filter for "auth selection"
+/// prose is not read as a secret while a filter for auth is.
 fn text_names_secret(content: &str) -> bool {
-    let lower = content.to_ascii_lowercase();
-    SECRET_NAME_FRAGMENTS
-        .iter()
-        .any(|frag| lower.contains(frag))
+    name_marks_secret(&content.to_ascii_lowercase())
 }
 
 /// Whether one invocation prints the whole environment with no argument that
@@ -112,7 +124,7 @@ fn echoes_secret_variable(command: &ShellCommand) -> bool {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
-            if SECRET_NAME_FRAGMENTS.iter().any(|frag| name.contains(frag)) {
+            if name_marks_secret(&name) {
                 return true;
             }
             rest = after;
@@ -176,7 +188,7 @@ fn env_dump_names_secret(command: &ShellCommand) -> bool {
         text.push(' ');
         text.push_str(&lower);
     }
-    SECRET_NAME_FRAGMENTS.iter().any(|frag| text.contains(frag))
+    name_marks_secret(&text)
 }
 
 /// Reading a system secret store or listing secret-named environment

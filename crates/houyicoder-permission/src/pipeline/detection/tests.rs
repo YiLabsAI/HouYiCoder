@@ -1,7 +1,7 @@
 //! Tests for the detection stage.
 
 use super::credential::reads_secret_store;
-use super::should_ask_destructive;
+use super::destructive::should_ask_destructive;
 use crate::compound::is_effect_safe;
 use crate::pipeline::attribution::{
     compound_unverified_step, describe_destructive, describe_egress_reason,
@@ -163,6 +163,13 @@ fn test_secret_store_read_asks() {
         "printenv AWS_SECRET_ACCESS_KEY",
         "env | grep -i token",
         "set | grep -i token",
+        "echo \"$auth_token\"",
+        "echo \"$OAUTH_TOKEN\"",
+        "env | grep -i auth",
+        "env | grep -i \"auth\"",
+        "env | grep -i 'auth'",
+        "printenv | grep AUTH",
+        "env | grep -i oauth",
     ] {
         assert!(reads_secret_store("bash", cmd), "reads a secret: {cmd}");
     }
@@ -175,6 +182,11 @@ fn test_secret_store_read_asks() {
         "set",
         "printenv PATH",
         "export GITHUB_TOKEN=x",
+        // A variable whose name merely contains auth as a substring, such as
+        // $author, $authority, is not a credential reference.
+        "echo \"$author\"",
+        "echo \"$authors\"",
+        "echo \"$authority\"",
     ] {
         assert!(!reads_secret_store("bash", cmd), "not a secret read: {cmd}");
     }

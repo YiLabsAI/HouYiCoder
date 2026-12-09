@@ -9,8 +9,10 @@ use crate::decision::{AskTier, RiskTier};
 use crate::git_safety::collect_git_ask_subcommands;
 use crate::mode::ToolRequest;
 use crate::pipeline::GateCtx;
-use crate::rule::{Effect, Rule, RuleContent};
+use crate::rule::{Effect, Rule, RuleContent, root_relative_content};
 use crate::shell::canonical_scan;
+
+use houyicoder_api::sandbox::Containment;
 
 use super::egress_read::reads_network;
 use super::egress_send::egress_sends_work;
@@ -25,8 +27,13 @@ use super::{GIT_NETWORK_SUBCOMMANDS, egress_names_external_source};
 /// guards match the remembered-subcommand waiver (one command, no explicit
 /// destination, no destructive push), so a glance rule for one remote never
 /// softens a compound, an arbitrary host, or a forced push.
-pub(super) fn egress_tier(content: &str, req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> RiskTier {
-    if subcommand_has_glance_rule(req, ctx) {
+pub(super) fn egress_tier(
+    content: &str,
+    req: &ToolRequest<'_>,
+    ctx: &GateCtx<'_>,
+    containment: Option<&dyn Containment>,
+) -> RiskTier {
+    if subcommand_has_glance_rule(req, ctx, containment) {
         return RiskTier::Glance;
     }
     if egress_sends_work(content) || !reads_network(content) {
@@ -40,8 +47,12 @@ pub(super) fn egress_tier(content: &str, req: &ToolRequest<'_>, ctx: &GateCtx<'_
 /// Only a rule that names the subcommand counts. A tool-level allow says the
 /// shell may run, not that it may reach the network, so reading it here would
 /// turn one broad allow into standing egress consent.
-pub(super) fn remembered_network_subcommand(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
-    let Some(subcommand) = git_network_subcommand(ctx.content) else {
+pub(super) fn remembered_network_subcommand(
+    req: &ToolRequest<'_>,
+    ctx: &GateCtx<'_>,
+    containment: Option<&dyn Containment>,
+) -> bool {
+    let Some(subcommand) = git_network_subcommand(ctx.content, containment) else {
         return false;
     };
     last_subcommand_rule(req, ctx, subcommand).is_some_and(|rule| rule.effect == Effect::Allow)
@@ -56,8 +67,12 @@ pub(super) fn remembered_network_subcommand(req: &ToolRequest<'_>, ctx: &GateCtx
 /// winner. Requiring it to be glance means a later override that raises the
 /// subcommand to confirm is already reflected, so an earlier glance rule never
 /// softens it.
-fn subcommand_has_glance_rule(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
-    let Some(subcommand) = git_network_subcommand(ctx.content) else {
+fn subcommand_has_glance_rule(
+    req: &ToolRequest<'_>,
+    ctx: &GateCtx<'_>,
+    containment: Option<&dyn Containment>,
+) -> bool {
+    let Some(subcommand) = git_network_subcommand(ctx.content, containment) else {
         return false;
     };
     // A destructive push is held at confirm by the checkpoint validator; never
@@ -93,7 +108,29 @@ fn last_subcommand_rule<'a>(
 /// remote, or a glance rule keyed on the subcommand, says nothing about the other
 /// commands a compound runs or a call to an arbitrary host, so only this shape is
 /// covered.
-fn git_network_subcommand(content: &str) -> Option<&str> {
+///
+/// An agent usually moves into the workspace first, so the command reads as
+/// cd <root> && git push rather than a bare git push. The move into the session
+/// root is stripped and the remainder read on its own, the same second pass
+/// rule_effect and rule_tier make, so a rule set for the bare subcommand still
+/// matches the form the agent actually runs.
+fn git_network_subcommand(
+    content: &str,
+    containment: Option<&dyn Containment>,
+) -> Option<&'static str> {
+    if let Some(sub) = single_network_subcommand(content) {
+        return Some(sub);
+    }
+    let stripped = containment
+        .and_then(|c| c.boundary_root())
+        .and_then(|root| root_relative_content(content, &root))?;
+    single_network_subcommand(&stripped)
+}
+
+/// The network git subcommand of a command that is a single git call naming no
+/// explicit destination, or None for a compound, an explicit host, or a
+/// non-network subcommand.
+fn single_network_subcommand(content: &str) -> Option<&'static str> {
     if egress_names_external_source(content) {
         return None;
     }

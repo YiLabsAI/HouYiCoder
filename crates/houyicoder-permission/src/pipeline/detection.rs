@@ -11,10 +11,10 @@ use houyicoder_api::shell::heredoc::strip_quoted_heredoc_bodies;
 use houyicoder_api::tool::is_shell_tool;
 use std::sync::Arc;
 
-use super::attribution::{compound_unverified_step, describe_destructive, describe_egress_reason};
+use super::attribution::{compound_unverified_step, describe_egress_reason};
 use crate::compound::{
-    compound_safe, is_effect_safe, is_literal_output_segment, is_readonly_compound,
-    removes_only_temp, split_compound, ssh_prints_local_config,
+    compound_safe, is_effect_safe, is_literal_output_segment, is_readonly_compound, split_compound,
+    ssh_prints_local_config,
 };
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::egress::{egress_outputs_safe, egress_scope_list};
@@ -22,9 +22,10 @@ use crate::git_safety::{collect_git_ask_subcommands, git_config_names_external_s
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
 use crate::rule::{Effect, evaluate};
-use crate::shell::{ShellCommand, ShellScan, canonical_scan, long_option_matches};
+use crate::shell::{ShellCommand, canonical_scan, long_option_matches};
 
 mod credential;
+mod destructive;
 mod egress_read;
 mod egress_send;
 mod egress_tier;
@@ -49,53 +50,13 @@ pub(crate) fn writes_confined(containment: &Option<Arc<dyn Containment>>) -> boo
         .is_some_and(|c| c.capability().confines(FenceAxis::Writes))
 }
 
-/// Programs whose run destroys files or escalates privileges. The scan matches
-/// them in command position: a verb inside a quoted search pattern is data the
-/// shell passes to another program, not a call.
-const DESTRUCTIVE_PROGRAMS: &[&str] = &["dd", "rm", "rmdir", "su", "sudo", "truncate", "unlink"];
+pub(super) use destructive::DestructiveCommandValidator;
 
 /// Programs that leave the machine unconditionally.
 const EGRESS_TOOLS: &[&str] = &[
     "curl", "ftp", "http", "https", "httpie", "nc", "netcat", "scp", "sftp", "ssh", "telnet",
     "wget",
 ];
-
-/// Destructive verbs (rm, sudo, dd, …) escalate to Ask even when the mode
-/// default would Allow. Consent-overridable for an exact pre-approved call.
-/// Un-attestable constructs (redirect, substitution) are escalated by the
-/// compound validator, not here: destructive means a destructive program.
-fn should_ask_destructive(tool_name: &str, content: &str) -> bool {
-    if !is_shell_tool(tool_name) {
-        return false;
-    }
-    if content.is_empty() {
-        return false;
-    }
-    let scan = canonical_scan(content);
-    // Code the scan cannot read as a program that only reads can do whatever
-    // a program can, including delete files.
-    scan.opaque_code() || destructive_command(&scan).is_some()
-}
-
-/// Whether the only effect the scan can read is a removal of scratch files,
-/// under a fence that bounds where a write lands. The exemption rests on the
-/// scan having read every command: code it cannot read rides along with a
-/// removal without being covered by it, so such a command is not exempt.
-fn scan_confines_removal_to_temp(
-    content: &str,
-    containment: &Option<Arc<dyn Containment>>,
-) -> bool {
-    !canonical_scan(content).opaque_code()
-        && removes_only_temp(content, writes_confined(containment))
-}
-
-/// The first destructive invocation the scan found. An escalated invocation
-/// counts whatever it runs: the launcher's privilege is the risk.
-fn destructive_command(scan: &ShellScan) -> Option<&ShellCommand> {
-    scan.commands()
-        .iter()
-        .find(|command| command.is_one_of(DESTRUCTIVE_PROGRAMS) || command.escalated().is_some())
-}
 
 /// Whether an invocation reaches outside the machine.
 pub(super) fn reaches_network(command: &ShellCommand) -> bool {
@@ -334,52 +295,6 @@ pub(crate) fn strip_quotes(s: &str) -> &str {
     }
 }
 
-/// rm / sudo / un-attestable redirects and substitution. Consent-overridable.
-pub struct DestructiveCommandValidator {
-    containment: Option<Arc<dyn Containment>>,
-}
-
-impl DestructiveCommandValidator {
-    pub fn new(containment: Option<Arc<dyn Containment>>) -> Self {
-        Self { containment }
-    }
-}
-
-impl Validator for DestructiveCommandValidator {
-    fn name(&self) -> &'static str {
-        "destructive_command"
-    }
-    fn stage(&self) -> Stage {
-        Stage::Detection
-    }
-    fn immunity(&self) -> Immunity {
-        Immunity::ModeImmune
-    }
-    fn consent_overridable(&self) -> bool {
-        true
-    }
-    fn check(&self, req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> Option<Decision> {
-        if !should_ask_destructive(req.tool_name, ctx.content) {
-            return None;
-        }
-        if ctx.mode == PermissionMode::Auto
-            && scan_confines_removal_to_temp(ctx.content, &self.containment)
-        {
-            return None;
-        }
-        if consent_allows(req, ctx) {
-            return None;
-        }
-        Some(Decision::Ask(AskReason {
-            source: AskSource::Detection,
-            validator: self.name(),
-            detail: describe_destructive(ctx.content),
-            tier: Some(RiskTier::Glance),
-            containment_note: None,
-        }))
-    }
-}
-
 /// Sending a signal asks for a human confirm.
 ///
 /// The kernel permits the signal so an approved one works; this is where the
@@ -539,7 +454,7 @@ impl Validator for NetworkEgressValidator {
         {
             return None;
         }
-        if remembered_network_subcommand(req, ctx) {
+        if remembered_network_subcommand(req, ctx, self.containment.as_deref()) {
             return None;
         }
         if consent_allows(req, ctx) {
@@ -549,7 +464,12 @@ impl Validator for NetworkEgressValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_egress_reason(ctx.content, outputs_safe),
-            tier: Some(egress_tier(ctx.content, req, ctx)),
+            tier: Some(egress_tier(
+                ctx.content,
+                req,
+                ctx,
+                self.containment.as_deref(),
+            )),
             containment_note: None,
         }))
     }
