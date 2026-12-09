@@ -401,7 +401,7 @@ fn fold_arguments(
 ) -> serde_json::Value {
     let key = PayloadKind::Arguments.key(call_id);
     if walk.policy.payload_folded(&key) {
-        // Check the cache before serializing the payload: a hit skips the
+        // Check the cache before serializing the payload. A hit skips the
         // to_vec entirely.
         if let Some(cache) = walk.folded_cache
             && let Ok(map) = cache.lock()
@@ -484,7 +484,7 @@ fn materialize_result(
             .payload_folded(&PayloadKind::Result.key(call_id))
     {
         let cache_key = PayloadKind::Result.key(call_id);
-        // Check the cache before serializing the payload: a hit skips the
+        // Check the cache before serializing the payload. A hit skips the
         // to_vec entirely.
         if let Some(cache) = walk.folded_cache
             && let Ok(map) = cache.lock()
