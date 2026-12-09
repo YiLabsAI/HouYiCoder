@@ -132,6 +132,11 @@ def main() -> int:
         "openai_compat_real",
         "reward_bench",
         "reward_baseline",
+        "recall_benchmark",
+        "cache_hit_rate",
+        "ttft_ab",
+        "ttft_cas",
+        "measure_history",
     ):
         if f"not(binary(/{binary}/))" not in verify_filter:
             failures.append(f"verify must exclude {binary}")
