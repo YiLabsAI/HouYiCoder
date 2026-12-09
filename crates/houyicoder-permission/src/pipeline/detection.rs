@@ -24,10 +24,12 @@ use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
 use crate::rule::{Effect, RuleContent, evaluate};
 use crate::shell::{ShellCommand, ShellScan, canonical_scan};
 
+mod credential;
 mod egress_send;
 mod gh;
 mod signal;
 
+pub use credential::CredentialAccessValidator;
 use egress_send::egress_sends_work;
 pub(super) use egress_send::request_sends_data;
 use gh::gh_reads_only;

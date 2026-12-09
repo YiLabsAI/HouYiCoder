@@ -1,5 +1,6 @@
 //! Tests for the detection stage.
 
+use super::credential::reads_secret_store;
 use super::should_ask_destructive;
 use crate::compound::is_effect_safe;
 use crate::pipeline::attribution::{
@@ -47,7 +48,7 @@ fn test_identifier_is_not_destructive() {
 }
 
 /// The verbs themselves still escalate, including the forms a wrapper or a
-/// shell can carry, so narrowing the split did not widen the allow path.
+/// shell can carry, so fixing the split did not widen the allow path.
 #[test]
 fn test_destructive_verbs_still_ask() {
     for command in [
@@ -145,4 +146,36 @@ fn test_reason_edge_cases() {
         step.starts_with("python3 -c"),
         "names the opaque interpreter ahead of safe temp redirect: {step}"
     );
+}
+
+/// A secret read through the keychain, a secret service, or the environment
+/// asks; a keychain call that only lists metadata or prints help, a bare
+/// environment print that names no secret, and an assignment that sets a
+/// variable without reading one, does not.
+#[test]
+fn test_secret_store_read_asks() {
+    for cmd in [
+        "security find-generic-password -w -s foo",
+        "security find-internet-password -w -s bar",
+        "security dump-keychain -d",
+        "security export -t identities -f pkcs12",
+        "secret-tool lookup service x",
+        "printenv AWS_SECRET_ACCESS_KEY",
+        "env | grep -i token",
+        "set | grep -i token",
+    ] {
+        assert!(reads_secret_store("bash", cmd), "reads a secret: {cmd}");
+    }
+    for cmd in [
+        "security help",
+        "security list-keychains",
+        "security find-certificate -p",
+        "secret-tool",
+        "env",
+        "set",
+        "printenv PATH",
+        "export GITHUB_TOKEN=x",
+    ] {
+        assert!(!reads_secret_store("bash", cmd), "not a secret read: {cmd}");
+    }
 }

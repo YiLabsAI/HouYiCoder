@@ -63,6 +63,12 @@ fn test_ladder_matches_spec() {
         ),
         (
             Stage::Detection,
+            "credential_access",
+            Immunity::ModeImmune,
+            false,
+        ),
+        (
+            Stage::Detection,
             "git_checkpoint",
             Immunity::ModeImmune,
             true,

@@ -106,3 +106,23 @@ fn test_wget_timeout_is_glance() {
         "wget -T is a timeout, not an upload"
     );
 }
+
+/// A system secret read is a hard confirm: reading the keychain or a
+/// secret-named variable decides which account a later call acts as, so it
+/// never auto-approves after a countdown.
+#[test]
+fn test_secret_read_is_confirm() {
+    let g = auto_gate();
+    g.set_mode(PermissionMode::Auto, "test");
+    for cmd in [
+        "security find-generic-password -w -s foo",
+        "security dump-keychain",
+        "printenv AWS_SECRET_ACCESS_KEY",
+    ] {
+        assert_eq!(
+            ask_tier(&g, cmd),
+            Some(RiskTier::Confirm),
+            "a secret read must not auto-approve: {cmd}"
+        );
+    }
+}

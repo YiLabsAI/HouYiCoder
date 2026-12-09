@@ -27,8 +27,8 @@ use crate::decision::{AskReason, Decision, RiskTier};
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::rule::{Effect, Rule};
 use detection::{
-    CompoundCommandValidator, DestructiveCommandValidator, GitCheckpointValidator,
-    NetworkEgressValidator, PathBoundsValidator, SignalCommandValidator,
+    CompoundCommandValidator, CredentialAccessValidator, DestructiveCommandValidator,
+    GitCheckpointValidator, NetworkEgressValidator, PathBoundsValidator, SignalCommandValidator,
 };
 use houyicoder_api::sandbox::Containment;
 use houyicoder_api::shell::Shell;
@@ -160,6 +160,7 @@ impl Pipeline {
             Box::new(ProtectedPathValidator::new(None)),
             Box::new(DestructiveCommandValidator::new(None)),
             Box::new(SignalCommandValidator),
+            Box::new(CredentialAccessValidator),
             Box::new(GitCheckpointValidator),
             Box::new(NetworkEgressValidator::new(None)),
             Box::new(CompoundCommandValidator::new(None)),
