@@ -66,31 +66,6 @@ impl PayloadKind {
     }
 }
 
-/// Whether a payload may fold: big enough to buy room, outside the protected
-/// rounds, and either old enough or superseded.
-pub(crate) fn eligible(
-    kind: PayloadKind,
-    tool: &str,
-    bytes: u64,
-    age_in_turns: u32,
-    is_superseded: bool,
-) -> bool {
-    let old_enough = age_in_turns >= FOLD_PROTECTED_TURNS;
-    let stale = is_superseded && age_in_turns >= FOLD_SUPERSEDED_TURNS;
-    if bytes < kind.min_bytes() || !(old_enough || stale) {
-        return false;
-    }
-    match kind {
-        PayloadKind::Result => true,
-        PayloadKind::Arguments => is_mutation(tool),
-    }
-}
-
-/// The mutating tools whose arguments a fold may replace.
-fn is_mutation(tool: &str) -> bool {
-    matches!(tool, "write" | "edit" | "multiedit")
-}
-
 /// The compact folded form for a tool result. It names the tool and the
 /// call so the model can ask for the content again, and keeps the head and
 /// tail so the shape of the answer stays visible.

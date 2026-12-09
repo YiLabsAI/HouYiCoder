@@ -12,7 +12,9 @@ use super::cache_break::now_millis;
 use crate::agent::RunError;
 use crate::agent::apply_manifest;
 use crate::agent::context::cache_liveness::CACHE_TTL_MS;
-use crate::agent::context::fold::{PayloadKind, eligible, folded_args, folded_result};
+use crate::agent::context::fold::{
+    FOLD_PROTECTED_TURNS, FOLD_SUPERSEDED_TURNS, PayloadKind, folded_args, folded_result,
+};
 use crate::agent::context::retention::RetentionIndex;
 
 /// Context pressure that lets a fold batch run while the cache is live.
@@ -104,15 +106,14 @@ impl Runner {
     ) -> Vec<FoldPayload> {
         let mut payloads = Vec::new();
         for (i, entry) in events.iter().enumerate() {
-            let (kind, call_id, tool, bytes, payload) = match &entry.event {
+            let (kind, call_id, tool, payload) = match &entry.event {
                 SessionEvent::ToolResult {
                     call_id, output, ..
                 } if block_addresses(output).is_empty() => (
                     PayloadKind::Result,
                     call_id.as_str(),
                     index.call_tool(call_id.as_str(), i).unwrap_or(""),
-                    serialized_len(output),
-                    output,
+                    output as &serde_json::Value,
                 ),
                 SessionEvent::ToolCall {
                     call_id,
@@ -122,22 +123,34 @@ impl Runner {
                     PayloadKind::Arguments,
                     call_id.as_str(),
                     tool.as_str(),
-                    serialized_len(input),
-                    input,
+                    input as &serde_json::Value,
                 ),
                 _ => continue,
             };
+            // Cheap gates first: age and folded status cost no allocation.
+            // Most events are too young or already folded, so this skips the
+            // serialization for them entirely.
             let age = index.assistant_after(i);
-            if !eligible(kind, tool, bytes, age, index.is_superseded(i)) {
+            let old_enough = age >= FOLD_PROTECTED_TURNS;
+            let stale = index.is_superseded(i) && age >= FOLD_SUPERSEDED_TURNS;
+            if !(old_enough || stale) {
+                continue;
+            }
+            if matches!(kind, PayloadKind::Arguments)
+                && !matches!(tool, "write" | "edit" | "multiedit")
+            {
                 continue;
             }
             let key = kind.key(call_id);
             if self.cached_prefix.payload_folded(&key) {
                 continue;
             }
-            // Build the folded form the assembly would serve and measure its real
-            // size, so no payload is ever folded into something larger than
-            // itself.
+            // Only now allocate: measure the payload and build the folded
+            // form, so the cost falls on candidates alone.
+            let bytes = serialized_len(payload);
+            if bytes < kind.min_bytes() {
+                continue;
+            }
             let folded = match kind {
                 PayloadKind::Result => folded_result(tool, call_id, bytes, payload),
                 PayloadKind::Arguments => folded_args(tool, call_id, bytes, payload),

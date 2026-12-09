@@ -5,7 +5,23 @@ use houyicoder_protocol::llm::{CompletionRequest, LlmEvent};
 
 use super::{RunError, Runner};
 use crate::agent::append::new_event;
+use std::io::{self, Write};
 use std::time::Instant;
+
+/// A sink that counts the bytes a serializer writes without allocating a
+/// buffer, so the request body size is measured at zero allocation cost.
+struct ByteCounter(usize);
+
+impl Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// The time a stream spent inside its reasoning blocks and its output blocks.
 ///
@@ -143,8 +159,14 @@ impl RequestClock {
     /// a retry clears the previous attempt's header wait.
     pub(crate) fn note_sent(&mut self, request: &CompletionRequest) {
         // The body is serialized for its size before the clock speaks: that
-        // work is preparation, and it must not land in the header wait.
-        let bytes = serde_json::to_vec(request).ok().map(|b| b.len() as u64);
+        // work is preparation, and it must not land in the header wait. The
+        // counter writes to a sink that only sums, so no buffer is built.
+        let bytes = {
+            let mut counter = ByteCounter(0);
+            serde_json::to_writer(&mut counter, request)
+                .ok()
+                .map(|()| counter.0 as u64)
+        };
         let now = Instant::now();
         if self.prepare_ms.is_none() {
             self.prepare_ms = Some(now.saturating_duration_since(self.started).as_millis() as u64);
