@@ -18,23 +18,23 @@ use crate::compound::{
 };
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::egress::{egress_outputs_safe, egress_scope_list};
-use crate::git_safety::collect_git_ask_ops;
+use crate::git_safety::{collect_git_ask_subcommands, git_config_names_external_source};
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
-use crate::rule::{Effect, RuleContent, evaluate};
-use crate::shell::{ShellCommand, ShellScan, canonical_scan};
+use crate::rule::{Effect, evaluate};
+use crate::shell::{ShellCommand, ShellScan, canonical_scan, long_option_matches};
 
 mod credential;
 mod egress_read;
 mod egress_send;
+mod egress_tier;
 mod gh;
 mod scratch_local;
 mod signal;
 
 pub use credential::CredentialAccessValidator;
-use egress_read::reads_network;
-use egress_send::egress_sends_work;
 pub(super) use egress_send::request_sends_data;
+use egress_tier::{egress_tier, remembered_network_subcommand};
 use gh::gh_reads_only;
 use signal::should_ask_signal;
 
@@ -236,7 +236,8 @@ pub(crate) fn should_ask_egress(tool_name: &str, content: &str) -> bool {
 
 /// The git subcommands that reach a remote, as the words the card and the
 /// consent router name.
-const GIT_NETWORK_OPS: &[&str] = &["push", "pull", "clone", "fetch", "ls-remote"];
+pub(super) const GIT_NETWORK_SUBCOMMANDS: &[&str] =
+    &["push", "pull", "clone", "fetch", "ls-remote"];
 
 /// The git network subcommand a command names, when the first one it runs is
 /// such a call.
@@ -244,17 +245,17 @@ const GIT_NETWORK_OPS: &[&str] = &["push", "pull", "clone", "fetch", "ls-remote"
 /// The consent router reads this to build the rule a remembered answer
 /// installs, and the network check reads it to honor that rule, so both name
 /// the same subcommand.
-pub fn egress_remote_op(content: &str) -> Option<&'static str> {
+pub fn egress_remote_subcommand(content: &str) -> Option<&'static str> {
     let scan = canonical_scan(content);
     for command in scan.commands() {
         let Some((sub, _)) = command.git_subcommand() else {
             continue;
         };
-        if let Some(op) = GIT_NETWORK_OPS
+        if let Some(subcommand) = GIT_NETWORK_SUBCOMMANDS
             .iter()
-            .find(|op| op.eq_ignore_ascii_case(sub))
+            .find(|known| known.eq_ignore_ascii_case(sub))
         {
-            return Some(op);
+            return Some(subcommand);
         }
     }
     None
@@ -286,9 +287,13 @@ pub fn egress_names_external_source(content: &str) -> bool {
         return true;
     }
     canonical_scan(content).commands().iter().any(|command| {
-        command
-            .git_subcommand()
-            .is_some_and(|(_, args)| git_egress_names_external_source(args))
+        if !command.runs("git") {
+            return false;
+        }
+        git_config_names_external_source(command)
+            || command
+                .git_subcommand()
+                .is_some_and(|(_, args)| git_egress_names_external_source(args))
     })
 }
 
@@ -297,6 +302,15 @@ fn git_egress_names_external_source(args: &[String]) -> bool {
         arg.contains("://")
             || arg.starts_with("git@")
             || arg.starts_with("--upload-pack")
+            // --repo names a destination in place of the configured remote, so
+            // the host is the user's choice, not a remembered one. --receive-pack
+            // and --exec name a program that runs on the remote, which is a
+            // destination override of the same kind. Each may be glued with an
+            // equals or stand before its value as the next word, and git accepts
+            // an unambiguous abbreviation of each, so match by option name.
+            || long_option_matches(arg, "repo")
+            || long_option_matches(arg, "receive-pack")
+            || long_option_matches(arg, "exec")
             // The ssh transport's own spelling: a host and a path joined by a
             // colon, with an optional user. A refspec also carries a colon, so
             // this reads one as a destination and asks rather than guessing.
@@ -424,12 +438,12 @@ impl Validator for GitCheckpointValidator {
         true
     }
     fn check(&self, req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> Option<Decision> {
-        let git_ops = collect_git_ask_ops(req.tool_name, ctx.content);
-        if git_ops.is_empty() {
+        let git_subcommands = collect_git_ask_subcommands(req.tool_name, ctx.content);
+        if git_subcommands.is_empty() {
             return None;
         }
-        let single_op = git_ops.len() == 1;
-        for git_word in git_ops {
+        let single_subcommand = git_subcommands.len() == 1;
+        for git_word in git_subcommands {
             let is_checkpoint = matches!(git_word, "commit" | "rebase" | "reset" | "tag");
             if is_checkpoint && !ctx.git_checkpoint_enabled {
                 continue;
@@ -441,11 +455,11 @@ impl Validator for GitCheckpointValidator {
                 // the single-command allow and the stored consent.
                 let immune = git_word == "push";
                 let rule_allows = !immune
-                    && ((single_op && ctx.effect == Some(Effect::Allow))
+                    && ((single_subcommand && ctx.effect == Some(Effect::Allow))
                         || (is_checkpoint
                             && evaluate(ctx.rules, req.tool_name, &format!("git {git_word}"))
                                 == Some(Effect::Allow)));
-                let consented = !immune && single_op && consent_allows(req, ctx);
+                let consented = !immune && single_subcommand && consent_allows(req, ctx);
                 if rule_allows || consented {
                     continue;
                 }
@@ -467,7 +481,7 @@ impl Validator for GitCheckpointValidator {
                 source: AskSource::Detection,
                 validator: self.name(),
                 detail,
-                tier: Some(git_op_tier(git_word)),
+                tier: Some(git_checkpoint_tier(git_word)),
                 containment_note: None,
             }));
         }
@@ -525,7 +539,7 @@ impl Validator for NetworkEgressValidator {
         {
             return None;
         }
-        if remembered_network_op(req, ctx) {
+        if remembered_network_subcommand(req, ctx) {
             return None;
         }
         if consent_allows(req, ctx) {
@@ -535,69 +549,18 @@ impl Validator for NetworkEgressValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_egress_reason(ctx.content, outputs_safe),
-            tier: Some(egress_tier(ctx.content)),
+            tier: Some(egress_tier(ctx.content, req, ctx)),
             containment_note: None,
         }))
     }
-}
-
-/// Whether the user remembered this network subcommand for the session.
-///
-/// Only a rule that names the subcommand counts. A tool-level allow says the
-/// shell may run, not that it may reach the network, so reading it here would
-/// turn one broad allow into standing egress consent.
-fn remembered_network_op(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
-    // An explicit destination is never covered by a remembered remote: the
-    // answer was about the remotes git already had.
-    if egress_names_external_source(ctx.content) {
-        return false;
-    }
-    // Only a lone git call is covered. A remembered answer about a remote says
-    // nothing about the other commands a compound runs, and waiving the whole
-    // compound would let one remembered fetch carry an arbitrary call with it.
-    let scan = canonical_scan(ctx.content);
-    let [only] = scan.commands() else {
-        return false;
-    };
-    let Some((sub, _)) = only.git_subcommand() else {
-        return false;
-    };
-    let Some(op) = GIT_NETWORK_OPS
-        .iter()
-        .find(|op| op.eq_ignore_ascii_case(sub))
-    else {
-        return false;
-    };
-    let prefix = format!("git {op}");
-    ctx.rules.iter().any(|rule| {
-        rule.effect == Effect::Allow
-            && rule.action.eq_ignore_ascii_case(req.tool_name)
-            && matches!(&rule.content, Some(RuleContent::Prefix(p)) if *p == prefix)
-    })
 }
 
 /// The autonomy level for a git checkpoint ask. A forced push rewrites
 /// published remote history, so it never auto-approves; every other checkpoint
 /// (commit, rebase, reset that moves the pointer, tag) stays a glance. The
 /// discard word for a push is only produced when a force flag is present.
-fn git_op_tier(git_word: &str) -> RiskTier {
+fn git_checkpoint_tier(git_word: &str) -> RiskTier {
     if git_word == "push" {
-        RiskTier::Confirm
-    } else {
-        RiskTier::Glance
-    }
-}
-
-/// The autonomy level for a network ask. A call that sends local work out (a
-/// push, a publish, an upload, a transfer, or a request carrying a body) never
-/// auto-approves, and neither does one the read walk cannot prove only reads: a
-/// download that unpacks its archive by running a program, or extracts outside
-/// the scratch space, can carry code the countdown would run unattended. A call
-/// the walk proves is a plain read or fetch stays a glance, so a countdown that
-/// lands on yes-once can neither publish the user's work nor run what it
-/// fetched.
-fn egress_tier(content: &str) -> RiskTier {
-    if egress_sends_work(content) || !reads_network(content) {
         RiskTier::Confirm
     } else {
         RiskTier::Glance

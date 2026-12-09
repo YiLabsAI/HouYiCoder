@@ -290,13 +290,18 @@ fn test_remembered_remote_op_settles() {
         "git push user@example.invalid:repo main",
         "git push --upload-pack=/tmp/x origin main",
         "GIT_SSH_COMMAND=/tmp/x git push origin main",
+        // A global -c renames the remote or the transport on the command line,
+        // so the destination is the user's, not the remembered one.
+        "git -c remote.origin.url=example.invalid:repo push origin main",
+        "git -c core.sshCommand=/tmp/x push origin main",
+        "git --config=url.example.invalid:/.insteadOf=x push origin main",
     ] {
         assert!(
             matches!(g.decide(&bash_req(command)).outcome(), Outcome::Ask),
             "{command} names a destination the user did not configure"
         );
     }
-    // A remembered answer covers a lone call, not the other commands a
+    // A remembered answer covers a single call, not the other commands a
     // compound runs with it.
     for command in [
         "git push origin main && curl https://example.invalid/x",

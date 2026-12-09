@@ -352,8 +352,10 @@ pub(crate) fn is_env_assignment(word: &str) -> bool {
     }
     // A git ssh command sets how git talks to its remote. A keepalive option
     // is safe, so it is stepped over like any assignment and the git call
-    // behind it is judged on its own. An ssh command that injects a proxy or
-    // runs something else stays unread, so the whole call is held.
+    // behind it is judged on its own. The check rejects any shell expansion,
+    // substitution, separator, and every ssh option outside a small keepalive
+    // allowlist, so an ssh command that injects a proxy, redirects the host, or
+    // runs something else stays unread and the whole call is held.
     if matches!(name, "GIT_SSH_COMMAND" | "GIT_SSH") {
         return is_safe_ssh_keepalive(value);
     }
@@ -410,20 +412,21 @@ pub fn normalize_shell_command(command: &str) -> String {
 /// The byte length of the leading run of environment assignments in one
 /// segment, including the whitespace after each.
 fn assignment_prefix_len(segment: &str) -> usize {
+    // Walk quote-aware word spans so an assignment whose value carries a space
+    // inside quotes, such as a git ssh command, is one word rather than cut at
+    // the first inner space.
     let mut consumed = 0;
-    let mut rest = segment;
-    loop {
-        let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        if !is_env_assignment(&rest[..word_end]) {
+    for word in shell_word_spans(segment) {
+        if !is_env_assignment(word) {
             return consumed;
         }
-        if word_end == rest.len() {
+        let end = consumed + segment[consumed..].find(word).unwrap_or(0) + word.len();
+        consumed = end + (segment[end..].len() - segment[end..].trim_start().len());
+        if consumed >= segment.len() {
             return segment.len();
         }
-        let gap = rest[word_end..].len() - rest[word_end..].trim_start().len();
-        consumed += word_end + gap;
-        rest = &rest[word_end + gap..];
     }
+    consumed
 }
 
 /// Strip the redirect forms that do NOT touch a real file, so the

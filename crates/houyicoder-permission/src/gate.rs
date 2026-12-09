@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex};
 
 use crate::compound::{normalize_shell_command, split_compound};
 use crate::consent::ConsentStore;
+use crate::decision::AskTier;
 use crate::decision::Decision;
 use crate::egress::trusted_egress_scopes;
-use crate::git_safety::collect_git_ask_ops;
+use crate::git_safety::collect_git_ask_subcommands;
 use crate::metrics::DecisionBucket;
 use crate::metrics::DecisionCounter;
 use crate::metrics::decision_labels;
@@ -83,7 +84,7 @@ pub trait ModeGate: Send + Sync {
     fn remove_rule(&self, index: usize) -> bool;
     /// Enable or disable the git-checkpoint builtin rules (git commit / rebase
     /// / reset / tag ask). When disabled, the four builtin rules are dropped
-    /// from the rule set so those ops fall through to the rest of the ladder
+    /// from the rule set so those subcommands fall through to the rest of the ladder
     /// (a plain git commit in Auto then Allows). The wire toggle maps here.
     fn set_git_checkpoint_enabled(&self, enabled: bool);
     /// Whether the git-checkpoint builtin rules are currently enabled.
@@ -353,7 +354,7 @@ impl DefaultModeGate {
             raw_content
         };
         let effect = rule_effect(&rules, req, &content, self.containment.as_deref());
-        let rule_tier = evaluate_ask_tier(&rules, req.tool_name, &content);
+        let rule_tier = rule_ask_tier(&rules, req, &content, self.containment.as_deref());
         let segments = split_compound(&content);
         let mode = *self.mode.lock().expect("mode gate mutex");
         let egress_allow = self.egress_allow.lock().expect("mode gate mutex").clone();
@@ -397,6 +398,41 @@ fn rule_effect(
     match relative {
         Some(text) => strictest(effect, evaluate(rules, req.tool_name, &text)),
         None => effect,
+    }
+}
+
+/// The prompt level of the ask rule that decided the request, read from both
+/// the command and the form with a leading workspace cd stripped, the two forms
+/// rule_effect matches. A builtin rule keyed on the bare subcommand matches the
+/// stripped form, so reading only the original misses it and falls back to a
+/// hard confirm on every cd-then-commit. The stricter level wins, so a stripped
+/// glance never softens an explicit confirm keyed on the full command.
+fn rule_ask_tier(
+    rules: &[Rule],
+    req: &ToolRequest<'_>,
+    content: &str,
+    containment: Option<&dyn Containment>,
+) -> Option<AskTier> {
+    let tier = evaluate_ask_tier(rules, req.tool_name, content);
+    if !is_shell_tool(req.tool_name) {
+        return tier;
+    }
+    let relative = containment
+        .and_then(|c| c.boundary_root())
+        .and_then(|root| root_relative_content(content, &root));
+    match relative {
+        Some(text) => stricter_tier(tier, evaluate_ask_tier(rules, req.tool_name, &text)),
+        None => tier,
+    }
+}
+
+/// The stricter of two ask levels; confirm outranks glance, a missing level
+/// defers to the other.
+fn stricter_tier(a: Option<AskTier>, b: Option<AskTier>) -> Option<AskTier> {
+    match (a, b) {
+        (Some(AskTier::Confirm), _) | (_, Some(AskTier::Confirm)) => Some(AskTier::Confirm),
+        (None, None) => None,
+        _ => Some(AskTier::Glance),
     }
 }
 
@@ -672,13 +708,14 @@ impl ModeGate for DefaultModeGate {
 }
 
 /// Public classifier for the git-confirm checkpoint: the git subcommand word
-/// (commit/rebase/reset/tag) when the content is a checkpoint op, else None.
+/// (commit/rebase/reset/tag) when the content is a checkpoint subcommand, else
+/// None.
 /// The service boundary uses this to route a session-scope approval to the
 /// gate's session consent rather than a persistent allow rule.
-pub fn classify_git_op(tool_name: &str, content: &str) -> Option<&'static str> {
-    let ops = collect_git_ask_ops(tool_name, content);
-    let first = *ops.first()?;
-    if ops.iter().all(|&op| op == first) {
+pub fn classify_git_subcommand(tool_name: &str, content: &str) -> Option<&'static str> {
+    let subcommands = collect_git_ask_subcommands(tool_name, content);
+    let first = *subcommands.first()?;
+    if subcommands.iter().all(|&word| word == first) {
         Some(first)
     } else {
         Some("mixed")

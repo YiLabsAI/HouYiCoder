@@ -46,7 +46,7 @@ const DRIFT_VECTOR: &[&str] = &[
 fn test_drift_vector_consent_matches() {
     // Matches core's drift_vector_conservative_matches — if either drifts,
     // the other crate's test fails too. Expected: true for the 14 clear
-    // discards, false for the 5 non-discards (switch + status ops). The safe
+    // discards, false for the 5 non-discards (switch + status subcommands). The safe
     // branch delete is asserted on its own below: the two gates deliberately
     // disagree on it.
     let expected = [

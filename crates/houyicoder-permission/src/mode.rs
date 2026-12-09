@@ -33,13 +33,13 @@ impl PermissionMode {
 
     /// Whether entering this mode needs an explicit /mode plus a confirm. Both
     /// modes cycle with one key (no confirm); Auto is safe today because it
-    /// still asks for destructive ops.
+    /// still asks for destructive operations.
     pub fn requires_confirm(self) -> bool {
         false
     }
 
     /// The sandbox stays on in every mode. Auto skips approval only for safe
-    /// ops; it never disables the fence. Always true; consulted by GuardedTool
+    /// operations; it never disables the fence. Always true; consulted by GuardedTool
     /// so a future relax call cannot weaken it.
     pub fn sandbox_mandatory(self) -> bool {
         true

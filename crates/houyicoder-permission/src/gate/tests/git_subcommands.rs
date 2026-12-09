@@ -7,9 +7,10 @@ use crate::rule::RuleContent;
 use std::sync::Arc;
 
 #[test]
-fn test_git_ops_asks_default() {
-    // Dangerous-but-recoverable local git history ops Ask by default (the human
-    // checkpoint). git status / git log are not checkpoint ops and Allow.
+fn test_git_subcommands_ask_default() {
+    // Dangerous-but-recoverable local git history subcommands Ask by default
+    // (the human checkpoint). git status / git log are not checkpoint
+    // subcommands and Allow.
     let g = DefaultModeGate::with_mode(PermissionMode::Auto);
     for cmd in [
         "git commit -m x",
@@ -25,15 +26,16 @@ fn test_git_ops_asks_default() {
     for cmd in ["git status", "git log --oneline", "git diff"] {
         assert!(
             g.decide(&bash_req(cmd)).outcome() == Outcome::Allow,
-            "`{cmd}` should Allow (not a checkpoint op)"
+            "`{cmd}` should Allow (not a checkpoint subcommand)"
         );
     }
 }
 
 #[test]
-fn test_git_ops_off_allows() {
+fn test_git_subcommands_off_allow() {
     // Disabling the git-checkpoint builtin rules (the /permission toggle) lets
-    // git history ops fall through to the mode default, which Allows in Auto.
+    // git history subcommands fall through to the mode default, which Allows
+    // in Auto.
     let g = DefaultModeGate::with_mode(PermissionMode::Auto);
     g.set_git_checkpoint_enabled(false);
     assert!(matches!(
@@ -49,9 +51,9 @@ fn test_git_ops_off_allows() {
 #[test]
 fn test_git_session_consent_skips() {
     // A session-scope allow rule for "git commit" shadows the builtin ask rule
-    // for that subcommand this session; other git history ops still Ask. The
-    // consent is command-level (prefix), not exact-args, so a different commit
-    // message still matches.
+    // for that subcommand this session; other git history subcommands still
+    // Ask. The consent is command-level (prefix), not exact-args, so a
+    // different commit message still matches.
     let g = DefaultModeGate::with_mode(PermissionMode::Auto);
     g.add_rule(
         Rule::with_content(
@@ -75,8 +77,8 @@ fn test_git_session_consent_skips() {
 
 #[test]
 fn test_git_wrapped_interpreter_asks() {
-    // A git history op wrapped in an interpreter (bash -c "git commit") is
-    // unwrapped and caught by the detection validator — the builtin prefix
+    // A git history subcommand wrapped in an interpreter (bash -c "git commit")
+    // is unwrapped and caught by the detection validator — the builtin prefix
     // rule only matches the direct form, so the wrapped form needs detection.
     let g = DefaultModeGate::with_mode(PermissionMode::Auto);
     assert!(matches!(
@@ -88,7 +90,8 @@ fn test_git_wrapped_interpreter_asks() {
 #[test]
 fn test_git_allow_rule_skips() {
     // An explicit durable Allow rule for git commit shadows the builtin ask
-    // (last-match wins); a different git op without a matching rule still Asks.
+    // (last-match wins); a different git subcommand without a matching rule
+    // still Asks.
     let g = DefaultModeGate::with_mode(PermissionMode::Auto);
     g.add_rule(
         Rule::with_content(
@@ -156,7 +159,7 @@ fn test_git_discard_forms_ask() {
             "{cmd} should Ask (discard form)"
         );
     }
-    // Switches + non-destructive ops Allow.
+    // Switches + non-destructive subcommands Allow.
     for cmd in ["git checkout main", "git switch feature", "git status"] {
         assert!(
             g.decide(&bash_req(cmd)).outcome() == Outcome::Allow,

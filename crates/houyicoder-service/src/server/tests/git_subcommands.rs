@@ -1,5 +1,5 @@
 //! Tests for the git-checkpoint consent rule classification (session-scoped
-//! for git ops, durable otherwise) + the ask-before-git toggle reply.
+//! for git subcommands, durable otherwise) + the ask-before-git toggle reply.
 //! Extracted from server.rs to keep the file under the size gate.
 
 use super::super::Server;
@@ -36,7 +36,7 @@ fn server_with_gate() -> (Server, Arc<DefaultModeGate>) {
 }
 
 #[test]
-fn test_git_ops_query_set() {
+fn test_git_subcommands_query_set() {
     let (server, _gate) = server_with_gate();
     // Query: default on.
     assert!(matches!(
@@ -99,7 +99,7 @@ fn test_git_consent_skips_rule() {
     assert_eq!(
         durable(&gate),
         0,
-        "git op consent stays session-scoped, no durable rule"
+        "git subcommand consent stays session-scoped, no durable rule"
     );
     // A non-git command takes the durable-rule path (contrast).
     server

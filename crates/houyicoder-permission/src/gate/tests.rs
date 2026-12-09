@@ -33,7 +33,7 @@ mod containment_axes;
 #[cfg(test)]
 mod egress;
 #[cfg(test)]
-mod git_ops;
+mod git_subcommands;
 #[cfg(test)]
 mod launcher;
 #[cfg(test)]

@@ -1,0 +1,109 @@
+//! The tier a network ask carries. A call that sends local work out never
+//! auto-approves, and neither does one the read walk cannot prove only reads; a
+//! plain read stays a glance. A remembered answer or a user glance rule about a
+//! single git network call softens that call to a glance, under the same scope
+//! guards, so one remembered remote or one glance rule never covers a compound,
+//! an arbitrary host, or a destructive push.
+
+use crate::decision::{AskTier, RiskTier};
+use crate::git_safety::collect_git_ask_subcommands;
+use crate::mode::ToolRequest;
+use crate::pipeline::GateCtx;
+use crate::rule::{Effect, Rule, RuleContent};
+use crate::shell::canonical_scan;
+
+use super::egress_read::reads_network;
+use super::egress_send::egress_sends_work;
+use super::{GIT_NETWORK_SUBCOMMANDS, egress_names_external_source};
+
+/// The autonomy level for a network ask. A call that sends local work out (a
+/// push, a publish, an upload, a transfer, or a request carrying a body) never
+/// auto-approves, and neither does one the read walk cannot prove only reads. A
+/// plain read or fetch stays a glance.
+///
+/// A single git network call the user asked to glance also counts down. The
+/// guards match the remembered-subcommand waiver (one command, no explicit
+/// destination, no destructive push), so a glance rule for one remote never
+/// softens a compound, an arbitrary host, or a forced push.
+pub(super) fn egress_tier(content: &str, req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> RiskTier {
+    if subcommand_has_glance_rule(req, ctx) {
+        return RiskTier::Glance;
+    }
+    if egress_sends_work(content) || !reads_network(content) {
+        return RiskTier::Confirm;
+    }
+    RiskTier::Glance
+}
+
+/// Whether the session remembers an allow rule for this network subcommand.
+///
+/// Only a rule that names the subcommand counts. A tool-level allow says the
+/// shell may run, not that it may reach the network, so reading it here would
+/// turn one broad allow into standing egress consent.
+pub(super) fn remembered_network_subcommand(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
+    let Some(subcommand) = git_network_subcommand(ctx.content) else {
+        return false;
+    };
+    last_subcommand_rule(req, ctx, subcommand).is_some_and(|rule| rule.effect == Effect::Allow)
+}
+
+/// Whether the user set a glance ask rule on this exact git network subcommand,
+/// under the same guards the remembered-subcommand waiver uses: a single git
+/// call, no explicit destination, and no destructive push.
+///
+/// The tier check is last-match-wins by construction: rule_tier is the deciding
+/// ask rule's own level, computed the same way the effect matcher picks the
+/// winner. Requiring it to be glance means a later override that raises the
+/// subcommand to confirm is already reflected, so an earlier glance rule never
+/// softens it.
+fn subcommand_has_glance_rule(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
+    let Some(subcommand) = git_network_subcommand(ctx.content) else {
+        return false;
+    };
+    // A destructive push is held at confirm by the checkpoint validator; never
+    // soften it even if a glance rule names the bare push prefix.
+    if !collect_git_ask_subcommands(req.tool_name, ctx.content).is_empty() {
+        return false;
+    }
+    // The deciding tier must be glance (last-match-wins, so a later confirm
+    // override is already reflected), and the last rule for this subcommand is
+    // that glance ask, so a glance for another subcommand never softens this.
+    ctx.rule_tier == Some(AskTier::Glance)
+        && last_subcommand_rule(req, ctx, subcommand)
+            .is_some_and(|rule| rule.effect == Effect::Ask && rule.tier == Some(AskTier::Glance))
+}
+
+/// The last rule whose prefix names this git subcommand, or None when no rule
+/// does. The last match wins, the same order the effect matcher uses, so a later
+/// override on the same prefix decides over an earlier one.
+fn last_subcommand_rule<'a>(
+    req: &ToolRequest<'_>,
+    ctx: &'a GateCtx<'a>,
+    subcommand: &str,
+) -> Option<&'a Rule> {
+    let prefix = format!("git {subcommand}");
+    ctx.rules.iter().rev().find(|rule| {
+        rule.action.eq_ignore_ascii_case(req.tool_name)
+            && matches!(&rule.content, Some(RuleContent::Prefix(p)) if *p == prefix)
+    })
+}
+
+/// The network git subcommand a command runs when it is a single git call naming
+/// no explicit destination, or None otherwise. A remembered answer about a
+/// remote, or a glance rule keyed on the subcommand, says nothing about the other
+/// commands a compound runs or a call to an arbitrary host, so only this shape is
+/// covered.
+fn git_network_subcommand(content: &str) -> Option<&str> {
+    if egress_names_external_source(content) {
+        return None;
+    }
+    let scan = canonical_scan(content);
+    let [only] = scan.commands() else {
+        return None;
+    };
+    let (subcommand, _) = only.git_subcommand()?;
+    GIT_NETWORK_SUBCOMMANDS
+        .iter()
+        .find(|known| known.eq_ignore_ascii_case(subcommand))
+        .copied()
+}

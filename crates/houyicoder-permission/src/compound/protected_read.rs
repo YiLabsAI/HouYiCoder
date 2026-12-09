@@ -13,7 +13,8 @@ use super::{
     decode_shell_word, is_attestable, is_env_assignment, quotes_balanced, shell_word_spans,
     split_compound, strip_safe_redirects,
 };
-use crate::safety::marker_hit;
+use crate::safety::{marker_hit, verified_inline_body};
+use houyicoder_api::shell::interpreter::is_interpreter_name;
 
 /// Allowed unary file-attribute flags on test or bracket commands that inspect
 /// inode metadata without reading file bytes.
@@ -112,6 +113,14 @@ fn is_readonly_protected_segment(segment: &str) -> bool {
         && bodies.is_empty()
         && raw_copy_writes_only_scratch(segment)
     {
+        return true;
+    }
+    // An interpreter whose inline or quoted-heredoc body is a proven read-only
+    // program reads the protected path it names. The body proof rejects a
+    // credential, a control or startup path, and any write-mode open, so a
+    // memory note the body only reads is a read regardless of the multi-line
+    // spelling a one-liner carries.
+    if is_interpreter_name(cmd) && verified_inline_body(segment) {
         return true;
     }
     command_reads_only(cmd, &args, &rewritten, false)

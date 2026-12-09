@@ -246,7 +246,7 @@ fn test_git_checkpoint_specific_detail() {
         assert_eq!(
             gate.decide(&bash_req(piggybacked)).outcome(),
             Outcome::Ask,
-            "a remembered git commit rule or quoted git subcommand must never mask a git op: {piggybacked}"
+            "a remembered git commit rule or quoted git subcommand must never mask a git subcommand: {piggybacked}"
         );
     }
 }

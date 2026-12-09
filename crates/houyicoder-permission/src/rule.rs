@@ -270,7 +270,7 @@ pub fn bash_always_allow_prefix(command: &str) -> Option<String> {
 /// The git history-checkpoint subcommands that ship as builtin ask rules:
 /// each is recoverable via reflog (not destructive) and local (not egress),
 /// so they would silently Allow in Auto without a rule. A human checkpoint
-/// before commit / rebase / tag is the intent — the user sees the op before
+/// before commit / rebase / tag is the intent — the user sees the subcommand
 /// history moves. These are seeded as glance asks, not hard confirms, so the
 /// countdown resolves them: a reflog-recoverable history edit is a look, not
 /// a block. git reset is NOT here: the path-unstage form deletes nothing and

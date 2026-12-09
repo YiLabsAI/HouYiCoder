@@ -236,7 +236,7 @@ fn test_bash_prefix_compound_refused() {
 #[test]
 fn test_bash_prefix_runner_subcommand() {
     // A subcommand named like a destructive standalone command (cargo rm,
-    // git rm) is the runner's version-controlled op, not the standalone
+    // git rm) is the runner's version-controlled operation, not the standalone
     // destructive command — scope to runner+subcommand, do not refuse.
     assert_eq!(
         bash_always_allow_prefix("cargo rm unused"),

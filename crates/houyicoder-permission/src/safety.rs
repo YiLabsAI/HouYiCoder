@@ -111,7 +111,7 @@ fn reads_only(content: &str) -> bool {
 /// after the replacement must carry no redirect, substitution, pipe, or list
 /// separator: those run something the body proof never judged, so a writing
 /// redirect after an attested read is not a plain read.
-fn verified_inline_body(segment: &str) -> bool {
+pub(crate) fn verified_inline_body(segment: &str) -> bool {
     let Some(stripped) = without_read_only_code(segment) else {
         return false;
     };

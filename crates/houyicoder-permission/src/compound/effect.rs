@@ -501,12 +501,12 @@ fn scan_write_redirect_at(chars: &[char], i: usize, attestable: bool) -> Option<
     if !attestable {
         return None;
     }
-    let after_op = if chars.get(i + 1) == Some(&'>') {
+    let after_separator = if chars.get(i + 1) == Some(&'>') {
         i + 2
     } else {
         i + 1
     };
-    let (target, next_i) = read_redirect_token(chars, after_op)?;
+    let (target, next_i) = read_redirect_token(chars, after_separator)?;
     (is_temp_output_target(&target) || is_safe_workspace_redirect_target(&target)).then_some(next_i)
 }
 

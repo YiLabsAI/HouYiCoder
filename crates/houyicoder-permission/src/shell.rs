@@ -88,6 +88,22 @@ pub(crate) fn names_program(word: &str, program: &str) -> bool {
     program_name(word).eq_ignore_ascii_case(program_name(program))
 }
 
+/// Whether one shell word is a long option whose name is an unambiguous
+/// abbreviation of the given option. Git parses long options by unique prefix,
+/// so --del, --dele, and --delete all name --delete, and even --de does. The
+/// value glued after an equals is dropped before the comparison, so
+/// --delete=main matches the --delete option. A prefix this short can also name
+/// a different option, but git then rejects the word as ambiguous and the
+/// command never runs, so matching it here only ever over-asks.
+pub(crate) fn long_option_matches(word: &str, option: &str) -> bool {
+    let Some(rest) = word.strip_prefix("--") else {
+        return false;
+    };
+    let name = rest.split('=').next().unwrap_or(rest);
+    let option = option.trim_start_matches('-');
+    !name.is_empty() && name.len() <= option.len() && option.starts_with(name)
+}
+
 /// One program invocation, as the words the shell hands the program.
 pub(crate) struct ShellCommand {
     words: Vec<String>,
@@ -270,7 +286,7 @@ fn runs_written_script(content: &str, commands: &[ShellCommand]) -> bool {
         runs_script_file(command)
             && script_operands(command)
                 .into_iter()
-                .any(|op| matches_written(&op))
+                .any(|operand| matches_written(&operand))
     })
 }
 

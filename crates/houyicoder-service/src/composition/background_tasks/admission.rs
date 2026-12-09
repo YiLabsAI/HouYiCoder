@@ -126,7 +126,7 @@ pub(super) fn normalize_command(command: &str) -> String {
         let mut idx = 0;
         while idx < tokens.len() {
             let tok = tokens[idx];
-            if is_output_redirect_op(tok) {
+            if is_output_redirect(tok) {
                 if tokens
                     .get(idx + 1)
                     .is_some_and(|next| !matches!(*next, "&&" | "||" | ";" | "|"))
@@ -165,7 +165,7 @@ pub(super) fn normalize_command(command: &str) -> String {
     normalized_lines.join("\n")
 }
 
-fn is_output_redirect_op(tok: &str) -> bool {
+fn is_output_redirect(tok: &str) -> bool {
     matches!(tok, ">" | ">>" | "1>" | "1>>" | "2>" | "2>>" | "&>" | "&>>")
 }
 

@@ -337,7 +337,7 @@ fn writes_output(cmd: &str, segment: &str) -> bool {
     }
 }
 
-/// Whether one argument of uniq names a path rather than an option. A lone
+/// Whether one argument of uniq names a path rather than an option. A single
 /// dash stands for standard input, so it is a path argument too.
 fn is_path_arg(arg: &str) -> bool {
     arg == "-" || !arg.starts_with('-')
@@ -627,6 +627,13 @@ pub(super) fn find_matching_paren(chars: &[char], open: usize) -> Option<usize> 
 /// trailing host and command, is not a plain keepalive and lets the value stay
 /// unread.
 pub(crate) fn is_safe_ssh_keepalive(value: &str) -> bool {
+    // A shell expansion, a command substitution, or any separator in the value
+    // runs or splits something the scan never read, so any such character
+    // refuses the whole value outright. This runs before the token walk so a
+    // value like ssh -o ServerAliveInterval=$(curl ...) cannot slip through.
+    if value.contains(['$', '`', '(', ')', '\\', ';', '|', '&', '<', '>']) {
+        return false;
+    }
     let tokens: Vec<&str> = value
         .trim_matches(|c| c == '\'' || c == '"')
         .split_whitespace()
@@ -640,34 +647,52 @@ pub(crate) fn is_safe_ssh_keepalive(value: &str) -> bool {
     let mut index = 0;
     while index < rest.len() {
         let token = rest[index];
-        match token {
-            "-o" => {
-                let Some(option) = rest.get(index + 1) else {
-                    return false;
-                };
-                let lower = option.to_ascii_lowercase();
-                // A keepalive option is a name=value setting; a proxy or a
-                // command-spawning option is not.
-                if lower.contains("proxycommand")
-                    || lower.contains("localcommand")
-                    || lower.contains("permitlocalcommand")
-                    || lower.contains("match")
-                {
-                    return false;
+        // The only allowed flags are the address-family selectors, which reach
+        // no external program. Everything else must be an -o name=value option
+        // from the keepalive allowlist, in either the spaced or the glued
+        // spelling.
+        if token == "-4" || token == "-6" {
+            index += 1;
+            continue;
+        }
+        let option = if token == "-o" {
+            match rest.get(index + 1) {
+                Some(next) => {
+                    index += 2;
+                    *next
                 }
-                if !lower.contains('=') {
-                    return false;
-                }
-                index += 2;
+                None => return false,
             }
-            // These take a value the keepalive could carry, but each also opens
-            // a forward or runs a command, so the call is held.
-            "-L" | "-R" | "-D" | "-W" | "-E" | "-F" | "-I" | "-J" => return false,
-            _ if token.starts_with('-') => index += 1,
-            // A bare word after the options is a host or a remote command, not
-            // part of a keepalive setting.
-            _ => return false,
+        } else if let Some(glued) = token.strip_prefix("-o") {
+            index += 1;
+            glued
+        } else {
+            // Any other flag, or a bare word (a host or a remote command), is
+            // not a plain keepalive, so the value stays unread.
+            return false;
+        };
+        if !is_keepalive_setting(option) {
+            return false;
         }
     }
     true
+}
+
+/// Whether one -o option is a plain connection-tuning keepalive. The key must be
+/// on a short allowlist and the value must be a bare number or yes/no, so an
+/// option that runs an external program, redirects a host, or loads a provider
+/// never passes.
+fn is_keepalive_setting(option: &str) -> bool {
+    let option = option.trim_matches(|c| c == '\'' || c == '"');
+    let Some((key, value)) = option.split_once('=') else {
+        return false;
+    };
+    let value = value.to_ascii_lowercase();
+    let numeric = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit());
+    let boolean = matches!(value.as_str(), "yes" | "no");
+    match key.to_ascii_lowercase().as_str() {
+        "serveraliveinterval" | "serveralivecountmax" | "connecttimeout" => numeric,
+        "tcpkeepalive" | "batchmode" => boolean,
+        _ => false,
+    }
 }

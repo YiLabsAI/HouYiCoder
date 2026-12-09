@@ -165,10 +165,10 @@ pub(crate) fn durable_grant(
         // no destination of its own: remembering a configured remote must not
         // cover a later call to an arbitrary host.
         if !houyicoder_permission::egress_names_external_source(&command)
-            && let Some(op) = houyicoder_permission::egress_remote_op(&command)
+            && let Some(subcommand) = houyicoder_permission::egress_remote_subcommand(&command)
             && let Ok(rule) = Rule::with_content(
                 tool_name,
-                RuleContent::Prefix(format!("git {op}")),
+                RuleContent::Prefix(format!("git {subcommand}")),
                 Effect::Allow,
             )
         {
@@ -184,7 +184,7 @@ pub(crate) fn durable_grant(
     // for this session only: the approval is about one commit, not about every
     // future one.
     let command = houyicoder_permission::input_content(tool_name, Some(input));
-    if let Some(git_cmd) = houyicoder_permission::classify_git_op(tool_name, &command) {
+    if let Some(git_cmd) = houyicoder_permission::classify_git_subcommand(tool_name, &command) {
         if matches!(git_cmd, "commit" | "rebase" | "reset" | "tag")
             && let Ok(rule) = Rule::with_content(
                 "bash",

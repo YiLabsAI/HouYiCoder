@@ -7,7 +7,8 @@
 //!   trigger in core is the backstop). Stays conservative to avoid
 //!   over-asking on branch switches.
 //! - snapshot (core, agent::git_safety::git_snapshot_form): AGGRESSIVE — any
-//!   git op that MAY touch the working tree triggers a pre-run CoW snapshot.
+//!   git subcommand that MAY touch the working tree triggers a pre-run CoW
+//!   snapshot.
 //!   A false positive is one free snapshot (silent); a false negative is
 //!   permanent data loss. The static matcher cannot tell a branch name from a
 //!   file path, so the snapshot side treats any single-path checkout as a
@@ -21,7 +22,7 @@
 
 use houyicoder_api::tool::is_shell_tool;
 
-use crate::shell::canonical_scan;
+use crate::shell::{ShellCommand, canonical_scan, long_option_matches};
 
 /// The git subcommand word for a discard form, for session-scoped consent.
 /// Returns None for a non-discard (a branch switch, an unstage, a stash save,
@@ -96,12 +97,21 @@ pub(crate) fn git_discard_consent_word(sub: &str, args: &[&str]) -> Option<&'sta
             // plain push only appends to, so they take the same discard
             // handling and are never waived by a remembered plain push.
             let destructive = args.iter().any(|a| {
+                // --force, --force-with-lease, and --force-if-includes all
+                // share the prefix; their abbreviations (--for, --forc) are
+                // ambiguous among the three and git rejects them, so the
+                // exact prefix covers every accepted spelling.
                 a.starts_with("--force")
                     || *a == "-f"
-                    || a.starts_with("--mirror")
-                    || a.starts_with("--prune")
-                    || a.starts_with("--delete")
+                    || long_option_matches(a, "mirror")
+                    || long_option_matches(a, "prune")
+                    || long_option_matches(a, "delete")
                     || *a == "-d"
+                    // A clustered short flag such as -fu or -uf forces too: the
+                    // f is not a word of its own, so the exact -f test misses it.
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && (a[1..].contains('f') || a[1..].contains('d')))
                     || a.starts_with('+')
                     || a.starts_with(':')
             });
@@ -115,8 +125,9 @@ pub(crate) fn git_discard_consent_word(sub: &str, args: &[&str]) -> Option<&'sta
     Some(word)
 }
 
-/// Detect git ops that warrant a human checkpoint: the history-rewriting
-/// ops (commit / rebase / reset / tag) AND the argument-aware discard forms.
+/// Detect git subcommands that warrant a human checkpoint: the
+/// history-rewriting ones (commit / rebase / reset / tag) AND the
+/// argument-aware discard forms.
 /// These are neither destructive (recoverable via reflog) nor egress (local),
 /// so they fall through the other gates and would otherwise silently Allow in
 /// Auto. Returns the matched git subcommand word (for session-scoped consent)
@@ -126,7 +137,9 @@ pub(crate) fn git_discard_consent_word(sub: &str, args: &[&str]) -> Option<&'sta
 /// matcher, so the clear-cut forms are pinned by a drift vector both copies
 /// share.
 pub(crate) fn should_ask_before_git(tool_name: &str, content: &str) -> Option<&'static str> {
-    collect_git_ask_ops(tool_name, content).into_iter().next()
+    collect_git_ask_subcommands(tool_name, content)
+        .into_iter()
+        .next()
 }
 
 /// Whether a git reset only restores paths in the index rather than moving the
@@ -160,7 +173,7 @@ fn is_path_unstage(args: &[&str]) -> bool {
 /// runs. Words are already decoded and quoting resolved, and the subcommand
 /// keeps its case: git's branch delete has a safe spelling and a forced one,
 /// and they differ only by the case of a single letter.
-pub(crate) fn collect_git_ask_ops(tool_name: &str, content: &str) -> Vec<&'static str> {
+pub(crate) fn collect_git_ask_subcommands(tool_name: &str, content: &str) -> Vec<&'static str> {
     if !is_shell_tool(tool_name) {
         return Vec::new();
     }
@@ -168,7 +181,7 @@ pub(crate) fn collect_git_ask_ops(tool_name: &str, content: &str) -> Vec<&'stati
         return Vec::new();
     }
     let scan = canonical_scan(content);
-    let mut ops = Vec::new();
+    let mut subcommands = Vec::new();
     for command in scan.commands() {
         let Some((sub, args)) = command.git_subcommand() else {
             continue;
@@ -195,10 +208,65 @@ pub(crate) fn collect_git_ask_ops(tool_name: &str, content: &str) -> Vec<&'stati
             _ => git_discard_consent_word(&sub_lower, &args),
         };
         if let Some(word) = matched {
-            ops.push(word);
+            subcommands.push(word);
         }
     }
-    ops
+    subcommands
+}
+
+/// Whether a git invocation sets, on its own command line, a configuration
+/// value that renames the remote it talks to or the program that runs the
+/// transfer. A -c or --config setting such as remote.origin.url=evil or
+/// core.sshCommand=... points the call at a destination or transport the user
+/// never configured, and the subcommand scan steps over the -c pair, so the
+/// subcommand match alone cannot see it.
+pub(crate) fn git_config_names_external_source(command: &ShellCommand) -> bool {
+    let args = command.args();
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        let setting = if word == "-c" {
+            index += 2;
+            match args.get(index - 1) {
+                Some(value) => value.as_str(),
+                None => return false,
+            }
+        } else if let Some(glued) = word.strip_prefix("-c") {
+            // A clustered -c is not valid for git, but a glued setting such as
+            // -cfoo=bar is still a config override if it appears.
+            if glued.is_empty() {
+                index += 1;
+                continue;
+            }
+            index += 1;
+            glued
+        } else if let Some(rest) = word.strip_prefix("--config=") {
+            index += 1;
+            rest
+        } else if word == "--config" {
+            index += 2;
+            match args.get(index - 1) {
+                Some(value) => value.as_str(),
+                None => return false,
+            }
+        } else {
+            index += 1;
+            continue;
+        };
+        let key = setting
+            .split('=')
+            .next()
+            .unwrap_or(setting)
+            .to_ascii_lowercase();
+        if key.starts_with("remote.")
+            || key.starts_with("url.")
+            || key == "core.sshcommand"
+            || key == "core.gitproxy"
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

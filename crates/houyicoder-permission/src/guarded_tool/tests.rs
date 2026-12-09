@@ -89,7 +89,7 @@ fn test_manual_asks_before_destructive() {
 #[test]
 fn test_auto_asks_destructive_tool() {
     // Auto still asks for a tool that declares it needs approval (the
-    // recoverable invariant, not a blanket skip, governs destructive ops).
+    // recoverable invariant, not a blanket skip, governs destructive operations).
     let (_inner, tool) = guarded(PermissionMode::Auto);
     assert!(tool.requires_approval());
 }
