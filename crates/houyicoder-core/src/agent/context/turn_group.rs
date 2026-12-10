@@ -520,7 +520,7 @@ fn materialize_result(
         assembly_id: walk.scope.id,
         mutating: walk.scope.mutating,
     };
-    materialize_block(output, walk.backend, walk.policy, &ctx)
+    materialize_block(output, &events[i].id, walk.backend, walk.policy, &ctx)
 }
 
 #[cfg(test)]

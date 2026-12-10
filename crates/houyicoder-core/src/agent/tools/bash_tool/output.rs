@@ -357,7 +357,16 @@ pub(super) fn bound_bash_output(
                 kept_note(kept, stopped)
             )
         };
-        return (format!("{body}{suffix}"), String::new());
+        // The kept streams hold the full bytes, but the failure a build
+        // prints last must reach the model without a read it may never
+        // make: keep a bounded stderr tail beside the stdout head and
+        // tail. A direct shell result keeps its display contract instead.
+        let stderr_tail = if is_user_shell {
+            String::new()
+        } else {
+            tail_chars(&stderr, BASH_TAIL_CHARS)
+        };
+        return (format!("{body}{suffix}"), stderr_tail);
     }
     // No capture holds the bytes (a legacy session, or the host supplied no
     // capture source). Keep the result bounded with the head and tail and say
@@ -440,9 +449,9 @@ fn head_tail_chars(s: &str, head_chars: usize, tail_chars_n: usize) -> String {
 }
 
 /// The line that points the model at the streams the capture kept, named the
-/// way the recall tool lists them: the call id and the stream. Stderr left the
-/// model view with the truncation and rides in the same note, so a reader who
-/// only sees this line still knows both streams survived.
+/// way the recall tool lists them: the call id and the stream. A bounded
+/// stderr tail rides in the same view, so a reader who only sees this note
+/// still knows both streams survived.
 fn kept_note(kept: &[String], stopped: Option<CaptureStopReason>) -> String {
     let names = kept.join(" and ");
     match stopped {

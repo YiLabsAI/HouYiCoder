@@ -12,6 +12,7 @@ use crate::agent::cache_liveness::{CACHE_TTL_MS, CacheLivenessRetentionPolicy, C
 use houyicoder_context::ContextError;
 use houyicoder_context::SessionEvent;
 use houyicoder_context::{CheckpointId, EventId, SessionId, SessionLogEntry};
+use houyicoder_protocol::result_catalog::stored_result_id;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -139,6 +140,7 @@ fn test_rehydrate_3tier_not_unconditional() {
     let ctx = ctx_at(0);
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -150,6 +152,7 @@ fn test_rehydrate_3tier_not_unconditional() {
     let ctx = ctx_at(3);
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -169,6 +172,7 @@ fn test_rehydrate_3tier_not_unconditional() {
     let ctx = ctx_at(10);
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -206,6 +210,7 @@ fn test_rehydrate_3tier_not_unconditional() {
     };
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -246,13 +251,19 @@ fn test_summarize_without_preview_marker() {
     };
     let out = materialize_block(
         &marker_no_preview,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
     );
     assert_eq!(
-        out, marker_no_preview,
-        "no preview => pointer form, no retrieval"
+        out.get("block_ref").and_then(|v| v.as_str()),
+        Some(hash.0.as_str()),
+        "no preview => pointer form keeping the block address: {out}"
+    );
+    assert!(
+        out.get("id").and_then(|v| v.as_str()).is_some(),
+        "the pointer names the read: {out}"
     );
     assert_eq!(backend.gets(), 0, "no block_get without a preview");
 }
@@ -273,6 +284,7 @@ fn test_materialize_field_restores() {
     let ctx = age_ctx(0);
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &AgeRetentionPolicy::default(),
         &ctx,
@@ -306,6 +318,7 @@ fn test_materialize_field_summarize() {
     let ctx = age_ctx(3); // 2 <= age < 6 → Summarize
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &AgeRetentionPolicy::default(),
         &ctx,
@@ -343,6 +356,7 @@ fn test_materialize_field_evict() {
     let ctx = age_ctx(6); // age >= 6 → Evict
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &AgeRetentionPolicy::default(),
         &ctx,
@@ -382,6 +396,7 @@ fn test_materialize_top_level_compat() {
     let ctx = age_ctx(0);
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &AgeRetentionPolicy::default(),
         &ctx,
@@ -739,6 +754,7 @@ fn test_holds_decision_while_alive() {
     };
     let out1 = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -760,6 +776,7 @@ fn test_holds_decision_while_alive() {
     };
     let out2 = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -793,6 +810,7 @@ fn test_miss_recomputes_aggressively() {
     };
     let _out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -811,6 +829,7 @@ fn test_miss_recomputes_aggressively() {
     };
     let held = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -834,6 +853,7 @@ fn test_miss_recomputes_aggressively() {
     };
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &ctx,
@@ -955,6 +975,7 @@ fn test_views_only_on_request() {
     };
     drop(materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &measuring,
@@ -967,6 +988,7 @@ fn test_views_only_on_request() {
     let requesting = budget_ctx(3);
     drop(materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &requesting,
@@ -996,15 +1018,224 @@ fn test_pointer_form_recorded() {
 
     let out = materialize_block(
         &marker,
+        &EventId::new(),
         Some(&backend as &dyn ContextBackend),
         &policy,
         &budget_ctx(1),
     );
-    assert_eq!(out, marker, "the pointer is what reaches the model");
+    assert_eq!(
+        out.get("block_ref").and_then(|v| v.as_str()),
+        Some(hash.0.as_str()),
+        "the pointer is what reaches the model: {out}"
+    );
+    assert!(
+        out.get("preview").is_none(),
+        "the pointer carries no preview: {out}"
+    );
     let taken = views.take();
     assert_eq!(
         taken[0].1[0].form,
         ViewForm::Evict,
         "the record names the form carried, not the decision taken"
+    );
+}
+
+/// A retention context at one age, for the serving tests.
+fn tier_ctx(age: u32) -> RetentionContext<'static> {
+    RetentionContext {
+        age_in_turns: age,
+        is_superseded: false,
+        block_ref: None,
+        stored_bytes: None,
+        logged_result_tokens: None,
+        assembly_id: 0,
+        mutating: true,
+    }
+}
+
+/// A summarized block names the catalog id its content reads back by, and
+/// the hint carries the exact call, so one read recovers the content
+/// without listing first.
+#[test]
+fn test_summarize_names_read_id() {
+    let backend = CountingBackend::new();
+    let big = serde_json::json!({"out": "x".repeat(300)});
+    let hash = pollster::block_on(backend.block_put(serde_json::to_vec(&big).unwrap())).unwrap();
+    let marker = marker_with_preview(&hash.0, "first 200 chars...");
+    let event = EventId::new();
+    let policy = AgeRetentionPolicy::default();
+    let out = materialize_block(
+        &marker,
+        &event,
+        Some(&backend as &dyn ContextBackend),
+        &policy,
+        &tier_ctx(3),
+    );
+    let id = stored_result_id(&event.to_string(), "");
+    assert_eq!(
+        out.get("id").and_then(|v| v.as_str()),
+        Some(id.as_str()),
+        "the served form names the catalog id its content reads back by: {out}"
+    );
+    let hint = out
+        .get("hint")
+        .and_then(|v| v.as_str())
+        .expect("the served form carries a hint");
+    assert!(
+        hint.contains(id.as_str()),
+        "the hint names the exact catalog id: {hint}"
+    );
+    assert!(
+        hint.contains("conversation_search"),
+        "the hint names the read tool: {hint}"
+    );
+}
+
+/// An evicted block keeps only the pointer, and the pointer names the read
+/// that recovers the content the same way a summary does.
+#[test]
+fn test_evict_names_read_id() {
+    let backend = CountingBackend::new();
+    let big = serde_json::json!({"out": "x".repeat(300)});
+    let hash = pollster::block_on(backend.block_put(serde_json::to_vec(&big).unwrap())).unwrap();
+    let marker = marker_with_preview(&hash.0, "first 200 chars...");
+    let event = EventId::new();
+    let policy = AgeRetentionPolicy::default();
+    let out = materialize_block(
+        &marker,
+        &event,
+        Some(&backend as &dyn ContextBackend),
+        &policy,
+        &tier_ctx(10),
+    );
+    let id = stored_result_id(&event.to_string(), "");
+    assert_eq!(
+        out.get("evicted").and_then(|v| v.as_bool()),
+        Some(true),
+        "old result evicts: {out}"
+    );
+    assert_eq!(
+        out.get("id").and_then(|v| v.as_str()),
+        Some(id.as_str()),
+        "the evicted pointer names the catalog id: {out}"
+    );
+    let hint = out
+        .get("hint")
+        .and_then(|v| v.as_str())
+        .expect("the pointer carries a hint");
+    assert!(
+        hint.contains("conversation_search") && hint.contains(id.as_str()),
+        "the pointer's hint names the exact call: {hint}"
+    );
+}
+
+/// A field-level marker names the field's own catalog id, and the
+/// envelope's other keys stay inline.
+#[test]
+fn test_field_names_read_id() {
+    let backend = CountingBackend::new();
+    let big = serde_json::json!("y".repeat(400));
+    let hash = pollster::block_on(backend.block_put(serde_json::to_vec(&big).unwrap())).unwrap();
+    let output = serde_json::json!({
+        "stdout": {
+            "block_ref": hash.0,
+            "preview": "yyyy...",
+            "hint": "large output compacted; search the conversation to read it",
+        },
+        "exit_code": 1,
+    });
+    let event = EventId::new();
+    let policy = AgeRetentionPolicy::default();
+    let out = materialize_block(
+        &output,
+        &event,
+        Some(&backend as &dyn ContextBackend),
+        &policy,
+        &tier_ctx(3),
+    );
+    let id = stored_result_id(&event.to_string(), "stdout");
+    assert_eq!(
+        out["stdout"].get("id").and_then(|v| v.as_str()),
+        Some(id.as_str()),
+        "the field's served form names its own catalog id: {out}"
+    );
+    assert_eq!(
+        out.get("exit_code").and_then(|v| v.as_i64()),
+        Some(1),
+        "the envelope's other keys stay inline: {out}"
+    );
+}
+
+/// An old marker without a preview falls back to the pointer form, and the
+/// pointer names the read rather than repeating a hint that does not say
+/// how to call it.
+#[test]
+fn test_old_pointer_names_read() {
+    let backend = CountingBackend::new();
+    let big = serde_json::json!({"out": "z".repeat(300)});
+    let hash = pollster::block_on(backend.block_put(serde_json::to_vec(&big).unwrap())).unwrap();
+    let marker = serde_json::json!({
+        "block_ref": hash.0,
+        "hint": "large output compacted; search the conversation to read it",
+    });
+    let event = EventId::new();
+    let policy = AgeRetentionPolicy::default();
+    let out = materialize_block(
+        &marker,
+        &event,
+        Some(&backend as &dyn ContextBackend),
+        &policy,
+        &tier_ctx(3),
+    );
+    let id = stored_result_id(&event.to_string(), "");
+    assert_eq!(
+        out.get("block_ref").and_then(|v| v.as_str()),
+        Some(hash.0.as_str()),
+        "the pointer keeps the block address: {out}"
+    );
+    assert_eq!(
+        out.get("id").and_then(|v| v.as_str()),
+        Some(id.as_str()),
+        "the pointer names the catalog id: {out}"
+    );
+    let hint = out
+        .get("hint")
+        .and_then(|v| v.as_str())
+        .expect("the pointer carries a hint");
+    assert!(
+        hint.contains("conversation_search") && hint.contains(id.as_str()),
+        "the pointer's hint names the exact call: {hint}"
+    );
+    assert_eq!(backend.gets(), 0, "the pointer pays no retrieval");
+}
+
+/// A block the backend cannot read stays an explicit unavailable marker: it
+/// names no read call, because a read of the same block cannot work either.
+#[test]
+fn test_unreadable_block_stays_explicit() {
+    let backend = CountingBackend::new();
+    let marker = marker_with_preview(&"0".repeat(64), "preview of the lost block");
+    let event = EventId::new();
+    let policy = AgeRetentionPolicy::default();
+    let out = materialize_block(
+        &marker,
+        &event,
+        Some(&backend as &dyn ContextBackend),
+        &policy,
+        &tier_ctx(0),
+    );
+    assert_eq!(
+        out.get("unavailable").and_then(|v| v.as_bool()),
+        Some(true),
+        "an unreadable block is typed unavailable: {out}"
+    );
+    assert!(
+        out.get("reason").and_then(|v| v.as_str()).is_some(),
+        "the marker says why the content is unreachable: {out}"
+    );
+    let rendered = out.to_string();
+    assert!(
+        !rendered.contains("\"op\""),
+        "the marker offers no read that cannot work: {out}"
     );
 }

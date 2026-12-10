@@ -377,3 +377,121 @@ async fn test_user_shell_skips_isolate() {
         "no block_ref marker on a direct-shell result"
     );
 }
+
+/// A large text result whose evidence sits at its end keeps that evidence in
+/// the marker's preview: a build prints the failure last, and a head-only
+/// preview makes the model pay a read just to learn the work failed.
+#[tokio::test]
+async fn test_preview_keeps_tail_evidence() {
+    let p = Arc::new(FakeProvider::text("done"));
+    let runner = runner_with(p, ToolRegistry::new());
+    let session = SessionId::new();
+    runner
+        .store()
+        .append(new_event(
+            session,
+            SessionEvent::ToolCall {
+                call_id: "ct".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({}),
+            },
+        ))
+        .await
+        .unwrap();
+    let mut text = "compiling crate\n".repeat(2_500);
+    text.push_str("error[E0308]: mismatched types\n");
+    runner
+        .append_tool_result(
+            session,
+            "ct".into(),
+            "bash",
+            serde_json::json!({"stdout": text}),
+            0,
+        )
+        .await
+        .unwrap();
+    let events = runner.store().replay(session).await.unwrap();
+    let tr = events
+        .iter()
+        .find(|e| matches!(&e.event, SessionEvent::ToolResult { call_id, .. } if call_id == "ct"))
+        .expect("tool result appended");
+    let SessionEvent::ToolResult { output, .. } = &tr.event else {
+        unreachable!()
+    };
+    let preview = output["stdout"]
+        .get("preview")
+        .and_then(|v| v.as_str())
+        .expect("the field marker carries a preview");
+    assert!(
+        preview.contains("error[E0308]"),
+        "the preview keeps the tail evidence: {preview}"
+    );
+}
+
+/// Escape-dense content keeps the marker bounded after serialization: the
+/// preview volume is a character budget, and the escaped form must still
+/// leave the marker smaller than the payload it replaces while the
+/// envelope's other keys stay inline.
+#[tokio::test]
+async fn test_escaped_preview_stays_bounded() {
+    let p = Arc::new(FakeProvider::text("done"));
+    let runner = runner_with(p, ToolRegistry::new());
+    let session = SessionId::new();
+    runner
+        .store()
+        .append(new_event(
+            session,
+            SessionEvent::ToolCall {
+                call_id: "ce".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({}),
+            },
+        ))
+        .await
+        .unwrap();
+    let mut text = "\"quoted\" \\backslash\\\n\ttabbed\n".repeat(1_200);
+    text.push_str("error: final line");
+    let payload_len = text.len();
+    runner
+        .append_tool_result(
+            session,
+            "ce".into(),
+            "bash",
+            serde_json::json!({"log": text, "exit_code": 1}),
+            0,
+        )
+        .await
+        .unwrap();
+    let events = runner.store().replay(session).await.unwrap();
+    let tr = events
+        .iter()
+        .find(|e| matches!(&e.event, SessionEvent::ToolResult { call_id, .. } if call_id == "ce"))
+        .expect("tool result appended");
+    let SessionEvent::ToolResult { output, .. } = &tr.event else {
+        unreachable!()
+    };
+    let preview = output["log"]
+        .get("preview")
+        .and_then(|v| v.as_str())
+        .expect("the field marker carries a preview");
+    assert!(
+        preview.contains("error: final line"),
+        "the escaped preview keeps the tail evidence: {preview}"
+    );
+    assert_eq!(
+        output.get("exit_code").and_then(|v| v.as_i64()),
+        Some(1),
+        "the envelope keeps its other keys: {output}"
+    );
+    let serialized = serde_json::to_vec(output)
+        .expect("the marker serializes")
+        .len();
+    assert!(
+        serialized < 2_000,
+        "the escaped marker stays bounded: {serialized} bytes"
+    );
+    assert!(
+        serialized < payload_len,
+        "the marker is smaller than the payload it replaces: {serialized} < {payload_len}"
+    );
+}

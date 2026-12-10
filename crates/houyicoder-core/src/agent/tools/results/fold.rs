@@ -17,7 +17,7 @@ use houyicoder_protocol::capture_record::{
     StreamEncoding, StreamRecord, read_capture_record,
 };
 use houyicoder_protocol::result_catalog::{
-    ResultCompleteness, ResultEncoding, ResultEntry, ResultId, ResultStream,
+    ResultCompleteness, ResultEncoding, ResultEntry, ResultId, ResultStream, stored_result_id,
 };
 use serde_json::Value;
 
@@ -467,14 +467,10 @@ async fn push_stored(
             return;
         }
     };
-    let name = if field.is_empty() {
-        format!("{}:output", record.id)
-    } else {
-        format!("{}:{field}", record.id)
-    };
+    let name = stored_result_id(&record.id.to_string(), field);
     let info = folded.call(index, call_id);
     let entry = ResultEntry {
-        id: ResultId::new(name),
+        id: name,
         tool: info.map(|info| info.tool.clone()),
         command: info.and_then(|info| info.command.clone()),
         event: record.id.to_string(),

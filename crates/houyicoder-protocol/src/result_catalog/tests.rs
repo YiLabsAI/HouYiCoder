@@ -209,3 +209,16 @@ fn test_raw_marks_plain_bytes() {
     assert!(ResultEncoding::Raw.is_raw());
     assert!(!ResultEncoding::JsonStored.is_raw());
 }
+
+/// One function names a stored block for both the writer that folds it and
+/// the assembly that serves it, so the id a served hint offers is the id a
+/// read resolves. A whole-output block has no field and takes the output
+/// name; a field-level block names its field.
+#[test]
+fn test_stored_id_names_block() {
+    assert_eq!(stored_result_id("event-1", "").as_str(), "event-1:output");
+    assert_eq!(
+        stored_result_id("event-1", "stdout").as_str(),
+        "event-1:stdout"
+    );
+}

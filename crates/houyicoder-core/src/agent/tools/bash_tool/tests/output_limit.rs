@@ -56,7 +56,58 @@ fn test_over_cap_names_kept() {
         !o.contains("saved to") && !o.contains('/'),
         "a kept capture needs no workspace file: {o}"
     );
-    assert_eq!(e, "");
+    assert_eq!(e, "", "an empty stderr stays empty");
+}
+
+/// A command over the cap whose failure is printed last on stderr keeps that
+/// failure in the model's view: a build reports the error at the end, and a
+/// kept stream must not hide it behind a read the model may never make.
+#[test]
+fn test_kept_stderr_tail_survives() {
+    let stdout = "compiling crate\n".repeat(2_000);
+    let mut stderr = "warning: unused import\n".repeat(400);
+    stderr.push_str("error[E0308]: mismatched types\n");
+    let kept = vec!["call-1:stdout".to_string(), "call-1:stderr".to_string()];
+    let (_o, e) = bound_bash_output(stdout, stderr, None, &kept, false);
+    assert!(
+        e.contains("error[E0308]"),
+        "the model sees the failure the command printed last: {e}"
+    );
+}
+
+/// The stderr tail stays bounded, so a command that floods both streams
+/// cannot enlarge the model view past the cap the bound exists for.
+#[test]
+fn test_kept_stderr_stays_bounded() {
+    let stdout = "x".repeat(BASH_MAX_OUTPUT_CHARS);
+    let stderr = "e".repeat(BASH_MAX_OUTPUT_CHARS);
+    let kept = vec!["call-1:stdout".to_string(), "call-1:stderr".to_string()];
+    let (o, e) = bound_bash_output(stdout, stderr, None, &kept, false);
+    assert!(
+        e.chars().count() <= 8_000,
+        "the stderr tail stays inside its bound: {}",
+        e.chars().count()
+    );
+    assert!(
+        o.chars().count() + e.chars().count() < BASH_MAX_OUTPUT_CHARS,
+        "both ends together stay under the cap: {} + {}",
+        o.chars().count(),
+        e.chars().count()
+    );
+}
+
+/// A command the user typed at the prompt keeps its display contract: the
+/// transcript shows the bounded body, and stderr carries no extra tail.
+#[test]
+fn test_user_shell_suppresses_tail() {
+    let stdout = "x".repeat(BASH_MAX_OUTPUT_CHARS + 100);
+    let stderr = "error: boom\n".repeat(100);
+    let kept = vec!["call-1:stdout".to_string(), "call-1:stderr".to_string()];
+    let (_o, e) = bound_bash_output(stdout, stderr, None, &kept, true);
+    assert!(
+        e.is_empty(),
+        "a direct shell result keeps its display contract: {e}"
+    );
 }
 
 /// A command stopped at its budget keeps only what it printed before the

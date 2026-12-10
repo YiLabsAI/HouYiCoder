@@ -41,6 +41,14 @@ const MAX_RESTATED_ADDRESSES: usize = 64;
 /// retention layer's preview length.
 const PREVIEW_CHARS: usize = 200;
 
+/// Chars kept from the tail of an over-volume preview, so the line a build
+/// prints last stays visible. The rest of the volume is the head, less one
+/// char for the ellipsis.
+const PREVIEW_TAIL_CHARS: usize = 99;
+
+/// Chars kept from the head of an over-volume preview.
+const PREVIEW_HEAD_CHARS: usize = PREVIEW_CHARS - PREVIEW_TAIL_CHARS - 1;
+
 impl Runner {
     /// Externalize a large tool output to the CAS at the PostToolUse point.
     /// A structured result (a JSON object) externalizes only its largest
@@ -213,17 +221,23 @@ impl Runner {
     }
 }
 
-/// Build the inline preview string for a serialized output: the first
-/// PREVIEW_CHARS chars (UTF-8 lossy) with an ellipsis when truncated.
+/// Build the inline preview string for a serialized output: the first and
+/// last share of PREVIEW_CHARS with an ellipsis between, so evidence a
+/// command prints at either end stays visible without enlarging the marker.
+/// The volume is unchanged; only the split moves.
 fn preview_string(bytes: &[u8]) -> String {
     let s = String::from_utf8_lossy(bytes);
-    if s.chars().count() > PREVIEW_CHARS {
-        let truncated: String = s.chars().take(PREVIEW_CHARS).collect();
-        format!("{truncated}\u{2026}")
-    } else {
-        s.into_owned()
+    let count = s.chars().count();
+    if count <= PREVIEW_CHARS {
+        return s.into_owned();
     }
+    let head: String = s.chars().take(PREVIEW_HEAD_CHARS).collect();
+    let tail: String = s.chars().skip(count - PREVIEW_TAIL_CHARS).collect();
+    format!("{head}\u{2026}{tail}")
 }
+
+#[cfg(test)]
+mod tests;
 
 /// The largest top-level string field of a JSON object, by escaped byte
 /// length. Returns None when the object has no string field (e.g. a grep

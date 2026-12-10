@@ -11,6 +11,7 @@ use houyicoder_memory::InMemoryBackend;
 use houyicoder_platform::host::text::OutputEncoding;
 use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
 use houyicoder_protocol::extension::ToolError;
+use houyicoder_protocol::result_catalog::stored_result_id;
 use houyicoder_session::SessionStore;
 use serde_json::{Map, Value, json};
 
@@ -511,4 +512,46 @@ async fn test_failed_read_marked() {
     assert_eq!(recorded.len(), 1, "the attempt is recorded");
     assert_eq!(recorded[0].outcome, ReadOutcome::Failed);
     assert_eq!(recorded[0].bytes, 0, "nothing was delivered");
+}
+
+/// An id issued for one session does not resolve under another: the catalog
+/// folds per session, so a read is scoped to the log that issued the id.
+#[tokio::test]
+async fn test_read_rejects_other_session() {
+    let log = store();
+    let owner = SessionId::new();
+    let other = SessionId::new();
+    seed_block(&log, owner, br#"{"stdout":"kept content"}"#, Some("stdout"));
+    let event = log
+        .replay(owner)
+        .await
+        .expect("the log replays")
+        .into_iter()
+        .find_map(|entry| match entry.event {
+            SessionEvent::ToolResult { .. } => Some(entry.id.to_string()),
+            _ => None,
+        })
+        .expect("the result is logged");
+    let id = stored_result_id(&event, "stdout");
+    let catalog = SessionResultCatalog::new(Arc::clone(&log));
+    let owned = ask(
+        &catalog,
+        &*log,
+        owner,
+        json!({"op": "read", "id": id.as_str()}),
+    )
+    .await
+    .expect("the issuing session reads its own result");
+    assert!(owned.contains("kept content"), "{owned}");
+    let denied = ask(
+        &catalog,
+        &*log,
+        other,
+        json!({"op": "read", "id": id.as_str()}),
+    )
+    .await;
+    assert!(
+        denied.is_err(),
+        "another session cannot read the id: {denied:?}"
+    );
 }

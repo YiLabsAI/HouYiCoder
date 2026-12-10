@@ -52,6 +52,23 @@ impl fmt::Display for ResultId {
     }
 }
 
+/// The name a stored block answers to: the log event that owns the block and
+/// the field that was externalized, or the output as a whole when no field
+/// was named.
+///
+/// The writer that folds a marker into the catalog and the request assembly
+/// that serves the marker both name the block through this one function, so
+/// the id a served hint offers is exactly the id a read resolves. A reader
+/// still echoes the name back rather than building one; this is the host's
+/// side of the same name.
+pub fn stored_result_id(event: &str, field: &str) -> ResultId {
+    if field.is_empty() {
+        ResultId::new(format!("{event}:output"))
+    } else {
+        ResultId::new(format!("{event}:{field}"))
+    }
+}
+
 /// Which stored stream of a result a reader wants.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

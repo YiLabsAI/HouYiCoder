@@ -35,11 +35,12 @@ use std::sync::atomic::Ordering;
 
 use super::Tokenizer;
 use crate::agent::context::cas_views::CasViewState;
-use houyicoder_context::{BlockHash, ContextBackend, ContextError, ViewForm};
+use houyicoder_context::{BlockHash, ContextBackend, ContextError, EventId, ViewForm};
 use houyicoder_protocol::block_ref::BLOCK_BYTES_KEY;
 use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
 use houyicoder_protocol::block_ref::HINT_KEY;
 use houyicoder_protocol::block_ref::PREVIEW_KEY;
+use houyicoder_protocol::result_catalog::{ResultId, stored_result_id};
 use serde_json::Value;
 
 mod index;
@@ -382,9 +383,11 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
 /// key pass through unchanged. A marker with no preview field falls back to
 /// the pointer form under Summarize (the preview is the savings; without it
 /// there is nothing to summarize to, and paying a retrieval would defeat the
-/// tier).
+/// tier). The event the marker belongs to names the catalog id the served
+/// form offers, so a read can follow the hint without a listing step.
 pub(crate) fn materialize_block(
     output: &serde_json::Value,
+    event: &EventId,
     backend: Option<&dyn ContextBackend>,
     policy: &dyn RetentionPolicy,
     ctx: &RetentionContext<'_>,
@@ -393,7 +396,8 @@ pub(crate) fn materialize_block(
     // bash/grep, or old-session logs written before field-level isolation).
     // The tier replaces the whole output — these have no envelope to keep.
     if let Some(hash_str) = output.get(BLOCK_REF_KEY).and_then(|v| v.as_str()) {
-        return apply_tier(hash_str, output, backend, policy, ctx);
+        let id = stored_result_id(&event.to_string(), "");
+        return apply_tier(hash_str, output, &id, backend, policy, ctx);
     }
     // Field-level marker: a single top-level field's value is the marker
     // object (isolate_large_output externalized the largest string field so
@@ -407,12 +411,23 @@ pub(crate) fn materialize_block(
             Some((k.clone(), (hash, v.clone())))
         })
     {
-        let new_field = apply_tier(marker.0, &marker.1, backend, policy, ctx);
+        let id = stored_result_id(&event.to_string(), &field_key);
+        let new_field = apply_tier(marker.0, &marker.1, &id, backend, policy, ctx);
         let mut out = output.clone();
         out[field_key] = new_field;
         return out;
     }
     output.clone()
+}
+
+/// The hint a served form carries: the catalog id the content reads back
+/// by, so the model can recover it without a listing step. The hint names
+/// both read and search so the model picks the one that fits, rather than
+/// defaulting to a read that serves only the first page.
+fn read_hint(prefix: &str, id: &str) -> String {
+    format!(
+        "{prefix}; recover it with conversation_search results, id {id} (read for offset or line paging, search for a keyword inside)"
+    )
 }
 
 /// Apply a retention tier to a block_ref marker, returning the value that
@@ -428,6 +443,7 @@ pub(crate) fn materialize_block(
 fn apply_tier(
     hash_str: &str,
     marker: &serde_json::Value,
+    result_id: &ResultId,
     backend: Option<&dyn ContextBackend>,
     policy: &dyn RetentionPolicy,
     ctx: &RetentionContext<'_>,
@@ -505,18 +521,30 @@ fn apply_tier(
             // run the command again: the content is already in the log, and a
             // second run may not reproduce it.
             if marker.get(PREVIEW_KEY).is_some() {
+                let id = result_id.as_str();
                 let value = serde_json::json!({
                     "summarized": true,
                     PREVIEW_KEY: marker.get(PREVIEW_KEY).cloned().unwrap_or_default(),
                     BLOCK_REF_KEY: hash_str,
-                    HINT_KEY: "large output summarized; search the conversation to read it",
+                    "id": id,
+                    HINT_KEY: read_hint("large output summarized", id),
                 });
                 let size = view_size(policy, &value, recording);
                 (value, ViewForm::Summarize, size)
             } else {
                 // The pointer is what reached the model, so that is the form
-                // the record names, not the decision that chose it.
-                let value = marker.clone();
+                // the record names, not the decision that chose it. The
+                // pointer keeps the marker's own keys and gains the read
+                // the hint names.
+                let id = result_id.as_str();
+                let mut value = marker.clone();
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("id".to_string(), serde_json::json!(id));
+                    obj.insert(
+                        HINT_KEY.to_string(),
+                        serde_json::json!(read_hint("large output kept in the block store", id)),
+                    );
+                }
                 let size = view_size(policy, &value, recording);
                 (value, ViewForm::Evict, size)
             }
@@ -524,12 +552,13 @@ fn apply_tier(
         RetentionDecision::Evict => {
             // The pointer alone, typed evicted so the model can distinguish
             // "removed by policy" from "backend cannot retrieve." No
-            // retrieval; the hint names the stored result the model can
-            // search for.
+            // retrieval; the hint names the exact read that recovers it.
+            let id = result_id.as_str();
             let value = serde_json::json!({
                 BLOCK_REF_KEY: hash_str,
                 "evicted": true,
-                HINT_KEY: "large output left out of this request; search the conversation to read it",
+                "id": id,
+                HINT_KEY: read_hint("large output left out of this request", id),
             });
             let size = view_size(policy, &value, recording);
             (value, ViewForm::Evict, size)
