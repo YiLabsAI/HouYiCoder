@@ -286,11 +286,16 @@ fn command_lines(command: &str) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// The output: standard output, then standard error under a label. A record
-/// read before any output arrived falls back to its live tail.
+/// The output: standard output, then standard error, each under its label so
+/// every section announces itself on the same terms. A record read before any
+/// output arrived falls back to its live tail under an output label.
 fn output_lines(record: &BackgroundTaskDetail) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if !record.stdout.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "stdout",
+            Style::new().fg(Color::DarkGray),
+        )));
         lines.extend(
             record
                 .stdout

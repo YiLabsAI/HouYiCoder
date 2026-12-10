@@ -357,7 +357,10 @@ fn test_detail_shows_output() {
     );
     assert!(out.contains("Compiling houyicoder-tui"), "{out}");
     assert!(out.contains("Finished dev profile"), "{out}");
-    assert!(out.contains("stderr"), "{out}");
+    assert!(
+        out.contains("stdout") && out.contains("stderr"),
+        "two streams each carry a label so they stay distinguishable: {out}"
+    );
     assert!(out.contains("warning: unused variable"), "{out}");
     assert!(
         !out.contains("k to kill"),
@@ -383,6 +386,23 @@ fn test_detail_reports_ending() {
     );
     assert!(out.contains("all tests passed"), "{out}");
     assert!(!out.contains("k to kill"), "nothing left to stop: {out}");
+}
+
+/// A lone standard output stream still carries its label, so it announces
+/// itself on the same terms as the other output sections.
+#[test]
+fn test_detail_labels_stdout() {
+    let mut app = tasks_app();
+    let mut record = detail(2, BackgroundTaskStatus::Finished);
+    record.stdout = "Compiling houyicoder-tui\nFinished dev profile".into();
+    open_detail(&mut app, record);
+    let out = render_text(&app, 80, 24);
+    let label_at = out.find("stdout").expect("stdout label");
+    let text_at = out.find("Compiling houyicoder-tui").expect("output text");
+    assert!(
+        label_at < text_at,
+        "the label sits above its own lines: {out}"
+    );
 }
 
 /// A task that has not printed through the captured streams yet shows the
