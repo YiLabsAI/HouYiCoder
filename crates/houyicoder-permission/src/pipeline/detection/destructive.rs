@@ -52,9 +52,7 @@ impl Validator for DestructiveCommandValidator {
         if !should_ask_destructive(req.tool_name, ctx.content) {
             return None;
         }
-        if ctx.mode == PermissionMode::Auto
-            && scan_confines_removal_to_temp(ctx.content, &self.containment)
-        {
+        if ctx.mode == PermissionMode::Auto && temp_removal_exempt(ctx.content, &self.containment) {
             return None;
         }
         // A single command a content-scoped rule allows runs without the ask,
@@ -102,10 +100,7 @@ pub(super) fn should_ask_destructive(tool_name: &str, content: &str) -> bool {
 /// under a fence that bounds where a write lands. The exemption rests on the
 /// scan having read every command: code it cannot read rides along with a
 /// removal without being covered by it, so such a command is not exempt.
-fn scan_confines_removal_to_temp(
-    content: &str,
-    containment: &Option<Arc<dyn Containment>>,
-) -> bool {
+fn temp_removal_exempt(content: &str, containment: &Option<Arc<dyn Containment>>) -> bool {
     !canonical_scan(content).opaque_code()
         && removes_only_temp(content, writes_confined(containment))
 }

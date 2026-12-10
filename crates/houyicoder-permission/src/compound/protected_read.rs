@@ -91,7 +91,7 @@ fn is_readonly_protected_segment(segment: &str) -> bool {
             // with an undecodable word is not a provable read.
             let first = rewritten.split_whitespace().next().unwrap_or("");
             let is_copy = matches!(first, "cp" | "install" | "ln");
-            return is_copy && bodies.is_empty() && raw_copy_writes_only_scratch(&rewritten);
+            return is_copy && bodies.is_empty() && copy_targets_scratch(&rewritten);
         };
         words.push(decoded);
     }
@@ -109,9 +109,7 @@ fn is_readonly_protected_segment(segment: &str) -> bool {
     // does not write it. The destination must be provably scratch, so a copy
     // of a protected file into a location the copy could leave behind is not
     // waived.
-    if matches!(cmd, "cp" | "install" | "ln")
-        && bodies.is_empty()
-        && raw_copy_writes_only_scratch(segment)
+    if matches!(cmd, "cp" | "install" | "ln") && bodies.is_empty() && copy_targets_scratch(segment)
     {
         return true;
     }
@@ -132,7 +130,7 @@ fn is_readonly_protected_segment(segment: &str) -> bool {
 /// non-option, non-assignment word. A target-directory option puts the
 /// destination in the option's value rather than the last operand, so a copy
 /// carrying one is not proven scratch here and stays guarded.
-fn raw_copy_writes_only_scratch(segment: &str) -> bool {
+fn copy_targets_scratch(segment: &str) -> bool {
     let tokens: Vec<&str> = segment.split_whitespace().collect();
     // A target-directory option moves the destination out of the last operand
     // and into the option's value, so the last operand is then a source. Match

@@ -304,8 +304,7 @@ pub(crate) fn fold_groups_in(
         *n += 1;
         let mut stats = ToolStats::default();
         let mut git_operations: Vec<GitOperation> = Vec::new();
-        if let Some(operation) = detect_git_operation_for_call(lines, start, call_id, name, status)
-        {
+        if let Some(operation) = git_operation_from_call(lines, start, call_id, name, status) {
             git_operations.push(operation);
         } else {
             accumulate_brief(&mut stats, name, status);
@@ -329,7 +328,7 @@ pub(crate) fn fold_groups_in(
                 break;
             }
             let call_idx = i;
-            if let Some(operation) = detect_git_operation_for_call(lines, call_idx, cid, nm, st) {
+            if let Some(operation) = git_operation_from_call(lines, call_idx, cid, nm, st) {
                 git_operations.push(operation);
             } else {
                 accumulate_brief(&mut stats, nm, st);
@@ -363,7 +362,7 @@ pub(crate) fn fold_groups_in(
 /// matching result's body (raw stdout+stderr). Returns None for non-bash,
 /// non-git-operation, or active calls whose result has not landed yet (the
 /// git operation renders once the result arrives).
-fn detect_git_operation_for_call(
+fn git_operation_from_call(
     transcript: &[TranscriptLine],
     call_idx: usize,
     call_id: &str,

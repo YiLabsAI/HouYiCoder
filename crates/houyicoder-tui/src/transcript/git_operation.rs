@@ -138,7 +138,7 @@ fn find_pr_in_output(output: &str) -> Option<(u32, String)> {
 
 /// Parse a PR number from gh pr merge/close/ready text output (no URL;
 /// prints "pull request #N").
-fn parse_pr_number_from_text(output: &str) -> Option<u32> {
+fn find_pr_number(output: &str) -> Option<u32> {
     PR_NUM_FROM_TEXT_RE
         .captures(output)
         .and_then(|c| c.get(1))
@@ -200,7 +200,7 @@ pub(crate) fn detect_git_operation(command: &str, output: &str) -> GitOperation 
                     number: num,
                     action,
                 });
-            } else if let Some(num) = parse_pr_number_from_text(output) {
+            } else if let Some(num) = find_pr_number(output) {
                 operation.pr = Some(PrInfo {
                     number: num,
                     action,
