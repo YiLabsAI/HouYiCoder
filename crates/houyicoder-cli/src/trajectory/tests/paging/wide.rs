@@ -7,7 +7,7 @@ use super::*;
 /// Seed a disk log with five turns, the third carrying tool results that
 /// together span more than one page budget, so paging back across it exercises
 /// the single-turn span. Returns the store, reader, and the session id.
-fn disk_reader_wide_turn() -> (Arc<SessionStore>, SessionLogTrajectory, SessionId) {
+pub(super) fn disk_reader_wide_turn() -> (Arc<SessionStore>, SessionLogTrajectory, SessionId) {
     let root = temp_dir().join(format!("houyi_wide_turn_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
     let store = Arc::new(SessionStore::new(Box::new(
