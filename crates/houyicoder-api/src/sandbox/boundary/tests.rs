@@ -39,6 +39,18 @@ fn test_non_sibling_not_remapped() {
     assert_eq!(remap_stale_session_tmpdir(other, &current), None);
 }
 
+/// One parent spelled with the platform's other separator still names the
+/// same directory, because a rebuilt path carries the separator the platform
+/// joins components with while the other side keeps the text it was written
+/// with. Without normalizing, the comparison never matches on Windows.
+#[test]
+fn test_parent_ignores_separator() {
+    assert!(same_parent_ignoring_private(
+        Some(Path::new(r"\var\folders\xy\T")),
+        Some(Path::new("/private/var/folders/xy/T"))
+    ));
+}
+
 /// A path with a missing parent on either side cannot be a sibling, so the
 /// private-prefix comparison declines instead of treating the absence as equal.
 #[test]

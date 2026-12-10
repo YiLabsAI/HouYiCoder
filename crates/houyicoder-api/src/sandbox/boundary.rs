@@ -84,12 +84,15 @@ fn same_parent_ignoring_private(a: Option<&Path>, b: Option<&Path>) -> bool {
 
 /// The path as text with a leading /private component removed, so /private/var/x
 /// and /var/x compare equal. The comparison is textual and keeps the leading
-/// slash, since a path strip_prefix would drop the absolute root.
+/// slash, since a path strip_prefix would drop the absolute root. Backslashes
+/// are normalized first: a path rebuilt by joining components carries the
+/// separator its platform joins with, while the other side keeps the text it
+/// was written with, and the two never match as written.
 fn strip_private(path: &Path) -> String {
-    let text = path.to_string_lossy();
+    let text = path.to_string_lossy().replace('\\', "/");
     text.strip_prefix("/private/")
         .map(|rest| format!("/{rest}"))
-        .unwrap_or_else(|| text.to_string())
+        .unwrap_or(text)
 }
 
 /// Whether a directory name is the shape a session gives its temporary
