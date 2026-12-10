@@ -8,11 +8,17 @@
 use super::super::turns::FoldMode;
 use super::super::view::PageAccumulator;
 use super::{
-    DurableWatermark, MAX_READ_RETRIES, PageRead, RESIDENT_PAGES, ResidentPage,
+    ChildLeg, DurableWatermark, MAX_READ_RETRIES, PageRead, RESIDENT_PAGES, ResidentPage,
     SessionLogTrajectory, TrajectoryState, TurnPage,
 };
 use houyicoder_api::session::ChildCountBaseline;
+use houyicoder_context::SessionEvent;
+use houyicoder_tui::state::TrajectoryTurnKey;
+use houyicoder_tui::view::trajectory_pane::TrajectoryRow;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::TryRecvError;
+
+use crate::session::history::LocatedEvent;
 
 /// A page as the window keeps it: the fragment before its first turn dropped,
 /// and its rows folded once. The first page of a window has no predecessor, so
@@ -31,12 +37,170 @@ fn resident_page_with_baseline(mut source: TurnPage, baseline: ChildCountBaselin
         &events_of(&source),
         1,
         FoldMode::Summary,
-        baseline,
+        baseline.clone(),
     );
-    ResidentPage {
+    let trailing = accumulator.child_count_baseline();
+    let mut page = ResidentPage {
         source,
         accumulator,
+        turn_offsets: HashMap::new(),
+        child_legs: Vec::new(),
+        leading_baseline: baseline,
+        trailing_baseline: trailing,
+        folded_turn_count: 0,
+    };
+    build_page_meta(&mut page);
+    page
+}
+
+/// Build the lightweight metadata a page carries after its fold, then drop the
+/// raw events the fold read. The turn offsets name where each turn opens for a
+/// detail drill, the child legs name each SubagentReturn for a cross-page count
+/// adjustment, and the folded turn count replaces the raw event count a page
+/// whose first turn was cut short would miscount.
+fn build_page_meta(page: &mut ResidentPage) {
+    let rows = page.accumulator.rows();
+    let turn_keys: HashSet<String> = rows
+        .iter()
+        .filter_map(|row| match row {
+            TrajectoryRow::Turn(t) => Some(t.key.as_str().to_string()),
+            _ => None,
+        })
+        .collect();
+    let mut turn_offsets = HashMap::new();
+    let mut child_legs = Vec::new();
+    let mut turn_index = 0usize;
+    let mut turn_open = false;
+    for located in &page.source.events {
+        let id_str = located.entry.id.to_string();
+        if turn_keys.contains(&id_str) {
+            turn_offsets.insert(
+                TrajectoryTurnKey::from_opening_event(&id_str),
+                located.byte_offset,
+            );
+        }
+        match &located.entry.event {
+            SessionEvent::UserInput { .. } => {
+                if turn_open {
+                    turn_index += 1;
+                }
+                turn_open = true;
+            }
+            SessionEvent::SubagentReturn {
+                child_session_id,
+                tool_calls,
+                tool_failures,
+                ..
+            } => {
+                child_legs.push(ChildLeg {
+                    turn_index,
+                    child_session_id: child_session_id.clone(),
+                    cumulative_calls: *tool_calls,
+                    cumulative_failures: *tool_failures,
+                });
+            }
+            _ if !turn_open => {
+                turn_open = true;
+            }
+            _ => {}
+        }
     }
+    let folded_turn_count = rows
+        .iter()
+        .filter(|row| matches!(row, TrajectoryRow::Turn(_)))
+        .count();
+    page.source.events.clear();
+    page.turn_offsets = turn_offsets;
+    page.child_legs = child_legs;
+    page.folded_turn_count = folded_turn_count;
+}
+
+/// Replay a page's child legs against a new incoming baseline, adjusting each
+/// turn's tool counts so the growth reflects the new predecessor rather than
+/// the old one. Returns the trailing baseline the page leaves for its successor.
+/// A page with no child legs passes the incoming baseline through unchanged.
+fn recompute_child_counts(
+    page: &mut ResidentPage,
+    incoming: ChildCountBaseline,
+) -> ChildCountBaseline {
+    if page.child_legs.is_empty() {
+        page.leading_baseline = incoming.clone();
+        page.trailing_baseline = incoming.clone();
+        return incoming;
+    }
+    let mut old_baseline = page.leading_baseline.clone();
+    let mut new_baseline = incoming.clone();
+    for leg in &page.child_legs {
+        let (old_calls, old_fails) = old_baseline.record(
+            &leg.child_session_id,
+            leg.cumulative_calls,
+            leg.cumulative_failures,
+        );
+        let (new_calls, new_fails) = new_baseline.record(
+            &leg.child_session_id,
+            leg.cumulative_calls,
+            leg.cumulative_failures,
+        );
+        let calls_delta = new_calls as i64 - old_calls as i64;
+        let fails_delta = new_fails as i64 - old_fails as i64;
+        page.accumulator
+            .adjust_turn_counts(leg.turn_index, calls_delta, fails_delta);
+    }
+    page.leading_baseline = incoming;
+    page.trailing_baseline = new_baseline.clone();
+    new_baseline
+}
+
+/// Update a page's turn offsets and child legs from a delta the append brought,
+/// without keeping the delta's raw events. New turns and SubagentReturns the
+/// delta opened are recorded so a later cross-page adjustment or detail drill
+/// finds them.
+fn extend_meta(page: &mut ResidentPage, delta: &[LocatedEvent]) {
+    let old_count = page.folded_turn_count;
+    let mut turn_index = old_count.saturating_sub(1);
+    let mut turn_open = old_count > 0;
+    for located in delta {
+        let id_str = located.entry.id.to_string();
+        match &located.entry.event {
+            SessionEvent::UserInput { .. } => {
+                if turn_open {
+                    turn_index += 1;
+                }
+                turn_open = true;
+                page.turn_offsets.insert(
+                    TrajectoryTurnKey::from_opening_event(&id_str),
+                    located.byte_offset,
+                );
+            }
+            SessionEvent::SubagentReturn {
+                child_session_id,
+                tool_calls,
+                tool_failures,
+                ..
+            } => {
+                page.child_legs.push(ChildLeg {
+                    turn_index,
+                    child_session_id: child_session_id.clone(),
+                    cumulative_calls: *tool_calls,
+                    cumulative_failures: *tool_failures,
+                });
+            }
+            _ if !turn_open => {
+                turn_open = true;
+                page.turn_offsets.insert(
+                    TrajectoryTurnKey::from_opening_event(&id_str),
+                    located.byte_offset,
+                );
+            }
+            _ => {}
+        }
+    }
+    page.folded_turn_count = page
+        .accumulator
+        .rows()
+        .iter()
+        .filter(|row| matches!(row, TrajectoryRow::Turn(_)))
+        .count();
 }
 
 /// Give each resident page after the first the child tool-count baseline the
@@ -49,16 +213,10 @@ fn apply_child_baseline(state: &mut TrajectoryState) {
     let mut baseline = state
         .pages
         .front()
-        .map(|page| page.accumulator.child_count_baseline())
+        .map(|page| page.trailing_baseline.clone())
         .unwrap_or_default();
     for page in state.pages.iter_mut().skip(1) {
-        page.accumulator = PageAccumulator::from_events_with_baseline(
-            &events_of(&page.source),
-            1,
-            FoldMode::Summary,
-            baseline,
-        );
-        baseline = page.accumulator.child_count_baseline();
+        baseline = recompute_child_counts(page, baseline);
     }
 }
 
@@ -204,7 +362,8 @@ impl SessionLogTrajectory {
                     back.accumulator.apply(&arrived);
                     back.source.end_offset = outcome.end_offset;
                     back.source.skipped += outcome.skipped;
-                    back.source.events.extend(outcome.events);
+                    back.trailing_baseline = back.accumulator.child_count_baseline();
+                    extend_meta(back, &outcome.events);
                 }
             }
             PageRead::Tail { .. } => {
@@ -265,28 +424,21 @@ impl SessionLogTrajectory {
         let baseline = state
             .pages
             .back()
-            .map(|page| page.accumulator.child_count_baseline())
+            .map(|page| page.trailing_baseline.clone())
             .unwrap_or_default();
         let page = resident_page_with_baseline(outcome, baseline);
         state.pages.push_back(page);
         if state.pages.len() > RESIDENT_PAGES {
             if let Some(dropped) = state.pages.pop_front() {
-                state.older_hidden += dropped.source.turn_count();
+                state.older_hidden += dropped.folded_turn_count;
             }
             // The page that was second is now the window's first, so its
-            // predecessor (the dropped page) is no longer resident: fold it
-            // again from an empty baseline, so a child resumed from that page
-            // counts its own cumulative rather than growth past a page the
-            // window no longer shows. Its trailing ledger is unchanged, so the
-            // pages after it keep the baseline they were seeded with.
+            // predecessor (the dropped page) is no longer resident: recompute
+            // its child counts against an empty baseline, so a child resumed
+            // from that page counts its own cumulative rather than growth past a
+            // page the window no longer shows.
             if let Some(front) = state.pages.front_mut() {
-                let events = events_of(&front.source);
-                front.accumulator = PageAccumulator::from_events_with_baseline(
-                    &events,
-                    1,
-                    FoldMode::Summary,
-                    ChildCountBaseline::default(),
-                );
+                recompute_child_counts(front, ChildCountBaseline::default());
             }
         }
         // The window now holds the newest turns the session has, so it follows

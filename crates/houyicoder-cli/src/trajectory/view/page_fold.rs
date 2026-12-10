@@ -42,4 +42,23 @@ impl PageAccumulator {
     pub(crate) fn child_count_baseline(&self) -> ChildCountBaseline {
         self.open.child_count_baseline()
     }
+
+    /// Adjust a turn's tool and failure counts by a signed delta, used when a
+    /// cross-page child-count baseline changes and the page's counts are
+    /// recomputed without re-folding. The turn index is among the rows the fold
+    /// produced: a closed turn sits in the turns vector, the open turn after it.
+    pub(crate) fn adjust_turn_counts(
+        &mut self,
+        turn_index: usize,
+        calls_delta: i64,
+        fails_delta: i64,
+    ) {
+        if turn_index < self.turns.len() {
+            let turn = &mut self.turns[turn_index];
+            turn.tool_count = (turn.tool_count as i64 + calls_delta).max(0) as usize;
+            turn.tool_fail = (turn.tool_fail as i64 + fails_delta).max(0) as usize;
+        } else if turn_index == self.turns.len() {
+            self.open.adjust_counts(calls_delta, fails_delta);
+        }
+    }
 }

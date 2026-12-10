@@ -1479,17 +1479,17 @@ fn test_list_renders_read_states() {
             "{state:?} renders its own line: {text:?}"
         );
         // Only the states with nothing to list replace the body; a read of
-        // older turns adds a line above the rows already loaded.
+        // more turns adds a line above the rows already loaded.
         if state != TrajectoryViewState::LoadingMore {
             assert_eq!(body.len(), 1, "{state:?} shows only its line");
         }
     }
 }
 
-/// A read of older turns must not hide the rows already loaded: the window
+/// A read of more turns must not hide the rows already loaded: the window
 /// keeps what it has and the pane adds a line saying more is on its way.
 #[test]
-fn test_loading_older_keeps_rows() {
+fn test_loading_more_keeps_rows() {
     let mut view = sample_trajectory();
     view.state = TrajectoryViewState::LoadingMore;
     let rows_before = view.rows.len();

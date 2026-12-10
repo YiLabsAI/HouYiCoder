@@ -17,11 +17,12 @@ use houyicoder_tui::view::trajectory_pane::{
     TrajectoryDetailView, TrajectoryLog, TrajectoryView, TrajectoryViewState,
 };
 
-use super::view::PageAccumulator;
 use crate::session::history::{PAGE_MAX_BYTES, SessionHistory, TurnAnchor, TurnPage};
 
 mod detail;
 mod drain;
+mod page;
+pub(crate) use page::{ChildLeg, ResidentPage};
 pub(super) mod window_view;
 
 use super::view::build_view;
@@ -120,16 +121,6 @@ struct PendingPageRead {
     /// to find where the history began, and a superseded one that kept walking
     /// would hold the disk and the history reader for as long as that takes.
     cancel: Arc<AtomicBool>,
-}
-
-/// One resident page and the rows it folded.
-///
-/// The rows are kept with the page rather than folded from the window on every
-/// build: an append extends one page, and the pages behind it keep the rows
-/// they already had.
-pub(super) struct ResidentPage {
-    pub(super) source: TurnPage,
-    pub(super) accumulator: PageAccumulator,
 }
 
 /// The pane's read state: the resident pages, the view folded from them, and

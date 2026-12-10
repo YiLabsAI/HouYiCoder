@@ -539,7 +539,7 @@ pub(super) fn draw_turn_list(
                 BodyScroll::Cursor(0),
             );
         }
-        // Older turns are on their way and the rows already loaded stay: the
+        // More turns are on their way and the rows already loaded stay: the
         // line is an addition to the list, not a replacement for it.
         TrajectoryViewState::LoadingMore => {
             body.push(line(vec![sp("  loading turns...", Color::DarkGray)]));

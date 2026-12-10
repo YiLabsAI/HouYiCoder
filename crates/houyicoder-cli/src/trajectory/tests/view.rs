@@ -13,7 +13,7 @@ use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, RecordOutcome, TrajectoryRecord, TrajectoryRecordKind,
     TrajectoryRow, TrajectoryTurn, TurnBoundary,
 };
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 mod compaction;
 mod cross_page;
@@ -1648,8 +1648,13 @@ fn resident_page_with_baseline(
             slice,
             1,
             FoldMode::Summary,
-            baseline,
+            baseline.clone(),
         ),
+        turn_offsets: HashMap::new(),
+        child_legs: Vec::new(),
+        leading_baseline: baseline,
+        trailing_baseline: ChildCountBaseline::default(),
+        folded_turn_count: 0,
     }
 }
 

@@ -87,15 +87,14 @@ pub(super) fn one_turn<'a>(
 
 /// The byte offset of a turn in the resident window, if it is there.
 ///
-/// The key is the id of the event that opened the turn, and the page's events
-/// carry both it and the offset they were read at.
+/// The key is the id of the event that opened the turn, and the page's turn
+/// offsets carry it from the fold, so the lookup is direct rather than a scan
+/// of events the page no longer holds.
 pub(super) fn anchor_of(state: &TrajectoryState, key: &TrajectoryTurnKey) -> Option<u64> {
     state
         .pages
         .iter()
-        .flat_map(|page| page.source.events.iter())
-        .find(|event| event.entry.id.to_string() == key.as_str())
-        .map(|event| event.byte_offset)
+        .find_map(|page| page.turn_offsets.get(key).copied())
 }
 
 /// One turn's records, read from the bytes its key names.
