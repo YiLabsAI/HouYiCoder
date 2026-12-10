@@ -230,6 +230,52 @@ impl TrajectoryState {
         }
     }
 
+    /// Clear everything that belongs to an old epoch, so a cached page from it
+    /// can never be served in the new one.
+    fn reset_for_new_epoch(&mut self) {
+        self.pages.clear();
+        self.page_cache.clear();
+        self.tail_watermark = None;
+        self.tail_total = 0;
+        self.tail_end_offset = 0;
+        self.older_hidden = 0;
+        self.follow_tail = true;
+        self.window_watermark = None;
+    }
+
+    /// Drop the window, the cache, and the tail state if the log has been
+    /// truncated past anything they still name. A resident page whose end is
+    /// out of bounds would keep serving rows the log no longer holds, and the
+    /// pop-and-cache loops would put it back into the cleared cache.
+    fn invalidate_if_truncated(&mut self, log_size: u64) {
+        if self.tail_end_offset > log_size
+            || self
+                .pages
+                .iter()
+                .any(|page| page.source.end_offset > log_size)
+            || self
+                .page_cache
+                .values()
+                .any(|page| page.source.end_offset > log_size)
+        {
+            self.pages.clear();
+            self.page_cache.clear();
+            self.tail_watermark = None;
+            self.tail_total = 0;
+            self.tail_end_offset = 0;
+            self.older_hidden = 0;
+            self.window_watermark = None;
+            self.follow_tail = true;
+            // The dropped window's view goes with it. The draw path serves a
+            // cached view on its watermark alone, and a truncation does not
+            // move the watermark, so a kept view would answer every frame
+            // with rows whose bytes are gone.
+            self.view = None;
+            self.view_state = None;
+            self.view_watermark = None;
+        }
+    }
+
     /// Keep a page that left the resident window in the cache, so a walk back to
     /// it does not re-read the log. The cache is keyed by the byte the page
     /// starts at and bounded by MAX_CACHED_PAGES. Pages whose byte range overlaps
@@ -501,11 +547,7 @@ impl SessionLogTrajectory {
                 .window_watermark
                 .is_none_or(|resident| resident.epoch != watermark.epoch)
         {
-            state.pages.clear();
-            state.page_cache.clear();
-            state.window_watermark = None;
-            state.follow_tail = true;
-            state.older_hidden = 0;
+            state.reset_for_new_epoch();
             Self::supersede(&mut state);
             Self::drop_view(&mut state);
         }

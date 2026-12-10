@@ -23,7 +23,7 @@ type PFut<'a, T> = Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
 /// One durable log entry at a timestamp, with a fresh id and session, so a test
 /// can spell a history without rebuilding each field.
-pub(super) fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
+pub(in crate::trajectory) fn ev(ts: u64, kind: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {
         id: EventId::new(),
         session: SessionId::new(),

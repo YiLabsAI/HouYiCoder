@@ -241,7 +241,10 @@ pub(super) fn append_or_tail(history: &SessionHistory, state: &TrajectoryState) 
         return PageRead::Tail { to: size };
     };
     let end = back.source.end_offset;
-    if end > 0 && size > end && size - end <= DELTA_MAX_BYTES {
+    // A frozen back page has its per-call index released, so an append delta
+    // cannot pair new results with calls on it. Fall back to a full tail read
+    // instead, which replaces the page with a fresh, unfrozen one.
+    if !back.is_frozen && end > 0 && size > end && size - end <= DELTA_MAX_BYTES {
         PageRead::Append {
             from: end,
             to: size,

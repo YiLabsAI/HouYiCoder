@@ -229,9 +229,8 @@ impl TurnBuilder {
         self.step_active = active;
     }
 
-    /// Adjust the open turn's tool and failure counts by a signed delta, used
-    /// when a cross-page child-count baseline changes and the counts are
-    /// recomputed without re-folding the page.
+    /// Adjust the open turn's tool and failure counts by a signed delta,
+    /// used when a changed child-count baseline recomputes without re-fold.
     pub(super) fn adjust_counts(&mut self, calls_delta: i64, fails_delta: i64) {
         self.tool_count = (self.tool_count as i64 + calls_delta).max(0) as usize;
         self.tool_fail = (self.tool_fail as i64 + fails_delta).max(0) as usize;

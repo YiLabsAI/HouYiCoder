@@ -37,6 +37,9 @@ pub(super) type CallIndex = HashMap<String, (String, Value)>;
 
 mod page_fold;
 
+#[cfg(test)]
+mod tests;
+
 /// One line of preview text for an event (truncated so the L1 row stays one
 /// line). The L2 detail carries the full content separately.
 pub(super) fn preview(s: &str) -> String {
@@ -531,13 +534,13 @@ impl PageAccumulator {
     }
 
     /// Drop the per-call input values the fold indexed but no longer needs,
-    /// so a cached page does not hold the full JSON of every tool call it saw.
-    /// The folded turns, their offsets, and the child-count baseline are kept.
+    /// so a cached page does not hold every tool call's full JSON. The
+    /// folded turns, their offsets, and the child-count baseline are kept.
     pub(crate) fn release_history(&mut self) {
-        self.calls.clear();
-        self.spawned.clear();
-        self.unclaimed.clear();
-        self.records.clear();
+        drop(take(&mut self.calls));
+        drop(take(&mut self.spawned));
+        drop(take(&mut self.unclaimed));
+        drop(take(&mut self.records));
     }
 
     /// The records this fold kept, by key.

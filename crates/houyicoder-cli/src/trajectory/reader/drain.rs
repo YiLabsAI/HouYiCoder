@@ -321,11 +321,7 @@ impl SessionLogTrajectory {
                     // nothing resident can be trusted to abut the log:
                     // the window is dropped and the tail read again
                     // rather than paging the wrong history.
-                    state.pages.clear();
-                    state.page_cache.clear();
-                    state.follow_tail = true;
-                    state.older_hidden = 0;
-                    state.window_watermark = None;
+                    state.reset_for_new_epoch();
                     Self::drop_view(state);
                     return false;
                 }
@@ -482,9 +478,11 @@ impl SessionLogTrajectory {
             page.accumulator.release_history();
             page.is_frozen = true;
         }
-        // If the old back page is no longer the tail, release it too.
-        if !reached_tail
-            && let Some(back) = state.pages.back_mut()
+        // The old back page is no longer the tail regardless of whether the
+        // new page reached it, because the new page is now the back. Release
+        // it, so its payloads do not sit in a window that stopped following
+        // the log's end.
+        if let Some(back) = state.pages.back_mut()
             && !back.is_frozen
         {
             back.accumulator.release_history();

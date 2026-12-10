@@ -1210,7 +1210,7 @@ fn test_stale_anchor_refused() {
 
 /// Pump until the reader settles on something other than loading, so a test can
 /// see what it reports when its reads are refused.
-fn pump_settled(reader: &SessionLogTrajectory) -> Arc<TrajectoryView> {
+pub(super) fn pump_settled(reader: &SessionLogTrajectory) -> Arc<TrajectoryView> {
     for _ in 0..400 {
         let view = reader.trajectory();
         if !matches!(

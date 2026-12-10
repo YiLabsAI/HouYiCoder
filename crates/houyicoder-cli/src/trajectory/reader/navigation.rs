@@ -56,15 +56,15 @@ impl SessionLogTrajectory {
             .window_watermark
             .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
         {
-            state.pages.clear();
-            state.page_cache.clear();
-            state.older_hidden = 0;
-            state.follow_tail = true;
-            state.window_watermark = None;
+            state.reset_for_new_epoch();
             Self::supersede(&mut state);
             Self::drop_view(&mut state);
             return;
         }
+        // The truncation check runs before the window is read, so a log cut
+        // short elsewhere drops the window here rather than arming a walk
+        // from a byte that no longer exists.
+        state.invalidate_if_truncated(self.history.log_size());
         let (front_start, front_reached_start, front_anchor) = match state.pages.front() {
             Some(front) => (
                 front.source.oldest_byte,
@@ -134,6 +134,14 @@ impl SessionLogTrajectory {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        let head = self.session_log.trajectory_head(self.session_id);
+        if state
+            .window_watermark
+            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
+        {
+            state.reset_for_new_epoch();
+        }
+        state.invalidate_if_truncated(self.history.log_size());
         // If the window already starts at the history's beginning, Home does
         // nothing, because the oldest turn is already on screen.
         if state
@@ -143,7 +151,6 @@ impl SessionLogTrajectory {
         {
             return;
         }
-        let head = self.session_log.trajectory_head(self.session_id);
         if Self::pending_is(&state, PageRead::Head, head.revision.epoch_event_id) {
             return;
         }
@@ -220,6 +227,10 @@ impl SessionLogTrajectory {
         if state.follow_tail {
             return;
         }
+        // The truncation check runs before the window is read, so a log cut
+        // short elsewhere drops the window here rather than dispatching a
+        // forward read from a byte that no longer exists.
+        state.invalidate_if_truncated(self.history.log_size());
         let Some(back) = state.pages.back() else {
             return;
         };
@@ -229,26 +240,10 @@ impl SessionLogTrajectory {
             .window_watermark
             .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
         {
-            state.pages.clear();
-            state.page_cache.clear();
-            state.older_hidden = 0;
-            state.follow_tail = true;
-            state.window_watermark = None;
+            state.reset_for_new_epoch();
             Self::supersede(&mut state);
             Self::drop_view(&mut state);
             return;
-        }
-        // A cached page is only valid while the log still holds its bytes. A
-        // truncated or rewritten log is shorter than the page's end, so the
-        // cache is dropped wholesale rather than serving pages that describe
-        // bytes that no longer exist.
-        let log_size = self.history.log_size();
-        if state
-            .page_cache
-            .values()
-            .any(|page| page.source.end_offset > log_size)
-        {
-            state.page_cache.clear();
         }
         if let Some(mut cached) = state.take_cached_newer(from) {
             Self::supersede(&mut state);
@@ -267,6 +262,15 @@ impl SessionLogTrajectory {
             // lets an append land as a delta rather than a full re-read.
             if cached_end >= self.history.log_size() {
                 state.follow_tail = true;
+                if let Some(tail_wm) = state.tail_watermark {
+                    state.window_watermark = Some(tail_wm);
+                    state.window_total = state.tail_total;
+                }
+                // A restored page comes out of the cache frozen and the
+                // per-call index a delta needs was released with it, so an
+                // append on this window falls to a tail read. That read
+                // lands a fresh unfrozen page, and appends land as deltas
+                // again after one re-read rather than one per append.
             }
             if state.pages.len() > state.resident_cap()
                 && let Some(dropped) = state.pages.pop_front()
@@ -304,6 +308,13 @@ impl SessionLogTrajectory {
             return;
         };
         let head = self.session_log.trajectory_head(self.session_id);
+        if state
+            .window_watermark
+            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
+        {
+            state.reset_for_new_epoch();
+        }
+        state.invalidate_if_truncated(self.history.log_size());
         let tail = match state.pending.as_ref().map(|pending| pending.read) {
             Some(PageRead::Tail { to }) => PageRead::Tail { to },
             _ => PageRead::Tail {
