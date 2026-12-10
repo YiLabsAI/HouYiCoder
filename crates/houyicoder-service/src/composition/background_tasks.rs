@@ -39,11 +39,20 @@ const RETAINED_FINISHED: usize = 50;
 /// does not push its own ending out of the row that shows it.
 const COMMAND_LINE_CHARS: usize = 200;
 
+/// The largest command the detail view holds. A command longer than this is
+/// clipped on a character boundary, so an enormous command cannot push the
+/// record past a sane frame size while every realistic one stays whole.
+const DETAIL_COMMAND_CHARS: usize = 8_192;
+
 /// One command the registry owns.
 struct TaskRecord {
     id: BackgroundTaskId,
-    /// The first line of the command, bounded for display.
+    /// The first line of the command, bounded for the list row and the
+    /// duplicate and lock advisories.
     command: String,
+    /// The whole command, bounded, for the detail view. Carries every line of
+    /// a multi-line command and the full text of a long single line.
+    full_command: String,
     /// Full normalized command signature for active duplicate and lock checks.
     signature: String,
     started: Instant,
@@ -211,7 +220,7 @@ impl BackgroundTasks {
             .map(|record| BackgroundTaskDetail {
                 id: record.id,
                 status: record.status.clone(),
-                command: record.command.clone(),
+                command: record.full_command.clone(),
                 elapsed_ms: elapsed_ms(record),
                 exit_code: record.exit_code,
                 stdout: record.stdout.clone(),
@@ -321,6 +330,7 @@ impl BackgroundTasks {
         table.tasks.push(TaskRecord {
             id,
             command: first_line(&command),
+            full_command: bounded_command(&command),
             signature: normalize_command(&command),
             started: started_at,
             ended_at: None,
@@ -608,6 +618,19 @@ fn elapsed_ms(record: &TaskRecord) -> u64 {
 fn first_line(command: &str) -> String {
     let line = command.lines().next().unwrap_or_default();
     line.chars().take(COMMAND_LINE_CHARS).collect()
+}
+
+/// The whole command for the detail view, bounded on a character boundary.
+/// Newlines are kept so a multi-line command reads line for line; only a
+/// command past the detail cap is clipped, ending in an ellipsis so the cut
+/// is visible rather than silent.
+fn bounded_command(command: &str) -> String {
+    if command.chars().count() <= DETAIL_COMMAND_CHARS {
+        return command.to_string();
+    }
+    let mut bounded: String = command.chars().take(DETAIL_COMMAND_CHARS).collect();
+    bounded.push('\u{2026}');
+    bounded
 }
 
 #[cfg(test)]

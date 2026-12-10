@@ -118,7 +118,9 @@ pub struct BackgroundTaskDetail {
     pub id: BackgroundTaskId,
     /// Where the command stands at the moment of the read.
     pub status: BackgroundTaskStatus,
-    /// The first line of the command.
+    /// The whole command, bounded, so the detail view can show every line of
+    /// a multi-line command and the full text of a long single line. A command
+    /// past the host's detail cap is clipped on a character boundary.
     pub command: String,
     /// Whole milliseconds since the command started, frozen once it ended.
     pub elapsed_ms: u64,

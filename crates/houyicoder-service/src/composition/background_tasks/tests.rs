@@ -810,3 +810,73 @@ async fn test_dedup_uses_full_signature() {
         "identical command longer than 200 chars must be rejected"
     );
 }
+
+/// The list keeps a bounded single-line summary, but the detail returns the
+/// whole command: a long one-line command's tail and every line of a
+/// multi-line command survive into the record a drill-down reads.
+#[tokio::test]
+async fn test_detail_returns_full_command() {
+    let tasks = BackgroundTasks::new();
+    let long = format!("echo {} && tail-marker", "a".repeat(260));
+    let long_id = tasks.launch(detached(&long, CommandTail::new(), never_finishes()));
+
+    let multiline = "cd /work/repo\nexport FOO=1\ntail -n 5 run.log | grep ERR";
+    let multiline_id = tasks.launch(detached(multiline, CommandTail::new(), never_finishes()));
+
+    let listed = tasks.list();
+    let long_row = listed
+        .iter()
+        .find(|task| task.id == long_id)
+        .expect("long task listed");
+    assert!(
+        long_row.command.chars().count() <= COMMAND_LINE_CHARS,
+        "the list summary stays bounded: {}",
+        long_row.command
+    );
+    assert!(
+        !long_row.command.contains("tail-marker"),
+        "the list drops the tail of a long line: {}",
+        long_row.command
+    );
+
+    let long_detail = tasks.detail(long_id).expect("detail");
+    assert!(
+        long_detail.command.contains("tail-marker"),
+        "the detail keeps the end of a long one-line command: {}",
+        long_detail.command
+    );
+    assert_eq!(
+        long_detail.command, long,
+        "the detail returns the whole single-line command"
+    );
+
+    let multiline_detail = tasks.detail(multiline_id).expect("detail");
+    assert_eq!(
+        multiline_detail.command, multiline,
+        "the detail keeps every line of a multi-line command"
+    );
+    assert!(
+        multiline_detail.command.lines().count() == 3,
+        "three lines survive: {}",
+        multiline_detail.command
+    );
+}
+
+/// A command longer than the detail bound is clipped for display rather than
+/// held whole, so an enormous command cannot push the record past its cap.
+#[tokio::test]
+async fn test_detail_command_is_bounded() {
+    let tasks = BackgroundTasks::new();
+    let huge = "x".repeat(DETAIL_COMMAND_CHARS + 500);
+    let id = tasks.launch(detached(&huge, CommandTail::new(), never_finishes()));
+    let detail = tasks.detail(id).expect("detail");
+    let chars = detail.command.chars().count();
+    assert!(
+        chars <= DETAIL_COMMAND_CHARS + 1,
+        "the detail command is capped with room for the ellipsis: {chars}"
+    );
+    assert!(
+        detail.command.ends_with('\u{2026}'),
+        "an over-long command ends in an ellipsis"
+    );
+}

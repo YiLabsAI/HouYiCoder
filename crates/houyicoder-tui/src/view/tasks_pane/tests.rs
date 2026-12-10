@@ -337,7 +337,8 @@ fn test_row_reports_milliseconds() {
 }
 
 /// An ended task's detail shows the output the command produced, with
-/// standard error under its own label.
+/// standard error under its own label. The header carries identity and state;
+/// the command sits in the scrollable body.
 #[test]
 fn test_detail_shows_output() {
     let mut app = tasks_app();
@@ -346,8 +347,14 @@ fn test_detail_shows_output() {
     record.stderr = "warning: unused variable".into();
     open_detail(&mut app, record);
     let out = render_text(&app, 80, 24);
-    assert!(out.contains("#2 cargo build"), "{out}");
-    assert!(out.contains("finished \u{00b7} 5s"), "{out}");
+    assert!(
+        out.contains("#2  finished \u{00b7} 5s"),
+        "the header names the task and its state: {out}"
+    );
+    assert!(
+        out.contains("command") && out.contains("cargo build"),
+        "the body carries the whole command: {out}"
+    );
     assert!(out.contains("Compiling houyicoder-tui"), "{out}");
     assert!(out.contains("Finished dev profile"), "{out}");
     assert!(out.contains("stderr"), "{out}");
@@ -422,7 +429,7 @@ fn test_pane_strips_escape_codes() {
     record.stdout = "\u{1b}[31mwarning: red\u{1b}[0m".into();
     record.stderr = "\u{1b}[33merror: yellow\u{1b}[0m".into();
     record.tail = vec!["\u{1b}[36mtail text\u{1b}[0m".into()];
-    let head: String = header_line(BackgroundTaskId(1), Some(&record), 80)
+    let head: String = header_line(BackgroundTaskId(1), Some(&record))
         .spans
         .iter()
         .map(|span| span.content.as_ref())
@@ -437,6 +444,10 @@ fn test_pane_strips_escape_codes() {
     assert!(
         !body.contains('\u{1b}'),
         "the output shows no escape: {body:?}"
+    );
+    assert!(
+        body.contains("cargo build"),
+        "the command reaches the body: {body}"
     );
     assert!(body.contains("warning: red"), "{body}");
     assert!(body.contains("error: yellow"), "{body}");
@@ -610,4 +621,93 @@ fn kill_request_sent(events: &Receiver<TransportEvent>) -> bool {
         }
     }
     sent
+}
+
+/// A command wider than the pane and longer than the old 200-char cap is
+/// shown whole in the detail: the body wraps it rather than eliding it, so
+/// both the leading and trailing words of the command are visible and no
+/// truncation ellipsis appears.
+#[test]
+fn test_detail_wraps_long_command() {
+    let mut app = tasks_app();
+    let mut record = detail(1, BackgroundTaskStatus::Running);
+    let head = "cd /Users/von/workspace/hicoder";
+    let tail = "grep -iE 'total|passed|failed' run.log";
+    let filler = " && step-".repeat(30);
+    record.command = format!("{head}{filler}{tail}");
+    assert!(
+        record.command.chars().count() > 200,
+        "the command must exceed the old cap to prove the fix"
+    );
+    assert!(record.command.chars().count() > 80, "and the pane width");
+    open_detail(&mut app, record);
+    let out = render_text(&app, 80, 40);
+    assert!(out.contains(head), "the command's head is visible: {out}");
+    assert!(
+        out.contains(tail),
+        "the command's tail is visible once wrapped: {out}"
+    );
+    assert!(
+        !out.contains('\u{2026}'),
+        "the detail never elides the command: {out}"
+    );
+}
+
+/// A multi-line command keeps every line in the detail, each on its own row,
+/// separated from the output that follows.
+#[test]
+fn test_detail_shows_multiline() {
+    let mut app = tasks_app();
+    let mut record = detail(2, BackgroundTaskStatus::Finished);
+    record.command =
+        "cd /work/repo\nexport FOO=1\nmake check > $TMPDIR/mc.log 2>&1\necho done".into();
+    record.stdout = "all green".into();
+    open_detail(&mut app, record);
+    let out = render_text(&app, 80, 40);
+    for line in ["cd /work/repo", "export FOO=1", "make check", "echo done"] {
+        assert!(out.contains(line), "line {line:?} survives: {out}");
+    }
+    let command_at = out.find("echo done").unwrap_or(usize::MAX);
+    let output_at = out.find("all green").unwrap_or(usize::MAX);
+    assert!(
+        command_at < output_at,
+        "the command sits above the output: {out}"
+    );
+}
+
+/// Scrolling a detail with a long command and long output keeps the header
+/// fixed: the number and state stay on screen after PageDown, and scrolling
+/// back to the top shows the command's first line again.
+#[test]
+fn test_detail_scroll_keeps_header() {
+    let mut app = tasks_app();
+    let mut record = detail(1, BackgroundTaskStatus::Running);
+    record.command = "head-of-command\n".to_string() + &"arg\n".repeat(20);
+    record.stdout = (1..=80)
+        .map(|n| format!("out {n:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    open_detail(&mut app, record);
+    let first = render_text(&app, 80, 24);
+    assert!(first.contains("head-of-command"), "{first}");
+    for _ in 0..8 {
+        handle_working(&mut app, key(KeyCode::PageDown));
+    }
+    let scrolled = render_text(&app, 80, 24);
+    assert!(
+        scrolled.contains("#1  running"),
+        "the fixed header keeps the number and state: {scrolled}"
+    );
+    assert!(
+        !scrolled.contains("head-of-command"),
+        "the command scrolled out of view: {scrolled}"
+    );
+    for _ in 0..8 {
+        handle_working(&mut app, key(KeyCode::PageUp));
+    }
+    let back = render_text(&app, 80, 24);
+    assert!(
+        back.contains("head-of-command"),
+        "scrolling back shows the command again: {back}"
+    );
 }

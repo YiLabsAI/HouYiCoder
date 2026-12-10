@@ -2,9 +2,10 @@
 //! detail drill-down. The list groups the commands still running above the
 //! ones that ended, newest first in each group, and shows each task's number,
 //! state, run time, and command. Enter opens one task: a running one shows
-//! its latest output lines and is re-read while it runs, and an ended one
-//! shows the output it produced. The detail keeps its state and key hints
-//! fixed and scrolls only the output.
+//! its whole command and latest output lines and is re-read while it runs, and
+//! an ended one shows its whole command and the output it produced. The detail
+//! keeps the task number and state fixed and scrolls the command and output
+//! together, so a long command or a long run of output is fully readable.
 
 pub(crate) mod rows;
 pub(crate) mod state;
@@ -185,36 +186,31 @@ fn status_style(status: &BackgroundTaskStatus) -> Style {
     }
 }
 
-/// The detail: identity and state rows, the scrollable output, and the key
-/// hints. The hints drop the kill action once the task ended.
+/// The detail: a fixed identity-and-state header row, the scrollable body,
+/// and the key hints. The header keeps the task number and its state always
+/// visible while the body scrolls the whole command and the output, so a long
+/// command or a long run of output never hides who the task is. The hints
+/// drop the kill action once the task ended.
 fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &TaskDetail) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .split(inner);
     let record = detail.record();
-    f.render_widget(
-        Paragraph::new(header_line(detail.id(), record, rows[0].width)),
-        rows[0],
-    );
-    f.render_widget(
-        Paragraph::new(state_line(record)).style(Style::new().fg(Color::DarkGray)),
-        rows[1],
-    );
+    f.render_widget(Paragraph::new(header_line(detail.id(), record)), rows[0]);
 
     let body = body_lines(record);
-    let max_offset = max_scroll_offset(&body, rows[2].width, rows[2].height);
+    let max_offset = max_scroll_offset(&body, rows[1].width, rows[1].height);
     app.ui.tasks_pane.set_detail_max_offset(max_offset);
     f.render_widget(
         Paragraph::new(body)
             .wrap(Wrap { trim: false })
             .scroll((detail.offset().min(max_offset), 0)),
-        rows[2],
+        rows[1],
     );
     let mut hints = vec![("Up/Down", "scroll")];
     if !record.is_some_and(|record| record.status.is_terminal()) {
@@ -223,47 +219,43 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &TaskDetail) {
     hints.push(("Esc", "back"));
     f.render_widget(
         Paragraph::new(key_hint(&hints)).style(Style::new().fg(Color::DarkGray)),
-        rows[3],
+        rows[2],
     );
 }
 
-/// The identity row: the task number and its command line, elided to the
-/// room the number leaves.
-fn header_line(
-    id: BackgroundTaskId,
-    record: Option<&BackgroundTaskDetail>,
-    width: u16,
-) -> Line<'static> {
-    let command = record.map_or("reading task...", |record| record.command.as_str());
-    let label = id.label();
-    let room = usize::from(width).saturating_sub(label.len() + 1);
-    Line::from(vec![
-        Span::styled(
-            format!("{label} "),
-            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(truncate_width(&strip_ansi(command), room)),
-    ])
-}
-
-/// Where the task stands, how long it ran, and how it exited once it has.
-fn state_line(record: Option<&BackgroundTaskDetail>) -> String {
-    let Some(record) = record else {
-        return String::new();
-    };
-    let mut line = format!(
-        "{} \u{00b7} {}",
-        status_word(&record.status),
-        summary_span_label(record.elapsed_ms)
-    );
-    if let Some(code) = record.exit_code {
-        line.push_str(&format!(" \u{00b7} exit {code}"));
+/// The fixed header row: the task number, its state and run time, and its
+/// exit status once it ended. It carries no command, so it stays one row
+/// however long the command is; the command itself scrolls in the body.
+fn header_line(id: BackgroundTaskId, record: Option<&BackgroundTaskDetail>) -> Line<'static> {
+    let mut spans = vec![Span::styled(
+        id.label(),
+        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    )];
+    match record {
+        None => spans.push(Span::styled(
+            "  reading task...",
+            Style::new().fg(Color::DarkGray),
+        )),
+        Some(record) => {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(
+                status_word(&record.status),
+                status_style(&record.status),
+            ));
+            let mut tail = format!(" \u{00b7} {}", summary_span_label(record.elapsed_ms));
+            if let Some(code) = record.exit_code {
+                tail.push_str(&format!(" \u{00b7} exit {code}"));
+            }
+            spans.push(Span::styled(tail, Style::new().fg(Color::DarkGray)));
+        }
     }
-    line
+    Line::from(spans)
 }
 
-/// The output: standard output, then standard error under a label. A record
-/// read before any output arrived falls back to its live tail.
+/// The scrollable body: the whole command under its label, then the output.
+/// The command is shown line for line with no width truncation, so a long
+/// single line wraps and a multi-line command keeps every line; the body wraps
+/// it, and the user scrolls to read it.
 fn body_lines(record: Option<&BackgroundTaskDetail>) -> Vec<Line<'static>> {
     let Some(record) = record else {
         return vec![Line::from(Span::styled(
@@ -271,6 +263,32 @@ fn body_lines(record: Option<&BackgroundTaskDetail>) -> Vec<Line<'static>> {
             Style::new().fg(Color::DarkGray),
         ))];
     };
+    let mut lines = Vec::new();
+    if !record.command.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "command",
+            Style::new().fg(Color::DarkGray),
+        )));
+        lines.extend(command_lines(&record.command));
+        lines.push(Line::from(""));
+    }
+    lines.extend(output_lines(record));
+    lines
+}
+
+/// The command's lines, cleaned for display: control sequences dropped and
+/// tabs turned into single spaces so a tab's width cannot diverge from the
+/// wrap the body computes.
+fn command_lines(command: &str) -> Vec<Line<'static>> {
+    command
+        .lines()
+        .map(|line| Line::from(strip_ansi(line).replace('\t', " ")))
+        .collect()
+}
+
+/// The output: standard output, then standard error under a label. A record
+/// read before any output arrived falls back to its live tail.
+fn output_lines(record: &BackgroundTaskDetail) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if !record.stdout.is_empty() {
         lines.extend(
@@ -296,13 +314,18 @@ fn body_lines(record: Option<&BackgroundTaskDetail>) -> Vec<Line<'static>> {
         );
     }
     if lines.is_empty() {
-        lines.extend(record.tail.iter().map(|line| Line::from(strip_ansi(line))));
-    }
-    if lines.is_empty() {
         lines.push(Line::from(Span::styled(
-            "no output yet",
+            "output",
             Style::new().fg(Color::DarkGray),
         )));
+        if record.tail.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "no output yet",
+                Style::new().fg(Color::DarkGray),
+            )));
+        } else {
+            lines.extend(record.tail.iter().map(|line| Line::from(strip_ansi(line))));
+        }
     }
     lines
 }
