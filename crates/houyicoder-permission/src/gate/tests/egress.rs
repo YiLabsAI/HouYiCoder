@@ -1,6 +1,6 @@
 use super::*;
 use crate::decision::Outcome;
-use crate::decision::{AskReason, Decision};
+use crate::decision::{AskReason, Decision, RiskTier};
 use crate::egress::egress_destination;
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
 use std::path::PathBuf;
@@ -545,5 +545,159 @@ fn test_egress_details_name_actions() {
             ),
             other => panic!("expected Ask for {command}, got {other:?}"),
         }
+    }
+}
+
+/// A search pattern that spells a protected marker names no file, so a grep or
+/// rg over ordinary source files is a read even when the pattern carries the
+/// text .ssh or .git. The same marker in the search target still guards, so a
+/// grep whose path operand is a credential directory or file escalates. The
+/// pattern that follows -e is masked too. These are the two shapes a shell
+/// replay showed: a pattern alternation carrying .ssh and .git, and a pattern
+/// alternation whose target is a source test file.
+#[test]
+fn test_search_pattern_marker_read() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    for command in [
+        "cd /work/repo && grep -rn \"grep.*\\.ssh\\|grep.*\\.git\\|rg.*\\.ssh\\|pattern\" crates/houyicoder-permission/src/compound/tests.rs 2>/dev/null | head",
+        "cd /work/repo && grep -n \"grep\\|reads_credential\\|\\.ssh\\|\\.git\" crates/houyicoder-permission/src/pipeline/protected_path/tests.rs | head -20",
+        "grep -r '.ssh' src/foo.rs",
+        "grep -rn '.git' README.md",
+        "rg '\\.git/hooks' src/lib.rs",
+        "rg -e .git/hooks src/",
+    ] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Allow,
+            "a marker spelled in the search pattern reads no protected file: {command}"
+        );
+    }
+}
+
+/// A marker in the search target, or a bare search of a credential directory
+/// with no source file, must still guard, so the pattern masking above cannot
+/// be used to read a real credential path.
+#[test]
+fn test_search_target_marker_asks() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    for command in [
+        "grep -rn '.ssh' ~/.ssh",
+        "grep -r x ~/.ssh",
+        "grep -rn pattern .ssh/id_rsa",
+    ] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Ask,
+            "a search whose target is a credential path still guards: {command}"
+        );
+    }
+}
+
+/// A unary metadata test on a loop variable only stats the inode, never reading
+/// file bytes, so a protected marker spelled in a dynamic loop body is a read
+/// even though the path carries an expansion.
+#[test]
+fn test_dynamic_loop_metadata_allows() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    for command in [
+        "for p in $(git worktree list --porcelain | awk '{print $1}'); do [ -e \"$p/.houyicoder/skills/skillify/SKILL.md\" ] && echo hit; done",
+        "for p in $(seq 1 3); do [ -e \"$p/skills/skillify/SKILL.md\" ] && echo hit; done",
+    ] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Allow,
+            "a metadata probe on a loop variable reads no file: {command}"
+        );
+    }
+}
+
+/// A plain push over a configured remote reaches the network but changes no
+/// local file, so it carries the soft glance tier and counts down. A push whose
+/// destination is a plain local path moves refs on this machine and never
+/// leaves, so it is a plain read-level allow.
+#[test]
+fn test_plain_push_is_glance() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    let push = g.decide(&bash_req("git push origin main"));
+    assert_eq!(
+        push.outcome(),
+        Outcome::Ask,
+        "a plain push still asks softly"
+    );
+    assert_eq!(tier_of(&push), Some(RiskTier::Glance));
+    for command in [
+        "git push /tmp/local.git main",
+        "git push ./relative.git main",
+        "git push ../repo.git main",
+    ] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Allow,
+            "a push to a plain local path never reaches the network: {command}"
+        );
+    }
+    // A chosen remote whose push targets another host, or names its own repo or
+    // receive program, holds at confirm even though the word looks like a path.
+    for command in [
+        "git push --repo file:///tmp/x main",
+        "git push --repo /tmp/evil.git main",
+        "git push --receive-pack=/tmp/evil main",
+    ] {
+        let decision = g.decide(&bash_req(command));
+        assert_eq!(
+            tier_of(&decision),
+            Some(RiskTier::Confirm),
+            "a chosen push destination holds at confirm: {command}"
+        );
+    }
+}
+
+/// A help request prints text and touches no ref or file, so a git call
+/// carrying -h or --help never escalates as a network call or a commit
+/// checkpoint. A verb a stored ask rule names still asks, since the rule
+/// governs the program, not the flag.
+#[test]
+fn test_git_help_read() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    for command in ["git push -h", "git push --help"] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Allow,
+            "a git push help request reaches no remote: {command}"
+        );
+    }
+}
+
+/// A git ssh command over a safe keepalive tunes connection timing without
+/// naming a new destination, so a read-only git call under it stays a read just
+/// like the bare call. A value that runs another program or redirects the host
+/// stays external and holds.
+#[test]
+fn test_safe_keepalive_read() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    for command in [
+        "GIT_SSH_COMMAND='ssh -o ServerAliveInterval=30' git ls-remote origin",
+        "GIT_SSH_COMMAND='ssh -o ServerAliveInterval=30' git fetch origin",
+    ] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Allow,
+            "a safe keepalive reaches only the configured remote: {command}"
+        );
+    }
+    let hostile = g.decide(&bash_req(
+        "GIT_SSH_COMMAND='ssh -o ProxyCommand=evil' git fetch origin",
+    ));
+    assert_eq!(
+        tier_of(&hostile),
+        Some(RiskTier::Confirm),
+        "a keepalive value that runs a program stays external"
+    );
+}
+
+fn tier_of(d: &Decision) -> Option<RiskTier> {
+    match d {
+        Decision::Ask(r) => r.tier,
+        _ => None,
     }
 }

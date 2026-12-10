@@ -317,6 +317,13 @@ fn test_fenced_control_write_asks() {
     ] {
         let d = ws.fenced_gate().decide(&bash_req(command));
         assert_eq!(d.outcome(), Outcome::Ask, "asked: {command}");
+        assert!(
+            matches!(
+                &d,
+                Decision::Ask(reason) if reason.containment_note.is_some()
+            ),
+            "the ask names the kernel denial behind it: {command}"
+        );
     }
 }
 

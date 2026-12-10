@@ -11,7 +11,7 @@ use crate::safety::marker_hit;
 
 /// The whitespace words of a step, with quotes stripped so a quoted path is
 /// read as the path it names.
-fn first_words(text: &str) -> Vec<String> {
+pub(crate) fn first_words(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|word| strip_quotes(word).to_string())
         .collect()
@@ -93,6 +93,22 @@ pub(crate) fn chain_links(command: &str) -> Vec<Link> {
         if depth > 0 {
             cur.push(c);
             i += 1;
+            continue;
+        }
+        // A dollar-brace expansion is one shell word, so its closing brace is
+        // not a brace-group boundary. Consume the whole expansion so a path
+        // spelled ${TMPDIR}/repo stays in the step that changes into it.
+        if c == '$' && chars.get(i + 1) == Some(&'{') {
+            let mut j = i;
+            while j < chars.len() && chars[j] != '}' {
+                cur.push(chars[j]);
+                j += 1;
+            }
+            if j < chars.len() {
+                cur.push(chars[j]);
+                j += 1;
+            }
+            i = j;
             continue;
         }
         // A brace group holds commands whose own separators the step reader

@@ -22,6 +22,7 @@
 
 use houyicoder_api::tool::is_shell_tool;
 
+use crate::pipeline::detection::git_prints_help;
 use crate::shell::{ShellCommand, canonical_scan, long_option_matches};
 
 /// The git subcommand word for a discard form, for session-scoped consent.
@@ -98,10 +99,12 @@ pub(crate) fn git_discard_consent_word(sub: &str, args: &[&str]) -> Option<&'sta
             // handling and are never waived by a remembered plain push.
             let destructive = args.iter().any(|a| {
                 // --force, --force-with-lease, and --force-if-includes all
-                // share the prefix; their abbreviations (--for, --forc) are
-                // ambiguous among the three and git rejects them, so the
-                // exact prefix covers every accepted spelling.
+                // share the prefix. The spelled prefix catches the long forms,
+                // and a unique prefix such as --forc is read conservatively as a
+                // force even though git itself rejects the ambiguous spelling:
+                // a call that meant to force must never slip the floor.
                 a.starts_with("--force")
+                    || long_option_matches(a, "force")
                     || *a == "-f"
                     || long_option_matches(a, "mirror")
                     || long_option_matches(a, "prune")
@@ -186,6 +189,12 @@ pub(crate) fn collect_git_ask_subcommands(tool_name: &str, content: &str) -> Vec
         let Some((sub, args)) = command.git_subcommand() else {
             continue;
         };
+        // A help request prints text and changes no ref or file, so it is not a
+        // checkpoint. Read the args for the flag before the subcommand match so
+        // git commit -h and git rebase --help stay reads.
+        if git_prints_help(args) {
+            continue;
+        }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let sub_lower = sub.to_ascii_lowercase();
         let matched = match sub_lower.as_str() {

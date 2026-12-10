@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use super::attribution::{compound_unverified_step, describe_egress_reason};
 use crate::compound::{
-    compound_safe, is_effect_safe, is_literal_output_segment, is_readonly_compound, split_compound,
-    ssh_prints_local_config,
+    compound_safe, is_effect_safe, is_literal_output_segment, is_readonly_compound,
+    is_safe_ssh_keepalive, split_compound, ssh_prints_local_config,
 };
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::egress::{egress_outputs_safe, egress_scope_list};
@@ -30,8 +30,11 @@ mod egress_read;
 mod egress_send;
 mod egress_tier;
 mod gh;
+mod git_push;
 mod scratch_local;
 mod signal;
+
+use git_push::git_push_reaches_network;
 
 pub use credential::CredentialAccessValidator;
 pub(super) use egress_send::request_sends_data;
@@ -76,6 +79,12 @@ pub(super) fn reaches_network(command: &ShellCommand) -> bool {
         return !gh_reads_only(&word_refs(command.args()));
     }
     if let Some((sub, args)) = command.git_subcommand() {
+        // A help request prints text and touches nothing. It names no
+        // destination and changes no ref, so it never reaches the network even
+        // when it sits on a network subcommand.
+        if git_prints_help(args) {
+            return false;
+        }
         return match sub.to_ascii_lowercase().as_str() {
             // A fetch or a remote listing against this repository's own
             // configured remotes only moves local refs: nothing of the user's
@@ -83,8 +92,11 @@ pub(super) fn reaches_network(command: &ShellCommand) -> bool {
             // traffic as a package fetch, so it asks only when it names a
             // source outside the repository's configuration.
             "fetch" | "ls-remote" => git_egress_names_external_source(args),
-            // These send local work out, or bring a tree in and check it out.
-            "push" | "clone" | "pull" => true,
+            // A push into a local destination moves refs between two trees on
+            // this machine, so nothing leaves. A push to a named remote or a
+            // host reaches the network; a clone and a pull always do.
+            "push" => git_push_reaches_network(args),
+            "clone" | "pull" => true,
             _ => false,
         };
     }
@@ -235,10 +247,17 @@ pub fn egress_names_external_source(content: &str) -> bool {
         if is_literal_output_segment(segment) {
             return false;
         }
+        // A git ssh command only overrides the transport when its value is not
+        // a plain keepalive. A keepalive value tunes connection timing over the
+        // configured remote and reaches no new destination, so it is stepped
+        // over like any safe assignment and the git call behind it is judged on
+        // its own. Every other value names a program or host the user chose, so
+        // it stays external.
+        if let Some(value) = git_ssh_command_value(segment) {
+            return !is_safe_ssh_keepalive(value);
+        }
         let lower = segment.to_ascii_lowercase();
-        lower.contains("git_ssh_command=")
-            || lower.contains("git_ssh=")
-            || lower.contains("git_config=")
+        lower.contains("git_config=")
             || lower.contains("git_config_global=")
             || lower.contains("git_config_system=")
             || lower.contains("git_config_count=")
@@ -257,6 +276,11 @@ pub fn egress_names_external_source(content: &str) -> bool {
                 .is_some_and(|(_, args)| git_egress_names_external_source(args))
     })
 }
+
+/// Whether a git invocation only prints its own help. A -h or --help flag, or
+/// a help subcommand, prints text and touches no ref or file, so it is not a
+/// network call and not a checkpoint.
+pub(crate) use git_push::{git_prints_help, git_ssh_command_value};
 
 fn git_egress_names_external_source(args: &[String]) -> bool {
     args.iter().any(|arg| {

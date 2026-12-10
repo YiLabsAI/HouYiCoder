@@ -29,7 +29,7 @@ pub(crate) use protected_read::{
 pub(crate) use protected_write::writes_fence_denied_path;
 pub use readonly::is_readonly_compound;
 pub(crate) use readonly::{git_config_reads_only, is_safe_ssh_keepalive, ssh_prints_local_config};
-pub(crate) use temp_cwd::{TempCwd, chain_links, scratch_target, starts_a_subshell};
+pub(crate) use temp_cwd::{TempCwd, chain_links, first_words, scratch_target, starts_a_subshell};
 
 /// Split a compound command into its top-level segments on and/or, semicolon,
 /// pipe, newline, and background ampersand. A bare pipe counts as a segment

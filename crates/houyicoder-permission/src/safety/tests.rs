@@ -279,6 +279,41 @@ fn test_nested_git_path_triggers() {
     assert_eq!(safety_check("write", Some(&v)), Some(Effect::Ask));
 }
 
+/// A local user identity set inside a session temp repo, entered by a cd, is
+/// not a change to the workspace config, so it is not a git-config write. The
+/// braced spelling and the shared temp root are scratch too; a global or
+/// explicit-file scope still writes.
+#[test]
+fn test_scratch_git_config_absorbed() {
+    for command in [
+        "cd $TMPDIR/repo && git config user.name foo",
+        "cd ${TMPDIR}/repo && git config user.name foo",
+        "cd \"$TMPDIR/repo\" && git config user.name foo",
+        "cd \"${TMPDIR}/repo\" && git config user.name foo",
+        "cd /tmp/repo && git config user.name foo",
+        "cd /tmp/repo && git config user.email a@b.c",
+    ] {
+        assert!(
+            !writes_git_config(command),
+            "a scratch temp repo absorbs a local identity: {command}"
+        );
+    }
+    for command in [
+        "cd /tmp/repo && git config --global user.name foo",
+        "cd $TMPDIR/repo && git config --file /etc/x user.name foo",
+        "git config user.name foo",
+        // A cd out of the temp root clears the waiver, so the workspace config
+        // write is still caught after an earlier temp-repo identity.
+        "cd /tmp/repo && git config user.name a && cd /workspace/repo && git config user.name b",
+        "cd $TMPDIR/repo && git config user.name a && cd /work/repo && git config user.name b",
+    ] {
+        assert!(
+            writes_git_config(command),
+            "a global, file-scoped, or unplaced config still writes: {command}"
+        );
+    }
+}
+
 /// A Windows-style path with backslashes still matches the forward-slash
 /// markers after normalization. Without it the gate would silently Allow
 /// a protected path on Windows.

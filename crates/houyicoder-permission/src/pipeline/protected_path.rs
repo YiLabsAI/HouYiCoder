@@ -147,7 +147,11 @@ impl Validator for ProtectedPathValidator {
             validator: self.name(),
             detail: "accessing a protected path needs confirmation".into(),
             tier: Some(self.tier_for(req)),
-            containment_note: None,
+            containment_note: fence_write.then(|| {
+                "the execution fence blocks the kernel from writing this protected \
+                 control file, so an approval here cannot take effect"
+                    .to_string()
+            }),
         }))
     }
 }

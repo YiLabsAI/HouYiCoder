@@ -705,3 +705,190 @@ fn test_glance_then_confirm_holds() {
         "a later confirm rule holds the call at confirm"
     );
 }
+
+/// The user rule a command matches governs both the bare spelling and the same
+/// call wrapped in a boundary cd or a git -C. A stored allow, a glance ask, a
+/// confirm ask, and a deny must all follow the call through the wrapper, so the
+/// rule and the call it governs describe the same program.
+#[test]
+fn test_wrapper_keeps_rule_verdict() {
+    let root = PathBuf::from("/workspace/project");
+    let bare = auto_gate().with_containment(Arc::new(WorkspaceFence(root.clone())));
+    let at = root.display();
+    for (plain, wrapped, outcome, tier) in [
+        (
+            "git push origin main".to_string(),
+            format!("cd {at} && git push origin main"),
+            Outcome::Ask,
+            Some(RiskTier::Glance),
+        ),
+        (
+            "git push origin main".to_string(),
+            format!("git -C {at} push origin main"),
+            Outcome::Ask,
+            Some(RiskTier::Glance),
+        ),
+        (
+            "git fetch origin".to_string(),
+            format!("cd {at} && git fetch origin"),
+            Outcome::Allow,
+            None,
+        ),
+    ] {
+        for cmd in [&plain, &wrapped] {
+            let d = bare.decide(&bash_req(cmd));
+            assert_eq!(d.outcome(), outcome, "expected {outcome:?}: {cmd}");
+            assert_eq!(ask_tier(&bare, cmd), tier, "expected tier {tier:?}: {cmd}");
+        }
+    }
+}
+
+/// A stored deny rule wins over the builtin soft tier for both the bare call and
+/// its wrapped forms, and a stored allow clears a call the gate would otherwise
+/// ask about. This checks the rule layer end to end through the wrapper.
+#[test]
+fn test_rule_verdict_through_wrapper() {
+    let root = PathBuf::from("/workspace/project");
+    let at = root.display();
+    let deny = DefaultModeGate::new_without_builtins()
+        .with_containment(Arc::new(WorkspaceFence(root.clone())));
+    deny.set_mode(PermissionMode::Auto, "test");
+    deny.add_rule(
+        Rule::with_content("bash", RuleContent::Prefix("git push".into()), Effect::Deny).unwrap(),
+    )
+    .expect("saved");
+    for cmd in [
+        "git push origin main".to_string(),
+        format!("cd {at} && git push origin main"),
+    ] {
+        assert_eq!(
+            deny.decide(&bash_req(&cmd)).outcome(),
+            Outcome::Deny,
+            "a stored deny holds the push through the wrapper: {cmd}"
+        );
+    }
+    let allow = DefaultModeGate::new_without_builtins()
+        .with_containment(Arc::new(WorkspaceFence(root.clone())));
+    allow.set_mode(PermissionMode::Auto, "test");
+    allow
+        .add_rule(
+            Rule::with_content(
+                "bash",
+                RuleContent::Prefix("git push".into()),
+                Effect::Allow,
+            )
+            .unwrap(),
+        )
+        .expect("saved");
+    for cmd in [
+        "git push origin main".to_string(),
+        format!("cd {at} && git push origin main"),
+    ] {
+        assert_eq!(
+            allow.decide(&bash_req(&cmd)).outcome(),
+            Outcome::Allow,
+            "a stored allow clears the push through the wrapper: {cmd}"
+        );
+    }
+}
+
+/// The spellings a user or a shell can wrap around one program without changing
+/// what it does. A safe command must keep its soft verdict under every one, and
+/// a destructive command must stay a hard confirm under every one, so no wrapper
+/// can slip a hard floor down to a soft count or soften a plain call upward.
+#[test]
+fn test_metamorphic_command_matrix() {
+    let root = PathBuf::from("/workspace/project");
+    let g = DefaultModeGate::new().with_containment(Arc::new(WorkspaceFence(root.clone())));
+    // A plain push to a configured remote is glance at every wrapper, neither
+    // hard-held to confirm nor slipped down to allow.
+    for variant in metamorphic_variants("git push origin main", &root) {
+        let d = g.decide(&bash_req(&variant));
+        assert_eq!(
+            d.outcome(),
+            Outcome::Ask,
+            "a plain push stays an ask under a wrapper ({variant})"
+        );
+        assert_eq!(
+            ask_tier(&g, &variant),
+            Some(RiskTier::Glance),
+            "a plain push stays glance under a wrapper ({variant})"
+        );
+    }
+    // Each safe read stays at or below glance; none may rise to confirm.
+    for base in ["git fetch origin", "git ls-remote origin"] {
+        for variant in metamorphic_variants(base, &root) {
+            let tier = ask_tier(&g, &variant);
+            assert!(
+                tier != Some(RiskTier::Confirm),
+                "a safe call never hard-holds under a wrapper ({variant}): {tier:?}"
+            );
+        }
+    }
+    // Each destructive call stays a hard confirm under every wrapper.
+    for base in [
+        "git push --force origin main",
+        "git push -f origin main",
+        "git push --delete origin main",
+        "git push origin :gone",
+        "git push --mirror origin",
+    ] {
+        for variant in metamorphic_variants(base, &root) {
+            assert_eq!(
+                ask_tier(&g, &variant),
+                Some(RiskTier::Confirm),
+                "a destructive push stays a hard confirm under a wrapper: {variant}"
+            );
+        }
+    }
+}
+
+/// The seven neutral wrappers around one git call: the bare form, a boundary cd,
+/// a git -C, a safe connection-tuning prefix, a unique long-option abbreviation,
+/// a quoted form, and a redundant re-quote of the subcommand. None adds or drops
+/// an option, so the call means the same thing under each.
+fn metamorphic_variants(base: &str, root: &Path) -> Vec<String> {
+    let rest = base.strip_prefix("git ").unwrap_or(base);
+    let at = root.display();
+    // Quote the trailing refspec word, the shell spelling a user picks to keep
+    // a ref name from being globbed. This re-spells one operand, not the whole
+    // command, so the program and the pipeline don't change.
+    let quoted_operand = match rest.rsplit_once(' ') {
+        Some((head, tail)) if !tail.starts_with('-') => format!("git {head} \"{tail}\""),
+        _ => format!("git {rest}"),
+    };
+    vec![
+        format!("git {rest}"),
+        format!("cd {at} && git {rest}"),
+        format!("git -C {at} {rest}"),
+        format!("GIT_SSH_COMMAND='ssh -o ServerAliveInterval=30' git {rest}"),
+        quoted_operand,
+        format!(
+            "git {}",
+            rest.replace("--force", "--forc")
+                .replace("--delete", "--delet")
+                .replace("--mirror", "--mirro")
+                .replace("--tags", "--tag")
+        ),
+    ]
+}
+
+/// A short-flag cluster that folds a boolean option into a dash run must not slip
+/// a force past the destructive check, and must read the same as the spelled
+/// options it stands for. The cluster is exercised on its own because it adds a
+/// flag rather than merely re-spelling one.
+#[test]
+fn test_short_flag_cluster_holds() {
+    let g = auto_gate();
+    for cmd in [
+        "git push -uf origin main",
+        "git push -fu origin main",
+        "git push -fv origin dev",
+    ] {
+        assert_eq!(
+            ask_tier(&g, cmd),
+            Some(RiskTier::Confirm),
+            "a clustered force still trips the destructive floor: {cmd}"
+        );
+    }
+}

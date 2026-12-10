@@ -33,6 +33,13 @@ pub(super) fn egress_tier(
     ctx: &GateCtx<'_>,
     containment: Option<&dyn Containment>,
 ) -> RiskTier {
+    // An ordinary push that names no external destination and carries no
+    // history-rewriting flag counts down at a glance. A destructive push is
+    // held at confirm by the checkpoint validator instead, so this only
+    // softens a plain append.
+    if is_plain_push(req, ctx, containment) {
+        return RiskTier::Glance;
+    }
     if subcommand_has_glance_rule(req, ctx, containment) {
         return RiskTier::Glance;
     }
@@ -40,6 +47,29 @@ pub(super) fn egress_tier(
         return RiskTier::Confirm;
     }
     RiskTier::Glance
+}
+
+/// Whether a command is one plain git push: a single call whose destination is
+/// the repository's configured remote and whose flags rewrite no remote
+/// history. Such a push only appends to a branch the user already publishes, so
+/// it may count down unattended. A compound, an explicit host, or a force,
+/// prune, delete, or mirror flag is not this shape and stays a hard confirm.
+///
+/// The destination and transport guards reuse the remembered-subcommand waiver:
+/// a single network subcommand with no external source. The destructive guard
+/// reads the same push classifier the checkpoint validator uses, so the two
+/// never disagree about which push a plain one is.
+fn is_plain_push(
+    req: &ToolRequest<'_>,
+    ctx: &GateCtx<'_>,
+    containment: Option<&dyn Containment>,
+) -> bool {
+    if git_network_subcommand(ctx.content, containment) != Some("push") {
+        return false;
+    }
+    // A destructive push produces a checkpoint word, so an empty set here means
+    // the push carries no force, prune, delete, mirror, or ref deletion.
+    collect_git_ask_subcommands(req.tool_name, ctx.content).is_empty()
 }
 
 /// Whether the session remembers an allow rule for this network subcommand.

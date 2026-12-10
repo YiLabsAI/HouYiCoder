@@ -22,6 +22,102 @@ const METADATA_TEST_FLAGS: &[&str] = &[
     "-e", "-f", "-d", "-r", "-w", "-x", "-s", "-L", "-h", "-O", "-G", "-p", "-S", "-b", "-c",
 ];
 
+/// Search programs whose first operand is a pattern, not a path. A pattern that
+/// happens to contain a marker like .ssh or .git names no file, so the scan
+/// must not treat it as a protected target.
+const SEARCH_PROGRAMS: &[&str] = &["grep", "egrep", "fgrep", "rg"];
+
+/// Options of a search program that take the pattern as their value, so the
+/// word after them is a pattern even though later operands are paths.
+// Only -e/--regexp carry a literal pattern. grep -f and rg -f/--file name a
+// pattern file that is read from disk, so their value stays a discovered read
+// target and must not be masked.
+const SEARCH_PATTERN_VALUE_FLAGS: &[&str] = &["-e", "--regexp"];
+
+/// A copy of the segment with its search pattern replaced by a neutral token,
+/// so a marker spelled inside the pattern is not read as a path target. Only a
+/// segment that runs a search program with a literal pattern is rewritten; the
+/// pattern that follows -e/--regexp is masked too. A pattern supplied through a
+/// shell expansion, or a program that is not a search, is returned unchanged,
+/// so a real path target stays visible to every caller. A pattern read from a
+/// pattern file (grep -f) is a disk read and is never masked.
+pub(crate) fn mask_search_pattern(segment: &str) -> String {
+    let spans = shell_word_spans(segment);
+    let Some(program) = spans.first().map(|s| s.rsplit('/').next().unwrap_or(s)) else {
+        return segment.to_string();
+    };
+    if !SEARCH_PROGRAMS.contains(&program) {
+        return segment.to_string();
+    }
+    // When the pattern comes from a file (-f/--file, possibly inside a short
+    // cluster like -rf or -rnf), that value and every other operand are disk
+    // paths, not an inert pattern, so nothing is masked and a credential file
+    // stays visible to the path scan.
+    if spans
+        .iter()
+        .any(|word| *word == "--file" || word.starts_with("--file=") || short_cluster_has_f(word))
+    {
+        return segment.to_string();
+    }
+    // Walk the words after the program to find the pattern operand. A flag
+    // that takes the pattern as its value marks the next word; an option that
+    // is not a pattern value is skipped; the first bare word is the pattern.
+    let mut masked: Option<usize> = None;
+    let mut index = 1;
+    while index < spans.len() {
+        let word = spans[index];
+        if word == "--" {
+            index += 1;
+            continue;
+        }
+        if SEARCH_PATTERN_VALUE_FLAGS.contains(&word) {
+            masked = Some(index + 1);
+            break;
+        }
+        if word.starts_with('-') {
+            index += 1;
+            continue;
+        }
+        masked = Some(index);
+        break;
+    }
+    let Some(masked) = masked else {
+        return segment.to_string();
+    };
+    let Some(pattern) = spans.get(masked).copied() else {
+        return segment.to_string();
+    };
+    // A pattern with an expansion is not a literal the scan can follow, but it
+    // is still a pattern, not a path, so masking it is safe either way.
+    replace_span(segment, pattern)
+}
+
+/// Whether a single-dash short option cluster such as -rf or -rnf carries the
+/// f flag, which for a search program names a pattern file. A long option
+/// (double dash) is handled separately, so only a single-dash cluster is read.
+fn short_cluster_has_f(word: &str) -> bool {
+    let Some(rest) = word.strip_prefix('-') else {
+        return false;
+    };
+    !rest.starts_with('-') && rest.chars().any(|c| c == 'f')
+}
+
+/// Replace the first occurrence of a word span with a neutral placeholder,
+/// keeping the surrounding text. The span came from this segment, so the find
+/// is exact.
+fn replace_span(segment: &str, word: &str) -> String {
+    match segment.find(word) {
+        Some(at) => {
+            let mut out = String::with_capacity(segment.len());
+            out.push_str(&segment[..at]);
+            out.push_str("__pattern__");
+            out.push_str(&segment[at + word.len()..]);
+            out
+        }
+        None => segment.to_string(),
+    }
+}
+
 /// Whether a shell command that references a protected marker only inspects it
 /// with read-only commands and writes nothing to a protected path.
 #[cfg(test)]
@@ -63,12 +159,20 @@ pub(crate) fn reads_credential_content(command: &str) -> bool {
     let Some(segments) = expand_readonly_clauses(&refs) else {
         return true;
     };
-    segments
-        .iter()
-        .any(|seg| names_credential_path(seg) && !is_metadata_only_credential_segment(seg))
+    segments.iter().any(|seg| {
+        let scan = mask_search_pattern(seg);
+        names_credential_path(&scan) && !is_metadata_only_credential_segment(seg)
+    })
 }
 
 fn is_readonly_protected_segment(segment: &str) -> bool {
+    // A unary metadata test on a path that carries an expansion still only
+    // stats the inode, never reading file bytes, so a protected marker spelled
+    // in the operand is inspected, not read. This is the loop-body shape where
+    // a loop variable stands in for the path.
+    if unary_metadata_test_with_expansion(segment) {
+        return true;
+    }
     let cleaned = strip_safe_redirects(segment);
     let Some((rewritten, bodies)) = strip_readonly_constructs(&cleaned) else {
         return false;
@@ -169,10 +273,11 @@ pub(crate) fn protected_segments_waived(command: &str, fence_denies_control: boo
         return false;
     };
     segments.iter().all(|segment| {
-        if names_credential_path(segment) && !is_metadata_only_credential_segment(segment) {
+        let scan = mask_search_pattern(segment);
+        if names_credential_path(&scan) && !is_metadata_only_credential_segment(segment) {
             return false;
         }
-        if !marker_hit(segment) {
+        if !marker_hit(&scan) {
             return true;
         }
         is_readonly_protected_segment(segment)
@@ -252,4 +357,43 @@ fn args_are_unary_metadata_checks(mut args: &[&str]) -> bool {
         args = &args[1..];
     }
     matches!(args, [flag, path] if METADATA_TEST_FLAGS.contains(flag) && !path.is_empty() && !path.starts_with('-'))
+}
+
+/// Whether a segment is a single unary metadata test whose path operand carries
+/// a shell expansion. Such a test asks the kernel about inode attributes and
+/// never opens the file for reading, so the expansion cannot turn it into a
+/// content read. The flag must be one of the stat-only flags and the path must
+/// be the only remaining operand, so a test that also names an output or a
+/// second command is not waived.
+fn unary_metadata_test_with_expansion(segment: &str) -> bool {
+    let cleaned = strip_safe_redirects(segment);
+    if !is_attestable(&cleaned) {
+        return false;
+    }
+    let spans = shell_word_spans(&cleaned);
+    let words: Vec<&str> = spans
+        .iter()
+        .copied()
+        .filter(|word| !is_env_assignment(word))
+        .collect();
+    let (cmd, rest) = match words.split_first() {
+        Some((cmd, rest)) => (*cmd, rest),
+        None => return false,
+    };
+    let inner: &[&str] = match cmd {
+        "test" => rest,
+        "[" => match rest.split_last() {
+            Some((&"]", inner)) => inner,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let mut inner = inner;
+    while inner.first() == Some(&"!") {
+        inner = &inner[1..];
+    }
+    let [flag, path] = inner else {
+        return false;
+    };
+    METADATA_TEST_FLAGS.contains(flag) && path.contains(['$', '`']) && !path.starts_with('-')
 }
