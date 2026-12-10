@@ -153,6 +153,7 @@ async fn await_reemit_verdict(
                         approved: false,
                         updated_input: None,
                         scope: ApprovalScope::Once,
+                        auto: false,
                     },
                     true,
                 ));

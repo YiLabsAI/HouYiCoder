@@ -128,6 +128,7 @@ fn test_toggle_state_round_trips() {
         auto_memory: true,
         auto_dream: false,
         recap_idle_secs: 600,
+        auto_approve_delay_secs: 5,
     };
     let json = serde_json::to_string(&state).expect("serialize");
     assert!(json.contains("\"autoMemory\":true"), "{json}");

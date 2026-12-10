@@ -136,6 +136,7 @@ async fn test_reconnect_drops_wrong_response() {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         )
         .await
@@ -148,6 +149,7 @@ async fn test_reconnect_drops_wrong_response() {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         )
         .await
@@ -310,6 +312,7 @@ async fn test_client_closed_during_resume() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     client_tx2
         .send(reconnect_encode(&ClientFrame::Response(

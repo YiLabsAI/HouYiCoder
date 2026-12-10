@@ -631,6 +631,7 @@ async fn test_resume_orders_queued_input() {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         )
         .await

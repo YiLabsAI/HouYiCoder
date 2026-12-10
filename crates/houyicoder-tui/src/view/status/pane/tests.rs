@@ -287,7 +287,7 @@ fn test_read_only_row_dims() {
 /// fired, while the pane proves the value a reader is looking at changed.
 #[test]
 fn test_timer_row_changes() {
-    let mut app = working_app();
+    let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Status;
     app.ui.navigation.status_pane.tab = StatusTab::Config;
     app.sync_config_cursor();
@@ -295,7 +295,7 @@ fn test_timer_row_changes() {
         .current
         .capabilities
         .permission
-        .auto_approve_delay_secs = 7;
+        .auto_approve_delay_secs = 10;
     let timer = CONFIG_ROWS
         .iter()
         .position(|r| *r == ConfigRow::AutoApproveTimer)
@@ -310,11 +310,34 @@ fn test_timer_row_changes() {
             .to_string()
     };
     assert!(
-        row_text(&app).contains("7s"),
+        row_text(&app).contains("10s"),
         "the row starts on the configured value"
     );
 
     app.activate_config_row();
+    let sent = wait_for_request(&events, |req| {
+        matches!(req, FrontendRequest::AutoApproveConfigSet { .. })
+    });
+    let FrontendRequest::AutoApproveConfigSet { delay_secs } = sent.payload else {
+        unreachable!("the finder matched the timer request")
+    };
+    assert_eq!(
+        delay_secs, 15,
+        "the next step in the ring travels to the host"
+    );
+
+    app.handle_agent_message(SessionMessage::Response {
+        request: sent.req_id,
+        response: ServerResponse::MemoryToggleState {
+            state: ToggleState {
+                auto_memory: true,
+                auto_dream: true,
+                recap: true,
+                recap_idle_secs: 300,
+                auto_approve_delay_secs: 15,
+            },
+        },
+    });
     assert_eq!(
         app.sessions
             .current
@@ -322,14 +345,14 @@ fn test_timer_row_changes() {
             .permission
             .auto_approve_delay_secs,
         15,
-        "the next step in the ring, written where the countdown reads it"
+        "the confirmed reply writes the value where the countdown reads it"
     );
     let row = row_text(&app);
     assert!(
         row.contains("15s"),
-        "the Config row shows the new value: {row}"
+        "the Config row shows the confirmed value: {row}"
     );
-    assert!(!row.contains("7s"), "and stops showing the old one: {row}");
+    assert!(!row.contains("10s"), "and stops showing the old one: {row}");
 }
 
 /// The Config tab is a list of settings, and the two recap rows are the pair
@@ -373,6 +396,7 @@ fn test_recap_rows_act() {
                 auto_dream: true,
                 recap: true,
                 recap_idle_secs: 300,
+                auto_approve_delay_secs: 5,
             },
         },
     });
@@ -405,6 +429,7 @@ fn test_recap_rows_act() {
                 auto_dream: true,
                 recap: true,
                 recap_idle_secs: 600,
+                auto_approve_delay_secs: 5,
             },
         },
     });
@@ -462,6 +487,7 @@ fn test_recap_repeat_press_dropped() {
                 auto_dream: true,
                 recap: true,
                 recap_idle_secs: 300,
+                auto_approve_delay_secs: 5,
             },
         },
     });
@@ -501,6 +527,7 @@ fn test_recap_row_follows_host() {
                 auto_dream: true,
                 recap: true,
                 recap_idle_secs: 900,
+                auto_approve_delay_secs: 5,
             },
         },
     });
@@ -532,5 +559,66 @@ fn test_recap_disconnected_says() {
     assert!(
         out.contains("recap: not connected"),
         "a detached press is reported: {out}"
+    );
+}
+
+/// The timer row's detached press is reported the same way the recap row's is,
+/// so a key pressed with no host reads as unreachable rather than broken.
+#[test]
+fn test_timer_disconnected_says() {
+    let mut app = working_app();
+    app.ui.navigation.pane = Pane::Status;
+    app.ui.navigation.status_pane.tab = StatusTab::Config;
+    app.sync_config_cursor();
+    let timer = CONFIG_ROWS
+        .iter()
+        .position(|r| *r == ConfigRow::AutoApproveTimer)
+        .expect("a timer row");
+    app.ui.navigation.status_pane.config_cursor = Some(timer);
+
+    app.activate_config_row();
+
+    let out = render_text(&app, 100, 30);
+    assert!(
+        out.contains("auto-approve timer: not connected"),
+        "a detached press is reported: {out}"
+    );
+}
+
+/// A countdown disabled by a zero delay reads off in the reply line, so the
+/// receipt never shows a bare "0s" an operator could misread as a broken timer.
+#[test]
+fn test_timer_off_shows_off() {
+    let (mut app, events) = live_session();
+    app.ui.navigation.pane = Pane::Status;
+    app.ui.navigation.status_pane.tab = StatusTab::Config;
+    app.sync_config_cursor();
+    let timer = CONFIG_ROWS
+        .iter()
+        .position(|r| *r == ConfigRow::AutoApproveTimer)
+        .expect("a timer row");
+    app.ui.navigation.status_pane.config_cursor = Some(timer);
+
+    app.activate_config_row();
+    let sent = wait_for_request(&events, |req| {
+        matches!(req, FrontendRequest::AutoApproveConfigSet { .. })
+    });
+    app.handle_agent_message(SessionMessage::Response {
+        request: sent.req_id,
+        response: ServerResponse::MemoryToggleState {
+            state: ToggleState {
+                auto_memory: true,
+                auto_dream: true,
+                recap: true,
+                recap_idle_secs: 300,
+                auto_approve_delay_secs: 0,
+            },
+        },
+    });
+
+    let out = render_text(&app, 100, 30);
+    assert!(
+        out.contains("auto-approve timer: off"),
+        "a zero delay reads as off in the receipt: {out}"
     );
 }

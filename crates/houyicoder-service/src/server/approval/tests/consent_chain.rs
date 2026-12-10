@@ -149,6 +149,7 @@ async fn approve_once_and_finish(
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await

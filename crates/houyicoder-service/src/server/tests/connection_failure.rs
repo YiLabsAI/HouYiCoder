@@ -314,6 +314,7 @@ async fn test_client_closed_during_resume() {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         )),
     );

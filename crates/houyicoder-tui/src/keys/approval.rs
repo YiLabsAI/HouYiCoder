@@ -149,6 +149,7 @@ pub(super) fn handle_approval(app: &mut App, k: KeyEvent) {
                     approved,
                     updated_input: None,
                     scope,
+                    auto: false,
                 });
             } else {
                 app.sessions.current.clear_prompt();
@@ -176,6 +177,7 @@ pub(super) fn handle_approval(app: &mut App, k: KeyEvent) {
                     approved: false,
                     updated_input: None,
                     scope: ApprovalScope::Once,
+                    auto: false,
                 });
             } else {
                 app.sessions.current.clear_prompt();

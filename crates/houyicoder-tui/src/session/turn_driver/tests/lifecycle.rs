@@ -104,6 +104,7 @@ fn test_one_at_a_time() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
 
     // Wait for the second approval card (the core re-interrupts).
@@ -135,6 +136,7 @@ fn test_one_at_a_time() {
         approved: false,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
 
     // Wait for the run to finish (model emits the final text).
@@ -734,6 +736,7 @@ fn test_ask_preserves_start() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     assert_eq!(
         app.run_started(),
@@ -763,6 +766,7 @@ fn test_resolve_resumes_run() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     assert!(
         app.agent_busy(),
@@ -792,6 +796,7 @@ fn test_ask_preserves_progress() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
 
     app.handle_agent_message(SessionMessage::Event(ServerEvent::Delta {
@@ -946,6 +951,7 @@ fn test_cycles_preserve_start() {
             approved: true,
             updated_input: None,
             scope: ApprovalScope::Once,
+            auto: false,
         });
         assert_eq!(
             app.run_started(),

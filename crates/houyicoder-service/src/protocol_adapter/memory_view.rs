@@ -56,12 +56,14 @@ pub(crate) fn map_toggle_state(
     auto_dream: bool,
     recap: bool,
     recap_idle_secs: u64,
+    auto_approve_delay_secs: u64,
 ) -> ToggleState {
     ToggleState {
         auto_memory,
         auto_dream,
         recap,
         recap_idle_secs,
+        auto_approve_delay_secs,
     }
 }
 

@@ -110,6 +110,7 @@ fn test_decision_round_trips() {
         approved: false,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     };
     let json = serde_json::to_string(&d).expect("serialize");
     let back: ApprovalDecision = serde_json::from_str(&json).expect("deserialize");

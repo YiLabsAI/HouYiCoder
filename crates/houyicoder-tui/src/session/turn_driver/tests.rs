@@ -300,6 +300,7 @@ fn test_approve_yes_executes_tool() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
 
     let mut settled = false;
@@ -357,6 +358,7 @@ fn test_reject_does_not_execute() {
         approved: false,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
 
     let mut settled = false;
@@ -696,6 +698,7 @@ fn test_resume_after_approval() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     let mut got2 = false;
     for _ in 0..200 {
@@ -732,6 +735,7 @@ fn test_resolve_clears_thinking_window() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     let p = app.run_progress().expect("active run");
     assert_eq!(p.live_block, LiveBlock::None);

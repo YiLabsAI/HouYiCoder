@@ -196,6 +196,7 @@ async fn test_reverse_request_permission_flow() {
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await
@@ -329,6 +330,7 @@ async fn test_mid_ask_survives_status() {
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await

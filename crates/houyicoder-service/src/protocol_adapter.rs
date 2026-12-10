@@ -619,6 +619,8 @@ pub fn map_acpx_notification(kind: &SessionEvent) -> Option<AcpxNotification> {
             scope,
             validator,
             reason,
+            tier,
+            resolution,
         } => AcpxNotification::new(
             ContextPermissionDecision,
             serde_json::json!({
@@ -628,6 +630,8 @@ pub fn map_acpx_notification(kind: &SessionEvent) -> Option<AcpxNotification> {
                 "scope": scope,
                 "validator": validator,
                 "reason": reason,
+                "tier": tier,
+                "resolution": resolution,
             }),
         ),
         // The recap text is the whole payload: the snapshot the host asked

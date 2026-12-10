@@ -1167,6 +1167,7 @@ fn asked(ts: u64, call_id: &str) -> SessionLogEntry {
         SessionEvent::PermissionAsked {
             call_id: call_id.to_string(),
             tool: "bash".to_string(),
+            tier: None,
         },
     )
 }
@@ -1181,6 +1182,8 @@ fn verdict(ts: u64, call_id: &str, answer: PermissionVerdict, scope: &str) -> Se
             scope: scope.to_string(),
             validator: None,
             reason: None,
+            tier: None,
+            resolution: None,
         },
     )
 }

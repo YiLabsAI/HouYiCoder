@@ -546,6 +546,8 @@ fn test_event_variants_round_trip() {
                 scope: "once".into(),
                 validator: None,
                 reason: None,
+                tier: None,
+                resolution: None,
             },
         ),
         event(

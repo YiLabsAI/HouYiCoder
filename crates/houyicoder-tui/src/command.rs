@@ -239,7 +239,7 @@ impl App {
     /// Issue a refresh query on the live connection, or note that the request
     /// ids ran out. A session with no connection has nothing to ask, and the
     /// pane it opened still shows what it has.
-    fn refresh_query(&mut self, query: impl FnOnce(RequestId) -> ClientCommand) {
+    pub(crate) fn refresh_query(&mut self, query: impl FnOnce(RequestId) -> ClientCommand) {
         if let Some(req_id) = self.claim_request_id() {
             self.enqueue_refresh(query(req_id));
         }

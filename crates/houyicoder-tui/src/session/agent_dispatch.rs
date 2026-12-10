@@ -65,6 +65,13 @@ impl App {
                     // as soon as the connection can carry it.
                     let focused = self.ui.terminal_focused;
                     self.report_focus(focused);
+                    // The persisted auto-approve delay reaches this terminal
+                    // only through a toggle-state reply, and both the Config
+                    // row and the countdown read that cached value. Ask once
+                    // at handshake so a delay saved to settings.json survives
+                    // a restart instead of reverting to the built-in default
+                    // until the memory pane happens to open.
+                    self.refresh_query(|req_id| ClientCommand::MemoryToggleStateQuery { req_id });
                 }
                 ConnectionEvent::Lost { cause, not_sent } => {
                     // The driver is gone: settle the active run and sweep

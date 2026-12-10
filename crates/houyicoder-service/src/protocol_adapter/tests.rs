@@ -291,6 +291,8 @@ fn test_every_kind_maps() {
                 scope: "once".into(),
                 validator: None,
                 reason: None,
+                tier: None,
+                resolution: None,
             },
             false,
             true,
@@ -421,6 +423,8 @@ fn test_permission_decision_maps_acpx() {
         scope: "session".into(),
         validator: None,
         reason: None,
+        tier: None,
+        resolution: None,
     };
     let n = map_acpx_notification(&kind).expect("verdict maps");
     assert_eq!(n.method, AcpxMethod::ContextPermissionDecision);

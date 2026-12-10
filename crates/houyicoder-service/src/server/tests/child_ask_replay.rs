@@ -72,6 +72,7 @@ fn approve_once(tx: &mut mpsc::Sender<String>, req_id: RequestId, call_id: &str,
                 approved,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         )),
     );

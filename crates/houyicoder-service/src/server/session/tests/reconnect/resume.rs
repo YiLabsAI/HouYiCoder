@@ -65,6 +65,7 @@ async fn test_reconnect_resumes_interruption() {
                             approved: true,
                             updated_input: None,
                             scope,
+                            auto: false,
                         }),
                     )
                     .await
@@ -149,6 +150,7 @@ async fn test_unanswered_reemit_counts_card() {
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await
@@ -225,6 +227,7 @@ async fn test_deny_verdict_completes_run() {
                             approved: false,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await

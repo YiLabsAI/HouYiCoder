@@ -246,6 +246,7 @@ async fn test_snapshot_reports_session_audit() {
         SessionEvent::PermissionAsked {
             call_id: "c1".into(),
             tool: "bash".into(),
+            tier: None,
         },
         SessionEvent::PermissionDecision {
             call_id: "c1".into(),
@@ -254,6 +255,8 @@ async fn test_snapshot_reports_session_audit() {
             scope: "session".into(),
             validator: None,
             reason: None,
+            tier: None,
+            resolution: None,
         },
         SessionEvent::ToolCall {
             call_id: "c1".into(),

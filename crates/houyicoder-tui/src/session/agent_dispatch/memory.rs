@@ -92,6 +92,14 @@ impl App {
                 "recap: {switch} · idle after {}m",
                 state.recap_idle_secs / 60
             ))
+        } else if memory.take_auto_approve(req_id) {
+            let next = state.auto_approve_delay_secs;
+            let shown = if next == 0 {
+                "off".to_string()
+            } else {
+                format!("{next}s")
+            };
+            Some(format!("auto-approve timer: {shown}"))
         } else {
             None
         };
@@ -100,7 +108,29 @@ impl App {
             .capabilities
             .memory
             .set_toggles(state.clone());
-        self.record_setting_toggles(&state);
+        self.sessions
+            .current
+            .capabilities
+            .permission
+            .auto_approve_delay_secs = state.auto_approve_delay_secs;
+        // Rewrite the cached status snapshot when a press answers (so the row
+        // shows the new value on the same frame) or when a snapshot already
+        // exists (a later host push must be followed). A silent refresh that
+        // arrives before the first real poll - the handshake query - must not
+        // fabricate one: the status cache is the "the host has reported" signal
+        // that startup and the status bar key on, so seeding a stub there would
+        // show placeholder model and usage figures before any poll landed.
+        if outcome.is_some()
+            || self
+                .sessions
+                .current
+                .capabilities
+                .status
+                .status_cache
+                .is_some()
+        {
+            self.record_setting_toggles(&state);
+        }
         if let Some(line) = outcome {
             self.system_line(line);
         }
@@ -197,6 +227,9 @@ impl App {
             }
             MemoryAction::Recap => {
                 format!("couldn't update recap — {message}")
+            }
+            MemoryAction::AutoApprove => {
+                format!("couldn't update auto-approve timer — {message}")
             }
             MemoryAction::Forget { key } => {
                 format!("couldn't forget {key} — {message}")

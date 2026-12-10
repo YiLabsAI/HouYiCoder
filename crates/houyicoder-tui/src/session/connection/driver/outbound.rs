@@ -147,6 +147,9 @@ pub(super) fn frame_for(command: ClientCommand) -> Outbound {
             req_id,
             FrontendRequest::RecapConfigSet { enabled, idle_secs },
         ),
+        ClientCommand::AutoApproveConfigSet { req_id, delay_secs } => {
+            request(req_id, FrontendRequest::AutoApproveConfigSet { delay_secs })
+        }
         ClientCommand::MemoryForgetQuery { req_id, key, scope } => {
             request(req_id, FrontendRequest::MemoryForget { key, scope })
         }

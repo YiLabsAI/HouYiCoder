@@ -51,7 +51,7 @@ pub(crate) const CONFIG_ROWS: [ConfigRow; 9] = [
 /// means off. The order runs from the working default outward, so the first
 /// press on a fresh session lands on the next plausible setting rather than
 /// jumping to an extreme.
-pub(crate) const TIMER_STEPS: [u64; 6] = [7, 15, 30, 0, 3, 5];
+pub(crate) const TIMER_STEPS: [u64; 6] = [5, 10, 15, 30, 0, 3];
 
 /// The idle windows the recap row cycles through, in seconds. The first press
 /// moves to the next plausible window rather than jumping to an extreme, the

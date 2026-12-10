@@ -345,6 +345,7 @@ async fn test_cycle_during_resume() {
             approved: true,
             updated_input: None,
             scope: ApprovalScope::Once,
+            auto: false,
         }),
     );
     send_frame(&mut client_tx, &ClientFrame::Response(decision)).await;

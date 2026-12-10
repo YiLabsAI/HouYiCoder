@@ -31,6 +31,7 @@ fn sample_decision() -> ApprovalDecision {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     }
 }
 

@@ -84,14 +84,14 @@ impl Default for PermissionCapability {
     }
 }
 
-/// The auto-approve countdown delay, read from the environment. Defaults to
-/// seven seconds; zero disables the countdown so an Auto session still asks
-/// every Level 1 card.
+/// The auto-approve countdown delay before the host's toggle reply arrives,
+/// read from the environment. Defaults to five seconds; zero disables the
+/// countdown so an Auto session still asks every Level 1 card.
 fn auto_approve_delay_secs() -> u64 {
     env::var("HOUYICODER_AUTO_APPROVE_DELAY_SECS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(7)
+        .unwrap_or(5)
 }
 
 /// The session's status caches and poll bookkeeping as the wire reports them:
@@ -282,6 +282,7 @@ impl FleetCapability {
 pub(crate) enum MemoryAction {
     Toggle { which: MemoryToggleWhich },
     Recap,
+    AutoApprove,
     Forget { key: String },
     Restore { key: String },
 }
@@ -313,6 +314,7 @@ impl Default for MemoryCapability {
                 auto_dream: true,
                 recap: false,
                 recap_idle_secs: 300,
+                auto_approve_delay_secs: auto_approve_delay_secs(),
             },
             seen_changes: HashSet::new(),
             actions: HashMap::new(),
@@ -399,6 +401,32 @@ impl MemoryCapability {
     /// Claim an in-flight recap config mutation.
     pub(crate) fn take_recap(&mut self, req_id: RequestId) -> bool {
         if matches!(self.actions.get(&req_id), Some(MemoryAction::Recap)) {
+            self.actions.remove(&req_id);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Record a running auto-approve config mutation so its reply writes the
+    /// transcript receipt on the same frame it updates the Config row. Returns
+    /// false when one is pending, so a repeat press does not resend the value
+    /// the previous reply has not applied yet.
+    pub(crate) fn begin_auto_approve(&mut self, req_id: RequestId) -> bool {
+        if self
+            .actions
+            .values()
+            .any(|action| matches!(action, MemoryAction::AutoApprove))
+        {
+            return false;
+        }
+        self.actions.insert(req_id, MemoryAction::AutoApprove);
+        true
+    }
+
+    /// Claim a running auto-approve config mutation.
+    pub(crate) fn take_auto_approve(&mut self, req_id: RequestId) -> bool {
+        if matches!(self.actions.get(&req_id), Some(MemoryAction::AutoApprove)) {
             self.actions.remove(&req_id);
             true
         } else {
@@ -494,6 +522,7 @@ impl MemoryCapability {
                 MemoryAction::Forget { key } => Some(key.clone()),
                 MemoryAction::Toggle { .. }
                 | MemoryAction::Recap
+                | MemoryAction::AutoApprove
                 | MemoryAction::Restore { .. } => None,
             })
             .collect();

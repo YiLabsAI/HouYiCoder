@@ -1,9 +1,15 @@
 //! Request dispatch router for the server.
 
+mod routing;
+
 use houyicoder_protocol::envelope::{RequestEnvelope, RequestId, ResponsePayload};
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::model::EffectiveFrom;
 use houyicoder_protocol::frontend::{BackgroundTaskId, FrontendRequest, SessionId};
+
+use routing::direct_shell_refusal;
+use routing::does_not_wait_for_turn;
+use routing::unknown_task;
 
 use super::lsp_handler;
 use super::mcp_handler;
@@ -16,7 +22,6 @@ use houyicoder_api::session::TrajectoryPosition;
 use houyicoder_context::ContextError;
 use houyicoder_context::SessionEvent;
 use houyicoder_context::SessionLogEntry;
-use houyicoder_core::agent::DirectShellError;
 use houyicoder_protocol::frontend::model::SpeedMode;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::trajectory::TrajectoryResponse;
@@ -239,7 +244,8 @@ impl Server {
             | FrontendRequest::MemoryRestore { .. }
             | FrontendRequest::MemoryToggleState
             | FrontendRequest::MemoryToggle { .. }
-            | FrontendRequest::RecapConfigSet { .. } => {
+            | FrontendRequest::RecapConfigSet { .. }
+            | FrontendRequest::AutoApproveConfigSet { .. } => {
                 self.dispatch_memory(io, req_id, payload).await
             }
             FrontendRequest::PermissionMode
@@ -368,6 +374,10 @@ impl Server {
             }
             FrontendRequest::RecapConfigSet { enabled, idle_secs } => {
                 self.handle_recap_config(io, req_id, enabled, idle_secs)
+                    .await
+            }
+            FrontendRequest::AutoApproveConfigSet { delay_secs } => {
+                self.handle_auto_approve_config(io, req_id, delay_secs)
                     .await
             }
             _ => self.send_response(io, req_id, ResponsePayload::Ack).await,
@@ -673,93 +683,6 @@ impl Server {
                 );
             }
         }
-    }
-}
-
-/// The refusal a task request gets when the host holds no such command.
-fn unknown_task(id: BackgroundTaskId) -> ResponsePayload {
-    ResponsePayload::Error(ProtocolError::new(
-        ErrorCategory::InvalidRequest,
-        format!("no background task {}", id.label()),
-        false,
-    ))
-}
-
-/// Whether a request can be answered while a turn runs: it only reads
-/// state, or it writes state the running turn does not read, so handling it
-/// now cannot race the turn.
-fn does_not_wait_for_turn(payload: &FrontendRequest) -> bool {
-    matches!(
-        payload,
-        FrontendRequest::Status
-            | FrontendRequest::SandboxBoundaries
-            | FrontendRequest::SandboxCheckpoints
-            | FrontendRequest::SandboxTexts { .. }
-            | FrontendRequest::Metrics
-            | FrontendRequest::Context
-            | FrontendRequest::Trajectory
-            | FrontendRequest::Agents
-            | FrontendRequest::WorktreePreview { .. }
-            | FrontendRequest::ToolList
-            | FrontendRequest::Hooks
-            | FrontendRequest::McpStatusList
-            | FrontendRequest::McpReconnect { .. }
-            | FrontendRequest::McpSetEnabled { .. }
-            | FrontendRequest::LspStatusList
-            | FrontendRequest::LspRestart { .. }
-            | FrontendRequest::LspSetEnabled { .. }
-            | FrontendRequest::Skills
-            | FrontendRequest::SkillBody { .. }
-            | FrontendRequest::MemoryList
-            | FrontendRequest::MemoryShow { .. }
-            | FrontendRequest::MemoryToggleState
-            | FrontendRequest::ModelInfo
-            | FrontendRequest::ChildTranscript { .. }
-            // A kill stops a command that runs beside the turn rather than
-            // touching the turn, so it is answerable while the turn runs;
-            // that is exactly when a user reaches for it.
-            | FrontendRequest::ListBackgroundTasks
-            | FrontendRequest::BackgroundTaskDetail { .. }
-            | FrontendRequest::KillBackgroundTask { .. }
-            | FrontendRequest::RenameSession { .. }
-            | FrontendRequest::PermissionMode
-            | FrontendRequest::PermissionRules
-            | FrontendRequest::PermissionAskBeforeGit { .. }
-            // Permission and configuration edits change what the next tool
-            // call is allowed to do; they do not touch the turn in flight, and
-            // a user reaching for them mid-turn is exactly the moment they are
-            // needed. Refusing them here is what made the pane look frozen
-            // while a delegated child ran.
-            | FrontendRequest::PermissionCycleMode
-            | FrontendRequest::PermissionAddRule { .. }
-            | FrontendRequest::PermissionRemoveRule { .. }
-            | FrontendRequest::PermissionAddWorkingDir { .. }
-            | FrontendRequest::PermissionRemoveWorkingDir { .. }
-            | FrontendRequest::MemoryToggle { .. }
-            | FrontendRequest::MemoryForget { .. }
-            | FrontendRequest::MemoryRestore { .. }
-            | FrontendRequest::DebugSet { .. }
-            | FrontendRequest::RecapConfigSet { .. }
-    )
-}
-
-/// How the host refuses a direct shell run: the category a client reads to
-/// decide what to do next, and whether the same request may succeed on a
-/// later attempt.
-///
-/// A paused host and one already driving a run are retryable, because both
-/// states change on their own. A missing shell tool is not: the registry does
-/// not change while the host runs, so the same request meets the same answer.
-/// A command the host cannot accept as sent is a client fault, and a failed
-/// transcript write is this host failing.
-fn direct_shell_refusal(err: &DirectShellError) -> (ErrorCategory, bool) {
-    match err {
-        DirectShellError::RunnerPaused | DirectShellError::Busy => {
-            (ErrorCategory::Unavailable, true)
-        }
-        DirectShellError::NoShellTool => (ErrorCategory::Unavailable, false),
-        DirectShellError::EmptyCommand => (ErrorCategory::InvalidRequest, false),
-        DirectShellError::Transcript(_) => (ErrorCategory::Internal, false),
     }
 }
 

@@ -126,6 +126,7 @@ async fn test_card_carries_gate_reason() {
                     approved: false,
                     updated_input: None,
                     scope: ApprovalScope::Once,
+                    auto: false,
                 }),
             ));
             client_tx
@@ -974,6 +975,7 @@ async fn test_handle_drops_non_matching() {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         ));
         client_tx
@@ -1308,6 +1310,7 @@ async fn test_unsaved_rule_keeps_session() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Workspace,
+        auto: false,
     };
     let reason = AskReason {
         source: AskSource::Detection,
@@ -1388,6 +1391,7 @@ async fn test_saved_rule_no_notice() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Workspace,
+        auto: false,
     };
     let reason = AskReason {
         source: AskSource::Detection,
@@ -1673,6 +1677,69 @@ fn test_card_fence_reads_axes() {
     );
 }
 
+/// The auto-approve countdown approves a glance card without a key press: the
+/// terminal sends the approval with the automatic marker set. The audit trail
+/// must record that marker, so a reader of the durable record knows no person
+/// acted. This drives the production reverse-response path, not the legacy
+/// settle entry, so the message-to-audit threading is what the test holds.
+#[tokio::test]
+async fn test_countdown_verdict_marks_auto() {
+    let mut server = ask_wait_server();
+    let (mut client_tx, server_rx) = mpsc::channel::<String>(8);
+    let (server_tx, mut client_rx) = mpsc::channel::<String>(8);
+    let mut io = FrameCarrier::new(server_tx, server_rx);
+    let approval = ApprovalRequest::new(
+        "call-auto".into(),
+        "bash".into(),
+        json!({"command": "ls"}),
+        None,
+    );
+    let feeder = tokio::spawn(async move {
+        let mut ask_id = None;
+        for _ in 0..16 {
+            let line = client_rx.next().await.expect("server frame");
+            if let Ok(ServerFrame::Request(req)) = serde_json::from_str(&line) {
+                ask_id = Some(req.req_id);
+                break;
+            }
+        }
+        let ask_id = ask_id.expect("permission ask sent");
+        let resp = ClientFrame::Response(ClientResponseEnvelope::new(
+            ask_id,
+            ClientResponsePayload::Permission(ApprovalDecision {
+                call_id: "call-auto".into(),
+                approved: true,
+                updated_input: None,
+                scope: ApprovalScope::Once,
+                auto: true,
+            }),
+        ));
+        client_tx
+            .send(encode_line(&resp))
+            .await
+            .expect("send response");
+    });
+    server
+        .handle_approval(&mut io, &approval, None)
+        .await
+        .expect("handle_approval completes");
+    feeder.await.expect("feeder done");
+    let session = server.session;
+    let events = server.runner.store().replay(session).await.expect("replay");
+    let resolution = events
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.event {
+            SessionEvent::PermissionDecision { resolution, .. } => resolution.clone(),
+            _ => None,
+        })
+        .expect("the verdict is recorded");
+    assert_eq!(
+        resolution, "auto",
+        "a countdown approval records the automatic resolution"
+    );
+}
+
 /// The chain tests build a real platform sandbox session, so the whole
 /// submodule is platform-gated rather than each test inside it.
 #[cfg(target_os = "macos")]
@@ -1711,6 +1778,7 @@ async fn test_uninstallable_grant_keeps_session() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Workspace,
+        auto: false,
     };
     let reason = AskReason {
         source: AskSource::Detection,

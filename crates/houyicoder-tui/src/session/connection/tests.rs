@@ -1288,6 +1288,7 @@ async fn test_drive_translates_memory_responses() {
         auto_dream: false,
         recap: false,
         recap_idle_secs: 300,
+        auto_approve_delay_secs: 5,
     }));
     engine.close();
     let run = engine.drive(Vec::new()).await;

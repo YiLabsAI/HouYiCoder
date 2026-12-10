@@ -185,6 +185,7 @@ fn test_verdict_refused() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     assert!(
         app.approval().is_some(),

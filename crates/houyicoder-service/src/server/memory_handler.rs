@@ -1,5 +1,8 @@
 //! Handlers for memory requests in the server dispatch.
 
+use houyicoder_config::auto_approve::{
+    DEFAULT_AUTO_APPROVE_DELAY_SECS, load_auto_approve_delay, save_auto_approve_delay,
+};
 use houyicoder_config::recap::save_recap_to;
 use houyicoder_protocol::envelope::{RequestId, ResponsePayload};
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
@@ -102,6 +105,16 @@ impl Server {
         io: &mut FrameCarrier,
         req_id: RequestId,
     ) -> Result<(), ProtocolError> {
+        // Report a malformed countdown value in the settings file or env var rather
+        // than silently substituting the default. This handler answers both the
+        // handshake ask and each memory-pane open, so the same notice can repeat
+        // while the value stays malformed; the warning is worth repeating rather
+        // than hiding.
+        if let Some(path) = self.settings_path.as_deref() {
+            for warning in load_auto_approve_delay(path).1 {
+                self.notify_user(format!("{}: {}", warning.field, warning.reason));
+            }
+        }
         let toggle = self.toggle_state();
         self.send_response(io, req_id, ResponsePayload::ToggleState(toggle))
             .await
@@ -118,11 +131,17 @@ impl Server {
             .as_ref()
             .map(|recap| recap.settings())
             .unwrap_or_default();
+        let delay = self
+            .settings_path
+            .as_deref()
+            .map(|path| load_auto_approve_delay(path).0)
+            .unwrap_or(DEFAULT_AUTO_APPROVE_DELAY_SECS);
         map_toggle_state(
             gates.auto_memory,
             gates.auto_dream,
             settings.enabled,
             settings.idle_trigger_secs,
+            delay,
         )
     }
 
@@ -160,6 +179,36 @@ impl Server {
         }
         for warning in self.refresh_recap().await {
             self.notify_user(format!("{}: {}", warning.field, warning.reason));
+        }
+        let toggle = self.toggle_state();
+        self.send_response(io, req_id, ResponsePayload::ToggleState(toggle))
+            .await
+    }
+
+    /// Write the auto-approve countdown length into the settings file, then
+    /// reply with the snapshot the Config tab renders from. The host owns the
+    /// file, so this is the only writer: the tab asks rather than keeping a
+    /// local copy the next host save would overwrite.
+    pub(super) async fn handle_auto_approve_config(
+        &mut self,
+        io: &mut FrameCarrier,
+        req_id: RequestId,
+        delay_secs: u64,
+    ) -> Result<(), ProtocolError> {
+        if let Some(path) = self.settings_path.as_deref()
+            && let Err(e) = save_auto_approve_delay(path, delay_secs)
+        {
+            return self
+                .send_response(
+                    io,
+                    req_id,
+                    ResponsePayload::Error(ProtocolError::new(
+                        ErrorCategory::Internal,
+                        format!("failed to save settings: {e}"),
+                        false,
+                    )),
+                )
+                .await;
         }
         let toggle = self.toggle_state();
         self.send_response(io, req_id, ResponsePayload::ToggleState(toggle))

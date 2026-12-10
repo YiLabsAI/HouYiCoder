@@ -217,6 +217,14 @@ pub struct ToggleState {
     /// as the shipped window rather than an instant trigger.
     #[serde(default)]
     pub recap_idle_secs: u64,
+    /// The auto-approve countdown length in seconds. Zero disables the
+    /// countdown, so an Auto session asks every Level 1 card. A host that
+    /// predates the field sends zero, which reads as disabled rather than the
+    /// shipped default: the two cannot be told apart from the message alone,
+    /// and a disabled countdown is the safe reading rather than starting one
+    /// the operator never chose.
+    #[serde(default)]
+    pub auto_approve_delay_secs: u64,
 }
 
 #[cfg(test)]

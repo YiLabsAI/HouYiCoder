@@ -142,6 +142,11 @@ pub struct ApprovalDecision {
     pub updated_input: Option<Value>,
     #[serde(default)]
     pub scope: ApprovalScope,
+    /// Whether the verdict came from the glance countdown rather than a human
+    /// press. False when an older client omits it, so the audit reads a missing
+    /// flag as a human answer rather than guessing auto.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// How a run ended, wire form. The engine RunOutcome carries a VerifyFailure

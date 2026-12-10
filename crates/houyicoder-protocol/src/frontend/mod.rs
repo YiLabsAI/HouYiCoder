@@ -300,6 +300,12 @@ pub enum FrontendRequest {
         enabled: bool,
         idle_secs: u64,
     },
+    /// Write the auto-approve countdown length, answering with the toggle
+    /// state the Config tab renders from. The host owns the settings file, so
+    /// the tab asks rather than writing its own copy.
+    AutoApproveConfigSet {
+        delay_secs: u64,
+    },
     /// Forget one memory by key (the /memory pane d action or the
     /// /memory forget command). The server deletes the topic + replies with
     /// the refreshed MemoryList so the pane narrows without a second request.

@@ -173,6 +173,7 @@ fn test_live_bash_tool_roundtrip() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
     assert!(
         drain(&mut app, 90_000),

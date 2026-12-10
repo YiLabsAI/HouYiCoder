@@ -153,6 +153,7 @@ fn test_option3_no_duplicate_result() {
         approved: true,
         updated_input: None,
         scope: ApprovalScope::Once,
+        auto: false,
     });
 
     let mut settled = false;

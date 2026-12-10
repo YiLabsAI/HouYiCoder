@@ -501,6 +501,7 @@ async fn run_frontend(fixture: Fixture, scenario: &Scenario) -> Outcome {
             approved: scenario.answer.approved,
             updated_input: None,
             scope: scenario.answer.scope,
+            auto: false,
         }),
     ));
     send_frame(&mut client_tx, &answer).await;
@@ -950,6 +951,7 @@ async fn child_ask_frontend(
                 approved: answer.approved,
                 updated_input: None,
                 scope: answer.scope,
+                auto: false,
             }),
         )),
     )

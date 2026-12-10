@@ -8,6 +8,7 @@ use futures::channel::mpsc;
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::memory::MemoryWriteOutcome;
 use houyicoder_api::session::SessionLog;
+use houyicoder_config::auto_approve::load_auto_approve_delay;
 use houyicoder_config::recap::load_recap_from;
 use houyicoder_context::SessionId;
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemorySummary};
@@ -455,6 +456,53 @@ async fn test_recap_write_failure_reports() {
             enabled: true,
             idle_secs: 300,
         }],
+    )
+    .await;
+    match &payloads[0] {
+        ResponsePayload::Error(e) => {
+            assert!(
+                e.message.contains("settings"),
+                "the refusal names the file: {e:?}"
+            );
+        }
+        other => panic!("expected Error, got {other:?}"),
+    }
+}
+
+/// The auto-approve timer write persists the delay and replies with the
+/// snapshot the Config tab renders, so a reload shows the value just written.
+#[tokio::test]
+async fn test_auto_approve_persists() {
+    let dir = temp_dir().join(format!("auto-approve-ok-{}", id()));
+    let settings = dir.join("settings.json");
+    let payloads = memory_dispatch(
+        Some(settings.clone()),
+        vec![FrontendRequest::AutoApproveConfigSet { delay_secs: 15 }],
+    )
+    .await;
+    match &payloads[0] {
+        ResponsePayload::ToggleState(state) => {
+            assert_eq!(
+                state.auto_approve_delay_secs, 15,
+                "the reply carries the delay"
+            );
+        }
+        other => panic!("expected ToggleState, got {other:?}"),
+    }
+    let (secs, _w) = load_auto_approve_delay(&settings);
+    assert_eq!(secs, 15, "the delay is persisted");
+    drop(remove_dir_all(&dir));
+}
+
+/// A write that fails replies Error rather than a snapshot claiming the
+/// change landed, so the tab never shows a delay a restart would revert.
+#[tokio::test]
+async fn test_auto_approve_write_failure() {
+    let blocker = temp_dir().join(format!("auto-approve-block-{}", id()));
+    write(&blocker, "regular file, not a directory").unwrap();
+    let payloads = memory_dispatch(
+        Some(blocker.join("settings.json")),
+        vec![FrontendRequest::AutoApproveConfigSet { delay_secs: 10 }],
     )
     .await;
     match &payloads[0] {

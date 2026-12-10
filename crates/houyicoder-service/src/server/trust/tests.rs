@@ -290,6 +290,7 @@ async fn test_wrong_payload_rejected() {
             approved: true,
             updated_input: None,
             scope: ApprovalScope::Once,
+            auto: false,
         }),
     ));
     client_tx

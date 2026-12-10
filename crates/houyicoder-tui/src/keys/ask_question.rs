@@ -275,6 +275,7 @@ impl AskQuestion {
             approved: true,
             updated_input: Some(self.build_updated_input()),
             scope: ApprovalScope::Once,
+            auto: false,
         })
     }
 
@@ -291,6 +292,7 @@ impl AskQuestion {
             approved: true,
             updated_input: Some(input),
             scope: ApprovalScope::Once,
+            auto: false,
         })
     }
 }

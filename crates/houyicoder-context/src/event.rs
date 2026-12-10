@@ -362,6 +362,11 @@ pub enum SessionEvent {
     PermissionAsked {
         call_id: String,
         tool: String,
+        /// The autonomy level of the ask (glance / confirm), when the gate
+        /// assigned one. Absent in logs written before tiers were recorded, so
+        /// a replay of an old log reads it as unset rather than failing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tier: Option<String>,
     },
     /// A durable permission verdict: the human approved or denied a tool call.
     /// call_id links to the ToolCall the verdict answers. scope is the lifetime
@@ -378,6 +383,14 @@ pub enum SessionEvent {
         validator: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// The autonomy level of the ask this verdict answers (glance /
+        /// confirm). Absent in older logs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tier: Option<String>,
+        /// How the call was resolved: a human answer or an automatic countdown
+        /// the glance level allowed. Absent in older logs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolution: Option<String>,
     },
     /// A turn was interrupted mid-flight (process crash or forced abort) and is
     /// about to be re-driven from the durable log. Lands as the first event of

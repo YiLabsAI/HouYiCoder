@@ -27,7 +27,7 @@ use crossterm::event::{
 };
 use houyicoder_client::Client;
 use houyicoder_protocol::envelope::RequestId;
-use houyicoder_protocol::frontend::memory::MemoryToggleWhich;
+use houyicoder_protocol::frontend::memory::{MemoryToggleWhich, ToggleState};
 use houyicoder_protocol::frontend::{FrontendRequest, LoginMode, SessionId, SlashCommand};
 use houyicoder_protocol::lsp::{LspConfigScope, LspServerState, LspServerStatusView};
 use houyicoder_protocol::mcp::{McpConfigScope, McpConnectionState, McpServerStatusView};
@@ -1054,6 +1054,71 @@ fn test_ready_reports_focus() {
         params.get("focused"),
         Some(&serde_json::json!(false)),
         "the handshake must state the focus the terminal actually has"
+    );
+}
+
+/// A persisted auto-approve delay reaches the Config row and the countdown
+/// only through a toggle-state reply. The handshake must ask for it once, so
+/// reopening a session shows the saved value rather than the built-in default
+/// until some other action happens to query it.
+#[test]
+fn test_ready_requests_toggle_state() {
+    let (mut app, events) = live_session();
+    app.handle_agent_message(SessionMessage::Connection(ConnectionEvent::Ready));
+    let request = wait_for_request(&events, |payload| {
+        matches!(payload, FrontendRequest::MemoryToggleState)
+    });
+    assert!(
+        matches!(request.payload, FrontendRequest::MemoryToggleState),
+        "the handshake asks the host for the persisted switches"
+    );
+}
+
+/// The handshake's toggle reply must not seed a status snapshot. The status
+/// cache is the "the host has reported" signal the startup drain and the
+/// status bar key on, so a silent refresh before the first poll would dress
+/// placeholder model and usage figures as live ones.
+#[test]
+fn test_toggle_reply_no_seed() {
+    let (mut app, _events) = live_session();
+    assert!(
+        app.sessions
+            .current
+            .capabilities
+            .status
+            .status_cache
+            .is_none(),
+        "a fresh session has no status yet"
+    );
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(99),
+        response: ServerResponse::MemoryToggleState {
+            state: ToggleState {
+                auto_memory: true,
+                auto_dream: true,
+                recap: false,
+                recap_idle_secs: 900,
+                auto_approve_delay_secs: 12,
+            },
+        },
+    });
+    assert!(
+        app.sessions
+            .current
+            .capabilities
+            .status
+            .status_cache
+            .is_none(),
+        "a toggle reply with no snapshot to update must not fabricate one"
+    );
+    assert_eq!(
+        app.sessions
+            .current
+            .capabilities
+            .permission
+            .auto_approve_delay_secs,
+        12,
+        "the delay still reaches the countdown from the reply"
     );
 }
 

@@ -92,6 +92,7 @@ impl Server {
             approved: decision.approved,
             scope: decision.scope,
             updated_input: decision.updated_input.clone(),
+            auto: decision.auto,
         };
         let settled = self.consent().settle_answer(&planned, choice).await?;
         for notice in &settled.notices {
@@ -132,6 +133,7 @@ impl Server {
             approved: decision.approved,
             scope: decision.scope,
             updated_input: decision.updated_input.clone(),
+            auto: decision.auto,
         };
         let settled = policy.settle_answer(&planned, choice).await?;
         for notice in &settled.notices {

@@ -331,6 +331,7 @@ fn test_toggle_state_applies_view() {
                 auto_dream: true,
                 recap: false,
                 recap_idle_secs: 300,
+                auto_approve_delay_secs: 5,
             },
         },
     });
@@ -365,6 +366,7 @@ fn test_toggle_state_applies_view() {
                 auto_dream: true,
                 recap: false,
                 recap_idle_secs: 300,
+                auto_approve_delay_secs: 5,
             },
         },
     });

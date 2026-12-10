@@ -139,5 +139,6 @@ pub(crate) fn acp_permission_response_to_decision(
         approved,
         scope,
         updated_input: None,
+        auto: false,
     })
 }

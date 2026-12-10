@@ -414,6 +414,8 @@ fn test_estimate_counts_each_kind() {
                 scope: "once".into(),
                 validator: None,
                 reason: None,
+                tier: None,
+                resolution: None,
             }),
             &tokenizer
         ),

@@ -215,6 +215,7 @@ async fn test_serve_drives_parked_turn() {
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await
@@ -354,6 +355,7 @@ async fn test_reconnect_replays_pending_ask() {
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await
@@ -469,6 +471,7 @@ async fn test_reconnect_batch_preserves_decided() {
                                 approved: true,
                                 updated_input: None,
                                 scope: ApprovalScope::Once,
+                                auto: false,
                             }),
                         )
                         .await
@@ -524,6 +527,7 @@ async fn test_reconnect_batch_preserves_decided() {
                             approved: true,
                             updated_input: None,
                             scope: ApprovalScope::Once,
+                            auto: false,
                         }),
                     )
                     .await

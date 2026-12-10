@@ -508,6 +508,11 @@ pub enum ClientCommand {
         enabled: bool,
         idle_secs: u64,
     },
+    /// Write the auto-approve countdown length.
+    AutoApproveConfigSet {
+        req_id: RequestId,
+        delay_secs: u64,
+    },
     /// Forget one memory by key + scope (the /memory forget command or the
     /// pane d action). The scope routes the delete to the matching storage
     /// root so forgetting a user/project row deletes the explicit file. The

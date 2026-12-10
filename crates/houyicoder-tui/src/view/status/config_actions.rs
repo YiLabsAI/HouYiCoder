@@ -64,14 +64,14 @@ impl App {
         }
     }
 
-    /// Advance the auto-approve countdown to the next step in the ring.
+    /// Advance the auto-approve countdown to the next step in the ring and
+    /// send it to the host, which owns the settings file.
     ///
-    /// The card arms its countdown from this field, so writing it is the whole
-    /// effect: the next approval in this session waits the new number of
-    /// seconds. A value that is not one of the steps (an environment override
-    /// naming an odd delay) moves to the first step rather than searching for
-    /// a neighbour it does not have. The row redraws from this field, so the
-    /// press needs no transcript line: the pane is where the value lives.
+    /// A value that is not one of the steps (an environment override naming an
+    /// odd delay) moves to the first step rather than searching for a
+    /// neighbour it does not have. The reply writes the new field and the pane
+    /// redraws from it, so the press needs no separate transcript line: the
+    /// pane is where the value lives.
     fn step_auto_approve_timer(&mut self) {
         let capability = &mut self.sessions.current.capabilities.permission;
         let current = capability.auto_approve_delay_secs;
@@ -80,13 +80,38 @@ impl App {
             .position(|step| *step == current)
             .map(|i| TIMER_STEPS[(i + 1) % TIMER_STEPS.len()])
             .unwrap_or(TIMER_STEPS[0]);
-        capability.auto_approve_delay_secs = next;
-        let shown = if next == 0 {
-            "off".to_string()
-        } else {
-            format!("{next}s")
+        self.send_auto_approve_config(next);
+    }
+
+    /// Send the new countdown length to the host, which owns the settings
+    /// file. The reply updates the Config row and writes the transcript
+    /// receipt on the same frame, so neither moves before the file is written.
+    fn send_auto_approve_config(&mut self, delay_secs: u64) {
+        let Some(s) = self.sessions.current.connection.as_ref() else {
+            self.system_line("auto-approve timer: not connected");
+            return;
         };
-        self.system_line(format!("auto-approve timer: {shown}"));
+        let Ok(req_id) = s.next_request_id() else {
+            self.system_line("auto-approve timer: request ids exhausted");
+            return;
+        };
+        if !self
+            .sessions
+            .current
+            .capabilities
+            .memory
+            .begin_auto_approve(req_id)
+        {
+            return;
+        }
+        if let Err(e) = self.enqueue(ClientCommand::AutoApproveConfigSet { req_id, delay_secs }) {
+            self.sessions
+                .current
+                .capabilities
+                .memory
+                .take_auto_approve(req_id);
+            self.system_line(App::enqueue_failure_line("auto-approve timer", e));
+        }
     }
 
     /// Flip the recap switch, sending the window along with it.

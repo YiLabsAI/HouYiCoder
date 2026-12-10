@@ -79,6 +79,7 @@ async fn test_handle_routes_ask_response() {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: false,
             }),
         ));
         client_tx

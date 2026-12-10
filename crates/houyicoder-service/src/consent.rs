@@ -22,7 +22,7 @@ use houyicoder_permission::ModeGate;
 use houyicoder_protocol::acp_wire::PermissionOption;
 use houyicoder_protocol::error::ProtocolError;
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
-use houyicoder_protocol::frontend::permission::{AskReason, AskSource};
+use houyicoder_protocol::frontend::permission::{AskReason, AskSource, RiskTier};
 use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope, DelegationSource};
 
 pub(crate) use delegation::{
@@ -131,6 +131,7 @@ impl ConsentPolicy {
             approved: choice.approved,
             updated_input: choice.updated_input.clone(),
             scope: choice.scope,
+            auto: choice.auto,
         };
         let mut notices = Vec::new();
         let committed = if choice.approved && !planned.is_entitlement {
@@ -150,6 +151,7 @@ impl ConsentPolicy {
                         approved: false,
                         updated_input: None,
                         scope: ApprovalScope::Once,
+                        auto: choice.auto,
                     };
                     self.record_verdict(planned, &refused, ApprovalScope::Once)
                         .await;
@@ -186,6 +188,11 @@ impl ConsentPolicy {
             event: SessionEvent::PermissionAsked {
                 call_id: approval.call_id.clone(),
                 tool: approval.tool_name.clone(),
+                tier: approval
+                    .reason
+                    .as_ref()
+                    .and_then(|r| r.tier)
+                    .map(tier_label),
             },
         };
         if let Err(error) = self.store.append(audit).await {
@@ -217,6 +224,8 @@ impl ConsentPolicy {
                 scope: lifetime.as_str().to_string(),
                 validator: planned.reason.as_ref().map(|r| r.validator.to_string()),
                 reason: planned.reason.as_ref().map(|r| r.detail.clone()),
+                tier: planned.reason.as_ref().and_then(|r| r.tier).map(tier_label),
+                resolution: Some(if decision.auto { "auto" } else { "human" }.to_string()),
             },
         };
         if let Err(error) = self.store.append(audit).await {
@@ -239,6 +248,17 @@ pub(crate) struct PlannedAsk {
     pub(crate) fence: CardFence,
 }
 
+/// The stable lowercase label for a risk tier, written to the audit log so a
+/// reader of the durable trail sees the level without decoding an enum.
+fn tier_label(tier: RiskTier) -> String {
+    match tier {
+        RiskTier::Silent => "silent",
+        RiskTier::Glance => "glance",
+        RiskTier::Confirm => "confirm",
+    }
+    .to_string()
+}
+
 /// Human-readable reason for a directory-grant failure. A missing directory
 /// drops the generic sandbox-not-found prefix so platforms without a
 /// filesystem sandbox still state clearly why the directory could not be
@@ -255,6 +275,10 @@ pub(crate) struct RawConsentChoice {
     pub(crate) approved: bool,
     pub(crate) scope: ApprovalScope,
     pub(crate) updated_input: Option<serde_json::Value>,
+    /// Whether a countdown auto-approved this ask rather than a key press. The
+    /// audit trail records it so a reader can tell an automatic answer from a
+    /// human one.
+    pub(crate) auto: bool,
 }
 
 /// The settled outcome: the wire decision to resume with, the lifetime the
@@ -326,3 +350,6 @@ fn now_millis() -> u64 {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests;

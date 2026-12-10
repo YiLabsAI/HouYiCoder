@@ -252,6 +252,7 @@ impl App {
                 approved: true,
                 updated_input: None,
                 scope: ApprovalScope::Once,
+                auto: true,
             });
         } else {
             self.sessions.current.clear_prompt();

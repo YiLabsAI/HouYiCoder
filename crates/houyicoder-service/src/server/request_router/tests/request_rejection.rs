@@ -14,7 +14,7 @@ use houyicoder_context::{
     ExecResult, SandboxError, SessionId, SessionLogEntry,
 };
 use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_core::agent::{RunError, Runner, ToolRegistry};
+use houyicoder_core::agent::{DirectShellError, RunError, Runner, ToolRegistry};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::{
     Decision, DefaultModeGate, ModeError, ModeGate, PermissionMode, Rule, Scope, StoreError,

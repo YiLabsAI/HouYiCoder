@@ -133,6 +133,7 @@ pub(super) async fn approve_reemit_ask(client: &mut Client, scope: ApprovalScope
                         approved: true,
                         updated_input: None,
                         scope,
+                        auto: false,
                     }),
                 )
                 .await
