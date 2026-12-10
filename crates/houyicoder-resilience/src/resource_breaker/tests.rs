@@ -360,6 +360,45 @@ fn test_probe_trip_names_percmd() {
 }
 
 #[test]
+fn test_probe_trip_names_aggregate() {
+    // A probe clean by its own budget but whose windowed CPU still crosses
+    // the aggregate budget must name the aggregate cause.
+    let cfg = ResourceBreakerConfig {
+        aggregate_cpu_budget_secs: 10,
+        ..config()
+    };
+    let mut state = inner(cfg.clone());
+    let t0 = Instant::now();
+    state.trip(
+        t0,
+        TripReason::AggregateCpuExceeded {
+            used: 20,
+            budget: 10,
+        },
+    );
+    let after_cool = t0 + cfg.cool_down + Duration::from_secs(1);
+    let permit = state.try_acquire_at(after_cool).expect("probe admitted");
+    state.record_at(
+        after_cool,
+        SpawnEvent::End {
+            cpu_secs: 20,
+            proc_count: 1,
+            exceeded_budget: false,
+            wall_elapsed: Duration::from_secs(1),
+            probe: permit.probe_generation(),
+        },
+    );
+    let reason = state.last_trip_reason.expect("probe failure trips");
+    match reason {
+        TripReason::AggregateCpuExceeded { used, budget } => {
+            assert_eq!(used, 20);
+            assert_eq!(budget, 10);
+        }
+        other => panic!("a window overrun must name AggregateCpuExceeded, got {other:?}"),
+    }
+}
+
+#[test]
 fn test_cancelled_probe_releases_lease() {
     let cfg = ResourceBreakerConfig {
         aggregate_cpu_budget_secs: 10,
