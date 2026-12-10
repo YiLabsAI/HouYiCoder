@@ -4,9 +4,15 @@
 //! walks the same wrap the render shows.
 
 use super::handle_input;
+use crate::app::handle_key;
 use crate::composition;
-use crate::state::{App, Screen};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::input::InputMode;
+use crate::state::enums::StatusTab;
+use crate::state::{App, Pane, Screen};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use houyicoder_protocol::frontend::tasks::{
+    BackgroundTaskId, BackgroundTaskSnapshot, BackgroundTaskStatus,
+};
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
@@ -241,8 +247,6 @@ fn test_ctrl_u_keeps_above() {
     );
 }
 
-use crate::input::InputMode;
-
 /// A leading dollar plus a space in Chat mode enters DirectShell and consumes
 /// the prefix; a dollar followed by a digit stays Chat.
 #[test]
@@ -284,5 +288,52 @@ fn test_ctrl_chord_ignored() {
         app.ui.input.editor.value(),
         "my prompt",
         "an unbound control chord leaves the draft as it was"
+    );
+}
+
+/// Pressing or holding Down on the reading tabs of the status pane keeps the
+/// status pane open instead of falling through to the composer and opening the
+/// background-tasks pane, and hidden draft text is left untouched by editor
+/// keys while the pane replaces the input box.
+#[test]
+fn test_status_down_keeps_pane() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![BackgroundTaskSnapshot {
+            id: BackgroundTaskId(1),
+            status: BackgroundTaskStatus::Running,
+            command: "cargo test".into(),
+            elapsed_ms: 2_000,
+            exit_code: None,
+        }]);
+    app.ui.navigation.pane = Pane::Status;
+
+    for tab in [StatusTab::Status, StatusTab::Usage] {
+        app.ui.navigation.status_pane.tab = tab;
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(
+            &mut app,
+            KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Repeat),
+        );
+        assert_eq!(
+            app.ui.navigation.pane,
+            Pane::Status,
+            "Down on {tab:?} must not leave the status pane"
+        );
+    }
+
+    app.ui.input.editor.set("unsent draft".to_string());
+    app.ui.navigation.status_pane.tab = StatusTab::Status;
+    handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+    );
+    assert_eq!(
+        app.ui.input.editor.value(),
+        "unsent draft",
+        "Ctrl+U on a pane that hides the input box must not erase the hidden draft"
     );
 }

@@ -54,6 +54,32 @@ fn test_task_list_controls() {
         s.screen().contents()
     );
 
+    run_slash_command(&mut s, "status");
+    assert!(
+        s.wait_for_screen("[Status]", RENDER_TIMEOUT),
+        "the status pane opens on its Status tab:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Down);
+    s.send_key(&Key::Down);
+    s.send_key(&Key::Right);
+    assert!(
+        s.wait_for_screen("[Config]", RENDER_TIMEOUT),
+        "Down inside the status pane must keep the status pane open so Right reaches Config:\n{}",
+        s.screen().contents()
+    );
+    assert!(
+        !s.screen().contents().contains("Enter to open"),
+        "Down inside the status pane must not open the task list:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Esc);
+    assert!(
+        screen_settles(&mut s, |screen| !screen.contains("[Config]")),
+        "Esc closes the status pane back to the transcript:\n{}",
+        s.screen().contents()
+    );
+
     s.send_key(&Key::Down);
     assert!(
         s.wait_for_screen("Enter to open", RENDER_TIMEOUT),

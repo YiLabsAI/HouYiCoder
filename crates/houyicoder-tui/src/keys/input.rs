@@ -475,6 +475,10 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         {
             app.ui.hooks_pane.level.set(1);
         }
+        // A pane that retracts the input box owns the screen: an unbound key
+        // there stays inert instead of entering scroll mode, opening another
+        // pane, or editing a hidden draft.
+        _ if pane_replaces_input(app.ui.navigation.pane) => {}
         // '/' opens the slash palette only when no typed permission sub-mode
         // (add rule / add directory) is active; an AddDir path typically
         // starts with '/', and the leading slash must land in the input box,
@@ -483,8 +487,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         KeyCode::Char('/')
             if app.ui.input.editor.is_empty()
                 && !editing
-                && !app.ui.permission_pane.input.is_active()
-                && !pane_replaces_input(app.ui.navigation.pane) =>
+                && !app.ui.permission_pane.input.is_active() =>
         {
             app.open_palette()
         }
@@ -492,7 +495,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         // it opens the picker and falls through so @ lands in the input box
         // via the generic Char(c) arm below. Free-form @skill:name typing
         // works because the next char closes the picker and appends.
-        KeyCode::Enter if !pane_replaces_input(app.ui.navigation.pane) => {
+        KeyCode::Enter => {
             // Drilling into a child is the strip's Enter, not this one. Here
             // Enter always sends what is in the box: a user who pressed Enter
             // while writing meant to send, and guessing otherwise from the
@@ -507,12 +510,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             }
             app.submit_input()
         }
-        // A pane that retracts the input box owns the screen, so these two
-        // keys are inert while one is open: entering Scroll mode here would
-        // hand the screen to the transcript and the pane the user is reading
-        // would vanish. The panes whose detail bodies page handle these keys
-        // in their own branches above.
-        KeyCode::PageUp if !editing && !pane_replaces_input(app.ui.navigation.pane) => {
+        KeyCode::PageUp if !editing => {
             // Enter Scroll mode without paging: the first PgUp from Working
             // mode switches to the full-screen transcript so the render can
             // publish the Scroll-mode cap (larger than Working's). Subsequent
@@ -521,9 +519,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             // block entirely above the visible window.
             app.enter_scroll();
         }
-        KeyCode::PageDown if !editing && !pane_replaces_input(app.ui.navigation.pane) => {
-            app.scroll_transcript_down()
-        }
+        KeyCode::PageDown if !editing => app.scroll_transcript_down(),
         // Ctrl+End always re-follows the tail, even mid-edit, so the user can
         // jump to the newest content without submitting or clearing input.
         KeyCode::End if k.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -574,6 +570,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             // session that started none keeps Down as a no-op rather than
             // opening an empty pane.
             if !editing
+                && app.ui.navigation.pane == Pane::Transcript
                 && app.ui.input.editor.is_empty()
                 && app
                     .sessions
@@ -622,17 +619,12 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
                 .editor
                 .kill_to_line_end(app.ui.frame.feedback.terminal_cols.get());
         }
-        KeyCode::Backspace if !pane_replaces_input(app.ui.navigation.pane) => {
-            app.ui.input.editor.pop()
-        }
+        KeyCode::Backspace => app.ui.input.editor.pop(),
         // Only an unmodified character is text for this router. Without the
         // guard an unbound control chord reaches the chat editor as its own
         // character, so pressing a shortcut the product does not bind
         // corrupts the draft.
-        KeyCode::Char(c)
-            if !k.modifiers.contains(KeyModifiers::CONTROL)
-                && !pane_replaces_input(app.ui.navigation.pane) =>
-        {
+        KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => {
             app.ui.input.editor.push(c);
             // A leading dollar plus a space enters DirectShell mode and
             // consumes the prefix; a dollar followed by anything else stays
