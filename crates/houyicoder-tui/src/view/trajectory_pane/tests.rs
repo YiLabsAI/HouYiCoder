@@ -1486,7 +1486,7 @@ fn test_list_renders_read_states() {
     }
 }
 
-/// A read of more turns must not hide the rows already loaded: the window
+/// A read of more turns must not hide the rows already loaded, so the window
 /// keeps what it has and the pane adds a line saying more is on its way.
 #[test]
 fn test_loading_more_keeps_rows() {

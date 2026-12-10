@@ -260,8 +260,8 @@ pub enum TrajectoryViewState {
     #[default]
     Ready,
     /// More turns are being read; the rows already shown stay. The direction is
-    /// not stated: a page can arrive toward either end, and the rows on screen
-    /// are what tells the reader which way the window is moving.
+    /// not stated, because a page can arrive toward either end and the rows on
+    /// screen are what tells the reader which way the window is moving.
     LoadingMore,
     /// The read failed, so there is nothing truthful to show.
     Failed,

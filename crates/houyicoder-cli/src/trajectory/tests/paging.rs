@@ -3,9 +3,7 @@
 
 mod wide;
 
-use super::super::reader::{
-    DELTA_MAX_BYTES, RESIDENT_PAGES, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS,
-};
+use super::super::reader::{DELTA_MAX_BYTES, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS};
 use super::super::view::build_view;
 use super::test_support::{ev, gated_range_backend};
 use crate::session::history::SessionHistory;
@@ -132,7 +130,7 @@ pub(super) fn reader_of(
     let log: Arc<dyn SessionLog> = store.clone();
     let history = Arc::new(SessionHistory::new(log.clone(), sid));
     let reader = SessionLogTrajectory::with_history(history.clone(), log, sid, "test".into());
-    // Tests exercise the small-window eviction paths: a page that leaves the
+    // Tests exercise the small-window eviction paths. A page that leaves the
     // two-page window is cached and re-served, which is what the recompute and
     // cross-page count tests check against.
     reader.set_max_resident_pages(2);
@@ -973,7 +971,7 @@ fn test_scroll_beyond_two_pages() {
             );
         }
         assert!(
-            numbers.len() <= RESIDENT_PAGES * TRAJECTORY_PAGE_TURNS,
+            numbers.len() <= 2 * TRAJECTORY_PAGE_TURNS,
             "the resident window stays bounded: {}",
             numbers.len()
         );

@@ -1655,7 +1655,8 @@ fn resident_page_with_baseline(
         leading_baseline: baseline,
         trailing_baseline: ChildCountBaseline::default(),
         folded_turn_count: 0,
-        is_forward_read: false,
+        begins_at_turn_boundary: true,
+        is_frozen: false,
     }
 }
 

@@ -440,11 +440,13 @@ impl SessionHistory {
             } else {
                 PAGE_READ_MAX_BYTES
             };
-            // Respect the caller's budget while it can still hold a step; once
+            // Respect the caller's budget while it can still hold a full line; once
             // it is nearly spent with no turn opened, the walk keeps going to
             // the wide turn's opening, reading in large steps bounded by the
-            // single-turn ceiling rather than crawling in tiny residual chunks.
-            let batch_budget = if may_extend && opened == 0 && budget < PAGE_STEP_BYTES {
+            // single-turn ceiling rather than stalling on a residual budget
+            // too small for the very line it still needs. A budget below one
+            // readable line is exactly that residual.
+            let batch_budget = if may_extend && opened == 0 && budget < MAX_READABLE_LINE_BYTES {
                 SINGLE_TURN_MAX_BYTES
             } else {
                 budget

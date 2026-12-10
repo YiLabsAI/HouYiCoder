@@ -1,6 +1,6 @@
-//! Navigation: the four load paths the trajectory pane calls. Split from the
-//! reader module so the reader state and its navigation stay in their own
-//! files, each under the size gate.
+//! Navigation for the trajectory pane, holding the four load paths the pane
+//! calls. Split from the reader module so the reader state and its navigation
+//! stay in their own files, each under the size gate.
 
 use houyicoder_api::session::ChildCountBaseline;
 
@@ -51,6 +51,20 @@ impl SessionLogTrajectory {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        let head = self.session_log.trajectory_head(self.session_id);
+        if state
+            .window_watermark
+            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
+        {
+            state.pages.clear();
+            state.page_cache.clear();
+            state.older_hidden = 0;
+            state.follow_tail = true;
+            state.window_watermark = None;
+            Self::supersede(&mut state);
+            Self::drop_view(&mut state);
+            return;
+        }
         let (front_start, front_reached_start, front_anchor) = match state.pages.front() {
             Some(front) => (
                 front.source.oldest_byte,
@@ -64,11 +78,29 @@ impl SessionLogTrajectory {
         }
         if let Some(cached) = state.take_cached_older(front_start) {
             Self::supersede(&mut state);
+            let cached_turns = cached.folded_turn_count;
+            let cached_reached_start = cached.source.reached_epoch_start;
             state.pages.push_front(cached);
             if let Some(front) = state.pages.front_mut() {
                 drain::recompute_child_counts(front, ChildCountBaseline::default());
             }
             drain::apply_child_baseline(&mut state);
+            state.older_hidden = if cached_reached_start {
+                0
+            } else {
+                state.older_hidden.saturating_sub(cached_turns)
+            };
+            // Walking back is the moment the window stops following the tail,
+            // whether the page came from the cache or from a read.
+            state.follow_tail = false;
+            // The page that was the tail is no longer active, so its per-call
+            // index can be dropped.
+            if let Some(back) = state.pages.back_mut()
+                && !back.is_frozen
+            {
+                back.accumulator.release_history();
+                back.is_frozen = true;
+            }
             let over_cap = state.pages.len() > state.resident_cap();
             if over_cap && let Some(dropped) = state.pages.pop_back() {
                 state.cache_page(dropped);
@@ -81,19 +113,6 @@ impl SessionLogTrajectory {
             Some(anchor) => PageRead::Older(anchor),
             None => PageRead::OlderBytes(front_start),
         };
-        let head = self.session_log.trajectory_head(self.session_id);
-        if state
-            .window_watermark
-            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
-        {
-            state.pages.clear();
-            state.older_hidden = 0;
-            state.follow_tail = true;
-            state.window_watermark = None;
-            Self::supersede(&mut state);
-            Self::drop_view(&mut state);
-            return;
-        }
         if Self::pending_is(&state, read, head.revision.epoch_event_id) {
             return;
         }
@@ -115,12 +134,74 @@ impl SessionLogTrajectory {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        // If the window already starts at the history's beginning, Home does
+        // nothing, because the oldest turn is already on screen.
+        if state
+            .pages
+            .front()
+            .is_some_and(|p| p.source.reached_epoch_start)
+        {
+            return;
+        }
         let head = self.session_log.trajectory_head(self.session_id);
         if Self::pending_is(&state, PageRead::Head, head.revision.epoch_event_id) {
             return;
         }
-        state.follow_tail = false;
+        // Cache-first: if the cache holds the head page, restore it and its
+        // contiguous successors without re-reading the log.
+        let head_key = state
+            .page_cache
+            .iter()
+            .find(|(_, p)| p.source.reached_epoch_start)
+            .map(|(k, _)| *k);
+        if let Some(key) = head_key {
+            Self::supersede(&mut state);
+            while let Some(page) = state.pages.pop_front() {
+                state.cache_page(page);
+            }
+            if let Some(page) = state.page_cache.remove(&key) {
+                state.pages.push_back(page);
+                // Chain contiguous cached pages toward the tail, bounded by cap.
+                while state.pages.len() < state.resident_cap() {
+                    let back_end = match state.pages.back() {
+                        Some(p) => p.source.end_offset,
+                        None => break,
+                    };
+                    match state.take_cached_newer(back_end) {
+                        Some(next) => state.pages.push_back(next),
+                        None => break,
+                    }
+                }
+                if let Some(front) = state.pages.front_mut() {
+                    drain::recompute_child_counts(front, ChildCountBaseline::default());
+                }
+                drain::apply_child_baseline(&mut state);
+                state.older_hidden = 0;
+                // If the chained pages reach the tail, restore the tail state.
+                if let Some(back) = state.pages.back() {
+                    if back.source.end_offset >= self.history.log_size()
+                        && state.tail_watermark.is_some()
+                    {
+                        state.follow_tail = true;
+                        state.window_watermark = state.tail_watermark;
+                        state.window_total = state.tail_total;
+                    } else {
+                        state.follow_tail = false;
+                    }
+                } else {
+                    state.follow_tail = false;
+                }
+                Self::drop_view(&mut state);
+                return;
+            }
+        }
         Self::supersede(&mut state);
+        while let Some(page) = state.pages.pop_front() {
+            state.cache_page(page);
+        }
+        state.follow_tail = false;
+        state.older_hidden = 0;
+        Self::drop_view(&mut state);
         self.dispatch(
             &mut state,
             PageRead::Head,
@@ -149,12 +230,25 @@ impl SessionLogTrajectory {
             .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
         {
             state.pages.clear();
+            state.page_cache.clear();
             state.older_hidden = 0;
             state.follow_tail = true;
             state.window_watermark = None;
             Self::supersede(&mut state);
             Self::drop_view(&mut state);
             return;
+        }
+        // A cached page is only valid while the log still holds its bytes. A
+        // truncated or rewritten log is shorter than the page's end, so the
+        // cache is dropped wholesale rather than serving pages that describe
+        // bytes that no longer exist.
+        let log_size = self.history.log_size();
+        if state
+            .page_cache
+            .values()
+            .any(|page| page.source.end_offset > log_size)
+        {
+            state.page_cache.clear();
         }
         if let Some(mut cached) = state.take_cached_newer(from) {
             Self::supersede(&mut state);
@@ -164,9 +258,14 @@ impl SessionLogTrajectory {
                 .map(|page| page.trailing_baseline.clone())
                 .unwrap_or_default();
             drain::recompute_child_counts(&mut cached, baseline);
-            let reached_tail = cached.source.reached_tail;
+            let cached_end = cached.source.end_offset;
             state.pages.push_back(cached);
-            if reached_tail {
+            // A backward-read page (the tail page cached from the initial load)
+            // always reports reached_tail as false even when it sat at the log
+            // end. The end byte matching the current log size is what says the
+            // page is still the tail, and the follow_tail flag it sets is what
+            // lets an append land as a delta rather than a full re-read.
+            if cached_end >= self.history.log_size() {
                 state.follow_tail = true;
             }
             if state.pages.len() > state.resident_cap()
@@ -204,20 +303,63 @@ impl SessionLogTrajectory {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        let epoch = self.session_log.trajectory_head(self.session_id);
+        let head = self.session_log.trajectory_head(self.session_id);
         let tail = match state.pending.as_ref().map(|pending| pending.read) {
             Some(PageRead::Tail { to }) => PageRead::Tail { to },
             _ => PageRead::Tail {
                 to: self.history.log_size(),
             },
         };
-        if Self::pending_is(&state, tail, epoch.revision.epoch_event_id)
+        if Self::pending_is(&state, tail, head.revision.epoch_event_id)
             || (state.follow_tail && !state.pages.is_empty())
         {
             return;
         }
+        // Cache-first: if the tail page is cached and the log has not been
+        // truncated past it, restore it and its contiguous predecessors.
+        if let Some(tail_wm) = state.tail_watermark
+            && state.tail_end_offset <= self.history.log_size()
+        {
+            let tail_key = state
+                .page_cache
+                .iter()
+                .find(|(_, p)| p.source.end_offset == state.tail_end_offset)
+                .map(|(k, _)| *k);
+            if let Some(key) = tail_key {
+                Self::supersede(&mut state);
+                while let Some(page) = state.pages.pop_front() {
+                    state.cache_page(page);
+                }
+                let page = state.page_cache.remove(&key);
+                if let Some(page) = page {
+                    state.pages.push_back(page);
+                    // Chain contiguous cached predecessors toward the head.
+                    while state.pages.len() < state.resident_cap() {
+                        let front_start = match state.pages.front() {
+                            Some(p) => p.source.oldest_byte,
+                            None => break,
+                        };
+                        match state.take_cached_older(front_start) {
+                            Some(prev) => state.pages.push_front(prev),
+                            None => break,
+                        }
+                    }
+                    if let Some(front) = state.pages.front_mut() {
+                        drain::recompute_child_counts(front, ChildCountBaseline::default());
+                    }
+                    drain::apply_child_baseline(&mut state);
+                    state.follow_tail = true;
+                    state.window_watermark = Some(tail_wm);
+                    state.window_total = state.tail_total;
+                    Self::drop_view(&mut state);
+                    return;
+                }
+            }
+        }
         Self::supersede(&mut state);
-        state.pages.clear();
+        while let Some(page) = state.pages.pop_front() {
+            state.cache_page(page);
+        }
         state.older_hidden = 0;
         state.follow_tail = true;
         state.window_watermark = None;

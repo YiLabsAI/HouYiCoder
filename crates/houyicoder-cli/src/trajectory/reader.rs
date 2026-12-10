@@ -200,9 +200,19 @@ struct TrajectoryState {
     /// not about the session: when the durable history moves on, the pane tries
     /// again instead of staying failed for the rest of the session.
     failed_watermark: Option<DurableWatermark>,
+    /// The watermark the tail page was read for, so a cached tail restored by
+    /// End keeps the figure that lets an append land as a delta rather than a
+    /// full re-read. Cleared when the epoch changes or the log is truncated.
+    tail_watermark: Option<DurableWatermark>,
+    /// The session turn total at the time the tail page was read.
+    tail_total: usize,
+    /// The byte the tail page ended at, so a truncation check can tell whether
+    /// the cached tail still describes the current log.
+    tail_end_offset: u64,
     /// Pages read once and kept for a cache-first walk, keyed by the byte the
     /// page starts at. A page that left the resident window is not re-read when
-    /// the user walks back to it: the cache holds it and the walk finds it.
+    /// the user walks back to it, because the cache holds it and the walk finds
+    /// it.
     page_cache: BTreeMap<u64, ResidentPage>,
     /// The resident window's page cap, or zero for the production default. A
     /// test sets this to a small number to exercise eviction paths.
@@ -210,8 +220,8 @@ struct TrajectoryState {
 }
 
 impl TrajectoryState {
-    /// The resident window's page cap: the test field when set, the production
-    /// constant otherwise.
+    /// The resident window's page cap, which is the test field when set and the
+    /// production constant otherwise.
     fn resident_cap(&self) -> usize {
         if self.max_resident_pages > 0 {
             self.max_resident_pages
@@ -222,38 +232,55 @@ impl TrajectoryState {
 
     /// Keep a page that left the resident window in the cache, so a walk back to
     /// it does not re-read the log. The cache is keyed by the byte the page
-    /// starts at and bounded by MAX_CACHED_PAGES.
-    fn cache_page(&mut self, page: ResidentPage) {
-        let key = page.source.oldest_byte;
-        self.page_cache.insert(key, page);
+    /// starts at and bounded by MAX_CACHED_PAGES. Pages whose byte range overlaps
+    /// the new entry are removed first, so a forward and a backward read of
+    /// overlapping ranges never coexist. The append-only log makes a byte range
+    /// unique, and a stale read from the other direction is replaced.
+    fn cache_page(&mut self, mut page: ResidentPage) {
+        // A page that begins inside a turn's body rather than at its boundary
+        // is a fragment of that turn. It has no rows of its own and only ever
+        // served a backward walk as a stepping stone, so it is dropped rather
+        // than cached. A cached fragment served in a forward walk would fold
+        // its body as a phantom turn.
+        if !page.begins_at_turn_boundary {
+            return;
+        }
+        if !page.is_frozen {
+            page.accumulator.release_history();
+            page.is_frozen = true;
+        }
+        let new_start = page.source.oldest_byte;
+        let new_end = page.source.end_offset;
+        self.page_cache.retain(|_, old| {
+            !(old.source.oldest_byte < new_end && new_start < old.source.end_offset)
+        });
+        self.page_cache.insert(new_start, page);
         while self.page_cache.len() > MAX_CACHED_PAGES {
-            let first = *self.page_cache.keys().next().expect("cache nonempty");
-            self.page_cache.remove(&first);
+            if let Some((key, _)) = self.page_cache.pop_first() {
+                let _ = key;
+            } else {
+                break;
+            }
         }
     }
 
     /// Find a cached page whose end is the byte the resident window's front
     /// starts at, so a walk toward older turns hits the page that sat there
-    /// before. Only a backward-read page is served: a forward page whose end
-    /// matches was read from the other direction and its content differs. The
-    /// page is removed from the cache: it re-enters the window.
+    /// before. The page is removed from the cache so it re-enters the window.
     fn take_cached_older(&mut self, front_start: u64) -> Option<ResidentPage> {
         let key = self
             .page_cache
             .iter()
-            .find(|(_, page)| page.source.end_offset == front_start && !page.is_forward_read)
+            .find(|(_, page)| page.source.end_offset == front_start)
             .map(|(k, _)| *k)?;
         self.page_cache.remove(&key)
     }
 
     /// Find a cached page whose start is the byte the resident window's back
     /// ends at, so a walk toward newer turns hits the page that sat there
-    /// before. Only a forward-read page is served.
+    /// before.
     fn take_cached_newer(&mut self, back_end: u64) -> Option<ResidentPage> {
-        match self.page_cache.get(&back_end) {
-            Some(page) if page.is_forward_read => self.page_cache.remove(&back_end),
-            _ => None,
-        }
+        self.page_cache.remove(&back_end)
     }
 }
 
@@ -475,6 +502,7 @@ impl SessionLogTrajectory {
                 .is_none_or(|resident| resident.epoch != watermark.epoch)
         {
             state.pages.clear();
+            state.page_cache.clear();
             state.window_watermark = None;
             state.follow_tail = true;
             state.older_hidden = 0;

@@ -85,6 +85,7 @@ impl TurnPage {
     /// How many turns this page opens. A page is read as a count of turns, so
     /// this is the unit a caller moves a window by: the tail page's count says
     /// what it hides, and an older page's count says how far back it reached.
+    #[cfg(test)]
     pub(crate) fn turn_count(&self) -> usize {
         self.events
             .iter()

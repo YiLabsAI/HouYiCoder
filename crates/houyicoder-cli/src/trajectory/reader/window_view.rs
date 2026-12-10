@@ -39,7 +39,7 @@ impl SessionLogTrajectory {
             return view;
         }
         let mut rows = join_rows(&state.pages);
-        // Only turn rows count toward the hidden totals: a background-event row
+        // Only turn rows count toward the hidden totals. A background-event row
         // sits between turns and is not one, so counting it would shrink
         // older_hidden while the total it is measured against is a turn count.
         let visible_turns = rows

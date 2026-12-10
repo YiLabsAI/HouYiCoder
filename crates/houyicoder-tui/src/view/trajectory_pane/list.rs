@@ -430,7 +430,7 @@ pub(super) fn draw_turn_list(
         _ => String::new(),
     };
     // The header states the session's turn count, not how the window is
-    // sliding: the loaded-turn counts behind it are an internal paging detail,
+    // sliding. The loaded-turn counts behind it are an internal paging detail,
     // and showing them made the number flicker as the user scrolled.
     let turns_label = count_label(traj.total_turns, "turn");
     let mut header_spans = vec![sp(turns_label, Color::Cyan)];
@@ -539,7 +539,7 @@ pub(super) fn draw_turn_list(
                 BodyScroll::Cursor(0),
             );
         }
-        // More turns are on their way and the rows already loaded stay: the
+        // More turns are on their way and the rows already loaded stay, so the
         // line is an addition to the list, not a replacement for it.
         TrajectoryViewState::LoadingMore => {
             body.push(line(vec![sp("  loading turns...", Color::DarkGray)]));

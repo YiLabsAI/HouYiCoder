@@ -530,6 +530,16 @@ impl PageAccumulator {
         self.rows()
     }
 
+    /// Drop the per-call input values the fold indexed but no longer needs,
+    /// so a cached page does not hold the full JSON of every tool call it saw.
+    /// The folded turns, their offsets, and the child-count baseline are kept.
+    pub(crate) fn release_history(&mut self) {
+        self.calls.clear();
+        self.spawned.clear();
+        self.unclaimed.clear();
+        self.records.clear();
+    }
+
     /// The records this fold kept, by key.
     pub(crate) fn into_records(self) -> Vec<(TrajectoryTurnKey, Vec<TrajectoryRecord>)> {
         self.records

@@ -16,27 +16,31 @@ use houyicoder_context::SessionEvent;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::TrajectoryRow;
 use std::collections::{HashMap, HashSet};
+use std::mem::take;
 use std::sync::mpsc::TryRecvError;
 
-use crate::session::history::LocatedEvent;
+use crate::session::history::{LocatedEvent, is_user_input};
 
 /// A page as the window keeps it: the fragment before its first turn dropped,
 /// and its rows folded once. The first page of a window has no predecessor, so
 /// it starts from an empty baseline.
-fn resident_page(source: TurnPage, forward: bool) -> ResidentPage {
-    resident_page_with_baseline(source, ChildCountBaseline::default(), forward)
+fn resident_page(source: TurnPage) -> ResidentPage {
+    resident_page_with_baseline(source, ChildCountBaseline::default())
 }
 
 /// A page folded from a given child tool-count baseline. A page the window
 /// builds on its own (an older page prepended, the head, the tail) starts from
 /// an empty baseline; the forward slide passes the page before it, so a child
 /// resumed across the two pages counts only the growth since its prior leg.
-fn resident_page_with_baseline(
-    mut source: TurnPage,
-    baseline: ChildCountBaseline,
-    forward: bool,
-) -> ResidentPage {
+fn resident_page_with_baseline(mut source: TurnPage, baseline: ChildCountBaseline) -> ResidentPage {
+    let was_partial = source.oldest_partial;
     source.drop_leading_fragment();
+    let begins_at_boundary = source.reached_epoch_start
+        || (!was_partial
+            && source
+                .events
+                .first()
+                .is_some_and(|e| is_user_input(&e.entry)));
     let accumulator = PageAccumulator::from_events_with_baseline(
         &events_of(&source),
         1,
@@ -52,7 +56,8 @@ fn resident_page_with_baseline(
         leading_baseline: baseline,
         trailing_baseline: trailing,
         folded_turn_count: 0,
-        is_forward_read: forward,
+        begins_at_turn_boundary: begins_at_boundary,
+        is_frozen: false,
     };
     build_page_meta(&mut page);
     page
@@ -95,15 +100,27 @@ fn build_page_meta(page: &mut ResidentPage) {
                 child_session_id,
                 tool_calls,
                 tool_failures,
+                ledger_measured,
                 ..
             } => {
-                child_legs.push(ChildLeg {
-                    turn_index,
-                    child_session_id: child_session_id.clone(),
-                    cumulative_calls: *tool_calls,
-                    cumulative_failures: *tool_failures,
-                });
+                if *ledger_measured {
+                    child_legs.push(ChildLeg {
+                        turn_index,
+                        child_session_id: child_session_id.clone(),
+                        cumulative_calls: *tool_calls,
+                        cumulative_failures: *tool_failures,
+                    });
+                }
             }
+            SessionEvent::ContextCleared { .. }
+            | SessionEvent::CompactionBoundary { .. }
+            | SessionEvent::TurnUsage { .. }
+            | SessionEvent::ModelStepTiming { .. }
+            | SessionEvent::CacheBreak { .. }
+            | SessionEvent::RunCompleted { .. }
+            | SessionEvent::TurnAborted { .. }
+            | SessionEvent::Summary { .. }
+            | SessionEvent::NotificationInjected { .. } => {}
             _ if !turn_open => {
                 turn_open = true;
             }
@@ -114,10 +131,14 @@ fn build_page_meta(page: &mut ResidentPage) {
         .iter()
         .filter(|row| matches!(row, TrajectoryRow::Turn(_)))
         .count();
-    page.source.events.clear();
+    // Take the events out of the page entirely so the allocator reclaims the
+    // buffer, rather than clearing in place and keeping the capacity.
+    drop(take(&mut page.source.events));
     page.turn_offsets = turn_offsets;
     page.child_legs = child_legs;
     page.folded_turn_count = folded_turn_count;
+    // begins_at_turn_boundary was set at construction time from the page's
+    // partial flag and first event, before the events were taken.
 }
 
 /// Replay a page's child legs against a new incoming baseline, adjusting each
@@ -181,15 +202,27 @@ fn extend_meta(page: &mut ResidentPage, delta: &[LocatedEvent]) {
                 child_session_id,
                 tool_calls,
                 tool_failures,
+                ledger_measured,
                 ..
             } => {
-                page.child_legs.push(ChildLeg {
-                    turn_index,
-                    child_session_id: child_session_id.clone(),
-                    cumulative_calls: *tool_calls,
-                    cumulative_failures: *tool_failures,
-                });
+                if *ledger_measured {
+                    page.child_legs.push(ChildLeg {
+                        turn_index,
+                        child_session_id: child_session_id.clone(),
+                        cumulative_calls: *tool_calls,
+                        cumulative_failures: *tool_failures,
+                    });
+                }
             }
+            SessionEvent::ContextCleared { .. }
+            | SessionEvent::CompactionBoundary { .. }
+            | SessionEvent::TurnUsage { .. }
+            | SessionEvent::ModelStepTiming { .. }
+            | SessionEvent::CacheBreak { .. }
+            | SessionEvent::RunCompleted { .. }
+            | SessionEvent::TurnAborted { .. }
+            | SessionEvent::Summary { .. }
+            | SessionEvent::NotificationInjected { .. } => {}
             _ if !turn_open => {
                 turn_open = true;
                 page.turn_offsets.insert(
@@ -289,6 +322,7 @@ impl SessionLogTrajectory {
                     // the window is dropped and the tail read again
                     // rather than paging the wrong history.
                     state.pages.clear();
+                    state.page_cache.clear();
                     state.follow_tail = true;
                     state.older_hidden = 0;
                     state.window_watermark = None;
@@ -296,9 +330,11 @@ impl SessionLogTrajectory {
                     return false;
                 }
                 let reached_start = arrived.reached_epoch_start;
-                let arrived_turns = arrived.turn_count();
                 note_page_built(state);
-                let page = resident_page(arrived, false);
+                let mut page = resident_page(arrived);
+                page.accumulator.release_history();
+                page.is_frozen = true;
+                let arrived_turns = page.folded_turn_count;
                 state.pages.push_front(page);
                 if reached_start {
                     // The walk reached the log's first turn, so nothing
@@ -331,8 +367,12 @@ impl SessionLogTrajectory {
                     return false;
                 }
                 note_page_built(state);
-                let page = resident_page(outcome, true);
-                state.pages.clear();
+                let mut page = resident_page(outcome);
+                page.accumulator.release_history();
+                page.is_frozen = true;
+                while let Some(old) = state.pages.pop_front() {
+                    state.cache_page(old);
+                }
                 state.pages.push_back(page);
                 state.older_hidden = 0;
                 state.follow_tail = false;
@@ -384,8 +424,10 @@ impl SessionLogTrajectory {
                 }
                 state.follow_tail = true;
                 note_page_built(state);
-                let page = resident_page(outcome, true);
-                state.pages.clear();
+                let page = resident_page(outcome);
+                while let Some(old) = state.pages.pop_front() {
+                    state.cache_page(old);
+                }
                 state.pages.push_back(page);
             }
             PageRead::Newer(from) => {
@@ -433,7 +475,21 @@ impl SessionLogTrajectory {
             .back()
             .map(|page| page.trailing_baseline.clone())
             .unwrap_or_default();
-        let page = resident_page_with_baseline(outcome, baseline, true);
+        let mut page = resident_page_with_baseline(outcome, baseline);
+        // A page that reached the tail stays unfrozen so an append can pair
+        // new results with calls. A page that stopped short is history.
+        if !reached_tail {
+            page.accumulator.release_history();
+            page.is_frozen = true;
+        }
+        // If the old back page is no longer the tail, release it too.
+        if !reached_tail
+            && let Some(back) = state.pages.back_mut()
+            && !back.is_frozen
+        {
+            back.accumulator.release_history();
+            back.is_frozen = true;
+        }
         state.pages.push_back(page);
         if state.pages.len() > state.resident_cap() {
             if let Some(dropped) = state.pages.pop_front() {
@@ -441,8 +497,8 @@ impl SessionLogTrajectory {
                 state.cache_page(dropped);
             }
             // The page that was second is now the window's first, so its
-            // predecessor (the dropped page) is no longer resident: recompute
-            // its child counts against an empty baseline, so a child resumed
+            // predecessor (the dropped page) is no longer resident. Its child
+            // counts are recomputed against an empty baseline, so a child resumed
             // from that page counts its own cumulative rather than growth past a
             // page the window no longer shows.
             if let Some(front) = state.pages.front_mut() {
@@ -513,6 +569,16 @@ impl SessionLogTrajectory {
                     state.read_failures = 0;
                     state.window_watermark = Some(dispatched);
                     state.window_total = total_turns;
+                    // A page that follows the tail records the state it was
+                    // read for, so a cached tail restored by End keeps the
+                    // figure that lets an append land as a delta.
+                    if state.follow_tail
+                        && let Some(back) = state.pages.back()
+                    {
+                        state.tail_watermark = Some(dispatched);
+                        state.tail_total = total_turns;
+                        state.tail_end_offset = back.source.end_offset;
+                    }
                 }
                 Self::drop_view(state);
             }

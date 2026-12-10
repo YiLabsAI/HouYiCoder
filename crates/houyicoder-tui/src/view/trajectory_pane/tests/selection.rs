@@ -223,7 +223,7 @@ fn test_home_end_move_window() {
 }
 
 /// The header states the session's turn count only. The loaded-window paging
-/// counts behind the list are an internal detail: showing them made the number
+/// counts behind the list are an internal detail. Showing them made the number
 /// flicker as the user scrolled, so the header names no unloaded end even when
 /// one is hidden.
 #[test]

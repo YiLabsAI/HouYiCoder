@@ -170,7 +170,7 @@ fn test_trajectory_older_loads_page() {
     );
     // Walk to the top of the window, where Up reads the older page. The page
     // lands behind the cursor, so the walk continues until it reaches the
-    // session's oldest turn: seeing the oldest prompt proves both that the page
+    // session's oldest turn. Seeing the oldest prompt proves both that the page
     // arrived and that the widened window is walkable to its top.
     for _ in 0..110 {
         s.send_key(&Key::Up);

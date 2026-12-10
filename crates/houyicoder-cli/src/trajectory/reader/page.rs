@@ -1,4 +1,4 @@
-//! The page shapes the resident window holds: one folded page and the child
+//! The page shapes the resident window holds, one folded page and the child
 //! legs its cross-page adjustments replay. The raw events are dropped after the
 //! fold, so these are the lightweight forms a long session keeps in memory.
 
@@ -23,7 +23,7 @@ pub(crate) struct ChildLeg {
 /// One resident page and the rows it folded.
 ///
 /// The rows are kept with the page rather than folded from the window on every
-/// build: an append extends one page, and the pages behind it keep the rows
+/// build, so an append extends one page and the pages behind it keep the rows
 /// they already had. The raw events are dropped after the fold extracts the
 /// turn offsets and child legs the cross-page adjustments need, so a page that
 /// held eight megabytes of input costs the few hundred bytes its folded rows do.
@@ -47,9 +47,14 @@ pub(crate) struct ResidentPage {
     /// The number of turn rows the fold produced, distinct from the raw event
     /// count a page whose first turn was cut short would miscount.
     pub(crate) folded_turn_count: usize,
-    /// Whether the page was read forward (tail, head, newer) or backward
-    /// (older). A cache lookup checks this so a forward walk does not serve a
-    /// backward page whose start byte matches but whose content was read from
-    /// the other direction.
-    pub(crate) is_forward_read: bool,
+    /// Whether the page begins at a turn boundary. A page whose first event
+    /// is inside a turn's body, not at its opening, is a fragment of that turn.
+    /// The backward reader uses it as a stepping stone, but a cached fragment
+    /// served in a forward walk would fold its body as a phantom turn.
+    pub(crate) begins_at_turn_boundary: bool,
+    /// Whether the page's accumulator has been frozen, dropping its per-call
+    /// index and spawned records. An active tail page stays unfrozen so an
+    /// append can pair new results with calls; a page that leaves the window or
+    /// stops being the tail is frozen before it is cached or dropped.
+    pub(crate) is_frozen: bool,
 }
