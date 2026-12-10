@@ -371,6 +371,10 @@ pub struct DreamRunner {
     /// watermark every later turn re-arms the reward gate on the same retries
     /// and fires an empty consolidation pass.
     consumed_retries: Mutex<u32>,
+    /// Collision peak already handed to a reward dream. The collision peak is a
+    /// per-signature maximum that only rises, so without this watermark a later
+    /// turn would re-arm the gate on a burst that already produced a lesson.
+    consumed_collisions: Mutex<u32>,
     memory_changed: Mutex<Option<Arc<dyn EventHandler<MemoryChangedEvent>>>>,
     /// The durable session log root the session runs against. Reported for
     /// diagnostics and assembly checks; consolidation no longer reads other
@@ -404,6 +408,7 @@ impl DreamRunner {
             in_flight: Mutex::new(Vec::new()),
             last_scan_at: Mutex::new(0),
             consumed_retries: Mutex::new(0),
+            consumed_collisions: Mutex::new(0),
             memory_changed: Mutex::new(None),
             session_log_root: None,
             shutdown: Mutex::new(None),
@@ -468,9 +473,14 @@ impl DreamRunner {
         let base = elapsed >= DEFAULT_MIN_HOURS * 3600 && new_count >= MIN_NEW_MEMORIES;
         let early = elapsed >= EARLY_FIRE_SECS && new_count >= EARLY_FIRE_NEW;
         let consumed = *self.consumed_retries.lock().expect("consumed retries");
+        let consumed_collisions = *self
+            .consumed_collisions
+            .lock()
+            .expect("consumed collisions");
         let reward_ready = reward.is_some_and(|r| {
             !r.failures.is_empty()
-                && r.retry_after_error.saturating_sub(consumed) >= REWARD_DREAM_RETRY_THRESHOLD
+                && (r.retry_after_error.saturating_sub(consumed) >= REWARD_DREAM_RETRY_THRESHOLD
+                    || r.collision_peak > consumed_collisions)
         });
         let gate_msg = format!(
             "retry_after_error={} fails={} redundant={} new={} elapsed={} base={} early={} reward_ready={}",
@@ -638,6 +648,16 @@ impl DreamRunner {
                         if let Some(snapshot) = reward.as_ref() {
                             *self.consumed_retries.lock().expect("consumed retries") =
                                 snapshot.retry_after_error;
+                            let peak = snapshot
+                                .failure_collisions
+                                .iter()
+                                .map(|c| c.count)
+                                .max()
+                                .unwrap_or(0);
+                            *self
+                                .consumed_collisions
+                                .lock()
+                                .expect("consumed collisions") = peak;
                         }
                     } else {
                         claim.record_consolidation();

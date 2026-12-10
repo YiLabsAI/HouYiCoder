@@ -14,6 +14,7 @@ use houyicoder_protocol::llm::{
 };
 use houyicoder_session::SessionStore;
 
+use crate::agent::reward_snapshot::FailureCollision;
 use crate::agent::reward_snapshot::FailureHotspot;
 use crate::agent::reward_snapshot::RedundantCluster;
 use crate::agent::reward_snapshot::RewardSnapshot;
@@ -634,6 +635,79 @@ async fn test_reward_watermark() {
         *provider.calls.lock().expect("calls"),
         first,
         "the consumed count does not re-arm the gate"
+    );
+    drop(remove_dir_all(&root));
+}
+
+/// A same-class failure collision (no byte-equal retry) is its own reward
+/// signal: the gate arms on collision_peak, so a burst of the same avoidable
+/// mistake fires a reward dream even when retry_after_error stays at zero.
+#[tokio::test]
+async fn test_reward_collision_arms() {
+    let root = temp_dir("reward-collision");
+    let memory = Arc::new(FsMemory::new(root.clone()));
+    let provider = Arc::new(DreamProvider {
+        calls: StdMutex::new(0),
+    });
+    let (dream, _) = dream_runner(memory.clone(), provider.clone() as Arc<dyn ModelProvider>);
+    let reward = RewardSnapshot {
+        failures: vec![FailureHotspot {
+            tool: "write".into(),
+            fail_count: 2,
+            top_reasons: vec!["comment block too dense".into()],
+        }],
+        failure_collisions: vec![FailureCollision {
+            tool: "write".into(),
+            target: "comment block too dense".into(),
+            class: "comment block too dense".into(),
+            count: 2,
+        }],
+        collision_peak: 2,
+        ..Default::default()
+    };
+    dream.execute_dream(Some(reward));
+    dream.drain_pending(Duration::from_secs(5)).await;
+    assert!(
+        *provider.calls.lock().expect("calls") > 0,
+        "a same-class collision burst spawns the reward dream"
+    );
+    drop(remove_dir_all(&root));
+}
+
+/// Once the collision peak is consumed, the same peak does not re-arm the gate.
+#[tokio::test]
+async fn test_reward_collision_watermark() {
+    let root = temp_dir("reward-collision-watermark");
+    let memory = Arc::new(FsMemory::new(root.clone()));
+    let provider = Arc::new(DreamProvider {
+        calls: StdMutex::new(0),
+    });
+    let (dream, _) = dream_runner(memory.clone(), provider.clone() as Arc<dyn ModelProvider>);
+    let snapshot = || RewardSnapshot {
+        failures: vec![FailureHotspot {
+            tool: "write".into(),
+            fail_count: 2,
+            top_reasons: vec!["comment block too dense".into()],
+        }],
+        failure_collisions: vec![FailureCollision {
+            tool: "write".into(),
+            target: "comment block too dense".into(),
+            class: "comment block too dense".into(),
+            count: 2,
+        }],
+        collision_peak: 2,
+        ..Default::default()
+    };
+    dream.execute_dream(Some(snapshot()));
+    dream.drain_pending(Duration::from_secs(5)).await;
+    let first = *provider.calls.lock().expect("calls");
+    assert!(first > 0, "the first collision burst reflects");
+    dream.execute_dream(Some(snapshot()));
+    dream.drain_pending(Duration::from_secs(5)).await;
+    assert_eq!(
+        *provider.calls.lock().expect("calls"),
+        first,
+        "the consumed peak does not re-arm the gate"
     );
     drop(remove_dir_all(&root));
 }

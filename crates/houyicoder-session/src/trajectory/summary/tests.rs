@@ -549,6 +549,35 @@ fn test_not_run_result_uncounted() {
     assert_eq!(usage.successes, 0, "nothing ran, so nothing succeeded");
 }
 
+/// A call the user or a hook refused before it ran is a decision against the
+/// call, not an execution: it stays out of both totals, so the summary does not
+/// charge a policy refusal to execution failure.
+#[test]
+fn test_refused_result_uncounted() {
+    let events = vec![
+        entry(
+            0,
+            SessionEvent::ToolCall {
+                call_id: "c1".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "rm -rf build"}),
+            },
+        ),
+        result(
+            "c1",
+            serde_json::json!({
+                "error": "blocked by hook",
+                "not_run": true,
+                "refused": {"by": "hook", "verdict": "block"}
+            }),
+            0,
+        ),
+    ];
+    let usage = fold(&events).usage;
+    assert_eq!(usage.failures, 0);
+    assert_eq!(usage.successes, 0, "a refusal ran nothing");
+}
+
 /// A result whose call the fold never saw is judged on the output alone, the
 /// same rule the trajectory view applies to a windowed read.
 #[test]

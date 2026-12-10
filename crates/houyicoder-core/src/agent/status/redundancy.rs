@@ -38,6 +38,26 @@ use crate::observability::truncate_str;
 #[cfg(test)]
 use std::iter::once;
 
+/// The normalized identity of an avoidable failure: the tool, its target (the
+/// file path, the hook rule, or the command's leading shape), and the error
+/// class. A run of the same signature with no intervening success is the agent
+/// repeating a decision that already failed, which is the reward signal the
+/// dream mines. See classify_failure.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FailureSignature {
+    pub tool: String,
+    pub target: String,
+    pub class: String,
+}
+
+impl FailureSignature {
+    /// How many consecutive same-signature failures read as the agent
+    /// repeating an avoidable mistake rather than solving it. Two: a single
+    /// failure is often a legitimate first attempt, a repeat with nothing
+    /// changed is the learnable pattern.
+    pub const COLLISION_THRESHOLD: u32 = 2;
+}
+
 /// Cap on the ledger so a very long session does not grow it without bound.
 /// LRU-evict (drop a random-ish entry) when exceeded — the ledger is a
 /// best-effort recent-calls index, not a complete history. 512 = enough for
@@ -109,6 +129,22 @@ pub struct RedundancyTracker {
     /// so the agent course-corrects within the current query, not just in
     /// the next query after the dream writes a lesson.
     retry_tools: VecDeque<String>,
+    /// The failure signature of the previous executed call, and how many
+    /// consecutive calls have carried the same signature. A success, or a
+    /// failure whose signature differs, resets the run to one. This counts
+    /// same-class avoidable failures even when the inputs are not byte
+    /// identical (a re-issued edit with a shifted offset, a hook block on the
+    /// same rule), which the byte-equal ledger above cannot see.
+    collision_run: Option<FailureSignature>,
+    collision_count: u32,
+    /// Highest collision count reached this session among signatures that met
+    /// the threshold, kept as the reward signal the dream gate keys on. The
+    /// running count resets on recovery, so storing the peak lets a burst that
+    /// later recovered still arm the gate once.
+    collision_peak: u32,
+    /// Signatures that reached the collision threshold, with their counts, for
+    /// the reward snapshot to render.
+    collision_hotspots: HashMap<FailureSignature, u32>,
 }
 
 impl Default for RedundancyTracker {
@@ -127,6 +163,10 @@ impl RedundancyTracker {
             records: VecDeque::new(),
             retry_after_error: 0,
             retry_tools: VecDeque::new(),
+            collision_run: None,
+            collision_count: 0,
+            collision_peak: 0,
+            collision_hotspots: HashMap::new(),
         }
     }
 
@@ -239,6 +279,57 @@ impl RedundancyTracker {
         }
     }
 
+    /// Record one executed call's failure identity into the collision run.
+    /// A success ends the current run. A failure whose signature matches the
+    /// previous failure extends it; a different signature starts a new run at
+    /// one. When a run reaches the threshold, the signature lands in the
+    /// hotspot map and raises the peak, which is what the dream gate reads.
+    /// The user's own refusal is not counted: retrying after a deliberate
+    /// rejection is a consent decision, not an avoidable mistake.
+    pub fn record_failure(
+        &mut self,
+        tool_name: &str,
+        input: &Value,
+        outcome: &Value,
+        is_error: bool,
+    ) {
+        if !is_error {
+            self.collision_run = None;
+            self.collision_count = 0;
+            return;
+        }
+        let Some(sig) = classify_failure(tool_name, input, outcome) else {
+            // A refusal the user issued, or an interruption, ends the run: it
+            // is not an avoidable mistake the agent can learn around.
+            self.collision_run = None;
+            self.collision_count = 0;
+            return;
+        };
+        if self.collision_run.as_ref() == Some(&sig) {
+            self.collision_count += 1;
+        } else {
+            self.collision_run = Some(sig.clone());
+            self.collision_count = 1;
+        }
+        if self.collision_count >= FailureSignature::COLLISION_THRESHOLD {
+            self.collision_peak = self.collision_peak.max(self.collision_count);
+            self.collision_hotspots.insert(sig, self.collision_count);
+        }
+    }
+
+    /// The highest consecutive same-class failure run reached this session. It
+    /// only rises, so it is the watermark the reward-dream gate compares.
+    pub fn collision_peak(&self) -> u32 {
+        self.collision_peak
+    }
+
+    /// The signature hotspots that reached the collision threshold, for the
+    /// reward snapshot to render into the dream prompt. The peak run length is
+    /// the count stored with each signature.
+    pub fn collision_hotspots(&self) -> &HashMap<FailureSignature, u32> {
+        &self.collision_hotspots
+    }
+
     /// Build a RedundantCall, cap its preview, push to the ring (drop oldest
     /// on overflow), and emit a tracing line. The durable sink is the log;
     /// the ring is a live buffer for the future /trajectory pane.
@@ -288,6 +379,111 @@ impl RedundancyTracker {
     pub fn retry_tools(&self) -> &VecDeque<String> {
         &self.retry_tools
     }
+}
+
+/// Classify an avoidable failure into a normalized signature, or None when the
+/// outcome is not the agent's own avoidable mistake. A user's own refusal
+/// (RefusalBy::User) is a consent decision, and an interruption is an external
+/// stop, so neither counts toward a collision. A hook refusal and an execution
+/// error do count: retrying either unchanged is the learnable pattern.
+///
+/// The target normalizes away incidental detail so two attempts at the same
+/// mistake collide: a write or edit keys on its file path, a hook refusal keys
+/// on the hook's own reason (the rule that fired), and any other command keys
+/// on its leading word. The error class is the first stable marker in the
+/// message, so "No such file" collides with "No such file" but not with the
+/// permission rule.
+fn classify_failure(tool_name: &str, input: &Value, outcome: &Value) -> Option<FailureSignature> {
+    let refused = outcome.get("refused");
+    let refused_by = refused
+        .and_then(|r| r.get("by"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if refused_by == "user" {
+        return None;
+    }
+    let text = outcome.get("error").and_then(Value::as_str).unwrap_or("");
+    // A bare interruption has no learnable content; a refusal the user issued
+    // was handled above, and a hook refusal carries its reason in the message.
+    if text.contains("interrupted by user") {
+        return None;
+    }
+    let class = error_class(text, refused_by);
+    let target = if refused_by == "hook" {
+        // The hook's own reason names the rule that fired, so a repeat on the
+        // same rule collides regardless of the exact command that tripped it.
+        hook_rule_target(text).unwrap_or_else(|| "hook".to_string())
+    } else {
+        input_target(tool_name, input)
+    };
+    Some(FailureSignature {
+        tool: tool_name.to_string(),
+        target,
+        class,
+    })
+}
+
+/// The target a tool acted on: a file path for a write or edit, the leading
+/// word for a command, else the tool name. Incidental detail (line offsets,
+/// trailing arguments) is dropped so two attempts at the same mistake collide.
+fn input_target(tool_name: &str, input: &Value) -> String {
+    let obj = input.as_object();
+    if let Some(path) = obj
+        .and_then(|o| o.get("file_path").or_else(|| o.get("path")))
+        .and_then(Value::as_str)
+    {
+        return path.to_string();
+    }
+    if let Some(command) = obj.and_then(|o| o.get("command")).and_then(Value::as_str) {
+        return command
+            .split_whitespace()
+            .next()
+            .unwrap_or(command)
+            .to_string();
+    }
+    tool_name.to_string()
+}
+
+/// The hook rule a refusal names, taken from the reason text after the
+/// leading "blocked by hook:" or "hook feedback:" framing. The rule wording is
+/// stable across commands, so two blocks on one rule collide.
+fn hook_rule_target(text: &str) -> Option<String> {
+    let rest = text
+        .strip_prefix("blocked by hook: ")
+        .or_else(|| text.strip_prefix("hook feedback: "))
+        .or_else(|| text.strip_prefix("hook asks: "))?;
+    Some(rest.trim().to_string())
+}
+
+/// The first stable error marker in a failure message, so same-class failures
+/// collide on the class and different classes do not. Falls back to the refusal
+/// verdict, then to a generic class.
+fn error_class(text: &str, refused_by: &str) -> String {
+    const MARKERS: &[&str] = &[
+        "comment block too dense",
+        "test name",
+        "deep qualified path",
+        "path escapes workspace",
+        "path not accessible",
+        "No such file",
+        "Operation not permitted",
+        "Permission denied",
+        "not a git repository",
+        "merge conflict",
+        "unknown field",
+        "missing field",
+        "did not match",
+        "not found in file",
+    ];
+    for marker in MARKERS {
+        if text.contains(marker) {
+            return (*marker).to_string();
+        }
+    }
+    if !refused_by.is_empty() {
+        return format!("refused:{refused_by}");
+    }
+    String::from("execution-error")
 }
 
 #[cfg(test)]

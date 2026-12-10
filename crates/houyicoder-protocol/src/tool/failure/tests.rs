@@ -414,3 +414,67 @@ fn test_cd_grep_marker_stderr() {
         &bash("cd /missing && grep pat f")
     ));
 }
+
+/// A non-cd chain whose trailing stage is a read-only query that exited 1 with
+/// no stderr is the query's own no-match verdict, not a failure. This is the
+/// 42% false-positive class: a status print or listing followed by a search
+/// that found nothing.
+#[test]
+fn test_chain_query_exit_passes() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for cmd in [
+        "git status && grep pat f",
+        "ls src && rg pat",
+        "cat f ; diff a b",
+        "git log --oneline && grep --quiet pat f",
+    ] {
+        assert!(
+            !tool_result_failed(&out, "bash", &bash(cmd)),
+            "trailing no-match is success: {cmd:?}"
+        );
+    }
+}
+
+/// The exemption holds only for the query's own no-match exit and only when the
+/// call is silent. exit 2 (a malformed pattern) or any stderr keeps it a
+/// failure, and a trailing stage that is not a read-only query is not exempt.
+#[test]
+fn test_chain_query_counter_fails() {
+    let two = serde_json::json!({"success": false, "exit_code": 2, "stderr": ""});
+    assert!(tool_result_failed(
+        &two,
+        "bash",
+        &bash("git status && grep '[' f")
+    ));
+    let noisy = serde_json::json!({"success": false, "exit_code": 1, "stderr": "warning"});
+    assert!(tool_result_failed(
+        &noisy,
+        "bash",
+        &bash("git status && grep pat f")
+    ));
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    assert!(tool_result_failed(
+        &out,
+        "bash",
+        &bash("git status && cat f")
+    ));
+    // A pipeline is not judged by this rule: an upstream stage can own the
+    // exit, so a pipe keeps the plain verdict.
+    assert!(tool_result_failed(&out, "bash", &bash("cat f | grep pat")));
+}
+
+/// The folded path keeps a read-only chain whole, so it judges the same as the
+/// live path: the two never disagree on one call.
+#[test]
+fn test_chain_query_retained_whole() {
+    let cmd = "git status && grep pat f";
+    let retained = retained_command(cmd);
+    assert_eq!(retained.as_deref(), Some(cmd));
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    let folded = failure_rule_input(retained.as_deref());
+    assert_eq!(
+        tool_result_failed(&out, "bash", &folded),
+        tool_result_failed(&out, "bash", &bash(cmd)),
+        "folded and live verdicts agree"
+    );
+}

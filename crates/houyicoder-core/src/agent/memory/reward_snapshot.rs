@@ -45,6 +45,17 @@ pub struct RedundantCluster {
     pub count: u32,
 }
 
+/// One same-class failure run: the tool, its normalized target, the error
+/// class, and the peak consecutive count. The dream uses the target and class
+/// to write a specific lesson naming what to change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FailureCollision {
+    pub tool: String,
+    pub target: String,
+    pub class: String,
+    pub count: u32,
+}
+
 /// Token-cost signals for the dream to mine. Low cache_hit_ratio = cache
 /// thrash (compaction dropped useful prefix); cumulative tokens are the
 /// session total so the dream can weigh this much spent vs this much
@@ -73,6 +84,15 @@ pub struct RewardSnapshot {
     /// decision), distinct from fail_count (world state). The dream gate
     /// keys on this, not fail_count.
     pub retry_after_error: u32,
+    /// Consecutive same-class avoidable failures this session reached, keyed by
+    /// the normalized (tool, target, class) signature. Higher signal than a
+    /// byte-equal blind retry: the model repeated a failing decision even when
+    /// the inputs shifted a little. Each entry is the peak run length for that
+    /// signature, so the dream can name the specific mistake.
+    pub failure_collisions: Vec<FailureCollision>,
+    /// The highest consecutive same-class failure run this session reached. The
+    /// reward-dream gate compares it to the consumed watermark; it only rises.
+    pub collision_peak: u32,
     /// Memory keys recalled this session (from MemoryRecall events in the
     /// trajectory). Lets the dream judge each recalled memory against the
     /// failures that followed — if a memory's claim is contradicted by what
@@ -162,6 +182,19 @@ pub fn capture_reward_snapshot_with_keys(
             snap.redundant.push(RedundantCluster { tool, kind, count });
         }
         snap.retry_after_error = t.retry_after_error();
+        let mut collisions: Vec<FailureCollision> = t
+            .collision_hotspots()
+            .iter()
+            .map(|(sig, count)| FailureCollision {
+                tool: sig.tool.clone(),
+                target: sig.target.clone(),
+                class: sig.class.clone(),
+                count: *count,
+            })
+            .collect();
+        collisions.sort_by_key(|c| Reverse(c.count));
+        snap.failure_collisions = collisions;
+        snap.collision_peak = t.collision_peak();
     }
     snap
 }
@@ -174,7 +207,11 @@ pub fn capture_reward_snapshot_with_keys(
 /// data rendering separate from the instruction lets two prompt paths share
 /// one capture without duplicating the rendering logic.
 pub(crate) fn format_reward_data(snap: &RewardSnapshot) -> String {
-    if snap.failures.is_empty() && snap.redundant.is_empty() && snap.cost.cumulative_input == 0 {
+    if snap.failures.is_empty()
+        && snap.redundant.is_empty()
+        && snap.failure_collisions.is_empty()
+        && snap.cost.cumulative_input == 0
+    {
         return String::new();
     }
     let mut out = String::from("## Recent reward signal\n\n");
@@ -211,6 +248,19 @@ pub(crate) fn format_reward_data(snap: &RewardSnapshot) -> String {
              without changing anything), not world-state failures.\n",
             snap.retry_after_error
         ));
+        out.push('\n');
+    }
+    if !snap.failure_collisions.is_empty() {
+        out.push_str(
+            "Same-class failures hit back to back with no success between (the agent repeated a \
+             failing decision; the target and error are what to fix):\n",
+        );
+        for c in &snap.failure_collisions {
+            out.push_str(&format!(
+                "- {} on {} ({}) x{}\n",
+                c.tool, c.target, c.class, c.count
+            ));
+        }
         out.push('\n');
     }
     if !snap.recalled_keys.is_empty() {

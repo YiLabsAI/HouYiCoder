@@ -26,6 +26,7 @@ fn snap_with_retry(retry: u32) -> RewardSnapshot {
             cache_hit_ratio: Some(0.8),
             api_duration_ms: 0,
         },
+        ..Default::default()
     }
 }
 

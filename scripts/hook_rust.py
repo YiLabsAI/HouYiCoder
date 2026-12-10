@@ -139,20 +139,42 @@ def _file_name_violation(path: str):
 
 
 def _comment_density_violations(text: str):
+    """Yield (rule, detail) for a run of consecutive plain comments over the cap.
+
+    The message spells out the count, the cap, and the line span so a caller
+    can trim the exact block, and it states which comment forms count: every
+    line whose stripped form starts with // but not ///, including module-doc
+    //! lines, while a /// doc line breaks the run.
+    """
     count = 0
+    start = 0
     preview = ""
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), start=1):
         s = line.strip()
         if s.startswith("//") and not s.startswith("///"):
-            count += 1
-            if count == 1:
+            if count == 0:
+                start = lineno
                 preview = s[:60]
+            count += 1
         else:
             if count > _COMMENT_DENSITY_CAP:
-                yield ("comment block too dense; trim to essentials", preview)
+                yield (
+                    _density_message(count, start, lineno - 1),
+                    preview,
+                )
             count = 0
     if count > _COMMENT_DENSITY_CAP:
-        yield ("comment block too dense; trim to essentials", preview)
+        yield (_density_message(count, start, start + count - 1), preview)
+
+
+def _density_message(count: int, first: int, last: int) -> str:
+    """The comment-density refusal, naming the exact span and the counting rule."""
+    return (
+        f"consecutive comment block of {count} lines (lines {first}-{last}) "
+        f"exceeds the cap of {_COMMENT_DENSITY_CAP}; trim to essentials. "
+        f"Every line starting with // but not /// counts, including module-doc "
+        f"//! lines; a /// doc line breaks the run."
+    )
 
 
 def _baseline_comment_violation(text: str):
@@ -241,8 +263,10 @@ def _rust_violations(path, chunk, existing_lines, existing_paths):
         if chain in existing_paths:
             continue
         yield (
-            "deep qualified path in code body; import it at module "
-            "scope instead of repeating or nesting :: chains",
+            "deep qualified path in code body; a path with two or more :: "
+            "separators (three or more segments) belongs in the module "
+            "import block -- import it once and write it bare instead of "
+            "nesting :: chains",
             chain,
         )
 

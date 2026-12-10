@@ -44,6 +44,11 @@ def _caught_comparison(text: str) -> bool:
 
 def _run_hook(payload: dict) -> int:
     """Drive the gate as the harness does, returning its exit status."""
+    return _run_hook_full(payload)[0]
+
+
+def _run_hook_full(payload: dict) -> tuple[int, str]:
+    """Drive the gate as the harness does, returning (exit status, stderr)."""
     import subprocess
     import tempfile
 
@@ -57,7 +62,7 @@ def _run_hook(payload: dict) -> int:
                 stdin=handle,
                 capture_output=True,
             )
-        return done.returncode
+        return done.returncode, done.stderr.decode("utf-8", "replace")
     finally:
         os.unlink(path)
 
@@ -306,6 +311,58 @@ def main() -> int:
     )
     if passed != 0:
         failures.append(f"a plain command must exit 0, got {passed}")
+
+    # The three style refusals name their own threshold, so a caller can fix
+    # the block without guessing at the rule. A dense comment run states its
+    # span and the counting rule; a deep path states the separator threshold;
+    # a long test name states the underscore cap.
+    dense_body = "\n".join(
+        f"// comment line {i}" for i in range(1, 11)
+    )
+    dense_payload = {
+        "tool_name": "write",
+        "input": {"path": "crates/x/src/y.rs", "content": dense_body},
+    }
+    dense_code, dense_err = _run_hook_full(dense_payload)
+    if dense_code != 2:
+        failures.append(f"a dense comment block must exit 2, got {dense_code}")
+    for needle in (
+        "consecutive comment block of 10 lines",
+        "lines 1-10",
+        "cap of 8",
+        "//! lines",
+        "/// doc line breaks the run",
+    ):
+        if needle not in dense_err:
+            failures.append(
+                f"dense-block refusal should name {needle!r}, got {dense_err!r}"
+            )
+
+    deep_body = "fn f() {\n    let _ = crate::state::Screen::Working;\n}\n"
+    deep_payload = {
+        "tool_name": "write",
+        "input": {"path": "crates/x/src/y.rs", "content": deep_body},
+    }
+    deep_code, deep_err = _run_hook_full(deep_payload)
+    if deep_code != 2:
+        failures.append(f"a deep qualified path must exit 2, got {deep_code}")
+    if "two or more :: separators" not in deep_err:
+        failures.append(
+            f"deep-path refusal should name the separator threshold, got {deep_err!r}"
+        )
+
+    name_body = "#[test]\nfn test_a_b_c_d_e_f() {}\n"
+    name_payload = {
+        "tool_name": "write",
+        "input": {"path": "crates/x/src/y.rs", "content": name_body},
+    }
+    name_code, name_err = _run_hook_full(name_payload)
+    if name_code != 2:
+        failures.append(f"a long test name must exit 2, got {name_code}")
+    if ">4 underscores" not in name_err:
+        failures.append(
+            f"test-name refusal should name the underscore cap, got {name_err!r}"
+        )
 
     # Product-name arm: fires when a wordlist resolves, skips when absent.
     # Uses a temp wordlist (monkeypatched) so the test does not depend on the

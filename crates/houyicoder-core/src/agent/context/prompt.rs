@@ -96,16 +96,11 @@ impl SystemPrompt {
         Self::build_with_mcp_instructions(cwd, None, index, agent_directory, None, freeze)
     }
 
-    /// Build the system prompt including optional MCP server instructions.
-    pub fn build_with_mcp_instructions(
-        cwd: &Path,
-        active_rules: Option<&str>,
-        index: Option<&str>,
-        agent_directory: Option<&str>,
-        mcp_instructions: Option<&str>,
-        freeze: &FrozenPrompt,
-    ) -> SystemPrompt {
-        let _ = cwd;
+    /// Append the byte-stable static prefix to the prompt buffer and return its
+    /// length, which is the dynamic boundary. Everything before the returned
+    /// offset is identical across turns and sessions, so a cache policy can
+    /// split here.
+    fn push_static_prefix(text: &mut String) -> usize {
         let identity = identity_section();
         let system = system_section();
         let doing_tasks = doing_tasks_section();
@@ -113,50 +108,48 @@ impl SystemPrompt {
         let tone = tone_section();
         let efficiency = efficiency_section();
         let using_tools = using_tools_section();
-        let project_memory = freeze.project_memory();
         let tool_docs = tool_docs_section();
+        for section in [
+            identity.as_str(),
+            system.as_str(),
+            doing_tasks.as_str(),
+            actions.as_str(),
+            tone.as_str(),
+            efficiency.as_str(),
+            using_tools.as_str(),
+        ] {
+            text.push_str(section);
+            text.push_str("\n\n");
+        }
+        // Memory behavior guidance is constant across turns, so it stays in the
+        // cacheable prefix.
+        text.push_str(&memory_behavior::memory_behavior_section());
+        text.push_str("\n\n");
+        text.push_str(&tool_docs);
+        text.len()
+    }
+
+    /// Build the system prompt including optional MCP server instructions.
+    pub fn build_with_mcp_instructions(
+        _cwd: &Path,
+        active_rules: Option<&str>,
+        index: Option<&str>,
+        agent_directory: Option<&str>,
+        mcp_instructions: Option<&str>,
+        freeze: &FrozenPrompt,
+    ) -> SystemPrompt {
+        let project_memory = freeze.project_memory();
 
         let mut text = String::new();
 
-        // Static prefix — byte-stable across turns and sessions.
-        text.push_str(&identity);
-
-        text.push_str("\n\n");
-        text.push_str(&system);
-
-        text.push_str("\n\n");
-        text.push_str(&doing_tasks);
-
-        text.push_str("\n\n");
-        text.push_str(&actions);
-
-        text.push_str("\n\n");
-        text.push_str(&tone);
-
-        text.push_str("\n\n");
-        text.push_str(&efficiency);
-
-        text.push_str("\n\n");
-        text.push_str(&using_tools);
-
-        // Memory behavior guidance (always-on, byte-stable): tells the agent
-        // what to save, when to save it, and how to treat a recalled memory.
-        // Constant across turns so the prefix caches cleanly.
-        text.push_str("\n\n");
-        text.push_str(&memory_behavior::memory_behavior_section());
-
-        text.push_str("\n\n");
-        text.push_str(&tool_docs);
-
-        // Boundary: everything above is byte-stable; from here the bytes can
-        // change between sessions. Record the offset so a cache policy can
-        // split here.
-        let dynamic_boundary = text.len();
+        // Static prefix, byte-stable across turns and sessions.
+        let dynamic_boundary = Self::push_static_prefix(&mut text);
         let active_rules_slice = active_rules.filter(|s| !s.is_empty());
         let index_slice = index.filter(|s| !s.is_empty());
         let project_block = project_memory.map(project_context_block);
         let agent_dir_slice = agent_directory.filter(|s| !s.is_empty());
         let mcp_slice = mcp_instructions.map(str::trim).filter(|s| !s.is_empty());
+        let working_dir_slice = freeze.cwd().to_str();
         let section_hashes = SystemPromptHashes {
             static_prefix: SystemPromptHashes::digest_section(Some(&text[..dynamic_boundary])),
             active_rules: SystemPromptHashes::digest_section(active_rules_slice),
@@ -164,6 +157,7 @@ impl SystemPrompt {
             project_context: SystemPromptHashes::digest_section(project_block.as_deref()),
             agent_directory: SystemPromptHashes::digest_section(agent_dir_slice),
             mcp_instructions: SystemPromptHashes::digest_section(mcp_slice),
+            working_directory: SystemPromptHashes::digest_section(working_dir_slice),
             date_line: SystemPromptHashes::digest_section(Some(freeze.date_line())),
         };
 
@@ -223,6 +217,13 @@ impl SystemPrompt {
             text.push_str("\n\n");
             text.push_str(instructions);
         }
+
+        // The session-initial working directory, so the model knows where it
+        // started. It is the frozen value, not the live cwd: a worktree switch
+        // moves the live cwd mid-session, and re-reading it here would rewrite
+        // this line and invalidate the cached prefix on every switch.
+        text.push_str("\n\n");
+        text.push_str(&working_directory_block(freeze.cwd()));
 
         // The run's current date, last so a day roll-over costs only this
         // line's bytes. It belongs to the system prompt and not to a message
@@ -503,6 +504,11 @@ pub(crate) struct ProjectMemory {
 #[derive(Debug, Clone)]
 pub struct FrozenPrompt {
     project_memory: Option<ProjectMemory>,
+    /// The session-initial working directory. Rendered into the prompt's
+    /// environment section so the model knows where it starts, but held here
+    /// rather than read live: a worktree switch moves the live cwd, and a
+    /// live read would rewrite the prompt and invalidate the cached prefix.
+    cwd: PathBuf,
     date_line: String,
 }
 
@@ -519,12 +525,19 @@ impl FrozenPrompt {
     pub fn read_at(cwd: &Path, epoch_ms: u64) -> Self {
         Self {
             project_memory: read_project_memory(cwd),
+            cwd: cwd.to_path_buf(),
             date_line: date::utc_date_line_at(epoch_ms),
         }
     }
 
     pub(crate) fn project_memory(&self) -> Option<&ProjectMemory> {
         self.project_memory.as_ref()
+    }
+
+    /// The session-initial working directory, frozen at read time so the
+    /// prompt's environment section survives a worktree switch unchanged.
+    pub(crate) fn cwd(&self) -> &Path {
+        &self.cwd
     }
 
     pub(crate) fn date_line(&self) -> &str {
@@ -539,6 +552,14 @@ impl FrozenPrompt {
 /// no Project context row.
 pub(crate) fn project_context_section(cwd: &Path) -> Option<String> {
     read_project_memory(cwd).map(|memory| project_context_block(&memory))
+}
+
+/// The working-directory line the prompt carries: the session's initial cwd,
+/// so the model can resolve a relative path it is handed. Rendered from the
+/// frozen value, never a live read, so a mid-session worktree switch leaves
+/// this line's bytes unchanged and the cached prefix intact.
+fn working_directory_block(cwd: &Path) -> String {
+    format!("Working directory: {}", cwd.display())
 }
 
 /// The project-context block as the prompt carries it: a heading naming the

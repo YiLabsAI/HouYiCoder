@@ -1401,12 +1401,17 @@ fn test_boundary_set_without_project() {
         p.dynamic_boundary > 0,
         "boundary is set even without project context"
     );
-    // No project context exists here, so the date is the whole suffix.
+    // No project context exists here, so the suffix is the working-directory
+    // line followed by the run's date.
     let suffix = &p.text[p.dynamic_boundary..];
     assert_eq!(
         suffix,
-        format!("\n\n{}", utc_date_line()),
-        "the dynamic suffix carries the run's date"
+        format!(
+            "\n\nWorking directory: {}\n\n{}",
+            scratch.display(),
+            utc_date_line()
+        ),
+        "the dynamic suffix carries the start dir and the run's date"
     );
     remove_dir_all(&scratch).ok();
 }

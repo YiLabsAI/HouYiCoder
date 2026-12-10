@@ -216,3 +216,152 @@ fn test_retry_cap_drops_oldest() {
         t.retry_tools().len()
     );
 }
+
+/// A single avoidable failure is a first attempt, not yet a pattern: it does
+/// not reach the collision threshold or move the peak.
+#[test]
+fn test_collision_single() {
+    let mut t = RedundancyTracker::new();
+    let out = json!({"error": "No such file or directory", "not_run": false});
+    t.record_failure("bash", &json!({"command": "cat missing"}), &out, true);
+    assert_eq!(t.collision_peak(), 0);
+    assert!(t.collision_hotspots().is_empty());
+}
+
+/// Two same-class failures with no success between them reach the threshold and
+/// raise the peak. This is the case the dream gate arms on.
+#[test]
+fn test_collision_repeat() {
+    let mut t = RedundancyTracker::new();
+    let out = json!({"error": "No such file or directory", "not_run": false});
+    let input = json!({"command": "cat missing"});
+    t.record_failure("bash", &input, &out, true);
+    t.record_failure("bash", &input, &out, true);
+    assert_eq!(t.collision_peak(), 2);
+    assert_eq!(t.collision_hotspots().len(), 1);
+}
+
+/// A success between two failures breaks the run: the second failure starts a
+/// fresh run of one and never reaches the threshold.
+#[test]
+fn test_collision_success_resets() {
+    let mut t = RedundancyTracker::new();
+    let out = json!({"error": "No such file or directory", "not_run": false});
+    let input = json!({"command": "cat missing"});
+    t.record_failure("bash", &input, &out, true);
+    t.record_failure("bash", &input, &json!({"success": true}), false);
+    t.record_failure("bash", &input, &out, true);
+    assert_eq!(t.collision_peak(), 0);
+}
+
+/// A user's own refusal is a consent decision, not an avoidable mistake: it
+/// never counts toward a collision even when repeated.
+#[test]
+fn test_collision_ignores_user_refusal() {
+    let mut t = RedundancyTracker::new();
+    let out = json!({
+        "error": "rejected by user",
+        "not_run": true,
+        "refused": {"by": "user", "verdict": "reject"}
+    });
+    let input = json!({"command": "rm -rf build"});
+    t.record_failure("bash", &input, &out, true);
+    t.record_failure("bash", &input, &out, true);
+    assert_eq!(t.collision_peak(), 0);
+}
+
+/// Two hook blocks on the same rule collide even when the commands differ,
+/// because the signature keys on the rule the hook named.
+#[test]
+fn test_collision_hook_rule() {
+    let mut t = RedundancyTracker::new();
+    let out = json!({
+        "error": "blocked by hook: comment block too dense; trim to essentials",
+        "not_run": true,
+        "refused": {"by": "hook", "verdict": "policy"}
+    });
+    t.record_failure("write", &json!({"path": "a.rs"}), &out, true);
+    t.record_failure("write", &json!({"path": "b.rs"}), &out, true);
+    assert_eq!(t.collision_peak(), 2);
+    let sig = t.collision_hotspots().keys().next().expect("one hotspot");
+    assert_eq!(sig.class, "comment block too dense");
+    assert!(sig.target.contains("comment block too dense"));
+}
+
+/// Two edit failures on the same file collide on the file path even when the
+/// old_string offsets shift, which the byte-equal ledger cannot catch.
+#[test]
+fn test_collision_edit_same_file() {
+    let mut t = RedundancyTracker::new();
+    let out = json!({"error": "old_string not found in file"});
+    t.record_failure(
+        "edit",
+        &json!({"file_path": "src/a.rs", "old_string": "x"}),
+        &out,
+        true,
+    );
+    t.record_failure(
+        "edit",
+        &json!({"file_path": "src/a.rs", "old_string": "y"}),
+        &out,
+        true,
+    );
+    assert_eq!(t.collision_peak(), 2);
+}
+
+/// Each stable error marker maps to its own class, so two different rules do
+/// not collide and two hits on the same rule do.
+#[test]
+fn test_failure_class_markers() {
+    let cases = [
+        ("comment block too dense; trim", "comment block too dense"),
+        ("test name 'x' has >4 underscores", "test name"),
+        ("deep qualified path in code body", "deep qualified path"),
+        ("path escapes workspace: /x", "path escapes workspace"),
+        ("path not accessible: /x", "path not accessible"),
+        ("No such file or directory", "No such file"),
+        ("Operation not permitted", "Operation not permitted"),
+        ("Permission denied (publickey)", "Permission denied"),
+        ("not a git repository", "not a git repository"),
+        ("merge conflict in a.rs", "merge conflict"),
+    ];
+    for (text, expected) in cases {
+        let out = json!({ "error": text });
+        let sig = classify_failure("bash", &json!({"command": "x"}), &out)
+            .expect("a plain error is avoidable");
+        assert_eq!(sig.class, expected, "for text {text:?}");
+    }
+}
+
+/// A hook refusal keys on its rule, so the same rule collides across different
+/// commands, and a non-hook refusal falls back to a refused class.
+#[test]
+fn test_failure_hook_and_fallback() {
+    let hook = json!({
+        "error": "blocked by hook: comment block too dense",
+        "refused": { "by": "hook", "verdict": "policy" }
+    });
+    let sig = classify_failure("edit", &json!({"file_path": "a.rs"}), &hook)
+        .expect("a hook refusal is avoidable");
+    assert_eq!(sig.target, "comment block too dense");
+
+    let feedback = json!({
+        "error": "hook feedback: reformat the import",
+        "refused": { "by": "hook", "verdict": "feedback" }
+    });
+    let sig = classify_failure("edit", &json!({"file_path": "a.rs"}), &feedback)
+        .expect("hook feedback is avoidable");
+    assert_eq!(sig.target, "reformat the import");
+
+    // A non-hook refusal with no known marker falls back to a named class.
+    let other = json!({ "error": "something odd", "refused": { "by": "gate" } });
+    let sig = classify_failure("bash", &json!({"command": "x"}), &other)
+        .expect("a gate refusal is avoidable");
+    assert_eq!(sig.class, "refused:gate");
+
+    // A plain error with no marker falls to the generic class.
+    let plain = json!({ "error": "boom" });
+    let sig = classify_failure("bash", &json!({"command": "x"}), &plain)
+        .expect("a plain error is avoidable");
+    assert_eq!(sig.class, "execution-error");
+}

@@ -379,3 +379,54 @@ fn test_using_tools_guides_batching() {
         p.text
     );
 }
+
+#[test]
+fn test_prompt_carries_frozen_cwd() {
+    let dir = scratch_dir("frozen-cwd");
+    let p = SystemPrompt::build(&dir);
+    let line = format!("Working directory: {}", dir.display());
+    assert!(p.text.contains(&line), "{}", p.text);
+    let idx = p.text.find(&line).expect("cwd line present");
+    assert!(
+        idx > p.dynamic_boundary,
+        "the cwd rides the dynamic suffix so the static prefix stays cacheable"
+    );
+}
+
+#[test]
+fn test_switch_keeps_prompt_bytes() {
+    // A session that entered a worktree reads a new live cwd, but the frozen
+    // prompt must not follow it: re-rendering on the switch would rewrite the
+    // prompt and drop the cached prefix. The frozen value is the start dir.
+    let start = scratch_dir("switch-start");
+    let freeze = FrozenPrompt::read(&start);
+    let moved = scratch_dir("switch-moved");
+    let before = SystemPrompt::build_with_mcp_instructions(&start, None, None, None, None, &freeze);
+    let after = SystemPrompt::build_with_mcp_instructions(&moved, None, None, None, None, &freeze);
+    assert_eq!(
+        before.text, after.text,
+        "a worktree switch must not change the prompt bytes"
+    );
+    assert!(
+        after
+            .text
+            .contains(&format!("Working directory: {}", start.display())),
+        "the frozen start dir, not the switched-to dir, is shown"
+    );
+}
+
+#[test]
+fn test_working_directory_hash_change() {
+    let a = FrozenPrompt::read(&scratch_dir("hash-a"));
+    let b = FrozenPrompt::read(&scratch_dir("hash-b"));
+    let pa = SystemPrompt::build_with_mcp_instructions(Path::new("/x"), None, None, None, None, &a);
+    let pb = SystemPrompt::build_with_mcp_instructions(Path::new("/x"), None, None, None, None, &b);
+    assert_ne!(
+        pa.section_hashes.working_directory, pb.section_hashes.working_directory,
+        "a different start dir digests differently"
+    );
+    assert_eq!(
+        pa.section_hashes.diff_cause(pb.section_hashes),
+        "system-working-directory-changed"
+    );
+}

@@ -29,6 +29,7 @@ pub(crate) struct SystemPromptHashes {
     pub(crate) project_context: u64,
     pub(crate) agent_directory: u64,
     pub(crate) mcp_instructions: u64,
+    pub(crate) working_directory: u64,
     pub(crate) date_line: u64,
 }
 
@@ -57,6 +58,8 @@ impl SystemPromptHashes {
             "system-agent-directory-changed"
         } else if self.mcp_instructions != previous.mcp_instructions {
             "system-mcp-instructions-changed"
+        } else if self.working_directory != previous.working_directory {
+            "system-working-directory-changed"
         } else if self.date_line != previous.date_line {
             "system-date-changed"
         } else {

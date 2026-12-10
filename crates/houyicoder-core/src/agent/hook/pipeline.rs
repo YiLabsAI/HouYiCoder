@@ -461,7 +461,7 @@ impl Runner {
         let is_error = tool_failure_reason(output).is_some();
         self.fire_post_tool_use(session, id, name, input, output, is_error)
             .await;
-        self.record_redundancy(name, input, is_error);
+        self.record_redundancy(name, input, is_error, output);
         self.append_tool_result(session, id.to_string(), name, output.clone(), duration_ms)
             .await
     }
@@ -567,9 +567,10 @@ impl Runner {
     /// Record one executed tool call's outcome into the redundant-call
     /// tracker (harness self-evolution observer). Independent of the hook
     /// registry — runs unconditionally, brief pure compute under the Mutex.
-    fn record_redundancy(&self, tool_name: &str, input: &Value, is_error: bool) {
+    fn record_redundancy(&self, tool_name: &str, input: &Value, is_error: bool, output: &Value) {
         if let Ok(mut t) = self.redundancy.lock() {
             t.record(tool_name, input, is_error);
+            t.record_failure(tool_name, input, output, is_error);
         }
     }
 

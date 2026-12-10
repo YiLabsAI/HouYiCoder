@@ -24,21 +24,26 @@ const RETAINED_COMMAND_CAP: usize = 512;
 /// A leading cd into one literal directory and its single trailing command is
 /// kept whole (within the cap), so the verdict can strip the cd and read the
 /// trailing command's own exit; simple_command_word refuses the compound, so
-/// this is checked first. Any other compound command yields None: its exit
-/// status belongs to its last stage, so the rule refuses it. A command
+/// this is checked first. An and-or-semicolon chain is likewise kept whole
+/// (within the cap) so the folded path can read its trailing query's own exit
+/// exactly as the live path does. Any other compound command yields None: its
+/// exit status belongs to its last stage, so the rule refuses it. A command
 /// carrying a line break or more text than RETAINED_COMMAND_CAP is reduced to
 /// the least text that still yields the verdict the whole command yields: the
 /// canonical git diff invocation when the command is one, and its command word
 /// otherwise. Everything else is kept whole.
 ///
 /// The reduction is only sound because the failure rule reads no more than
-/// this: the command word, for git the subcommand and its exit flag, and for a
-/// cd-led shape the leading cd and the trailing command word. A fold that
-/// stores this text therefore judges a call exactly as a reader that passes
-/// the call input straight to the rule does.
+/// this: the command word, for git the subcommand and its exit flag, for a
+/// cd-led shape the leading cd and the trailing command word, and for a
+/// read-only chain its trailing query. A fold that stores this text therefore
+/// judges a call exactly as a reader that passes the call input straight to
+/// the rule does.
 pub fn retained_command(command: &str) -> Option<String> {
     let trimmed = command.trim();
-    if command_after_cd(trimmed).is_some() && trimmed.len() <= RETAINED_COMMAND_CAP {
+    if trimmed.len() <= RETAINED_COMMAND_CAP
+        && (command_after_cd(trimmed).is_some() || last_chain_stage(trimmed).is_some())
+    {
         return Some(trimmed.to_string());
     }
     let word = simple_command_word(trimmed)?;
@@ -102,19 +107,28 @@ pub fn tool_result_failed(output: &Value, tool_name: &str, call_input: &Value) -
 }
 
 /// Whether a finished bash command reports success: a zero exit, a semantic
-/// exit (grep found nothing, diff found a difference), or the same after a
-/// leading literal cd when the whole call wrote no stderr. One rule, so a
-/// command cannot count as success on the tool-result path and failure on the
-/// background status path.
+/// exit (grep found nothing, diff found a difference), or the same on the
+/// trailing stage of an and-or-semicolon chain when the whole call wrote no
+/// stderr. One rule, so a command cannot count as success on the tool-result
+/// path and failure on the background status path.
 ///
-/// A cd into a missing directory writes to stderr, so requiring empty stderr
-/// keeps that exit — the cd's, not the trailing command's — a failure.
+/// A compound command's exit belongs to its last stage. When that last stage
+/// is a read-only query whose non-zero exit is itself the answer (grep, rg,
+/// diff), and every earlier stage wrote nothing to stderr, the exit is the
+/// query's verdict and not an earlier failure the operator swallowed. A
+/// pipeline is left out: its exit is the last pipe stage's, but a non-query
+/// upstream can still be the cause, and the shape is rarer than the plain
+/// chain. A cd into a missing directory writes to stderr, so requiring empty
+/// stderr keeps that exit a failure too.
 fn command_succeeded(command: &str, exit_code: i64, stderr_empty: bool) -> bool {
     if exit_code == 0 || exit_is_semantic_success(command, exit_code) {
         return true;
     }
-    stderr_empty
-        && command_after_cd(command).is_some_and(|tail| exit_is_semantic_success(tail, exit_code))
+    if !stderr_empty {
+        return false;
+    }
+    command_after_cd(command).is_some_and(|tail| exit_is_semantic_success(tail, exit_code))
+        || trailing_query_succeeded(command, exit_code)
 }
 
 /// Whether the result carries no stderr text, the condition under which a
@@ -143,6 +157,116 @@ fn command_after_cd(command: &str) -> Option<&str> {
         return None;
     }
     Some(tail)
+}
+
+/// Whether a chained command's last stage is a read-only query whose non-zero
+/// exit is the answer. The whole command must be an and-or-semicolon chain
+/// with no pipeline (a pipeline's exit is its last stage's, but a non-query
+/// upstream can cause it, so this check does not judge a pipe), and the final
+/// stage after the last top-level separator must be a simple grep, rg, or
+/// diff whose semantic exit matches. Combined with the empty-stderr guard in
+/// command_succeeded, a chain like a status print followed by a search that
+/// found nothing counts as the search's own verdict, not a failure.
+fn trailing_query_succeeded(command: &str, exit_code: i64) -> bool {
+    if top_level_contains_pipe(command) || contains_cd_stage(command) {
+        return false;
+    }
+    let Some(tail) = last_chain_stage(command) else {
+        return false;
+    };
+    exit_is_semantic_success(tail, exit_code)
+}
+
+/// Whether any and-or-semicolon stage of the command is a cd. A cd-led chain
+/// is judged only by the strict literal-directory rule in command_after_cd: a
+/// dynamic cd can silently change directory (an empty expansion sends cd to
+/// the home directory and succeeds), so its trailing query's no-match exit is
+/// not proof the search ran where the caller meant. A chain with no cd stage
+/// carries no such ambiguity, so its trailing query's exit is its own verdict.
+fn contains_cd_stage(command: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut start = 0;
+    let bytes = command.as_bytes();
+    let mut i = 0;
+    let mut stages: Vec<&str> = Vec::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'&' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'&') => {
+                stages.push(&command[start..i]);
+                i += 2;
+                start = i;
+                continue;
+            }
+            b';' if !in_single && !in_double => {
+                stages.push(&command[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    stages.push(&command[start..]);
+    stages
+        .iter()
+        .any(|stage| stage.split_whitespace().next() == Some("cd"))
+}
+
+/// The text after the last top-level and-or-semicolon separator, or None when
+/// the command carries no such separator, a line break, or an unbalanced
+/// quote. A separator inside quotes does not count, so a path or pattern
+/// carrying its own punctuation stays one stage.
+fn last_chain_stage(command: &str) -> Option<&str> {
+    let bytes = command.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut split_at = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'\n' if !in_single && !in_double => return None,
+            b'&' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'&') => {
+                split_at = Some(i + 2);
+                i += 2;
+                continue;
+            }
+            b';' if !in_single && !in_double => {
+                split_at = Some(i + 1);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if in_single || in_double {
+        return None;
+    }
+    let at = split_at?;
+    let tail = command[at..].trim();
+    if tail.is_empty() || tail.contains(['&', ';']) {
+        return None;
+    }
+    Some(tail)
+}
+
+/// Whether a pipe operator appears outside quotes. A pipeline is excluded from
+/// the trailing-query check because its exit code, though the last stage's,
+/// can be caused by any upstream stage.
+fn top_level_contains_pipe(command: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    for b in command.bytes() {
+        match b {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'|' if !in_single && !in_double => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Split a command at its first and operator outside quoted text, so a path

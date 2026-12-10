@@ -72,6 +72,7 @@ fn test_format_reward_renders_signal() {
             cache_hit_ratio: Some(0.8),
             api_duration_ms: 0,
         },
+        ..Default::default()
     };
     let out = format_reward(&snap);
     assert!(out.contains("bash: 3 failures"));
@@ -91,4 +92,23 @@ fn test_format_reward_renders_signal() {
         out.contains("contradicted"),
         "falsify instruction rendered: {out}"
     );
+}
+
+/// A same-class failure collision renders as a row naming the tool, the
+/// target, and the error class, so the dream can write a specific lesson.
+#[test]
+fn test_reward_renders_collision() {
+    let snap = RewardSnapshot {
+        failure_collisions: vec![FailureCollision {
+            tool: "bash".into(),
+            target: "cat".into(),
+            class: "No such file".into(),
+            count: 3,
+        }],
+        collision_peak: 3,
+        ..Default::default()
+    };
+    let out = format_reward(&snap);
+    assert!(out.contains("Same-class failures"), "{out}");
+    assert!(out.contains("bash on cat (No such file) x3"), "{out}");
 }
