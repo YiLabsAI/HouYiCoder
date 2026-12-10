@@ -121,3 +121,38 @@ fn test_status_counts_untracked_file() {
     assert_eq!(changes.untracked, 1, "{changes:?}");
     drop(remove_dir_all(&repo));
 }
+
+/// The summary names every class the tree holds and the empty case says so,
+/// so a refusal built from it never hides which kind of work stopped it.
+#[test]
+fn test_summary_names_each_class() {
+    let mut changes = WorktreeChanges::default();
+    assert_eq!(changes.summary(), "no uncommitted changes");
+    assert!(changes.is_clean());
+
+    changes.tracked_dirty = 2;
+    assert_eq!(changes.summary(), "2 changed tracked path(s)");
+    assert!(!changes.is_clean());
+
+    changes.untracked = 3;
+    assert_eq!(
+        changes.summary(),
+        "2 changed tracked path(s), 3 untracked file(s)"
+    );
+
+    changes.ignored_unknown = 1;
+    assert_eq!(
+        changes.summary(),
+        "2 changed tracked path(s), 3 untracked file(s), 1 ignored entr(ies) that are not build output"
+    );
+}
+
+/// A tree whose only entry is ignored build output is clean: regenerable output
+/// is not work the removal throws away.
+#[test]
+fn test_ignored_build_is_clean() {
+    let mut changes = WorktreeChanges::default();
+    changes.ignored_build_dirs.push("target".to_string());
+    assert!(changes.is_clean());
+    assert_eq!(changes.summary(), "no uncommitted changes");
+}

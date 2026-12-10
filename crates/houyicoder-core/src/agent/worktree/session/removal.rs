@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 
+use super::super::changes::read_changes;
 use super::super::cleanup::PendingCleanup;
 use super::super::cleanup::RemovalIntent;
 use super::super::cleanup::clear_pending;
@@ -94,6 +95,87 @@ pub fn remove_clean_worktree(repo_root: &Path, slug: &str) -> Result<(), Worktre
         RemovalForce::Conservative,
         Authorization::Discard,
     )
+}
+
+/// Remove a worktree conservatively, for a tree the caller has only proven
+/// clean rather than obtained an explicit discard for. A tree this product
+/// created goes through its creation record; any other tree is taken apart on
+/// Git's own listing, with Git's caution intact and its branch left alone.
+pub fn remove_target_clean(repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
+    match &target.role {
+        WorktreeRole::Linked { slug: Some(slug) } => remove_clean_worktree(repo_root, slug),
+        WorktreeRole::MainCheckout => Err(WorktreeError::MainCheckout {
+            path: target.path().to_path_buf(),
+        }),
+        WorktreeRole::Linked { slug: None } => remove_foreign_clean(repo_root, target),
+    }
+}
+
+/// Remove a linked worktree this product did not create, refusing anything Git
+/// would refuse to discard.
+///
+/// The tree is read first, and a tree holding any change at all, tracked or
+/// not, is refused with the count that stopped it. A clean tree is then removed
+/// without the force flag, so a directory that turned dirty between the read and
+/// the removal still stops here, and Git's own refusal names it. The lease is
+/// held for the whole act, as on every foreign removal, so nothing can start
+/// working in the tree between the read and the removal.
+fn remove_foreign_clean(repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
+    let repo_root = canonicalize(repo_root)?;
+    if target.identity.locked {
+        return Err(WorktreeError::Locked {
+            path: target.path().to_path_buf(),
+            reason: "Git records a lock on it".to_string(),
+        });
+    }
+    let lease = WorktreeLease::acquire_for(&repo_root, target)?;
+    let removed = (|| {
+        let stamp = TargetStamp::read(target.path())?;
+        let changes = read_changes(target.path())?;
+        if !changes.is_clean() {
+            return Err(WorktreeError::Dirty {
+                path: target.path().to_path_buf(),
+                reason: changes.summary(),
+            });
+        }
+        // Commits the main branch does not hold are work a removal would lose
+        // as surely as an uncommitted file is. The tree's branch is never
+        // deleted here, so the commits survive on it, but the directory still
+        // carries them and a conservative removal refuses on that count too.
+        let preview = preview_foreign(&repo_root, target)?;
+        if matches!(preview.merge, MergeState::NotMerged { .. }) {
+            return Err(WorktreeError::Dirty {
+                path: target.path().to_path_buf(),
+                reason: format!(
+                    "{} commit(s) on {} that the base branch does not contain",
+                    preview.unmerged_commits.unwrap_or(0),
+                    target.identity.branch
+                ),
+            });
+        }
+        let path_text = target.path().to_string_lossy().into_owned();
+        // No force flag: a tree that holds uncommitted work when Git is asked
+        // is refused by Git, not thrown away, which keeps the read above a
+        // refusal and not a race that deletes silently.
+        run_git(&repo_root, &["worktree", "remove", &path_text])?;
+        match target.path().try_exists() {
+            Ok(false) => Ok(()),
+            Ok(true) => {
+                remove_tree(target.path(), stamp).map_err(|reason| WorktreeError::CleanupPending {
+                    path: target.path().to_path_buf(),
+                    reason,
+                })
+            }
+            Err(error) => Err(WorktreeError::CleanupPending {
+                path: target.path().to_path_buf(),
+                reason: format!(
+                    "git took its registration away, and whether the directory is gone could not be checked: {error}"
+                ),
+            }),
+        }
+    })();
+    lease.discard();
+    removed
 }
 
 /// Remove a worktree the user confirmed from the preview of a resolved

@@ -1,5 +1,6 @@
 //! The exit tool's approval gate and the by-name managed removal.
 
+use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
 use std::fs::write;
 use std::path::PathBuf;
@@ -145,5 +146,91 @@ async fn test_named_remove_keeps_work() {
         tree.join("draft.txt").exists(),
         "the uncommitted file survives the refusal"
     );
+    drop(remove_dir_all(&repo));
+}
+
+/// The schema advertises the path key so a caller can name a tree it is not
+/// inside, which is the de-registered shell the model cannot otherwise reach.
+#[test]
+fn test_schema_advertises_path() {
+    let repo = make_repo(93);
+    let (controller, _store, _cwd) = test_controller(&repo, 0);
+    let tool = ExitWorktreeTool::new(controller);
+    let schema = tool.input_schema();
+    assert_eq!(
+        schema["properties"]["path"]["type"], "string",
+        "the path key is a string field in the schema"
+    );
+    drop(remove_dir_all(&repo));
+}
+
+/// A path names a de-registered shell the session is not inside, so the tool
+/// sweeps it through the host. This is the one route that reaches a shell a
+/// sandboxed delete left behind, because a shell removal the agent runs itself
+/// is stopped by the fence at the protected settings file.
+#[tokio::test]
+async fn test_path_removes_residual_shell() {
+    let repo = make_repo(96);
+    let (controller, _store, _cwd) = test_controller(&repo, 0);
+    let shell = repo.join(".claude").join("worktrees").join("residue");
+    let control = shell.join(".claude");
+    create_dir_all(&control).expect("control dir");
+    write(control.join("settings.json"), "{}").expect("settings file");
+
+    let tool = ExitWorktreeTool::new(controller);
+    let out = tool
+        .execute(
+            ToolCtx::new("call").with_session(SessionId::new()),
+            json!({"action": "remove", "path": shell.to_string_lossy()}),
+        )
+        .await
+        .expect("the host sweeps the shell");
+    assert_eq!(out["action"], "remove");
+    assert!(!shell.exists(), "the shell directory is gone");
+    drop(remove_dir_all(&repo));
+}
+
+/// A path removal without discard leaves a shell that holds work where it is,
+/// and the refusal names the entry that stopped it.
+#[tokio::test]
+async fn test_path_keeps_work() {
+    let repo = make_repo(97);
+    let (controller, _store, _cwd) = test_controller(&repo, 0);
+    let shell = repo.join(".houyicoder").join("worktrees").join("residue");
+    create_dir_all(&shell).expect("shell");
+    write(shell.join("notes.txt"), "work").expect("stray file");
+
+    let tool = ExitWorktreeTool::new(controller);
+    let refused = tool
+        .execute(
+            ToolCtx::new("call").with_session(SessionId::new()),
+            json!({"action": "remove", "path": shell.to_string_lossy()}),
+        )
+        .await;
+    assert!(
+        refused.is_err(),
+        "a shell holding work is not swept without discard"
+    );
+    assert!(
+        shell.join("notes.txt").exists(),
+        "its work survives the refusal"
+    );
+    drop(remove_dir_all(&repo));
+}
+
+/// A path only removes; asking it to keep is an error, because keeping leaves
+/// the named thing on disk and the act a path names is a removal.
+#[tokio::test]
+async fn test_path_rejects_keep() {
+    let repo = make_repo(98);
+    let (controller, _store, _cwd) = test_controller(&repo, 0);
+    let tool = ExitWorktreeTool::new(controller);
+    let refused = tool
+        .execute(
+            ToolCtx::new("call").with_session(SessionId::new()),
+            json!({"action": "keep", "path": "/tmp/anywhere"}),
+        )
+        .await;
+    assert!(refused.is_err(), "path only applies to action=remove");
     drop(remove_dir_all(&repo));
 }

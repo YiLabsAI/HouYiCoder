@@ -70,6 +70,39 @@ pub(super) fn read_changes(path: &Path) -> Result<WorktreeChanges, WorktreeError
     Ok(classify_changes(&raw))
 }
 
+impl WorktreeChanges {
+    /// Whether the tree holds nothing a removal would lose. Build output is
+    /// left out, because it is regenerable and the dirty-work gate already
+    /// treats a tree differing only by it as clean; an ignored entry no build
+    /// name covers is not, since it is work whose class Git cannot classify.
+    pub fn is_clean(&self) -> bool {
+        self.tracked_dirty == 0 && self.untracked == 0 && self.ignored_unknown == 0
+    }
+
+    /// A short account of what the tree holds, for a refusal that has to say
+    /// what stopped it without naming every file.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.tracked_dirty > 0 {
+            parts.push(format!("{} changed tracked path(s)", self.tracked_dirty));
+        }
+        if self.untracked > 0 {
+            parts.push(format!("{} untracked file(s)", self.untracked));
+        }
+        if self.ignored_unknown > 0 {
+            parts.push(format!(
+                "{} ignored entr(ies) that are not build output",
+                self.ignored_unknown
+            ));
+        }
+        if parts.is_empty() {
+            "no uncommitted changes".to_string()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
 /// Split the NUL-separated records of a status listing into the classes a
 /// removal must report. A rename names its source on the following record, so
 /// that record is consumed rather than counted as a second entry.

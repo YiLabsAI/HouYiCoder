@@ -571,4 +571,5 @@ async fn test_exit_warns_history_rewrite() {
 }
 
 mod child;
+mod path;
 mod preview;

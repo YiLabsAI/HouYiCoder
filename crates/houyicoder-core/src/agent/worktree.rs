@@ -11,6 +11,7 @@ pub mod git_safety;
 pub mod identify;
 pub mod preview;
 pub mod record;
+pub mod residual;
 pub mod session;
 #[cfg(test)]
 pub(crate) mod test_support;

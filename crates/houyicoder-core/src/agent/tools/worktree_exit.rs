@@ -1,10 +1,13 @@
 //! The ExitWorktree tool: leaves a worktree session created by enter_worktree.
 //! keep preserves the worktree + branch on disk; remove deletes both. A
 //! remove with uncommitted changes refuses unless discard_changes=true
-//! (fail-closed — the controller lists the work so the user confirms). Like
+//! (fail-closed — the controller lists the work so the user confirms). A
+//! remove also takes a name or a path for a tree no session is inside, which
+//! is the only route that reaches a shell left under a protected path. Like
 //! enter, declared non-concurrency-safe so the loop serializes the fence +
 //! cwd switch.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use houyicoder_api::tool::{Tool, ToolCtx};
@@ -31,7 +34,10 @@ created with enter_worktree — a no-op when no worktree session is active. \
 action=keep leaves the worktree and branch on disk (come back with cd); \
 action=remove deletes both. remove with uncommitted files or commits not on \
 the original branch refuses unless discard_changes=true — confirm with the \
-user before re-invoking with true.";
+user before re-invoking with true. Pass name for a managed worktree slug or \
+path for any worktree, or a de-registered shell left under .claude/worktrees \
+or .houyicoder/worktrees, to remove it through the host when no session is \
+inside it.";
 
 impl Tool for ExitWorktreeTool {
     fn name(&self) -> &str {
@@ -56,6 +62,10 @@ impl Tool for ExitWorktreeTool {
                 "name": {
                     "type": "string",
                     "description": "Optional slug of a managed worktree under .houyicoder/worktrees/ to remove via the host when not currently inside it."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Optional absolute path of a worktree, or of a de-registered worktree shell left in a slot under .houyicoder/worktrees/ or .claude/worktrees/, to remove through the host without a session inside it. Only applies to action=remove."
                 }
             },
             "required": ["action"]
@@ -83,6 +93,30 @@ impl Tool for ExitWorktreeTool {
                 .get("discard_changes")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            // A path names a tree or a shell the session is not in, so it takes
+            // the removal path directly. This is the only route that reaches a
+            // shell a sandboxed delete left under a protected path, because the
+            // fence refuses any command that would remove it.
+            if let Some(path) = input
+                .get("path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+            {
+                if !matches!(action, ExitAction::Remove) {
+                    return Err(ToolError::InvalidInput(
+                        "exit_worktree: path only applies to action=remove".into(),
+                    ));
+                }
+                let removed = controller
+                    .remove_at_path(Path::new(path), discard)
+                    .await
+                    .map_err(|e| ToolError::Failed(e.to_string()))?;
+                return Ok(json!({
+                    "action": "remove",
+                    "worktree_path": removed,
+                    "message": format!("removed the worktree at {path}"),
+                }));
+            }
             // A slug names a tree the session is not in, so it takes the
             // removal path directly. A shell removal cannot do this: the fence
             // refuses any tree carrying a protected path, which leaves the
@@ -155,7 +189,11 @@ impl Tool for ExitWorktreeTool {
         let names_tree = input
             .get("name")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
+            .is_some_and(|s| !s.trim().is_empty())
+            || input
+                .get("path")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.trim().is_empty());
         names_tree || self.controller.current()
     }
 }

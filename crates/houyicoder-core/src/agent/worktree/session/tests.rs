@@ -9,6 +9,7 @@ use std::env::temp_dir;
 use std::fs;
 use std::process::id;
 
+mod foreign_clean;
 mod removal;
 
 #[test]
@@ -746,6 +747,27 @@ fn test_errors_name_the_failure() {
                 reason: "a file inside it is in use".into(),
             },
             "is no longer registered as a worktree, but its directory could not be removed: a file inside it is in use",
+        ),
+        (
+            WorktreeError::Dirty {
+                path: path.clone(),
+                reason: "1 untracked file(s)".into(),
+            },
+            "will not throw away without an explicit acceptance of loss: 1 untracked file(s)",
+        ),
+        (
+            WorktreeError::NotResidual {
+                path: path.clone(),
+                reason: "Git still lists it as a worktree".into(),
+            },
+            "is not a de-registered shell this tool sweeps: Git still lists it as a worktree",
+        ),
+        (
+            WorktreeError::ResidualNotEmpty {
+                path: path.clone(),
+                reason: "notes.txt is not a control-plane setting".into(),
+            },
+            "is a de-registered directory but not an empty shell: notes.txt is not a control-plane setting",
         ),
     ];
     for (error, expected) in cases {
