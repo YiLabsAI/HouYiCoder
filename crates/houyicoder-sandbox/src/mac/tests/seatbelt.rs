@@ -70,7 +70,7 @@ fn test_span_guard_records_end() {
     let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig::default()));
     for _ in 0..3 {
         breaker.record(SpawnEvent::Start { proc_count: 1 });
-        let mut g = BreakerSpanGuard::new(breaker.clone(), 0);
+        let mut g = BreakerSpanGuard::new(breaker.clone(), 0, None);
         g.finish(0, true);
         drop(g); // records End{exceeded:true}
     }
@@ -82,25 +82,61 @@ fn test_span_guard_records_end() {
 }
 
 #[test]
+fn test_span_guard_carries_probe() {
+    // A permit from a real HalfOpen admission carries a generation; the span
+    // guard must pass it back unchanged on its End, so the breaker reads this
+    // End as the live probe and closes.
+    let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig {
+        aggregate_cpu_budget_secs: 5,
+        cool_down: Duration::ZERO,
+        ..ResourceBreakerConfig::default()
+    }));
+    breaker.record(SpawnEvent::End {
+        cpu_secs: 100,
+        proc_count: 1,
+        exceeded_budget: false,
+        wall_elapsed: Duration::from_secs(1),
+        probe: None,
+    });
+    assert_eq!(breaker.state(), BreakerState::Open);
+    let permit = breaker
+        .try_acquire()
+        .expect("probe admitted after cool-down");
+    assert!(permit.is_probe(), "an expired cool-down admits one probe");
+    let generation = permit.probe_generation();
+    assert!(generation.is_some(), "a probe permit carries a generation");
+    breaker.record(SpawnEvent::Start { proc_count: 1 });
+    {
+        let mut g = BreakerSpanGuard::new(breaker.clone(), 0, generation);
+        g.finish(0, false);
+    }
+    assert_eq!(
+        breaker.state(),
+        BreakerState::Closed,
+        "the probe's End closes the breaker"
+    );
+}
+
+#[test]
 fn test_span_guard_end() {
     // The cancel path: finish() is NOT called, so Drop measures CPU itself
-    // (pgid 0 -> tree_cpu_secs 0) and records End with the default exceeded_budget=false -> record_success resets consecutive fails. Start/End stay balanced (no in-flight leak) even without finish().
+    // (pgid 0 -> tree_cpu_secs 0) and records Cancel, which carries no
+    // verdict and so does not bump the consecutive counter.
     let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig {
         per_cmd_fail_threshold: 2,
         ..ResourceBreakerConfig::default()
     }));
-    // One exceeded finish to arm 1 consecutive fail (below threshold).
+    // Two exceeded finishes would trip; one only arms the counter.
     breaker.record(SpawnEvent::Start { proc_count: 1 });
     {
-        let mut g = BreakerSpanGuard::new(breaker.clone(), 0);
+        let mut g = BreakerSpanGuard::new(breaker.clone(), 0, None);
         g.finish(0, true);
     }
     assert_eq!(breaker.state(), BreakerState::Closed);
-    // A cancel-style drop (no finish) records End{exceeded:false} -> success.
+    // A cancel-style drop (no finish) records Cancel -> no failure counted.
     breaker.record(SpawnEvent::Start { proc_count: 1 });
     {
-        let _g = BreakerSpanGuard::new(breaker.clone(), 0);
-        // no finish -> drop records End{exceeded:false, cpu:0}
+        let _g = BreakerSpanGuard::new(breaker.clone(), 0, None);
     }
     assert_eq!(breaker.state(), BreakerState::Closed);
 }

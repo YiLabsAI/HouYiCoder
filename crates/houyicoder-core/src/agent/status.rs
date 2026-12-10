@@ -323,10 +323,12 @@ impl Runner {
     pub fn status_snapshot(&self) -> StatusSnapshot {
         let (breaker_state, breaker_reason, breaker_cool_down) = match &self.breaker {
             Some(b) => {
-                let state = breaker_label(b.state());
-                let reason = b.trip_reason().map(|r| format!("{r}"));
-                let cool_down = b.cool_down_remaining();
-                (Some(state), reason, cool_down)
+                // One atomic read: three separate calls could combine a fresh
+                // state with a stale cause or a stale cool-down.
+                let snapshot = b.snapshot();
+                let state = breaker_label(snapshot.state);
+                let reason = snapshot.trip_reason.map(|r| format!("{r}"));
+                (Some(state), reason, snapshot.cool_down_remaining)
             }
             None => (None, None, None),
         };

@@ -4,9 +4,22 @@ use super::*;
 use houyicoder_api::skill::{SkillFamily, SkillProvenance, SkillSource};
 use houyicoder_api::tool::ToolCtx;
 use houyicoder_async::PFut;
+use houyicoder_context::SessionEvent;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::frontend::permission::AskSource;
+use houyicoder_protocol::llm::Usage;
+use houyicoder_resilience::BreakerState;
+use houyicoder_resilience::resource_breaker::{ResourceBreaker, ResourceBreakerConfig, SpawnEvent};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use crate::agent::HookRegistry;
+use crate::agent::RunOutcome;
+use crate::agent::ToolRegistry;
+use crate::agent::hook::{Hook, HookContext, HookError, HookEvent, HookSource, HookVerdict};
+use crate::agent::tests::runner_with;
+use crate::provider::test_support::FakeProvider;
 
 fn subject(skill: &str) -> GrantSubject {
     SkillSource::new(SkillFamily::Houyi, SkillProvenance::UserHome).grant_subject(skill)
@@ -294,4 +307,195 @@ fn test_plan_judges_translated_input() {
         plan.input["command"], "run >/dev/null",
         "execution runs the command the verdict addressed"
     );
+}
+
+/// A shell-named tool that needs approval and counts how often it actually
+/// ran, so a withheld call can prove it never executed.
+struct CountingBash {
+    runs: Arc<AtomicUsize>,
+}
+
+impl Tool for CountingBash {
+    fn name(&self) -> &str {
+        "bash"
+    }
+    fn description(&self) -> &str {
+        ""
+    }
+    fn input_schema(&self) -> Value {
+        serde_json::json!({"type": "object", "properties": {"command": {"type": "string"}}})
+    }
+    fn execute(&self, _ctx: ToolCtx, _input: Value) -> PFut<'_, Result<Value, ToolError>> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn requires_approval(&self) -> bool {
+        true
+    }
+}
+
+/// A project rule that counts the PreToolUse dispatches it sees, standing in
+/// for a real hook that has side effects.
+struct CountingPreUse {
+    fired: Arc<AtomicUsize>,
+}
+
+impl Hook for CountingPreUse {
+    fn name(&self) -> &str {
+        "count-pre-use"
+    }
+    fn events(&self) -> &[HookEvent] {
+        &[HookEvent::PreToolUse]
+    }
+    fn evaluate(&self, _ctx: &HookContext) -> Result<HookVerdict, HookError> {
+        self.fired.fetch_add(1, Ordering::SeqCst);
+        Ok(HookVerdict::Allow)
+    }
+    fn source(&self) -> HookSource {
+        HookSource::Project
+    }
+}
+
+fn bash_call_turn() -> CompletionResponse {
+    CompletionResponse {
+        output: vec![OutputItem::ToolCall {
+            id: "c1".into(),
+            name: "bash".into(),
+            input: serde_json::json!({"command": "echo probe"}),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }
+}
+
+fn final_turn() -> CompletionResponse {
+    CompletionResponse {
+        output: vec![OutputItem::Text {
+            text: "done".into(),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }
+}
+
+/// A tripped breaker inside its cool-down withholds a shell call before the
+/// hook gate: the PreToolUse hook never fires (so it cannot consume one-shot
+/// state for a call that will not run), no approval card is raised, and the
+/// model gets an explanation naming the cool-down.
+#[tokio::test]
+async fn test_open_breaker_skips_approval() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let fired = Arc::new(AtomicUsize::new(0));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(CountingBash { runs: runs.clone() }));
+    let registry = HookRegistry::new();
+    registry.register(Arc::new(CountingPreUse {
+        fired: fired.clone(),
+    }));
+    let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig {
+        aggregate_cpu_budget_secs: 5,
+        ..ResourceBreakerConfig::default()
+    }));
+    breaker.record(SpawnEvent::End {
+        cpu_secs: 100,
+        proc_count: 1,
+        exceeded_budget: false,
+        wall_elapsed: Duration::from_secs(1),
+        probe: None,
+    });
+    assert_eq!(breaker.state(), BreakerState::Open);
+    let provider = FakeProvider::new(vec![bash_call_turn(), final_turn()]);
+    let runner = runner_with(Arc::new(provider), tools)
+        .with_hooks(Arc::new(registry))
+        .with_breaker(breaker);
+    let session = SessionId::new();
+    let result = runner.run(session, "go".into()).await.expect("run ok");
+    assert!(
+        matches!(result.outcome, RunOutcome::FinalOutput(_)),
+        "a cooled shell call does not pause the run for approval: {:?}",
+        result.outcome
+    );
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        0,
+        "the hook must not fire for a call the breaker refuses"
+    );
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        0,
+        "the withheld call never executes"
+    );
+    let output = session_result(&runner, session, "c1").await;
+    assert!(
+        output
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.contains("resource breaker open")),
+        "the model sees the cool-down reason: {output:?}"
+    );
+}
+
+/// Once the cool-down has elapsed there is no remaining time, so the shell
+/// call goes through the normal path: the hook fires and the call awaits the
+/// user's approval.
+#[tokio::test]
+async fn test_elapsed_cool_down_allows() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let fired = Arc::new(AtomicUsize::new(0));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(CountingBash { runs: runs.clone() }));
+    let registry = HookRegistry::new();
+    registry.register(Arc::new(CountingPreUse {
+        fired: fired.clone(),
+    }));
+    let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig {
+        aggregate_cpu_budget_secs: 5,
+        cool_down: Duration::ZERO,
+        ..ResourceBreakerConfig::default()
+    }));
+    breaker.record(SpawnEvent::End {
+        cpu_secs: 100,
+        proc_count: 1,
+        exceeded_budget: false,
+        wall_elapsed: Duration::from_secs(1),
+        probe: None,
+    });
+    let provider = FakeProvider::new(vec![bash_call_turn(), final_turn()]);
+    let runner = runner_with(Arc::new(provider), tools)
+        .with_hooks(Arc::new(registry))
+        .with_breaker(breaker);
+    let session = SessionId::new();
+    let result = runner.run(session, "go".into()).await.expect("run ok");
+    match result.outcome {
+        RunOutcome::Interruption(approvals) => {
+            assert_eq!(approvals.len(), 1, "the call awaits a decision");
+            assert_eq!(approvals[0].call_id, "c1");
+        }
+        other => panic!("expected the call to await approval, got {other:?}"),
+    }
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        1,
+        "the hook fires once the cool-down has elapsed"
+    );
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        0,
+        "an approval call does not run before the decision"
+    );
+}
+
+async fn session_result(runner: &Runner, session: SessionId, want: &str) -> Value {
+    let events = runner.store().replay(session).await.expect("replay");
+    events
+        .iter()
+        .find_map(|e| match &e.event {
+            SessionEvent::ToolResult {
+                call_id, output, ..
+            } if call_id == want => Some(output.clone()),
+            _ => None,
+        })
+        .unwrap_or(Value::Null)
 }

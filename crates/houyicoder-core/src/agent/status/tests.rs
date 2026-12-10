@@ -3,6 +3,7 @@ use houyicoder_context::{SessionEvent, SessionId};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_resilience::resource_breaker::{ResourceBreaker, ResourceBreakerConfig, SpawnEvent};
 use houyicoder_session::SessionStore;
+use std::time::Duration;
 
 use crate::agent::Runner;
 use crate::agent::ToolRegistry;
@@ -401,6 +402,8 @@ fn test_snapshot_reports_breaker() {
         cpu_secs: 11,
         proc_count: 1,
         exceeded_budget: false,
+        wall_elapsed: Duration::from_secs(1),
+        probe: None,
     });
     // Build a runner carrying the breaker + a primed accumulator.
     let runner = Runner::new(

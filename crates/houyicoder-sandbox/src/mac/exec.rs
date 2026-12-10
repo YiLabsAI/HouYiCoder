@@ -21,14 +21,19 @@ use super::MacSeatbeltSession;
 use super::command::annotate_fence_refusal;
 use super::process::{BreakerSpanGuard, ExecCountGuard, TreeKillGuard, tree_cpu_secs};
 
-/// Verify the aggregate breaker permits one spawn before touching the login-shell snapshot.
-pub(super) fn check_breaker(breaker: Option<&Arc<ResourceBreaker>>) -> Result<(), SandboxError> {
-    if let Some(b) = breaker
-        && let Err(e) = b.try_acquire()
-    {
-        return Err(SandboxError::BreakerOpen(e.to_string()));
+/// Check the aggregate resource breaker before a spawn. Returns the probe
+/// generation when this call is the single HalfOpen recovery probe, so the
+/// span guard can report that same generation on its End or Cancel.
+pub(super) fn check_breaker(
+    breaker: Option<&Arc<ResourceBreaker>>,
+) -> Result<Option<u64>, SandboxError> {
+    match breaker {
+        Some(b) => b
+            .try_acquire()
+            .map(|permit| permit.probe_generation())
+            .map_err(|e| SandboxError::BreakerOpen(e.to_string())),
+        None => Ok(None),
     }
-    Ok(())
 }
 
 impl MacSeatbeltSession {
@@ -46,7 +51,7 @@ impl MacSeatbeltSession {
         // Aggregate breaker: refuse the spawn up front while Open (the
         // cool-down after an aggregate overrun). Check before dumping the
         // login-shell snapshot so a refused command pays zero subprocess cost.
-        check_breaker(breaker.as_ref())?;
+        let probe = check_breaker(breaker.as_ref())?;
         // Wrap the command to source the login-shell env snapshot first, so
         // the non-login shell still sees the user's PATH / aliases /
         // functions. No-op when the snapshot is unavailable (degraded). The
@@ -111,9 +116,25 @@ impl MacSeatbeltSession {
         // plus the group kill above. Linux defers them for a different
         // reason: the rlimit primitives are per user, not per tree.
         let _ = (config.cpu_secs, config.as_bytes, config.nproc);
-        let child = cmd
-            .spawn()
-            .map_err(|e| SandboxError::SandboxUnavailable(format!("sandbox-exec spawn: {e}")))?;
+        let child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                // A probe permit was granted above. If the spawn itself fails,
+                // no Start/End/Cancel is ever emitted, so the probe lease would
+                // wedge recovery for a full cool-down. Release it here.
+                if let (Some(_), Some(b)) = (probe, breaker.as_ref()) {
+                    b.record(SpawnEvent::Cancel {
+                        cpu_secs: 0,
+                        proc_count: 0,
+                        wall_elapsed: Duration::ZERO,
+                        probe,
+                    });
+                }
+                return Err(SandboxError::SandboxUnavailable(format!(
+                    "sandbox-exec spawn: {e}"
+                )));
+            }
+        };
         // After process_group(0) the child's pgid equals its pid.
         let pgid = child.id().unwrap_or(0) as i32;
         // RAII tree-kill guard: on Drop (every exit path — Ok, Err,
@@ -129,7 +150,7 @@ impl MacSeatbeltSession {
         // accounting, false-tripping the breaker after enough cancels.
         let mut breaker_guard = if let Some(b) = &breaker {
             b.record(SpawnEvent::Start { proc_count: 1 });
-            Some(BreakerSpanGuard::new(b.clone(), pgid))
+            Some(BreakerSpanGuard::new(b.clone(), pgid, probe))
         } else {
             None
         };

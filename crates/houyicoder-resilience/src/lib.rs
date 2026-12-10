@@ -213,6 +213,18 @@ impl Default for BreakerConfig {
     }
 }
 
+/// What admit decided for a call: run normally, run as the single recovery
+/// probe, or refuse. The probe answer is what lets a later end or cancel be
+/// attributed to the probe rather than to a straggler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admit {
+    Normal,
+    /// The single recovery probe, tagged with its generation so a later end or
+    /// cancel from a superseded probe is not mistaken for the live one.
+    Probe(u64),
+    Refused,
+}
+
 /// Pure-logic state machine. Takes now as a parameter so it is fully
 /// testable without time mocks or unsafe global mutation. The wrapping
 /// CircuitBreaker injects Instant::now at runtime.
@@ -220,6 +232,15 @@ struct BreakerInner {
     state: BreakerState,
     consecutive_failures: u32,
     opened_at: Option<Instant>,
+    /// When the live HalfOpen probe was admitted. The lease bounds how long a
+    /// probe holds the gate: a caller that never reports back cannot wedge
+    /// the breaker, because an expired lease admits the next probe.
+    probe_started_at: Option<Instant>,
+    /// Generation of the live probe, or None when no probe is admitted. Each
+    /// admission takes a fresh generation, so a slow probe superseded after
+    /// the lease expired cannot report its old result as the live one.
+    live_probe: Option<u64>,
+    next_probe: u64,
     config: BreakerConfig,
 }
 
@@ -229,35 +250,61 @@ impl BreakerInner {
             state: BreakerState::Closed,
             consecutive_failures: 0,
             opened_at: None,
+            probe_started_at: None,
+            live_probe: None,
+            next_probe: 0,
             config,
         }
     }
 
-    /// Whether a call is permitted right now. Transitions Open to HalfOpen
-    /// when the cool-down has elapsed (the probe is the call that follows).
-    fn allow(&mut self, now: Instant) -> bool {
+    /// Admit a fresh probe and hand back its generation.
+    fn start_probe(&mut self, now: Instant) -> Admit {
+        let generation = self.next_probe;
+        self.next_probe = self.next_probe.wrapping_add(1);
+        self.probe_started_at = Some(now);
+        self.live_probe = Some(generation);
+        Admit::Probe(generation)
+    }
+
+    /// Whether a call is permitted right now. A permitted call is told whether
+    /// it is the single probe of a HalfOpen cycle, so its later end or cancel
+    /// can be recognised as the probe result rather than a straggler's.
+    fn admit(&mut self, now: Instant) -> Admit {
         match self.state {
-            BreakerState::Closed => true,
+            BreakerState::Closed => Admit::Normal,
             BreakerState::Open => {
                 let opened = match self.opened_at {
                     Some(t) => t,
-                    None => return true,
+                    None => return Admit::Normal,
                 };
                 if now.duration_since(opened) >= self.config.cool_down {
                     self.state = BreakerState::HalfOpen;
-                    true
+                    self.start_probe(now)
                 } else {
-                    false
+                    Admit::Refused
                 }
             }
-            BreakerState::HalfOpen => true,
+            BreakerState::HalfOpen => match self.probe_started_at {
+                Some(started) if now.duration_since(started) < self.config.cool_down => {
+                    Admit::Refused
+                }
+                _ => self.start_probe(now),
+            },
         }
+    }
+
+    /// Whether a call is permitted right now. Thin boolean view over admit for
+    /// callers that do not need to know whether they are the probe.
+    fn allow(&mut self, now: Instant) -> bool {
+        !matches!(self.admit(now), Admit::Refused)
     }
 
     /// Record a failed call. In Closed, accumulates until the threshold trips
     /// Open. In HalfOpen, immediately re-trips Open. In Open, refreshes
     /// opened_at so a sustained failure burst does not let a stale timestamp
-    /// open the gate prematurely.
+    /// open the gate prematurely. Every path that enters or refreshes Open
+    /// releases the probe lease, so the next recovery starts from a clean
+    /// slate.
     fn record_failure(&mut self, now: Instant) {
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         match self.state {
@@ -265,25 +312,52 @@ impl BreakerInner {
                 if self.consecutive_failures >= self.config.failure_threshold {
                     self.state = BreakerState::Open;
                     self.opened_at = Some(now);
+                    self.probe_started_at = None;
+                    self.live_probe = None;
                 }
             }
             BreakerState::HalfOpen => {
                 self.state = BreakerState::Open;
                 self.opened_at = Some(now);
+                self.probe_started_at = None;
+                self.live_probe = None;
             }
             BreakerState::Open => {
                 self.opened_at = Some(now);
+                self.probe_started_at = None;
+                self.live_probe = None;
             }
         }
     }
 
-    /// Record a successful call. Any state returns to Closed with the failure
-    /// count reset; a single success in HalfOpen is the proof that the
-    /// downstream has recovered.
+    /// Record a successful call. A success in HalfOpen or Closed closes the
+    /// breaker and resets the failure count. A success while Open is a call
+    /// that started before the trip and finished during the cool-down; it is
+    /// not evidence of recovery, so it leaves the state and the opened_at
+    /// stamp untouched and the cool-down runs its full length.
     fn record_success(&mut self) {
+        if self.state == BreakerState::Open {
+            return;
+        }
         self.state = BreakerState::Closed;
         self.consecutive_failures = 0;
         self.opened_at = None;
+        self.probe_started_at = None;
+        self.live_probe = None;
+    }
+
+    /// Whether the named probe is the live one. A None (a straggler) is never
+    /// live; a generation that a later admission superseded is never live.
+    fn is_live_probe(&self, probe: Option<u64>) -> bool {
+        probe.is_some() && probe == self.live_probe && self.state == BreakerState::HalfOpen
+    }
+
+    /// Release the live probe lease without a verdict. A cancelled probe is
+    /// neither success nor failure, so the recovery stays unproven and the
+    /// next caller probes again. The caller must have checked is_live_probe.
+    fn abandon_probe(&mut self) {
+        self.probe_started_at = None;
+        self.live_probe = None;
     }
 
     /// Remaining cool-down when Open and the cool-down has not yet elapsed;

@@ -147,6 +147,62 @@ fn test_inner_half_open_success() {
     assert_eq!(b.consecutive_failures, 0);
 }
 
+/// The HalfOpen state admits exactly one probe. Without the probe lease every
+/// concurrent caller passes the gate while the first probe still runs, which
+/// is the thundering herd the state is meant to prevent.
+#[test]
+fn test_half_open_single_probe() {
+    let mut b = inner_at(1, Duration::from_secs(10));
+    let t0 = Instant::now();
+    b.record_failure(t0);
+    assert_eq!(b.state, BreakerState::Open);
+    let probe_at = t0 + Duration::from_secs(11);
+    assert!(b.allow(probe_at), "the first call after cool-down probes");
+    assert_eq!(b.state, BreakerState::HalfOpen);
+    assert!(
+        !b.allow(probe_at),
+        "a probe is already running, so a concurrent call is refused"
+    );
+    b.record_success();
+    assert_eq!(b.state, BreakerState::Closed);
+    assert!(b.allow(probe_at));
+    assert!(b.allow(probe_at));
+}
+
+/// A span that started before the trip ends cleanly during the cool-down. Its
+/// success is not proof of recovery and must not close the breaker early.
+#[test]
+fn test_open_ignores_straggler_success() {
+    let mut b = inner_at(1, Duration::from_secs(10));
+    let t0 = Instant::now();
+    b.record_failure(t0);
+    assert_eq!(b.state, BreakerState::Open);
+    b.record_success();
+    assert_eq!(
+        b.state,
+        BreakerState::Open,
+        "a straggler ending after the trip does not end the cool-down"
+    );
+    assert!(!b.allow(t0 + Duration::from_secs(5)));
+    assert!(b.allow(t0 + Duration::from_secs(11)));
+}
+
+/// A probe whose caller vanished holds the slot for one cool-down at most, so a
+/// dropped future cannot wedge the gate permanently.
+#[test]
+fn test_stale_probe_released() {
+    let mut b = inner_at(1, Duration::from_secs(10));
+    let t0 = Instant::now();
+    b.record_failure(t0);
+    let probe_at = t0 + Duration::from_secs(11);
+    assert!(b.allow(probe_at));
+    assert!(!b.allow(probe_at + Duration::from_secs(9)));
+    assert!(
+        b.allow(probe_at + Duration::from_secs(11)),
+        "an unanswered probe is released after one cool-down"
+    );
+}
+
 #[test]
 fn test_inner_half_open_failure() {
     let mut b = inner_at(1, Duration::from_secs(1));
