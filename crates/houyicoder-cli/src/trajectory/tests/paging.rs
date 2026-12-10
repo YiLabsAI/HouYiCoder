@@ -131,10 +131,12 @@ pub(super) fn reader_of(
 ) -> (SessionLogTrajectory, Arc<SessionHistory>) {
     let log: Arc<dyn SessionLog> = store.clone();
     let history = Arc::new(SessionHistory::new(log.clone(), sid));
-    (
-        SessionLogTrajectory::with_history(history.clone(), log, sid, "test".into()),
-        history,
-    )
+    let reader = SessionLogTrajectory::with_history(history.clone(), log, sid, "test".into());
+    // Tests exercise the small-window eviction paths: a page that leaves the
+    // two-page window is cached and re-served, which is what the recompute and
+    // cross-page count tests check against.
+    reader.set_max_resident_pages(2);
+    (reader, history)
 }
 
 /// Pump the reader until its page lands. A draw never reads the log, so the

@@ -8,8 +8,8 @@
 use super::super::turns::FoldMode;
 use super::super::view::PageAccumulator;
 use super::{
-    ChildLeg, DurableWatermark, MAX_READ_RETRIES, PageRead, RESIDENT_PAGES, ResidentPage,
-    SessionLogTrajectory, TrajectoryState, TurnPage,
+    ChildLeg, DurableWatermark, MAX_READ_RETRIES, PageRead, ResidentPage, SessionLogTrajectory,
+    TrajectoryState, TurnPage,
 };
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::SessionEvent;
@@ -23,15 +23,19 @@ use crate::session::history::LocatedEvent;
 /// A page as the window keeps it: the fragment before its first turn dropped,
 /// and its rows folded once. The first page of a window has no predecessor, so
 /// it starts from an empty baseline.
-fn resident_page(source: TurnPage) -> ResidentPage {
-    resident_page_with_baseline(source, ChildCountBaseline::default())
+fn resident_page(source: TurnPage, forward: bool) -> ResidentPage {
+    resident_page_with_baseline(source, ChildCountBaseline::default(), forward)
 }
 
 /// A page folded from a given child tool-count baseline. A page the window
 /// builds on its own (an older page prepended, the head, the tail) starts from
 /// an empty baseline; the forward slide passes the page before it, so a child
 /// resumed across the two pages counts only the growth since its prior leg.
-fn resident_page_with_baseline(mut source: TurnPage, baseline: ChildCountBaseline) -> ResidentPage {
+fn resident_page_with_baseline(
+    mut source: TurnPage,
+    baseline: ChildCountBaseline,
+    forward: bool,
+) -> ResidentPage {
     source.drop_leading_fragment();
     let accumulator = PageAccumulator::from_events_with_baseline(
         &events_of(&source),
@@ -48,6 +52,7 @@ fn resident_page_with_baseline(mut source: TurnPage, baseline: ChildCountBaselin
         leading_baseline: baseline,
         trailing_baseline: trailing,
         folded_turn_count: 0,
+        is_forward_read: forward,
     };
     build_page_meta(&mut page);
     page
@@ -119,7 +124,7 @@ fn build_page_meta(page: &mut ResidentPage) {
 /// turn's tool counts so the growth reflects the new predecessor rather than
 /// the old one. Returns the trailing baseline the page leaves for its successor.
 /// A page with no child legs passes the incoming baseline through unchanged.
-fn recompute_child_counts(
+pub(super) fn recompute_child_counts(
     page: &mut ResidentPage,
     incoming: ChildCountBaseline,
 ) -> ChildCountBaseline {
@@ -209,7 +214,7 @@ fn extend_meta(page: &mut ResidentPage, delta: &[LocatedEvent]) {
 /// time a page's predecessor changes); the common follow-the-tail append never
 /// reaches here, so it keeps its O(delta) extend. The window's first page has no
 /// baseline because its predecessor is not resident.
-fn apply_child_baseline(state: &mut TrajectoryState) {
+pub(super) fn apply_child_baseline(state: &mut TrajectoryState) {
     let mut baseline = state
         .pages
         .front()
@@ -293,7 +298,7 @@ impl SessionLogTrajectory {
                 let reached_start = arrived.reached_epoch_start;
                 let arrived_turns = arrived.turn_count();
                 note_page_built(state);
-                let page = resident_page(arrived);
+                let page = resident_page(arrived, false);
                 state.pages.push_front(page);
                 if reached_start {
                     // The walk reached the log's first turn, so nothing
@@ -302,8 +307,10 @@ impl SessionLogTrajectory {
                 } else {
                     state.older_hidden = state.older_hidden.saturating_sub(arrived_turns);
                 }
-                if state.pages.len() > RESIDENT_PAGES {
-                    state.pages.pop_back();
+                if state.pages.len() > state.resident_cap() {
+                    if let Some(dropped) = state.pages.pop_back() {
+                        state.cache_page(dropped);
+                    }
                     state.follow_tail = false;
                 }
                 apply_child_baseline(state);
@@ -324,7 +331,7 @@ impl SessionLogTrajectory {
                     return false;
                 }
                 note_page_built(state);
-                let page = resident_page(outcome);
+                let page = resident_page(outcome, true);
                 state.pages.clear();
                 state.pages.push_back(page);
                 state.older_hidden = 0;
@@ -377,7 +384,7 @@ impl SessionLogTrajectory {
                 }
                 state.follow_tail = true;
                 note_page_built(state);
-                let page = resident_page(outcome);
+                let page = resident_page(outcome, true);
                 state.pages.clear();
                 state.pages.push_back(page);
             }
@@ -426,11 +433,12 @@ impl SessionLogTrajectory {
             .back()
             .map(|page| page.trailing_baseline.clone())
             .unwrap_or_default();
-        let page = resident_page_with_baseline(outcome, baseline);
+        let page = resident_page_with_baseline(outcome, baseline, true);
         state.pages.push_back(page);
-        if state.pages.len() > RESIDENT_PAGES {
+        if state.pages.len() > state.resident_cap() {
             if let Some(dropped) = state.pages.pop_front() {
                 state.older_hidden += dropped.folded_turn_count;
+                state.cache_page(dropped);
             }
             // The page that was second is now the window's first, so its
             // predecessor (the dropped page) is no longer resident: recompute

@@ -47,4 +47,9 @@ pub(crate) struct ResidentPage {
     /// The number of turn rows the fold produced, distinct from the raw event
     /// count a page whose first turn was cut short would miscount.
     pub(crate) folded_turn_count: usize,
+    /// Whether the page was read forward (tail, head, newer) or backward
+    /// (older). A cache lookup checks this so a forward walk does not serve a
+    /// backward page whose start byte matches but whose content was read from
+    /// the other direction.
+    pub(crate) is_forward_read: bool,
 }

@@ -6,7 +6,7 @@
 //! a read in flight as loading. This module owns the read state and when a read
 //! is needed; the view the pane draws is built in the window view submodule.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -14,13 +14,14 @@ use houyicoder_api::session::{SessionLog, TrajectoryHead};
 use houyicoder_context::{EventId, SessionId};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
-    TrajectoryDetailView, TrajectoryLog, TrajectoryView, TrajectoryViewState,
+    TrajectoryDetailView, TrajectoryView, TrajectoryViewState,
 };
 
 use crate::session::history::{PAGE_MAX_BYTES, SessionHistory, TurnAnchor, TurnPage};
 
 mod detail;
 mod drain;
+mod navigation;
 mod page;
 pub(crate) use page::{ChildLeg, ResidentPage};
 pub(super) mod window_view;
@@ -41,7 +42,11 @@ pub(crate) const TRAJECTORY_PAGE_TURNS: usize = 100;
 /// page furthest from the walk is the newest one, and it is the one dropped.
 /// Rows keep their session turn number across the drop, so a caller holding
 /// one can still find the turn it named.
-pub(crate) const RESIDENT_PAGES: usize = 2;
+pub(crate) const RESIDENT_PAGES: usize = 64;
+
+/// The most pages the cache holds beyond the resident window. A page that left
+/// the window is kept here so a walk back to it does not re-read the log.
+const MAX_CACHED_PAGES: usize = 64;
 
 /// How much of an append one delta read takes. An append is a handful of
 /// events; a wider jump is a burst -- a resumed session, a wide tool result, or
@@ -195,6 +200,61 @@ struct TrajectoryState {
     /// not about the session: when the durable history moves on, the pane tries
     /// again instead of staying failed for the rest of the session.
     failed_watermark: Option<DurableWatermark>,
+    /// Pages read once and kept for a cache-first walk, keyed by the byte the
+    /// page starts at. A page that left the resident window is not re-read when
+    /// the user walks back to it: the cache holds it and the walk finds it.
+    page_cache: BTreeMap<u64, ResidentPage>,
+    /// The resident window's page cap, or zero for the production default. A
+    /// test sets this to a small number to exercise eviction paths.
+    max_resident_pages: usize,
+}
+
+impl TrajectoryState {
+    /// The resident window's page cap: the test field when set, the production
+    /// constant otherwise.
+    fn resident_cap(&self) -> usize {
+        if self.max_resident_pages > 0 {
+            self.max_resident_pages
+        } else {
+            RESIDENT_PAGES
+        }
+    }
+
+    /// Keep a page that left the resident window in the cache, so a walk back to
+    /// it does not re-read the log. The cache is keyed by the byte the page
+    /// starts at and bounded by MAX_CACHED_PAGES.
+    fn cache_page(&mut self, page: ResidentPage) {
+        let key = page.source.oldest_byte;
+        self.page_cache.insert(key, page);
+        while self.page_cache.len() > MAX_CACHED_PAGES {
+            let first = *self.page_cache.keys().next().expect("cache nonempty");
+            self.page_cache.remove(&first);
+        }
+    }
+
+    /// Find a cached page whose end is the byte the resident window's front
+    /// starts at, so a walk toward older turns hits the page that sat there
+    /// before. Only a backward-read page is served: a forward page whose end
+    /// matches was read from the other direction and its content differs. The
+    /// page is removed from the cache: it re-enters the window.
+    fn take_cached_older(&mut self, front_start: u64) -> Option<ResidentPage> {
+        let key = self
+            .page_cache
+            .iter()
+            .find(|(_, page)| page.source.end_offset == front_start && !page.is_forward_read)
+            .map(|(k, _)| *k)?;
+        self.page_cache.remove(&key)
+    }
+
+    /// Find a cached page whose start is the byte the resident window's back
+    /// ends at, so a walk toward newer turns hits the page that sat there
+    /// before. Only a forward-read page is served.
+    fn take_cached_newer(&mut self, back_end: u64) -> Option<ResidentPage> {
+        match self.page_cache.get(&back_end) {
+            Some(page) if page.is_forward_read => self.page_cache.remove(&back_end),
+            _ => None,
+        }
+    }
 }
 
 /// Session log trajectory reader.
@@ -385,25 +445,21 @@ impl SessionLogTrajectory {
     }
 }
 
-impl TrajectoryLog for SessionLogTrajectory {
-    fn trajectory(&self) -> Arc<TrajectoryView> {
+impl SessionLogTrajectory {
+    /// The pane draws every frame, and each draw calls this. It drains the
+    /// read channel, applies a page that landed, and serves the window the pane
+    /// draws. A read is dispatched when the window needs one and none is in
+    /// flight, so the pane never blocks on disk.
+    pub(crate) fn trajectory_view(&self) -> Arc<TrajectoryView> {
         let head = self.session_log.trajectory_head(self.session_id);
         let Ok(mut state) = self.state.lock() else {
-            // No state to read the history from: a failure view carries no
-            // rows, so its generation is never compared.
             return self.head_view(&head, TrajectoryViewState::Failed, 0);
         };
         let watermark = watermark_of(&head);
-        // A clear starts a new history whose turn numbers begin again, so the
-        // count moves with the epoch: a view carries it so a caller can tell
-        // whether a turn number still names the same turn.
         if state.seen_epoch != watermark.epoch {
             state.seen_epoch = watermark.epoch;
             state.history_generation = state.history_generation.wrapping_add(1);
         }
-        // A failure belongs to the history it happened on: once that history
-        // has moved on, or a clear has started a new epoch, the read is worth
-        // trying again rather than reporting the old failure forever.
         if state.failed && state.failed_watermark != Some(watermark) {
             state.failed = false;
             state.failed_watermark = None;
@@ -413,10 +469,6 @@ impl TrajectoryLog for SessionLogTrajectory {
         if state.failed {
             return self.serve(&mut state, &head, TrajectoryViewState::Failed, watermark);
         }
-        // A clear starts a new epoch, so whatever is resident describes turns
-        // the session no longer counts. Dropping it here is the other half of
-        // refusing a stale page in drain: keeping it would show the old epoch
-        // for as long as the new read takes.
         if !state.pages.is_empty()
             && state
                 .window_watermark
@@ -430,13 +482,6 @@ impl TrajectoryLog for SessionLogTrajectory {
             Self::drop_view(&mut state);
         }
         let max_turns = self.max_turns();
-        // Only a settled window is served from the cache: while a read is in
-        // flight the cached view is the one that says so, and it must be
-        // rebuilt (once) rather than returned as the current window.
-        // The window is settled when no read is in flight and the cached view
-        // was built for this durable history. A live revision is not part of
-        // the key: it moves on every streamed token, and rebuilding the
-        // window for one would cost a page fold per frame.
         if state.pending.is_none()
             && let Some(view) = state.view.as_ref()
             && state.view_watermark == Some(watermark)
@@ -444,9 +489,6 @@ impl TrajectoryLog for SessionLogTrajectory {
         {
             return Arc::clone(view);
         }
-        // A backend with no byte-addressable log, such as an in-memory store,
-        // has no pages to read. Its log state holds the whole history already, so
-        // its view is built directly rather than paged.
         if !self.history.byte_windows() {
             let events = self.session_log.trajectory_tail(self.session_id);
             let mut view = Arc::new(build_view(&events, &self.model, max_turns));
@@ -460,13 +502,6 @@ impl TrajectoryLog for SessionLogTrajectory {
             state.view_state = Some(TrajectoryViewState::Ready);
             return view;
         }
-        // A read already in flight for this durable history is left to land:
-        // dropping it on every revision change would never finish while the
-        // session keeps appending.
-        // A read is needed when the window is empty, or when it ends at the
-        // tail and the durable history has moved past it. A window the user
-        // walked back to is not refreshed: an append there is counted as
-        // newer, not read, so it cannot leave a gap or move their rows.
         let needs_read = state.pages.is_empty()
             || (state.window_watermark != Some(watermark) && state.follow_tail);
         if state.pending.is_none() && needs_read {
@@ -474,17 +509,11 @@ impl TrajectoryLog for SessionLogTrajectory {
             self.dispatch(&mut state, read, watermark, head.summary.total_turns);
         }
         state.max_turns = max_turns;
-        // Ready once the resident pages were read for this history, even when
-        // that page is empty: a session with no turns is settled, not loading.
         let load = if state.pages.is_empty() {
             TrajectoryViewState::Loading
         } else if state.pending.is_some()
             || (state.follow_tail && state.window_watermark != Some(watermark))
         {
-            // A read is in flight, or one is due behind a window that follows
-            // the tail: the rows stay, and the pane says more is coming. The
-            // line names no direction, because a page can arrive toward either
-            // end and an append extends the tail in place.
             TrajectoryViewState::LoadingMore
         } else {
             TrajectoryViewState::Ready
@@ -492,148 +521,7 @@ impl TrajectoryLog for SessionLogTrajectory {
         self.serve(&mut state, &head, load, watermark)
     }
 
-    fn load_older(&self) {
-        // The resident path widens its own window instead of reading a page.
-        if !self.history.byte_windows() {
-            self.loaded_turns
-                .fetch_add(TRAJECTORY_PAGE_TURNS, Ordering::Relaxed);
-            return;
-        }
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        // The oldest resident page carries the anchor that continues behind
-        // the window; the newest page's would re-fetch a page already held.
-        // A page at the history's start has nothing behind it. A page whose
-        // oldest turn was too wide to walk to an opening has no anchor but is
-        // not the start, so it continues from its own first byte.
-        let Some(front) = state.pages.front() else {
-            return;
-        };
-        if front.source.reached_epoch_start {
-            return;
-        }
-        let read = match front.source.oldest_anchor {
-            Some(anchor) => PageRead::Older(anchor),
-            None => {
-                // A page that is not the history's start always carries a
-                // positive first byte: byte zero is the log's first event, and
-                // a walk that reached it reports reached_epoch_start. So a page
-                // here pages behind from its own first byte rather than
-                // stalling.
-                PageRead::OlderBytes(front.source.oldest_byte)
-            }
-        };
-        let head = self.session_log.trajectory_head(self.session_id);
-        // A window read before a clear describes turns the session no longer
-        // counts. Its anchor belongs to the history the clear ended, and a read
-        // stamped with the new history would carry that page past the epoch
-        // check, so the window is dropped here instead of walked behind.
-        if state
-            .window_watermark
-            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
-        {
-            state.pages.clear();
-            state.older_hidden = 0;
-            state.follow_tail = true;
-            state.window_watermark = None;
-            Self::supersede(&mut state);
-            Self::drop_view(&mut state);
-            return;
-        }
-        // The same walk asked for again is already on its way.
-        if Self::pending_is(&state, read, head.revision.epoch_event_id) {
-            return;
-        }
-        // Walking back is the moment the window stops following the tail. The
-        // count of turns before the window is already the one the last build
-        // derived: an append adds turns after the window, so it does not move
-        // that count, and freezing it is what keeps an append from recomputing
-        // a window the user walked away from.
-        state.follow_tail = false;
-        Self::supersede(&mut state);
-        self.dispatch(
-            &mut state,
-            read,
-            watermark_of(&head),
-            head.summary.total_turns,
-        );
-    }
-
-    fn load_earliest(&self) {
-        // The resident path has no pages: widen it to the whole history instead.
-        if !self.history.byte_windows() {
-            self.loaded_turns.store(usize::MAX, Ordering::Relaxed);
-            return;
-        }
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        let head = self.session_log.trajectory_head(self.session_id);
-        if Self::pending_is(&state, PageRead::Head, head.revision.epoch_event_id) {
-            return;
-        }
-        state.follow_tail = false;
-        Self::supersede(&mut state);
-        self.dispatch(
-            &mut state,
-            PageRead::Head,
-            watermark_of(&head),
-            head.summary.total_turns,
-        );
-    }
-
-    /// Load the turns immediately newer than the window's newest resident turn,
-    /// read forward toward the tail. Called when the user walks toward newer
-    /// turns that are not resident yet (the window is not following the tail).
-    fn load_newer(&self) {
-        // The resident path has no pages: there is no forward window to widen.
-        if !self.history.byte_windows() {
-            return;
-        }
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        // A window following the tail is already current; nothing is newer.
-        if state.follow_tail {
-            return;
-        }
-        let Some(back) = state.pages.back() else {
-            return;
-        };
-        let from = back.source.end_offset;
-        let head = self.session_log.trajectory_head(self.session_id);
-        // A window read before a clear describes turns the session no longer
-        // counts, and its byte offsets belong to the history the clear ended.
-        // Stamp the new history onto a page read from those bytes and it would
-        // carry that page past the drain's epoch check, so the window is reset
-        // here instead of walked forward.
-        if state
-            .window_watermark
-            .is_some_and(|resident| resident.epoch != head.revision.epoch_event_id)
-        {
-            state.pages.clear();
-            state.older_hidden = 0;
-            state.follow_tail = true;
-            state.window_watermark = None;
-            Self::supersede(&mut state);
-            Self::drop_view(&mut state);
-            return;
-        }
-        let read = PageRead::Newer(from);
-        if Self::pending_is(&state, read, head.revision.epoch_event_id) {
-            return;
-        }
-        Self::supersede(&mut state);
-        self.dispatch(
-            &mut state,
-            read,
-            watermark_of(&head),
-            head.summary.total_turns,
-        );
-    }
-
-    fn request_detail(&self, drill: &TrajectoryDrill) {
+    pub(crate) fn request_detail(&self, drill: &TrajectoryDrill) {
         detail::request(
             &self.detail,
             &self.state,
@@ -644,41 +532,19 @@ impl TrajectoryLog for SessionLogTrajectory {
         );
     }
 
-    fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
+    pub(crate) fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
         detail::detail(&self.detail, &self.state, &self.history, key)
     }
+}
 
-    fn return_to_tail(&self) {
-        // The resident path folds the newest turns, so resetting the width is
-        // enough to put the tail back.
-        if !self.history.byte_windows() {
-            self.loaded_turns
-                .store(TRAJECTORY_PAGE_TURNS, Ordering::Relaxed);
-            return;
+impl SessionLogTrajectory {
+    /// Set the resident window's page cap, so a test can exercise eviction with
+    /// a small window while production holds many pages.
+    #[cfg(test)]
+    pub(crate) fn set_max_resident_pages(&self, n: usize) {
+        if let Ok(mut state) = self.state.lock() {
+            state.max_resident_pages = n;
         }
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
-        let epoch = self.session_log.trajectory_head(self.session_id);
-        let tail = match state.pending.as_ref().map(|pending| pending.read) {
-            Some(PageRead::Tail { to }) => PageRead::Tail { to },
-            _ => PageRead::Tail {
-                to: self.history.log_size(),
-            },
-        };
-        if Self::pending_is(&state, tail, epoch.revision.epoch_event_id)
-            || (state.follow_tail && !state.pages.is_empty())
-        {
-            return;
-        }
-        Self::supersede(&mut state);
-        // Dropping the window is what puts the tail back: the next draw sees an
-        // empty window, follows the tail again, and reads it.
-        state.pages.clear();
-        state.older_hidden = 0;
-        state.follow_tail = true;
-        state.window_watermark = None;
-        Self::drop_view(&mut state);
     }
 }
 
