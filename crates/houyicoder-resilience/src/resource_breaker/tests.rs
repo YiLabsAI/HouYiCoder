@@ -318,6 +318,48 @@ fn test_open_error_names_cooldown() {
 }
 
 #[test]
+fn test_probe_trip_names_percmd() {
+    // A probe whose single command overran its own budget while its windowed
+    // CPU stays under the aggregate budget must name the per-command cause.
+    // Reporting AggregateCpuExceeded with used far below budget would read as
+    // a contradiction in the refusal text.
+    let cfg = ResourceBreakerConfig {
+        aggregate_cpu_budget_secs: 600,
+        per_cmd_fail_threshold: 1,
+        ..config()
+    };
+    let mut state = inner(cfg.clone());
+    let t0 = Instant::now();
+    state.trip(
+        t0,
+        TripReason::AggregateCpuExceeded {
+            used: 700,
+            budget: 600,
+        },
+    );
+    let after_cool = t0 + cfg.cool_down + Duration::from_secs(1);
+    let permit = state.try_acquire_at(after_cool).expect("probe admitted");
+    // The probe ran 480s of wall clock and burned 400 CPU seconds, so its
+    // windowed share is one eighth: about 50s, far under the 600s budget. Its
+    // own budget was exceeded, so it fails the probe.
+    state.record_at(
+        after_cool,
+        SpawnEvent::End {
+            cpu_secs: 400,
+            proc_count: 1,
+            exceeded_budget: true,
+            wall_elapsed: Duration::from_secs(480),
+            probe: permit.probe_generation(),
+        },
+    );
+    let reason = state.last_trip_reason.expect("probe failure trips");
+    match reason {
+        TripReason::PerCmdBudgetExceeded { .. } => {}
+        other => panic!("a per-command overrun must name PerCmdBudgetExceeded, got {other:?}"),
+    }
+}
+
+#[test]
 fn test_cancelled_probe_releases_lease() {
     let cfg = ResourceBreakerConfig {
         aggregate_cpu_budget_secs: 10,

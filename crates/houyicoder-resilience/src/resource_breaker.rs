@@ -404,7 +404,22 @@ impl ResourceInner {
     /// cancelled mid-flight hands the slot back without a verdict, so the next
     /// caller probes again.
     fn end_probe(&mut self, now: Instant, effective: u64, exceeded_budget: bool) {
-        if exceeded_budget || effective > self.cpu_budget {
+        // The probe already had its single chance. Any budget signal fails it,
+        // but the cause must match what happened: a command that overran its
+        // own budget is a per-command overrun, not an aggregate one, even when
+        // proration folds its window share under the aggregate budget.
+        if exceeded_budget {
+            self.consecutive_cmd_fails = self.consecutive_cmd_fails.saturating_add(1);
+            self.trip(
+                now,
+                TripReason::PerCmdBudgetExceeded {
+                    consecutive: self.consecutive_cmd_fails,
+                    threshold: self.per_cmd_threshold,
+                },
+            );
+            return;
+        }
+        if effective > self.cpu_budget {
             self.trip(
                 now,
                 TripReason::AggregateCpuExceeded {
