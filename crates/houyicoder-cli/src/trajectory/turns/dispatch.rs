@@ -9,7 +9,7 @@ use houyicoder_context::{HookVerdictKind, SessionEvent, SessionLogEntry};
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, TrajectoryRecord, TrajectoryRecordKind, TrajectoryTurn,
-    TurnBoundary,
+    TurnBoundary, format_tokens,
 };
 
 use super::super::view::{CallIndex, fmt_bytes, preview, result_failed};
@@ -294,31 +294,19 @@ fn apply_hook_signal(
 /// Build the summary text for a compaction record, enriching it with the
 /// token bracket from the pending compaction boundary if one is stashed.
 fn compaction_summary(builder: &mut TurnBuilder, text: &str) -> String {
-    if let Some(c) = builder.pending_compaction.take() {
+    let Some(c) = builder.pending_compaction.take() else {
+        return text.to_string();
+    };
+    // The bracket reads exactly as the Level 1 header reads it, so a turn's
+    // timeline record and its header never disagree.
+    let bracket = if c.pre_tokens == 0 && c.post_tokens == 0 {
+        String::from("?")
+    } else {
         format!(
-            "{} → {} · {}",
-            format_token_count(c.pre_tokens),
-            format_token_count(c.post_tokens),
-            text
+            "{} → {}",
+            format_tokens(c.pre_tokens),
+            format_tokens(c.post_tokens)
         )
-    } else {
-        text.to_string()
-    }
-}
-
-/// Format a token count the same way the TUI does, so the Level 1 timeline
-/// and the Level 1 header agree. Zero reads as a question mark.
-fn format_token_count(tokens: u64) -> String {
-    if tokens == 0 {
-        return "?".into();
-    }
-    if tokens >= 1_000_000 {
-        let s = format!("{:.1}m", tokens as f64 / 1_000_000.0);
-        s.replacen(".0", "", 1)
-    } else if tokens >= 1000 {
-        let s = format!("{:.1}k", tokens as f64 / 1000.0);
-        s.replacen(".0", "", 1)
-    } else {
-        tokens.to_string()
-    }
+    };
+    format!("{bracket} · {text}")
 }

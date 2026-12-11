@@ -21,7 +21,9 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::command::render::format_tokens;
+/// Compact token count with k/m suffixes, shared with the timeline records so
+/// a fold bracket matches the header that explains it.
+pub use crate::command::render::format_tokens;
 use crate::state::{TrajectoryDrill, TrajectoryPaneState, TrajectoryTurnKey};
 use crate::view::byte_size::format_byte_size;
 use crate::view::line_wrap::{sanitize_display, truncate_width, wrap_line};

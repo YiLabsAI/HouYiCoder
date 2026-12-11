@@ -217,7 +217,7 @@ pub(crate) fn count_label(n: usize, noun: &str) -> String {
 /// fewer than 1000 stays raw, thousands use one-decimal k, millions use
 /// one-decimal m. A trailing .0 is stripped (1.0k -> 1k) so the
 /// chip stays tight.
-pub(crate) fn format_tokens(n: u64) -> String {
+pub fn format_tokens(n: u64) -> String {
     if n >= 1_000_000 {
         trim_zero(format!("{:.1}m", n as f64 / 1_000_000.0))
     } else if n >= 1000 {
