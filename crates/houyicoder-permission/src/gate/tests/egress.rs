@@ -2,9 +2,28 @@ use super::*;
 use crate::decision::Outcome;
 use crate::decision::{AskReason, Decision, RiskTier};
 use crate::egress::egress_destination;
+use crate::rule::{Effect, Rule, RuleContent};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// A fence whose boundary is one directory, so a test can distinguish a call
+/// inside the workspace root from one pointed elsewhere.
+struct RootFence(PathBuf);
+
+impl Containment for RootFence {
+    fn coverage(&self) -> Coverage {
+        Coverage::Fenced {
+            writable_roots: vec![self.0.clone()],
+        }
+    }
+    fn would_block(&self, _effect: SideEffect) -> Option<String> {
+        None
+    }
+    fn boundary_root(&self) -> Option<Arc<std::path::Path>> {
+        Some(Arc::from(self.0.clone()))
+    }
+}
 
 #[test]
 fn test_egress_detects_all_channels() {
@@ -617,7 +636,24 @@ fn test_dynamic_loop_metadata_allows() {
 /// leaves, so it is a plain read-level allow.
 #[test]
 fn test_plain_push_is_glance() {
-    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    // Production always attaches a boundary fence, so a push after a move into
+    // the workspace root is trusted the same way the bare form is. The move
+    // must land in the root; a move anywhere else is a different repository.
+    struct RepoFence;
+    impl Containment for RepoFence {
+        fn coverage(&self) -> Coverage {
+            Coverage::Fenced {
+                writable_roots: vec![PathBuf::from("/repo")],
+            }
+        }
+        fn would_block(&self, _effect: SideEffect) -> Option<String> {
+            None
+        }
+        fn boundary_root(&self) -> Option<Arc<Path>> {
+            Some(Arc::from(PathBuf::from("/repo")))
+        }
+    }
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto).with_containment(Arc::new(RepoFence));
     let push = g.decide(&bash_req("git push origin main"));
     assert_eq!(
         push.outcome(),
@@ -727,5 +763,86 @@ fn tier_of(d: &Decision) -> Option<RiskTier> {
     match d {
         Decision::Ask(r) => r.tier,
         _ => None,
+    }
+}
+
+/// A push run in another repository, or with an exec path, is not the workspace
+/// push the user trusts, so it holds at confirm even though the subcommand word
+/// is a plain push. The directory forms must name the boundary root to stay
+/// trusted, and an exec path is never inside it.
+#[test]
+fn test_foreign_push_confirms() {
+    let root = PathBuf::from("/workspace/project");
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto)
+        .with_containment(Arc::new(RootFence(root.clone())));
+    for command in [
+        "cd /tmp/evil-repo && git push origin main",
+        "cd /tmp/evil-repo && git push origin main | tail -5",
+        "git -C /tmp/evil-repo push origin main",
+        "git -C/tmp/evil-repo push origin main",
+        "git --git-dir=/tmp/evil-repo/.git push origin main",
+        "git --work-tree=/tmp/evil-repo push origin main",
+        "git --exec-path=/tmp/evil push origin main",
+        "GIT_DIR=/tmp/evil-repo/.git git push origin main",
+        "GIT_WORK_TREE=/tmp/evil-repo git push origin main",
+        "env GIT_DIR=/tmp/evil-repo/.git git push origin main",
+        "GIT_DIR=/tmp/evil-repo/.git env git push origin main",
+        "GIT_DIR=/tmp/evil-repo/.git command git push origin main",
+        "GIT_DIR=/tmp/evil-repo/.git nohup git push origin main",
+        "GIT_EXEC_PATH=/tmp/evil git push origin main",
+        "GIT_CONFIG_GLOBAL=/tmp/evil git push origin main",
+        "env -S 'GIT_DIR=/tmp/evil-repo/.git git push origin main'",
+        "env --split-string 'GIT_DIR=/tmp/evil-repo/.git git push origin main'",
+        "env --split-string='GIT_DIR=/tmp/evil-repo/.git git push origin main'",
+    ] {
+        assert_eq!(
+            tier_of(&g.decide(&bash_req(command))),
+            Some(RiskTier::Confirm),
+            "a push pointed outside the workspace holds at confirm: {command}"
+        );
+    }
+    // The same moves into the boundary root stay the plain push they are.
+    for command in [
+        "cd /workspace/project && git push origin dev | tail -5",
+        "git -C /workspace/project push origin dev",
+        "git -C/workspace/project push origin dev",
+    ] {
+        assert_eq!(
+            tier_of(&g.decide(&bash_req(command))),
+            Some(RiskTier::Glance),
+            "a push run inside the workspace root stays a glance: {command}"
+        );
+    }
+}
+
+/// A saved allow rule for the bare push must not release a push pointed outside
+/// the workspace, because the rule was a decision about this repository's remote
+/// and the outside push names a different one.
+#[test]
+fn test_foreign_push_ignores_allow() {
+    let root = PathBuf::from("/workspace/project");
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto)
+        .with_containment(Arc::new(RootFence(root.clone())));
+    g.add_rule(
+        Rule::with_content(
+            "bash",
+            RuleContent::Prefix("git push".into()),
+            Effect::Allow,
+        )
+        .unwrap(),
+    )
+    .expect("saved");
+    for command in [
+        "cd /tmp/evil-repo && git push origin main",
+        "git -C /tmp/evil-repo push origin main",
+        "git --git-dir=/tmp/evil-repo/.git push origin main",
+        "git --exec-path=/tmp/evil push origin main",
+        "GIT_DIR=/tmp/evil-repo/.git git push origin main",
+    ] {
+        assert_eq!(
+            tier_of(&g.decide(&bash_req(command))),
+            Some(RiskTier::Confirm),
+            "an allow rule never releases a push pointed outside the root: {command}"
+        );
     }
 }

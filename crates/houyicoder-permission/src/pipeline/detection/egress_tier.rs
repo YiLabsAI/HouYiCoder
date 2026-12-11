@@ -7,17 +7,27 @@
 
 use crate::compound::{is_literal_output_segment, is_readonly_compound, split_compound};
 use crate::decision::{AskTier, RiskTier};
-use crate::git_safety::collect_git_ask_subcommands;
+use crate::git_safety::{collect_git_ask_subcommands, git_targets_outside_root};
 use crate::mode::ToolRequest;
 use crate::pipeline::GateCtx;
 use crate::rule::{Effect, Rule, RuleContent, root_relative_content};
 use crate::shell::canonical_scan;
 
 use houyicoder_api::sandbox::Containment;
+use std::path::PathBuf;
 
 use super::egress_read::reads_network;
 use super::egress_send::egress_sends_work;
 use super::{GIT_NETWORK_SUBCOMMANDS, egress_names_external_source};
+
+/// The session boundary a shell call runs in, when a fence is attached.
+/// Production always attaches one, so a call pointed outside it reaches a
+/// different repository than the one the user trusts.
+fn boundary_root(containment: Option<&dyn Containment>) -> Option<PathBuf> {
+    containment
+        .and_then(|c| c.boundary_root())
+        .map(|root| root.to_path_buf())
+}
 
 /// The autonomy level for a network ask. A call that sends local work out (a
 /// push, a publish, an upload, a transfer, or a request carrying a body) never
@@ -34,6 +44,12 @@ pub(super) fn egress_tier(
     ctx: &GateCtx<'_>,
     containment: Option<&dyn Containment>,
 ) -> RiskTier {
+    // A call pointed at another repository or at an arbitrary program is not the
+    // trusted workspace, so it never softens to a glance, whatever rule would
+    // otherwise cover its subcommand.
+    if git_targets_outside_root(content, boundary_root(containment).as_deref()) {
+        return RiskTier::Confirm;
+    }
     // An ordinary push that names no external destination and carries no
     // history-rewriting flag counts down at a glance. A destructive push is
     // held at confirm by the checkpoint validator instead, so this only
@@ -98,7 +114,7 @@ fn push_with_readonly_tail(content: &str, containment: Option<&dyn Containment>)
     let mut push_seen = false;
     for segment in &segments {
         let trimmed = segment.trim();
-        if trimmed.is_empty() || is_cd_segment(trimmed) {
+        if trimmed.is_empty() {
             continue;
         }
         if is_plain_push_segment(trimmed) {
@@ -141,12 +157,6 @@ fn is_readonly_output(segment: &str) -> bool {
     is_readonly_compound(&[segment])
 }
 
-/// Whether a stage is a move into one literal directory.
-fn is_cd_segment(segment: &str) -> bool {
-    let tokens: Vec<&str> = segment.split_whitespace().collect();
-    matches!(tokens.as_slice(), ["cd", dir] if !dir.contains(['$', '`', '>', '<']))
-}
-
 /// Whether the session remembers an allow rule for this network subcommand.
 ///
 /// Only a rule that names the subcommand counts. A tool-level allow says the
@@ -157,6 +167,11 @@ pub(super) fn remembered_network_subcommand(
     ctx: &GateCtx<'_>,
     containment: Option<&dyn Containment>,
 ) -> bool {
+    // A call pointed at another repository or an arbitrary program is never
+    // covered by a remembered answer about this workspace's remote.
+    if git_targets_outside_root(ctx.content, boundary_root(containment).as_deref()) {
+        return false;
+    }
     let Some(subcommand) = git_network_subcommand(ctx.content, containment) else {
         return false;
     };

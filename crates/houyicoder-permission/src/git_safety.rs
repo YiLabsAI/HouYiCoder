@@ -20,10 +20,16 @@
 //! conservative copy. The two stay in sync on the clear-cut forms via a
 //! shared DRIFT_VECTOR duplicated in both crates' tests.
 
+use houyicoder_api::path::join_host_path;
+use houyicoder_api::sandbox::normalize_tool_path;
 use houyicoder_api::tool::is_shell_tool;
+use std::path::Path;
 
+use crate::compound::{is_env_assignment, shell_word_spans, split_compound};
 use crate::pipeline::detection::git_prints_help;
-use crate::shell::{ShellCommand, canonical_scan, long_option_matches};
+use crate::shell::{
+    ShellCommand, Stage, canonical_scan, decode_word, long_option_matches, stage_program,
+};
 
 /// The git subcommand word for a discard form, for session-scoped consent.
 /// Returns None for a non-discard (a branch switch, an unstage, a stash save,
@@ -276,6 +282,135 @@ pub(crate) fn git_config_names_external_source(command: &ShellCommand) -> bool {
         }
     }
     false
+}
+
+/// Whether a git call points its repository or its helper programs somewhere
+/// other than the session boundary, so the configured remote it names is not
+/// the one the user trusts.
+///
+/// The global options below change what the call acts on before any subcommand
+/// word is read: -C and --git-dir and --work-tree run git in another repository
+/// whose own origin may name any host, and --exec-path runs a program the user
+/// never chose. git_subcommand steps over each of these to reach the subcommand,
+/// so a scan that only reads the subcommand word sees a plain push. The
+/// boundary is the one path a call may be pointed at and still count as the
+/// workspace; a directory outside it, or any exec path, is not.
+pub(crate) fn git_targets_outside_root(content: &str, root: Option<&Path>) -> bool {
+    if git_env_points_outside(content) {
+        return true;
+    }
+    canonical_scan(content)
+        .commands()
+        .iter()
+        .any(|command| command.runs("git") && git_global_points_outside(command.args(), root))
+}
+
+/// Whether a git call carries an environment assignment that points git at
+/// another repository or loads a program of its choosing. The command
+/// normalizer keeps an assignment it cannot vouch for rather than stepping over
+/// it, and those are exactly the names that redirect git: GIT_DIR and
+/// GIT_WORK_TREE name the repository and its working tree, GIT_EXEC_PATH names
+/// where git runs its helpers, and the GIT_CONFIG family and the loader
+/// variables change how git resolves its own behavior. A git call carrying one
+/// acts on something other than this workspace.
+fn git_env_points_outside(content: &str) -> bool {
+    split_compound(content).iter().any(|segment| {
+        // Resolve the real program through any launcher (env, nohup, sudo), so a
+        // launcher between an assignment and git does not hide the call.
+        let runs_git = matches!(
+            stage_program(segment),
+            Stage::Program { command, .. } if command.runs("git")
+        );
+        // Scan every word, not only the words before git, so an assignment that
+        // stands between a launcher and the program is still read. Each span is
+        // decoded and split on whitespace first, so an env split-string value
+        // that carries the assignment inside a quoted word is read word by word
+        // the way env itself splits it.
+        runs_git
+            && shell_word_spans(segment).into_iter().any(|span| {
+                decode_word(span)
+                    .split_whitespace()
+                    .any(smuggles_assignment)
+            })
+    })
+}
+
+/// Whether one word carries an unstrippable assignment, either as the whole
+/// word or as the value glued to an env split-string option. Only the env
+/// split-string form is peeled, so a long option that merely holds the text,
+/// such as a search pattern, is not misread as a variable assignment.
+fn smuggles_assignment(word: &str) -> bool {
+    if is_unstrippable_assignment(word) {
+        return true;
+    }
+    let value = word
+        .strip_prefix("--split-string=")
+        .or_else(|| word.strip_prefix("-S"))
+        .filter(|rest| !rest.is_empty());
+    value.is_some_and(is_unstrippable_assignment)
+}
+
+/// Whether a word is a NAME=value assignment the command normalizer keeps
+/// rather than steps over. Those are exactly the assignments that rebind how
+/// the program behind them starts, which is why the normalizer refuses to strip
+/// them and the same predicate flags them here.
+fn is_unstrippable_assignment(word: &str) -> bool {
+    is_assignment_word(word) && !is_env_assignment(word)
+}
+
+/// Whether a word is syntactically a NAME=value assignment, whatever the name
+/// means.
+fn is_assignment_word(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether the global options of one git command direct it outside the root. A
+/// directory option counts as inside only when it resolves to the root itself; a
+/// relative spelling is joined to the root the way the shell tool starts there.
+fn git_global_points_outside(args: &[String], root: Option<&Path>) -> bool {
+    let mut index = 0;
+    while index < args.len() {
+        let word = args[index].as_str();
+        if word == "--exec-path" || word.starts_with("--exec-path=") {
+            // An exec path names the programs git runs, so it reaches a host or
+            // a binary the user never configured, whatever directory it holds.
+            return true;
+        }
+        let dir = if word == "-C" || word == "--git-dir" || word == "--work-tree" {
+            index += 1;
+            args.get(index).map(String::as_str)
+        } else {
+            // A glued form: --git-dir=<dir>, --work-tree=<dir>, or -C<dir>. A
+            // bare -C is the separate-value form above.
+            word.strip_prefix("--git-dir=")
+                .or_else(|| word.strip_prefix("--work-tree="))
+                .or_else(|| word.strip_prefix("-C"))
+        };
+        if let Some(dir) = dir
+            && !dir_resolves_to_root(dir, root)
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Whether a directory names the boundary root itself. Without a root there is
+/// no trusted repository, so any other directory is outside.
+fn dir_resolves_to_root(dir: &str, root: Option<&Path>) -> bool {
+    let Some(root) = root else {
+        return false;
+    };
+    let candidate = join_host_path(root, dir);
+    match (normalize_tool_path(&candidate), normalize_tool_path(root)) {
+        (Some(candidate), Some(root)) => candidate == root,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

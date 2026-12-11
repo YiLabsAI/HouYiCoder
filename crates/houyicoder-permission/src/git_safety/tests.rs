@@ -134,3 +134,46 @@ fn test_branch_delete_spellings_differ() {
     // Reading a branch list discards nothing.
     assert!(!ask("git branch --list"));
 }
+
+/// The git global-option scan tells a call pointed at the boundary root from
+/// one pointed outside it or at an arbitrary program, in every spelling git
+/// accepts for each option.
+#[test]
+fn test_git_target_outside_root() {
+    let root = Path::new("/ws");
+    let outside = |command: &str| super::git_targets_outside_root(command, Some(root));
+    for command in [
+        "git -C /tmp/evil push origin main",
+        "git -C/tmp/evil push origin main",
+        "git --git-dir /tmp/evil/.git push origin main",
+        "git --git-dir=/tmp/evil/.git push origin main",
+        "git --work-tree /tmp/evil push origin main",
+        "git --work-tree=/tmp/evil push origin main",
+        "git --exec-path /tmp/evil push origin main",
+        "git --exec-path=/tmp/evil push origin main",
+    ] {
+        assert!(outside(command), "points outside the root: {command}");
+    }
+    // Into the root itself, in every spelling, is still the workspace. A
+    // --git-dir that names /ws/.git is the repo but not the root path, so it
+    // is held fail-closed at confirm rather than trusted by path shape.
+    for command in [
+        "git -C /ws push origin main",
+        "git -C/ws push origin main",
+        "git --work-tree /ws push origin main",
+        "git --work-tree=/ws push origin main",
+        "git -c core.pager=cat push origin main",
+        "git push origin main",
+    ] {
+        assert!(!outside(command), "stays inside the root: {command}");
+    }
+    // Without a root no directory is trusted, so a move anywhere is outside.
+    assert!(super::git_targets_outside_root(
+        "git -C /ws push origin main",
+        None
+    ));
+    assert!(!super::git_targets_outside_root(
+        "git push origin main",
+        None
+    ));
+}
