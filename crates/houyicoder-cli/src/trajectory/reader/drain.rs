@@ -529,7 +529,9 @@ impl SessionLogTrajectory {
     }
 
     /// Take a finished page, if one is ready. Called from a draw, so it never
-    /// blocks. Returns true when a page landed and the view must redraw.
+    /// blocks. Returns true once the pending read is consumed, whether or not
+    /// the page applied: the loop redraws only when this says a read was taken,
+    /// and the draw is what dispatches a retry for a page it refused.
     pub(super) fn drain(&self, state: &mut TrajectoryState, current: DurableWatermark) -> bool {
         let Some(pending) = state.pending.as_ref() else {
             return false;
@@ -542,8 +544,10 @@ impl SessionLogTrajectory {
                 state.pending = None;
                 if dispatched.epoch != current.epoch {
                     // The session was cleared while this read was in flight.
+                    // The drop is a change the draw must see, so the epoch is
+                    // read again and the window rebuilt from it.
                     Self::drop_view(state);
-                    return false;
+                    return true;
                 }
                 // A read that claims the end of the history must have reached
                 // it: a short page describes less than the watermark it would
@@ -556,8 +560,10 @@ impl SessionLogTrajectory {
                     _ => false,
                 };
                 if claims_end && !Self::reaches_watermark(&outcome, dispatched) {
+                    // The refusal dropped the view, and the draw that follows
+                    // is what asks for the page again.
                     Self::refuse(state, dispatched);
-                    return false;
+                    return true;
                 }
                 let applied = Self::apply_page(state, read, outcome, dispatched);
                 if applied {
@@ -580,7 +586,7 @@ impl SessionLogTrajectory {
                     }
                 }
                 Self::drop_view(state);
-                applied
+                true
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {

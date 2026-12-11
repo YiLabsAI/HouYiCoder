@@ -36,31 +36,27 @@ use std::thread::spawn;
 /// the user asks for older history.
 pub(crate) const TRAJECTORY_PAGE_TURNS: usize = 100;
 
-/// How many pages stay resident.
-///
-/// The window slides rather than growing: the user walks backwards, so the
-/// page furthest from the walk is the newest one, and it is the one dropped.
-/// Rows keep their session turn number across the drop, so a caller holding
-/// one can still find the turn it named.
+/// How many pages stay resident. The window slides rather than growing: the
+/// page furthest from the walk is the newest one, and rows keep their session
+/// turn number across the drop, so a caller holding one still finds its turn.
 pub(crate) const RESIDENT_PAGES: usize = 64;
 
 /// The minimum turns the window should hold after opening, so the viewport
 /// fills rather than showing the last few wide turns above empty rows.
 const MIN_INITIAL_TURNS: usize = 25;
 
-/// A safety cap on the auto-fill chain, so a session whose every turn fills
-/// a page does not chain reads the user never asked for.
+/// A cap on the auto-fill chain, so a session whose every turn fills a page
+/// does not chain reads the user never asked for.
 const MAX_AUTO_FILL_READS: usize = 4;
 
 /// The most pages the cache holds beyond the resident window. A page that left
 /// the window is kept here so a walk back to it does not re-read the log.
 const MAX_CACHED_PAGES: usize = 64;
 
-/// How much of an append one delta read takes. An append is a handful of
-/// events; a wider jump is a burst -- a resumed session, a wide tool result, or
-/// a log another writer rewrote -- and reading the tail page again is the
-/// honest way to land on it. The budget stays under one step of the tail walk,
-/// so taking a delta never asks the disk for more than the page it extends.
+/// How much of an append one delta read takes. A wider jump is a burst -- a
+/// resumed session, a wide tool result, or a log another writer rewrote -- so
+/// the tail page is read again. The budget stays under one tail walk step, so
+/// a delta never asks the disk for more than the page it extends.
 pub(crate) const DELTA_MAX_BYTES: u64 = 64 * 1024;
 
 /// How many times a read that ended without a page is tried again before the
@@ -69,11 +65,9 @@ pub(crate) const DELTA_MAX_BYTES: u64 = 64 * 1024;
 /// dispatch a worker per frame.
 const MAX_READ_RETRIES: usize = 2;
 
-/// Which durable history a page was read for.
-///
-/// The count alone is not enough: a cleared session starts a new history, and
-/// its first events can reach the same count the old one had. The newest
-/// durable id separates the two.
+/// Which durable history a page was read for. The count alone is not enough:
+/// a cleared session starts a new history whose first events can reach the
+/// same count, and the newest durable id separates the two.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DurableWatermark {
     /// The event that began the epoch the page was read in. A page from
@@ -91,11 +85,8 @@ enum PageRead {
     /// land past the watermark the page is applied under.
     Tail { to: u64 },
     /// What the log appended between two bytes, read forward from the first.
-    /// The end is the size at dispatch, so an append during the read cannot
-    /// land past the watermark the delta is applied under.
-    ///
-    /// A delta is only ever taken for a window that follows the tail: a window
-    /// the user walked away from counts an append as newer instead.
+    /// The end is the size at dispatch. Only a window that follows the tail
+    /// takes a delta.
     Append { from: u64, to: u64 },
     /// The complete turns older than a durable anchor.
     Older(TurnAnchor),
@@ -530,8 +521,7 @@ impl SessionLogTrajectory {
 }
 
 impl SessionLogTrajectory {
-    /// The pane draws every frame. This drains the read channel, applies a
-    /// landed page, and serves the window.
+    /// The pane draws every frame. Drains the read channel and serves the window.
     pub(crate) fn trajectory_view(&self) -> Arc<TrajectoryView> {
         let head = self.session_log.trajectory_head(self.session_id);
         let Ok(mut state) = self.state.lock() else {
@@ -657,28 +647,41 @@ impl SessionLogTrajectory {
         detail::detail(&self.detail, &self.state, &self.history, key, &self.wake)
     }
 
-    /// Whether a background read has landed. Non-blocking; true means redraw.
-    /// Applies the landed page here (never only peeks at it), so the draw
-    /// that follows serves the same state.
+    /// Whether a background read has landed, applying it so the draw that
+    /// follows serves the same state.
     pub(crate) fn poll_ready(&self) -> bool {
+        // An idle loop calls this every pass, so the head is read only when a
+        // page read is in flight. A drill fills from the detail channel too:
+        // the user opened it and then stopped touching the keyboard.
+        let (pending, resident_epoch) = match self.state.lock() {
+            Ok(state) => (
+                state.pending.is_some(),
+                state.window_watermark.and_then(|watermark| watermark.epoch),
+            ),
+            Err(_) => return false,
+        };
+        let detail_landed = detail::drain(&self.detail, &self.history, resident_epoch, &self.wake);
+        if !pending {
+            return detail_landed;
+        }
         let head = self.session_log.trajectory_head(self.session_id);
         let watermark = watermark_of(&head);
-        self.state
+        let applied = self
+            .state
             .lock()
-            .is_ok_and(|mut state| self.drain(&mut state, watermark))
+            .is_ok_and(|mut state| self.drain(&mut state, watermark));
+        applied || detail_landed
     }
 }
 
 impl SessionLogTrajectory {
-    /// How many auto-fill reads this epoch has spent, so a test can assert
-    /// the window re-arms when the user returns to the tail.
+    /// Auto-fill reads this epoch has spent.
     #[cfg(test)]
     pub(crate) fn auto_fill_reads(&self) -> usize {
         self.state.lock().map(|s| s.auto_fill_reads).unwrap_or(0)
     }
 
-    /// Set the resident window's page cap, so a test can exercise eviction with
-    /// a small window while production holds many pages.
+    /// Set the resident page cap, so a test can exercise eviction.
     #[cfg(test)]
     pub(crate) fn set_max_resident_pages(&self, n: usize) {
         if let Ok(mut state) = self.state.lock() {

@@ -1,9 +1,10 @@
 //! Tests for the loaded window: tail paging, the view cache, and the
 //! session-level totals that the window must not narrow.
 
-mod viewport_fill;
 mod cache;
+mod clear;
 mod poll_ready;
+mod viewport_fill;
 mod wide;
 
 use super::super::reader::{DELTA_MAX_BYTES, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS};

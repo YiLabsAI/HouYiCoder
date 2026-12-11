@@ -275,6 +275,79 @@ fn dispatch_read(
     PendingDetailRead { rx }
 }
 
+/// Take a finished detail read, if one is ready, under the resident window's
+/// epoch. Called from the draw and from the loop's poll, so an idle loop still
+/// fills a drill the user opened. True when there is something new to draw.
+pub(super) fn drain(
+    detail: &Mutex<TrajectoryDetailRead>,
+    history: &Arc<SessionHistory>,
+    resident_epoch: Option<EventId>,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
+) -> bool {
+    let Ok(mut state) = detail.lock() else {
+        return false;
+    };
+    poll_pending(&mut state, history, resident_epoch, wake)
+}
+
+/// Poll the in-flight read on an already locked detail state. A read made
+/// against another history is answered as stale rather than applied.
+fn poll_pending(
+    state: &mut TrajectoryDetailRead,
+    history: &Arc<SessionHistory>,
+    resident_epoch: Option<EventId>,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
+) -> bool {
+    // No drill was asked for, so there is nothing here to answer and no
+    // request for the window's epoch to make stale.
+    if state.requested.is_none() {
+        return false;
+    }
+    // A window being read again has no watermark yet: that is a read in flight,
+    // not a history that changed. Only a watermark naming another history makes
+    // the detail stale, so a retry does not report the drill as gone.
+    if let Some(resident) = resident_epoch
+        && state.epoch != Some(resident)
+    {
+        // Already stale means the draw that follows is not news: reporting it
+        // again would keep the loop redrawing the same frame.
+        let was_stale = state
+            .view
+            .as_deref()
+            .is_some_and(|view| view.state == TrajectoryDetailState::Stale);
+        state.pending = None;
+        state.view = Some(Arc::new(stale_detail()));
+        return !was_stale;
+    }
+    let Some(pending) = state.pending.as_ref() else {
+        return false;
+    };
+    match pending.rx.try_recv() {
+        Ok(view) => {
+            state.pending = None;
+            state.view = Some(Arc::new(view));
+            true
+        }
+        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Disconnected) => {
+            // The worker died without sending. One dead worker is a transient,
+            // so the read is asked for again from the anchor already captured;
+            // a run of them means the reads are not working, and the pane says
+            // so rather than serving a loading state nothing will fill.
+            state.pending = None;
+            state.read_failures += 1;
+            if state.read_failures <= MAX_READ_RETRIES
+                && let (Some(offset), Some(drill)) = (state.anchor, state.drill.clone())
+            {
+                state.pending = Some(dispatch_read(history, drill, offset, wake));
+            } else {
+                state.view = Some(Arc::new(failed_detail()));
+            }
+            true
+        }
+    }
+}
+
 /// What is known about a turn's records: what the read has produced so far.
 pub(super) fn detail(
     detail: &Mutex<TrajectoryDetailRead>,
@@ -296,42 +369,7 @@ pub(super) fn detail(
         .ok()
         .and_then(|pages| pages.window_watermark)
         .and_then(|watermark| watermark.epoch);
-    // A window being read again has no watermark yet: that is a read in flight,
-    // not a history that changed. Only a watermark naming another history makes
-    // the detail stale, so a retry does not report the drill as gone.
-    if let Some(resident) = resident_epoch
-        && state.epoch != Some(resident)
-    {
-        state.pending = None;
-        state.view = Some(Arc::new(stale_detail()));
-        return Arc::new(stale_detail());
-    }
-    let arrived = state.pending.as_ref().map(|pending| pending.rx.try_recv());
-    match arrived {
-        Some(Ok(view)) => {
-            state.pending = None;
-            state.view = Some(Arc::new(view));
-        }
-        Some(Err(TryRecvError::Disconnected)) => {
-            // The worker died without sending. One dead worker is a transient,
-            // so the read is asked for again from the anchor already captured;
-            // a run of them means the reads are not working, and the pane says
-            // so rather than serving a loading state nothing will fill.
-            state.pending = None;
-            state.read_failures += 1;
-            if state.read_failures <= MAX_READ_RETRIES
-                && let (Some(offset), Some(drill)) = (state.anchor, state.drill.clone())
-            {
-                state.pending = Some(dispatch_read(history, drill, offset, wake));
-                return state
-                    .view
-                    .clone()
-                    .unwrap_or_else(|| Arc::new(TrajectoryDetailView::default()));
-            }
-            state.view = Some(Arc::new(failed_detail()));
-        }
-        _ => {}
-    }
+    poll_pending(&mut state, history, resident_epoch, wake);
     state
         .view
         .clone()

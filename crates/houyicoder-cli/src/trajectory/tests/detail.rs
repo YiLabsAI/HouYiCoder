@@ -57,6 +57,42 @@ fn test_detail_matches_the_list() {
     );
 }
 
+/// A drill's read lands through the loop's poll, so an idle pane fills it
+/// without waiting for the next key. The detail draw is never called before the
+/// poll reports ready.
+#[test]
+fn test_detail_reports_ready() {
+    let (_store, reader, _sid, _history, _root) = disk_reader_at(4);
+    let view = pump(&reader);
+    let turn = view
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TrajectoryRow::Turn(turn) => Some(turn.clone()),
+            _ => None,
+        })
+        .expect("a turn row");
+
+    reader.request_detail(&drill_of(&turn));
+    let mut landed = false;
+    for _ in 0..400 {
+        if reader.poll_ready() {
+            landed = true;
+            break;
+        }
+        sleep(Duration::from_millis(5));
+    }
+    assert!(
+        landed,
+        "the detail read reports ready so the loop redraws the drill"
+    );
+    assert_eq!(
+        reader.detail(&turn.key).state,
+        TrajectoryDetailState::Ready,
+        "the poll applied the records the draw then serves"
+    );
+}
+
 /// The identity a drill holds for a turn of the window.
 fn drill_of(turn: &TrajectoryTurn) -> TrajectoryDrill {
     TrajectoryDrill {
