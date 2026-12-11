@@ -263,12 +263,39 @@ fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width:
         }
     }
     if turn.model_chain.len() > 1 {
-        // A chain of several long ids is wider than the pane; wrapping it
-        // keeps every model it names readable.
         for row in wrap_line(
             &format!("  models: {}", turn.model_chain.join(" → ")),
             width as usize,
         ) {
+            header.push(line(vec![sp(row, Color::DarkGray)]));
+        }
+    }
+    if !turn.compactions.is_empty() {
+        let parts: Vec<String> = turn
+            .compactions
+            .iter()
+            .map(|c| {
+                if c.pre_tokens > 0 || c.post_tokens > 0 {
+                    format!(
+                        "{} → {}",
+                        format_tokens(c.pre_tokens),
+                        format_tokens(c.post_tokens)
+                    )
+                } else {
+                    String::from("?")
+                }
+            })
+            .collect();
+        let label = if turn.compactions.len() == 1 {
+            format!("  compacted: {}", parts.join(" · "))
+        } else {
+            format!(
+                "  compacted {}x: {}",
+                turn.compactions.len(),
+                parts.join(" · ")
+            )
+        };
+        for row in wrap_line(&label, width as usize) {
             header.push(line(vec![sp(row, Color::DarkGray)]));
         }
     }

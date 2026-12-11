@@ -1,16 +1,18 @@
-//! A compaction seen while a model step runs is a fold inside that step; one
-//! seen with no step running is between turns. The distinction turns on whether
-//! a step is active, not on the turn being open: a completed turn stays open
-//! until the next prompt, a delegation wake reopens the same turn's step, and a
-//! run that ends without a measured span or aborts also ends the step.
+//! A compaction seen while a model step runs is carried by the turn it
+//! folded; one seen with no step running is a separator between turns. The
+//! distinction turns on whether a step is active, not on the turn being
+//! open: a completed turn stays open until the next prompt, a delegation
+//! wake reopens the same turn's step, and a run that ends without a
+//! measured span or aborts also ends the step.
 
 use super::*;
 
-/// A compaction inside a running step is attributed to the turn before the one
-/// it sits above, even across a RunCompleted that a delegation wake reopens, and
-/// whether the run ended with a measured span, with none, or by aborting; a
-/// manual compaction after the step ended names no turn. The fixture mirrors the
-/// writer: a CompactionBoundary is always immediately followed by its Summary.
+/// A compaction inside a running step is carried by the turn before the one
+/// it sits above, even across a RunCompleted that a delegation wake reopens,
+/// and whether the run ended with a measured span, with none, or by
+/// aborting; a manual compaction after the step ended is a separator above
+/// the next turn. The fixture mirrors the writer: a CompactionBoundary is
+/// always immediately followed by its Summary.
 #[expect(
     clippy::too_many_lines,
     reason = "the event fixture is the behavior, kept whole"
@@ -121,6 +123,22 @@ fn test_step_compaction_attributed() {
     ];
 
     let view = build_view(&events, "model", 0);
+    let first = view
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TrajectoryRow::Turn(t) if t.n == 1 => Some(t),
+            _ => None,
+        })
+        .expect("the turn the in-step compactions ran inside");
+    assert_eq!(
+        first.compactions.len(),
+        2,
+        "the two in-step compactions are carried by the turn they folded"
+    );
+    assert_eq!(first.compactions[0].pre_tokens, 408_300);
+    assert_eq!(first.compactions[1].pre_tokens, 415_200);
+
     let next = view
         .rows
         .iter()
@@ -128,18 +146,20 @@ fn test_step_compaction_attributed() {
             TrajectoryRow::Turn(t) if t.n == 2 => Some(t),
             _ => None,
         })
-        .expect("the turn after the compactions");
-    let during: Vec<bool> = next
+        .expect("the turn after the between-turn compactions");
+    let between: Vec<&CompactedBoundary> = next
         .boundary_before
         .iter()
         .filter_map(|b| match b {
-            TurnBoundary::Compacted(c) => Some(c.during_previous),
+            TurnBoundary::Compacted(c) => Some(c.as_ref()),
             _ => None,
         })
         .collect();
     assert_eq!(
-        during,
-        vec![true, true, false, false],
-        "the in-step compactions name the turn; those after an unmeasured run or an abort name none"
+        between.len(),
+        2,
+        "the two between-turn compactions are separators above the next turn"
     );
+    assert_eq!(between[0].pre_tokens, 5_000);
+    assert_eq!(between[1].pre_tokens, 4_000);
 }

@@ -1201,7 +1201,7 @@ fn test_compaction_boundary_attached() {
             pre_tokens: 0,
             post_tokens: 0,
             at_secs: 0,
-            during_previous: false,
+            count: 1,
         }))]
     );
 }
@@ -1244,6 +1244,13 @@ fn test_two_boundaries_kept() {
             },
         ),
         usage(110, "qwen"),
+        ev(
+            120,
+            SessionEvent::RunCompleted {
+                ms: Some(5_000),
+                outcome: None,
+            },
+        ),
         ev(
             150,
             SessionEvent::CompactionBoundary {
@@ -1699,6 +1706,13 @@ fn test_join_keeps_boundaries() {
         ),
         usage(110, "qwen"),
         ev(
+            120,
+            SessionEvent::RunCompleted {
+                ms: Some(5_000),
+                outcome: None,
+            },
+        ),
+        ev(
             150,
             SessionEvent::CompactionBoundary {
                 checkpoint: ck,
@@ -1748,7 +1762,7 @@ fn test_join_keeps_boundaries() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
-                during_previous: true,
+                count: 1,
             })),
             TurnBoundary::ModelSwitch(Box::new(ModelSwitchBoundary {
                 from: "qwen".into(),
@@ -1807,14 +1821,14 @@ fn test_join_survives_empty_page() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
-                during_previous: false,
+                count: 1,
             })),
             TurnBoundary::Compacted(Box::new(CompactedBoundary {
                 checkpoint_id: second_ck.to_string(),
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
-                during_previous: false,
+                count: 1,
             })),
         ],
         "both boundaries reach the turn after them, in the order they happened"

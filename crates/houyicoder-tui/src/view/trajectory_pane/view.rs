@@ -61,6 +61,11 @@ pub struct TrajectoryTurn {
     /// slot: a single slot would drop one of them without saying so. Data only;
     /// the pane decides how to draw them.
     pub boundary_before: Vec<TurnBoundary>,
+    /// Compactions that happened inside this turn's running model step, in the
+    /// order they ran. One turn can compact more than once if its tool calls
+    /// grow the context past the threshold again. Empty when no compaction
+    /// ran inside the turn or the turn predates the field.
+    pub compactions: Vec<CompactedBoundary>,
     /// What the turn's row is titled: a preview of the prompt, or of the first
     /// record's summary for a turn whose prompt sits outside the loaded window.
     /// Derived where the records are, so the list needs no detail to name a row,
@@ -455,18 +460,19 @@ pub struct ModelSwitchBoundary {
 }
 
 /// Facts for a compaction boundary. The token counts bracket the fold, so the
-/// separator shows what it reclaimed. Both are zero on a log written before the
-/// counts were recorded. A compaction that happened inside the running model
-/// step of the turn before it names that turn, so the line above the next turn
-/// reads as having happened during it rather than between the two; one recorded
-/// with no step running names none.
+/// row shows what it reclaimed. Both are zero on a log written before the
+/// counts were recorded. A compaction that happened inside a running model
+/// step is carried by that turn itself; one between turns is carried by the
+/// next turn's boundary_before list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CompactedBoundary {
     pub checkpoint_id: String,
     pub pre_tokens: u64,
     pub post_tokens: u64,
     pub at_secs: u64,
-    pub during_previous: bool,
+    /// How many compactions this entry represents. One for a single fold;
+    /// merged when several between-turn compactions stack in one gap.
+    pub count: u32,
 }
 
 /// A stored block a tool result was replaced by: its address, shortened where

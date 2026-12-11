@@ -1250,6 +1250,7 @@ fn test_turn_list_degrades() {
         n,
         key: TrajectoryTurnKey::from_opening_event(&format!("t{n}")),
         boundary_before: Vec::new(),
+        compactions: Vec::new(),
         title: title.into(),
         tokens_in: Some(1_200),
         tokens_out: Some(500),
@@ -1349,7 +1350,7 @@ fn test_turn_list_other_boundaries() {
                     pre_tokens: 128_000,
                     post_tokens: 32_000,
                     at_secs: 0,
-                    during_previous: false,
+                    count: 1,
                 })),
             )),
         ])
@@ -1394,7 +1395,7 @@ fn test_compaction_without_counts() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
-                during_previous: false,
+                count: 1,
             })),
         ))])
     };
@@ -1414,48 +1415,6 @@ fn test_compaction_without_counts() {
     );
 }
 
-/// A compaction that ran inside the step before the turn names the turn it
-/// happened in, so the line above the next turn reads as an in-step fold
-/// rather than one between turns. The first turn has none before it, so it
-/// names no earlier turn even when the flag is set.
-#[test]
-fn test_compaction_names_running_turn() {
-    let render = |n: usize, during: bool| {
-        let boundary = TurnBoundary::Compacted(Box::new(CompactedBoundary {
-            checkpoint_id: "ck-7".into(),
-            pre_tokens: 408_300,
-            post_tokens: 3_100,
-            at_secs: 0,
-            during_previous: during,
-        }));
-        let row = TrajectoryTurn {
-            boundary_before: vec![boundary],
-            ..turn(n, "after")
-        };
-        let view = view(vec![TrajectoryRow::Turn(row)]);
-        let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 6));
-        body.iter()
-            .flat_map(|l| l.spans.iter())
-            .map(|s| s.content.as_ref())
-            .collect::<String>()
-    };
-    let mid = render(22, true);
-    assert!(
-        mid.contains("context compacted during T21"),
-        "an in-step compaction names its turn: {mid}"
-    );
-    let between = render(22, false);
-    assert!(
-        !between.contains("during T"),
-        "a between-turns compaction names no turn: {between}"
-    );
-    let first = render(1, true);
-    assert!(
-        !first.contains("during T"),
-        "the first turn has no earlier turn to name: {first}"
-    );
-}
-
 /// A page that has not landed is its own state: the list must say so rather
 /// than render an empty table, which would read as a session with no turns.
 #[test]
@@ -1463,7 +1422,6 @@ fn test_list_renders_read_states() {
     let area = Rect::new(0, 0, 100, 30);
     for (state, needle) in [
         (TrajectoryViewState::Loading, "loading trajectory"),
-        (TrajectoryViewState::LoadingMore, "loading turns"),
         (
             TrajectoryViewState::Failed,
             "could not read trajectory history",
@@ -1478,27 +1436,34 @@ fn test_list_renders_read_states() {
             text.contains(needle),
             "{state:?} renders its own line: {text:?}"
         );
-        // Only the states with nothing to list replace the body; a read of
-        // more turns adds a line above the rows already loaded.
-        if state != TrajectoryViewState::LoadingMore {
-            assert_eq!(body.len(), 1, "{state:?} shows only its line");
-        }
+        assert_eq!(body.len(), 1, "{state:?} shows only its line");
     }
 }
 
-/// A read of more turns must not hide the rows already loaded, so the window
-/// keeps what it has and the pane adds a line saying more is on its way.
+/// A read of more turns must not hide the rows already loaded, and it must
+/// not insert a loading line that shifts them. The body keeps its rows at
+/// their original screen positions.
 #[test]
 fn test_loading_more_keeps_rows() {
     let mut view = sample_trajectory();
     view.state = TrajectoryViewState::LoadingMore;
     let rows_before = view.rows.len();
     let area = Rect::new(0, 0, 120, 40);
+    let ready_view = sample_trajectory();
+    let (_hdr, ready_body, _f, _s) = list::draw_turn_list(&ready_view, 0, area);
     let (_header, body, _footer, _sel) = list::draw_turn_list(&view, 0, area);
     let text: String = body.iter().map(|line| line.to_string()).collect();
-    assert!(text.contains("loading turns"), "{text:?}");
     assert!(
-        body.len() > rows_before,
+        !text.contains("loading turns"),
+        "no loading line is inserted: {text:?}"
+    );
+    assert_eq!(
+        body.len(),
+        ready_body.len(),
+        "the body has the same row count as when ready"
+    );
+    assert!(
+        body.len() >= rows_before,
         "the loaded rows are still rendered: {} lines for {rows_before} rows",
         body.len()
     );
@@ -1602,5 +1567,86 @@ fn test_cache_share_agrees() {
     assert!(
         detail_text.contains("99.9%"),
         "the detail states it: {detail_text}"
+    );
+}
+
+/// The Level 1 header states a turn's compactions with their token brackets,
+/// wrapping when the list of folds is long. One compaction names its fold;
+/// several name a count and each bracket.
+#[test]
+fn test_detail_header_compactions() {
+    let mut t = fixtures::turn(8, "long build");
+    t.compactions = vec![
+        CompactedBoundary {
+            checkpoint_id: "ck-a".into(),
+            pre_tokens: 349_200,
+            post_tokens: 10_600,
+            at_secs: 0,
+            count: 1,
+        },
+        CompactedBoundary {
+            checkpoint_id: "ck-b".into(),
+            pre_tokens: 430_000,
+            post_tokens: 4_300,
+            at_secs: 0,
+            count: 1,
+        },
+    ];
+    let detail = detail_of_all(Vec::new());
+    let app = app();
+    let (header, _, _, _) =
+        detail::draw_turn_detail(&t, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let head: String = header
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        head.contains("compacted 2x"),
+        "the header names the count: {head}"
+    );
+    assert!(
+        head.contains("349.2k") && head.contains("10.6k"),
+        "the header carries the first bracket: {head}"
+    );
+    assert!(
+        head.contains("430k") && head.contains("4.3k"),
+        "the header carries the last bracket: {head}"
+    );
+}
+
+/// The Level 0 list shows a compacts column for turns that compacted, and
+/// hides it entirely when no turn on screen did.
+#[test]
+fn test_compacts_column() {
+    let mut t = fixtures::turn(5, "compacted");
+    t.compactions = vec![CompactedBoundary {
+        checkpoint_id: "ck-1".into(),
+        pre_tokens: 200_000,
+        post_tokens: 8_000,
+        at_secs: 0,
+        count: 1,
+    }];
+    let view = fixtures::view(vec![
+        TrajectoryRow::Turn(t),
+        TrajectoryRow::Turn(fixtures::turn(6, "clean")),
+    ]);
+    let (_header, body, _footer, _sel) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 10));
+    let text: String = body.iter().map(|l| l.to_string()).collect();
+    assert!(
+        text.contains("1 compact"),
+        "the compacted turn shows its count: {text}"
+    );
+    assert!(
+        !text.contains("compacts"),
+        "a single compaction uses the singular unit: {text}"
+    );
+
+    let clean = fixtures::view(vec![TrajectoryRow::Turn(fixtures::turn(1, "clean run"))]);
+    let (_header, body, _footer, _sel) = list::draw_turn_list(&clean, 0, Rect::new(0, 0, 120, 10));
+    let text: String = body.iter().map(|l| l.to_string()).collect();
+    assert!(
+        !text.contains("compact"),
+        "no compacts column appears when no turn compacted: {text}"
     );
 }

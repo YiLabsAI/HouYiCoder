@@ -16,7 +16,7 @@ use crate::view::relative_time::{format_span_ms, session_span_label};
 /// Render a boundary separator between turns, when the turn carried one. The
 /// turn number is the row the boundary sits above, so a compaction during the
 /// step before it names that turn.
-fn boundary_line(boundary: &TurnBoundary, turn_n: usize, now_secs: u64) -> Line<'static> {
+fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
     match boundary {
         TurnBoundary::ContextCleared { at_secs, .. } => line(vec![sp(
             format!(
@@ -35,10 +35,6 @@ fn boundary_line(boundary: &TurnBoundary, turn_n: usize, now_secs: u64) -> Line<
             Color::DarkGray,
         )]),
         TurnBoundary::Compacted(b) => {
-            // The bracket is the point of the row: a compaction that reclaimed
-            // nothing is worth seeing. A log written before the counts were
-            // recorded carries zeroes, so the bracket is omitted there rather
-            // than printed as a fold from nothing to nothing.
             let bracket = if b.pre_tokens > 0 || b.post_tokens > 0 {
                 format!(
                     " {} → {}",
@@ -48,17 +44,14 @@ fn boundary_line(boundary: &TurnBoundary, turn_n: usize, now_secs: u64) -> Line<
             } else {
                 String::new()
             };
-            // A compaction that ran inside the step before this turn names
-            // that turn, so the line reads as the in-step fold it was rather
-            // than one between the two.
-            let during = if b.during_previous && turn_n > 1 {
-                format!(" during T{}", turn_n - 1)
+            let count_prefix = if b.count > 1 {
+                format!(" {}×", b.count)
             } else {
                 String::new()
             };
             line(vec![sp(
                 format!(
-                    "  ── context compacted{during}{bracket} (checkpoint {}) · {} ──",
+                    "  ── context compacted{count_prefix}{bracket} (checkpoint {}) · {} ──",
                     b.checkpoint_id,
                     relative_time(now_secs, b.at_secs)
                 ),
@@ -151,6 +144,18 @@ fn fails_parts(t: &TrajectoryTurn) -> (String, String) {
     if t.tool_fail > 0 {
         let unit = if t.tool_fail == 1 { "fail" } else { "fails" };
         (t.tool_fail.to_string(), unit.to_string())
+    } else {
+        (String::new(), String::new())
+    }
+}
+
+/// The compaction count a turn carried, split into figure and unit. Only a
+/// turn that compacted states one; a zero would be noise on every clean row.
+fn compacts_parts(t: &TrajectoryTurn) -> (String, String) {
+    let n = t.compactions.len();
+    if n > 0 {
+        let unit = if n == 1 { "compact" } else { "compacts" };
+        (n.to_string(), unit.to_string())
     } else {
         (String::new(), String::new())
     }
@@ -253,6 +258,7 @@ pub(super) struct TurnColumns {
     model: bool,
     calls: Option<SplitColumn>,
     fails: Option<SplitColumn>,
+    compacts: Option<SplitColumn>,
     /// The duration column's right-align width, the widest figure on screen.
     duration_width: usize,
 }
@@ -295,6 +301,11 @@ impl TurnColumns {
             } else {
                 None
             },
+            compacts: if width >= CALLS_MIN_WIDTH {
+                split_column(&turns, compacts_parts)
+            } else {
+                None
+            },
             duration_width: max_cell_width(&turns, |t| format_span_ms(t.duration_ms)),
         }
     }
@@ -329,7 +340,7 @@ pub(super) fn turn_row(
     let prefix = if selected { "▸ " } else { "  " };
     let mut out = Vec::new();
     for boundary in &t.boundary_before {
-        out.push(boundary_line(boundary, t.n, now_secs));
+        out.push(boundary_line(boundary, now_secs));
     }
     let set = detect_glyph_set();
     let glyph = if t.success {
@@ -371,6 +382,10 @@ pub(super) fn turn_row(
                 Color::DarkGray
             },
         ));
+    }
+    if let Some(col) = &cols.compacts {
+        let (number, unit) = compacts_parts(t);
+        spans.push(sp(split_cell(&number, &unit, col), Color::DarkGray));
     }
     let mut duration = pad_start(&format_span_ms(t.duration_ms), cols.duration_width);
     duration.push(' ');
@@ -539,11 +554,10 @@ pub(super) fn draw_turn_list(
                 BodyScroll::Cursor(0),
             );
         }
-        // More turns are on their way and the rows already loaded stay, so the
-        // line is an addition to the list, not a replacement for it.
-        TrajectoryViewState::LoadingMore => {
-            body.push(line(vec![sp("  loading turns...", Color::DarkGray)]));
-        }
+        // More turns are on their way. The rows already loaded stay where they
+        // are: no loading line is inserted, so every turn row keeps its screen
+        // position while the append runs.
+        TrajectoryViewState::LoadingMore => {}
         // A session that has run nothing yet is ready and empty, which is a
         // fact about the session rather than a read still running: say so
         // instead of leaving an area under the header that reads as a load

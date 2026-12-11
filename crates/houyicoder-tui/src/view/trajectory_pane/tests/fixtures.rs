@@ -14,6 +14,7 @@ pub(super) fn turn(n: usize, user_input: &str) -> TrajectoryTurn {
         n,
         key: TrajectoryTurnKey::from_opening_event(&format!("t{n}")),
         boundary_before: Vec::new(),
+        compactions: Vec::new(),
         title: user_input.into(),
         tokens_in: None,
         tokens_out: None,

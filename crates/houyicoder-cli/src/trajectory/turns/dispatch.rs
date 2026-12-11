@@ -42,20 +42,19 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             pre_tokens,
             post_tokens,
         } => {
-            // A compaction inside a running model step is told from one that
-            // happens between turns: an automatic compaction runs inside the
-            // step it folds, while a manual one after the step ended in
-            // RunCompleted or TurnAborted has no active step. A run paused or
-            // crashed before the step ends leaves the flag set, so it still
-            // reads as the turn it was working on.
-            let during_previous = builder.is_open() && builder.step_active();
-            pending_boundary.push(TurnBoundary::Compacted(Box::new(CompactedBoundary {
+            let boundary = CompactedBoundary {
                 checkpoint_id: checkpoint.to_string(),
                 pre_tokens: *pre_tokens,
                 post_tokens: *post_tokens,
                 at_secs: ev.ts / 1000,
-                during_previous,
-            })));
+                count: 1,
+            };
+            if builder.is_open() && builder.step_active() {
+                builder.push_compaction(boundary.clone());
+                builder.pending_compaction = Some(boundary);
+            } else {
+                pending_boundary.push(TurnBoundary::Compacted(Box::new(boundary)));
+            }
         }
         // A compaction pass is not a turn call: it neither switches the turn's
         // model nor advances the last in-turn usage a boundary reads.
@@ -213,7 +212,8 @@ pub(in crate::trajectory) fn apply_turn_content(
             builder.push_signal(TrajectoryRecordKind::Error, None, reason, ev.ts);
         }
         SessionEvent::Summary { text } => {
-            builder.push_signal(TrajectoryRecordKind::Compaction, None, text, ev.ts);
+            let summary = compaction_summary(builder, text);
+            builder.push_signal(TrajectoryRecordKind::Compaction, None, &summary, ev.ts);
         }
         // The agent loop attributes a sharp drop in cache reuse to compaction,
         // a model switch, or an unknown cause. It is a fact about this turn's
@@ -271,4 +271,35 @@ fn apply_hook_signal(
         reason,
         ts,
     );
+}
+
+/// Build the summary text for a compaction record, enriching it with the
+/// token bracket from the pending compaction boundary if one is stashed.
+fn compaction_summary(builder: &mut TurnBuilder, text: &str) -> String {
+    if let Some(c) = builder.pending_compaction.take() {
+        format!(
+            "{} → {} · {}",
+            compact_token_str(c.pre_tokens),
+            compact_token_str(c.post_tokens),
+            text
+        )
+    } else {
+        text.to_string()
+    }
+}
+
+/// Format a token count for a compaction bracket. Zero reads as a
+/// question mark rather than 0, matching the boundary line that omits the
+/// bracket when the log predates the counts.
+fn compact_token_str(tokens: u64) -> String {
+    if tokens == 0 {
+        return "?".into();
+    }
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}k", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
 }

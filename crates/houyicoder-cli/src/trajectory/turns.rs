@@ -14,8 +14,8 @@ use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_tui::result_body::extract_body;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
-    EventTiming, EventUsage, RecordOutcome, StorageRead, TrajectoryRecord, TrajectoryRecordKind,
-    TrajectoryTurn, TurnBoundary,
+    CompactedBoundary, EventTiming, EventUsage, RecordOutcome, StorageRead, TrajectoryRecord,
+    TrajectoryRecordKind, TrajectoryTurn, TurnBoundary,
 };
 use std::mem::take;
 
@@ -46,31 +46,26 @@ pub(super) enum FoldMode {
 pub(super) struct TurnBuilder {
     /// Whether this fold keeps the record bodies.
     mode: FoldMode,
-    /// The event that opened this turn, kept as the turn's durable identity.
-    /// None until an event opens the turn, so a builder that never opened
-    /// cannot be flushed as a turn with no identity.
+    /// The event that opened this turn, kept as the durable identity.
     key: Option<TrajectoryTurnKey>,
     records: Vec<TrajectoryRecord>,
     boundary_before: Vec<TurnBoundary>,
+    /// Compactions inside this turn's step.
+    compactions: Vec<CompactedBoundary>,
     user_input: String,
     tokens_in: Option<u64>,
     tokens_out: Option<u64>,
     cache_read: Option<u64>,
     cache_write: Option<u64>,
     reasoning_tokens: Option<u64>,
-    /// Time this turn spent inside reasoning blocks, summed over the calls
-    /// that reported a span: unknown until one does.
+    /// Time this turn spent inside reasoning blocks, summed over calls that reported a span.
     reasoning_ms: Option<u64>,
-    /// Which of the turn's counts the calls behind them reported, AND-folded
-    /// across every call and child folded in. A count no endpoint reported and
-    /// the log left at zero is unknown rather than a measured zero, so the row
-    /// consults this before deriving a share over the totals.
+    /// Which token counts the calls reported, AND-folded across calls and children.
     usage_provenance: UsageProvenance,
     models: Vec<String>,
     /// Every call's model in run order, repeats kept.
     model_chain: Vec<String>,
-    /// The model the last accounted call ran on, so a switch back to an
-    /// earlier model is still stated as a switch.
+    /// The model the last accounted call ran on.
     last_call_model: Option<String>,
     efforts: Vec<String>,
     tool_count: usize,
@@ -81,22 +76,18 @@ pub(super) struct TurnBuilder {
     first_ts: Option<u64>,
     last_ts: u64,
     run_completed_ms: u64,
-    /// Whether a model step is running right now: set when a TurnStarted opens
-    /// a step and cleared when it ends in RunCompleted or TurnAborted. A
-    /// compaction seen while this is true happened inside the running step;
-    /// one seen while a completed turn still sits open is between turns.
+    /// Whether a model step is running. A compaction seen while true is in-turn.
     step_active: bool,
     success: bool,
-    /// Index of the model record currently open, so its thinking, reply, usage,
-    /// and timing attach to one row instead of scattering across several.
+    /// Index of the open model record, so its fields attach to one row.
     open_model: Option<usize>,
+    /// A compaction awaiting its Summary record.
+    pub(super) pending_compaction: Option<CompactedBoundary>,
     /// Tool calls awaiting their result, keyed by call id.
     open_tools: HashMap<String, usize>,
     /// Delegations awaiting their return, keyed by child session id.
     open_agents: HashMap<String, usize>,
-    /// The form the newest assembly took for each stored block it names,
-    /// keyed by address. An assembly lands after the result that produced the
-    /// block, so the form is joined onto the result when the turn closes.
+    /// The form the newest assembly took for each stored block, keyed by address.
     block_forms: HashMap<String, AssemblyFacts>,
     /// Records that name a stored result, by record index, with the call id
     /// that keys the reads of that result.
@@ -129,6 +120,7 @@ impl TurnBuilder {
             key: None,
             records: Vec::new(),
             boundary_before: Vec::new(),
+            compactions: Vec::new(),
             user_input: String::new(),
             tokens_in: None,
             tokens_out: None,
@@ -151,6 +143,7 @@ impl TurnBuilder {
             step_active: false,
             success: true,
             open_model: None,
+            pending_compaction: None,
             open_tools: HashMap::new(),
             open_agents: HashMap::new(),
             block_forms: HashMap::new(),
@@ -181,6 +174,7 @@ impl TurnBuilder {
         let ts = opening.ts;
         self.records.clear();
         self.boundary_before = boundaries;
+        self.compactions.clear();
         self.user_input = user_input;
         self.tokens_in = None;
         self.tokens_out = None;
@@ -227,6 +221,11 @@ impl TurnBuilder {
     /// boundary can be told from one inside the step.
     pub(super) fn set_step_active(&mut self, active: bool) {
         self.step_active = active;
+    }
+
+    /// Record a compaction inside this turn.
+    pub(super) fn push_compaction(&mut self, b: CompactedBoundary) {
+        self.compactions.push(b);
     }
 
     /// Adjust the open turn's tool and failure counts by a signed delta,
@@ -690,6 +689,7 @@ impl TurnBuilder {
             key: key.clone(),
             title: self.title(),
             boundary_before: self.boundary_before.clone(),
+            compactions: self.compactions.clone(),
             tokens_in: self.tokens_in.map(|v| v as usize),
             tokens_out: self.tokens_out.map(|v| v as usize),
             cache_read: self.cache_read,
