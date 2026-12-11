@@ -45,7 +45,7 @@ fn seed_wide_tail(store: &Arc<SessionStore>, sid: SessionId) {
 
 /// A reader with the production page cap, so the auto-fill chain can add
 /// pages without hitting the two-page eviction window tests use elsewhere.
-fn autofill_reader(store: &Arc<SessionStore>, sid: SessionId) -> SessionLogTrajectory {
+fn viewport_reader(store: &Arc<SessionStore>, sid: SessionId) -> SessionLogTrajectory {
     let log: Arc<dyn SessionLog> = store.clone();
     let history = Arc::new(SessionHistory::new(log.clone(), sid));
     SessionLogTrajectory::with_history(history, log, sid, "test".into())
@@ -55,15 +55,15 @@ fn autofill_reader(store: &Arc<SessionStore>, sid: SessionId) -> SessionLogTraje
 /// window with older pages, and the tail turn stays on screen. The chain
 /// stops at the read cap rather than walking the whole history.
 #[test]
-fn test_open_autofills_wide_tail() {
-    let root = temp_dir().join(format!("houyi_autofill_{}_{}", SessionId::new(), id()));
+fn test_open_fills_wide_tail() {
+    let root = temp_dir().join(format!("houyi_viewport_fill_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
     let store = Arc::new(SessionStore::new(Box::new(
         LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
     )));
     let sid = SessionId::new();
     seed_wide_tail(&store, sid);
-    let reader = autofill_reader(&store, sid);
+    let reader = viewport_reader(&store, sid);
     reader.set_page_turns(2);
     let view = pump_settled(&reader);
     let numbers = turn_numbers(&view);
@@ -82,7 +82,7 @@ fn test_open_autofills_wide_tail() {
 #[test]
 fn test_tail_return_rearms_fill() {
     let root = temp_dir().join(format!(
-        "houyi_autofill_rearm_{}_{}",
+        "houyi_viewport_fill_rearm_{}_{}",
         SessionId::new(),
         id()
     ));
@@ -92,7 +92,7 @@ fn test_tail_return_rearms_fill() {
     )));
     let sid = SessionId::new();
     seed_wide_tail(&store, sid);
-    let reader = autofill_reader(&store, sid);
+    let reader = viewport_reader(&store, sid);
     reader.set_page_turns(2);
     let first = pump_settled(&reader);
     let after_first = turn_numbers(&first).len();
