@@ -539,7 +539,7 @@ fn test_grid_text_cost_agrees() {
 fn test_flat_render_skips_blank() {
     let result = TranscriptLine::Tool {
         name: "result".into(),
-        tool: "web_fetch".into(),
+        tool: "WebFetch".into(),
         status: String::new(),
         invocation: String::new(),
         outcome: ToolOutcome::Success,

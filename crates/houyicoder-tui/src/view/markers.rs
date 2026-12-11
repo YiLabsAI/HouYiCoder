@@ -216,7 +216,7 @@ pub(crate) fn trim_blank_edge_lines(body: &str) -> &str {
 /// so rather than skipping a blank row to reach later content, the boundary
 /// pulls back one row at a time and the hint grows to match.
 fn trim_collapsed_tail_blanks(wrows: &[String], shown: usize, hidden: usize) -> (usize, usize) {
-    let mut shown = shown;
+    let mut shown = shown.min(wrows.len());
     let mut hidden = hidden;
     while shown > 1 && wrows[shown - 1].trim().is_empty() {
         shown -= 1;

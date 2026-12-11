@@ -543,7 +543,7 @@ fn test_tail_expand_skips_blanks() {
     let mut app = composition::app();
     let padded = TranscriptLine::Tool {
         name: "result".into(),
-        tool: "web_fetch".into(),
+        tool: "WebFetch".into(),
         status: String::new(),
         invocation: String::new(),
         outcome: ToolOutcome::Success,
@@ -555,11 +555,11 @@ fn test_tail_expand_skips_blanks() {
     app.sessions.current.transcript = vec![padded].into();
     assert!(
         !app.toggle_tail_expand(),
-        "two content lines inside blank edges stay under the collapse limit"
+        "a single content line inside blank edges stays under the collapse limit"
     );
     let long = TranscriptLine::Tool {
         name: "result".into(),
-        tool: "web_fetch".into(),
+        tool: "WebFetch".into(),
         status: String::new(),
         invocation: String::new(),
         outcome: ToolOutcome::Success,
