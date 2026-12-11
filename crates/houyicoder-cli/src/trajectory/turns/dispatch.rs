@@ -21,6 +21,10 @@ use std::mem::take;
 ///
 /// A user input opens a turn. The model-call boundary that follows stays inside
 /// it, so a prompt that needs several round trips is still one turn.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the router writes to each piece of page state it threads; grouping them would move the state boundary for one call"
+)]
 pub(in crate::trajectory) fn apply_turn_boundary(
     builder: &mut TurnBuilder,
     ev: &SessionLogEntry,
@@ -29,6 +33,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
     pending_boundary: &mut Vec<TurnBoundary>,
     last_usage: &mut Option<(String, u64)>,
     records: &mut Vec<(TrajectoryTurnKey, Vec<TrajectoryRecord>)>,
+    previous_was_compaction: bool,
 ) -> bool {
     match &ev.event {
         SessionEvent::ContextCleared { prior_turn } => {
@@ -53,7 +58,20 @@ pub(in crate::trajectory) fn apply_turn_boundary(
                 builder.push_compaction(boundary.clone());
                 builder.pending_compaction = Some(boundary);
             } else {
-                pending_boundary.push(TurnBoundary::Compacted(Box::new(boundary)));
+                // Merge consecutive between-turn compactions into one
+                // separator so two manual compacts in one gap do not stack.
+                // Only truly adjacent events merge: a step that opened and
+                // closed between them keeps each compaction its own line.
+                if previous_was_compaction
+                    && let Some(TurnBoundary::Compacted(existing)) = pending_boundary.last_mut()
+                {
+                    existing.post_tokens = boundary.post_tokens;
+                    existing.checkpoint_id = boundary.checkpoint_id;
+                    existing.at_secs = boundary.at_secs;
+                    existing.count += 1;
+                } else {
+                    pending_boundary.push(TurnBoundary::Compacted(Box::new(boundary)));
+                }
             }
         }
         // A compaction pass is not a turn call: it neither switches the turn's
@@ -279,8 +297,8 @@ fn compaction_summary(builder: &mut TurnBuilder, text: &str) -> String {
     if let Some(c) = builder.pending_compaction.take() {
         format!(
             "{} → {} · {}",
-            compact_token_str(c.pre_tokens),
-            compact_token_str(c.post_tokens),
+            format_token_count(c.pre_tokens),
+            format_token_count(c.post_tokens),
             text
         )
     } else {
@@ -288,17 +306,18 @@ fn compaction_summary(builder: &mut TurnBuilder, text: &str) -> String {
     }
 }
 
-/// Format a token count for a compaction bracket. Zero reads as a
-/// question mark rather than 0, matching the boundary line that omits the
-/// bracket when the log predates the counts.
-fn compact_token_str(tokens: u64) -> String {
+/// Format a token count the same way the TUI does, so the Level 1 timeline
+/// and the Level 1 header agree. Zero reads as a question mark.
+fn format_token_count(tokens: u64) -> String {
     if tokens == 0 {
         return "?".into();
     }
     if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}k", tokens as f64 / 1_000.0)
+        let s = format!("{:.1}m", tokens as f64 / 1_000_000.0);
+        s.replacen(".0", "", 1)
+    } else if tokens >= 1000 {
+        let s = format!("{:.1}k", tokens as f64 / 1000.0);
+        s.replacen(".0", "", 1)
     } else {
         tokens.to_string()
     }

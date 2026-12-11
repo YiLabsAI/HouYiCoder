@@ -529,10 +529,10 @@ impl SessionLogTrajectory {
     }
 
     /// Take a finished page, if one is ready. Called from a draw, so it never
-    /// blocks.
-    pub(super) fn drain(&self, state: &mut TrajectoryState, current: DurableWatermark) {
+    /// blocks. Returns true when a page landed and the view must redraw.
+    pub(super) fn drain(&self, state: &mut TrajectoryState, current: DurableWatermark) -> bool {
         let Some(pending) = state.pending.as_ref() else {
-            return;
+            return false;
         };
         match pending.rx.try_recv() {
             Ok(outcome) => {
@@ -543,7 +543,7 @@ impl SessionLogTrajectory {
                 if dispatched.epoch != current.epoch {
                     // The session was cleared while this read was in flight.
                     Self::drop_view(state);
-                    return;
+                    return false;
                 }
                 // A read that claims the end of the history must have reached
                 // it: a short page describes less than the watermark it would
@@ -557,9 +557,10 @@ impl SessionLogTrajectory {
                 };
                 if claims_end && !Self::reaches_watermark(&outcome, dispatched) {
                     Self::refuse(state, dispatched);
-                    return;
+                    return false;
                 }
-                if Self::apply_page(state, read, outcome, dispatched) {
+                let applied = Self::apply_page(state, read, outcome, dispatched);
+                if applied {
                     // Only a page the window took clears the run: a refused one
                     // is what the run is counting, so a read that keeps being
                     // refused reaches the retry budget instead of resetting it.
@@ -579,8 +580,9 @@ impl SessionLogTrajectory {
                     }
                 }
                 Self::drop_view(state);
+                applied
             }
-            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
                 // The worker went away without sending. One such read is
                 // retried rather than reported: a transient failure must not
@@ -603,6 +605,7 @@ impl SessionLogTrajectory {
                     state.failed = true;
                     state.failed_watermark = Some(dispatched);
                 }
+                true
             }
         }
     }

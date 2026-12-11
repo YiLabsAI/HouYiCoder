@@ -39,6 +39,10 @@ impl TrajectoryLog for SessionLogTrajectory {
     fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
         SessionLogTrajectory::detail(self, key)
     }
+
+    fn poll_ready(&self) -> bool {
+        SessionLogTrajectory::poll_ready(self)
+    }
 }
 
 impl SessionLogTrajectory {
@@ -362,6 +366,7 @@ impl SessionLogTrajectory {
                     state.follow_tail = true;
                     state.window_watermark = Some(tail_wm);
                     state.window_total = state.tail_total;
+                    state.auto_fill_reads = 0;
                     Self::drop_view(&mut state);
                     return;
                 }
@@ -374,6 +379,7 @@ impl SessionLogTrajectory {
         state.older_hidden = 0;
         state.follow_tail = true;
         state.window_watermark = None;
+        state.auto_fill_reads = 0;
         Self::drop_view(&mut state);
     }
 }

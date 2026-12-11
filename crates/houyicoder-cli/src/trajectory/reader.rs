@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use houyicoder_api::session::{SessionLog, TrajectoryHead};
+use houyicoder_api::session::{ChildCountBaseline, SessionLog, TrajectoryHead};
 use houyicoder_context::{EventId, SessionId};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
@@ -76,10 +76,8 @@ const MAX_READ_RETRIES: usize = 2;
 /// durable id separates the two.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DurableWatermark {
-    /// The event that began the epoch the page was read in. Two watermarks
-    /// with different epochs describe different sessions, however their counts
-    /// compare: a clear starts a new one, and a page from the old one must
-    /// never be shown.
+    /// The event that began the epoch the page was read in. A page from
+    /// another epoch must never be shown.
     epoch: Option<EventId>,
     count: usize,
     last_id: Option<EventId>,
@@ -89,19 +87,12 @@ struct DurableWatermark {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageRead {
     /// The newest turns, read backwards from the byte the log ended at when
-    /// the read was dispatched.
-    ///
-    /// The end is carried for the same reason a delta carries it: a session
-    /// that appends while the read is in flight would otherwise come back with
-    /// events past the watermark the page is applied under.
+    /// the read was dispatched. Carried so an append during the read cannot
+    /// land past the watermark the page is applied under.
     Tail { to: u64 },
     /// What the log appended between two bytes, read forward from the first.
-    ///
-    /// The end is the log size when the read was dispatched, not the size at
-    /// the moment the worker runs: a session that appends while a delta is in
-    /// flight would otherwise come back with events past the watermark the
-    /// delta is applied under, and the window would hold bytes its own
-    /// watermark does not describe.
+    /// The end is the size at dispatch, so an append during the read cannot
+    /// land past the watermark the delta is applied under.
     ///
     /// A delta is only ever taken for a window that follows the tail: a window
     /// the user walked away from counts an append as newer instead.
@@ -363,9 +354,8 @@ pub struct SessionLogTrajectory {
 }
 
 impl SessionLogTrajectory {
-    /// Build a reader over a history reader the caller already owns, so the
-    /// transcript snapshot and this view share one set of byte windows and one
-    /// route to the log's sidecar index.
+    /// Build a reader sharing the caller's history, so the snapshot and this
+    /// view share one set of byte windows.
     pub fn with_history(
         history: Arc<SessionHistory>,
         session_log: Arc<dyn SessionLog>,
@@ -387,9 +377,7 @@ impl SessionLogTrajectory {
         }
     }
 
-    /// Install a wake the reader calls after a background read lands, so the
-    /// event loop redraws without waiting for the next timer tick.
-    #[allow(dead_code)]
+    /// Install a wake the reader calls after a background read lands.
     pub fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         self.wake = Some(wake);
         self
@@ -542,10 +530,8 @@ impl SessionLogTrajectory {
 }
 
 impl SessionLogTrajectory {
-    /// The pane draws every frame, and each draw calls this. It drains the
-    /// read channel, applies a page that landed, and serves the window the pane
-    /// draws. A read is dispatched when the window needs one and none is in
-    /// flight, so the pane never blocks on disk.
+    /// The pane draws every frame. This drains the read channel, applies a
+    /// landed page, and serves the window.
     pub(crate) fn trajectory_view(&self) -> Arc<TrajectoryView> {
         let head = self.session_log.trajectory_head(self.session_id);
         let Ok(mut state) = self.state.lock() else {
@@ -575,6 +561,53 @@ impl SessionLogTrajectory {
             Self::drop_view(&mut state);
         }
         let max_turns = self.max_turns();
+        let needs_read = state.pages.is_empty()
+            || (state.window_watermark != Some(watermark) && state.follow_tail);
+        if state.pending.is_none() && needs_read {
+            let read = window_view::append_or_tail(&self.history, &state);
+            self.dispatch(&mut state, read, watermark, head.summary.total_turns);
+        }
+        // Auto-fill: when the window ends at the tail but holds too few turns
+        // to fill a viewport, chain-read older pages until it does. The cap
+        // stops a pathological session whose every turn is one page from
+        // chaining reads the user never asked for. This runs before the
+        // cached-view return so a settled frame still grows the window.
+        let total_turns = head.summary.total_turns;
+        if state.pending.is_none()
+            && state.follow_tail
+            && state.auto_fill_reads < MAX_AUTO_FILL_READS
+        {
+            let front_at_start = state
+                .pages
+                .front()
+                .is_some_and(|p| p.source.reached_epoch_start);
+            let resident_turns: usize = state.pages.iter().map(|p| p.folded_turn_count).sum();
+            if !front_at_start
+                && resident_turns < MIN_INITIAL_TURNS
+                && resident_turns < total_turns
+                && state.pages.len() < state.resident_cap()
+            {
+                // Cache-first: a page the user already walked past may be in
+                // the cache, so check before dispatching a disk read.
+                let front_start = state
+                    .pages
+                    .front()
+                    .map(|p| p.source.oldest_byte)
+                    .unwrap_or(0);
+                if let Some(cached) = state.take_cached_older(front_start) {
+                    state.pages.push_front(cached);
+                    if let Some(front) = state.pages.front_mut() {
+                        drain::recompute_child_counts(front, ChildCountBaseline::default());
+                    }
+                    drain::apply_child_baseline(&mut state);
+                    Self::drop_view(&mut state);
+                } else {
+                    let read = window_view::older_read(&self.history, &state);
+                    self.dispatch(&mut state, read, watermark, total_turns);
+                }
+                state.auto_fill_reads += 1;
+            }
+        }
         if state.pending.is_none()
             && let Some(view) = state.view.as_ref()
             && state.view_watermark == Some(watermark)
@@ -594,36 +627,6 @@ impl SessionLogTrajectory {
             state.view = Some(Arc::clone(&view));
             state.view_state = Some(TrajectoryViewState::Ready);
             return view;
-        }
-        let needs_read = state.pages.is_empty()
-            || (state.window_watermark != Some(watermark) && state.follow_tail);
-        if state.pending.is_none() && needs_read {
-            let read = window_view::append_or_tail(&self.history, &state);
-            self.dispatch(&mut state, read, watermark, head.summary.total_turns);
-        }
-        // Auto-fill: when the window ends at the tail but holds too few turns
-        // to fill a viewport, chain-read older pages until it does. The cap
-        // stops a pathological session whose every turn is one page from
-        // chaining reads the user never asked for.
-        let total_turns = head.summary.total_turns;
-        if state.pending.is_none()
-            && state.follow_tail
-            && state.auto_fill_reads < MAX_AUTO_FILL_READS
-        {
-            let front_at_start = state
-                .pages
-                .front()
-                .is_some_and(|p| p.source.reached_epoch_start);
-            let resident_turns: usize = state.pages.iter().map(|p| p.folded_turn_count).sum();
-            if !front_at_start
-                && resident_turns < MIN_INITIAL_TURNS
-                && resident_turns < total_turns
-                && state.pages.len() < state.resident_cap()
-            {
-                let read = window_view::older_read(&self.history, &state);
-                self.dispatch(&mut state, read, watermark, total_turns);
-                state.auto_fill_reads += 1;
-            }
         }
         state.max_turns = max_turns;
         let load = if state.pages.is_empty() {
@@ -653,9 +656,27 @@ impl SessionLogTrajectory {
     pub(crate) fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
         detail::detail(&self.detail, &self.state, &self.history, key, &self.wake)
     }
+
+    /// Whether a background read has landed. Non-blocking; true means redraw.
+    /// Applies the landed page here (never only peeks at it), so the draw
+    /// that follows serves the same state.
+    pub(crate) fn poll_ready(&self) -> bool {
+        let head = self.session_log.trajectory_head(self.session_id);
+        let watermark = watermark_of(&head);
+        self.state
+            .lock()
+            .is_ok_and(|mut state| self.drain(&mut state, watermark))
+    }
 }
 
 impl SessionLogTrajectory {
+    /// How many auto-fill reads this epoch has spent, so a test can assert
+    /// the window re-arms when the user returns to the tail.
+    #[cfg(test)]
+    pub(crate) fn auto_fill_reads(&self) -> usize {
+        self.state.lock().map(|s| s.auto_fill_reads).unwrap_or(0)
+    }
+
     /// Set the resident window's page cap, so a test can exercise eviction with
     /// a small window while production holds many pages.
     #[cfg(test)]

@@ -290,7 +290,7 @@ fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width:
             format!("  compacted: {}", parts.join(" · "))
         } else {
             format!(
-                "  compacted {}x: {}",
+                "  compacted {}×: {}",
                 turn.compactions.len(),
                 parts.join(" · ")
             )

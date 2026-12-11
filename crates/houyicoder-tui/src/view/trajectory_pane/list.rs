@@ -14,7 +14,7 @@ use crate::view::relative_time::{format_span_ms, session_span_label};
 // Rendering
 
 /// Render a boundary separator between turns, when the turn carried one.
-/// Only between-turn events reach this path; an in-turn compaction is
+/// Only between-turn events reach this path. An in-turn compaction is
 /// carried by the turn itself, not as a separator above the next one.
 fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
     match boundary {
@@ -155,7 +155,7 @@ fn fails_parts(t: &TrajectoryTurn) -> (String, String) {
 }
 
 /// The compaction count a turn carried, split into figure and unit. Only a
-/// turn that compacted states one; a zero would be noise on every clean row.
+/// turn that compacted states one. A zero would be noise on every clean row.
 fn compacts_parts(t: &TrajectoryTurn) -> (String, String) {
     let n = t.compactions.len();
     if n > 0 {

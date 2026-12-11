@@ -92,11 +92,9 @@ pub(super) struct TurnBuilder {
     /// Records that name a stored result, by record index, with the call id
     /// that keys the reads of that result.
     stored_results: Vec<(usize, String)>,
-    /// Reads this turn recorded, with the row each one was written to, so a
-    /// read whose result stream is known only later can still name its block.
+    /// Reads this turn recorded, with the row each was written to.
     stored_reads: Vec<(usize, StorageRead)>,
-    /// The block each stream of this turn's stored results lives in, keyed by
-    /// the name the catalog gives that stream.
+    /// The block address behind each stored stream, looked up by catalog name.
     stream_blocks: HashMap<String, String>,
     /// The per-child tool-count baseline, preserved across turns so a resumed
     /// child's later turn counts only the growth since its prior cumulative.

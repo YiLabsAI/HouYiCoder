@@ -162,6 +162,14 @@ fn test_level0_renders_turn_list() {
 struct StubLog {
     called: Arc<Mutex<bool>>,
 }
+
+impl Default for StubLog {
+    fn default() -> Self {
+        Self {
+            called: Arc::new(Mutex::new(false)),
+        }
+    }
+}
 impl TrajectoryLog for StubLog {
     fn trajectory(&self) -> Arc<TrajectoryView> {
         *self.called.lock().unwrap() = true;
@@ -1602,7 +1610,7 @@ fn test_detail_header_compactions() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        head.contains("compacted 2x"),
+        head.contains("compacted 2×"),
         "the header names the count: {head}"
     );
     assert!(
@@ -1649,4 +1657,77 @@ fn test_compacts_column() {
         !text.contains("compact"),
         "no compacts column appears when no turn compacted: {text}"
     );
+}
+
+/// The default poll_ready returns false, so a stub that does no background
+/// reads does not force redraws.
+#[test]
+fn test_poll_ready_default_false() {
+    let log = StubLog::default();
+    assert!(
+        !log.poll_ready(),
+        "a stub with no reads reports nothing ready"
+    );
+}
+
+/// A detail read for a turn wider than the byte cap is truncated, so its
+/// turn carries fewer compactions than the row the drill came from. The
+/// merge restores the row's full list, so the Level 1 header states every
+/// fold.
+#[test]
+fn test_truncated_detail_keeps_compactions() {
+    let mut row_turn = fixtures::turn(8, "wide");
+    row_turn.compactions = vec![
+        CompactedBoundary {
+            checkpoint_id: "ck-a".into(),
+            pre_tokens: 349_200,
+            post_tokens: 10_600,
+            at_secs: 0,
+            count: 1,
+        },
+        CompactedBoundary {
+            checkpoint_id: "ck-b".into(),
+            pre_tokens: 430_000,
+            post_tokens: 4_300,
+            at_secs: 0,
+            count: 1,
+        },
+    ];
+    let mut detail_turn = row_turn.clone();
+    detail_turn.compactions.clear();
+    let row = TrajectoryRow::Turn(row_turn);
+    super::merge_row_compactions(&mut detail_turn, Some(&row));
+    assert_eq!(
+        detail_turn.compactions.len(),
+        2,
+        "the row's compactions are restored"
+    );
+    assert_eq!(detail_turn.compactions[0].checkpoint_id, "ck-a");
+
+    // A detail turn that carries as many compactions as the row keeps its own
+    // list: the row only fills a gap.
+    let mut full = fixtures::turn(8, "wide");
+    full.compactions = vec![
+        CompactedBoundary {
+            checkpoint_id: "ck-x".into(),
+            pre_tokens: 1,
+            post_tokens: 0,
+            at_secs: 0,
+            count: 1,
+        },
+        CompactedBoundary {
+            checkpoint_id: "ck-y".into(),
+            pre_tokens: 2,
+            post_tokens: 0,
+            at_secs: 0,
+            count: 1,
+        },
+    ];
+    super::merge_row_compactions(&mut full, Some(&row));
+    assert_eq!(
+        full.compactions.len(),
+        2,
+        "a complete detail turn keeps its own list"
+    );
+    assert_eq!(full.compactions[0].checkpoint_id, "ck-x");
 }

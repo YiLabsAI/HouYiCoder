@@ -26,13 +26,9 @@ use turns::dispatch::apply_turn_boundary;
 use turns::dispatch::apply_turn_content;
 
 /// Which tool a call id invoked, and with what input, so a later ToolResult
-/// can be judged against the call that produced it. Built from the ToolCall
-/// events, which always precede their result in append order.
-///
-/// Borrowed from the event slice rather than owned: a tool input can be the
-/// whole payload the model sent (a write call carries the entire file body),
-/// and the index exists only during view assembly, so copying
-/// them would duplicate the session's writes for no gain.
+/// can be judged against the call that produced it. Borrowed from the event
+/// slice rather than owned: a write call carries the whole file body, and
+/// the index exists only during view assembly.
 pub(super) type CallIndex = HashMap<String, (String, Value)>;
 
 mod page_fold;
@@ -78,10 +74,9 @@ pub(super) fn preview(s: &str) -> String {
     out
 }
 
-/// Index every tool call in the stream by its call id. Done in a pass of its
-/// own rather than while walking the turns: a result is judged against the
-/// call that produced it, and the two events need not sit in the same turn,
-/// so the index must be complete before the first result is judged.
+/// Index every tool call by its call id. Its own pass, because a result and
+/// its call need not sit in the same turn, so the index must be complete
+/// before the first result is judged.
 fn index_calls(events: &[SessionLogEntry]) -> CallIndex {
     let mut calls = CallIndex::new();
     for ev in events {
@@ -304,8 +299,7 @@ struct AccTotals {
     total_out: u64,
     failures: usize,
     tool_calls: usize,
-    /// Model ids the whole log used, so the header names the session's models
-    /// rather than the window's.
+    /// Model ids the whole log used, not only the window's.
     models: HashSet<String>,
     ttfts: Vec<u64>,
     decode_samples: usize,
@@ -314,23 +308,19 @@ struct AccTotals {
     model_ms: u64,
     tool_ms: u64,
     cache_read: u64,
-    /// Which of the counts above the endpoints reported, folded across the
-    /// turns the log recorded, or None before any turn reported usage. An
-    /// option rather than the type's own default, because a fold that has
-    /// counted nothing is complete (the identity is all-reported) while a turn
-    /// written before the flags existed reads as unknown.
+    /// Which counts the endpoints reported, folded across the log. None before
+    /// any turn reported usage; a turn written before the flags existed reads
+    /// as unknown, not as the all-reported identity.
     usage_provenance: Option<UsageProvenance>,
-    /// The sum of each turn's own span, so it agrees with the turn rows and
-    /// leaves out the idle time between them. None when the log carried no
-    /// event to measure.
+    /// The sum of each turn's own span, agreeing with the turn rows. None when
+    /// the log carried no event to measure.
     duration_ms: Option<u64>,
     /// Whole-log counts, so a completeness check cannot be fooled by the page.
     usage_events: usize,
     turns: usize,
     /// What the session's delegated children spent, from the shared aggregator.
     subagent: SubagentUsage,
-    /// What the session's recaps spent, from the same per-event rule the
-    /// session summary folds with.
+    /// What the session's recaps spent.
     recap: RecapSpend,
 }
 
@@ -417,22 +407,30 @@ pub(crate) struct PageAccumulator {
     /// The number the next turn opened here carries.
     next_number: usize,
     pending_boundaries: Vec<TurnBoundary>,
-    /// The model the page's first call used, and when it landed: what the page
-    /// before this one needs to name a switch across their page boundary.
+    /// The model the page's first call used, so a switch across the page
+    /// boundary is named.
     first_usage: Option<(String, u64)>,
     /// The model the page's last call used, and when it landed.
     last_usage: Option<(String, u64)>,
-    /// The tool calls this page has seen, and the delegations they spawned.
-    ///
-    /// Carried rather than rebuilt: a read's tool result names a call that may
-    /// sit in an event the page read earlier.
+    /// The tool calls this page has seen. Carried rather than rebuilt: a
+    /// result names a call the page read earlier.
     calls: CallIndex,
     spawned: HashSet<String>,
-    /// Delegation calls a spawn has not claimed yet, in the order they were
-    /// issued.
+    /// Delegation calls a spawn has not claimed yet.
     unclaimed: Vec<String>,
     /// Each closed turn's records, for a fold that keeps them.
     records: Vec<(TrajectoryTurnKey, Vec<TrajectoryRecord>)>,
+}
+
+/// Track whether the previous event belongs to a compaction, so two adjacent
+/// compactions (split only by the summary the writer appends) merge. Any
+/// other event breaks the adjacency.
+fn next_compaction_adjacency(previous_was_compaction: bool, ev: &SessionLogEntry) -> bool {
+    match &ev.event {
+        SessionEvent::CompactionBoundary { .. } => true,
+        SessionEvent::Summary { .. } => previous_was_compaction,
+        _ => false,
+    }
 }
 
 impl PageAccumulator {
@@ -462,6 +460,7 @@ impl PageAccumulator {
                 self.open.drop_tool(&claimed);
             }
         }
+        let mut previous_was_compaction = false;
         for ev in events {
             if apply_turn_boundary(
                 &mut self.open,
@@ -471,9 +470,12 @@ impl PageAccumulator {
                 &mut self.pending_boundaries,
                 &mut self.last_usage,
                 &mut self.records,
+                previous_was_compaction,
             ) {
+                previous_was_compaction = next_compaction_adjacency(previous_was_compaction, ev);
                 continue;
             }
+            previous_was_compaction = next_compaction_adjacency(previous_was_compaction, ev);
             // A page can start mid-run, where the first event is content: the
             // turn it belongs to is opened here, so it is numbered and it takes
             // that event's id as its identity.

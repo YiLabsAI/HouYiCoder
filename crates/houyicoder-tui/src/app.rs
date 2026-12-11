@@ -8,6 +8,8 @@ pub(crate) mod frame_clock;
 mod pointer;
 pub(crate) mod wake;
 
+pub use self::wake::notify_ui_wake;
+
 pub(crate) use self::pointer::handle_mouse;
 /// The synchronized-frame markers the frame writer brackets a draw with.
 pub(crate) use houyicoder_platform::desktop::terminal::SYNC_BEGIN;

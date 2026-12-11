@@ -176,11 +176,14 @@ impl App {
         let history = self.pump_history_read();
         let scan = self.pump_scan_chunk();
         let search = self.pump_search_read();
-        // After the read pump, so a result that landed in this pass has already
-        // resolved the parked row: what is left for the chase is a row the rows
-        // on view still leave out.
         let parked = self.pump_parked_row();
-        history || scan || search || parked
+        let trajectory = self
+            .sessions
+            .persistence
+            .trajectory_log
+            .as_ref()
+            .is_some_and(|log| log.poll_ready());
+        history || scan || search || parked || trajectory
     }
 
     /// Drain the running history read without blocking and apply it when

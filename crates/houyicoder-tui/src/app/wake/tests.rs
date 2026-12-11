@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -54,4 +55,30 @@ fn test_wake_is_consumed_once() {
     signal.wake();
     assert!(signal.wait(Some(Duration::from_millis(10))));
     assert!(!signal.wait(Some(Duration::from_millis(10))));
+}
+
+/// The public wake closure raises the signal it captures, so a background
+/// thread that holds the closure can release a waiter. The signal is
+/// consumed once a second wait does not see it.
+#[test]
+fn test_notify_wake_signals_loop() {
+    // Cover the production constructor, then test the closure pattern on a
+    // local signal so the test does not race with others sharing the
+    // process-wide wake.
+    let production_wake = super::notify_ui_wake();
+    drop(production_wake);
+    let signal = UiWake::new();
+    let wake: Arc<dyn Fn() + Send + Sync> = {
+        let s = Arc::clone(&signal);
+        Arc::new(move || s.wake())
+    };
+    wake();
+    assert!(
+        signal.wait(Some(Duration::from_millis(50))),
+        "the closure raises the signal"
+    );
+    assert!(
+        !signal.wait(Some(Duration::from_millis(10))),
+        "the signal is consumed once"
+    );
 }

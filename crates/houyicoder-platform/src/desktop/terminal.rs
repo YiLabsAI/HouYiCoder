@@ -89,7 +89,7 @@ fn sync_output_for(
     let Some(program) = program else {
         return false;
     };
-    const KNOWN: [&str; 13] = [
+    const KNOWN: [&str; 14] = [
         "WezTerm",
         "ghostty",
         "iTerm.app",
@@ -103,6 +103,7 @@ fn sync_output_for(
         "foot",
         "contour",
         "rio",
+        "WarpTerminal",
     ];
     KNOWN
         .into_iter()

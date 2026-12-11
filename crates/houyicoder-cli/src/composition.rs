@@ -28,6 +28,7 @@ use houyicoder_service::lsp::LspConnections;
 use houyicoder_service::mcp::McpRuntime;
 use houyicoder_service::server::{EventSequencer, FrameCarrier, Server};
 use houyicoder_tui::agent_message::SessionMessage;
+use houyicoder_tui::app::notify_ui_wake;
 use houyicoder_tui::composition::{FrontendStartup, SessionHandoff, shared_runtime};
 use houyicoder_tui::transcript::snapshot::TranscriptSnapshot;
 use houyicoder_tui::view::export_log::ExportLog;
@@ -152,12 +153,10 @@ pub(crate) fn assemble_bundle(
         Some(Arc::new(SessionLogSnapshot::with_history(history.clone())));
     // One object backs both the /trajectory view + the /export serializer:
     // both read the same durable event stream.
-    let trajectory = Arc::new(SessionLogTrajectory::with_history(
-        history,
-        session_log.clone(),
-        session,
-        model.clone(),
-    ));
+    let trajectory = Arc::new(
+        SessionLogTrajectory::with_history(history, session_log.clone(), session, model.clone())
+            .with_wake(notify_ui_wake()),
+    );
     let trajectory_log: Option<Arc<dyn TrajectoryLog>> = Some(trajectory.clone());
     let export_log: Option<Arc<dyn ExportLog>> = Some(trajectory);
     let wire_session = WireSessionId(session.to_string());

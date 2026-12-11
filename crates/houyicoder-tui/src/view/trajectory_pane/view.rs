@@ -462,7 +462,7 @@ pub struct ModelSwitchBoundary {
 /// Facts for a compaction boundary. The token counts bracket the fold, so the
 /// row shows what it reclaimed. Both are zero on a log written before the
 /// counts were recorded. A compaction that happened inside a running model
-/// step is carried by that turn itself; one between turns is carried by the
+/// step is carried by that turn itself. One between turns is carried by the
 /// next turn's boundary_before list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CompactedBoundary {
@@ -470,7 +470,7 @@ pub struct CompactedBoundary {
     pub pre_tokens: u64,
     pub post_tokens: u64,
     pub at_secs: u64,
-    /// How many compactions this entry represents. One for a single fold;
+    /// How many compactions this entry represents. One for a single fold.
     /// merged when several between-turn compactions stack in one gap.
     pub count: u32,
 }

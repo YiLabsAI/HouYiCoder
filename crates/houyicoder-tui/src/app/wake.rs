@@ -61,5 +61,12 @@ pub(crate) fn ui_wake() -> &'static Arc<UiWake> {
     UI_WAKE.get_or_init(UiWake::new)
 }
 
+/// A wake closure a non-TUI caller can install, so a background read that
+/// lands while the agent is idle wakes the event loop without a timer tick.
+pub fn notify_ui_wake() -> Arc<dyn Fn() + Send + Sync> {
+    let wake = Arc::clone(ui_wake());
+    Arc::new(move || wake.wake())
+}
+
 #[cfg(test)]
 mod tests;

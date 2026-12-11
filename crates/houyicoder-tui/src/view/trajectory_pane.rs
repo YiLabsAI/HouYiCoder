@@ -96,6 +96,23 @@ pub trait TrajectoryLog: Send + Sync {
     /// What is known about a turn's records. A draw calls this, so it must not
     /// read the log: it serves what the read has produced so far.
     fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView>;
+
+    /// Whether a background read has landed. True means redraw.
+    fn poll_ready(&self) -> bool {
+        false
+    }
+}
+
+/// Restore a truncated detail turn's compactions from the row the drill came
+/// from. A detail read stops at the byte cap, so a turn wider than the cap
+/// carries fewer compactions than the row shows. The row's list is complete.
+fn merge_row_compactions(turn: &mut TrajectoryTurn, row: Option<&TrajectoryRow>) {
+    let Some(TrajectoryRow::Turn(row_turn)) = row else {
+        return;
+    };
+    if row_turn.compactions.len() > turn.compactions.len() {
+        turn.compactions = row_turn.compactions.clone();
+    }
 }
 
 /// Put the cursor on the turn the selection names, when the window in hand
@@ -281,10 +298,16 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     let detail = detail_for(app, drill.as_ref());
     // The turn's own facts come from the detail once it is in hand: the row it
     // came from may have left the window by then.
-    let turn = detail.turn.clone().or_else(|| match row {
+    let mut turn = detail.turn.clone().or_else(|| match row {
         Some(TrajectoryRow::Turn(turn)) => Some(turn.clone()),
         _ => None,
     });
+    // A detail read for a turn wider than the byte cap is truncated, so the
+    // detail's turn may carry fewer compactions than the row the user picked.
+    // Restore them from the row so the Level 1 header states every fold.
+    if let Some(turn) = turn.as_mut() {
+        merge_row_compactions(turn, row);
+    }
     let (header, body, footer, window) = match level {
         1 => match (turn.as_ref(), row) {
             (Some(turn), _) => detail::draw_turn_detail(turn, &detail, cursor, area, app),
