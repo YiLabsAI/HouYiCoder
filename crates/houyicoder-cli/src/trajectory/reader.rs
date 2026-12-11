@@ -355,13 +355,11 @@ pub struct SessionLogTrajectory {
     pub(crate) model: String,
     history: Arc<SessionHistory>,
     state: Mutex<TrajectoryState>,
-    /// One turn's records, read when the user drills into it. Its own state: a
-    /// page read and a detail read answer different questions and must not
-    /// cancel each other.
     detail: Mutex<TrajectoryDetailRead>,
-    /// Turns to load: one page at first, grown when the user walks past the
-    /// oldest loaded turn.
     loaded_turns: AtomicUsize,
+    /// A wake the reader calls after a background page or detail read lands,
+    /// so the event loop redraws without waiting for the next timer tick.
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl SessionLogTrajectory {
@@ -379,14 +377,22 @@ impl SessionLogTrajectory {
             session_id,
             model,
             history,
-            // The pane opens at the tail, so the first read follows it.
             state: Mutex::new(TrajectoryState {
                 follow_tail: true,
                 ..TrajectoryState::default()
             }),
             detail: Mutex::new(TrajectoryDetailRead::default()),
             loaded_turns: AtomicUsize::new(TRAJECTORY_PAGE_TURNS),
+            wake: None,
         }
+    }
+
+    /// Install a wake the reader calls after a background read lands, so the
+    /// event loop redraws without waiting for the next timer tick.
+    #[allow(dead_code)]
+    pub fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = Some(wake);
+        self
     }
 
     /// How many pages were folded from scratch, and how many events were
@@ -425,6 +431,7 @@ impl SessionLogTrajectory {
         total_turns: usize,
     ) {
         let history = self.history.clone();
+        let wake = self.wake.clone();
         let page_turns = self.max_turns();
         let epoch = dispatched.epoch;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -484,6 +491,9 @@ impl SessionLogTrajectory {
             if tx.send(page).is_err() {
                 // The reader was dropped while the page was being read, so
                 // there is nobody left to take it.
+            }
+            if let Some(wake) = &wake {
+                wake();
             }
         });
         state.pending = Some(PendingPageRead {
@@ -636,11 +646,12 @@ impl SessionLogTrajectory {
             &self.session_log,
             self.session_id,
             drill,
+            &self.wake,
         );
     }
 
     pub(crate) fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
-        detail::detail(&self.detail, &self.state, &self.history, key)
+        detail::detail(&self.detail, &self.state, &self.history, key, &self.wake)
     }
 }
 

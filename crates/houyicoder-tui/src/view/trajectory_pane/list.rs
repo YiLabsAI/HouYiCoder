@@ -13,9 +13,9 @@ use crate::view::relative_time::{format_span_ms, session_span_label};
 
 // Rendering
 
-/// Render a boundary separator between turns, when the turn carried one. The
-/// turn number is the row the boundary sits above, so a compaction during the
-/// step before it names that turn.
+/// Render a boundary separator between turns, when the turn carried one.
+/// Only between-turn events reach this path; an in-turn compaction is
+/// carried by the turn itself, not as a separator above the next one.
 fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
     match boundary {
         TurnBoundary::ContextCleared { at_secs, .. } => line(vec![sp(
@@ -78,6 +78,11 @@ const MODEL_W: usize = MODEL_NAME_W + 2;
 
 /// The gap a column leaves after its content, so two columns never touch.
 const COLUMN_GAP_W: usize = 2;
+
+/// The duration column's minimum width, so a turn whose elapsed time crosses
+/// a digit boundary (59s to 1m, 999ms to 1.0s) does not shift every column
+/// after it for a single frame.
+const DURATION_MIN_W: usize = 6;
 
 /// The part of the token cell's width that does not depend on the figures: the
 /// two keywords and the spaces that separate them from their numbers.
@@ -306,7 +311,8 @@ impl TurnColumns {
             } else {
                 None
             },
-            duration_width: max_cell_width(&turns, |t| format_span_ms(t.duration_ms)),
+            duration_width: max_cell_width(&turns, |t| format_span_ms(t.duration_ms))
+                .max(DURATION_MIN_W),
         }
     }
 

@@ -207,6 +207,7 @@ pub(super) fn request(
     session_log: &Arc<dyn SessionLog>,
     session_id: SessionId,
     drill: &TrajectoryDrill,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) {
     let Ok(mut state) = detail.lock() else {
         return;
@@ -252,7 +253,7 @@ pub(super) fn request(
         state.view = Some(Arc::new(stale_detail()));
         return;
     };
-    state.pending = Some(dispatch_read(history, drill.clone(), offset));
+    state.pending = Some(dispatch_read(history, drill.clone(), offset, wake));
 }
 
 /// Start one detail read on a worker, and hand back what to poll for it.
@@ -260,13 +261,16 @@ fn dispatch_read(
     history: &Arc<SessionHistory>,
     drill: TrajectoryDrill,
     offset: u64,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> PendingDetailRead {
     let history = Arc::clone(history);
+    let wake = wake.clone();
     let (tx, rx) = channel();
     spawn(move || {
-        // The reader may be gone; the read is bounded, so the worker finishes
-        // and its result is dropped.
         drop(tx.send(read_detail(&history, offset, &drill)));
+        if let Some(wake) = &wake {
+            wake();
+        }
     });
     PendingDetailRead { rx }
 }
@@ -277,6 +281,7 @@ pub(super) fn detail(
     pages: &Mutex<TrajectoryState>,
     history: &Arc<SessionHistory>,
     key: &TrajectoryTurnKey,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Arc<TrajectoryDetailView> {
     let Ok(mut state) = detail.lock() else {
         return Arc::new(TrajectoryDetailView::default());
@@ -317,7 +322,7 @@ pub(super) fn detail(
             if state.read_failures <= MAX_READ_RETRIES
                 && let (Some(offset), Some(drill)) = (state.anchor, state.drill.clone())
             {
-                state.pending = Some(dispatch_read(history, drill, offset));
+                state.pending = Some(dispatch_read(history, drill, offset, wake));
                 return state
                     .view
                     .clone()

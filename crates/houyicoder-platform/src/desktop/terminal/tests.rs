@@ -54,16 +54,24 @@ fn test_sync_decision_known() {
     ];
     for name in known {
         assert!(
-            caps_for(Some(String::from(name)), None, None, None, None,).sync_output,
+            caps_for(Some(String::from(name)), None, None, None, None, false).sync_output,
             "{name} recognized"
         );
     }
     assert!(
-        !caps_for(Some(String::from("unknown-term")), None, None, None, None).sync_output,
+        !caps_for(
+            Some(String::from("unknown-term")),
+            None,
+            None,
+            None,
+            None,
+            false
+        )
+        .sync_output,
         "an unknown terminal reports no sync"
     );
     assert!(
-        !caps_for(None, None, None, None, None).sync_output,
+        !caps_for(None, None, None, None, None, false).sync_output,
         "no terminal reports no sync"
     );
     assert!(
@@ -72,7 +80,8 @@ fn test_sync_decision_known() {
             Some(String::from("1")),
             None,
             None,
-            None
+            None,
+            false
         )
         .sync_output,
         "a multiplexer overrides the inner terminal"
@@ -86,15 +95,15 @@ fn test_sync_decision_known() {
 #[test]
 fn test_progress_gated() {
     assert!(
-        caps_for(None, None, None, Some(String::from("WezTerm")), None).progress_indicator,
+        caps_for(None, None, None, Some(String::from("WezTerm")), None, false).progress_indicator,
         "WezTerm reads the progress indicator"
     );
     assert!(
-        !caps_for(None, None, Some(String::from("1")), None, None).progress_indicator,
+        !caps_for(None, None, Some(String::from("1")), None, None, false).progress_indicator,
         "Windows Terminal does not read the indicator from the stream"
     );
     assert!(
-        !caps_for(None, None, None, None, None).progress_indicator,
+        !caps_for(None, None, None, None, None, false).progress_indicator,
         "an unknown terminal reports no progress"
     );
 }

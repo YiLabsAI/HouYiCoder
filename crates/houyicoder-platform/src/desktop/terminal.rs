@@ -53,6 +53,7 @@ impl TerminalCaps {
                 env_str("WT_SESSION"),
                 env_str("WezTerm"),
                 env_str("GHOSTTY_RESOURCES_DIR"),
+                env_str("VSCODE_INJECTION").is_some() || env_str("VSCODE_GIT_IPC_HANDLE").is_some(),
             )
         })
     }
@@ -72,6 +73,7 @@ fn sync_output_for(
     wt_session: Option<String>,
     wezterm: Option<String>,
     ghostty: Option<String>,
+    vscode_embedded: bool,
 ) -> bool {
     if multiplexer.is_some() {
         return false;
@@ -81,13 +83,13 @@ fn sync_output_for(
     let sync_terminals = [wt_session, wezterm, ghostty]
         .into_iter()
         .any(|v| v.is_some_and(|value| !value.is_empty()));
-    if sync_terminals {
+    if sync_terminals || vscode_embedded {
         return true;
     }
     let Some(program) = program else {
         return false;
     };
-    const KNOWN: [&str; 7] = [
+    const KNOWN: [&str; 13] = [
         "WezTerm",
         "ghostty",
         "iTerm.app",
@@ -95,6 +97,12 @@ fn sync_output_for(
         "kitty",
         "kitty.app",
         "alacritty",
+        "zed",
+        "Hyper",
+        "Tabby",
+        "foot",
+        "contour",
+        "rio",
     ];
     KNOWN
         .into_iter()
@@ -134,6 +142,7 @@ pub(crate) fn caps_for(
     wt_session: Option<String>,
     wezterm: Option<String>,
     ghostty: Option<String>,
+    vscode_embedded: bool,
 ) -> TerminalCaps {
     TerminalCaps {
         sync_output: sync_output_for(
@@ -142,6 +151,7 @@ pub(crate) fn caps_for(
             wt_session,
             wezterm.clone(),
             ghostty.clone(),
+            vscode_embedded,
         ),
         progress_indicator: progress_indicator_for(program, wezterm, ghostty),
     }
