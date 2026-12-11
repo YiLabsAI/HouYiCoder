@@ -44,6 +44,14 @@ pub(crate) const TRAJECTORY_PAGE_TURNS: usize = 100;
 /// one can still find the turn it named.
 pub(crate) const RESIDENT_PAGES: usize = 64;
 
+/// The minimum turns the window should hold after opening, so the viewport
+/// fills rather than showing the last few wide turns above empty rows.
+const MIN_INITIAL_TURNS: usize = 25;
+
+/// A safety cap on the auto-fill chain, so a session whose every turn fills
+/// a page does not chain reads the user never asked for.
+const MAX_AUTO_FILL_READS: usize = 4;
+
 /// The most pages the cache holds beyond the resident window. A page that left
 /// the window is kept here so a walk back to it does not re-read the log.
 const MAX_CACHED_PAGES: usize = 64;
@@ -217,6 +225,9 @@ struct TrajectoryState {
     /// The resident window's page cap, or zero for the production default. A
     /// test sets this to a small number to exercise eviction paths.
     max_resident_pages: usize,
+    /// How many auto-fill reads have been dispatched this epoch. Reset on a
+    /// new epoch, a truncation, or a return to tail.
+    auto_fill_reads: usize,
 }
 
 impl TrajectoryState {
@@ -241,6 +252,7 @@ impl TrajectoryState {
         self.older_hidden = 0;
         self.follow_tail = true;
         self.window_watermark = None;
+        self.auto_fill_reads = 0;
     }
 
     /// Drop the window, the cache, and the tail state if the log has been
@@ -266,6 +278,7 @@ impl TrajectoryState {
             self.older_hidden = 0;
             self.window_watermark = None;
             self.follow_tail = true;
+            self.auto_fill_reads = 0;
             // The dropped window's view goes with it. The draw path serves a
             // cached view on its watermark alone, and a truncation does not
             // move the watermark, so a kept view would answer every frame
@@ -577,6 +590,30 @@ impl SessionLogTrajectory {
         if state.pending.is_none() && needs_read {
             let read = window_view::append_or_tail(&self.history, &state);
             self.dispatch(&mut state, read, watermark, head.summary.total_turns);
+        }
+        // Auto-fill: when the window ends at the tail but holds too few turns
+        // to fill a viewport, chain-read older pages until it does. The cap
+        // stops a pathological session whose every turn is one page from
+        // chaining reads the user never asked for.
+        let total_turns = head.summary.total_turns;
+        if state.pending.is_none()
+            && state.follow_tail
+            && state.auto_fill_reads < MAX_AUTO_FILL_READS
+        {
+            let front_at_start = state
+                .pages
+                .front()
+                .is_some_and(|p| p.source.reached_epoch_start);
+            let resident_turns: usize = state.pages.iter().map(|p| p.folded_turn_count).sum();
+            if !front_at_start
+                && resident_turns < MIN_INITIAL_TURNS
+                && resident_turns < total_turns
+                && state.pages.len() < state.resident_cap()
+            {
+                let read = window_view::older_read(&self.history, &state);
+                self.dispatch(&mut state, read, watermark, total_turns);
+                state.auto_fill_reads += 1;
+            }
         }
         state.max_turns = max_turns;
         let load = if state.pages.is_empty() {

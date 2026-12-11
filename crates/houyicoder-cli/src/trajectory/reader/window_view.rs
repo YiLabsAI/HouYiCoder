@@ -253,3 +253,23 @@ pub(super) fn append_or_tail(history: &SessionHistory, state: &TrajectoryState) 
         PageRead::Tail { to: size }
     }
 }
+
+/// The read that fills the front of the window with the page before it,
+/// used by the auto-fill path that chains older reads until the viewport
+/// holds enough turns.
+pub(super) fn older_read(history: &SessionHistory, state: &TrajectoryState) -> PageRead {
+    let Some(front) = state.pages.front() else {
+        return PageRead::Tail {
+            to: history.log_size(),
+        };
+    };
+    if front.source.reached_epoch_start {
+        return PageRead::Tail {
+            to: history.log_size(),
+        };
+    }
+    match front.source.oldest_anchor {
+        Some(anchor) => PageRead::Older(anchor),
+        None => PageRead::OlderBytes(front.source.oldest_byte),
+    }
+}
