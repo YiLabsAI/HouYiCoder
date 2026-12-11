@@ -278,6 +278,44 @@ fn test_cd_grep_exit() {
     ));
 }
 
+/// A leading literal cd followed by a status print and a trailing search owns
+/// the search's no-match exit, the common agent shape where the last stage
+/// still answers rather than fails. A dynamic cd, a non-empty stderr, a pipe,
+/// or exit 2 stays a failure.
+#[test]
+fn test_cd_composite_query_exit() {
+    let no_match = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for command in [
+        "cd /ws && git rev-parse --short HEAD; grep -c EXIT= file",
+        "cd /ws && echo done; grep -c hello log.txt",
+        "cd /ws && git status; rg missing file",
+    ] {
+        assert!(
+            !tool_result_failed(&no_match, "bash", &bash(command)),
+            "trailing query owns the exit: {command}"
+        );
+    }
+    for command in [
+        "cd \"$DIR\" && git rev-parse; grep -c EXIT= file",
+        "cd /ws && git rev-parse; grep -c EXIT= file | head",
+    ] {
+        assert!(
+            tool_result_failed(&no_match, "bash", &bash(command)),
+            "dynamic cd or pipe stays a failure: {command}"
+        );
+    }
+    assert!(tool_result_failed(
+        &serde_json::json!({"success": false, "exit_code": 1, "stderr": "boom"}),
+        "bash",
+        &bash("cd /ws && git rev-parse; grep -c EXIT= file")
+    ));
+    assert!(tool_result_failed(
+        &serde_json::json!({"success": false, "exit_code": 2, "stderr": ""}),
+        "bash",
+        &bash("cd /ws && git rev-parse; grep -c EXIT= file")
+    ));
+}
+
 /// A cd that failed writes to stderr, so its exit 1 is the cd's, not a grep
 /// no-match: the call is a failure.
 #[test]

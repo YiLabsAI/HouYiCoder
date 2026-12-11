@@ -19,7 +19,7 @@ pub(super) fn unknown_task(id: BackgroundTaskId) -> ResponsePayload {
 /// Whether a request can be answered while a turn runs: it only reads
 /// state, or it writes state the running turn does not read, so handling it
 /// now cannot race the turn.
-pub(super) fn does_not_wait_for_turn(payload: &FrontendRequest) -> bool {
+pub(super) fn skips_turn_wait(payload: &FrontendRequest) -> bool {
     matches!(
         payload,
         FrontendRequest::Status

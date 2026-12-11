@@ -625,6 +625,34 @@ fn test_plain_push_is_glance() {
         "a plain push still asks softly"
     );
     assert_eq!(tier_of(&push), Some(RiskTier::Glance));
+    // An agent habitually pipes a push through a read-only consumer or echoes
+    // its exit, so the push stays the plain single append it is. A second
+    // effectful or network stage still holds the whole command at confirm.
+    for command in [
+        "git push origin dev 2>&1 | tail -10",
+        "git push origin dev | head -3",
+        "cd /repo && git push origin dev 2>&1 | tail -10",
+        "git push origin dev; echo \"EXIT=$?\"",
+    ] {
+        let decision = g.decide(&bash_req(command));
+        assert_eq!(
+            tier_of(&decision),
+            Some(RiskTier::Glance),
+            "a push joined to read-only output stays a glance: {command}"
+        );
+    }
+    for command in [
+        "git push origin dev; rm -rf /tmp/x",
+        "git push origin dev; git fetch origin",
+        "git push --force origin dev | tail -3",
+    ] {
+        let decision = g.decide(&bash_req(command));
+        assert_eq!(
+            tier_of(&decision),
+            Some(RiskTier::Confirm),
+            "a second effectful or destructive stage holds at confirm: {command}"
+        );
+    }
     for command in [
         "git push /tmp/local.git main",
         "git push ./relative.git main",

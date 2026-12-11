@@ -284,7 +284,7 @@ fn test_nested_git_path_triggers() {
 /// braced spelling and the shared temp root are scratch too; a global or
 /// explicit-file scope still writes.
 #[test]
-fn test_scratch_git_config_absorbed() {
+fn test_scratch_git_config_waived() {
     for command in [
         "cd $TMPDIR/repo && git config user.name foo",
         "cd ${TMPDIR}/repo && git config user.name foo",

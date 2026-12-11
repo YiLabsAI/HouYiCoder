@@ -93,7 +93,7 @@ pub(crate) fn writes_git_config(content: &str) -> bool {
             continue;
         }
         let scratch = matches!(cwd, TempCwd::Inside(_)) || literal_temp;
-        if scratch && scratch_local_git_config(&refs) {
+        if scratch && sets_scratch_identity(&refs) {
             continue;
         }
         return true;
@@ -142,7 +142,7 @@ fn git_subcommand_in(step: &str) -> Option<(String, Vec<String>)> {
 /// Whether a git config write only sets a local user identity and names no
 /// scope, transport, credential, or remote-url key. Such a setting touches
 /// nothing but the repository it runs in, so a scratch temp repo absorbs it.
-fn scratch_local_git_config(args: &[&str]) -> bool {
+fn sets_scratch_identity(args: &[&str]) -> bool {
     // A global, system, or explicit-file scope reaches configuration outside
     // the working tree, so it is never scratch-local.
     for arg in args {

@@ -75,21 +75,21 @@ async fn test_path_refuses_dirty_tree() {
 /// A path that no longer resolves is a de-registered shell, and the sweep
 /// reaches it even though this session is not inside it.
 #[tokio::test]
-async fn test_path_sweeps_residual_shell() {
-    let repo = make_repo("path-residual");
+async fn test_path_sweeps_leftover() {
+    let repo = make_repo("path-leftover");
     let (controller, _store, _cwd) = test_controller(&repo, 0);
-    let shell = repo.join(".houyicoder").join("worktrees").join("shell-1");
-    create_dir_all(shell.join(".claude")).expect("shell dirs");
+    let leftover = repo.join(".houyicoder").join("worktrees").join("slot-1");
+    create_dir_all(leftover.join(".claude")).expect("leftover dirs");
     write(
-        shell.join(".claude").join("settings.json"),
+        leftover.join(".claude").join("settings.json"),
         b"{\"model\":\"x\"}",
     )
-    .expect("scaffold settings");
+    .expect("control-plane settings");
     controller
-        .remove_at_path(&shell, false)
+        .remove_at_path(&leftover, false)
         .await
-        .expect("sweep a settings-only shell");
-    assert!(!shell.exists(), "the shell is gone");
+        .expect("sweep a settings-only leftover");
+    assert!(!leftover.exists(), "the leftover is gone");
     remove_dir_all(&repo).ok();
 }
 

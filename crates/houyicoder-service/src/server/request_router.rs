@@ -8,7 +8,7 @@ use houyicoder_protocol::frontend::model::EffectiveFrom;
 use houyicoder_protocol::frontend::{BackgroundTaskId, FrontendRequest, SessionId};
 
 use routing::direct_shell_refusal;
-use routing::does_not_wait_for_turn;
+use routing::skips_turn_wait;
 use routing::unknown_task;
 
 use super::lsp_handler;
@@ -660,7 +660,7 @@ impl Server {
                         .await,
                 );
             }
-            payload if does_not_wait_for_turn(&payload) => {
+            payload if skips_turn_wait(&payload) => {
                 if let Err(e) = self.dispatch_query(io, req_id, payload).await {
                     drop(
                         self.send_response(io, req_id, ResponsePayload::Error(e))

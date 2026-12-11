@@ -183,7 +183,7 @@ pub fn capture_reward_snapshot_with_keys(
         }
         snap.retry_after_error = t.retry_after_error();
         let mut collisions: Vec<FailureCollision> = t
-            .collision_hotspots()
+            .failure_collisions()
             .iter()
             .map(|(sig, count)| FailureCollision {
                 tool: sig.tool.clone(),

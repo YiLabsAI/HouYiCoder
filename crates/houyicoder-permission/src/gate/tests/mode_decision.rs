@@ -147,6 +147,42 @@ fn test_manual_secret_read_asks() {
     }
 }
 
+/// A search pattern is inert text, so masking it must never hide the file the
+/// search reads. A credential path used as a search target keeps the question
+/// under every spelling that supplies the pattern, while a marker spelled only
+/// inside the pattern reads no file and must not raise a question.
+#[test]
+fn test_search_masks_only_pattern() {
+    let g = DefaultModeGate::with_mode(PermissionMode::Auto);
+    for command in [
+        "grep --regexp=root ~/.ssh/id_rsa",
+        "grep -eroot ~/.ssh/id_rsa",
+        "grep -rnefoo ~/.ssh/id_rsa",
+        "rg --regexp=key ~/.ssh/id_rsa",
+        "rg -ekey ~/.aws/credentials",
+        "grep root ~/.ssh/id_rsa",
+        "rg --pre=~/.claude/hooks/x.sh foo a.rs",
+        "grep --exclude-from=~/.ssh/id_rsa foo a.rs",
+    ] {
+        assert_eq!(
+            g.decide(&bash_req(command)).outcome(),
+            Outcome::Ask,
+            "reads a credential: {command}"
+        );
+    }
+    for command in [
+        "grep -A 3 '.ssh' crates/foo.rs",
+        "grep -rnA 3 '.ssh' crates/foo.rs",
+        "rg -g '*.rs' '.ssh' crates/foo.rs",
+        "grep -rn '\\.ssh\\|' crates | head -20",
+    ] {
+        assert!(
+            !matches!(g.decide(&bash_req(command)).outcome(), Outcome::Ask),
+            "pattern only, reads no credential: {command}"
+        );
+    }
+}
+
 /// A command that changes something is not covered by the waiver, whether it
 /// writes a file, records a commit, or redirects a reader's output.
 #[test]

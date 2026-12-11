@@ -43,6 +43,7 @@ mod egress;
 mod gate;
 mod git_safety;
 mod guarded_tool;
+mod invocation;
 mod metrics;
 mod mode;
 mod pipeline;

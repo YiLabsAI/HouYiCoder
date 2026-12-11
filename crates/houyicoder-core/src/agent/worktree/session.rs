@@ -31,10 +31,10 @@ use std::process::Stdio;
 
 mod removal;
 
+pub use removal::remove_clean_target;
 pub use removal::remove_clean_worktree;
 pub use removal::remove_previewed_worktree;
 pub use removal::remove_target;
-pub use removal::remove_target_clean;
 pub use removal::remove_target_previewed;
 pub use removal::remove_worktree;
 
@@ -125,16 +125,17 @@ pub enum WorktreeError {
     /// record is the count a caller reports, and the only thing that overrides
     /// it is an explicit acceptance of loss.
     Dirty { path: PathBuf, reason: String },
-    /// The directory is not a de-registered shell this product may sweep. It
+    /// The directory is not a de-registered worktree leftover this product may
+    /// sweep. It
     /// is a live tree Git still registers, the main working tree, or a
     /// directory outside the managed slots, so removing it is not the sweep's
     /// to do and nothing was removed.
-    NotResidual { path: PathBuf, reason: String },
+    NotLeftover { path: PathBuf, reason: String },
     /// A de-registered directory still holds entries past the control-plane
-    /// scaffolding a shell keeps, so it is not a shell and nothing was removed.
+    /// settings a leftover keeps, so it is not a leftover and nothing was removed.
     /// A caller that accepts the loss clears it, and the reason names what is
     /// there so the choice is informed.
-    ResidualNotEmpty { path: PathBuf, reason: String },
+    LeftoverNotEmpty { path: PathBuf, reason: String },
 }
 
 impl Display for WorktreeError {
@@ -219,12 +220,12 @@ impl Display for WorktreeError {
                 "{} still holds work this removal will not throw away without an explicit acceptance of loss: {reason}. Nothing was removed; re-invoke with discard_changes=true to discard it, or clean it and try again",
                 path.display()
             ),
-            Self::NotResidual { path, reason } => write!(
+            Self::NotLeftover { path, reason } => write!(
                 f,
                 "{} is not a de-registered shell this tool sweeps: {reason}. Nothing was removed; a live worktree is removed by the session inside it, and Git's own listing is where a tree this product did not register is established",
                 path.display()
             ),
-            Self::ResidualNotEmpty { path, reason } => write!(
+            Self::LeftoverNotEmpty { path, reason } => write!(
                 f,
                 "{} is a de-registered directory but not an empty shell: {reason}. Nothing was removed; re-invoke with discard_changes=true to clear it, or remove what it holds",
                 path.display()

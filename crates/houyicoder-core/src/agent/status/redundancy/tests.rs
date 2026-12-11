@@ -225,7 +225,7 @@ fn test_collision_single() {
     let out = json!({"error": "No such file or directory", "not_run": false});
     t.record_failure("bash", &json!({"command": "cat missing"}), &out, true);
     assert_eq!(t.collision_peak(), 0);
-    assert!(t.collision_hotspots().is_empty());
+    assert!(t.failure_collisions().is_empty());
 }
 
 /// Two same-class failures with no success between them reach the threshold and
@@ -238,7 +238,7 @@ fn test_collision_repeat() {
     t.record_failure("bash", &input, &out, true);
     t.record_failure("bash", &input, &out, true);
     assert_eq!(t.collision_peak(), 2);
-    assert_eq!(t.collision_hotspots().len(), 1);
+    assert_eq!(t.failure_collisions().len(), 1);
 }
 
 /// A success between two failures breaks the run: the second failure starts a
@@ -283,7 +283,7 @@ fn test_collision_hook_rule() {
     t.record_failure("write", &json!({"path": "a.rs"}), &out, true);
     t.record_failure("write", &json!({"path": "b.rs"}), &out, true);
     assert_eq!(t.collision_peak(), 2);
-    let sig = t.collision_hotspots().keys().next().expect("one hotspot");
+    let sig = t.failure_collisions().keys().next().expect("one collision");
     assert_eq!(sig.class, "comment block too dense");
     assert!(sig.target.contains("comment block too dense"));
 }
@@ -327,7 +327,7 @@ fn test_failure_class_markers() {
     ];
     for (text, expected) in cases {
         let out = json!({ "error": text });
-        let sig = classify_failure("bash", &json!({"command": "x"}), &out)
+        let sig = failure_signature("bash", &json!({"command": "x"}), &out)
             .expect("a plain error is avoidable");
         assert_eq!(sig.class, expected, "for text {text:?}");
     }
@@ -341,7 +341,7 @@ fn test_failure_hook_and_fallback() {
         "error": "blocked by hook: comment block too dense",
         "refused": { "by": "hook", "verdict": "policy" }
     });
-    let sig = classify_failure("edit", &json!({"file_path": "a.rs"}), &hook)
+    let sig = failure_signature("edit", &json!({"file_path": "a.rs"}), &hook)
         .expect("a hook refusal is avoidable");
     assert_eq!(sig.target, "comment block too dense");
 
@@ -349,19 +349,19 @@ fn test_failure_hook_and_fallback() {
         "error": "hook feedback: reformat the import",
         "refused": { "by": "hook", "verdict": "feedback" }
     });
-    let sig = classify_failure("edit", &json!({"file_path": "a.rs"}), &feedback)
+    let sig = failure_signature("edit", &json!({"file_path": "a.rs"}), &feedback)
         .expect("hook feedback is avoidable");
     assert_eq!(sig.target, "reformat the import");
 
     // A non-hook refusal with no known marker falls back to a named class.
     let other = json!({ "error": "something odd", "refused": { "by": "gate" } });
-    let sig = classify_failure("bash", &json!({"command": "x"}), &other)
+    let sig = failure_signature("bash", &json!({"command": "x"}), &other)
         .expect("a gate refusal is avoidable");
     assert_eq!(sig.class, "refused:gate");
 
     // A plain error with no marker falls to the generic class.
     let plain = json!({ "error": "boom" });
-    let sig = classify_failure("bash", &json!({"command": "x"}), &plain)
+    let sig = failure_signature("bash", &json!({"command": "x"}), &plain)
         .expect("a plain error is avoidable");
     assert_eq!(sig.class, "execution-error");
 }

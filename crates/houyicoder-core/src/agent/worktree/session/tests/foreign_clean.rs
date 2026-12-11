@@ -16,7 +16,7 @@ fn test_refuses_main_checkout() {
     let repo = make_repo("foreign-main");
     let target = resolve_target(&repo, &repo).expect("resolve the repository itself");
 
-    let error = remove_target_clean(&repo, &target).expect_err("the main tree is not removable");
+    let error = remove_clean_target(&repo, &target).expect_err("the main tree is not removable");
 
     assert!(
         matches!(error, WorktreeError::MainCheckout { .. }),
@@ -52,7 +52,7 @@ fn test_removes_clean_foreign_tree() {
     let path = add_foreign(&repo, "theirs");
     let target = resolve_target(&repo, &path).expect("resolve the tree");
 
-    remove_target_clean(&repo, &target).expect("a clean foreign tree is removed");
+    remove_clean_target(&repo, &target).expect("a clean foreign tree is removed");
 
     assert!(!path.exists(), "the directory is gone");
     assert!(
@@ -69,7 +69,7 @@ fn test_refuses_dirty_foreign_tree() {
     write(path.join("draft.txt"), "work").expect("uncommitted file");
     let target = resolve_target(&repo, &path).expect("resolve the tree");
 
-    match remove_target_clean(&repo, &target) {
+    match remove_clean_target(&repo, &target) {
         Err(WorktreeError::Dirty { reason, .. }) => {
             assert!(
                 reason.contains("untracked"),
@@ -95,7 +95,7 @@ fn test_refuses_unmerged_foreign_tree() {
     run_git(&path, &["commit", "-m", "feature"]).expect("commit on the tree branch");
     let target = resolve_target(&repo, &path).expect("resolve the tree");
 
-    match remove_target_clean(&repo, &target) {
+    match remove_clean_target(&repo, &target) {
         Err(WorktreeError::Dirty { reason, .. }) => {
             assert!(
                 reason.contains("commit"),

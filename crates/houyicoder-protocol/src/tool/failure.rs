@@ -11,7 +11,7 @@
 
 use serde_json::Value;
 
-use super::bash_command::simple_command_word;
+use super::bash_command::{has_top_level_pipe, simple_command_word, split_top_level_stages};
 
 /// How much of a command a fold keeps for the failure rule. One entry exists
 /// per call still awaiting its result, so a command carrying a long body must
@@ -127,8 +127,18 @@ fn command_succeeded(command: &str, exit_code: i64, stderr_empty: bool) -> bool 
     if !stderr_empty {
         return false;
     }
-    command_after_cd(command).is_some_and(|tail| exit_is_semantic_success(tail, exit_code))
-        || trailing_query_succeeded(command, exit_code)
+    // Empty stderr means the leading literal cd succeeded, so the rest of the
+    // chain owns the exit and is judged by its trailing query exactly as a
+    // chain with no cd is. A cd into a missing directory would have written to
+    // stderr, so this branch never hides that failure.
+    if let Some(tail) = command_after_cd(command) {
+        return exit_is_semantic_success(tail, exit_code)
+            || trailing_query_succeeded(tail, exit_code);
+    }
+    if contains_cd_stage(command) {
+        return false;
+    }
+    trailing_query_succeeded(command, exit_code)
 }
 
 /// Whether the result carries no stderr text, the condition under which a
@@ -168,7 +178,7 @@ fn command_after_cd(command: &str) -> Option<&str> {
 /// command_succeeded, a chain like a status print followed by a search that
 /// found nothing counts as the search's own verdict, not a failure.
 fn trailing_query_succeeded(command: &str, exit_code: i64) -> bool {
-    if top_level_contains_pipe(command) || contains_cd_stage(command) {
+    if has_top_level_pipe(command) || contains_cd_stage(command) {
         return false;
     }
     let Some(tail) = last_chain_stage(command) else {
@@ -184,31 +194,9 @@ fn trailing_query_succeeded(command: &str, exit_code: i64) -> bool {
 /// not proof the search ran where the caller meant. A chain with no cd stage
 /// carries no such ambiguity, so its trailing query's exit is its own verdict.
 fn contains_cd_stage(command: &str) -> bool {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut start = 0;
-    let bytes = command.as_bytes();
-    let mut i = 0;
-    let mut stages: Vec<&str> = Vec::new();
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b'&' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'&') => {
-                stages.push(&command[start..i]);
-                i += 2;
-                start = i;
-                continue;
-            }
-            b';' if !in_single && !in_double => {
-                stages.push(&command[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    stages.push(&command[start..]);
+    let Some(stages) = split_top_level_stages(command) else {
+        return true;
+    };
     stages
         .iter()
         .any(|stage| stage.split_whitespace().next() == Some("cd"))
@@ -219,54 +207,15 @@ fn contains_cd_stage(command: &str) -> bool {
 /// quote. A separator inside quotes does not count, so a path or pattern
 /// carrying its own punctuation stays one stage.
 fn last_chain_stage(command: &str) -> Option<&str> {
-    let bytes = command.as_bytes();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut split_at = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b'\n' if !in_single && !in_double => return None,
-            b'&' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'&') => {
-                split_at = Some(i + 2);
-                i += 2;
-                continue;
-            }
-            b';' if !in_single && !in_double => {
-                split_at = Some(i + 1);
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if in_single || in_double {
+    let stages = split_top_level_stages(command)?;
+    if stages.len() < 2 {
         return None;
     }
-    let at = split_at?;
-    let tail = command[at..].trim();
-    if tail.is_empty() || tail.contains(['&', ';']) {
+    let tail = stages.last()?.trim();
+    if tail.is_empty() || tail.contains('&') {
         return None;
     }
     Some(tail)
-}
-
-/// Whether a pipe operator appears outside quotes. A pipeline is excluded from
-/// the trailing-query check because its exit code, though the last stage's,
-/// can be caused by any upstream stage.
-fn top_level_contains_pipe(command: &str) -> bool {
-    let mut in_single = false;
-    let mut in_double = false;
-    for b in command.bytes() {
-        match b {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b'|' if !in_single && !in_double => return true,
-            _ => {}
-        }
-    }
-    false
 }
 
 /// Split a command at its first and operator outside quoted text, so a path

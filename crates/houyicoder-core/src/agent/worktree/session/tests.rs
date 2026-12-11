@@ -756,14 +756,14 @@ fn test_errors_name_the_failure() {
             "will not throw away without an explicit acceptance of loss: 1 untracked file(s)",
         ),
         (
-            WorktreeError::NotResidual {
+            WorktreeError::NotLeftover {
                 path: path.clone(),
                 reason: "Git still lists it as a worktree".into(),
             },
             "is not a de-registered shell this tool sweeps: Git still lists it as a worktree",
         ),
         (
-            WorktreeError::ResidualNotEmpty {
+            WorktreeError::LeftoverNotEmpty {
                 path: path.clone(),
                 reason: "notes.txt is not a control-plane setting".into(),
             },

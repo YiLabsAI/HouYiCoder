@@ -149,10 +149,10 @@ async fn test_named_remove_keeps_work() {
     drop(remove_dir_all(&repo));
 }
 
-/// The schema advertises the path key so a caller can name a tree it is not
-/// inside, which is the de-registered shell the model cannot otherwise reach.
+/// The schema includes the path key so a caller can name a tree it is not
+/// inside, which is the de-registered leftover the model cannot otherwise reach.
 #[test]
-fn test_schema_advertises_path() {
+fn test_schema_includes_path() {
     let repo = make_repo(93);
     let (controller, _store, _cwd) = test_controller(&repo, 0);
     let tool = ExitWorktreeTool::new(controller);
@@ -164,16 +164,16 @@ fn test_schema_advertises_path() {
     drop(remove_dir_all(&repo));
 }
 
-/// A path names a de-registered shell the session is not inside, so the tool
-/// sweeps it through the host. This is the one route that reaches a shell a
-/// sandboxed delete left behind, because a shell removal the agent runs itself
-/// is stopped by the fence at the protected settings file.
+/// A path names a de-registered leftover the session is not inside, so the tool
+/// sweeps it through the host. This is the one route that reaches a directory a
+/// sandboxed delete left behind, because a leftover removal the agent runs
+/// itself is stopped by the fence at the protected settings file.
 #[tokio::test]
-async fn test_path_removes_residual_shell() {
+async fn test_path_removes_leftover() {
     let repo = make_repo(96);
     let (controller, _store, _cwd) = test_controller(&repo, 0);
-    let shell = repo.join(".claude").join("worktrees").join("residue");
-    let control = shell.join(".claude");
+    let leftover = repo.join(".claude").join("worktrees").join("residue");
+    let control = leftover.join(".claude");
     create_dir_all(&control).expect("control dir");
     write(control.join("settings.json"), "{}").expect("settings file");
 
@@ -181,12 +181,12 @@ async fn test_path_removes_residual_shell() {
     let out = tool
         .execute(
             ToolCtx::new("call").with_session(SessionId::new()),
-            json!({"action": "remove", "path": shell.to_string_lossy()}),
+            json!({"action": "remove", "path": leftover.to_string_lossy()}),
         )
         .await
-        .expect("the host sweeps the shell");
+        .expect("the host sweeps the leftover");
     assert_eq!(out["action"], "remove");
-    assert!(!shell.exists(), "the shell directory is gone");
+    assert!(!leftover.exists(), "the leftover directory is gone");
     drop(remove_dir_all(&repo));
 }
 

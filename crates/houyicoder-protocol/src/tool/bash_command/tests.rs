@@ -40,3 +40,23 @@ fn test_empty_is_none() {
     assert_eq!(simple_command_word(""), None);
     assert_eq!(simple_command_word("   "), None);
 }
+
+/// A separator inside quotes stays within its stage, and a line break or an
+/// unbalanced quote yields None.
+#[test]
+fn test_split_keeps_quoted_separator() {
+    assert_eq!(
+        split_top_level_stages("cd a && echo 'x;y' ; grep z"),
+        Some(vec!["cd a ", " echo 'x;y' ", " grep z"])
+    );
+    assert_eq!(split_top_level_stages("a && b\nc"), None);
+    assert_eq!(split_top_level_stages("echo 'open"), None);
+}
+
+/// A pipe is not a stage separator, and a quoted pipe is not a pipe.
+#[test]
+fn test_pipe_only_outside_quotes() {
+    assert!(has_top_level_pipe("a | b"));
+    assert!(!has_top_level_pipe("echo 'a|b'"));
+    assert!(!has_top_level_pipe("a && b"));
+}

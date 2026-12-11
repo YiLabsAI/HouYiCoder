@@ -42,7 +42,7 @@ use std::iter::once;
 /// file path, the hook rule, or the command's leading shape), and the error
 /// class. A run of the same signature with no intervening success is the agent
 /// repeating a decision that already failed, which is the reward signal the
-/// dream mines. See classify_failure.
+/// dream mines. See failure_signature.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FailureSignature {
     pub tool: String,
@@ -144,7 +144,7 @@ pub struct RedundancyTracker {
     collision_peak: u32,
     /// Signatures that reached the collision threshold, with their counts, for
     /// the reward snapshot to render.
-    collision_hotspots: HashMap<FailureSignature, u32>,
+    failure_collisions: HashMap<FailureSignature, u32>,
 }
 
 impl Default for RedundancyTracker {
@@ -166,7 +166,7 @@ impl RedundancyTracker {
             collision_run: None,
             collision_count: 0,
             collision_peak: 0,
-            collision_hotspots: HashMap::new(),
+            failure_collisions: HashMap::new(),
         }
     }
 
@@ -298,7 +298,7 @@ impl RedundancyTracker {
             self.collision_count = 0;
             return;
         }
-        let Some(sig) = classify_failure(tool_name, input, outcome) else {
+        let Some(sig) = failure_signature(tool_name, input, outcome) else {
             // A refusal the user issued, or an interruption, ends the run: it
             // is not an avoidable mistake the agent can learn around.
             self.collision_run = None;
@@ -313,7 +313,7 @@ impl RedundancyTracker {
         }
         if self.collision_count >= FailureSignature::COLLISION_THRESHOLD {
             self.collision_peak = self.collision_peak.max(self.collision_count);
-            self.collision_hotspots.insert(sig, self.collision_count);
+            self.failure_collisions.insert(sig, self.collision_count);
         }
     }
 
@@ -323,11 +323,11 @@ impl RedundancyTracker {
         self.collision_peak
     }
 
-    /// The signature hotspots that reached the collision threshold, for the
+    /// The signatures that reached the collision threshold, for the
     /// reward snapshot to render into the dream prompt. The peak run length is
     /// the count stored with each signature.
-    pub fn collision_hotspots(&self) -> &HashMap<FailureSignature, u32> {
-        &self.collision_hotspots
+    pub fn failure_collisions(&self) -> &HashMap<FailureSignature, u32> {
+        &self.failure_collisions
     }
 
     /// Build a RedundantCall, cap its preview, push to the ring (drop oldest
@@ -393,7 +393,7 @@ impl RedundancyTracker {
 /// on its leading word. The error class is the first stable marker in the
 /// message, so "No such file" collides with "No such file" but not with the
 /// permission rule.
-fn classify_failure(tool_name: &str, input: &Value, outcome: &Value) -> Option<FailureSignature> {
+fn failure_signature(tool_name: &str, input: &Value, outcome: &Value) -> Option<FailureSignature> {
     let refused = outcome.get("refused");
     let refused_by = refused
         .and_then(|r| r.get("by"))
@@ -446,13 +446,36 @@ fn input_target(tool_name: &str, input: &Value) -> String {
 
 /// The hook rule a refusal names, taken from the reason text after the
 /// leading "blocked by hook:" or "hook feedback:" framing. The rule wording is
-/// stable across commands, so two blocks on one rule collide.
+/// stable across commands, so two blocks on one rule collide. A rule message
+/// may quote dynamic detail such as a line count or a byte offset; that
+/// detail differs between two attempts at the same rule, so it is normalized
+/// away and only the stable rule phrase is kept as the target.
 fn hook_rule_target(text: &str) -> Option<String> {
     let rest = text
         .strip_prefix("blocked by hook: ")
         .or_else(|| text.strip_prefix("hook feedback: "))
         .or_else(|| text.strip_prefix("hook asks: "))?;
-    Some(rest.trim().to_string())
+    Some(normalize_rule_phrase(rest))
+}
+
+/// Collapse the dynamic parts of a rule message so two attempts at one rule
+/// key the same target. Digits, quoted spans, and parenthesized ranges all
+/// vary between attempts (a ten-line block versus a nine-line block), so they
+/// are dropped, leaving the rule's own wording.
+fn normalize_rule_phrase(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0_i32;
+    for ch in text.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = (depth - 1).max(0),
+            '"' | '\'' => {}
+            _ if depth > 0 => {}
+            c if c.is_ascii_digit() => {}
+            c => out.push(c),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The first stable error marker in a failure message, so same-class failures
@@ -461,6 +484,7 @@ fn hook_rule_target(text: &str) -> Option<String> {
 fn error_class(text: &str, refused_by: &str) -> String {
     const MARKERS: &[&str] = &[
         "comment block too dense",
+        "exceeds the cap",
         "test name",
         "deep qualified path",
         "path escapes workspace",

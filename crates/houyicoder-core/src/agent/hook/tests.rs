@@ -12,9 +12,14 @@ use super::CompactTrigger;
 use super::ToolResult;
 use super::event::TaskId;
 use crate::agent::ToolRegistry;
+use crate::agent::memory::reward_snapshot::capture_reward_snapshot;
+use crate::agent::resolve::ToolCallPlan;
 use crate::agent::tests::runner_with;
+use crate::agent::tool::StubTool;
 use crate::provider::test_support::FakeProvider;
 use houyicoder_api::agent_event::{AgentEventHandlers, UserNoticeEvent};
+use houyicoder_api::tool::Tool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
@@ -882,6 +887,64 @@ fn test_error_variants_construct() {
         };
     }
     assert_eq!(errs.len(), 7);
+}
+
+/// Two rounds of the same hook rule, refused through the real PreToolUse gate,
+/// must reach the redundancy tracker the reward dream reads. A block never
+/// executes, so the executed-call path never sees it; only feeding the gate's
+/// own refusal closes the loop. The second round quotes a different line count
+/// to prove the signature normalizes that detail rather than matching raw text.
+#[tokio::test]
+async fn test_block_feeds_dream_gate() {
+    struct CountingHook {
+        calls: AtomicUsize,
+    }
+    impl Hook for CountingHook {
+        fn name(&self) -> &str {
+            "counting"
+        }
+        fn events(&self) -> &[HookEvent] {
+            &[HookEvent::PreToolUse]
+        }
+        fn evaluate(&self, _ctx: &HookContext) -> Result<HookVerdict, HookError> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            let lines = 10 - n;
+            Ok(HookVerdict::Deny(format!(
+                "comment block of {lines} lines (lines 1-{lines}) exceeds the cap"
+            )))
+        }
+        fn source(&self) -> HookSource {
+            HookSource::User
+        }
+    }
+    let reg = Arc::new(HookRegistry::with_policy(HookPolicy::AllEnabled));
+    reg.register(Arc::new(CountingHook {
+        calls: AtomicUsize::new(0),
+    }));
+    let runner = runner_with(Arc::new(FakeProvider::text("ok")), ToolRegistry::new())
+        .with_hooks(reg.clone());
+    let tool: Arc<dyn Tool> = Arc::new(StubTool::new("write"));
+    for _ in 0..2 {
+        let mut plans = vec![ToolCallPlan::new(
+            "call_1".into(),
+            tool.clone(),
+            serde_json::json!({"file_path": "a.rs"}),
+        )];
+        let blocked = runner
+            .run_pre_tool_use_gate(SessionId::new(), &mut plans)
+            .await;
+        assert_eq!(blocked.len(), 1, "the round is refused");
+    }
+    let snapshot = capture_reward_snapshot(&runner.observability, &runner.redundancy);
+    assert!(
+        snapshot.collision_peak >= 2,
+        "two same-rule blocks collide into one signature, peak {}",
+        snapshot.collision_peak
+    );
+    assert!(
+        !snapshot.failure_collisions.is_empty(),
+        "the collision reaches the reward snapshot the dream reads"
+    );
 }
 
 mod verdict;

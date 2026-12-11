@@ -478,9 +478,9 @@ impl DreamRunner {
             .lock()
             .expect("consumed collisions");
         let reward_ready = reward.is_some_and(|r| {
-            !r.failures.is_empty()
-                && (r.retry_after_error.saturating_sub(consumed) >= REWARD_DREAM_RETRY_THRESHOLD
-                    || r.collision_peak > consumed_collisions)
+            (!r.failures.is_empty()
+                && r.retry_after_error.saturating_sub(consumed) >= REWARD_DREAM_RETRY_THRESHOLD)
+                || (!r.failure_collisions.is_empty() && r.collision_peak > consumed_collisions)
         });
         let gate_msg = format!(
             "retry_after_error={} fails={} redundant={} new={} elapsed={} base={} early={} reward_ready={}",

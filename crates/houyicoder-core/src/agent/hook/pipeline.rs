@@ -216,6 +216,13 @@ impl Runner {
             };
             if allow {
                 kept.push(plan);
+            } else if let Some((_, output)) = blocked.last() {
+                // A block is the learnable event the reward dream looks for, but
+                // it never executes, so it bypasses record_result and would
+                // otherwise reach no failure tracker. Feed it here while the
+                // call's own input is still in hand. A user refusal is dropped
+                // later, so only hook-driven blocks collide.
+                self.record_redundancy(&tool_name, &plan.input, true, output);
             }
         }
         *plans = kept;

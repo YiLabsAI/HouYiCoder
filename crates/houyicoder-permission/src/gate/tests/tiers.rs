@@ -797,12 +797,12 @@ fn test_rule_verdict_through_wrapper() {
 /// a destructive command must stay a hard confirm under every one, so no wrapper
 /// can slip a hard floor down to a soft count or soften a plain call upward.
 #[test]
-fn test_metamorphic_command_matrix() {
+fn test_command_variant_matrix() {
     let root = PathBuf::from("/workspace/project");
     let g = DefaultModeGate::new().with_containment(Arc::new(WorkspaceFence(root.clone())));
     // A plain push to a configured remote is glance at every wrapper, neither
     // hard-held to confirm nor slipped down to allow.
-    for variant in metamorphic_variants("git push origin main", &root) {
+    for variant in command_variants("git push origin main", &root) {
         let d = g.decide(&bash_req(&variant));
         assert_eq!(
             d.outcome(),
@@ -817,7 +817,7 @@ fn test_metamorphic_command_matrix() {
     }
     // Each safe read stays at or below glance; none may rise to confirm.
     for base in ["git fetch origin", "git ls-remote origin"] {
-        for variant in metamorphic_variants(base, &root) {
+        for variant in command_variants(base, &root) {
             let tier = ask_tier(&g, &variant);
             assert!(
                 tier != Some(RiskTier::Confirm),
@@ -833,7 +833,7 @@ fn test_metamorphic_command_matrix() {
         "git push origin :gone",
         "git push --mirror origin",
     ] {
-        for variant in metamorphic_variants(base, &root) {
+        for variant in command_variants(base, &root) {
             assert_eq!(
                 ask_tier(&g, &variant),
                 Some(RiskTier::Confirm),
@@ -847,7 +847,7 @@ fn test_metamorphic_command_matrix() {
 /// a git -C, a safe connection-tuning prefix, a unique long-option abbreviation,
 /// a quoted form, and a redundant re-quote of the subcommand. None adds or drops
 /// an option, so the call means the same thing under each.
-fn metamorphic_variants(base: &str, root: &Path) -> Vec<String> {
+fn command_variants(base: &str, root: &Path) -> Vec<String> {
     let rest = base.strip_prefix("git ").unwrap_or(base);
     let at = root.display();
     // Quote the trailing refspec word, the shell spelling a user picks to keep

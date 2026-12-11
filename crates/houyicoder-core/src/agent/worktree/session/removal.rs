@@ -101,13 +101,13 @@ pub fn remove_clean_worktree(repo_root: &Path, slug: &str) -> Result<(), Worktre
 /// clean rather than obtained an explicit discard for. A tree this product
 /// created goes through its creation record; any other tree is taken apart on
 /// Git's own listing, with Git's caution intact and its branch left alone.
-pub fn remove_target_clean(repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
+pub fn remove_clean_target(repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
     match &target.role {
         WorktreeRole::Linked { slug: Some(slug) } => remove_clean_worktree(repo_root, slug),
         WorktreeRole::MainCheckout => Err(WorktreeError::MainCheckout {
             path: target.path().to_path_buf(),
         }),
-        WorktreeRole::Linked { slug: None } => remove_foreign_clean(repo_root, target),
+        WorktreeRole::Linked { slug: None } => remove_clean_foreign(repo_root, target),
     }
 }
 
@@ -120,7 +120,7 @@ pub fn remove_target_clean(repo_root: &Path, target: &WorktreeTarget) -> Result<
 /// the removal still stops here, and Git's own refusal names it. The lease is
 /// held for the whole act, as on every foreign removal, so nothing can start
 /// working in the tree between the read and the removal.
-fn remove_foreign_clean(repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
+fn remove_clean_foreign(repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
     let repo_root = canonicalize(repo_root)?;
     if target.identity.locked {
         return Err(WorktreeError::Locked {

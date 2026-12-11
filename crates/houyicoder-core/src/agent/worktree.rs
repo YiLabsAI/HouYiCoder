@@ -9,9 +9,9 @@ mod cleanup;
 pub mod controller;
 pub mod git_safety;
 pub mod identify;
+pub mod leftover;
 pub mod preview;
 pub mod record;
-pub mod residual;
 pub mod session;
 #[cfg(test)]
 pub(crate) mod test_support;

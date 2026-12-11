@@ -674,6 +674,38 @@ async fn test_reward_collision_arms() {
     drop(remove_dir_all(&root));
 }
 
+/// A block-only session has no executed failures, so the failures list stays
+/// empty, yet consecutive same-rule blocks are exactly the avoidable repeat the
+/// dream exists to reflect on. The gate must open on the collision alone, not
+/// require a non-empty failures list first.
+#[tokio::test]
+async fn test_collision_alone_opens_gate() {
+    let root = temp_dir("reward-collision-only");
+    let memory = Arc::new(FsMemory::new(root.clone()));
+    let provider = Arc::new(DreamProvider {
+        calls: StdMutex::new(0),
+    });
+    let (dream, _) = dream_runner(memory.clone(), provider.clone() as Arc<dyn ModelProvider>);
+    let reward = RewardSnapshot {
+        failures: Vec::new(),
+        failure_collisions: vec![FailureCollision {
+            tool: "write".into(),
+            target: "write".into(),
+            class: "exceeds the cap".into(),
+            count: 2,
+        }],
+        collision_peak: 2,
+        ..Default::default()
+    };
+    dream.execute_dream(Some(reward));
+    dream.drain_pending(Duration::from_secs(5)).await;
+    assert!(
+        *provider.calls.lock().expect("calls") > 0,
+        "a collision with no executed failure still wakes the dream"
+    );
+    drop(remove_dir_all(&root));
+}
+
 /// Once the collision peak is consumed, the same peak does not re-arm the gate.
 #[tokio::test]
 async fn test_reward_collision_watermark() {

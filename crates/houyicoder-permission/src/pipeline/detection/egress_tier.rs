@@ -5,6 +5,7 @@
 //! guards, so one remembered remote or one glance rule never covers a compound,
 //! an arbitrary host, or a destructive push.
 
+use crate::compound::{is_literal_output_segment, is_readonly_compound, split_compound};
 use crate::decision::{AskTier, RiskTier};
 use crate::git_safety::collect_git_ask_subcommands;
 use crate::mode::ToolRequest;
@@ -65,11 +66,85 @@ fn is_plain_push(
     containment: Option<&dyn Containment>,
 ) -> bool {
     if git_network_subcommand(ctx.content, containment) != Some("push") {
-        return false;
+        // An agent habitually suffixes a push with a read-only consumer, as in
+        // git push origin dev 2>&1 | tail or git push; echo EXIT. The push is
+        // still the only effectful segment, so treat it as the plain push it is
+        // as long as every other segment only reads and prints.
+        if !push_with_readonly_tail(ctx.content, containment) {
+            return false;
+        }
     }
     // A destructive push produces a checkpoint word, so an empty set here means
     // the push carries no force, prune, delete, mirror, or ref deletion.
     collect_git_ask_subcommands(req.tool_name, ctx.content).is_empty()
+}
+
+/// Whether a command is one plain git push joined to read-only output stages.
+///
+/// The whole command is split at the shell separators a compound uses, a leading
+/// move into the session root is dropped, and exactly one stage must be a plain
+/// git push. Every other stage must print literal text or read only, so a
+/// second effectful or network command, a forced push, or an external source
+/// keeps the whole command a hard confirm.
+fn push_with_readonly_tail(content: &str, containment: Option<&dyn Containment>) -> bool {
+    let stripped = containment
+        .and_then(|c| c.boundary_root())
+        .and_then(|root| root_relative_content(content, &root))
+        .unwrap_or_else(|| content.to_string());
+    if egress_names_external_source(&stripped) {
+        return false;
+    }
+    let segments = split_compound(&stripped);
+    let mut push_seen = false;
+    for segment in &segments {
+        let trimmed = segment.trim();
+        if trimmed.is_empty() || is_cd_segment(trimmed) {
+            continue;
+        }
+        if is_plain_push_segment(trimmed) {
+            if push_seen {
+                // Two pushes is not the plain single-append shape.
+                return false;
+            }
+            push_seen = true;
+            continue;
+        }
+        if !is_readonly_output(trimmed) {
+            return false;
+        }
+    }
+    push_seen
+}
+
+/// Whether one stage is a plain git push naming the configured remote.
+fn is_plain_push_segment(segment: &str) -> bool {
+    let scan = canonical_scan(segment);
+    let [only] = scan.commands() else {
+        return false;
+    };
+    let Some((subcommand, _)) = only.git_subcommand() else {
+        return false;
+    };
+    subcommand.eq_ignore_ascii_case("push")
+}
+
+/// Whether a non-push stage only consumes output or reads without touching the
+/// network. A second network call (a fetch, a pull, a remote query) is not a
+/// read-only consumer of the push, so it keeps the whole command at confirm.
+fn is_readonly_output(segment: &str) -> bool {
+    if is_literal_output_segment(segment) {
+        return true;
+    }
+    if reads_network(segment) {
+        return false;
+    }
+    is_readonly_compound(&[segment])
+}
+
+/// Whether a stage is a move into one literal directory.
+fn is_cd_segment(segment: &str) -> bool {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    matches!(tokens.as_slice(), ["cd", dir] if !dir.contains(['$', '`', '>', '<']))
 }
 
 /// Whether the session remembers an allow rule for this network subcommand.

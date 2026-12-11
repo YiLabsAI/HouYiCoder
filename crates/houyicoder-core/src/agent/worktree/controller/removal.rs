@@ -4,7 +4,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::WorktreeController;
-use crate::agent::worktree::residual;
+use crate::agent::worktree::leftover;
 use crate::agent::worktree::session as worktree_session;
 use crate::agent::worktree::session::WorktreeError;
 use crate::agent::worktree::session::canonicalize;
@@ -76,7 +76,7 @@ impl WorktreeController {
     ///
     /// Conservative unless the caller accepted the loss. Without discard a
     /// worktree holding uncommitted work or unmerged commits refuses with the
-    /// count, and a shell holding anything past its control-plane scaffold
+    /// count, and a leftover holding anything past its control-plane settings
     /// refuses with the first entry that is not. The repository work runs off
     /// the async thread, as the slug removal does.
     pub async fn remove_at_path(
@@ -101,11 +101,11 @@ impl WorktreeController {
                 if discard_changes {
                     worktree_session::remove_target(&repo_root, &target)?;
                 } else {
-                    worktree_session::remove_target_clean(&repo_root, &target)?;
+                    worktree_session::remove_clean_target(&repo_root, &target)?;
                 }
                 Ok(at)
             }
-            None => residual::remove_residual(&repo_root, &path, discard_changes),
+            None => leftover::remove_leftover(&repo_root, &path, discard_changes),
         })
         .await
         .map_err(|e| WorktreeError::Git {
