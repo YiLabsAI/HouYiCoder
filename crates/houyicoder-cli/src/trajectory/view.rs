@@ -17,7 +17,7 @@ use houyicoder_protocol::tool::tool_result_failed;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     RecapSpend, SessionTiming, SubagentUsage, TrajectoryRecord, TrajectoryRow, TrajectoryTurn,
-    TrajectoryView, TrajectoryViewState, TurnBoundary,
+    TrajectoryView, TrajectoryViewState, TurnBoundary, token_bracket,
 };
 use serde_json::Value;
 use std::mem::take;
@@ -72,6 +72,13 @@ pub(super) fn preview(s: &str) -> String {
         out.push('…');
     }
     out
+}
+
+/// The token bracket a record states, or a question mark when neither count
+/// was recorded. A record names the unknown explicitly where a separator line
+/// omits it.
+pub(super) fn bracket_text(pre_tokens: u64, post_tokens: u64) -> String {
+    token_bracket(pre_tokens, post_tokens).unwrap_or_else(|| String::from("?"))
 }
 
 /// Index every tool call by its call id. Its own pass, because a result and

@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::view::preview;
+use super::view::{bracket_text, preview};
 use houyicoder_api::session::{ChildCountBaseline, is_unmeasured_recovery_usage};
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
@@ -71,6 +71,9 @@ pub(super) struct TurnBuilder {
     tool_count: usize,
     /// Model calls made in this turn, so each is numbered within it.
     model_calls: u32,
+    /// Compactions that folded context in this turn, so each record is
+    /// numbered within it.
+    compaction_count: u32,
     tool_fail: usize,
     retries: usize,
     first_ts: Option<u64>,
@@ -133,6 +136,7 @@ impl TurnBuilder {
             efforts: Vec::new(),
             tool_count: 0,
             model_calls: 0,
+            compaction_count: 0,
             tool_fail: 0,
             retries: 0,
             first_ts: None,
@@ -187,6 +191,7 @@ impl TurnBuilder {
         self.efforts.clear();
         self.tool_count = 0;
         self.model_calls = 0;
+        self.compaction_count = 0;
         self.tool_fail = 0;
         self.retries = 0;
         self.first_ts = Some(ts);
@@ -195,6 +200,7 @@ impl TurnBuilder {
         self.step_active = false;
         self.success = true;
         self.open_model = None;
+        self.pending_compaction = None;
         self.open_tools.clear();
         self.open_agents.clear();
         self.block_forms.clear();
@@ -222,7 +228,7 @@ impl TurnBuilder {
     }
 
     /// Record a compaction inside this turn.
-    pub(super) fn push_compaction(&mut self, b: CompactedBoundary) {
+    pub(super) fn add_compaction(&mut self, b: CompactedBoundary) {
         self.compactions.push(b);
     }
 
@@ -236,8 +242,7 @@ impl TurnBuilder {
     /// Open a turn on the event that opened it.
     ///
     /// A window can start mid-run, where the first event is content rather
-    /// than a user input. The turn it belongs to is still opened by an event,
-    /// and that event is where the turn's identity comes from.
+    /// than a user input. That event is still the turn's identity.
     pub(super) fn open(&mut self, opening: &SessionLogEntry, boundaries: Vec<TurnBoundary>) {
         self.reset(opening, String::new(), boundaries);
     }
@@ -655,9 +660,44 @@ impl TurnBuilder {
         self.push(record);
     }
 
+    /// Append the record a compaction summary belongs to. A summary that follows
+    /// an in-step boundary carries that fold's token bracket and checkpoint and is
+    /// numbered among the turn's folds. A between-turn summary, or one from an old
+    /// log with no boundary, stands alone and is not numbered: the turn's count of
+    /// folds stays the count its row states.
+    pub(super) fn push_compaction_record(&mut self, text: &str, ts: u64) {
+        self.touch(ts);
+        let pending = self.pending_compaction.take();
+        let bracket = pending
+            .as_ref()
+            .map(|c| bracket_text(c.pre_tokens, c.post_tokens));
+        let summary = bracket
+            .as_ref()
+            .map_or_else(|| text.to_string(), |b| format!("{b} · {text}"));
+        let mut record = self.record(
+            TrajectoryRecordKind::Compaction,
+            None,
+            preview(&summary),
+            ts,
+        );
+        if pending.is_some() {
+            self.compaction_count += 1;
+            record.ordinal = self.compaction_count;
+        }
+        if self.mode == FoldMode::Records {
+            record.output = Some(match (&pending, &bracket) {
+                (Some(c), Some(b)) => {
+                    format!("checkpoint {} · {b}\n\n{text}", c.checkpoint_id)
+                }
+                (_, Some(b)) => format!("{b}\n\n{text}"),
+                (_, None) => text.to_string(),
+            });
+        }
+        self.push(record);
+    }
+
     /// What the row is titled: the prompt, or the first record's summary for a
-    /// turn whose prompt is not in the log. Derived where the records are, so
-    /// the list needs no detail to name a row.
+    /// turn whose prompt is not in the log. Derived where the records are.
     fn title(&self) -> String {
         let text = if !self.user_input.trim().is_empty() {
             self.user_input.clone()
@@ -672,9 +712,8 @@ impl TurnBuilder {
 
     /// The open turn as it stands, without closing it.
     ///
-    /// A fold that keeps drawing a turn while more events arrive needs the
-    /// turn's facts without giving up the accumulators that more events will
-    /// attach to.
+    /// A fold that redraws a turn while more events arrive needs its facts
+    /// without giving up the accumulators those events attach to.
     pub(super) fn snapshot(&self, n: usize) -> Option<TrajectoryTurn> {
         let key = self.key.as_ref()?;
         // A delegation with no return in this window stays open: keep it

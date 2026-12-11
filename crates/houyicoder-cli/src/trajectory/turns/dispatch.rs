@@ -9,7 +9,7 @@ use houyicoder_context::{HookVerdictKind, SessionEvent, SessionLogEntry};
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, TrajectoryRecord, TrajectoryRecordKind, TrajectoryTurn,
-    TurnBoundary, format_tokens,
+    TurnBoundary,
 };
 
 use super::super::view::{CallIndex, fmt_bytes, preview, result_failed};
@@ -55,7 +55,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
                 count: 1,
             };
             if builder.is_open() && builder.step_active() {
-                builder.push_compaction(boundary.clone());
+                builder.add_compaction(boundary.clone());
                 builder.pending_compaction = Some(boundary);
             } else {
                 // Merge consecutive between-turn compactions into one
@@ -230,8 +230,7 @@ pub(in crate::trajectory) fn apply_turn_content(
             builder.push_signal(TrajectoryRecordKind::Error, None, reason, ev.ts);
         }
         SessionEvent::Summary { text } => {
-            let summary = compaction_summary(builder, text);
-            builder.push_signal(TrajectoryRecordKind::Compaction, None, &summary, ev.ts);
+            builder.push_compaction_record(text, ev.ts);
         }
         // The agent loop attributes a sharp drop in cache reuse to compaction,
         // a model switch, or an unknown cause. It is a fact about this turn's
@@ -289,24 +288,4 @@ fn apply_hook_signal(
         reason,
         ts,
     );
-}
-
-/// Build the summary text for a compaction record, enriching it with the
-/// token bracket from the pending compaction boundary if one is stashed.
-fn compaction_summary(builder: &mut TurnBuilder, text: &str) -> String {
-    let Some(c) = builder.pending_compaction.take() else {
-        return text.to_string();
-    };
-    // The bracket reads exactly as the Level 1 header reads it, so a turn's
-    // timeline record and its header never disagree.
-    let bracket = if c.pre_tokens == 0 && c.post_tokens == 0 {
-        String::from("?")
-    } else {
-        format!(
-            "{} → {}",
-            format_tokens(c.pre_tokens),
-            format_tokens(c.post_tokens)
-        )
-    };
-    format!("{bracket} · {text}")
 }

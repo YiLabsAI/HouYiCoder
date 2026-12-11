@@ -164,6 +164,226 @@ fn test_step_compaction_attributed() {
     assert_eq!(between[1].pre_tokens, 4_000);
 }
 
+/// The record a summary folds into carries the checkpoint and the token
+/// bracket of the compaction that preceded it, so the drill can state both.
+/// Each record is numbered among the turn's folds.
+#[test]
+fn test_compaction_states_checkpoint() {
+    let ck1 = CheckpointId::new();
+    let ck2 = CheckpointId::new();
+    let checkpoint_1 = ck1.to_string();
+    let events = vec![
+        ev(
+            100,
+            SessionEvent::UserInput {
+                text: "survey".into(),
+            },
+        ),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::CompactionBoundary {
+                checkpoint: ck1,
+                pre_tokens: 408_300,
+                post_tokens: 3_100,
+            },
+        ),
+        ev(
+            121,
+            SessionEvent::Summary {
+                text: "first pass".into(),
+            },
+        ),
+        ev(
+            130,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 1,
+            },
+        ),
+        ev(
+            150,
+            SessionEvent::CompactionBoundary {
+                checkpoint: ck2,
+                pre_tokens: 415_200,
+                post_tokens: 3_300,
+            },
+        ),
+        ev(
+            151,
+            SessionEvent::Summary {
+                text: "second pass".into(),
+            },
+        ),
+    ];
+    let (_, records) = fold_rows(&events, 1, FoldMode::Records);
+    let compactions: Vec<&TrajectoryRecord> = records
+        .iter()
+        .flat_map(|(_, records)| records)
+        .filter(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .collect();
+    assert_eq!(compactions.len(), 2, "one record per fold");
+    let first = compactions[0];
+    assert_eq!(first.ordinal, 1, "the first fold is compact 1");
+    assert!(
+        first.summary.starts_with("408.3k → 3.1k · first pass"),
+        "the row states the bracket and the summary: {}",
+        first.summary
+    );
+    let output = first.output.as_deref().unwrap_or_default();
+    assert!(
+        output.starts_with(&format!("checkpoint {checkpoint_1} · 408.3k → 3.1k")),
+        "the drill states the checkpoint and the bracket: {output}"
+    );
+    assert!(
+        output.ends_with("\n\nfirst pass"),
+        "the full summary follows the checkpoint: {output}"
+    );
+    assert_eq!(compactions[1].ordinal, 2, "the second fold is compact 2");
+}
+
+/// A summary from a log that never recorded its boundary stands alone: no
+/// bracket, no number, and the detail body is the text itself.
+#[test]
+fn test_summary_without_boundary() {
+    let events = vec![
+        ev(
+            100,
+            SessionEvent::UserInput {
+                text: "survey".into(),
+            },
+        ),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            121,
+            SessionEvent::Summary {
+                text: "orphan text".into(),
+            },
+        ),
+    ];
+    let (_, records) = fold_rows(&events, 1, FoldMode::Records);
+    let record = records
+        .iter()
+        .flat_map(|(_, records)| records)
+        .find(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .expect("the summary folds into a compaction record");
+    assert_eq!(record.ordinal, 0, "no fold count to number it against");
+    assert_eq!(record.summary, "orphan text");
+    assert_eq!(record.output.as_deref(), Some("orphan text"));
+}
+
+/// A between-turn compaction's summary is not numbered among the turn's folds:
+/// the row's compact count states the folds that ran inside the turn.
+#[test]
+fn test_manual_compaction_unnumbered() {
+    let boundary = ev(
+        120,
+        SessionEvent::CompactionBoundary {
+            checkpoint: CheckpointId::new(),
+            pre_tokens: 300_000,
+            post_tokens: 9_000,
+        },
+    );
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "t1".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::RunCompleted {
+                ms: Some(5_000),
+                outcome: None,
+            },
+        ),
+        boundary,
+        ev(
+            121,
+            SessionEvent::Summary {
+                text: "manual pass".into(),
+            },
+        ),
+        ev(200, SessionEvent::UserInput { text: "t2".into() }),
+    ];
+    let (_, records) = fold_rows(&events, 1, FoldMode::Records);
+    let record = records
+        .iter()
+        .flat_map(|(_, records)| records)
+        .find(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .expect("the summary folds into a compaction record");
+    assert_eq!(record.ordinal, 0, "a manual compaction is not numbered");
+    assert_eq!(record.summary, "manual pass");
+}
+
+/// An in-step boundary with no recorded counts states the bracket as unknown
+/// rather than as zero, and still names its checkpoint.
+#[test]
+fn test_compaction_unknown_bracket() {
+    let checkpoint = CheckpointId::new();
+    let checkpoint_id = checkpoint.to_string();
+    let events = vec![
+        ev(
+            100,
+            SessionEvent::UserInput {
+                text: "survey".into(),
+            },
+        ),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::CompactionBoundary {
+                checkpoint,
+                pre_tokens: 0,
+                post_tokens: 0,
+            },
+        ),
+        ev(
+            121,
+            SessionEvent::Summary {
+                text: "folded".into(),
+            },
+        ),
+    ];
+    let (_, records) = fold_rows(&events, 1, FoldMode::Records);
+    let record = records
+        .iter()
+        .flat_map(|(_, records)| records)
+        .find(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .expect("the summary folds into a compaction record");
+    assert!(
+        record.summary.starts_with("? · folded"),
+        "the row states the bracket as unknown: {}",
+        record.summary
+    );
+    let output = record.output.as_deref().unwrap_or_default();
+    assert!(
+        output.starts_with(&format!("checkpoint {checkpoint_id} · ?")),
+        "the drill states the checkpoint and the unknown bracket: {output}"
+    );
+}
+
 /// Two adjacent between-turn compactions merge into one separator that
 /// counts both folds. A step that opens and closes between them keeps each
 /// its own line, because the two are not adjacent in the log.
