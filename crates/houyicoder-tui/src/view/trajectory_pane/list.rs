@@ -5,6 +5,7 @@
 //! column layout, and the boundary separator. The drill-down renderers live in
 //! the detail and record_detail modules.
 
+use super::state::{ColumnFloors, SplitFloors};
 use super::*;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
@@ -35,15 +36,9 @@ fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
             Color::DarkGray,
         )]),
         TurnBoundary::Compacted(b) => {
-            let bracket = if b.pre_tokens > 0 || b.post_tokens > 0 {
-                format!(
-                    " {} → {}",
-                    format_tokens(b.pre_tokens),
-                    format_tokens(b.post_tokens)
-                )
-            } else {
-                String::new()
-            };
+            let bracket = token_bracket(b.pre_tokens, b.post_tokens)
+                .map(|bracket| format!(" {bracket}"))
+                .unwrap_or_default();
             let count_prefix = if b.count > 1 {
                 format!(" {}×", b.count)
             } else {
@@ -215,6 +210,16 @@ where
     })
 }
 
+/// Raise a measured split column to the widths already shown, so a count that
+/// loses a digit or a unit that loses a plural does not shift the columns
+/// after it.
+fn raise_to_floor(mut col: SplitColumn, floor: SplitFloors) -> SplitColumn {
+    col.number = col.number.max(floor.number);
+    col.unit = col.unit.max(floor.unit);
+    col.width = col.number + 1 + col.unit + COLUMN_GAP_W;
+    col
+}
+
 /// Render one split cell into its column: the figure right-aligned, the unit
 /// left-aligned, both padded to the column so the next column never moves.
 fn split_cell(number: &str, unit: &str, col: &SplitColumn) -> String {
@@ -270,7 +275,16 @@ pub(super) struct TurnColumns {
 
 impl TurnColumns {
     /// The widths for the rows about to be drawn at this terminal width.
-    fn for_rows(rows: &[TrajectoryRow], width: usize, show_per_turn_model: bool) -> Self {
+    ///
+    /// Floors from earlier frames raise a column that the rows in hand would
+    /// otherwise shrink: a figure that loses a digit must not move the columns
+    /// to its right.
+    fn for_rows(
+        rows: &[TrajectoryRow],
+        width: usize,
+        show_per_turn_model: bool,
+        floors: ColumnFloors,
+    ) -> Self {
         let turns: Vec<&TrajectoryTurn> = rows
             .iter()
             .filter_map(|row| match row {
@@ -278,41 +292,67 @@ impl TurnColumns {
                 TrajectoryRow::Bg(_) => None,
             })
             .collect();
-        let in_width = max_cell_width(&turns, |t| tokens_or_dash(t.tokens_in));
-        let out_width = max_cell_width(&turns, |t| tokens_or_dash(t.tokens_out));
+        let in_width = max_cell_width(&turns, |t| tokens_or_dash(t.tokens_in)).max(floors.in_width);
+        let out_width =
+            max_cell_width(&turns, |t| tokens_or_dash(t.tokens_out)).max(floors.out_width);
         let label_width = turns
             .iter()
             .map(|t| UnicodeWidthStr::width(format!("T{}", t.n).as_str()) + COLUMN_GAP_W)
             .max()
             .unwrap_or(0)
-            .max(TURN_LABEL_MIN_W);
+            .max(TURN_LABEL_MIN_W)
+            .max(floors.label_width);
         TurnColumns {
             label_width,
             in_width,
             out_width,
             tokens_width: in_width + out_width + TOKENS_FIXED_W + COLUMN_GAP_W,
-            cached: split_column(&turns, cached_parts),
+            cached: split_column(&turns, cached_parts).map(|c| raise_to_floor(c, floors.cached)),
             // The model column joins as soon as the row can hold it: a turn
             // that switched models states that fact here, and hiding the column
             // on a common terminal hid the switch itself.
             model: show_per_turn_model && width >= MODEL_MIN_WIDTH,
             calls: if width >= CALLS_MIN_WIDTH {
-                split_column(&turns, calls_parts)
+                split_column(&turns, calls_parts).map(|c| raise_to_floor(c, floors.calls))
             } else {
                 None
             },
             fails: if width >= CALLS_MIN_WIDTH {
-                split_column(&turns, fails_parts)
+                split_column(&turns, fails_parts).map(|c| raise_to_floor(c, floors.fails))
             } else {
                 None
             },
             compacts: if width >= CALLS_MIN_WIDTH {
-                split_column(&turns, compacts_parts)
+                split_column(&turns, compacts_parts).map(|c| raise_to_floor(c, floors.compacts))
             } else {
                 None
             },
             duration_width: max_cell_width(&turns, |t| format_span_ms(t.duration_ms))
-                .max(DURATION_MIN_W),
+                .max(DURATION_MIN_W)
+                .max(floors.duration_width),
+        }
+    }
+
+    /// The floors these columns establish for later frames. A column absent
+    /// from the screen keeps the floor it had, so a later frame that shows it
+    /// again does not shrink it.
+    fn floors(&self, previous: ColumnFloors) -> ColumnFloors {
+        let split = |col: &Option<SplitColumn>, prior: SplitFloors| match col {
+            Some(c) => SplitFloors {
+                number: c.number,
+                unit: c.unit,
+            },
+            None => prior,
+        };
+        ColumnFloors {
+            label_width: self.label_width,
+            in_width: self.in_width,
+            out_width: self.out_width,
+            duration_width: self.duration_width,
+            cached: split(&self.cached, previous.cached),
+            calls: split(&self.calls, previous.calls),
+            fails: split(&self.fails, previous.fails),
+            compacts: split(&self.compacts, previous.compacts),
         }
     }
 
@@ -405,6 +445,7 @@ pub(super) fn turn_row(
 /// (a turn or a background event); Enter drills into the focused turn.
 #[expect(clippy::too_many_lines, reason = "long by design, kept whole")]
 pub(super) fn draw_turn_list(
+    state: &TrajectoryPaneState,
     traj: &TrajectoryView,
     cursor: usize,
     area: Rect,
@@ -577,7 +618,9 @@ pub(super) fn draw_turn_list(
     let clamped = cursor.min(traj.rows.len().saturating_sub(1));
     let now_secs = now_epoch_secs();
     let width = area.width as usize;
-    let cols = TurnColumns::for_rows(&traj.rows, width, show_per_turn_model);
+    let floors = state.column_floors(area.width, traj.history_generation);
+    let cols = TurnColumns::for_rows(&traj.rows, width, show_per_turn_model, floors);
+    state.note_column_floors(cols.floors(floors));
     for (i, row) in traj.rows.iter().enumerate() {
         let sel = i == clamped;
         let prefix = if sel { "▸ " } else { "  " };

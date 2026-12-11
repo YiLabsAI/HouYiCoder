@@ -178,6 +178,100 @@ fn test_open_again_follows_tail() {
     );
 }
 
+/// A turn that opens while the pane is following the tail moves the selection
+/// on the next draw, and the rendered cursor sits on it. The first turn of an
+/// empty session follows the same way.
+#[test]
+fn test_draw_follows_new_turn() {
+    let log = Arc::new(ScriptedLog::new(vec![
+        window_view(1, 3, 3, 1),
+        window_view(1, 4, 4, 1),
+        window_view(1, 5, 5, 1),
+    ]));
+    let mut tail = app();
+    tail.sessions.persistence.trajectory_log = Some(log.clone());
+    let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+    tail.run_command(SlashCommand::Trajectory);
+    terminal
+        .draw(|f| {
+            working::draw(f, &tail);
+        })
+        .unwrap();
+    assert_eq!(selected_number(&tail), Some(3));
+    log.advance();
+    terminal
+        .draw(|f| {
+            working::draw(f, &tail);
+        })
+        .unwrap();
+    assert_eq!(
+        selected_number(&tail),
+        Some(4),
+        "the selection follows the turn that opened"
+    );
+    let marked = screen_text(&terminal)
+        .lines()
+        .find(|line| line.contains('▸'))
+        .map(str::to_string)
+        .expect("a marked row");
+    assert!(
+        marked.contains("T4"),
+        "the cursor sits on the new turn: {marked}"
+    );
+
+    // The reader walks back to turn 2. A turn that opens later must not move
+    // the selection or the cursor off it.
+    handle_working(&mut tail, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    handle_working(&mut tail, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_eq!(selected_number(&tail), Some(2));
+    log.advance();
+    terminal
+        .draw(|f| {
+            working::draw(f, &tail);
+        })
+        .unwrap();
+    assert_eq!(
+        selected_number(&tail),
+        Some(2),
+        "a reader who walked back keeps the turn in view"
+    );
+    let marked = screen_text(&terminal)
+        .lines()
+        .find(|line| line.contains('▸'))
+        .map(str::to_string)
+        .expect("a marked row");
+    assert!(
+        marked.contains("T2"),
+        "the cursor stays on the turn the reader chose: {marked}"
+    );
+
+    let log = Arc::new(ScriptedLog::new(vec![
+        window_view(1, 0, 0, 1),
+        window_view(1, 1, 1, 1),
+    ]));
+    let mut empty = app();
+    empty.sessions.persistence.trajectory_log = Some(log.clone());
+    let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+    empty.run_command(SlashCommand::Trajectory);
+    terminal
+        .draw(|f| {
+            working::draw(f, &empty);
+        })
+        .unwrap();
+    assert_eq!(selected_number(&empty), None);
+    log.advance();
+    terminal
+        .draw(|f| {
+            working::draw(f, &empty);
+        })
+        .unwrap();
+    assert_eq!(
+        selected_number(&empty),
+        Some(1),
+        "the first turn of an empty session is newest"
+    );
+}
+
 /// A session with no turn has none to name: opening the pane must not select
 /// turn zero, which is not a turn.
 #[test]
@@ -229,7 +323,8 @@ fn test_home_end_move_window() {
 #[test]
 fn test_header_shows_count_only() {
     let view = window_view(301, 400, 500, 1);
-    let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::ZERO);
+    let (header, _, _, _) =
+        list::draw_turn_list(&TrajectoryPaneState::default(), &view, 0, Rect::ZERO);
     let text: String = header
         .iter()
         .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref().to_string()))
@@ -238,7 +333,8 @@ fn test_header_shows_count_only() {
     assert!(!text.contains("not loaded"), "{text}");
     // With nothing hidden the label is the same count.
     let whole = window_view(1, 20, 20, 1);
-    let (header, _, _, _) = list::draw_turn_list(&whole, 0, Rect::ZERO);
+    let (header, _, _, _) =
+        list::draw_turn_list(&TrajectoryPaneState::default(), &whole, 0, Rect::ZERO);
     let text: String = header
         .iter()
         .flat_map(|l| l.spans.iter().map(|s| s.content.as_ref().to_string()))
@@ -544,6 +640,16 @@ fn test_bg_row_clears_selection() {
         selected_number(&app),
         None,
         "moving onto it drops the turn selection"
+    );
+    handle_working(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(app.ui.trajectory.level(), 1);
+    assert!(
+        app.ui.trajectory.drill().is_none(),
+        "a background row has no turn to drill"
+    );
+    assert!(
+        !app.ui.trajectory.follow_tail(),
+        "a background row is not the tail"
     );
 }
 

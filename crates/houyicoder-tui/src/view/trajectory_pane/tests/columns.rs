@@ -65,7 +65,12 @@ fn test_columns_hold_across_titles() {
             TrajectoryRow::Turn(turn(2, "ascii")),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 10));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 10),
+    );
     // The token column is found by the cell that carries the in/out counts,
     // not by a glyph that may be reworded: a probe that no longer matches
     // would silently make this assertion vacuous.
@@ -91,7 +96,12 @@ fn test_title_keeps_gap() {
             ..turn(1, "unused")
         })])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 160, 10));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 10),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -128,7 +138,12 @@ fn test_token_column_sized() {
             TrajectoryRow::Turn(mk(2, 1_200, 45)),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 160, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -166,7 +181,12 @@ fn test_empty_columns_dropped() {
     };
     // Below the call column's own width gate, so the only columns left are the
     // ones whose figures this turn has.
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 90, 10));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 90, 10),
+    );
     let (ti, tcol) = cell_of(&body[0], |c| c.contains(" in "));
     let tw = UnicodeWidthStr::width(body[0].spans[ti].content.as_ref());
     assert_eq!(
@@ -177,7 +197,12 @@ fn test_empty_columns_dropped() {
     // At a width where the reasoning column's own gate passes, a session whose
     // turns never reported reasoning still spends no width on it: the token
     // cell, the call cell, and the duration are adjacent.
-    let (_, wide, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 10));
+    let (_, wide, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 10),
+    );
     let (wi, wcol) = cell_of(&wide[0], |c| c.contains(" in "));
     let ww = UnicodeWidthStr::width(wide[0].spans[wi].content.as_ref());
     let (ci, _) = cell_of(&wide[0], |c| c.trim() == "direct");
@@ -215,7 +240,12 @@ fn test_column_held_when_blank() {
             }),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 20),
+    );
     assert_eq!(
         column_of(&body[0], |c| c.contains("ms")),
         column_of(&body[1], |c| c.contains("ms")),
@@ -243,7 +273,12 @@ fn test_long_model_cut() {
             TrajectoryRow::Turn(mk(2, "a-model-id-far-longer-than-its-column")),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -285,7 +320,12 @@ fn test_token_columns_hold() {
             TrajectoryRow::Turn(mk(2, 45, 5)),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 160, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 20),
+    );
     assert_eq!(
         text_column(&body[0], " in "),
         text_column(&body[1], " in "),
@@ -322,7 +362,12 @@ fn test_header_fail_count_color() {
         })])
     };
     let failures_cell = |failures: usize| {
-        let (header, _, _, _) = list::draw_turn_list(&rows(failures), 0, Rect::new(0, 0, 160, 10));
+        let (header, _, _, _) = list::draw_turn_list(
+            &TrajectoryPaneState::default(),
+            &rows(failures),
+            0,
+            Rect::new(0, 0, 160, 10),
+        );
         let (i, _) = cell_of(&header[0], |c| c.contains("fail"));
         header[0].spans[i].style.fg
     };
@@ -342,7 +387,12 @@ fn test_header_fail_count_color() {
 /// under the header would read as a list that failed to load.
 #[test]
 fn test_empty_session_states_none() {
-    let (_, body, _, _) = list::draw_turn_list(&view(vec![]), 0, Rect::new(0, 0, 160, 10));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view(vec![]),
+        0,
+        Rect::new(0, 0, 160, 10),
+    );
     assert!(
         lines_text(&body).contains("no turns recorded yet"),
         "an empty list states that it is empty: {}",
@@ -367,7 +417,12 @@ fn test_counts_read_singular() {
             ..turn(1, "title")
         })])
     };
-    let (header, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 160, 10));
+    let (header, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 10),
+    );
     let head: String = header
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -409,7 +464,12 @@ fn test_model_cell_names_switch() {
         models_used: 2,
         ..view(vec![TrajectoryRow::Turn(turn)])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 10));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 10),
+    );
     let text: String = body[0].spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(
         text.contains("+1"),
@@ -478,7 +538,12 @@ fn test_turn_list_keeps_tail() {
         ..view(vec![TrajectoryRow::Turn(turn)])
     };
     for width in [100u16, 120, 130, 160] {
-        let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, width, 10));
+        let (_, body, _, _) = list::draw_turn_list(
+            &TrajectoryPaneState::default(),
+            &view,
+            0,
+            Rect::new(0, 0, width, 10),
+        );
         let text: String = body[0].spans.iter().map(|s| s.content.as_ref()).collect();
         let shown = UnicodeWidthStr::width(text.as_str());
         assert!(
@@ -574,7 +639,12 @@ fn test_columns_align_in_buffer() {
             ),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 160, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 20),
+    );
     let height = body.len() as u16;
     let area = Rect::new(0, 0, 160, height);
     let mut buf = Buffer::empty(area);
@@ -597,5 +667,102 @@ fn test_columns_align_in_buffer() {
     assert!(
         glyphs.windows(2).all(|w| w[0] == w[1]),
         "the outcome glyph holds one display column across rows: {glyphs:?}"
+    );
+}
+
+/// A figure that shrinks between frames must not pull the columns after it
+/// leftward. The pane keeps the widest numeric widths it has shown for the
+/// rest of the visit.
+#[test]
+fn test_columns_keep_width() {
+    let view_with = |duration_ms: u64| TrajectoryView {
+        tokens_in: Some(1_200),
+        tokens_out: Some(45),
+        ..view(vec![TrajectoryRow::Turn(TrajectoryTurn {
+            title: "turn".into(),
+            tokens_in: Some(1_200),
+            tokens_out: Some(45),
+            duration_ms,
+            ..turn(1, "turn")
+        })])
+    };
+    let state = TrajectoryPaneState::default();
+    let area = Rect::new(0, 0, 160, 4);
+    let glyph_column = |view: &TrajectoryView| {
+        let (_, body, _, _) = list::draw_turn_list(&state, view, 0, area);
+        let height = body.len() as u16;
+        let mut buf = Buffer::empty(area);
+        Paragraph::new(body).render(Rect::new(0, 0, 160, height), &mut buf);
+        last_drawn_column(&buf, height - 1)
+    };
+    let wide = view_with(750_000);
+    let wide_glyph = glyph_column(&wide);
+    let narrow = view_with(1_000);
+    let narrow_glyph = glyph_column(&narrow);
+    assert_eq!(
+        wide_glyph, narrow_glyph,
+        "a shorter figure keeps the columns after it in place"
+    );
+}
+
+/// The floors hold for one width and history and start over when either
+/// changes or the pane reopens.
+#[test]
+fn test_columns_reset_floors() {
+    let view_with = |duration_ms: u64, generation: u64| TrajectoryView {
+        history_generation: generation,
+        tokens_in: Some(1_200),
+        tokens_out: Some(45),
+        ..view(vec![TrajectoryRow::Turn(TrajectoryTurn {
+            title: "turn".into(),
+            tokens_in: Some(1_200),
+            tokens_out: Some(45),
+            duration_ms,
+            ..turn(1, "turn")
+        })])
+    };
+    let area = |width| Rect::new(0, 0, width, 4);
+    let glyph_column = |state: &TrajectoryPaneState, view: &TrajectoryView, width: u16| {
+        let (_, body, _, _) = list::draw_turn_list(state, view, 0, area(width));
+        let height = body.len() as u16;
+        let mut buf = Buffer::empty(area(width));
+        Paragraph::new(body).render(Rect::new(0, 0, width, height), &mut buf);
+        last_drawn_column(&buf, height - 1)
+    };
+    let wide = view_with(750_000, 0);
+    let narrow = view_with(1_000, 0);
+
+    let state = TrajectoryPaneState::default();
+    let wide_column = glyph_column(&state, &wide, 160);
+    assert_eq!(
+        glyph_column(&state, &narrow, 160),
+        wide_column,
+        "the floor holds within one width"
+    );
+
+    let state = TrajectoryPaneState::default();
+    let wide_column = glyph_column(&state, &wide, 160);
+    glyph_column(&state, &narrow, 100);
+    assert_ne!(
+        glyph_column(&state, &narrow, 160),
+        wide_column,
+        "a width change starts the floors over"
+    );
+
+    let state = TrajectoryPaneState::default();
+    let wide_column = glyph_column(&state, &wide, 160);
+    assert_ne!(
+        glyph_column(&state, &view_with(1_000, 1), 160),
+        wide_column,
+        "a new history starts the floors over"
+    );
+
+    let state = TrajectoryPaneState::default();
+    let wide_column = glyph_column(&state, &wide, 160);
+    state.reset_column_floors();
+    assert_ne!(
+        glyph_column(&state, &narrow, 160),
+        wide_column,
+        "reopening starts the floors over"
     );
 }

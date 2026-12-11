@@ -231,6 +231,20 @@ fn trim_zero(s: String) -> String {
     s.replacen(".0", "", 1)
 }
 
+/// The token bracket one fold states, or None when neither count was
+/// recorded. An unknown count stays unknown rather than reading as zero.
+pub fn token_bracket(pre_tokens: u64, post_tokens: u64) -> Option<String> {
+    if pre_tokens == 0 && post_tokens == 0 {
+        None
+    } else {
+        Some(format!(
+            "{} → {}",
+            format_tokens(pre_tokens),
+            format_tokens(post_tokens)
+        ))
+    }
+}
+
 pub(crate) fn render_status(snap: &StatusSnapshot, session: &SessionId) -> String {
     let mut s = String::new();
     s.push_str(&field("Version", &snap.version));

@@ -5,6 +5,7 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 use super::detail;
 use super::list;
+use super::record_detail;
 
 mod columns;
 mod fixtures;
@@ -524,7 +525,12 @@ fn test_per_turn_model_two() {
             }),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -567,7 +573,12 @@ fn test_per_turn_model_one() {
             }),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -607,7 +618,12 @@ fn test_turn_row_cached_ratio() {
             }),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -640,7 +656,12 @@ fn test_row_hides_unreported_zero() {
             ..turn(1, "legacy")
         })])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -707,7 +728,12 @@ fn test_row_hides_unreported_share() {
         tokens_out: Some(50),
         ..view(vec![TrajectoryRow::Turn(partial.clone())])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -760,7 +786,12 @@ fn test_measured_miss_is_stated() {
         tokens_out: Some(50),
         ..view(vec![TrajectoryRow::Turn(measured.clone())])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 20),
+    );
     let row: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -804,7 +835,12 @@ fn test_session_header_hides_share() {
         },
         ..view(Vec::new())
     };
-    let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 25));
+    let (header, _, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 25),
+    );
     let head: String = header
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -832,7 +868,12 @@ fn test_session_header_states_miss() {
         usage_provenance: UsageProvenance::ALL_REPORTED,
         ..view(Vec::new())
     };
-    let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 25));
+    let (header, _, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 25),
+    );
     let head: String = header
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -913,7 +954,12 @@ fn test_timing_and_cache_render() {
             ..turn(1, "test")
         })])
     };
-    let (header, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 100, 25));
+    let (header, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 100, 25),
+    );
     let head_text: String = header
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -1151,7 +1197,12 @@ fn test_turn_list_boundary() {
         tokens_out: Some(5),
         ..view(vec![TrajectoryRow::Turn(turn)])
     };
-    let (_, body, _, sel_line) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 20));
+    let (_, body, _, sel_line) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 120, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -1189,7 +1240,12 @@ fn test_turn_list_column_align() {
             TrajectoryRow::Turn(mk(2, "a much longer title that is cut", Some(1_200))),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 120, 20),
+    );
     let lines: Vec<String> = body
         .iter()
         .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
@@ -1291,7 +1347,12 @@ fn test_turn_list_degrades() {
         ])
     };
     let text_at = |w: u16| -> String {
-        let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, w, 10));
+        let (_, body, _, _) = list::draw_turn_list(
+            &TrajectoryPaneState::default(),
+            &view,
+            0,
+            Rect::new(0, 0, w, 10),
+        );
         body.iter()
             .flat_map(|l| l.spans.iter())
             .map(|s| s.content.as_ref())
@@ -1363,7 +1424,12 @@ fn test_turn_list_other_boundaries() {
             )),
         ])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -1407,7 +1473,12 @@ fn test_compaction_without_counts() {
             })),
         ))])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 20));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 20),
+    );
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -1438,7 +1509,8 @@ fn test_list_renders_read_states() {
         let mut view = sample_trajectory();
         view.state = state;
         view.rows.clear();
-        let (_header, body, _footer, _sel) = list::draw_turn_list(&view, 0, area);
+        let (_header, body, _footer, _sel) =
+            list::draw_turn_list(&TrajectoryPaneState::default(), &view, 0, area);
         let text: String = body.iter().map(|line| line.to_string()).collect();
         assert!(
             text.contains(needle),
@@ -1458,8 +1530,10 @@ fn test_loading_more_keeps_rows() {
     let rows_before = view.rows.len();
     let area = Rect::new(0, 0, 120, 40);
     let ready_view = sample_trajectory();
-    let (_hdr, ready_body, _f, _s) = list::draw_turn_list(&ready_view, 0, area);
-    let (_header, body, _footer, _sel) = list::draw_turn_list(&view, 0, area);
+    let (_hdr, ready_body, _f, _s) =
+        list::draw_turn_list(&TrajectoryPaneState::default(), &ready_view, 0, area);
+    let (_header, body, _footer, _sel) =
+        list::draw_turn_list(&TrajectoryPaneState::default(), &view, 0, area);
     let text: String = body.iter().map(|line| line.to_string()).collect();
     assert!(
         !text.contains("loading turns"),
@@ -1500,7 +1574,12 @@ fn test_turn_row_no_ceiling() {
         ..turn(1, "a small miss")
     };
     let view = view(vec![TrajectoryRow::Turn(turn)]);
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 130, 6));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 130, 6),
+    );
     let text: String = body[0].spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(
         text.contains("99.9% cached"),
@@ -1523,7 +1602,12 @@ fn test_turn_row_full_hit() {
         ..turn(1, "nothing missed")
     };
     let view = view(vec![TrajectoryRow::Turn(turn)]);
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 130, 6));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 130, 6),
+    );
     let text: String = body[0].spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(text.contains("100.0% cached"), "{text}");
 }
@@ -1545,7 +1629,12 @@ fn test_cache_share_agrees() {
     view.tokens_in = Some(1_000_000);
     view.cache_read = Some(999_600);
     view.usage_provenance = UsageProvenance::ALL_REPORTED;
-    let (header, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 130, 10));
+    let (header, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 130, 10),
+    );
     let header_text: String = header
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -1639,7 +1728,17 @@ fn test_compacts_column() {
         TrajectoryRow::Turn(t),
         TrajectoryRow::Turn(fixtures::turn(6, "clean")),
     ]);
-    let (_header, body, _footer, _sel) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 10));
+    let (_header, body, _footer, _sel) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 120, 10),
+    );
+    assert_eq!(
+        body.len(),
+        2,
+        "an in-turn compaction adds no line of its own"
+    );
     let text: String = body.iter().map(|l| l.to_string()).collect();
     assert!(
         text.contains("1 compact"),
@@ -1651,11 +1750,50 @@ fn test_compacts_column() {
     );
 
     let clean = fixtures::view(vec![TrajectoryRow::Turn(fixtures::turn(1, "clean run"))]);
-    let (_header, body, _footer, _sel) = list::draw_turn_list(&clean, 0, Rect::new(0, 0, 120, 10));
+    let (_header, body, _footer, _sel) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &clean,
+        0,
+        Rect::new(0, 0, 120, 10),
+    );
     let text: String = body.iter().map(|l| l.to_string()).collect();
     assert!(
         !text.contains("compact"),
         "no compacts column appears when no turn compacted: {text}"
+    );
+}
+
+/// The timeline numbers each fold, and the drill states the checkpoint and
+/// the full summary the fold recorded.
+#[test]
+fn test_compaction_record_states_fold() {
+    let mut record = fixtures::record_of(
+        TrajectoryRecordKind::Compaction,
+        Some("checkpoint ck-a · 349.2k → 10.6k\n\nfirst pass\nsecond line"),
+    );
+    record.ordinal = 1;
+    record.summary = "349.2k → 10.6k · first pass".into();
+    let detail = fixtures::detail_of_all(vec![record]);
+    let turn = fixtures::turn(1, "ask");
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let text: String = body.iter().map(|l| l.to_string()).collect();
+    assert!(
+        text.contains("compact 1"),
+        "the timeline numbers the fold: {text}"
+    );
+
+    let (_, body, _, _) =
+        record_detail::draw_event_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), 0);
+    let text: String = body.iter().map(|l| l.to_string()).collect();
+    assert!(
+        text.contains("checkpoint ck-a"),
+        "the drill states the checkpoint: {text}"
+    );
+    assert!(
+        text.contains("first pass") && text.contains("second line"),
+        "the drill shows the whole summary: {text}"
     );
 }
 

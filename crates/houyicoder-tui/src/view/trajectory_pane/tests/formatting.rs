@@ -14,7 +14,12 @@ use unicode_width::UnicodeWidthStr;
 fn test_header_total_is_span() {
     let mut view = view_of(vec![turn(1, "ask")]);
     view.duration_ms = Some(1_032_337_000);
-    let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 25));
+    let (header, _, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 120, 25),
+    );
     let text = lines_text(&header);
     assert!(text.contains("total 11d 22h"), "{text}");
     assert!(!text.contains("1032337"), "no bare second count: {text}");
@@ -25,13 +30,23 @@ fn test_header_total_is_span() {
 fn test_fail_count_agrees() {
     let mut view = view_of(vec![turn(1, "ask")]);
     view.failures = 1;
-    let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 25));
+    let (header, _, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 120, 25),
+    );
     let text = lines_text(&header);
     assert!(text.contains("1 fail"), "{text}");
     assert!(!text.contains("1 fails"), "{text}");
 
     view.failures = 19;
-    let (header, _, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 120, 25));
+    let (header, _, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 120, 25),
+    );
     let text = lines_text(&header);
     assert!(text.contains("19 fails"), "{text}");
 
@@ -39,7 +54,12 @@ fn test_fail_count_agrees() {
         turn.tool_count = 1;
         turn.tool_fail = 1;
     }
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 200, 25));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 25),
+    );
     let text = lines_text(&body);
     assert!(text.contains("1 fail"), "the row agrees too: {text}");
     assert!(!text.contains("1 fails"), "{text}");

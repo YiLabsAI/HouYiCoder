@@ -292,7 +292,12 @@ fn test_model_column_survives_narrow() {
         models_used: 2,
         ..view(vec![TrajectoryRow::Turn(turn)])
     };
-    let (_, body, _, _) = list::draw_turn_list(&view, 0, Rect::new(0, 0, 130, 10));
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 130, 10),
+    );
     let text: String = body[0].spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(
         text.contains("deepseek-v4-pr") && text.contains("+1"),

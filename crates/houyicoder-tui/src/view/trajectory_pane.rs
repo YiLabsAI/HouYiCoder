@@ -23,7 +23,7 @@ use ratatui::widgets::Paragraph;
 
 /// Compact token count with k/m suffixes, shared with the timeline records so
 /// a fold bracket matches the header that explains it.
-pub use crate::command::render::format_tokens;
+pub use crate::command::render::{format_tokens, token_bracket};
 use crate::state::{TrajectoryDrill, TrajectoryPaneState, TrajectoryTurnKey};
 use crate::view::byte_size::format_byte_size;
 use crate::view::line_wrap::{sanitize_display, truncate_width, wrap_line};
@@ -148,8 +148,14 @@ pub(crate) fn restore_selected_cursor(state: &TrajectoryPaneState, view: &Trajec
 /// turn the user moved off would let a later page restore the cursor onto it.
 pub(crate) fn note_selected_turn(state: &TrajectoryPaneState, view: &TrajectoryView) {
     match view.rows.get(state.cursor()) {
-        Some(TrajectoryRow::Turn(turn)) => state.select(turn.n, view.history_generation),
-        _ => state.clear_selection(),
+        Some(TrajectoryRow::Turn(turn)) => {
+            state.select(turn.n, view.history_generation);
+            state.set_follow_tail(turn.n == view.total_turns);
+        }
+        _ => {
+            state.clear_selection();
+            state.set_follow_tail(false);
+        }
     }
 }
 
@@ -161,11 +167,31 @@ pub(crate) fn note_selected_turn(state: &TrajectoryPaneState, view: &TrajectoryV
 /// replaces. Turn zero is not a turn, so a session with no turn drops the
 /// selection instead of naming one.
 pub(crate) fn select_newest_turn(state: &TrajectoryPaneState, view: &TrajectoryView) {
+    state.set_follow_tail(true);
+    state.note_turn_total(view.history_generation, view.total_turns);
     if view.total_turns > 0 {
         state.select(view.total_turns, view.history_generation);
     } else {
         state.clear_selection();
     }
+}
+
+/// Move the selection onto a turn that opened while the pane was following the
+/// tail. A reader who walked back to an older turn keeps it while newer rows
+/// append below. A drill records the total without moving the selection, so
+/// returning to the list stays on the turn the reader opened.
+pub(crate) fn follow_newest_turn(state: &TrajectoryPaneState, view: &TrajectoryView) {
+    let grew = match state.seen_turn_total() {
+        Some((generation, total)) if generation == view.history_generation => {
+            view.total_turns > total
+        }
+        // A history the pane has not drawn before starts at its own tail.
+        _ => view.total_turns > 0,
+    };
+    if state.follow_tail() && grew {
+        state.select(view.total_turns, view.history_generation);
+    }
+    state.note_turn_total(view.history_generation, view.total_turns);
 }
 
 /// The row the drill is about, when the window in hand still holds it.
@@ -198,12 +224,18 @@ fn drilled_row(state: &TrajectoryPaneState, view: &TrajectoryView) -> Option<usi
 /// it rather than the row it happened to sit on.
 pub(crate) fn note_drilled_row(state: &TrajectoryPaneState, view: &TrajectoryView) {
     match view.rows.get(state.cursor()) {
-        Some(TrajectoryRow::Turn(turn)) => state.set_drill(TrajectoryDrill {
-            key: turn.key.clone(),
-            number: turn.n,
-            history_generation: view.history_generation,
-        }),
-        _ => state.clear_drill(),
+        Some(TrajectoryRow::Turn(turn)) => {
+            state.set_drill(TrajectoryDrill {
+                key: turn.key.clone(),
+                number: turn.n,
+                history_generation: view.history_generation,
+            });
+            state.set_follow_tail(turn.n == view.total_turns);
+        }
+        _ => {
+            state.clear_drill();
+            state.set_follow_tail(false);
+        }
     }
 }
 
@@ -274,7 +306,15 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     // The window slides, so the selection is a turn number and the row is
     // found from it again rather than carried as an index.
     if level == 0 {
+        follow_newest_turn(&app.ui.trajectory, &traj);
         restore_selected_cursor(&app.ui.trajectory, &traj);
+    } else {
+        // A drill is not following the tail. Record the newest turn so that
+        // returning to the list does not pull the reader off the turn they
+        // opened.
+        app.ui
+            .trajectory
+            .note_turn_total(traj.history_generation, traj.total_turns);
     }
     let cursor = app.ui.trajectory.cursor();
     // The drill levels render the turn the drill named, not the row index it
@@ -326,7 +366,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             ),
             None => detail::draw_drill_gone(),
         },
-        _ => list::draw_turn_list(&traj, cursor, area),
+        _ => list::draw_turn_list(&app.ui.trajectory, &traj, cursor, area),
     };
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.

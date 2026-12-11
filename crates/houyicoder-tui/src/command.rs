@@ -179,6 +179,9 @@ impl App {
                 self.ui.trajectory.set_level(0);
                 self.ui.trajectory.set_turn_idx(0);
                 self.ui.trajectory.clear_drill();
+                // A fresh visit starts the column widths over: the figures
+                // that set them belonged to the last visit's window.
+                self.ui.trajectory.reset_column_floors();
                 // The pane opens on the tail, so a window the last visit
                 // walked back from is put back on the newest turns.
                 match self.sessions.persistence.trajectory_log.as_ref() {

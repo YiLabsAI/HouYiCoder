@@ -104,6 +104,40 @@ pub struct TrajectoryPaneState {
     /// than the pane has none to scroll to, and scrolling past the end has to
     /// stop at the last line rather than leave the body off the pane.
     detail_max_offset: Cell<usize>,
+    /// The numeric column widths this pane has already shown, held as floors
+    /// so a figure that shrinks cannot pull the columns to its right leftward.
+    column_floors: Cell<ColumnFloors>,
+    /// The terminal width and history the floors were measured under. Either
+    /// changing starts them over, because the figures came from another layout.
+    floors_window: Cell<Option<(u16, u64)>>,
+    /// The newest turn number last drawn, with its history. A turn that opens
+    /// later moves the selection only when the pane is following the tail.
+    seen_turn_total: Cell<Option<(u64, usize)>>,
+    /// Whether the pane is following the tail. Set when it opens or lands on
+    /// the newest turn, cleared when the reader moves to an older turn.
+    follow_tail: Cell<bool>,
+}
+
+/// The widths one numeric column has shown on this pane. A floor rather than a
+/// measurement: a count losing a digit or a unit losing a plural must not move
+/// the columns beside it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct ColumnFloors {
+    pub label_width: usize,
+    pub in_width: usize,
+    pub out_width: usize,
+    pub duration_width: usize,
+    pub cached: SplitFloors,
+    pub calls: SplitFloors,
+    pub fails: SplitFloors,
+    pub compacts: SplitFloors,
+}
+
+/// The figure and unit widths one split column has shown.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) struct SplitFloors {
+    pub number: usize,
+    pub unit: usize,
 }
 
 impl TrajectoryPaneState {
@@ -221,5 +255,50 @@ impl TrajectoryPaneState {
         };
         self.detail_offset
             .set(next.min(self.detail_max_offset.get()));
+    }
+
+    /// The column floors to apply at this terminal width and history. A width
+    /// or history that differs from the last frame starts them over, because
+    /// the widths already shown belong to another layout.
+    pub(crate) fn column_floors(&self, width: u16, generation: u64) -> ColumnFloors {
+        let window = self.floors_window.get();
+        if window != Some((width, generation)) {
+            self.floors_window.set(Some((width, generation)));
+            self.column_floors.set(ColumnFloors::default());
+            return ColumnFloors::default();
+        }
+        self.column_floors.get()
+    }
+
+    /// Record the widths this frame showed, so the next frame never shrinks
+    /// them.
+    pub(crate) fn note_column_floors(&self, floors: ColumnFloors) {
+        self.column_floors.set(floors);
+    }
+
+    /// Start the column floors over, as reopening the pane does.
+    pub(crate) fn reset_column_floors(&self) {
+        self.floors_window.set(None);
+        self.column_floors.set(ColumnFloors::default());
+    }
+
+    /// The newest turn number this pane has drawn, with its history.
+    pub(crate) fn seen_turn_total(&self) -> Option<(u64, usize)> {
+        self.seen_turn_total.get()
+    }
+
+    /// Record the newest turn number this frame drew.
+    pub(crate) fn note_turn_total(&self, generation: u64, total: usize) {
+        self.seen_turn_total.set(Some((generation, total)));
+    }
+
+    /// Whether the pane is following the tail.
+    pub(crate) fn follow_tail(&self) -> bool {
+        self.follow_tail.get()
+    }
+
+    /// Set whether the pane follows the tail.
+    pub(crate) fn set_follow_tail(&self, follow: bool) {
+        self.follow_tail.set(follow);
     }
 }

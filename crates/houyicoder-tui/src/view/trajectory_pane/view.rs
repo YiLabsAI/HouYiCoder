@@ -471,7 +471,7 @@ pub struct CompactedBoundary {
     pub post_tokens: u64,
     pub at_secs: u64,
     /// How many compactions this entry represents. One for a single fold.
-    /// merged when several between-turn compactions stack in one gap.
+    /// More than one when several between-turn compactions merge in one gap.
     pub count: u32,
 }
 
