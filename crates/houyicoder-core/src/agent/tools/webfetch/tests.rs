@@ -619,3 +619,37 @@ fn test_numeric_host_guard() {
     assert!(!is_private_host("dec.af"));
     assert!(!is_private_host("face.be"));
 }
+
+/// A fetched page almost always starts with a doctype, html, head, or meta
+/// block that the tag stripper removes, leaving blank lines ahead of the real
+/// title. The collapsed text must begin at that title, never with a newline,
+/// or every WebFetch result reaches the model and the transcript with an
+/// empty first line.
+#[test]
+fn test_collapse_strips_leading_blank() {
+    let out = collapse_whitespace("\n\n hello\n\nworld\n\n");
+    assert_eq!(out, "hello\n\nworld");
+    assert!(!out.starts_with('\n'), "leading newline leaked: {out:?}");
+}
+
+/// An all-blank body collapses to the empty string rather than to newlines,
+/// so the caller's empty-content check sees no output.
+#[test]
+fn test_collapse_blank_body_empty() {
+    assert_eq!(collapse_whitespace(""), "");
+    assert_eq!(collapse_whitespace("\n\n \t\r\n  \n"), "");
+}
+
+/// A realistic page skeleton: the stripper consumes head and meta tags and
+/// leaves blank lines before the title. The extracted text must lead with the
+/// title.
+#[test]
+fn test_strip_skips_head_tags() {
+    let html = "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>Search | arXiv e-print repository</title>\n</head>\n<body><p>Body text</p></body>\n</html>";
+    let text = strip_html(html);
+    assert!(
+        text.starts_with("Search | arXiv e-print repository"),
+        "extracted text must lead with the title: {text:?}"
+    );
+    assert!(!text.contains("charset"), "meta tag leaked: {text:?}");
+}

@@ -368,10 +368,13 @@ fn decode_entities(s: &str) -> String {
 
 /// Collapse runs of whitespace into single spaces and blank lines, so the
 /// extracted text is compact and readable. Preserves paragraph breaks
-/// (double newlines) but removes excessive blank lines.
+/// (double newlines) but removes excessive blank lines. Leading blank lines
+/// are dropped: stripping the head and meta tags of a page leaves blank lines
+/// before the first text, and an output that starts with a newline renders as
+/// an empty first row under the result gutter.
 fn collapse_whitespace(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
-    let mut prev_blank = false;
+    let mut prev_blank = true;
     for line in s.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {

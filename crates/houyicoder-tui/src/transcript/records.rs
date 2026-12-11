@@ -540,7 +540,7 @@ impl TranscriptLine {
                 ..
             } => {
                 if name == "result" {
-                    let first = body.split('\n').next().unwrap_or("").to_string();
+                    let first = body.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
                     format!("  {}  {first}", set.result_gutter())
                 } else {
                     let arg = if verbose { invocation } else { status };

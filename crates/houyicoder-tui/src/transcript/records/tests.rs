@@ -531,3 +531,40 @@ fn test_grid_text_cost_agrees() {
         assert!(!text.contains("brainstorm: 0 tokens"), "{text}");
     }
 }
+
+/// A result body that starts with blank lines must still show its first
+/// content line in the flat render and the search index, never a bare
+/// gutter with nothing after it.
+#[test]
+fn test_flat_render_skips_blank() {
+    let result = TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "web_fetch".into(),
+        status: String::new(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: "c1".into(),
+        background_task: None,
+        body: "\n\nSearch | arXiv\n\nmore".into(),
+        is_diff: false,
+    };
+    assert_eq!(
+        result.render(),
+        format!("  {}  Search | arXiv", detect_glyph_set().result_gutter())
+    );
+    let blank = TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "bash".into(),
+        status: String::new(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: "c1".into(),
+        background_task: None,
+        body: "\n\n".into(),
+        is_diff: false,
+    };
+    assert_eq!(
+        blank.render(),
+        format!("  {}  ", detect_glyph_set().result_gutter())
+    );
+}

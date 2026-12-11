@@ -11,7 +11,7 @@ use crate::fold::{DisplaySlot, display_slots};
 use crate::records::TranscriptLine;
 use crate::state::App;
 use crate::ui::selection::anchor_row;
-use crate::view::markers::collapse_limit;
+use crate::view::markers::{collapse_limit, trim_blank_edge_lines};
 use crate::view::todo_list::{TODO_FOLD_KEY, is_expandable};
 use houyicoder_protocol::frontend::SessionId;
 
@@ -530,6 +530,6 @@ fn has_folded_result_body(line: &TranscriptLine) -> bool {
         }
         if name.as_str() == "result"
             && !call_id.is_empty()
-            && body.lines().count() > collapse_limit(Some(*outcome))
+            && trim_blank_edge_lines(body).lines().count() > collapse_limit(Some(*outcome))
     )
 }

@@ -1163,3 +1163,37 @@ fn test_diff_block_single_spacer() {
         "the separator row is blank:\n{out}"
     );
 }
+
+/// A fetched page arrives with blank lines at both edges. Rendered on screen
+/// the result must show its title under the gutter, never the no-output
+/// placeholder, and the row above the fold hint must be a content row rather
+/// than a blank one.
+#[test]
+fn test_fetch_result_renders_title() {
+    let mut app = working_app();
+    let mut result = bash_result();
+    if let TranscriptLine::Tool { body, .. } = &mut result {
+        body.push_str("\nSearch | arXiv e-print repository\n\nResult 1\nResult 2\nResult 3\n\n");
+    }
+    app.sessions.current.transcript = vec![TranscriptLine::User("fetch it".into()), result].into();
+    let out = render_text(&app, 80, 24);
+    assert!(
+        !out.contains("(no output)"),
+        "a body with content must not render the placeholder:\n{out}"
+    );
+    let rows: Vec<&str> = out.lines().collect();
+    let hint = rows
+        .iter()
+        .position(|r| r.contains("lines") && r.contains(detect_glyph_set().ellipsis()))
+        .expect("fold hint row");
+    assert!(hint >= 1, "fold hint must not be the first row:\n{out}");
+    assert!(
+        !rows[hint - 1].trim().is_empty(),
+        "the row above the fold hint must hold content:\n{out}"
+    );
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("Search | arXiv e-print repository")),
+        "the title must render under the gutter:\n{out}"
+    );
+}

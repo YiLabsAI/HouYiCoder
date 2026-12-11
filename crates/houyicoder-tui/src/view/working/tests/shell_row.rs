@@ -534,3 +534,43 @@ fn test_shell_row_controls_removed() {
         "the verdict still reaches the right edge: {row:?}"
     );
 }
+
+/// Blank lines at the edges of a result body are layout noise, so they must
+/// not spend the collapse budget: a short answer wrapped in blank lines is
+/// not expandable, while the same answer padded with real content is.
+#[test]
+fn test_tail_expand_skips_blanks() {
+    let mut app = composition::app();
+    let padded = TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "web_fetch".into(),
+        status: String::new(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: "c1".into(),
+        background_task: None,
+        body: "\n\nSearch | arXiv\n\n".into(),
+        is_diff: false,
+    };
+    app.sessions.current.transcript = vec![padded].into();
+    assert!(
+        !app.toggle_tail_expand(),
+        "two content lines inside blank edges stay under the collapse limit"
+    );
+    let long = TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "web_fetch".into(),
+        status: String::new(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: "c2".into(),
+        background_task: None,
+        body: "\n\nA\nB\nC\nD\n\n".into(),
+        is_diff: false,
+    };
+    app.sessions.current.transcript = vec![long].into();
+    assert!(
+        app.toggle_tail_expand(),
+        "four content lines exceed the collapse limit and expand"
+    );
+}

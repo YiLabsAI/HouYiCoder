@@ -952,3 +952,148 @@ fn test_diff_trailing_newline_skipped() {
     assert_eq!(rows[2].0, TAG_DIFF_ADD);
     assert_eq!(rows[2].1, "+ 10 new");
 }
+
+/// A WebFetch body arrives with blank lines ahead of the title. The summary
+/// row must carry that title, never the no-output placeholder, and the fold
+/// preview's last visible row before the hint must hold content.
+#[test]
+fn test_result_leading_blank_stripped() {
+    let body = "\nSearch | arXiv e-print repository\n\nResult 1\nResult 2\nResult 3";
+    let rows = result_body_rows(body, "c1", Some(ToolOutcome::Success), false, false, 80);
+    assert_eq!(
+        rows[0].1,
+        format!("{}Search | arXiv e-print repository", gutter_prefix())
+    );
+    assert!(
+        !rows.iter().any(|r| r.1.contains("(no output)")),
+        "no placeholder for a body with content: {rows:?}"
+    );
+    assert_eq!(rows[2].1, "     Result 1");
+    assert_eq!(
+        result_row_count(body, false, false, 80),
+        rows.len(),
+        "count/render drift"
+    );
+}
+
+/// A body of only whitespace collapses to exactly one placeholder row, with
+/// no blank continuation rows trailing it.
+#[test]
+fn test_blank_body_single_row() {
+    let rows = result_body_rows(
+        " \n\t\n\r\n",
+        "c1",
+        Some(ToolOutcome::Success),
+        false,
+        false,
+        80,
+    );
+    assert_eq!(rows.len(), 1, "blank body must be one row: {rows:?}");
+    assert_eq!(rows[0].1, format!("{}(no output)", gutter_prefix()));
+}
+
+/// Edge trimming strips blank lines only: horizontal indentation inside the
+/// first line is content and must survive, or pasted code and tables lose
+/// their layout.
+#[test]
+fn test_result_preserves_indent() {
+    let rows = result_body_rows(
+        "    fn main() {\n        ok();\n    }\n",
+        "c1",
+        None,
+        false,
+        false,
+        80,
+    );
+    assert_eq!(rows[0].1, format!("{}    fn main() {{", gutter_prefix()));
+    assert_eq!(rows[1].1, "             ok();");
+}
+
+/// A folded preview must be a strict prefix of the expanded body: when the
+/// last visible row would be blank, pull the fold boundary back and count the
+/// blank row as hidden rather than displaying a dangling empty line.
+#[test]
+fn test_fold_tail_blank_trim() {
+    let body = "Header\nSubtitle\n\nPara 1\nPara 2";
+    let rows = result_body_rows(body, "c1", None, false, false, 80);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[1].1, "     Subtitle");
+    assert!(rows[2].1.contains("+3 lines"), "{rows:?}");
+    let expanded = result_body_rows(body, "c1", None, true, false, 80);
+    assert_eq!(
+        expanded.len(),
+        5,
+        "expanded keeps all five rows: {expanded:?}"
+    );
+    assert_eq!(
+        result_row_count(body, false, false, 80),
+        rows.len(),
+        "count/render drift folded"
+    );
+    assert_eq!(
+        result_row_count(body, true, false, 80),
+        expanded.len(),
+        "count/render drift expanded"
+    );
+}
+
+/// Consecutive blank lines at the fold boundary are all pulled back into the
+/// hidden count, so the preview ends on the last content row.
+#[test]
+fn test_fold_consecutive_blanks_trim() {
+    let rows = result_body_rows("Title\n\n\nPara 1\nPara 2", "c1", None, false, false, 80);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].1, format!("{}Title", gutter_prefix()));
+    assert!(rows[1].1.contains("+4 lines"), "{rows:?}");
+}
+
+/// The taller error preview obeys the same boundary rule, and its
+/// continuation rows stay red after a blank line is hidden.
+#[test]
+fn test_fold_error_blank_edge() {
+    let mut lines: Vec<String> = (1..=15).map(|i| format!("line{i}")).collect();
+    lines[9] = String::new();
+    let body = lines.join("\n");
+    let rows = result_body_rows(&body, "c1", Some(ToolOutcome::Error), false, false, 80);
+    assert_eq!(rows.len(), 10, "{rows:?}");
+    assert!(rows[9].1.contains("+6 lines"), "{rows:?}");
+    assert_eq!(rows[1].2, Some(ToolOutcome::Error));
+}
+
+/// The single-hidden-row form shows every row instead of a hint; a blank in
+/// the middle stays visible because nothing folds, and no continuation row
+/// claims foldability.
+#[test]
+fn test_show_extra_keeps_blank() {
+    let rows = result_body_rows("L1\nL2\n\nL4", "c1", None, false, false, 80);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows.iter().all(|r| !r.1.contains("lines")), "{rows:?}");
+    assert_eq!(rows[3].1, "     L4");
+    assert!(rows[1..].iter().all(|r| r.3.is_none()), "{rows:?}");
+}
+
+/// CRLF bodies lose their carriage returns through the edge trim and line
+/// split, and a blank body frame produces no placeholder when content exists.
+#[test]
+fn test_result_crlf_stripped() {
+    let rows = result_body_rows("\r\nA\r\n\r\nB\r\nC\r\nD\r\n", "c1", None, false, false, 80);
+    assert!(!rows.iter().any(|r| r.1.contains('\r')), "{rows:?}");
+    assert!(
+        !rows.iter().any(|r| r.1.contains("(no output)")),
+        "{rows:?}"
+    );
+    assert_eq!(rows[0].1, format!("{}A", gutter_prefix()));
+}
+
+/// Thousands of leading and middle blank lines do not exhaust the collapse
+/// budget before content: the first row is the title and the preview stays
+/// within the fold ceiling.
+#[test]
+fn test_result_pathological_blanks() {
+    let body = format!("{}Title\n{}Tail", "\n".repeat(5000), "\n".repeat(5000));
+    let rows = result_body_rows(&body, "c1", None, false, false, 80);
+    assert!(rows.len() <= COLLAPSE_SHOW + 1, "{rows:?}");
+    assert_eq!(rows[0].1, format!("{}Title", gutter_prefix()));
+    let last = rows.last().expect("hint");
+    assert!(last.1.contains('+'), "{last:?}");
+}

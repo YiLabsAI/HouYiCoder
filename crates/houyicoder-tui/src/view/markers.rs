@@ -186,6 +186,45 @@ fn bold_digit_spans(text: &str, base: Style) -> Vec<Span<'static>> {
     spans
 }
 
+/// Strip blank lines from both edges of a result body without allocating.
+/// A line counts as blank when it holds only whitespace, so indentation
+/// inside the first content line survives untouched: trimming the whole
+/// string would eat the leading spaces of the first line and break pasted
+/// code or a table's layout.
+pub(crate) fn trim_blank_edge_lines(body: &str) -> &str {
+    let mut start = 0;
+    let mut end = 0;
+    let mut found = false;
+    let mut offset = 0;
+    for part in body.split_inclusive('\n') {
+        let line = part.strip_suffix('\n').unwrap_or(part);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !line.trim().is_empty() {
+            if !found {
+                start = offset;
+                found = true;
+            }
+            end = offset + line.len();
+        }
+        offset += part.len();
+    }
+    if found { &body[start..end] } else { "" }
+}
+
+/// Move trailing blank rows at a fold boundary from the visible side to the
+/// hidden count. The preview must stay a strict prefix of the expanded body,
+/// so rather than skipping a blank row to reach later content, the boundary
+/// pulls back one row at a time and the hint grows to match.
+fn trim_collapsed_tail_blanks(wrows: &[String], shown: usize, hidden: usize) -> (usize, usize) {
+    let mut shown = shown;
+    let mut hidden = hidden;
+    while shown > 1 && wrows[shown - 1].trim().is_empty() {
+        shown -= 1;
+        hidden += 1;
+    }
+    (shown, hidden)
+}
+
 /// Build the display rows for a tool result body (Ctrl+O collapse + gutter +
 /// continuation indent). Pure (no App borrow) so the layout is unit-testable.
 /// Returns one row per visible line as (tag, text, outcome, callid): the
@@ -207,12 +246,21 @@ pub(crate) fn result_body_rows(
         return render_diff_plan(&plan, call_id, outcome, expanded);
     }
     let plain = TAG_PLAIN;
-    // Trim trailing newlines before splitting so a body ending in a line
-    // terminator (diffs, stdout) does not yield a spurious trailing empty
-    // row that would both render a dim blank line and inflate the line count
-    // (which would skew the collapse threshold and scroll totals).
-    let trimmed = body.trim_end_matches('\n');
-    let blines: Vec<&str> = trimmed.split('\n').collect();
+    // Blank lines at either edge are layout noise, not content: a fetched
+    // page or a command that ends in a newline would otherwise render an
+    // empty summary row, inflate the line count past the collapse threshold,
+    // and spend the collapsed byte budget on blank rows.
+    let trimmed = trim_blank_edge_lines(body);
+    if trimmed.is_empty() {
+        return vec![(
+            plain,
+            format!("  {}  (no output)", detect_glyph_set().result_gutter()),
+            outcome,
+            Some(call_id.to_string()),
+            None,
+        )];
+    }
+    let blines: Vec<&str> = trimmed.lines().collect();
     // Reserve 10 columns as a safety margin against overflow — a wide CJK
     // char or an unexpected control sequence at the pane edge can push the
     // cursor past the last column and wrap or scroll. 10 is the proven safe
@@ -274,19 +322,20 @@ pub(crate) fn result_body_rows(
         limit.min(wrows.len())
     };
     let suppress_hint = show_extra;
-    let mut out = Vec::with_capacity(shown + usize::from(hidden > 0 && !suppress_hint));
+    let show_hint = hidden > 0 && !suppress_hint;
+    let (shown, hidden) = if show_hint {
+        trim_collapsed_tail_blanks(&wrows, shown, hidden)
+    } else {
+        (shown, hidden)
+    };
+    let mut out = Vec::with_capacity(shown + usize::from(show_hint));
     // Every row of a foldable result carries the call id, so a click on the
     // fold hint or any body row toggles. A short result keeps None on its
     // continuation rows, since there is nothing to expand.
-    let foldable = hidden > 0 || expanded;
-    // Guard the empty-after-marker bug: a result whose body is empty or whose
-    // first line is blank would render a bare "⎿ " with no text. Show a
-    // "(no output)" placeholder instead so the marker always carries text.
-    let first = if wrows.first().map(|s| s.trim().is_empty()).unwrap_or(true) {
-        "(no output)".to_string()
-    } else {
-        wrows.first().cloned().unwrap_or_default()
-    };
+    let foldable = show_hint || expanded;
+    // The edge trim above guarantees a non-empty first row, so the summary
+    // never shows a bare gutter.
+    let first = wrows.first().map(String::as_str).unwrap_or("");
     out.push((
         plain,
         format!("  {}  {first}", detect_glyph_set().result_gutter()),
@@ -308,7 +357,7 @@ pub(crate) fn result_body_rows(
             None,
         ));
     }
-    if hidden > 0 && !suppress_hint {
+    if show_hint {
         // In-app collapse form: the expand-hint
         // suffix is suppressed inside the virtual list (no terminal scrollback
         // to expand into) and leaves a clean "+N lines" tail aligned to the
