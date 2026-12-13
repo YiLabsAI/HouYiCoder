@@ -117,6 +117,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             print_help();
             Ok(())
         }
+        CliCommand::Version => {
+            println!("houyi {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         CliCommand::Ps => {
             // Reap crashed-session leftovers before listing so ps does not
             // show dead sessions as live.

@@ -172,6 +172,18 @@ fn test_parse_help_short() {
     assert!(matches!(cmd, CliCommand::Help));
 }
 
+#[test]
+fn test_parse_version_long() {
+    let cmd = parse_args(vec!["--version".into()]).expect("must parse");
+    assert!(matches!(cmd, CliCommand::Version));
+}
+
+#[test]
+fn test_parse_version_short() {
+    let cmd = parse_args(vec!["-V".into()]).expect("must parse");
+    assert!(matches!(cmd, CliCommand::Version));
+}
+
 // ── parse_args: error paths ───────────────────────────────────────
 
 #[test]

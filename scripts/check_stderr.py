@@ -86,7 +86,7 @@ _CONSOLE_OK: dict[str, int] = {
     "crates/houyicoder-cli/src/lsp.rs": 9,
     "crates/houyicoder-cli/src/mcp.rs": 9,
     "crates/houyicoder-cli/src/session/cleanup.rs": 15,
-    "crates/houyicoder-cli/src/main.rs": 13,
+    "crates/houyicoder-cli/src/main.rs": 14,
     # The release path runs after the TUI leaves the alternate screen, so
     # the terminal is back in normal mode; the transient "stopping" line is
     # the only output on a slow shutdown.

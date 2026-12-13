@@ -331,7 +331,7 @@ impl App {
     /// transcript lengths are the parent's, and a child view on screen would
     /// otherwise mix parent state with a child-derived top.
     pub(crate) fn debug_render_done<F: AsRef<TranscriptFrame>>(&self, frames: &[F]) {
-        if var("HICODER_DEBUG_RENDER").is_err() {
+        if var("HOUYICODER_DEBUG_RENDER").is_err() {
             return;
         }
         let total = self.whole_scroll().total.get();
