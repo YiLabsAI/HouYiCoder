@@ -46,6 +46,7 @@ from rules.identifiers import (  # noqa: E402
     declared_names as _declared_names,
     identifier_words as _identifier_words,
     restricted_hits,
+    strip_comments_and_strings,
 )
 from rules.paths import TEST_IGNORE_GLOBS, is_test_file, rs_source_files  # noqa: E402
 from rules.vocabulary import CANON_WORDS  # noqa: E402
@@ -355,7 +356,7 @@ def new_word_introductions() -> dict:
         head_grep = ""
     vocab: set[str] = set(CANON_WORDS)
     base_words: set[str] = set()
-    for name in _declared_names(head_grep):
+    for name in _declared_names(strip_comments_and_strings(head_grep)):
         words = _identifier_words(name)
         base_words.update(words)
         vocab.update(words)
@@ -384,7 +385,7 @@ def new_word_introductions() -> dict:
     added: list[str] = []
     for line in diff.splitlines():
         if line.startswith("+") and not line.startswith("+++"):
-            added.extend(_declared_names(line))
+            added.extend(_declared_names(strip_comments_and_strings(line)))
     # Preserve first-seen order + dedup.
     seen: set[str] = set()
     ordered_added: list[str] = []

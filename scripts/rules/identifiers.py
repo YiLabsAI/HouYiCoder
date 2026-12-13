@@ -1,17 +1,21 @@
 """Shared Rust declaration extraction and identifier-word splitting.
 
-One source for the declaration regex and the snake_case / camelCase tokenizer,
-used by report_structure_facts.py (unfamiliar-word report) and
-check_identifier_words.py (banned-word gate) so the two scans cannot diverge.
+One source for the declaration regex, the snake_case / camelCase tokenizer,
+and the comment/string stripper, used by report_structure_facts.py,
+check_identifier_words.py, and scan_naming_debt.py so the scans cannot diverge.
 """
 import re
 
 from rules.vocabulary import BANNED_WORDS, RESTRICTED_WORDS, is_wire_protocol_context
 
-# Keywords that introduce a new name. impl is excluded (it names an existing
-# trait or type). let is excluded as too noisy (locals).
+# Keywords that introduce a new name, plus the name. The keyword is group 1
+# and the name group 2, so a caller can tell a function from a type. impl is
+# excluded (it names an existing trait or type). let is excluded as too noisy
+# (locals). The regex does not care about the prefixes (pub, pub(crate),
+# async, const, unsafe, extern "C") because the keyword and name are captured
+# after them.
 DECL_RE = re.compile(
-    r"\b(?:fn|struct|enum|trait|const|static|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"\b(fn|struct|enum|trait|const(?!\s+fn\b)|static|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
 )
 
 # Standard-library relational idioms that end in _for and are not severed
@@ -26,6 +30,34 @@ _FOR_WHITELIST: frozenset[str] = frozenset({
 _OF_WHITELIST: frozenset[str] = frozenset({
     "size_of", "align_of", "offset_of",
 })
+
+# Declaration names that appear inside a line comment or string literal are
+# not real declarations. Strip both before matching so a comment that names a
+# banned function is not counted as declaring one, and a string that carries
+# a declaration-shaped word is not read as code.
+_LINE_COMMENT = re.compile(r"//.*$", re.MULTILINE)
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+_CHAR = re.compile(r"'(?:[^'\\]|\\.)'")
+
+
+def strip_comments_and_strings(text: str) -> str:
+    """Remove comments and string/char literals from rust source.
+
+    A declaration-shaped word inside a comment or string is data, not a
+    declaration, so the scans that match declarations strip it first. Strings
+    are removed before line comments so a URL inside a string does not
+    truncate the line at its slashes. This is a lexical approximation and is
+    line-scoped: it does not strip a block comment that spans lines, parse
+    raw strings, or handle nested block comments. A caller that scans one
+    line at a time sees a multi-line block comment only on its first and last
+    lines.
+    """
+    text = _BLOCK_COMMENT.sub(" ", text)
+    text = _STRING.sub('""', text)
+    text = _CHAR.sub("''", text)
+    text = _LINE_COMMENT.sub(" ", text)
+    return text
 
 
 def identifier_words(name: str) -> list[str]:
@@ -42,7 +74,22 @@ def identifier_words(name: str) -> list[str]:
 
 def declared_names(text: str) -> list[str]:
     """Names introduced by declaration keywords in a block of rust source."""
-    return [m.group(1) for m in DECL_RE.finditer(text)]
+    return [m.group(2) for m in DECL_RE.finditer(text)]
+
+
+def declared_functions(text: str) -> list[str]:
+    """Function names introduced by fn declarations, whatever the prefixes.
+
+    A function is told apart from a type or module by the captured keyword, so
+    pub fn, pub(crate) async fn, const fn, unsafe fn, and extern "C" fn are all
+    recognized without inspecting the text before the keyword.
+    """
+    return [m.group(2) for m in DECL_RE.finditer(text) if m.group(1) == "fn"]
+
+
+def declared_items(text: str) -> list[tuple[str, str]]:
+    """(keyword, name) for every declaration in a block of rust source."""
+    return [(m.group(1), m.group(2)) for m in DECL_RE.finditer(text)]
 
 
 def banned_hits(name: str) -> list[tuple[str, str, str]]:

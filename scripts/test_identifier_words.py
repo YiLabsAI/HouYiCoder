@@ -15,6 +15,8 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 from rules.identifiers import (  # noqa: E402
     banned_hits,
+    declared_functions,
+    declared_items,
     declared_names,
     ends_with_for_lookup,
     ends_with_of,
@@ -22,10 +24,12 @@ from rules.identifiers import (  # noqa: E402
     has_get_prefix,
     identifier_words,
     restricted_hits,
+    strip_comments_and_strings,
 )
 from rules.vocabulary import BANNED_WORDS, RESTRICTED_WORDS, is_wire_protocol_context  # noqa: E402
 
 import check_identifier_words as gate  # noqa: E402
+import scan_naming_debt as scan  # noqa: E402
 
 
 def _words(name: str) -> set[str]:
@@ -125,6 +129,72 @@ def main() -> int:
         failures.append(f"diff parser missed mint_req_id: {names_found}")
     if ("crates/x/src/y.rs", "FileStamp") not in names_found:
         failures.append(f"diff parser missed FileStamp: {names_found}")
+
+    # Prefixes before the declaration keyword do not hide the keyword: pub fn,
+    # pub(crate) async fn, const fn, and unsafe fn are all functions.
+    if declared_functions("pub fn get_model() {}") != ["get_model"]:
+        failures.append("pub fn was not recognized as a function")
+    if declared_functions("pub(crate) async fn await_child() {}") != ["await_child"]:
+        failures.append("pub(crate) async fn was not recognized as a function")
+    if declared_functions("const fn foo() {}") != ["foo"]:
+        failures.append("const fn was not recognized as a function")
+    if declared_functions("pub struct Foo;") != []:
+        failures.append("a struct must not be read as a function")
+    # A declaration inside a comment or string is data, not code.
+    stripped = strip_comments_and_strings(
+        "// fn mint_req_id() {}\nlet s = \"fn heal_index()\";"
+    )
+    if declared_functions(stripped):
+        failures.append(f"comment or string declaration leaked: {stripped!r}")
+    # A URL inside a string must not truncate the line at its slashes, so a
+    # real declaration after the string is still seen.
+    url_line = strip_comments_and_strings('let u = "http://x"; fn get_model() {}')
+    if declared_functions(url_line) != ["get_model"]:
+        failures.append(f"a URL string hid a real declaration: {url_line!r}")
+    # A lower-case const whose name begins fn is a const, not a function.
+    if declared_functions("pub const fn_value: u8 = 1;") != []:
+        failures.append("a const named fn_value must not be read as a function")
+    if declared_items("pub const fn_value: u8 = 1;") != [("const", "fn_value")]:
+        failures.append("a const named fn_value must still be declared")
+
+    # The gate's diff parser marks pub fn / async fn as functions.
+    diff_pub = (
+        "+++ b/crates/x/src/y.rs\n"
+        "@@ -0,0 +1,2 @@\n"
+        "+pub fn get_model() {}\n"
+        "+pub(crate) async fn await_child() {}\n"
+    )
+    names_fn = [(n, is_fn) for _, _, n, is_fn in gate._added_declarations(diff_pub)]
+    if ("get_model", True) not in names_fn:
+        failures.append(f"pub fn not marked as a function by the diff parser: {names_fn}")
+    if ("await_child", True) not in names_fn:
+        failures.append(f"async fn not marked as a function by the diff parser: {names_fn}")
+
+    # Visibility is read from the declaration prefix after attributes and
+    # comments, not from the raw line start.
+    visibility_cases = [
+        ("pub ", "pub"),
+        ("pub(crate) ", "pub(crate)"),
+        ("pub(super) ", "pub(crate)"),
+        ("pub(self) ", "private"),
+        ("pub(in crate::x) ", "pub(in path)"),
+        ("#[inline] pub ", "pub"),
+        ("/* note */ pub ", "pub"),
+        ("impl Foo { pub ", "pub"),
+        ("", "private"),
+    ]
+    for prefix, expected in visibility_cases:
+        got = scan._visibility(prefix)
+        if got != expected:
+            failures.append(
+                f"visibility of {prefix!r} should be {expected}, got {got}"
+            )
+
+    # The debt scan excludes tests and keeps production.
+    if not scan.is_test_file("crates/x/src/foo_tests.rs"):
+        failures.append("a *_tests.rs file should be excluded from the debt scan")
+    if scan.is_test_file("crates/x/src/lib.rs"):
+        failures.append("a production lib.rs must not be excluded from the debt scan")
 
     # The vocabulary mirrors the tiers: banned and restricted are disjoint on
     # the ambiguous-sense words, which live only in restricted.

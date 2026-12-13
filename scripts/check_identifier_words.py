@@ -27,12 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rules.identifiers import (  # noqa: E402
     DECL_RE,
     banned_hits,
-    declared_names,
     ends_with_for_lookup,
     ends_with_of,
     has_await_prefix,
     has_get_prefix,
     restricted_hits,
+    strip_comments_and_strings,
 )
 
 
@@ -67,12 +67,12 @@ def _added_declarations(diff: str):
                 lineno = int(m.group(1))
             continue
         if line.startswith("+") and not line.startswith("+++"):
-            text = line[1:]
+            text = strip_comments_and_strings(line[1:])
             for m in DECL_RE.finditer(text):
-                name = m.group(1)
-                is_fn = text.lstrip().startswith("fn ")
+                keyword = m.group(1)
+                name = m.group(2)
                 if path is not None:
-                    yield path, lineno, name, is_fn
+                    yield path, lineno, name, keyword == "fn"
             lineno += 1
         elif line.startswith("-"):
             continue
