@@ -190,7 +190,7 @@ impl Tool for MemoryWriteTool {
                 json!({
                     "type": "string",
                     "enum": ["user", "auto", "project"],
-                    "description": "Storage root. auto (default) lands the entry in the auto-extracted store, recall-on-demand; user lands it in the cross-project user store; project lands it in the checked-in project memory dir — use project when refreshing an entry the dream promoted, so the refresh does not write a competing auto copy that would shadow it."
+                    "description": "Storage root. Omit to keep an existing key's scope or default a new key to auto. auto = recall-on-demand store for this repo; user = cross-project user store; project = machine-local store for this repo under .houyicoder/memory, shared across its worktrees and not tracked in git (team-shared guidance belongs in AGENTS.md). user and project outrank auto when the same key exists in multiple scopes."
                 }),
             );
         }

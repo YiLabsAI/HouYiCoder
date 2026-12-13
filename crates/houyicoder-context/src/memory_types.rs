@@ -99,7 +99,10 @@ impl MemoryOrigin {
 pub enum MemoryScope {
     /// The user-global root: cross-project memories.
     User,
-    /// The project root: checked-in, per-project.
+    /// The project root: machine-local memories for one repository, stored
+    /// under its local state directory, shared across its worktrees, and
+    /// meant to stay untracked. Team-shared guidance lives in AGENTS.md
+    /// instead.
     Project,
     /// The auto root: extractor + dream output, auto-extracted from the
     /// session log.

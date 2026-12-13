@@ -72,7 +72,8 @@ pub enum MemoryOperation {
 pub enum MemoryChangeScope {
     /// The user-global root: cross-project memories.
     User,
-    /// The project root: checked-in, per-project.
+    /// The project root: machine-local memories for one repository, shared
+    /// across its worktrees and meant to stay untracked.
     Project,
     /// The auto root: extractor and dream output.
     Auto,
