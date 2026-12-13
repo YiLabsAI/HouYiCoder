@@ -13,12 +13,23 @@ use std::fs::read_dir;
 use std::fs::remove_file;
 use std::fs::rename;
 use std::fs::write;
+use std::io::ErrorKind;
+use std::path::Path;
 use std::path::PathBuf;
+use std::process::id;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use houyicoder_context::SessionId;
+use houyicoder_platform::host::fs::temp_name_for;
 
 use super::record::SessionRecord;
 use super::state::LifecycleError;
+
+/// A per-writer sequence so two writes from one process go to distinct temp
+/// files. The contract is single-writer-per-session, but a burst of writes to
+/// one session must not truncate a temp file another write is still filling.
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The persistence port for session records. Object-safe so the store holds
 /// a single shared dispatcher. The in-memory fast path skips this entirely;
@@ -68,11 +79,34 @@ impl FileSessionRegistry {
 
     fn write_record(&self, record: &SessionRecord) -> Result<(), LifecycleError> {
         let path = self.path_for(record.session_id);
-        let tmp = self.root.join(format!(".{}.tmp", record.session_id));
+        let file_name = format!("{}.json", record.session_id);
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = self.root.join(temp_name_for(&file_name, id(), seq));
         let bytes = serde_json::to_vec(record).map_err(|_| LifecycleError::Io)?;
-        write(&tmp, bytes).map_err(|_| LifecycleError::Io)?;
-        rename(&tmp, &path).map_err(|_| LifecycleError::Io)?;
+        // Write then rename in one fallible step so a failure at either point
+        // takes the same cleanup. A write failure skips the rename, and the
+        // temp file is removed on the way out so a failed record does not
+        // leave a stray file behind.
+        let published = write(&tmp, bytes).and_then(|()| rename(&tmp, &path));
+        if published.is_err() {
+            Self::remove_temp(&tmp);
+            return Err(LifecycleError::Io);
+        }
         Ok(())
+    }
+
+    /// Remove a transient temp file after a failed write or rename. A write
+    /// that fails before creating the file leaves nothing to remove, so a
+    /// missing file is expected and stays quiet. Any other failure is reported,
+    /// since the temp path names the file that could not be cleaned.
+    fn remove_temp(tmp: &Path) {
+        match remove_file(tmp) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(?error, path = %tmp.display(), "failed to remove temp file");
+            }
+        }
     }
 
     /// Drop every persisted record under the root. Test-only helper so a

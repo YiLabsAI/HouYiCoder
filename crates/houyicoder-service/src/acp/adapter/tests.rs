@@ -159,6 +159,7 @@ fn test_load_session_reattaches_known() {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: None,
+        cancelled: false,
     });
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store);
     let req = AcpRequest {
@@ -204,6 +205,7 @@ fn test_take_control_grants_lease() {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: None,
+        cancelled: false,
     });
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store);
     let req = AcpRequest {
@@ -248,6 +250,7 @@ fn test_take_control_reports_pending() {
         }),
         runner_checkpoint: Vec::new(),
         lease_holder: None,
+        cancelled: false,
     });
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store);
     let req = AcpRequest {
@@ -283,6 +286,7 @@ fn test_take_control_no_pending() {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: None,
+        cancelled: false,
     });
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store);
     let req = AcpRequest {
@@ -315,6 +319,7 @@ fn test_take_control_denied_lease() {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: Some("someone".into()),
+        cancelled: false,
     });
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store);
     let req = AcpRequest {
@@ -345,6 +350,7 @@ fn test_cancel_notification_reaps_session() {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: Some("x".into()),
+        cancelled: false,
     });
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, store.clone());
     let notif = AcpNotification::new(
@@ -425,6 +431,7 @@ fn test_load_reports_view() {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: None,
+        cancelled: false,
     });
     let facts: SessionFacts = Arc::new(|| SessionView {
         modes: SessionModeState {

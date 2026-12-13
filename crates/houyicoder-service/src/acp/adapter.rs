@@ -297,6 +297,7 @@ impl AcpAdapter {
             pending: None,
             runner_checkpoint: Vec::new(),
             lease_holder: Some("new_session".into()),
+            cancelled: false,
         });
         let (modes, config_options) = match &self.session_facts {
             Some(facts) => {

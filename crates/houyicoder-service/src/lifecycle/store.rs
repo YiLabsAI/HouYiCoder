@@ -36,6 +36,13 @@ pub(super) struct Inner {
     /// (single-process). When present, mutations persist so a new process
     /// that never held the session in memory can load it on reconnect.
     pub(super) registry: Option<Arc<dyn SessionRegistry>>,
+    /// One write gate per session. A persist takes its session's gate, then
+    /// snapshots memory and writes the file while holding only that gate, so a
+    /// slow write for one session never blocks another session's lifecycle
+    /// reads or writes. The snapshot is taken under the gate right before the
+    /// write, so the newest memory state always wins the file and an older
+    /// snapshot cannot overwrite a newer cancel.
+    pub(super) persist_gates: Mutex<HashMap<SessionId, Arc<Mutex<()>>>>,
 }
 
 impl SessionLeaseStore {
@@ -48,6 +55,7 @@ impl SessionLeaseStore {
                 sessions: Mutex::new(HashMap::new()),
                 states: Mutex::new(HashMap::new()),
                 registry: None,
+                persist_gates: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -61,6 +69,7 @@ impl SessionLeaseStore {
                 sessions: Mutex::new(HashMap::new()),
                 states: Mutex::new(HashMap::new()),
                 registry: Some(registry),
+                persist_gates: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -70,23 +79,24 @@ impl SessionLeaseStore {
     /// registry is attached, the record is persisted.
     pub fn insert(&self, record: SessionRecord) {
         let sid = record.session_id;
-        self.inner
-            .states
-            .lock()
-            .expect("state lock")
-            .insert(sid, LifecycleState::Running);
-        if let Some(reg) = &self.inner.registry {
-            // Persistence is best-effort at the insert seam: a write failure
-            // does not block session start (the in-memory record is the
-            // source of truth for this process). The registry reports the
-            // failure via the Io error on the next load, not here.
-            drop(reg.register(&record));
+        // A record loaded or registered as cancelled stays terminal: mark the
+        // state Cancelled so the reattach path returns the frozen snapshot
+        // instead of reviving it.
+        let state = if record.cancelled {
+            LifecycleState::Cancelled
+        } else {
+            LifecycleState::Running
+        };
+        {
+            // Write the state and the record under one hold so a concurrent
+            // persist never observes the record without its state. Take the
+            // session lock first, then the state lock, matching every verb.
+            let mut sessions = self.inner.sessions.lock().expect("session lock");
+            let mut states = self.inner.states.lock().expect("state lock");
+            states.insert(sid, state);
+            sessions.insert(sid, record);
         }
-        self.inner
-            .sessions
-            .lock()
-            .expect("session lock")
-            .insert(sid, record);
+        self.persist(sid);
     }
 
     /// Persist the current in-memory record + state when a registry is
@@ -96,20 +106,72 @@ impl SessionLeaseStore {
         let Some(reg) = &self.inner.registry else {
             return;
         };
-        let record = self
+        // Serialize writes per session, not globally: a slow disk write for one
+        // session must not block another session's lifecycle reads or writes.
+        let gate = self
             .inner
-            .sessions
+            .persist_gates
             .lock()
-            .expect("session lock")
-            .get(&session_id)
-            .cloned();
-        let Some(record) = record else {
-            // The session was removed (handoff) — drop the persisted file so
-            // a reconnecting client sees NotFound, matching in-memory state.
-            drop(reg.remove(session_id));
-            return;
+            .expect("persist gate lock")
+            .entry(session_id)
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone();
+        let _serialized = gate.lock().expect("persist gate");
+        // Snapshot under the maps' locks, then release them before the disk
+        // write. Holding both global locks across file I/O blocked every
+        // session's lifecycle work behind one write, and reading then writing
+        // after release let an older not-cancelled snapshot overwrite a newer
+        // cancel. The per-session gate closes that gap: the newest memory state
+        // is read here, under the gate, so it is what reaches the disk.
+        let (record, removed) = {
+            let sessions = self.inner.sessions.lock().expect("session lock");
+            let states = self.inner.states.lock().expect("state lock");
+            match sessions.get(&session_id) {
+                Some(record) => {
+                    let cancelled = matches!(
+                        states.get(&session_id).copied(),
+                        Some(LifecycleState::Cancelled)
+                    );
+                    // The state map is the authority for the terminal signal,
+                    // so the persisted flag is derived here rather than at each
+                    // verb. It stays set once written, so a later write that is
+                    // not a cancel cannot clear it.
+                    let mut snapshot = record.clone();
+                    snapshot.cancelled = cancelled || snapshot.cancelled;
+                    (Some(snapshot), false)
+                }
+                // The session was removed (handoff) — drop the persisted file
+                // so a reconnecting client sees NotFound, matching memory.
+                None => (None, true),
+            }
         };
-        drop(reg.register(&record));
+        if removed {
+            if let Err(error) = reg.remove(session_id) {
+                tracing::warn!(session = %session_id, ?error, "failed to remove session record");
+            }
+            drop(_serialized);
+            self.reclaim_gate(session_id, &gate);
+            return;
+        }
+        if let Some(record) = record
+            && let Err(error) = reg.register(&record)
+        {
+            tracing::warn!(session = %session_id, ?error, "failed to persist session record");
+        }
+    }
+
+    /// Drop a removed session's serialization gate so a long-lived daemon does
+    /// not keep one lock per handed-off session.
+    ///
+    /// Two strong references are the map entry and the caller's clone, so a
+    /// count above that is a concurrent writer holding the gate and the entry
+    /// stays until that writer's next pass reclaims it. A re-created session
+    /// gets a fresh gate from the entry insert, so removing here is safe.
+    fn reclaim_gate(&self, session_id: SessionId, gate: &Arc<Mutex<()>>) {
+        let mut gates = self.inner.persist_gates.lock().expect("persist gate lock");
+        if Arc::strong_count(gate) == 2 {
+            gates.remove(&session_id);
+        }
     }
 
     /// Upsert the parked PendingTurn for a session. Creates a minimal record
@@ -125,6 +187,7 @@ impl SessionLeaseStore {
             pending: None,
             runner_checkpoint: Vec::new(),
             lease_holder: None,
+            cancelled: false,
         });
         record.pending = pending;
         drop(sessions);
@@ -170,11 +233,20 @@ impl SessionLeaseStore {
     /// for the cross-process + ACP paths; this is the minimal state flip the
     /// reconnect-replay host needs for its occupied-guard.
     pub(crate) fn set_state(&self, session: SessionId, state: LifecycleState) {
-        self.inner
-            .states
-            .lock()
-            .expect("state lock")
-            .insert(session, state);
+        {
+            let mut states = self.inner.states.lock().expect("state lock");
+            // A terminal state is final. The serve path sets Detached after a
+            // connection ends, which can race a cancel that is already applied.
+            // The guard keeps a reaped session cancelled in memory, so the
+            // unwind cannot revive it and its persisted flag never clears.
+            if matches!(
+                states.get(&session).copied(),
+                Some(LifecycleState::Cancelled | LifecycleState::Shutdown)
+            ) {
+                return;
+            }
+            states.insert(session, state);
+        }
         self.persist(session);
     }
 

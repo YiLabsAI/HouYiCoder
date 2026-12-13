@@ -41,6 +41,12 @@ pub struct SessionRecord {
     /// The current control lease holder (a client or connection identifier), or
     /// None when the session is detached with no live holder.
     pub lease_holder: Option<String>,
+    /// Whether this session was cancelled. A cancelled session is terminal
+    /// across processes: a record written before this field existed reads as
+    /// false, and a hydration that sees true restores the terminal state
+    /// instead of reviving the session as detached and free.
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// A pending permission ask retained across detach + reconnect. Indexed by the

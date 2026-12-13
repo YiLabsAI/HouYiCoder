@@ -20,6 +20,7 @@ fn record(sid: SessionId, lease: Option<&str>) -> SessionRecord {
         pending: None,
         runner_checkpoint: Vec::new(),
         lease_holder: lease.map(String::from),
+        cancelled: false,
     }
 }
 

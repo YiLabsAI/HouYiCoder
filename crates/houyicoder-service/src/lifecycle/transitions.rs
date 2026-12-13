@@ -34,19 +34,24 @@ impl Lifecycle for SessionLeaseStore {
                 && let Some(reg) = &self.inner.registry
                 && let Some(record) = reg.load(session_id)?
             {
-                self.inner
-                    .sessions
-                    .lock()
-                    .expect("session lock")
-                    .insert(session_id, record);
-                // A persisted record was detached when its process
-                // exited; the reattach path below takes the lease
-                // and moves the state to Running or PendingPermission.
-                self.inner
-                    .states
-                    .lock()
-                    .expect("state lock")
-                    .insert(session_id, LifecycleState::Detached);
+                // A record written by a cancelled session stays terminal
+                // across processes: restore Cancelled so the reattach path
+                // below returns the frozen snapshot and never revives it. A
+                // live process that detached normally hydrates as Detached.
+                let restored = if record.cancelled {
+                    LifecycleState::Cancelled
+                } else {
+                    LifecycleState::Detached
+                };
+                // Insert under one hold and only if absent, so a concurrent
+                // cancel or hydrate that arrives between the done read above and
+                // this write is not overwritten with the older snapshot. Taking
+                // both locks together closes the gap between the sessions and
+                // states writes that a blind insert would leave open.
+                let mut sessions = self.inner.sessions.lock().expect("session lock");
+                let mut states = self.inner.states.lock().expect("state lock");
+                sessions.entry(session_id).or_insert(record);
+                states.entry(session_id).or_insert(restored);
             }
             let mut sessions = self.inner.sessions.lock().expect("session lock");
             let record = sessions
@@ -245,6 +250,7 @@ impl Lifecycle for SessionLeaseStore {
                 .ok_or(LifecycleError::NotFound)?;
             record.pending = None;
             record.lease_holder = None;
+            record.cancelled = true;
             self.inner
                 .states
                 .lock()
