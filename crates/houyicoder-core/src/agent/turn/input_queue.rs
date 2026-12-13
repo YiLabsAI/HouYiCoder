@@ -13,7 +13,12 @@ use crate::agent::{RunError, RunOutcome, RunResult, Runner, new_event};
 /// One notification waiting for a turn boundary: what produced it, why it
 /// exists, and the text the model reads. The reason travels with the text so
 /// the assembly frames each notification for what it is.
+#[derive(Clone)]
 pub(crate) struct QueuedNotification {
+    /// Stable identity for this queue entry. A drain removes an entry by id
+    /// once its append is durable, so two completions with equal text cannot
+    /// be confused for one, and a failed append leaves the entry in place.
+    pub(crate) id: u64,
     pub(crate) source_id: String,
     pub(crate) topic: NotificationTopic,
     pub(crate) text: String,
@@ -42,6 +47,10 @@ pub(crate) struct InputQueue {
 pub(crate) struct NotificationQueue {
     pub(crate) items: VecDeque<QueuedNotification>,
     pub(crate) generation: u64,
+    /// The next identity to hand to an enqueued notification. It advances on
+    /// every enqueue, so an entry keeps a distinct id even if the queue is
+    /// fully drained and refilled between two drains.
+    pub(crate) next_id: u64,
 }
 
 impl NotificationQueue {
@@ -121,8 +130,11 @@ impl Runner {
                 .queued_notifications
                 .lock()
                 .expect("queued_notifications lock");
+            let id = q.next_id;
+            q.next_id = q.next_id.wrapping_add(1);
             q.transition(|items| {
                 items.push_back(QueuedNotification {
+                    id,
                     source_id,
                     topic,
                     text,
@@ -202,6 +214,27 @@ impl Runner {
             .clear();
     }
 
+    /// Remove one queued notification by stable identity, reporting the level
+    /// it left. Called after the entry's append is durable, so a failed
+    /// append never reaches here and the entry stays for the next boundary.
+    /// The transition and the reported level run under the queue lock, and
+    /// the emit leaves after it carrying that transition's generation, so a
+    /// consumer can order the reports.
+    fn remove_notification(&self, id: u64) {
+        let (generation, count) = {
+            let mut q = self
+                .queued_notifications
+                .lock()
+                .expect("queued_notifications lock");
+            q.transition(|items| {
+                if let Some(pos) = items.iter().position(|item| item.id == id) {
+                    items.remove(pos);
+                }
+            })
+        };
+        self.publish_notification_count(generation, count);
+    }
+
     /// Drop every queued notification. Not called on a normal terminal run
     /// (finalize_input_buffer): a pending notification survives to the next
     /// run so the parent still learns the child finished.
@@ -216,25 +249,31 @@ impl Runner {
         self.publish_notification_count(generation, count);
     }
 
-    /// Drop the injection buffer on a terminal run end; keep it on
-    /// Interruption (the run resumes). Called from the drive_loop wrapper.
+    /// Drop the injection buffer on a successful terminal run; keep it on a
+    /// failure and on Interruption. Called from the drive_loop wrapper.
+    ///
+    /// A failed run may have aborted a drain whose append never committed, so
+    /// the queued user text is not yet durable and must survive to the next
+    /// boundary rather than be dropped as if it had run. Interruption keeps
+    /// the buffer because the run resumes.
     pub fn finalize_input_buffer(&self, result: &Result<RunResult, RunError>) {
-        let terminal = match result {
-            Ok(r) => !matches!(r.outcome, RunOutcome::Interruption(_)),
-            Err(_) => true,
-        };
+        let terminal = matches!(result, Ok(r) if !matches!(r.outcome, RunOutcome::Interruption(_)));
         if terminal {
             self.clear_input_queue();
         }
     }
 
-    /// Drain the pending user-input queue in FIFO order at a turn boundary.
-    pub(crate) fn drain_pending_input(&self) -> Vec<QueuedInput> {
+    /// A non-destructive copy of the pending user-input queue in FIFO order.
+    /// The drain appends each entry and only then removes it by id, so a
+    /// failed or cancelled append leaves the un-appended tail queued for the
+    /// next boundary instead of losing it.
+    pub(crate) fn peek_pending_input(&self) -> Vec<QueuedInput> {
         self.input_queue
             .pending
             .lock()
             .expect("input_queue pending lock")
-            .drain(..)
+            .iter()
+            .cloned()
             .collect()
     }
 
@@ -297,56 +336,71 @@ impl Runner {
             .collect()
     }
 
+    /// A non-destructive copy of the queued notifications in FIFO order. The
+    /// drain appends each and removes it by id only once the append is
+    /// durable, so a failed or cancelled append leaves the rest queued. It
+    /// does not touch the reported level, which the per-entry removal reports.
+    fn peek_notifications(&self) -> Vec<QueuedNotification> {
+        self.queued_notifications
+            .lock()
+            .expect("queued_notifications lock")
+            .items
+            .iter()
+            .cloned()
+            .collect()
+    }
+
     /// Drain the turn-boundary injection buffer: host-submitted user
     /// interjections, bus-inbox steering texts, and lower-priority completion
     /// notifications. Appends each as a user message the next model call sees,
     /// then re-runs memory recall + skill listing for the injected query.
     /// Notifications defer to user input — drained only when the user queue is
     /// empty — so a notification never jumps ahead of a pending user message.
+    ///
+    /// Each entry is appended first and removed from its queue only after the
+    /// append is durable (peek, append, remove). A failed or cancelled append
+    /// therefore leaves the un-appended entries queued for the next boundary
+    /// rather than dropping them: an append that errors must not take the
+    /// user's words with it.
     pub(crate) async fn drain_turn_boundary(&self, session: SessionId) -> Result<bool, RunError> {
-        let pending_user: Vec<QueuedInput> = self.drain_pending_input();
-        let inbox_pending = self.drain_inbox();
+        let pending_user: Vec<QueuedInput> = self.peek_pending_input();
+        let has_pending_user = !pending_user.is_empty();
+        // The inbox is a receiver whose messages leave as they are read, and a
+        // channel gives no way to put one back, so a failed append after a
+        // read cannot restore it. It is drained only after the queued user
+        // texts commit, so a failure there does not also take the inbox. The
+        // queued user text and notifications are the paths this drain can
+        // hold, and those peek rather than drain.
         let wrap_up_notice = self
             .user_turn
             .lock()
             .expect("user_turn lock")
-            .take_wrap_up_notice();
-        let pending_notifications: Vec<QueuedNotification> = if pending_user.is_empty() {
-            let (drained, generation, left) = {
-                let mut q = self
-                    .queued_notifications
-                    .lock()
-                    .expect("queued_notifications lock");
-                let mut taken: Vec<QueuedNotification> = Vec::new();
-                let (generation, left) = q.transition(|items| taken.extend(items.drain(..)));
-                (taken, generation, left)
-            };
-            // The drain empties the queue, so the level it reports clears the
-            // count the client saw before the drain. The depth comes from the
-            // transition rather than a written zero, so it cannot drift from
-            // what the queue actually holds.
-            self.publish_notification_count(generation, left);
-            drained
-        } else {
+            .peek_wrap_up_notice();
+        let pending_notifications: Vec<QueuedNotification> = if has_pending_user {
             Vec::new()
+        } else {
+            self.peek_notifications()
         };
-        if !pending_user.is_empty() || !inbox_pending.is_empty() {
+        for input in pending_user {
+            let id = input.id;
+            self.append_mid_turn_input(session, input.text, Some(id.0))
+                .await?;
+            self.remove_input(id);
+        }
+        let inbox_pending = self.drain_inbox();
+        if has_pending_user || !inbox_pending.is_empty() {
             self.user_turn
                 .lock()
                 .expect("user_turn lock")
                 .close_silent_window();
         }
-        let had_pending = !pending_user.is_empty()
-            || !inbox_pending.is_empty()
-            || !pending_notifications.is_empty();
-        for input in pending_user {
-            self.append_mid_turn_input(session, input.text, Some(input.id.0))
-                .await?;
-        }
+        let had_pending =
+            has_pending_user || !inbox_pending.is_empty() || !pending_notifications.is_empty();
         for msg in inbox_pending {
             self.append_mid_turn_input(session, msg, None).await?;
         }
         for notification in pending_notifications {
+            let id = notification.id;
             self.append_notification(
                 session,
                 notification.source_id,
@@ -355,15 +409,15 @@ impl Runner {
                 notification.capture,
             )
             .await?;
+            self.remove_notification(id);
         }
         if let Some(text) = wrap_up_notice {
             let entry = new_event(session, SessionEvent::MetaUser { text });
             let id = entry.id;
             self.store.append(entry).await?;
-            self.user_turn
-                .lock()
-                .expect("user_turn lock")
-                .record_wrap_up_event(id);
+            let mut turn = self.user_turn.lock().expect("user_turn lock");
+            turn.take_wrap_up_notice();
+            turn.record_wrap_up_event(id);
         }
         if had_pending {
             self.memory.recall(session, None).await?;

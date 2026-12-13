@@ -5,9 +5,12 @@ use super::*;
 use crate::provider::test_support::FakeProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::provider::stream_from_response;
-use houyicoder_context::NotificationTopic;
-use houyicoder_context::SessionEvent;
-use houyicoder_context::SessionId;
+use houyicoder_async::PFut;
+use houyicoder_context::{
+    CheckpointId, CheckpointManifest, ContextBackend, ContextError, EventId, NotificationTopic,
+    SessionEvent, SessionId, SessionLogEntry,
+};
+use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::frontend::QueuedInput;
 use houyicoder_protocol::llm::InputItem;
 use houyicoder_protocol::llm::LlmEvent;
@@ -727,5 +730,92 @@ async fn test_reconcile_noop_clean_log() {
     assert_eq!(
         results_after, results_before,
         "reconcile must not append any ToolResult on a clean log"
+    );
+}
+
+/// An event log that delegates to an in-memory store but fails any append of a
+/// mid-turn user input, so a run whose drain cannot persist the queued text
+/// returns an error through the real drive loop.
+struct FailMidTurnBackend {
+    inner: InMemoryBackend,
+}
+
+impl ContextBackend for FailMidTurnBackend {
+    fn append(&self, event: SessionLogEntry) -> PFut<'_, Result<EventId, ContextError>> {
+        if matches!(&event.event, SessionEvent::MidTurnInput { .. }) {
+            return Box::pin(async { Err(ContextError::Io) });
+        }
+        self.inner.append(event)
+    }
+
+    fn read_range(
+        &self,
+        session: SessionId,
+        from: Option<EventId>,
+        to: Option<EventId>,
+    ) -> PFut<'_, Result<Vec<SessionLogEntry>, ContextError>> {
+        self.inner.read_range(session, from, to)
+    }
+
+    fn replay(&self, session: SessionId) -> PFut<'_, Result<Vec<SessionLogEntry>, ContextError>> {
+        self.inner.replay(session)
+    }
+
+    fn write_checkpoint(
+        &self,
+        manifest: CheckpointManifest,
+    ) -> PFut<'_, Result<CheckpointId, ContextError>> {
+        self.inner.write_checkpoint(manifest)
+    }
+
+    fn read_checkpoint(
+        &self,
+        id: CheckpointId,
+    ) -> PFut<'_, Result<CheckpointManifest, ContextError>> {
+        self.inner.read_checkpoint(id)
+    }
+
+    fn list_checkpoints(
+        &self,
+        session: SessionId,
+    ) -> PFut<'_, Result<Vec<CheckpointId>, ContextError>> {
+        self.inner.list_checkpoints(session)
+    }
+}
+
+/// A run whose mid-turn drain cannot persist the queued text returns an error
+/// through the real drive loop, and the queued text survives that failure
+/// instead of being cleared. The tool enqueues one message; the backend fails
+/// the append that would consume it, so the run errs and the message must
+/// still be waiting.
+#[tokio::test]
+async fn test_run_keeps_queued_input() {
+    let slot = Arc::new(OnceLock::<Arc<Runner>>::new());
+    let provider = Arc::new(CaptureProvider::new());
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(QueuingTool::new(Arc::clone(&slot), "keep me")));
+    let store = Arc::new(SessionStore::new(Box::new(FailMidTurnBackend {
+        inner: InMemoryBackend::new(),
+    })));
+    let runner = Arc::new(Runner::new(
+        store,
+        Arc::clone(&provider) as Arc<dyn ModelProvider>,
+        tools,
+        RunnerConfig {
+            model: "test".into(),
+            instructions: "you are a test agent".into(),
+            max_turns: 5,
+            max_output_tokens: 8_000,
+            ..RunnerConfig::default()
+        },
+    ));
+    slot.set(Arc::clone(&runner)).ok();
+    let session = SessionId::new();
+    let result = runner.run(session, "do the task".into()).await;
+    assert!(result.is_err(), "the failed append returns a run error");
+    assert_eq!(
+        runner.queued_input_snapshot(),
+        vec!["keep me".to_string()],
+        "the failed run must keep the unpersisted queued text"
     );
 }

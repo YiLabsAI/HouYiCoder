@@ -115,6 +115,14 @@ impl UserTurn {
         self.wrap_up_notice.take()
     }
 
+    /// A copy of the pending wrap-up directive, without clearing it. The drain
+    /// reads it here, appends the MetaUser event, and clears it only once that
+    /// append is durable, so a failed append leaves the directive for the next
+    /// boundary instead of dropping it.
+    pub(crate) fn peek_wrap_up_notice(&self) -> Option<String> {
+        self.wrap_up_notice.clone()
+    }
+
     /// Record the durable event id of the written MetaUser wrap-up directive.
     pub(crate) fn record_wrap_up_event(&mut self, id: EventId) {
         self.wrap_up_event_id = Some(id);

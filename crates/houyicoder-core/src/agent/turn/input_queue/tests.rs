@@ -3,11 +3,20 @@
 use super::{QueuedInput, Runner};
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
+use crate::agent::{RunError, RunOutcome, RunResult};
 use crate::provider::test_support::FakeProvider;
+use futures::FutureExt;
 use houyicoder_api::agent_event::{AgentEventHandlers, NotificationQueueEvent};
-use houyicoder_context::{NotificationTopic, SessionId};
+use houyicoder_async::PFut;
+use houyicoder_context::{
+    CheckpointId, CheckpointManifest, ContextBackend, ContextError, EventId, NotificationTopic,
+    SessionId, SessionLogEntry,
+};
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_protocol::llm::Usage;
 use houyicoder_session::SessionStore;
+use std::future::pending;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// One reported queue level: the transition stamp and the depth it left.
@@ -141,5 +150,214 @@ async fn test_attach_report_is_ordered() {
         seen.lock().expect("levels lock").last().map(|(_, c)| *c),
         Some(0),
         "the drain's report is the newest, so the client ends at zero"
+    );
+}
+
+/// How a scripted append misbehaves at its Nth durable call.
+enum AppendFault {
+    /// The call returns an error instead of writing.
+    Fail(usize),
+    /// The call never resolves, so a drop of the drain is a cancellation.
+    Pending(usize),
+}
+
+/// An event log that delegates to an in-memory store but scripts one append to
+/// fail or hang. A drain that removes a queue entry before its append is
+/// durable loses that entry on the fault, so the tests prove the queue keeps
+/// the entries from the faulted append onward.
+struct ScriptedAppendBackend {
+    inner: InMemoryBackend,
+    appended: AtomicUsize,
+    fault: AppendFault,
+}
+
+impl ContextBackend for ScriptedAppendBackend {
+    fn append(&self, event: SessionLogEntry) -> PFut<'_, Result<EventId, ContextError>> {
+        let ordinal = self.appended.fetch_add(1, Ordering::SeqCst) + 1;
+        match self.fault {
+            AppendFault::Fail(at) if ordinal == at => Box::pin(async { Err(ContextError::Io) }),
+            AppendFault::Pending(at) if ordinal == at => Box::pin(pending()),
+            _ => self.inner.append(event),
+        }
+    }
+
+    fn read_range(
+        &self,
+        session: SessionId,
+        from: Option<EventId>,
+        to: Option<EventId>,
+    ) -> PFut<'_, Result<Vec<SessionLogEntry>, ContextError>> {
+        self.inner.read_range(session, from, to)
+    }
+
+    fn replay(&self, session: SessionId) -> PFut<'_, Result<Vec<SessionLogEntry>, ContextError>> {
+        self.inner.replay(session)
+    }
+
+    fn write_checkpoint(
+        &self,
+        manifest: CheckpointManifest,
+    ) -> PFut<'_, Result<CheckpointId, ContextError>> {
+        self.inner.write_checkpoint(manifest)
+    }
+
+    fn read_checkpoint(
+        &self,
+        id: CheckpointId,
+    ) -> PFut<'_, Result<CheckpointManifest, ContextError>> {
+        self.inner.read_checkpoint(id)
+    }
+
+    fn list_checkpoints(
+        &self,
+        session: SessionId,
+    ) -> PFut<'_, Result<Vec<CheckpointId>, ContextError>> {
+        self.inner.list_checkpoints(session)
+    }
+}
+
+/// A runner over a supplied backend, so a test can drive its failures.
+fn runner_over(backend: Box<dyn ContextBackend>) -> Runner {
+    let store = Arc::new(SessionStore::new(backend));
+    Runner::new(
+        store,
+        Arc::new(FakeProvider::text("ok")),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "test".into(),
+            instructions: "test".into(),
+            max_turns: 5,
+            max_output_tokens: 8_000,
+            ..RunnerConfig::default()
+        },
+    )
+}
+
+/// A failed append must not take the queued text with it: the entry whose
+/// append committed leaves the queue, and the failed entry plus every entry
+/// after it stay, in order, for the next boundary. The same holds for
+/// notifications, whose reported level must then reflect the entries still
+/// queued.
+#[tokio::test]
+async fn test_failed_append_keeps_queued() {
+    let backend = ScriptedAppendBackend {
+        inner: InMemoryBackend::new(),
+        appended: AtomicUsize::new(0),
+        fault: AppendFault::Fail(2),
+    };
+    let runner = runner_over(Box::new(backend));
+    for text in ["one", "two", "three"] {
+        runner.enqueue_input(QueuedInput::new(text));
+    }
+    let session = SessionId::new();
+    let drained = runner.drain_turn_boundary(session).await;
+    assert!(drained.is_err(), "the failed append returns an error");
+    assert_eq!(
+        runner.queued_input_snapshot(),
+        vec!["two".to_string(), "three".to_string()],
+        "the appended entry left, the failed entry and its tail stay queued"
+    );
+
+    let backend = ScriptedAppendBackend {
+        inner: InMemoryBackend::new(),
+        appended: AtomicUsize::new(0),
+        fault: AppendFault::Fail(2),
+    };
+    let (runner, seen) = {
+        let runner = runner_over(Box::new(backend));
+        let seen: ReportedLevels = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let mut events = AgentEventHandlers::default();
+        events.set_notification_queue(Arc::new(move |event: NotificationQueueEvent| {
+            sink.lock()
+                .expect("levels lock")
+                .push((event.generation, event.count));
+        }));
+        let mut runner = runner;
+        runner.set_event_handlers(events);
+        (runner, seen)
+    };
+    for text in ["n1", "n2", "n3"] {
+        runner.enqueue_notification("child".into(), NotificationTopic::Task, text.into(), None);
+    }
+    let drained = runner.drain_turn_boundary(session).await;
+    assert!(drained.is_err(), "the failed notification append errors");
+    assert_eq!(
+        runner.queued_notifications_snapshot(),
+        vec!["n2".to_string(), "n3".to_string()],
+        "the appended notification left, the failed one and its tail stay queued"
+    );
+    assert_eq!(
+        reported_depths(&seen).last().copied(),
+        Some(2),
+        "the remaining waking entries are still reported"
+    );
+}
+
+/// A cancelled drain must keep the tail: the entry whose append committed
+/// leaves the queue, and the entry the drain was blocked on plus every entry
+/// after it stay, in order, for the next boundary.
+#[tokio::test]
+async fn test_cancelled_drain_keeps_tail() {
+    let backend = ScriptedAppendBackend {
+        inner: InMemoryBackend::new(),
+        appended: AtomicUsize::new(0),
+        fault: AppendFault::Pending(2),
+    };
+    let runner = runner_over(Box::new(backend));
+    for text in ["one", "two", "three"] {
+        runner.enqueue_input(QueuedInput::new(text));
+    }
+    let session = SessionId::new();
+    let pending = runner.drain_turn_boundary(session).boxed();
+    assert!(
+        pending.now_or_never().is_none(),
+        "the blocked append keeps the drain from finishing"
+    );
+    assert_eq!(
+        runner.queued_input_snapshot(),
+        vec!["two".to_string(), "three".to_string()],
+        "the appended entry left, the blocked entry and its tail stay queued"
+    );
+}
+
+/// A failed run keeps the unpersisted input queue: the drive-loop wrapper runs
+/// finalize on an Err, and a failure may have aborted a drain whose append
+/// never committed, so the user text must survive to the next boundary. A
+/// clean final answer does clear it, and an interruption keeps it to resume.
+#[test]
+fn test_finalize_keeps_failed_input() {
+    let runner = bare_runner();
+    runner.enqueue_input(QueuedInput::new("keep me"));
+
+    // A failure leaves the queue intact.
+    runner.finalize_input_buffer(&Err(RunError::Busy));
+    assert_eq!(
+        runner.queued_input_snapshot(),
+        vec!["keep me".to_string()],
+        "an error keeps the unpersisted input"
+    );
+
+    // A paused run (Interruption) keeps it, because the run resumes.
+    runner.finalize_input_buffer(&Ok(RunResult {
+        outcome: RunOutcome::Interruption(Vec::new()),
+        turns: 1,
+        usage: Usage::default(),
+    }));
+    assert_eq!(
+        runner.queued_input_snapshot(),
+        vec!["keep me".to_string()],
+        "an interruption keeps the input for the resume"
+    );
+
+    // A clean final answer clears it.
+    runner.finalize_input_buffer(&Ok(RunResult {
+        outcome: RunOutcome::FinalOutput("done".to_string()),
+        turns: 1,
+        usage: Usage::default(),
+    }));
+    assert!(
+        runner.queued_input_snapshot().is_empty(),
+        "a completed run clears the input"
     );
 }
