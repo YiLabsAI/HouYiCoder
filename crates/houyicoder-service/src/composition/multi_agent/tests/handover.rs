@@ -3,7 +3,7 @@
 use super::auto_background::GatedProvider;
 use super::*;
 use houyicoder_api::spawn::BackgroundLaunch;
-use houyicoder_core::agent::multi_agent::ending::EndingClaim;
+use houyicoder_core::agent::multi_agent::completion_route::CompletionRoute;
 
 /// Handing over a running foreground child flips the mode its ending is
 /// published with and releases the waiting spawn call. A second hand-over is a
@@ -24,13 +24,13 @@ fn test_handover_is_idempotent() {
         ToolRegistry::new(),
         RunnerConfig::default(),
     ));
-    let ending = Arc::new(EndingClaim::new(ChildRunMode::Foreground));
+    let route = Arc::new(CompletionRoute::new(ChildRunMode::Foreground));
     let handover = Arc::new(Notify::new());
     runtime.register_child(
         "c1",
         &runner,
         CancellationToken::new(),
-        Some(Arc::clone(&ending)),
+        Some(Arc::clone(&route)),
         Some(Arc::clone(&handover)),
     );
     assert!(
@@ -38,8 +38,8 @@ fn test_handover_is_idempotent() {
         "a live foreground child hands over"
     );
     assert!(
-        ending.notifies_parent(),
-        "the ending now notifies the parent"
+        route.notifies_parent(),
+        "completion now routes to parent notifications"
     );
     assert!(
         !runtime.background_child("c1"),
@@ -71,13 +71,13 @@ fn test_handover_without_channel_refused() {
         ToolRegistry::new(),
         RunnerConfig::default(),
     ));
-    let ending = Arc::new(EndingClaim::new(ChildRunMode::Foreground));
+    let route = Arc::new(CompletionRoute::new(ChildRunMode::Foreground));
     let handover = Arc::new(Notify::new());
     runtime.register_child(
         "c1",
         &runner,
         CancellationToken::new(),
-        Some(Arc::clone(&ending)),
+        Some(Arc::clone(&route)),
         Some(Arc::clone(&handover)),
     );
     assert!(
@@ -85,8 +85,8 @@ fn test_handover_without_channel_refused() {
         "a turn with no notification channel keeps waiting"
     );
     assert!(
-        !ending.notifies_parent(),
-        "the ending still belongs to the caller that waits on it"
+        !route.notifies_parent(),
+        "completion stays with the inline caller"
     );
 }
 
@@ -252,13 +252,8 @@ async fn test_detached_child_respects_ceiling() {
     );
 }
 
-/// A finished child leaves no admission behind.
-///
-/// The admission slot is what a later shutdown waits on, so one left behind
-/// makes the shutdown wait out a child that is no longer there, and a long
-/// session collects one per delegation.
 #[tokio::test]
-async fn test_finished_child_releases_admission() {
+async fn test_finished_child_releases_slot() {
     let (runtime, _store, parent_sid) = runtime_with_text_child("ok");
     let ctx = ToolCtx::new("c1").with_session(parent_sid);
 
@@ -273,10 +268,7 @@ async fn test_finished_child_releases_admission() {
         .expect("the running set locks")
         .children
         .len();
-    assert_eq!(
-        live, 0,
-        "a finished child must not leave an admission behind"
-    );
+    assert_eq!(live, 0, "a finished child must release its active slot");
 }
 
 /// A provider that reports the call, waits for the test's go-ahead, then fails

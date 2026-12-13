@@ -24,8 +24,8 @@ use houyicoder_async::bus::MessageBus;
 use houyicoder_context::{HookEventKind, HookFirePayload, SessionDescriptorStore, SessionId};
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
 use houyicoder_core::agent::multi_agent::bus_types::BusMessage;
+use houyicoder_core::agent::multi_agent::completion_route::CompletionRoute;
 use houyicoder_core::agent::multi_agent::concurrency_gate::ConcurrencyGate;
-use houyicoder_core::agent::multi_agent::ending::EndingClaim;
 use houyicoder_core::agent::multi_agent::record_subagent_return_with_metrics;
 use houyicoder_core::agent::multi_agent::registry::AgentRegistry;
 
@@ -47,21 +47,21 @@ use tokio::task::AbortHandle;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-mod boundary_claims;
 mod children;
 mod drive;
 mod fleet_query;
 mod registry_load;
+mod return_locks;
 pub(crate) use drive::permission_request_from;
 pub(crate) use registry_load::load_agent_registry;
 mod orphan_reconcile;
-use boundary_claims::BoundaryClaims;
 use children::{
-    AdmissionLease, ChildAdmission, ChildEntry, ChildReservation, ChildWatch, RunningChildren,
+    AcquiredChildSlot, ChildEntry, ChildReservation, ChildSlotGuard, ChildWatch, RunningChildren,
     join_child,
 };
 use external_children::ExternalChildren;
 use orphan_reconcile::ScanGeneration;
+use return_locks::ReturnWriteLocks;
 mod bus_announce;
 mod external_children;
 mod provenance;
@@ -142,7 +142,7 @@ pub struct MultiAgentRuntime {
     delegation_wait_ms: u64,
     reserved: Arc<Mutex<HashSet<String>>>,
     orphan_scan: ScanGeneration,
-    boundary_claims: BoundaryClaims,
+    return_locks: ReturnWriteLocks,
     pending_permissions: Arc<Mutex<Vec<PendingChildPermission>>>,
     /// The launcher an external ACP child spawns through.
     launcher: Arc<dyn ProcessLauncher>,
@@ -194,7 +194,7 @@ impl MultiAgentRuntime {
             delegation_wait_ms: 0,
             reserved: Arc::new(Mutex::new(HashSet::new())),
             orphan_scan: ScanGeneration::default(),
-            boundary_claims: BoundaryClaims::default(),
+            return_locks: ReturnWriteLocks::default(),
             pending_permissions: Arc::new(Mutex::new(Vec::new())),
             #[cfg(test)]
             wall_clock_floor: spawn_exec::DEFAULT_MAX_WALL_CLOCK,
@@ -268,7 +268,7 @@ impl MultiAgentRuntime {
         child_id: &str,
         runner: &Arc<Runner>,
         cancel: CancellationToken,
-        ending: Option<Arc<EndingClaim>>,
+        completion_route: Option<Arc<CompletionRoute>>,
         handover: Option<Arc<Notify>>,
     ) {
         if let Ok(mut g) = self.children.lock() {
@@ -278,20 +278,22 @@ impl MultiAgentRuntime {
                 ChildEntry {
                     runner: Arc::downgrade(runner),
                     cancel,
-                    ending,
+                    completion_route,
                     handover,
                 },
             );
         }
     }
 
-    /// Admit a child before its first side effect.
+    /// Acquire a child slot before any spawn side effect.
     ///
-    /// None once shutdown has closed the gate: the spawn is refused instead of
-    /// creating a child the join would miss. A poisoned lock fails the
-    /// admission, which the caller reads as a refusal before any child exists.
-    fn admit_child(&self, close: CancellationToken) -> Option<ChildAdmission> {
-        self.running.lock().ok().and_then(|mut g| g.admit(close))
+    /// Returns None once shutdown has closed the gate, or if the lock is
+    /// poisoned.
+    fn acquire_child_slot(&self, close: CancellationToken) -> Option<AcquiredChildSlot> {
+        self.running
+            .lock()
+            .ok()
+            .and_then(|mut g| g.acquire_slot(close))
     }
 
     /// Whether shutdown has closed the gate. A cheap read the foreground path
@@ -461,7 +463,7 @@ impl SpawnHandle for MultiAgentRuntime {
             &self.orphan_scan,
             &self.store,
             &self.children,
-            &self.boundary_claims,
+            &self.return_locks,
             parent_sid,
         ))
     }
@@ -585,12 +587,12 @@ impl SpawnHandle for MultiAgentRuntime {
         let Some(entry) = registry.get(child_id) else {
             return false;
         };
-        let (Some(ending), Some(handover)) = (&entry.ending, &entry.handover) else {
+        let (Some(route), Some(handover)) = (&entry.completion_route, &entry.handover) else {
             return false;
         };
-        // Already in the background, or the ending already finished with the
-        // caller: nothing is waiting on this child any more.
-        if !ending.claim_notification() {
+        // Already in the background, or completion was already routed to the
+        // inline caller: nothing is waiting on this child any more.
+        if !route.route_to_notification() {
             return false;
         }
         handover.notify_one();

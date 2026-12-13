@@ -1972,7 +1972,6 @@ fn test_terminal_handoff() {
     assert!(summary.is_empty(), "no assistant text means no partial");
 }
 
-mod admission_credential;
 mod agent_loading;
 mod auto_background;
 mod child_memory;
@@ -1983,6 +1982,7 @@ mod join_children;
 mod orphan;
 mod resume;
 mod shutdown_gate;
+mod shutdown_slots;
 mod subtree_usage;
 mod timeout;
 mod turn_cap;

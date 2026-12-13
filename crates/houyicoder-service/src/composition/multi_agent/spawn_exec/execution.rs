@@ -6,11 +6,11 @@
 //! task of its own, and that task holds the concurrency slot, the admission
 //! slot, and the completion signal until the child is finished.
 
-use super::super::{AdmissionLease, ChildHandle};
+use super::super::{ChildHandle, ChildSlotGuard};
 use super::ceiling::{
     DEFAULT_IDLE_TIMEOUT, WRAP_UP_DIRECTIVE, effective_wall_clock, watch_liveness,
 };
-use super::handover::EndingBinding;
+use super::handover::CompletionRouteCell;
 use super::*;
 
 /// Everything one child's run is built from.
@@ -25,15 +25,14 @@ pub(super) struct ChildExecution {
     pub(super) parent: SessionId,
     pub(super) completion: Sender<()>,
     pub(super) running: Arc<Mutex<RunningChildren>>,
-    pub(super) admission: u64,
-    /// The claim on a resumed session id, held for the life of the task so the
-    /// id cannot be driven twice.
+    pub(super) slot: u64,
+    /// Reservation on a resumed session id, held for the life of the task so
+    /// the id cannot be driven twice.
     pub(super) reservation: Option<ChildReservation>,
-    /// The slot a supervised child fills in before announcing itself, so a
-    /// stop of the turn after a hand-over reads the claim rather than
-    /// cancelling the child the reader just freed. A detached child has no
-    /// waiting turn to release, so it has no slot.
-    pub(super) ending_binding: Option<EndingBinding>,
+    /// Cell populated by a supervised child before announcing itself, so a
+    /// stop of the turn after a background handover sees the updated route
+    /// instead of cancelling the child.
+    pub(super) route_cell: Option<CompletionRouteCell>,
 }
 
 impl ChildExecution {
@@ -56,9 +55,9 @@ impl ChildExecution {
             parent,
             completion,
             running,
-            admission,
+            slot,
             reservation,
-            ending_binding: _,
+            route_cell: _,
         } = self;
         let subagent_type = request.subagent_type.clone();
         let description = request.prompt_summary.clone();
@@ -79,9 +78,7 @@ impl ChildExecution {
             // it ends: a second spawn of the same session is refused for as
             // long as the first is still driving it.
             let _reservation = reservation;
-            // The admission leaves with the task, so a refused construction
-            // releases its slot instead of leaving one a later join waits on.
-            let _lease = AdmissionLease::new(running, admission);
+            let _slot_guard = ChildSlotGuard::new(running, slot);
             // Construction is the first side effect; a refusal here is reported
             // through the started channel so the caller states the honest
             // reason rather than inventing a child.
@@ -153,9 +150,9 @@ impl ChildExecution {
     /// is detached.
     pub(super) fn supervise(
         self,
-        slot: OwnedSemaphorePermit,
+        permit: OwnedSemaphorePermit,
         handover: Arc<Notify>,
-        started: Sender<(String, Arc<EndingClaim>)>,
+        started: Sender<(String, Arc<CompletionRoute>)>,
     ) -> JoinHandle<Result<SpawnOutcome, SpawnFailure>> {
         let ChildExecution {
             runtime,
@@ -164,32 +161,20 @@ impl ChildExecution {
             parent,
             completion,
             running,
-            admission,
+            slot,
             reservation,
-            ending_binding,
+            route_cell,
         } = self;
         let subagent_type = request.subagent_type.clone();
         let description = request.prompt_summary.clone();
         let task = request.prompt.clone();
-        // Two different bounds: the idle window cuts a run that stopped
-        // producing, the wall clock caps one that never stops. A caller's
-        // timeout_secs is the second, not the first.
         let idle_timeout = DEFAULT_IDLE_TIMEOUT;
         let max_wall_clock = effective_wall_clock(request.timeout_secs, runtime.wall_clock_floor());
         tokio::spawn(async move {
-            // The completion signal fires when this task ends, however it ends:
-            // the guard rides the whole task, so the shutdown join's wait on it
-            // observes the finalize tail too.
             let _completion = completion;
-            let _slot = slot;
-            // The resumed session stays claimed until this task ends, however
-            // it ends: a second spawn of the same session is refused for as
-            // long as the first is still driving it. The claim also survives a
-            // hand-over, because the child keeps running either way.
+            let _permit = permit;
             let _reservation = reservation;
-            // The admission leaves with the task, so a refused construction
-            // releases its slot instead of leaving one a later join waits on.
-            let _lease = AdmissionLease::new(running, admission);
+            let _slot_guard = ChildSlotGuard::new(running, slot);
             let handle = spawn_child(request).await.map_err(map_spawn_err)?;
             let child_sid = handle.session;
             let child_str = child_sid.to_string();
@@ -206,15 +191,9 @@ impl ChildExecution {
                 ChildRunMode::Foreground,
             )
             .with_description(description);
-            // The claim is bound before the child is announced: the reader can
-            // hand it over from that moment, and a turn stopped after the
-            // hand-over must read the claim here rather than cancel the child
-            // the reader just freed.
-            if let Some(binding) = ending_binding {
-                binding.bind(Arc::clone(&handle.ending));
+            if let Some(cell) = route_cell {
+                cell.set(Arc::clone(&handle.completion_route));
             }
-            // The hand-over channel is registered beside the live runner, so the
-            // reader can take this child over while the caller waits on it.
             announce(
                 &runtime,
                 &handle,
@@ -222,15 +201,7 @@ impl ChildExecution {
                 child.clone(),
                 Some(&handover),
             );
-            // The child is real and registered, so the caller can stop waiting
-            // on the ending and race the hand-over instead. The claim travels
-            // with the id because it is the same Arc the publisher reads: a
-            // second lookup through the registry could miss an entry the
-            // caller is racing, and a missed lookup must never default to a
-            // claim that the child is already in the background. A dropped
-            // receiver means the caller already returned; the child keeps
-            // running either way, which is the point of the hand-over.
-            drop(started.send((child_str.clone(), Arc::clone(&handle.ending))));
+            drop(started.send((child_str.clone(), Arc::clone(&handle.completion_route))));
             // SubagentStart fires at the durable spawn boundary: the child
             // session exists, the spawn is recorded, and the run has not
             // started. It pairs with the later SubagentStop across the span up
@@ -275,7 +246,7 @@ fn announce(
         child_str,
         &handle.runner,
         handle.cancel.clone(),
-        Some(Arc::clone(&handle.ending)),
+        Some(Arc::clone(&handle.completion_route)),
         handover.map(Arc::clone),
     );
     announce_spawn(runtime.bus.as_ref(), child);

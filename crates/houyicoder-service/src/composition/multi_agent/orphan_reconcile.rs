@@ -15,7 +15,7 @@ use houyicoder_protocol::frontend::completion::CompletionStatus;
 
 use crate::composition::notification_drain::notification_text;
 
-use super::BoundaryClaims;
+use super::ReturnWriteLocks;
 use super::children::ChildEntry;
 use super::last_assistant_text;
 
@@ -282,7 +282,7 @@ pub(super) async fn run_once(
     scan: &ScanGeneration,
     store: &Arc<dyn SessionLog>,
     children: &Arc<Mutex<HashMap<String, ChildEntry>>>,
-    claims: &BoundaryClaims,
+    return_locks: &ReturnWriteLocks,
     parent_sid: SessionId,
 ) {
     if !scan.needs_scan() {
@@ -325,8 +325,16 @@ pub(super) async fn run_once(
         let Some(owed) = owed_record(&record, call_visible, call_answered) else {
             continue;
         };
-        let outcome =
-            close_boundary(store, parent_sid, claims, children, &child, &record, owed).await;
+        let outcome = close_boundary(
+            store,
+            parent_sid,
+            return_locks,
+            children,
+            &child,
+            &record,
+            owed,
+        )
+        .await;
         if matches!(&outcome, CloseOutcome::Closed) {
             closed = closed.saturating_add(1);
         }
@@ -408,16 +416,16 @@ enum CloseOutcome {
 async fn close_boundary(
     store: &Arc<dyn SessionLog>,
     parent_sid: SessionId,
-    claims: &BoundaryClaims,
+    return_locks: &ReturnWriteLocks,
     children: &Arc<Mutex<HashMap<String, ChildEntry>>>,
     child: &str,
     record: &DelegationRecord,
     owed: RecordOwed<'_>,
 ) -> CloseOutcome {
     let boundary_open = record.depth > 0;
-    // The guard releases the claim on every exit, including a cancelled pass.
-    let _claim = if boundary_open {
-        let Some(held) = claims.claim(child) else {
+    // The guard releases the lock on every exit, including a cancelled pass.
+    let _guard = if boundary_open {
+        let Some(held) = return_locks.try_lock(child) else {
             return CloseOutcome::Claimed;
         };
         // The child may have started between the scan's read of the log and

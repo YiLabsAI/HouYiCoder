@@ -1,75 +1,68 @@
-//! The children a parent is running: who can be steered, and which runs the
-//! shutdown has to wait for.
+//! Active child tracking for steering, cancellation, and bounded shutdown
+//! joins.
 //!
 //! A child outlives the call that started it, so the parent keeps two records
-//! of it: an entry it can reach by id to steer or stop the child mid-run, and
-//! an admission slot the shutdown join waits on until the child's run is over.
+//! of it: a registry entry keyed by session id to steer or stop the child, and
+//! an active slot that shutdown waits on until the child's task exits.
 
 use super::*;
 
-/// A running child the parent can reach by id: the runner to steer or stop,
-/// the token that ends it, and the two channels that let the reader take it
-/// over or learn how it ended.
+/// A running child reachable by session id: the weak runner handle for
+/// steering or stopping, the cancellation token, and the handover coordination
+/// handles.
 pub(super) struct ChildEntry {
     pub(super) runner: Weak<Runner>,
     pub(super) cancel: CancellationToken,
-    /// The ending claim this child's publisher shares; a foreground child
-    /// carries an unclaimed ending the runtime can hand to the background.
-    pub(super) ending: Option<Arc<EndingClaim>>,
-    /// Raised when the reader takes a running child over.
+    /// Shared completion route; a foreground child starts undecided so the
+    /// runtime can route its completion to the background notification stream.
+    pub(super) completion_route: Option<Arc<CompletionRoute>>,
+    /// Notified when the user moves a foreground child to the background.
     pub(super) handover: Option<Arc<Notify>>,
 }
 
-/// How the shutdown join observes one child.
+/// How the shutdown join waits on one child task.
 ///
-/// A child started in the background has no caller left to await it, so the
-/// join owns its task handle. A child started in the foreground still has a
-/// caller awaiting it, so the join holds an abort handle and waits on the
-/// completion signal instead.
+/// A background child has no inline caller awaiting it, so shutdown owns its
+/// JoinHandle. A foreground child still has a caller awaiting it, so shutdown
+/// holds an AbortHandle and waits on the completion receiver instead.
 pub(super) enum ChildWatch {
     Detached(JoinHandle<()>),
     Awaited { abort: AbortHandle },
 }
 
-/// One admitted child's shutdown credential: the lifecycle token that ends it
-/// (the exact token carried by the child handle) and the completion signal the
-/// join waits on. The watch arrives later, once the task exists; before that
-/// the token and the signal already cover the child, so a shutdown landing in
-/// between still ends it and still waits for it.
-pub(super) struct ChildCredential {
+/// Shutdown handle for one active child slot: the cancellation token that
+/// stops it and the completion receiver that closes when its task finishes.
+/// The task watch handle attaches once the task is spawned; if shutdown
+/// arrives in between, the token and receiver already cover the child.
+pub(super) struct ChildShutdownHandle {
     pub(super) close: CancellationToken,
     pub(super) finished: Receiver<()>,
     pub(super) watch: Option<ChildWatch>,
 }
 
-/// What admitting a child hands back: the slot the registry filed it under,
-/// the token to pass to the spawn as the child's cancel, and the completion
-/// sender to move into the task.
-pub(super) struct ChildAdmission {
+/// Resources returned when acquiring an active child slot: the slot index, the
+/// child's cancellation token, and the completion sender moved into the task.
+pub(super) struct AcquiredChildSlot {
     pub(super) slot: u64,
     pub(super) close: CancellationToken,
     pub(super) finished: Sender<()>,
 }
 
-/// The children currently running, with the gate that refuses new ones once a
-/// shutdown starts. A child is admitted before its first side effect and
-/// watched once its task exists; both steps refuse after the gate closes.
+/// Active child slots with a shutdown gate that refuses new spawns once
+/// closing begins.
 #[derive(Default)]
 pub(super) struct RunningChildren {
     pub(super) closing: bool,
     pub(super) next_slot: u64,
-    pub(super) children: HashMap<u64, ChildCredential>,
-    /// The children the close step set aside, waiting for the join to take.
-    pub(super) drained: Vec<(u64, ChildCredential)>,
+    pub(super) children: HashMap<u64, ChildShutdownHandle>,
+    /// Slots drained at shutdown start, waiting for join_children to await.
+    pub(super) drained: Vec<(u64, ChildShutdownHandle)>,
 }
 
 impl RunningChildren {
-    /// Admit a child before its first side effect.
-    ///
-    /// The completion channel is created here, so the token and the signal are
-    /// both live before the child exists. None once the gate is closed: a
-    /// shutdown in progress refuses new children at the door.
-    pub(super) fn admit(&mut self, close: CancellationToken) -> Option<ChildAdmission> {
+    /// Acquire a slot before any spawn side effect. Returns None once shutdown
+    /// has closed the gate.
+    pub(super) fn acquire_slot(&mut self, close: CancellationToken) -> Option<AcquiredChildSlot> {
         if self.closing {
             return None;
         }
@@ -78,22 +71,21 @@ impl RunningChildren {
         let (finished, receiver) = channel::<()>();
         self.children.insert(
             slot,
-            ChildCredential {
+            ChildShutdownHandle {
                 close: close.clone(),
                 finished: receiver,
                 watch: None,
             },
         );
-        Some(ChildAdmission {
+        Some(AcquiredChildSlot {
             slot,
             close,
             finished,
         })
     }
 
-    /// Record how the shutdown join observes an admitted child. Err hands the
-    /// watch back once the slot is gone, which means a shutdown set it aside:
-    /// the caller must then wait on the task itself.
+    /// Attach the task watch handle to an acquired slot. Returns Err(watch) if
+    /// shutdown already drained the slot, leaving the caller to await it.
     pub(super) fn watch(&mut self, slot: u64, watch: ChildWatch) -> Result<(), ChildWatch> {
         match self.children.get_mut(&slot) {
             Some(child) => {
@@ -104,18 +96,13 @@ impl RunningChildren {
         }
     }
 
-    /// The child's run is over; drop its slot so a later join waits only for
-    /// children still running.
-    pub(super) fn release(&mut self, slot: u64) {
+    /// Release a completed child's slot so shutdown waits only on active runs.
+    pub(super) fn release_slot(&mut self, slot: u64) {
         self.children.remove(&slot);
     }
 
-    /// Close the gate and set the running children aside for the join. The
-    /// caller holds this lock across the cancel pass, which is what makes a
-    /// child admitted against a shutdown see either a cancelled token or a
-    /// closed gate, never neither. Setting aside happens only while the drained
-    /// list is empty, so a repeated close cannot discard children the join has
-    /// not taken yet.
+    /// Close the gate and move active slots into the drain buffer for shutdown.
+    /// Idempotent while unconsumed so repeated close calls do not drop entries.
     pub(super) fn close_and_drain(&mut self) {
         self.closing = true;
         if self.drained.is_empty() {
@@ -123,20 +110,14 @@ impl RunningChildren {
         }
     }
 
-    /// Take the children the close step set aside. Empty when the gate never
-    /// closed, or after a prior take.
-    pub(super) fn take_drained(&mut self) -> Vec<(u64, ChildCredential)> {
+    /// Take the slots drained by close_and_drain.
+    pub(super) fn take_drained(&mut self) -> Vec<(u64, ChildShutdownHandle)> {
         take(&mut self.drained).into_iter().collect()
     }
 }
 
-/// A claim on a child session id a spawn is about to continue.
-///
-/// The registry holds a child only once its runner exists, so two resumes of
-/// one session can both pass the liveness check before either registers. The
-/// claim closes that window: the second resume is refused instead of driving
-/// the same session twice. It drops when the task ends, however it ends, so a
-/// refused or panicked construction releases the id rather than stranding it.
+/// RAII reservation guard preventing concurrent resume spawns on the same
+/// child session id before the runner registers in the active map.
 pub(in crate::composition) struct ChildReservation {
     id: String,
     reserved: Arc<Mutex<HashSet<String>>>,
@@ -156,41 +137,30 @@ impl Drop for ChildReservation {
     }
 }
 
-/// Releases a child's slot when its task ends, however the task ends.
-///
-/// A task ends by reaching the child's terminal, by refusing to construct one,
-/// or by being aborted. Each must release the slot, because the slot is what a
-/// later shutdown join waits on: one left behind makes the join wait out a
-/// child that is no longer there, and a long-lived session collects one per
-/// delegation.
-pub(super) struct AdmissionLease {
+/// RAII guard that releases a child's slot in RunningChildren when its task
+/// exits via completion, construction error, cancellation, or panic.
+pub(super) struct ChildSlotGuard {
     running: Arc<Mutex<RunningChildren>>,
     slot: u64,
 }
 
-impl AdmissionLease {
+impl ChildSlotGuard {
     pub(super) fn new(running: Arc<Mutex<RunningChildren>>, slot: u64) -> Self {
         Self { running, slot }
     }
 }
 
-impl Drop for AdmissionLease {
+impl Drop for ChildSlotGuard {
     fn drop(&mut self) {
         if let Ok(mut g) = self.running.lock() {
-            g.release(self.slot);
+            g.release_slot(self.slot);
         }
     }
 }
 
-/// Wait out one child the shutdown set aside, under a bounded budget.
-///
-/// The budget is per child, generous for a real finalize tail, with an abort
-/// backstop so a wedged task cannot hold the shutdown lock forever. A detached
-/// child keeps the full result match, so a normal end, a panic, an abort, and a
-/// timeout stay four distinct outcomes and the panic is announced. An awaited
-/// child confirms its completion signal closed rather than treating the abort
-/// as the stop. A child whose task was never watched waits on that signal alone.
-pub(super) async fn join_child(child: ChildCredential, budget: Duration) {
+/// Await one child shutdown handle under a bounded timeout, aborting if it
+/// exceeds the deadline.
+pub(super) async fn join_child(child: ChildShutdownHandle, budget: Duration) {
     match child.watch {
         Some(ChildWatch::Detached(mut task)) => {
             let stopped = match timeout(budget, &mut task).await {

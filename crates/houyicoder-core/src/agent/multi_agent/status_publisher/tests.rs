@@ -71,8 +71,8 @@ fn test_handed_over_child_notifies() {
     let bus = Arc::new(AgentBus::new());
     let mut completed = bus.subscribe(global_completed_topic());
     let publisher = ChildStatusPublisher::new(Arc::clone(&bus), child(ChildRunMode::Foreground));
-    // The reader hands it over mid-flight, exactly as the runtime does.
-    assert!(publisher.ending().claim_notification());
+    // The reader hands it over during the run, as the runtime does.
+    assert!(publisher.completion_route().route_to_notification());
     publisher.handle(RunLifecycleEvent::Completed {
         status: RunCompletionStatus::Completed,
         summary: "done".into(),

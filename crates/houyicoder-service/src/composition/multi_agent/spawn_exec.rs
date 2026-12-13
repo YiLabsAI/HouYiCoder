@@ -15,8 +15,8 @@ use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_core::agent::multi_agent::bus_types::{
     AgentBus, ChildDescriptor, ChildRunMode, completed_topic,
 };
+use houyicoder_core::agent::multi_agent::completion_route::CompletionRoute;
 use houyicoder_core::agent::multi_agent::concurrency_gate::AcquireResult;
-use houyicoder_core::agent::multi_agent::ending::EndingClaim;
 use houyicoder_core::agent::multi_agent::registry::{IsolationMode, ResolveCtx};
 use houyicoder_core::agent::multi_agent::spawn::TriggerSource;
 use houyicoder_core::agent::multi_agent::status_publisher::ChildStatusPublisher;
@@ -229,14 +229,26 @@ fn resolve_drive_outcome(
         }
         Ok(Err(e)) => {
             let summary = failure_summary(&format!("run failed: {e}"), child_tail);
-            report_failed_terminal(bus, child, &handle.ending, &summary, run_published);
+            report_failed_terminal(
+                bus,
+                child,
+                &handle.completion_route,
+                &summary,
+                run_published,
+            );
             ("failed".to_string(), summary, None, true)
         }
         Err(payload) => {
             let reason = panic_message(payload.as_ref());
             let summary = failure_summary(&format!("run panicked: {reason}"), child_tail);
             tracing::error!("child {} run panicked: {reason}", child.agent_id);
-            report_failed_terminal(bus, child, &handle.ending, &summary, run_published);
+            report_failed_terminal(
+                bus,
+                child,
+                &handle.completion_route,
+                &summary,
+                run_published,
+            );
             ("failed".to_string(), summary, Some(payload), true)
         }
     }
@@ -353,11 +365,11 @@ async fn write_return_boundary(
     usage: &Usage,
     metrics: ReturnMetrics,
 ) {
-    let Some(_claim) = runtime.boundary_claims.claim(child) else {
+    let Some(_guard) = runtime.return_locks.try_lock(child) else {
         runtime.orphan_scan.reopen();
         tracing::warn!(
             child = %child,
-            "subagent return boundary is claimed by the reconciliation pass"
+            "subagent return boundary is locked by the reconciliation pass"
         );
         return;
     };
@@ -428,7 +440,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 fn report_failed_terminal(
     bus: Option<&Arc<AgentBus>>,
     child: &ChildDescriptor,
-    ending: &Arc<EndingClaim>,
+    completion_route: &Arc<CompletionRoute>,
     summary: &str,
     run_published: bool,
 ) {
@@ -438,16 +450,12 @@ fn report_failed_terminal(
     let Some(bus) = bus else {
         return;
     };
-    // The ending is claimed here exactly as a run that publishes its own term
-    // claims it: losing to a hand-over means the parent stopped waiting, so this
-    // notification is the only way it learns the child died. Claiming for the
-    // caller makes the wait return this failure itself.
     let mut child = child.clone();
-    if !ending.claim_caller() {
+    if !completion_route.route_to_caller() {
         child.run_mode = ChildRunMode::Background;
     }
-    let publisher =
-        ChildStatusPublisher::new(Arc::clone(bus), child).with_ending(Arc::clone(ending));
+    let publisher = ChildStatusPublisher::new(Arc::clone(bus), child)
+        .with_completion_route(Arc::clone(completion_route));
     publisher.handle(RunLifecycleEvent::Completed {
         status: RunCompletionStatus::Failed,
         summary: summary.to_string(),
@@ -509,11 +517,11 @@ pub(super) async fn run_background_spawn(
         AcquireResult::Acquired(p) => p,
         AcquireResult::Rejected => return Err(SpawnFailure::ConcurrencySaturated),
     };
-    let Some(admission) = this.admit_child(close) else {
+    let Some(acquired) = this.acquire_child_slot(close) else {
         return Err(SpawnFailure::ShuttingDown);
     };
     // The started channel carries the child id back once it exists. The permit,
-    // the completion sender, and the admission slot ride the task, so a
+    // the completion sender, and the child slot ride the task, so a
     // cancelled caller drops none of them.
     let (started, child_id) = channel::<Result<String, SpawnError>>();
     let running = Arc::clone(&this.running);
@@ -523,20 +531,14 @@ pub(super) async fn run_background_spawn(
         request,
         hooks: hook_fire,
         parent: parent_sid,
-        completion: admission.finished,
-        admission: admission.slot,
+        completion: acquired.finished,
+        slot: acquired.slot,
         reservation,
-        ending_binding: None,
+        route_cell: None,
     }
     .detach(permit, started);
-    // Watch under the admitted slot before waiting for the child id, so the
-    // shutdown join holds the abort backstop across the construction window.
-    // Refused means the slot is gone, either because the shutdown set it aside
-    // or because the task ended before this call could watch it. Either way
-    // this task sits outside the join, so it is waited on inline here, and the
-    // child id is still read for the honest refusal.
     if let Err(ChildWatch::Detached(refused)) =
-        attach_watch(running.clone(), admission.slot, ChildWatch::Detached(task))
+        attach_watch(running.clone(), acquired.slot, ChildWatch::Detached(task))
         && let Err(err) = refused.await
         && err.is_panic()
     {
@@ -624,72 +626,39 @@ pub(super) async fn run_foreground_spawn(
         AcquireResult::Acquired(p) => p,
         AcquireResult::Rejected => return Err(SpawnFailure::ConcurrencySaturated),
     };
-    // The slot wait can queue for a while, and a shutdown that closed the gate
-    // meanwhile must still refuse: admitting is the first side-effect-bearing
-    // write and the single admission point, so None means the gate closed while
-    // this call waited.
-    let Some(admission) = this.admit_child(close) else {
+    let Some(acquired) = this.acquire_child_slot(close) else {
         return Err(SpawnFailure::ShuttingDown);
     };
-    // The turn's stop reaches the child only while the turn waits on it; the
-    // link lets go the moment the reader takes the child over. It exists
-    // before the child reports an id, because a turn stopped while the child
-    // starts must still stop the child. The child's task binds the ending
-    // claim through this link before announcing itself, which is the moment a
-    // reader can first hand the child over.
-    let link = ParentCancelLink::new(cancel, admission.close.clone());
+    let link = ParentCancelLink::new(cancel, acquired.close.clone());
     let running = Arc::clone(&this.running);
-    // The wait budget is read before the runtime moves into the task: it
-    // decides when a slow foreground child is sent to the background.
     let wait_budget = if this.delegation_wait_ms > 0 {
         Some(Duration::from_millis(this.delegation_wait_ms))
     } else {
         None
     };
-    // The reader can take this child over while the turn waits, so the call
-    // races the child's ending against that signal. The started channel carries
-    // the child id and the ending claim back as soon as the child exists,
-    // because the hand-over has to name a child the registry already holds and
-    // the timer has to decide the same claim the publisher reads.
     let handover = Arc::new(Notify::new());
-    let (started, child_id) = channel::<(String, Arc<EndingClaim>)>();
+    let (started, child_id) = channel::<(String, Arc<CompletionRoute>)>();
     let mut task = ChildExecution {
         running: Arc::clone(&running),
         runtime: this,
         request,
         hooks: hook_fire,
         parent: parent_sid,
-        completion: admission.finished,
-        admission: admission.slot,
+        completion: acquired.finished,
+        slot: acquired.slot,
         reservation,
-        ending_binding: Some(link.ending()),
+        route_cell: Some(link.completion_route()),
     }
     .supervise(slot, Arc::clone(&handover), started);
-    // Watch the task under the admitted slot through the one shared path; the
-    // completion signal is already on the slot from the admission. Refused
-    // means the slot is gone, either because the shutdown set it aside or
-    // because the task ended before this call could watch it, so this task is
-    // the call's own to wait on, which it does below on every path anyway.
     let watch = ChildWatch::Awaited {
         abort: task.abort_handle(),
     };
-    if let Err(refused) = attach_watch(running, admission.slot, watch) {
+    if let Err(refused) = attach_watch(running, acquired.slot, watch) {
         drop(refused);
     }
-    // Wait for the child to exist before racing: a hand-over has to name a
-    // child the registry already holds, and a construction failure is the
-    // task's own result, not something this call can report sooner.
     match child_id.await.ok() {
-        Some((child_str, ending)) => {
-            // The ending claim is the one the child's status publisher reads,
-            // handed over with the id so deciding it here makes the ending
-            // arrive as a notification regardless of what the registry holds
-            // by the time the caller starts racing the hand-over. The link
-            // was bound to the same claim by the child's task before it
-            // announced the child, so a stop arriving between that announce
-            // and this point already reads the hand-over rather than
-            // cancelling the child the reader just freed.
-            handover::wait_or_handover(&mut task, &handover, link, ending, wait_budget, child_str)
+        Some((child_str, route)) => {
+            handover::wait_or_handover(&mut task, &handover, link, route, wait_budget, child_str)
                 .await
         }
         None => handover::wait_for_child(task, link).await,

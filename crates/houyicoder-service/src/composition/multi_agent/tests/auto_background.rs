@@ -8,7 +8,7 @@ use crate::composition::multi_agent::spawn_exec::handover::{
 use futures::StreamExt;
 use futures::stream::{iter, once};
 use houyicoder_core::agent::multi_agent::bus_types::completed_topic;
-use houyicoder_core::agent::multi_agent::ending::EndingClaim;
+use houyicoder_core::agent::multi_agent::completion_route::CompletionRoute;
 use tokio::time::advance;
 
 /// Signals when the future that owns it ends, whether the stream completes or
@@ -311,36 +311,28 @@ async fn test_auto_background_notifies_parent() {
     runtime.join_children().await;
 }
 
-/// An elapsed budget with no claim on the ending takes it for the notification
-/// stream, which is what releases the turn.
 #[test]
-fn test_budget_claims_open_ending() {
-    let ending = EndingClaim::new(ChildRunMode::Foreground);
-    assert_eq!(resolve_elapsed_budget(&ending), ElapsedBudget::Release);
-    assert!(ending.notifies_parent());
+fn test_budget_routes_open_completion() {
+    let route = CompletionRoute::new(ChildRunMode::Foreground);
+    assert_eq!(resolve_elapsed_budget(&route), ElapsedBudget::Release);
+    assert!(route.notifies_parent());
 }
 
-/// A run that already claimed the ending for its caller keeps the budget from
-/// claiming it for a notification nobody would send.
 #[test]
 fn test_budget_defers_to_run() {
-    let ending = EndingClaim::new(ChildRunMode::Foreground);
-    assert!(ending.claim_caller(), "the run reached its terminal");
-    assert_eq!(resolve_elapsed_budget(&ending), ElapsedBudget::WaitForRun);
+    let route = CompletionRoute::new(ChildRunMode::Foreground);
+    assert!(route.route_to_caller(), "the run reached its terminal");
+    assert_eq!(resolve_elapsed_budget(&route), ElapsedBudget::WaitForRun);
 }
 
-/// A reader's hand-over claims the ending before it raises its signal, so a
-/// timer that loses the claim to it must still release the turn. Treating that
-/// loss as the run's own means the turn blocks until the child ends although
-/// the reader already freed it.
 #[test]
 fn test_budget_yields_to_handover() {
-    let ending = EndingClaim::new(ChildRunMode::Foreground);
-    assert!(ending.claim_notification(), "the hand-over claims first");
+    let route = CompletionRoute::new(ChildRunMode::Foreground);
+    assert!(route.route_to_notification(), "the handover routes first");
     assert_eq!(
-        resolve_elapsed_budget(&ending),
+        resolve_elapsed_budget(&route),
         ElapsedBudget::HandedOver,
-        "the turn is released by the side that claimed it"
+        "the turn is released by the side that routed to notifications"
     );
 }
 

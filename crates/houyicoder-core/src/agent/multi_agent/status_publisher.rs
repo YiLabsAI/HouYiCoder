@@ -15,7 +15,7 @@ use super::bus_types::{
     AgentBus, BusMessage, ChildDescriptor, ChildRunMode, completed_topic, global_completed_topic,
     global_progress_topic, progress_topic,
 };
-use super::ending::EndingClaim;
+use super::completion_route::CompletionRoute;
 use super::spawn::CutReason;
 use super::spawn::PartialTranscript;
 
@@ -79,7 +79,7 @@ fn now_ms() -> u64 {
 pub struct ChildStatusPublisher {
     bus: Arc<AgentBus>,
     child: ChildDescriptor,
-    ending: Arc<EndingClaim>,
+    completion_route: Arc<CompletionRoute>,
     cut_reason: Option<Arc<Mutex<Option<CutReason>>>>,
     partial: Option<Arc<dyn PartialTranscript>>,
     liveness: Option<Arc<ChildLiveness>>,
@@ -88,11 +88,11 @@ pub struct ChildStatusPublisher {
 impl ChildStatusPublisher {
     /// Bind a publisher to one child descriptor.
     pub fn new(bus: Arc<AgentBus>, child: ChildDescriptor) -> Self {
-        let ending = Arc::new(EndingClaim::new(child.run_mode));
+        let completion_route = Arc::new(CompletionRoute::new(child.run_mode));
         Self {
             bus,
             child,
-            ending,
+            completion_route,
             cut_reason: None,
             partial: None,
             liveness: None,
@@ -118,15 +118,15 @@ impl ChildStatusPublisher {
         self
     }
 
-    /// The claim the runtime shares with the wait on this child.
-    pub fn ending(&self) -> Arc<EndingClaim> {
-        Arc::clone(&self.ending)
+    /// The completion route shared with the foreground wait on this child.
+    pub fn completion_route(&self) -> Arc<CompletionRoute> {
+        Arc::clone(&self.completion_route)
     }
 
-    /// Publish through a claim another reporter already holds, so both read
-    /// and set the same decision.
-    pub fn with_ending(mut self, ending: Arc<EndingClaim>) -> Self {
-        self.ending = ending;
+    /// Publish through a route another reporter already holds, so both read
+    /// and update the same decision.
+    pub fn with_completion_route(mut self, route: Arc<CompletionRoute>) -> Self {
+        self.completion_route = route;
         self
     }
 
@@ -183,7 +183,7 @@ impl EventHandler<RunLifecycleEvent> for ChildStatusPublisher {
                 // still notify the parent, and one whose wait gave up must not
                 // report a foreground ending that would be dropped.
                 let mut child = self.child.clone();
-                if !self.ending.claim_caller() {
+                if !self.completion_route.route_to_caller() {
                     child.run_mode = ChildRunMode::Background;
                 }
                 let cut = self.recorded_cut();

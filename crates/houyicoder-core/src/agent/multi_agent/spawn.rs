@@ -22,7 +22,7 @@ use super::bus_types::AgentBus;
 use super::bus_types::BusMessage;
 use super::bus_types::{ChildDescriptor, ChildRunMode};
 use super::child_prompt::resolve_child_effort;
-use super::ending::EndingClaim;
+use super::completion_route::CompletionRoute;
 use super::registry::IsolationMode;
 use super::status_publisher::{ChildLiveness, ChildStatusPublisher};
 use houyicoder_api::spawn::AgentIdentity;
@@ -220,7 +220,7 @@ pub struct ChildHandle {
     pub runner: Arc<Runner>,
     pub cancel: CancellationToken,
     pub worktree: Option<ChildWorktree>,
-    pub ending: Arc<EndingClaim>,
+    pub completion_route: Arc<CompletionRoute>,
     pub cut_reason: Arc<Mutex<Option<CutReason>>>,
     pub liveness: Arc<ChildLiveness>,
 }
@@ -337,7 +337,7 @@ pub async fn spawn_child(req: SpawnRequest) -> Result<ChildHandle, SpawnError> {
     runner = inherit_compaction(runner, &req.inherited);
     let cut_reason = Arc::new(Mutex::new(None));
     let liveness = Arc::new(ChildLiveness::new());
-    let ending = attach_child_events(
+    let completion_route = attach_child_events(
         &mut runner,
         bus,
         child,
@@ -395,7 +395,7 @@ pub async fn spawn_child(req: SpawnRequest) -> Result<ChildHandle, SpawnError> {
         runner,
         cancel,
         worktree,
-        ending,
+        completion_route,
         cut_reason,
         liveness,
     })
@@ -409,25 +409,25 @@ fn attach_child_events(
     cut_reason: &Arc<Mutex<Option<CutReason>>>,
     partial_transcript: Option<Arc<dyn PartialTranscript>>,
     liveness: &Arc<ChildLiveness>,
-) -> Arc<EndingClaim> {
+) -> Arc<CompletionRoute> {
     if let Some(bus) = bus {
         let mut events = AgentEventHandlers::default();
         let publisher = ChildStatusPublisher::new(bus.clone(), child)
             .with_cut_report(Arc::clone(cut_reason), partial_transcript)
             .with_liveness(Arc::clone(liveness));
-        let ending = publisher.ending();
+        let completion_route = publisher.completion_route();
         events.set_run_lifecycle(Arc::new(publisher));
         runner.set_event_handlers(events);
         let (tx, rx) = unbounded_channel::<BusMessage>();
         bus.register_inbox(&child_sid.to_string(), tx);
         runner.set_inbox(rx);
-        ending
+        completion_route
     } else {
-        let ending = Arc::new(EndingClaim::new(child.run_mode));
+        let completion_route = Arc::new(CompletionRoute::new(child.run_mode));
         let mut events = AgentEventHandlers::default();
         events.set_run_lifecycle(liveness.clone());
         runner.set_event_handlers(events);
-        ending
+        completion_route
     }
 }
 

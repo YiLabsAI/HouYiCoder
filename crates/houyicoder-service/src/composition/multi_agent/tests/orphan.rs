@@ -332,9 +332,9 @@ async fn test_orphan_retries_claimed_child() {
         .await
         .expect("seed the dead child's spawn");
     let held = runtime
-        .boundary_claims
-        .claim(&dead.to_string())
-        .expect("the test holds the boundary");
+        .return_locks
+        .try_lock(&dead.to_string())
+        .expect("the test holds the return lock");
 
     runtime.reconcile_orphans(parent_sid).await;
     let log = store.replay(parent_sid).await.expect("read the parent log");
@@ -706,17 +706,17 @@ async fn test_boundary_claim_releases() {
     let child_id = child.to_string();
     {
         let first = runtime
-            .boundary_claims
-            .claim(&child_id)
+            .return_locks
+            .try_lock(&child_id)
             .expect("the first writer wins");
         assert!(
-            runtime.boundary_claims.claim(&child_id).is_none(),
+            runtime.return_locks.try_lock(&child_id).is_none(),
             "a second writer is refused the same boundary"
         );
         drop(first);
     }
 
-    let resumed = runtime.boundary_claims.claim(&child_id);
+    let resumed = runtime.return_locks.try_lock(&child_id);
     assert!(
         resumed.is_some(),
         "the released claim lets the next writer close the boundary"
