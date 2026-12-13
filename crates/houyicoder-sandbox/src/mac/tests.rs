@@ -7,6 +7,7 @@ mod command;
 mod exec;
 mod git_config;
 mod process;
+mod resolve;
 mod seatbelt;
 mod tmpdir;
 mod worktree_write;

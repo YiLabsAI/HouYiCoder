@@ -185,7 +185,9 @@ impl LinuxLandlockSession {
             self.workspace.join(path)
         };
         let base = remap_stale_session_tmpdir(&base, &self.tmpdir).unwrap_or(base);
-        let canonical = normalize_tool_path(&base).unwrap_or(base);
+        let canonical = normalize_tool_path(&base).ok_or_else(|| {
+            SandboxError::PathTraversal(format!("path cannot be resolved: {path}"))
+        })?;
         if canonical.starts_with(&self.workspace) || canonical.starts_with(&self.tmpdir) {
             return Ok(canonical);
         }

@@ -17,6 +17,7 @@
 use crate::{capture::RawOutputReceiver, path::normalize_host_path, shell::Shell};
 use houyicoder_async::PFut;
 use houyicoder_context::{DirEntry, ExecConfig, ExecResult, SandboxError};
+use houyicoder_platform::host::fs::write_no_follow;
 use houyicoder_platform::host::text::{OutputEncoding, output_encoding_for_shell};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -345,7 +346,6 @@ pub use protected::{
 use std::fs::create_dir_all;
 use std::fs::read;
 use std::fs::read_dir;
-use std::fs::write;
 use std::sync::atomic::AtomicI64;
 
 /// The kernel fence status after session construction. The composition root
@@ -543,6 +543,8 @@ pub trait SandboxSession: Send + Sync {
     /// Write bytes to a file under the workspace. Path escapes are refused by
     /// the same resolve() guard as read_file; the kernel fence is the real
     /// boundary. Takes owned bytes so an async backend moves them without clone.
+    /// The write does not follow a link in the final component, so a link
+    /// swapped in between resolution and the write cannot redirect the bytes.
     fn write_file(&self, path: &str, content: Vec<u8>) -> PFut<'_, Result<(), SandboxError>> {
         let resolved = match self.resolve_write(path) {
             Ok(p) => p,
@@ -553,7 +555,7 @@ pub trait SandboxSession: Send + Sync {
             if let Some(parent) = resolved.parent() {
                 create_dir_all(parent)?;
             }
-            write(&resolved, content)?;
+            write_no_follow(&resolved, &content)?;
             Ok(())
         })
     }
@@ -642,12 +644,13 @@ pub trait SandboxSession: Send + Sync {
             )));
         }
         let joined = workspace.join(&p);
-        let canonical = joined
-            .parent()
-            .filter(|p| p.exists())
-            .and_then(|p| dunce::canonicalize(p).ok())
-            .map(|parent| parent.join(joined.file_name().unwrap_or_default()))
-            .unwrap_or(joined.clone());
+        // A link inside the workspace can name a target outside it, and a
+        // dangling link names a file that does not exist yet. Resolving the
+        // whole path follows those links; an unresolvable path fails closed
+        // rather than being admitted at its spelling.
+        let canonical = normalize_tool_path(&joined).ok_or_else(|| {
+            SandboxError::PathTraversal(format!("path cannot be resolved: {path}"))
+        })?;
         if !canonical.starts_with(&*workspace) {
             return Err(SandboxError::PathTraversal(format!(
                 "path escapes workspace: {path}"

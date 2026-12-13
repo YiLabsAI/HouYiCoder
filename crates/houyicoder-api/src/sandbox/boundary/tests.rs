@@ -1,8 +1,18 @@
-//! Tests for the stale session temporary directory remap.
+//! Tests for path normalization and the stale session temporary directory
+//! remap: how a link is followed to its final target, and when a path cannot
+//! be resolved at all.
 
+use std::env::temp_dir;
+use std::fs::{create_dir_all, remove_dir_all, write};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::id;
 
-use super::{remap_stale_session_tmpdir, same_parent_ignoring_private};
+#[cfg(unix)]
+use super::{BoundaryAccess, BoundaryGrant, boundary_grants_for};
+use super::{normalize_tool_path, remap_stale_session_tmpdir, same_parent_ignoring_private};
+use dunce::canonicalize;
 
 /// A stale session temporary directory left by an earlier process is re-rooted
 /// onto the current session's directory under the same parent.
@@ -67,4 +77,117 @@ fn test_parent_match_needs_both() {
         None,
         Some(Path::new("/var/x"))
     ));
+}
+
+/// A scratch workspace that holds symlinks used to probe resolution, removed
+/// when the guard drops. The root is canonicalized because the temporary root
+/// is itself reached through a link on some hosts.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: u32) -> Self {
+        let root = temp_dir().join(format!("houyi-boundary-{}-{}", id(), tag));
+        create_dir_all(&root).expect("scratch root");
+        Self(canonicalize(&root).expect("canonical root"))
+    }
+
+    fn root(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        remove_dir_all(&self.0).ok();
+    }
+}
+
+/// A sibling directory under the canonical temporary root that the test never
+/// creates. Using the canonical parent keeps the expected path comparable to
+/// what resolution returns, and its absence is what makes the link dangle.
+#[cfg(unix)]
+fn external_dir(tag: u32) -> PathBuf {
+    canonicalize(temp_dir())
+        .expect("canonical temp root")
+        .join(format!("houyi-outside-{}-{}", id(), tag))
+}
+
+/// A workspace link naming a file outside that does not exist must resolve to
+/// that external path, so the boundary check sees a target outside the fence
+/// and installs a capability there rather than admitting the link as in-bounds.
+#[test]
+#[cfg(unix)]
+fn test_dangling_leaf_resolves_target() {
+    let scratch = Scratch::new(line!());
+    let external = external_dir(line!()).join("target.txt");
+    let link = scratch.root().join("link");
+    symlink(&external, &link).expect("dangling symlink");
+    assert_eq!(normalize_tool_path(&link), Some(external.clone()));
+    let grants = boundary_grants_for(
+        "write",
+        Some(&serde_json::json!({ "path": "link" })),
+        scratch.root(),
+        &[],
+        &[],
+    );
+    assert_eq!(
+        grants,
+        vec![BoundaryGrant {
+            directory: external.parent().expect("external parent").to_path_buf(),
+            access: BoundaryAccess::ReadWrite,
+        }]
+    );
+}
+
+/// A link naming a directory outside that does not exist must resolve a path
+/// through it to the external target, so a write below the link is judged
+/// against the directory it would write to.
+#[test]
+#[cfg(unix)]
+fn test_dangling_parent_resolves_target() {
+    let scratch = Scratch::new(line!());
+    let external = external_dir(line!());
+    let link = scratch.root().join("dirlink");
+    symlink(&external, &link).expect("dangling dir symlink");
+    assert_eq!(
+        normalize_tool_path(&scratch.root().join("dirlink/child.txt")),
+        Some(external.join("child.txt"))
+    );
+}
+
+/// Two links naming each other cannot be resolved to a final path. The
+/// resolver returns None rather than looping, so every caller fails closed.
+#[test]
+#[cfg(unix)]
+fn test_symlink_loop_unresolved() {
+    let scratch = Scratch::new(line!());
+    let a = scratch.root().join("a");
+    let b = scratch.root().join("b");
+    symlink(&b, &a).expect("link a");
+    symlink(&a, &b).expect("link b");
+    assert_eq!(normalize_tool_path(&a), None);
+}
+
+/// A path that steps through a directory that does not exist cannot be
+/// resolved, because the directory component is unknowable. The resolver
+/// returns None so no caller mistakes the spelling for a safe location.
+#[test]
+fn test_missing_parent_step_unresolved() {
+    let scratch = Scratch::new(line!());
+    assert_eq!(
+        normalize_tool_path(&scratch.root().join("missing/../../etc/passwd")),
+        None
+    );
+}
+
+/// A path that names a file as if it were a directory and then appends a
+/// segment cannot be resolved, because no such child can exist under a file.
+/// The resolver returns None rather than handing back a spelling that would
+/// only fail later at the write, so the boundary check refuses it up front.
+#[test]
+fn test_file_ancestor_step_unresolved() {
+    let scratch = Scratch::new(line!());
+    let file = scratch.root().join("plain.txt");
+    write(&file, b"x").expect("plain file");
+    assert_eq!(normalize_tool_path(&file.join("child.txt")), None);
 }

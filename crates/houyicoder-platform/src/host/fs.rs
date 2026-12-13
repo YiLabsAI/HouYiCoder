@@ -7,8 +7,14 @@
 //! over their inputs so a host with no Windows kernel can still exercise every
 //! branch.
 
+#[cfg(not(target_os = "windows"))]
+use nix::fcntl::OFlag;
 use std::fs::OpenOptions;
+#[cfg(target_os = "windows")]
+use std::fs::{symlink_metadata, write};
 use std::io;
+#[cfg(target_os = "windows")]
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 #[cfg(not(target_os = "windows"))]
@@ -322,4 +328,43 @@ fn atomic_replace_std(target: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(error);
     }
     Ok(())
+}
+
+/// Write bytes to the path, refusing to follow a symbolic link in its final
+/// component.
+///
+/// A caller resolves a path and then writes it; a link swapped into the final
+/// position between the two steps would redirect the bytes to the link's
+/// target. On a posix host the open carries the no-follow flag, so the open
+/// itself fails when the final component is a link and the swap cannot take
+/// effect. A Windows host has no flag that rides the open, so it rejects a
+/// final-component link it can see before writing; that check keeps the
+/// ordinary case honest but leaves a window a racing linker could still win,
+/// so the Windows form is best effort rather than atomic. Parent directories
+/// are followed on both, which matches the resolution the caller already did;
+/// the guard covers only the final component.
+pub fn write_no_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(OFlag::O_NOFOLLOW.bits())
+            .open(path)?;
+        file.write_all(bytes)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if symlink_metadata(path)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "refusing to write through symlink",
+            ));
+        }
+        write(path, bytes)
+    }
 }

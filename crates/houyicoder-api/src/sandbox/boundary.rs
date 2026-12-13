@@ -2,6 +2,7 @@
 //! pre-checks and sandbox enforcement.
 
 use std::ffi::OsString;
+use std::fs::{read_link, symlink_metadata};
 use std::path::{Path, PathBuf};
 
 use houyicoder_platform::host::fs::BACKSLASH_SEPARATOR;
@@ -16,24 +17,64 @@ pub fn is_within_bounds(candidate: &Path, root: &Path, additional: &[PathBuf]) -
     candidate.starts_with(root) || additional.iter().any(|dir| candidate.starts_with(dir))
 }
 
-/// Canonicalize a tool path, resolving the complete path when it exists or
-/// the nearest existing ancestor when its trailing segments are absent.
+/// Canonicalize a tool path, following links to the final target and resolving
+/// the nearest existing ancestor when the trailing segments are absent.
+///
+/// A dangling link whose target lies outside the workspace is the case that
+/// matters: the link itself exists, but resolves to a path that is not there,
+/// so a plain existence walk steps past the link and treats the link's own
+/// location as the answer. That admits a write whose bytes go outside the
+/// fence. Following the link instead names the external target, and the caller
+/// sees an out-of-bounds path.
+///
+/// Returns None when the path cannot be resolved safely: a link cycle, a
+/// missing intermediate directory, or more hops than a bounded follow allows.
+/// None is a fail-closed signal; every caller must refuse rather than fall back
+/// to the spelling it supplied.
 pub fn normalize_tool_path(base: &Path) -> Option<PathBuf> {
-    if let Ok(canonical) = dunce::canonicalize(base) {
-        return Some(canonical);
+    const MAX_LINK_HOPS: u8 = 40;
+    let mut current = base.to_path_buf();
+    for _ in 0..MAX_LINK_HOPS {
+        if let Ok(canonical) = dunce::canonicalize(&current) {
+            return Some(canonical);
+        }
+        let mut existing = current.clone();
+        let mut tail: Vec<OsString> = Vec::new();
+        // Walk up to the nearest path that exists without following its final
+        // link, so a dangling link is found instead of stepped over.
+        let meta = loop {
+            match symlink_metadata(&existing) {
+                Ok(meta) => break meta,
+                Err(_) => {
+                    let name = existing.file_name()?.to_os_string();
+                    tail.push(name);
+                    existing = existing.parent()?.to_path_buf();
+                }
+            }
+        };
+        if meta.file_type().is_symlink() {
+            let target = read_link(&existing).ok()?;
+            let mut next = if target.is_absolute() {
+                target
+            } else {
+                existing.parent()?.join(target)
+            };
+            for name in tail.iter().rev() {
+                next.push(name);
+            }
+            current = next;
+            continue;
+        }
+        let mut resolved = dunce::canonicalize(&existing).ok()?;
+        if !tail.is_empty() && !resolved.is_dir() {
+            return None;
+        }
+        for name in tail.iter().rev() {
+            resolved.push(name);
+        }
+        return Some(resolved);
     }
-    let mut existing = base.to_path_buf();
-    let mut tail: Vec<OsString> = Vec::new();
-    while !existing.exists() {
-        let name = existing.file_name()?.to_os_string();
-        tail.push(name);
-        existing = existing.parent()?.to_path_buf();
-    }
-    let mut canonical = dunce::canonicalize(existing).ok()?;
-    for name in tail.iter().rev() {
-        canonical.push(name);
-    }
-    Some(canonical)
+    None
 }
 
 /// Rewrite a path that names a temporary directory left behind by an earlier

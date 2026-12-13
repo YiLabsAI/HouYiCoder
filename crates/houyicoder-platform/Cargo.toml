@@ -29,7 +29,10 @@ tracing = "0.1.44"
 # nix adds. Safe API only, so the workspace unsafe ban holds.
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
-nix = { version = "0.31", features = ["poll", "signal"] }
+# The poll feature is what the hangup probe and the terminal reads need. The
+# fs feature supplies the open flag the link-safe write passes so a write does
+# not follow a link that was swapped into the final path component.
+nix = { version = "0.31", features = ["poll", "signal", "fs"] }
 
 # The Windows proxy reader calls the WinHttp helper that reads the live
 # configuration flags, so a disabled automatic script does not leave a stale

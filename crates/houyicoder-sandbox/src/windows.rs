@@ -125,7 +125,9 @@ impl WindowsJobSession {
 
     fn resolve_path(&self, path: &str, include_read_only: bool) -> Result<PathBuf, SandboxError> {
         let base = join_host_path(&self.workspace, path);
-        let canonical = normalize_tool_path(&base).unwrap_or(base);
+        let canonical = normalize_tool_path(&base).ok_or_else(|| {
+            SandboxError::PathTraversal(format!("path cannot be resolved: {path}"))
+        })?;
         if canonical.starts_with(&self.workspace) {
             return Ok(canonical);
         }

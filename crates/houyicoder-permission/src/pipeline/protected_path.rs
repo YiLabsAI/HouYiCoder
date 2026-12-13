@@ -1,24 +1,15 @@
 //! The system-safety stage: protected paths the agent must never write to
-//! silently. Bypass-immune: the verdict survives every mode and is not
-//! overridable by a stored consent, because the protected paths are a hard
-//! floor regardless of what the user pre-approved.
+//! silently. The verdict is bypass-immune and survives every mode.
 //!
 //! The stage judges twice: once on the path the caller supplied, and once on
-//! the path that spelling resolves to. The second pass exists because the
-//! markers are matched as substrings, so a name that reaches a protected
-//! directory without containing its marker -- a symlink inside the workspace
-//! -- passes the first pass while landing inside the directory anyway. For a
-//! shell command the kernel fence refuses that write on its own, since it
-//! matches the resolved path. The file tools have no such backstop: they
-//! write from the host process, which the fence does not cover, so this stage
-//! is the only thing standing between the agent and the file.
-//!
-//! The stage is write-only: a call that declares itself read-only passes
-//! through untouched, because a read cannot damage a protected path. A call
-//! that does not declare itself read-only stays guarded.
+//! the path that spelling resolves to, following every link to its final
+//! target. A symlink reaches a protected directory without naming its marker,
+//! so the resolved pass catches it. The host-process file tools are not fenced
+//! by the kernel, so this stage is their backstop.
 
 use std::sync::Arc;
 
+use houyicoder_api::path::join_host_path;
 use houyicoder_api::sandbox::{Containment, FenceAxis};
 use houyicoder_api::tool::{is_shell_tool, writes_files};
 
@@ -30,18 +21,32 @@ use crate::mode::ToolRequest;
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
 use crate::rule::input_content;
 use crate::safety::{marker_hit, safety_check, writes_git_config};
-use dunce::canonicalize;
-use houyicoder_api::sandbox::{ProtectedPathHits, names_credential_path, protected_path_hits};
+use houyicoder_api::sandbox::{
+    ProtectedPathHits, names_credential_path, normalize_tool_path, protected_path_hits,
+};
+
+/// The destination of a host-process write, as far as this stage can tell. A path
+/// that cannot be resolved is not safe to wave through: it is either a loop or
+/// a step through a directory that does not exist, and the spelling no longer
+/// describes where the bytes go.
+enum ResolvedTarget {
+    /// The call names no single path, or no fence supplies a root to resolve
+    /// it against, so only the supplied-string verdict applies.
+    NotApplicable,
+    /// The final path a write would write to, as text to judge.
+    Path(String),
+    /// The path could not be resolved, so it fails closed.
+    Unresolvable,
+}
 
 /// Protected paths: the version-control directory, the agent's own config
 /// directory, and shell rc files. Always asks; never silently allowed; never
 /// waived by a prior consent.
 ///
 /// Holds the fence handle directly rather than reading it from the shared
-/// context, matching the path-bounds stage: the context stays free of a
-/// containment field by design. The handle supplies the workspace root a
-/// relative path resolves against; without it the stage falls back to judging
-/// the supplied string alone.
+/// context, matching the path-bounds stage. The handle supplies the workspace
+/// root a relative path resolves against; without it the stage falls back to
+/// judging the supplied string alone.
 pub struct ProtectedPathValidator {
     containment: Option<Arc<dyn Containment>>,
 }
@@ -59,8 +64,7 @@ impl ProtectedPathValidator {
     /// A fence that confines writes is necessary but not sufficient: a backend
     /// that grants writable roots without nested denies leaves a control file
     /// inside a granted root writable, and a verdict built on a refusal that
-    /// never comes would either promise a block that does not happen or wave
-    /// through a write that lands.
+    /// never comes would wave through a write that does reach.
     fn fence_denies_control_writes(&self) -> bool {
         self.containment.as_ref().is_some_and(|containment| {
             containment.capability().confines(FenceAxis::Writes)
@@ -68,32 +72,33 @@ impl ProtectedPathValidator {
         })
     }
 
-    /// The file a host-process write would land on, as a string to judge.
-    /// Returns None when the tool does not name a single path, when no fence
-    /// supplies a root, or when the name cannot be resolved -- each case
-    /// leaves the supplied-string verdict as the only one, which is the
-    /// behaviour that held before this pass existed.
+    /// The file a host-process write would write to, as text to judge. The
+    /// whole path is resolved, so a link in a parent or the final component is
+    /// followed to its target; a dangling link resolves to where it points,
+    /// which is the file the write would create.
     ///
-    /// Only the parent is resolved: the file itself is usually absent, since
-    /// the common case is creating it. That matches how the sandbox resolves
-    /// a write target, so the two layers agree on which file is named. The
-    /// string is lossy, which costs nothing here -- a byte sequence that is
-    /// not valid text cannot spell a marker either.
-    fn resolved_path(&self, req: &ToolRequest<'_>) -> Option<String> {
+    /// NotApplicable when the tool names no single path or no fence supplies a
+    /// root; Unresolvable when the path is a loop or steps through a directory
+    /// that does not exist. The string is lossy, which costs nothing here -- a
+    /// byte sequence that is not valid text cannot spell a marker either.
+    fn resolved_target(&self, req: &ToolRequest<'_>) -> ResolvedTarget {
         // A shell command names a command line, not one path, so it is not a
         // host write here; the fence judges what it touches.
         if !writes_files(req.tool_name) {
-            return None;
+            return ResolvedTarget::NotApplicable;
         }
         let supplied = input_content(req.tool_name, req.input);
         if supplied.is_empty() {
-            return None;
+            return ResolvedTarget::NotApplicable;
         }
-        let root = self.containment.as_ref()?.boundary_root()?;
-        let candidate = root.join(&supplied);
-        let resolved = canonicalize(candidate.parent()?).ok()?;
-        let named = resolved.join(candidate.file_name()?);
-        Some(named.to_string_lossy().into_owned())
+        let Some(root) = self.containment.as_ref().and_then(|c| c.boundary_root()) else {
+            return ResolvedTarget::NotApplicable;
+        };
+        let candidate = join_host_path(&root, &supplied);
+        match normalize_tool_path(&candidate) {
+            Some(path) => ResolvedTarget::Path(path.to_string_lossy().into_owned()),
+            None => ResolvedTarget::Unresolvable,
+        }
     }
 }
 
@@ -118,12 +123,18 @@ impl Validator for ProtectedPathValidator {
         if req.is_read_only {
             return None;
         }
+        let resolved = self.resolved_target(req);
         let shell = is_shell_tool(req.tool_name);
         let credential_read = shell && reads_credential_content(ctx.content);
         let fence_denies_control = self.fence_denies_control_writes();
         let fence_write = shell && fence_denies_control && writes_fence_denied_path(ctx.content);
+        let resolved_hit = match &resolved {
+            ResolvedTarget::Path(p) => marker_hit(p),
+            ResolvedTarget::Unresolvable => true,
+            ResolvedTarget::NotApplicable => false,
+        };
         let hit = safety_check(req.tool_name, req.input).is_some()
-            || self.resolved_path(req).is_some_and(|p| marker_hit(&p))
+            || resolved_hit
             || fence_write
             || credential_read;
         if !hit {
@@ -146,7 +157,7 @@ impl Validator for ProtectedPathValidator {
             source: AskSource::SystemSafety,
             validator: self.name(),
             detail: "accessing a protected path needs confirmation".into(),
-            tier: Some(self.tier_for(req)),
+            tier: Some(self.risk_tier(req, &resolved)),
             containment_note: fence_write.then(|| {
                 "the execution fence blocks the kernel from writing this protected \
                  control file, so an approval here cannot take effect"
@@ -160,14 +171,35 @@ impl ProtectedPathValidator {
     /// The autonomy level for this ask. A direct write or edit that updates a
     /// markdown note inside the agent memory directory, touching no control,
     /// startup, instruction, or credential path, is the agent keeping a note
-    /// and is a glance; every other protected write is a hard confirm.
-    fn tier_for(&self, req: &ToolRequest<'_>) -> RiskTier {
-        if memory_note_write(req) {
-            RiskTier::Glance
-        } else {
-            RiskTier::Confirm
+    /// and is a glance. Every other protected write is a hard confirm.
+    ///
+    /// The resolved target decides, not the supplied spelling: a memory note
+    /// that links to a hook or control file writes to that file, so it is a
+    /// confirm even though its name reads as a note. An unresolvable path is
+    /// also a confirm, because there is no safe target to vouch for.
+    fn risk_tier(&self, req: &ToolRequest<'_>, resolved: &ResolvedTarget) -> RiskTier {
+        match resolved {
+            ResolvedTarget::Unresolvable => RiskTier::Confirm,
+            ResolvedTarget::Path(p) if names_credential_path(p) || requires_confirm_path(p) => {
+                RiskTier::Confirm
+            }
+            _ => {
+                if memory_note_write(req) {
+                    RiskTier::Glance
+                } else {
+                    RiskTier::Confirm
+                }
+            }
         }
     }
+}
+
+/// Whether a resolved path touches a control, startup, or instruction file,
+/// any of which must hold at the confirm tier regardless of how the write was
+/// spelled.
+fn requires_confirm_path(path: &str) -> bool {
+    let hits = protected_path_hits(path);
+    hits.control || hits.startup || hits.instruction
 }
 
 /// Whether the request is a direct write or edit that updates a markdown note

@@ -8,6 +8,8 @@
 
 use crate::Decision;
 use crate::decision::Outcome;
+#[cfg(unix)]
+use crate::decision::RiskTier;
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::{DefaultModeGate, ModeGate};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
@@ -142,6 +144,11 @@ impl Workspace {
         #[cfg(unix)]
         symlink(root.join(".git"), root.join("gitlink")).expect("symlink");
         Self(root)
+    }
+
+    #[cfg(unix)]
+    fn root(&self) -> &Path {
+        &self.0
     }
 
     fn gate(&self) -> DefaultModeGate {
@@ -558,5 +565,90 @@ fn test_mixed_readonly_fenced_segments() {
             Outcome::Allow,
             "rsync writing a fence-denied skill dir must not allow: {rsync_skill}"
         );
+    }
+}
+
+/// A workspace link named plainly points at a hook file the user's next commit
+/// runs. The supplied name carries no marker, so only resolving the final
+/// target reveals where the bytes go; the ask must name the protected-path
+/// stage and hold at the confirm tier, because this is not a memory note.
+#[test]
+#[cfg(unix)]
+fn test_symlink_hook_asks() {
+    let ws = Workspace::new(line!());
+    symlink(
+        ws.root().join(".git/hooks/pre-commit"),
+        ws.root().join("notes.md"),
+    )
+    .expect("hook symlink");
+    let d = ws.gate().decide(&write_req("notes.md"));
+    assert_eq!(d.outcome(), Outcome::Ask, "a link into hooks must Ask");
+    match d {
+        Decision::Ask(reason) => {
+            assert_eq!(reason.validator, "protected_path", "the stage that fires");
+            assert_eq!(
+                reason.tier,
+                Some(RiskTier::Confirm),
+                "a hook write is a hard confirm, never a glance"
+            );
+        }
+        other => panic!("expected a protected-path ask, got {other:?}"),
+    }
+}
+
+/// A workspace link named plainly points at the settings control file. The same
+/// resolution must reveal it and hold the ask at the confirm tier.
+#[test]
+#[cfg(unix)]
+fn test_symlink_settings_asks() {
+    let ws = Workspace::new(line!());
+    create_dir_all(ws.root().join(".houyicoder")).expect("config dir");
+    symlink(
+        ws.root().join(".houyicoder/settings.json"),
+        ws.root().join("settings-note.md"),
+    )
+    .expect("settings symlink");
+    let d = ws.gate().decide(&write_req("settings-note.md"));
+    assert_eq!(d.outcome(), Outcome::Ask, "a link into settings must Ask");
+    match d {
+        Decision::Ask(reason) => {
+            assert_eq!(reason.validator, "protected_path", "the stage that fires");
+            assert_eq!(
+                reason.tier,
+                Some(RiskTier::Confirm),
+                "a settings write is a hard confirm, never a glance"
+            );
+        }
+        other => panic!("expected a protected-path ask, got {other:?}"),
+    }
+}
+
+/// A memory note that links to a hook file looks like note maintenance to the
+/// supplied string, but the write goes to the version-control directory. The
+/// resolved target must raise the tier to confirm rather than leave the glance
+/// the note name invites, or the link becomes a silent path into the hooks.
+#[test]
+#[cfg(unix)]
+fn test_symlink_memory_note_confirms() {
+    let ws = Workspace::new(line!());
+    create_dir_all(ws.root().join(".houyicoder/memory")).expect("memory dir");
+    symlink(
+        ws.root().join(".git/hooks/pre-commit"),
+        ws.root().join(".houyicoder/memory/note.md"),
+    )
+    .expect("memory symlink");
+    let d = ws.gate().decide(&write_req(".houyicoder/memory/note.md"));
+    assert_eq!(
+        d.outcome(),
+        Outcome::Ask,
+        "a linked note must Ask, not Glance"
+    );
+    match d {
+        Decision::Ask(reason) => assert_eq!(
+            reason.tier,
+            Some(RiskTier::Confirm),
+            "a note that links to a hook is a hard confirm, never a glance"
+        ),
+        other => panic!("expected a protected-path ask, got {other:?}"),
     }
 }

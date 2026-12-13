@@ -101,7 +101,9 @@ impl MacSeatbeltSession {
         // is re-rooted onto this session's own, so a resumed session keeps
         // writing where it can.
         let base = remap_stale_session_tmpdir(&base, &self.tmpdir).unwrap_or(base);
-        let canonical = normalize_tool_path(&base).unwrap_or(base);
+        let canonical = normalize_tool_path(&base).ok_or_else(|| {
+            SandboxError::PathTraversal(format!("path cannot be resolved: {path}"))
+        })?;
         if canonical.starts_with(&workspace) || canonical.starts_with(&self.tmpdir) {
             return Ok(canonical);
         }
