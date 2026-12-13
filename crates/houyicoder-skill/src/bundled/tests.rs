@@ -18,3 +18,26 @@ fn test_bundled_skillify_loads() {
     assert!(body.contains("{{userMessages}}"));
     assert!(!body.contains("Base directory for this skill:"));
 }
+
+#[test]
+fn test_bundled_deep_review_loads() {
+    let skills = bundled_skills();
+    let review = skills
+        .iter()
+        .find(|s| s.name == "deep-review")
+        .expect("deep-review bundled");
+    assert!(review.user_invocable);
+    assert!(!review.disable_model_invocation);
+    assert!(review.allowed_tools.is_empty());
+    assert!(review.body_token_estimate() > 0);
+
+    let body = prepare_body(
+        review,
+        Some("HEAD~1..HEAD"),
+        &SubstitutionContext::default(),
+    )
+    .expect("prepare body");
+    assert!(body.contains("Naming audit (Concern 2 - mandatory)"));
+    assert!(body.contains("ARGUMENTS: HEAD~1..HEAD"));
+    assert!(!body.contains("Base directory for this skill:"));
+}

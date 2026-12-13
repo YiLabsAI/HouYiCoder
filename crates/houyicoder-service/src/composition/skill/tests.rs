@@ -795,6 +795,14 @@ fn test_bundled_skill_overridden() {
     assert!(builtin.descriptor.user_invocable);
     assert_eq!(builtin.origin, "managed");
 
+    let review = reg
+        .list_model_invocable()
+        .into_iter()
+        .find(|d| d.name == "deep-review")
+        .expect("bundled deep-review is model-invocable");
+    assert!(review.user_invocable);
+    assert!(review.allowed_tools.is_empty());
+
     write_skill(&tmp, "skillify", "custom project skillify");
     let outcome = reg.reload(Some(&tmp), None);
     assert!(outcome.swapped);

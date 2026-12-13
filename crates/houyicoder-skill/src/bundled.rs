@@ -12,9 +12,11 @@ use super::definition::{
 };
 use super::parse::parse_skill_with_source;
 
+const DEEP_REVIEW_MD: &str = include_str!("bundled/deep-review.md");
 const SKILLIFY_MD: &str = include_str!("bundled/skillify.md");
 
-const BUNDLED_SPECS: &[(&str, &str)] = &[("skillify", SKILLIFY_MD)];
+const BUNDLED_SPECS: &[(&str, &str)] =
+    &[("deep-review", DEEP_REVIEW_MD), ("skillify", SKILLIFY_MD)];
 
 /// Parse all built-in skills compiled into the binary.
 pub fn bundled_skills() -> Vec<SkillDefinition> {
