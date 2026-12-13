@@ -13,7 +13,7 @@ use tokio::runtime::Runtime;
 
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_client::{Client, InProcTransport};
-use houyicoder_config::{config_home, resolve_model};
+use houyicoder_config::{AppPaths, config_home, resolve_model};
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_core::agent::Runner;
 use houyicoder_core::snapshot::file_transaction::FileTransaction;
@@ -88,6 +88,16 @@ pub(crate) fn build_bundle(
     assemble_bundle(bundle, model, false)
 }
 
+/// Build the permission rule store with its user scope under the resolved
+/// config root, so a relocated config home redirects permissions too. Falls
+/// back to the home-derived default when no root resolves.
+pub(crate) fn build_rule_store(project: Option<&str>) -> FileRuleStore {
+    match AppPaths::resolve() {
+        Ok(paths) => FileRuleStore::for_project_with_user(project, paths.permissions()),
+        Err(_) => FileRuleStore::for_project(project),
+    }
+}
+
 /// Resume a session from an exported transcript file (--resume <file> when
 /// the value is an existing path). Seeds the new session's log + trajectory
 /// from the export, restores the export's model, then wires the same TUI
@@ -98,7 +108,7 @@ pub(crate) fn build_bundle_for_resume(
     project: Option<String>,
     provider: ProviderResolution,
 ) -> Result<AssembledSession, Box<dyn Error>> {
-    let rule_store = Arc::new(FileRuleStore::for_project(project.as_deref()));
+    let rule_store = Arc::new(build_rule_store(project.as_deref()));
     let resumed = with_process_runtime(|| {
         build_runner_for_resume_export(
             export_path,

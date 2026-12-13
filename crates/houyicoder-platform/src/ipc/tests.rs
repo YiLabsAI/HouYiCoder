@@ -55,6 +55,19 @@ fn test_socket_restricted_to_owner() {
     remove_dir_all(&dir).ok();
 }
 
+/// A socket path over the platform limit is refused with a readable error,
+/// not left to the bind call's bare pathname-too-long.
+#[cfg(unix)]
+#[test]
+fn test_long_endpoint_refused() {
+    let long_dir = PathBuf::from("/tmp").join("x".repeat(120));
+    let err = session_endpoint(&long_dir, "sid").expect_err("a path over the limit is refused");
+    assert!(
+        err.to_string().contains("platform limit"),
+        "the error names the limit: {err}"
+    );
+}
+
 /// A directory holding endpoint records is restricted to its owner, including
 /// one created under the process default first.
 #[cfg(unix)]

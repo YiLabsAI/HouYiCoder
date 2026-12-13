@@ -55,7 +55,7 @@ mod trajectory;
 
 pub(crate) use cli_args::{CliCommand, parse_args, print_help};
 pub(crate) use composition::{
-    AssembledSession, assemble_bundle, build_bundle, build_bundle_for_resume,
+    AssembledSession, assemble_bundle, build_bundle, build_bundle_for_resume, build_rule_store,
 };
 use houyicoder_config::AppPaths;
 pub(crate) use local_host::{HostLease, HostLeaseScope, HostLeaseSlot, LeaseScopeGuard};
@@ -70,7 +70,6 @@ use houyicoder_client::Client;
 use houyicoder_client::StdioTransport;
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::Runner;
-use houyicoder_permission::FileRuleStore;
 use houyicoder_permission::ModeGate;
 use houyicoder_platform::ipc;
 use houyicoder_platform::ipc::LocalListener;
@@ -93,8 +92,7 @@ use houyicoder_tui::app::run_with_runner;
 use std::process::id;
 use tokio::runtime::Builder;
 
-/// Whether a command runs a session and therefore needs the diagnostic sink.
-/// Non-session commands print text and exit, so they leave no log behind.
+/// Whether a command runs a session and needs the diagnostic sink.
 fn needs_diagnostic_sink(cmd: &CliCommand) -> bool {
     !matches!(
         cmd,
@@ -119,8 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if cmd.no_sandbox() {
         houyicoder_service::set_unfenced(true);
     }
-    // Non-session commands print text and exit, so they skip the diagnostic
-    // sink and never create a log file or directory.
+    // Non-session commands skip the sink and never create a log file.
     let needs_sink = needs_diagnostic_sink(&cmd);
     if needs_sink {
         let logs = AppPaths::resolve()
@@ -360,7 +357,7 @@ fn build_lease_for_existing_sid_at(
 /// preset plus the default permission rule store. One site so a future
 /// entry cannot drift onto a different store configuration by accident.
 fn production_runner(project: Option<String>, provider: ProviderResolution) -> BuildRunnerOptions {
-    let store = FileRuleStore::for_project(project.as_deref());
+    let store = build_rule_store(project.as_deref());
     let mut options = BuildRunnerOptions::disk(project, Some(Arc::new(store)));
     options.provider = Some(provider);
     options

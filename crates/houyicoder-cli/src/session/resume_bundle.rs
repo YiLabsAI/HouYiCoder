@@ -4,8 +4,7 @@
 //! through assemble_bundle (crate root) so the bridge wiring cannot drift from
 //! the fresh path.
 
-use crate::composition::with_process_runtime;
-use houyicoder_permission::FileRuleStore;
+use crate::composition::{build_rule_store, with_process_runtime};
 use houyicoder_service::composition::ProviderResolution;
 use houyicoder_service::composition::build_runner_for_fork;
 use houyicoder_service::composition::build_runner_for_resume_sid;
@@ -22,7 +21,7 @@ pub(crate) fn build_bundle_for_resume_sid(
     project: Option<String>,
     provider: ProviderResolution,
 ) -> Result<crate::AssembledSession, Box<dyn Error>> {
-    let rule_store = Arc::new(FileRuleStore::for_project(project.as_deref()));
+    let rule_store = Arc::new(build_rule_store(project.as_deref()));
     let resumed = with_process_runtime(|| {
         build_runner_for_resume_sid(
             sid,
@@ -48,7 +47,7 @@ pub(crate) fn build_bundle_for_fork(
     project: Option<String>,
     provider: ProviderResolution,
 ) -> Result<crate::AssembledSession, Box<dyn Error>> {
-    let rule_store = Arc::new(FileRuleStore::for_project(project.as_deref()));
+    let rule_store = Arc::new(build_rule_store(project.as_deref()));
     let resumed = with_process_runtime(|| {
         build_runner_for_fork(
             source_sid,

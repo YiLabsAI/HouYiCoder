@@ -1023,6 +1023,23 @@ fn test_remove_absent_is_noop() {
 }
 
 #[test]
+fn test_supplied_user_path_used() {
+    let dir = tempdir();
+    let ws = dir.join("proj");
+    let user = dir.join("cfg").join("permissions.json");
+    let store = FileRuleStore::for_project_with_user(Some(&ws.to_string_lossy()), user.clone());
+    assert_eq!(store.path_for(Scope::User), user);
+    assert_eq!(
+        store.path_for(Scope::Project),
+        ws.join(".houyicoder").join("permissions.json")
+    );
+    assert_eq!(
+        store.path_for(Scope::Local),
+        ws.join(".houyicoder").join("permissions.local.json")
+    );
+}
+
+#[test]
 fn test_for_workspace_anchors_local() {
     let dir = tempdir();
     let ws = dir.join("proj");

@@ -6,7 +6,7 @@
 //! documented once, and the composition root injects the resolved paths into
 //! the stores and services that need them.
 
-use std::env::{var, var_os};
+use std::env::var_os;
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -24,16 +24,17 @@ const XDG_RUNTIME_DIR: &str = "XDG_RUNTIME_DIR";
 
 /// The env values the path resolution reads, separated from the reading so
 /// tests inject them without touching the process environment (which the
-/// workspace forbids from unsafe code). Each field is the raw env string or
-/// None when the var is unset or empty.
+/// workspace forbids from unsafe code). Each field is a path or None when the
+/// var is unset or empty. Paths are kept as PathBuf so a non-UTF-8 value on
+/// Unix survives instead of being dropped.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathEnv {
-    pub config_home: Option<String>,
-    pub sessions_dir: Option<String>,
-    pub runtime_dir: Option<String>,
-    pub xdg_runtime_dir: Option<String>,
-    pub home: Option<String>,
-    pub userprofile: Option<String>,
+    pub config_home: Option<PathBuf>,
+    pub sessions_dir: Option<PathBuf>,
+    pub runtime_dir: Option<PathBuf>,
+    pub xdg_runtime_dir: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub userprofile: Option<PathBuf>,
 }
 
 impl PathEnv {
@@ -43,7 +44,7 @@ impl PathEnv {
             config_home: non_empty(ENV_CONFIG_HOME),
             sessions_dir: non_empty(ENV_SESSIONS_DIR),
             runtime_dir: non_empty(ENV_RUNTIME_DIR),
-            xdg_runtime_dir: non_empty_os(XDG_RUNTIME_DIR),
+            xdg_runtime_dir: non_empty(XDG_RUNTIME_DIR),
             home: non_empty("HOME"),
             userprofile: non_empty("USERPROFILE"),
         }
@@ -96,8 +97,13 @@ impl AppPaths {
     pub fn resolve_with(env: PathEnv) -> Result<Self, AppPathsError> {
         let user_home = user_home_from(env.home.as_deref(), env.userprofile.as_deref());
         if let Some(dir) = &env.config_home {
+            // A relative override would place authority files under the
+            // process cwd, which the model can write. Refuse it.
+            if !dir.is_absolute() {
+                return Err(AppPathsError);
+            }
             return Ok(Self {
-                root: PathBuf::from(dir),
+                root: dir.clone(),
                 user_home,
                 env,
             });
@@ -152,7 +158,7 @@ impl AppPaths {
     /// directory under the root.
     pub fn sessions(&self) -> PathBuf {
         if let Some(p) = &self.env.sessions_dir {
-            return PathBuf::from(p);
+            return p.clone();
         }
         self.root.join("sessions")
     }
@@ -161,10 +167,10 @@ impl AppPaths {
     /// XDG runtime directory, otherwise the run directory under the root.
     pub fn runtime(&self) -> PathBuf {
         if let Some(p) = &self.env.runtime_dir {
-            return PathBuf::from(p);
+            return p.clone();
         }
         if let Some(xdg) = &self.env.xdg_runtime_dir {
-            return PathBuf::from(xdg).join("houyicoder");
+            return xdg.join("houyicoder");
         }
         self.root.join("run")
     }
@@ -221,16 +227,10 @@ impl AppPaths {
     }
 }
 
-/// The first non-empty value of an env var, or None.
-fn non_empty(key: &str) -> Option<String> {
-    var(key).ok().filter(|v| !v.is_empty())
-}
-
-/// The first non-empty value of an env var read as an OsString, as a String.
-fn non_empty_os(key: &str) -> Option<String> {
-    var_os(key)
-        .filter(|v| !v.is_empty())
-        .and_then(|v| v.into_string().ok())
+/// The first non-empty value of an env var as a path, or None. Reading as an
+/// OsString keeps a non-UTF-8 path intact instead of dropping it.
+fn non_empty(key: &str) -> Option<PathBuf> {
+    var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// The user home derived from injected env values.
@@ -239,15 +239,15 @@ fn non_empty_os(key: &str) -> Option<String> {
 /// first would send a native Windows session paths to the temp directory. An
 /// empty value counts as unset on both platforms. This is the single OS cfg
 /// the config crate carries; every other home resolution delegates here.
-pub(crate) fn user_home_from(home: Option<&str>, profile: Option<&str>) -> Option<PathBuf> {
-    let home = home.map(PathBuf::from);
-    let profile = profile.map(PathBuf::from);
+pub(crate) fn user_home_from(home: Option<&Path>, profile: Option<&Path>) -> Option<PathBuf> {
     let ordered = if cfg!(windows) {
         profile.or(home)
     } else {
         home
     };
-    ordered.filter(|path| !path.as_os_str().is_empty())
+    ordered
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(Path::to_path_buf)
 }
 
 #[cfg(test)]

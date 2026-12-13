@@ -69,6 +69,7 @@ pub use mcp_servers::{
 use serde_json::Value;
 use std::env::temp_dir;
 use std::env::var;
+use std::env::var_os;
 use std::fs::read_to_string;
 #[cfg(test)]
 use std::fs::remove_file;
@@ -359,10 +360,11 @@ pub fn user_home_dir() -> Option<PathBuf> {
 /// single OS-aware home resolver in app_paths so the config crate carries one
 /// platform cfg, not two.
 fn user_home() -> Option<PathBuf> {
-    app_paths::user_home_from(
-        var("HOME").ok().filter(|s| !s.is_empty()).as_deref(),
-        var("USERPROFILE").ok().filter(|s| !s.is_empty()).as_deref(),
-    )
+    let home = var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let profile = var_os("USERPROFILE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    app_paths::user_home_from(home.as_deref(), profile.as_deref())
 }
 
 /// The settings file path inside the config-home directory.

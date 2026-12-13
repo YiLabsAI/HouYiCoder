@@ -10,7 +10,8 @@ use houyicoder_api::skill::SkillRegistry;
 use houyicoder_api::skill::grant::SkillGrantStore;
 use houyicoder_config::settings_merge::read_settings_value;
 use houyicoder_config::{
-    HookSpec, parse_hooks_from_settings, resolve_hook_policy_settings, resolve_hooks, settings_path,
+    AppPaths, HookSpec, parse_hooks_from_settings, resolve_hook_policy_settings, resolve_hooks,
+    settings_path,
 };
 use houyicoder_core::agent::{
     ConditionalActivation, ConditionalSkillActivator, Hook, HookContext, HookError, HookEvent,
@@ -560,16 +561,17 @@ fn discovery_home(home: Option<&Path>, env_home: Option<PathBuf>) -> Option<Path
     home.map(Path::to_path_buf).or(env_home)
 }
 
-/// Build the user grant store at the home the assembly was handed, or at
-/// the environment's when none was. Missing home state disables
-/// persistence rather than placing an authority file in the workspace.
+/// Build the user grant store at the injected home when one is given, else
+/// under the resolved config root. Missing home state disables persistence
+/// rather than placing an authority file in the workspace.
 pub(super) fn build_skill_grants(home: Option<&Path>) -> Option<Arc<SkillGrantStore>> {
-    match home {
-        Some(home) => {
-            let path = home.join(".houyicoder").join("skill-grants.json");
-            Some(Arc::new(SkillGrantStore::with_path(path)))
-        }
-        None => match SkillGrantStore::new() {
+    if let Some(home) = home {
+        let path = home.join(".houyicoder").join("skill-grants.json");
+        return Some(Arc::new(SkillGrantStore::with_path(path)));
+    }
+    match AppPaths::resolve() {
+        Ok(paths) => Some(Arc::new(SkillGrantStore::with_path(paths.skill_grants()))),
+        Err(_) => match SkillGrantStore::new() {
             Ok(store) => Some(Arc::new(store)),
             Err(e) => {
                 tracing::warn!("skill grant store unavailable: {e}");

@@ -61,8 +61,8 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::trust::TrustState;
 use houyicoder_config::{
-    ConfigWarning, ENV_HOUYICODER_MCP_SERVERS, ModelSelection, RunnerSettings,
-    load_model_section_from, resolve_model_selection_from, settings_path,
+    AppPaths, ConfigWarning, ENV_HOUYICODER_MCP_SERVERS, ModelSelection, RunnerSettings,
+    load_model_section_from, resolve_model_selection_from, settings_path, user_home_dir,
 };
 use houyicoder_context::ContextBackend;
 use houyicoder_context::SessionDescriptorStore;
@@ -198,12 +198,9 @@ pub struct BuildRunnerOptions {
     pub provider: Option<ProviderResolution>,
     /// Skip the operating system kernel sandbox fence (the --no-sandbox CLI flag).
     pub no_sandbox: bool,
-    /// The home user-level state resolves against: the memory roots, skill
-    /// discovery and its reload watch, the skill grant file, the snapshot
-    /// store, and the settings file the external tool servers are read from.
-    /// None keeps the environment read; a caller driving the assembly inside
-    /// a test process passes its own directory so those readers never touch
-    /// the machine's real home. The session log root is not routed here.
+    /// The home user-level state resolves against: memory roots, skill
+    /// discovery, the skill grant file, and the snapshot store. None reads
+    /// the environment; a test passes its own directory.
     pub home: Option<PathBuf>,
     /// The runtime the external tool servers' supervisors run on. Assembly
     /// usually happens on a plain thread, so no ambient handle exists; a
@@ -219,10 +216,8 @@ impl BuildRunnerOptions {
     /// Both stores on disk at the sid-keyed root when production persistence is opted in.
     pub fn disk(project: Option<String>, rule_store: Option<Arc<dyn RuleStore>>) -> Self {
         let mut opts = Self::disk_at(session_log_root(), project, rule_store);
-        // Production resolves the user home so user-level agent definitions
-        // and memory roots load. A test that isolates these passes None
-        // explicitly after calling disk_at.
-        opts.home = houyicoder_config::user_home_dir();
+        // Resolve the user home so user-level agents and memory roots load.
+        opts.home = user_home_dir();
         opts
     }
 
@@ -333,8 +328,12 @@ pub(crate) fn assemble(
     } = resolved;
     let provider_for_extractor = Arc::clone(&provider);
     let fences = build_session_fences(project, rule_store.clone());
-    let agent_registry =
-        multi_agent::load_agent_registry(fences.workspace.as_deref(), home.as_deref());
+    let config_root_agents = AppPaths::resolve().ok().map(|paths| paths.agents());
+    let agent_registry = multi_agent::load_agent_registry(
+        fences.workspace.as_deref(),
+        home.as_deref(),
+        config_root_agents.as_deref(),
+    );
     let recall_meter = Arc::new(AtomicU32::new(0));
     let gate_dyn: Arc<dyn ModeGate> = fences.gate.clone();
     let (mut tools, stored_results) =

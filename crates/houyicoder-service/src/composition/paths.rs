@@ -8,6 +8,7 @@
 //! Windows is widely reported to reject it as well.
 
 use houyicoder_api::path::home_directory;
+use houyicoder_config::AppPaths;
 use std::env::current_dir;
 use std::env::var;
 #[cfg(unix)]
@@ -50,32 +51,58 @@ pub fn resolve_project_workspace(project: Option<String>) -> Option<PathBuf> {
     walk_to_workspace_root(&start)
 }
 
-/// Walk up from start; return the topmost ancestor whose manifest exists and
-/// marks a workspace root. A workspace manifest is a Cargo.toml containing a
-/// [workspace] section; if none qualifies, fall back to the topmost ancestor
-/// with any Cargo.toml (a single-crate project root). Returns None if no
-/// manifest is found on the path from start to the filesystem root.
+/// Walk up from start; return the nearest directory that marks a workspace,
+/// skipping the user home and the filesystem root.
+///
+/// A Git repository (a .git directory or a linked worktree .git file) is the
+/// strongest marker, then a Cargo workspace manifest ([workspace] in
+/// Cargo.toml), then any Cargo.toml, then None so the caller falls back to the
+/// current directory. The home and root are skipped per candidate, so a nearer
+/// project still resolves when an outer ancestor is the user home.
 pub fn walk_to_workspace_root(start: &Path) -> Option<PathBuf> {
+    let mut git_root: Option<PathBuf> = None;
     let mut workspace_root: Option<PathBuf> = None;
     let mut any_root: Option<PathBuf> = None;
+    let home = home_directory();
     let mut dir: Option<PathBuf> = dunce::canonicalize(start)
         .ok()
         .or_else(|| Some(start.into()));
     while let Some(d) = dir {
+        let git = d.join(".git");
+        if git_root.is_none() && (git.is_dir() || git.is_file()) {
+            git_root = Some(d.clone());
+        }
         let manifest = d.join("Cargo.toml");
         if manifest.is_file() {
             any_root = Some(d.clone());
-            if read_to_string(&manifest)
-                .map(|body| body.contains("[workspace]"))
-                .unwrap_or(false)
+            if workspace_root.is_none()
+                && read_to_string(&manifest)
+                    .map(|body| body.contains("[workspace]"))
+                    .unwrap_or(false)
             {
                 workspace_root = Some(d.clone());
-                break;
             }
         }
         dir = d.parent().map(PathBuf::from);
     }
-    workspace_root.or(any_root)
+    [git_root, workspace_root, any_root]
+        .into_iter()
+        .flatten()
+        .find(|candidate| !is_home_or_root(candidate, home.as_deref()))
+}
+
+/// Whether a path is the user home or the filesystem root, which a session
+/// must not treat as a project root.
+fn is_home_or_root(path: &Path, home: Option<&Path>) -> bool {
+    if path.parent().is_none() {
+        return true;
+    }
+    let Some(home) = home else {
+        return false;
+    };
+    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    path == home
 }
 
 /// The fallback when no manifest qualified: the canonicalized current dir, so
@@ -200,15 +227,18 @@ fn workspace_slug(workspace: &Path) -> String {
 /// test's session log in an isolated temp dir, never the developer real home).
 /// Public so the CLI resume path builds a file backend at the same root.
 pub fn session_log_root() -> PathBuf {
-    if let Ok(p) = var(houyicoder_config::ENV_HOUYICODER_SESSIONS_DIR)
-        && !p.is_empty()
-    {
-        return PathBuf::from(p);
+    match AppPaths::resolve() {
+        Ok(paths) => paths.sessions(),
+        // No home and no override: keep the legacy env-only fallback so a
+        // caller that cannot resolve a root still has a deterministic path.
+        Err(_) => match var(houyicoder_config::ENV_HOUYICODER_SESSIONS_DIR) {
+            Ok(p) if !p.is_empty() => PathBuf::from(p),
+            _ => home_directory()
+                .unwrap_or_default()
+                .join(".houyicoder")
+                .join("sessions"),
+        },
     }
-    home_directory()
-        .unwrap_or_default()
-        .join(".houyicoder")
-        .join("sessions")
 }
 
 #[cfg(test)]

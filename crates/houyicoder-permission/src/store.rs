@@ -299,6 +299,19 @@ impl FileRuleStore {
         }
     }
 
+    /// Resolve a store for an optional workspace path with an explicit user
+    /// permissions file, so the composition root can inject the resolved
+    /// config-home path instead of the home-derived default.
+    pub fn for_project_with_user(project: Option<&str>, user: PathBuf) -> Self {
+        let base = match project {
+            Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+            _ => current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        };
+        let project_path = base.join(".houyicoder").join("permissions.json");
+        let local = base.join(".houyicoder").join("permissions.local.json");
+        Self::new(user, project_path, local)
+    }
+
     /// Use conventional paths for the three scopes, anchoring Project and Local
     /// rules under workspace so an ACP host launching from another directory
     /// never mixes workspace authorizations across projects.

@@ -15,7 +15,6 @@ use std::time::Instant;
 
 use houyicoder_context::SessionId;
 use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, session_dir};
-use houyicoder_permission::FileRuleStore;
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
@@ -37,6 +36,7 @@ use tokio::time::sleep;
 
 mod session;
 
+use crate::composition::build_rule_store;
 use crate::detach;
 use crate::session::admission::admit_existing_sid;
 use crate::session::housekeeping::fire_after_bundle;
@@ -231,7 +231,7 @@ async fn handle_load_stdio(
                 sid,
                 &root,
                 project_opt,
-                Some(Arc::new(FileRuleStore::default_paths())),
+                Some(Arc::new(build_rule_store(None))),
                 resolve_provider(cwd.as_deref()),
             )
         }) {

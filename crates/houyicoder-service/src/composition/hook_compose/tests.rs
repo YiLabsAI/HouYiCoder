@@ -781,3 +781,16 @@ fn test_discovery_home_resolves_env() {
         "no home anywhere leaves the user-level roots unreadable, not invented"
     );
 }
+
+/// The grant store resolves under the injected home when one is given, so a
+/// test or caller can isolate it from the machine's real home.
+#[test]
+fn test_skill_grants_resolve() {
+    let home = temp_dir().join(format!("houyi-grant-home-{}", id()));
+    let store = build_skill_grants(Some(&home)).expect("a home yields a grant store");
+    assert_eq!(
+        store.file_path(),
+        home.join(".houyicoder").join("skill-grants.json"),
+        "the injected home owns the grant file"
+    );
+}

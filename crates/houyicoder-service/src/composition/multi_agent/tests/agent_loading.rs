@@ -32,7 +32,7 @@ fn test_registry_layers_sources() {
         "---\nname: explore\ndescription: project override\n---\nProject explore body.",
     )
     .unwrap();
-    let registry = load_agent_registry(Some(&project), Some(&home));
+    let registry = load_agent_registry(Some(&project), Some(&home), None);
     let listed = registry.list();
     assert!(
         listed.iter().any(|d| d.subagent_type == "reviewer"),
@@ -47,7 +47,7 @@ fn test_registry_layers_sources() {
         "the project layer wins over the built-in"
     );
     // A missing home and workspace scan as empty: only the built-ins load.
-    let bare = load_agent_registry(None, None);
+    let bare = load_agent_registry(None, None, None);
     assert!(
         bare.list().iter().all(|d| d.subagent_type != "reviewer"),
         "no directories means no custom definitions"
@@ -70,7 +70,7 @@ fn test_registry_skips_corrupt() {
         "---\nname: fine\ndescription: a valid one\n---\nBody.",
     )
     .unwrap();
-    let registry = load_agent_registry(None, Some(&home));
+    let registry = load_agent_registry(None, Some(&home), None);
     let listed = registry.list();
     assert!(
         listed.iter().any(|d| d.subagent_type == "fine"),
@@ -79,6 +79,30 @@ fn test_registry_skips_corrupt() {
     assert!(
         listed.iter().all(|d| d.subagent_type != "broken"),
         "the corrupt file is skipped"
+    );
+    drop(remove_dir_all(&tmp));
+}
+
+/// A config-root agents directory loads definitions as user-level, so a
+/// relocated config home still finds them.
+#[test]
+fn test_config_agents_dir_loads() {
+    let tmp = temp_dir().join(format!("agent-cfg-{}", id()));
+    drop(remove_dir_all(&tmp));
+    let dir = tmp.join("cfg/agents");
+    create_dir_all(&dir).unwrap();
+    write(
+        dir.join("cfg.md"),
+        "---\nname: cfg-agent\ndescription: from the config root\n---\nBody.",
+    )
+    .unwrap();
+    let registry = load_agent_registry(None, None, Some(&dir));
+    assert!(
+        registry
+            .list()
+            .iter()
+            .any(|d| d.subagent_type == "cfg-agent"),
+        "a config-root definition loads as a user-level agent"
     );
     drop(remove_dir_all(&tmp));
 }

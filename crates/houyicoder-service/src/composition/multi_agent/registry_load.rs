@@ -25,18 +25,32 @@ pub(super) fn built_in_registry() -> Arc<dyn AgentRegistry> {
 pub(crate) fn load_agent_registry(
     workspace: Option<&Path>,
     home: Option<&Path>,
+    user_agents_dir: Option<&Path>,
 ) -> Arc<dyn AgentRegistry> {
     let mut loader = Loader::new();
     for def in built_in_all() {
         loader.add(DefinitionSource::BuiltIn, def);
     }
+    // The home-derived directories load first, then the config root's agents
+    // directory, so a relocated config root overrides a same-named home
+    // definition. The home dot directory is skipped when it is the same
+    // directory the config root already named, so it is not scanned twice.
     if let Some(home) = home {
         for dir_name in [".houyicoder/agents", ".claude/agents"] {
             let dir = home.join(dir_name);
+            if user_agents_dir.is_some_and(|configured| configured == dir) {
+                continue;
+            }
             let (defs, _failures) = load_dir(&dir, DefinitionSource::User);
             for (_, def) in defs {
                 loader.add(DefinitionSource::User, def);
             }
+        }
+    }
+    if let Some(dir) = user_agents_dir {
+        let (defs, _failures) = load_dir(dir, DefinitionSource::User);
+        for (_, def) in defs {
+            loader.add(DefinitionSource::User, def);
         }
     }
     if let Some(workspace) = workspace {

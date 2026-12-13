@@ -121,6 +121,12 @@ impl SkillGrantStore {
         }
     }
 
+    /// The file this store persists to, so a caller or test can confirm the
+    /// resolved location.
+    pub fn file_path(&self) -> &Path {
+        &self.path
+    }
+
     /// Resolve the default grant path from the user's home directory.
     /// Returns an error when the platform reports no absolute home.
     pub fn path() -> io::Result<PathBuf> {

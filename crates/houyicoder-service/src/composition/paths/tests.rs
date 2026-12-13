@@ -193,3 +193,39 @@ fn test_walk_none_outside_repo() {
     );
     fs::remove_dir_all(&d).ok();
 }
+
+/// A Git repository (a .git directory) is detected as the workspace even with
+/// no Cargo.toml, so a non-Rust project resolves to its repository root.
+#[test]
+fn test_walk_finds_git_root() {
+    let root = temp_dir("git");
+    let sub = root.join("a/b");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(&sub).unwrap();
+    let found = walk_to_workspace_root(&sub);
+    assert_eq!(found, Some(dunce::canonicalize(&root).unwrap()));
+    fs::remove_dir_all(&root).ok();
+}
+
+/// A linked worktree's .git file marks the worktree root.
+#[test]
+fn test_walk_finds_worktree_gitfile() {
+    let root = temp_dir("gitfile");
+    let sub = root.join("a");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(root.join(".git"), "gitdir: /elsewhere/.git/worktrees/x\n").unwrap();
+    let found = walk_to_workspace_root(&sub);
+    assert_eq!(found, Some(dunce::canonicalize(&root).unwrap()));
+    fs::remove_dir_all(&root).ok();
+}
+
+/// The home directory and the filesystem root are never a workspace.
+#[test]
+fn test_home_and_root_refused() {
+    assert!(is_home_or_root(Path::new("/"), None));
+    let home = temp_dir("home");
+    assert!(is_home_or_root(&home, Some(&home)));
+    let project = home.join("project");
+    assert!(!is_home_or_root(&project, Some(&home)));
+    drop(fs::remove_dir_all(&home));
+}
