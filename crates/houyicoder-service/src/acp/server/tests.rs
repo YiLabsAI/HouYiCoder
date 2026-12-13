@@ -21,7 +21,8 @@ use houyicoder_async::PStream;
 use houyicoder_async::bus::MessageBus;
 use houyicoder_context::{EventId, PermissionVerdict, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_core::agent::multi_agent::bus_types::{
-    AgentBus, BusMessage, permission_request_topic, permission_response_topic,
+    AgentBus, BusMessage, ChildDescriptor, ChildRunMode, global_progress_topic,
+    permission_request_topic, permission_response_topic,
 };
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{Runner, ToolRegistry};
@@ -1842,4 +1843,76 @@ async fn test_cancelled_ask_counts_unknown() {
         "a cancelled card states no outcome"
     );
     assert_eq!(approvals.denied, 0, "cancelling is not refusing");
+}
+
+/// A child status published on the bus while the parent turn runs reaches the
+/// client as a tool-call update on the parent call, titled with the child
+/// role. This drives the serve loop select, so it covers the live path a unit
+/// test of the translator cannot.
+#[tokio::test]
+async fn test_child_status_live_card() {
+    let session = SessionId::new();
+    let (runner, entered, release) = blocking_runner();
+    let bus: Arc<AgentBus> = Arc::new(Default::default());
+    let adapter = Arc::new(AcpAdapter::new(
+        AcpxCapabilities::default(),
+        1,
+        SessionLeaseStore::new(),
+    ));
+    let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session)
+        .with_bus(Some(bus.clone()));
+    let (client_tx, server_rx) = mpsc::channel::<String>(256);
+    let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
+    let mut io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+
+    // The model's first step is a call to acp_blocking, whose id is toolu_1.
+    send(&client_tx, &prompt_request(session, 11)).await;
+    timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("the tool is running");
+
+    let child = ChildDescriptor::new("child-1", "explore", ChildRunMode::Foreground)
+        .with_description("find the cache")
+        .with_parent_call("toolu_1");
+    MessageBus::publish(
+        bus.as_ref(),
+        global_progress_topic(),
+        BusMessage::Progress {
+            child,
+            turn: 2,
+            tokens: 40,
+            tool_uses: 1,
+            last_activity: Some("reading file".into()),
+        },
+    );
+
+    // Read frames until the parent-call update shows up on the child title.
+    let mut seen = String::new();
+    for _ in 0..40 {
+        let frame = timeout(Duration::from_secs(2), recv(&mut client_rx))
+            .await
+            .expect("a frame arrives");
+        let Ok(msg) = serde_json::from_str::<Value>(&frame) else {
+            continue;
+        };
+        if msg.get("method") == Some(&json!("session/update")) {
+            let update = &msg["params"]["update"];
+            if update["sessionUpdate"] == json!("tool_call_update")
+                && update["toolCallId"] == json!("toolu_1")
+            {
+                seen = update.to_string();
+                break;
+            }
+        }
+    }
+    assert!(
+        seen.contains("Agent (explore): find the cache"),
+        "the parent card shows the child role: {seen}"
+    );
+    assert!(seen.contains("in_progress"), "{seen}");
+
+    release.send(()).ok();
+    drop(client_tx);
+    drop(handle.await);
 }

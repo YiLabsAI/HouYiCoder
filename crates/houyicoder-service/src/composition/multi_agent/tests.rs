@@ -483,6 +483,9 @@ async fn test_spawn_announces_on_bus() {
             assert!(!child.agent_id.is_empty());
             assert_eq!(child.agent_type, "explore");
             assert_eq!(child.run_mode, ChildRunMode::Foreground);
+            // The descriptor carries the parent tool call that delegated it, so
+            // a streaming reader can key the child's live card to that call.
+            assert_eq!(child.parent_call, "c1");
         }
         other => panic!("expected Spawned, got {other:?}"),
     }

@@ -70,6 +70,15 @@ impl TriggerSource {
         }
     }
 
+    /// The parent tool call a model delegation rode, when the trigger came
+    /// from the agent tool. A service trigger has no call and returns None.
+    pub fn parent_call(&self) -> Option<&str> {
+        match self {
+            Self::ModelTool { tool_call_id } => Some(tool_call_id),
+            Self::System { .. } => None,
+        }
+    }
+
     /// Recover the trigger from the durable form a spawn recorded, so a reader
     /// of the log sees the same trigger the writer wrote. A form this codebase
     /// never wrote is None, which a reader treats as an unknown trigger rather
@@ -303,6 +312,7 @@ pub async fn spawn_child(req: SpawnRequest) -> Result<ChildHandle, SpawnError> {
         description: req.prompt_summary.clone(),
         run_mode: req.run_mode,
         backend: None,
+        parent_call: req.trigger.parent_call().unwrap_or_default().to_string(),
     };
 
     let mut runner = Runner::new(req.parent_store, req.provider, req.tools, req.config)

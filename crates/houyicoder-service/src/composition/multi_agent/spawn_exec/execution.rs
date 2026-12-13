@@ -61,6 +61,11 @@ impl ChildExecution {
         } = self;
         let subagent_type = request.subagent_type.clone();
         let description = request.prompt_summary.clone();
+        let parent_call = request
+            .trigger
+            .parent_call()
+            .unwrap_or_default()
+            .to_string();
         let task = request.prompt.clone();
         // Two different bounds: the idle window cuts a run that stopped
         // producing, the wall clock caps one that never stops. A caller's
@@ -103,7 +108,8 @@ impl ChildExecution {
                 subagent_type.clone(),
                 ChildRunMode::Background,
             )
-            .with_description(description);
+            .with_description(description)
+            .with_parent_call(parent_call.clone());
             announce(&runtime, &handle, &child_str, child.clone(), None);
             // Construction succeeded; report the child id before the slower
             // Start hook and run so the caller returns promptly after the child
@@ -167,6 +173,11 @@ impl ChildExecution {
         } = self;
         let subagent_type = request.subagent_type.clone();
         let description = request.prompt_summary.clone();
+        let parent_call = request
+            .trigger
+            .parent_call()
+            .unwrap_or_default()
+            .to_string();
         let task = request.prompt.clone();
         let idle_timeout = DEFAULT_IDLE_TIMEOUT;
         let max_wall_clock = effective_wall_clock(request.timeout_secs, runtime.wall_clock_floor());
@@ -190,7 +201,8 @@ impl ChildExecution {
                 subagent_type.clone(),
                 ChildRunMode::Foreground,
             )
-            .with_description(description);
+            .with_description(description)
+            .with_parent_call(parent_call.clone());
             if let Some(cell) = route_cell {
                 cell.set(Arc::clone(&handle.completion_route));
             }

@@ -51,6 +51,7 @@ async fn test_spawn_translates_completion() {
                 description: String::new(),
                 run_mode: ChildRunMode::Background,
                 backend: None,
+                parent_call: String::new(),
             },
         },
     );
@@ -67,6 +68,7 @@ async fn test_spawn_translates_completion() {
                 description: String::new(),
                 run_mode: ChildRunMode::Background,
                 backend: None,
+                parent_call: String::new(),
             },
             status: CompletionStatus::Completed,
             summary: "done".into(),
@@ -129,6 +131,7 @@ async fn test_spawn_status_carries_description() {
                 description: "map the auth path".into(),
                 run_mode: ChildRunMode::Background,
                 backend: None,
+                parent_call: String::new(),
             },
         },
     );
@@ -168,6 +171,7 @@ async fn test_progress_keeps_description() {
         description: description.into(),
         run_mode: ChildRunMode::Background,
         backend: None,
+        parent_call: String::new(),
     };
     bus.publish(
         spawned_topic(),
@@ -225,6 +229,7 @@ async fn test_status_carries_backend() {
         description: String::new(),
         run_mode: ChildRunMode::Foreground,
         backend: Some("codex".into()),
+        parent_call: String::new(),
     };
     bus.publish(spawned_topic(), BusMessage::Spawned { child: external() });
     timeout(Duration::from_secs(1), sequencer.notified())

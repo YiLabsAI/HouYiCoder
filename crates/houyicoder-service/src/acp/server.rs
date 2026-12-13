@@ -104,6 +104,10 @@ pub struct AcpServer {
     /// and other extension notifications ride the acpx channel beside the
     /// standard session/update stream.
     client_acpx: bool,
+    /// Translations of child bus status into parent tool-call updates, and the
+    /// subscriptions those statuses arrive on. Present only when a bus exists,
+    /// since a single-agent run spawns no child to report.
+    subagent: Option<SubagentFeed>,
 }
 
 /// The turn result a cancel during a permission ask produces: the turn ended
@@ -143,12 +147,15 @@ impl AcpServer {
             model_options: Vec::new(),
             cancel_requested: AtomicBool::new(false),
             client_acpx: false,
+            subagent: None,
         }
     }
 
     /// Wire the shared multi-agent bus so a child's permission ask reaches the
-    /// ACP approval flow. None on the single-agent path.
+    /// ACP approval flow, and subscribe the parent card to the child status
+    /// stream. None on the single-agent path.
     pub fn with_bus(mut self, bus: Option<Arc<AgentBus>>) -> Self {
+        self.subagent = bus.as_ref().map(SubagentFeed::subscribe);
         self.bus = bus;
         self
     }
@@ -343,6 +350,9 @@ impl AcpServer {
         self.cancel_requested.store(false, Ordering::Relaxed);
         self.streamed_text.store(false, Ordering::Relaxed);
         self.progress.reset();
+        if let Some(feed) = self.subagent.as_mut() {
+            feed.reset();
+        }
         self.stream_lossy = false;
         self.completed_calls.clear();
         // The engine run takes plain text today. A non-text block is not silently
@@ -452,10 +462,13 @@ impl AcpServer {
     /// concurrently. A session/cancel notification aborts the runner; any
     /// other frame is a protocol violation. A closed connection settles the
     /// leg before failing, so a tool that already appended its call gets the
-    /// budget to append its paired result. The subscriber is taken out of
-    /// self so its borrow does not collide with the calls inside the select,
-    /// and restored on every exit. Returns the leg's own outcome inside a
-    /// transport result: the outer error ends the serve loop.
+    /// budget to append its paired result. The event subscriber and the child
+    /// feed are taken out of self so their borrow does not collide with the
+    /// calls inside the select, and put back on the two explicit returns and
+    /// on the normal end. A transport error skips the restore, which is safe
+    /// because it unwinds out of the serve loop and ends the connection, so no
+    /// later turn runs with a missing feed. Returns the leg's own outcome
+    /// inside a transport result: the outer error ends the serve loop.
     async fn drive_turn<F>(
         &mut self,
         io: &mut AcpDuplexPump,
@@ -466,6 +479,7 @@ impl AcpServer {
         F: Future<Output = Result<RunResult, RunError>>,
     {
         let mut events = self.events.take();
+        let mut subagent = self.subagent.take();
         let perm_owner = Arc::clone(&self.child_perm_rx);
         let mut perm_slot = perm_owner.acquire(self.bus.as_ref());
         // biased: poll the leg first so a ready outcome resolves before an
@@ -477,6 +491,10 @@ impl AcpServer {
                 Some(receiver) => Either::Left(receiver.recv()),
                 None => Either::Right(pending()),
             };
+            let subagent_fut = match subagent.as_mut() {
+                Some(feed) => Either::Left(feed.next_update()),
+                None => Either::Right(pending()),
+            };
             tokio::select! {
                 biased;
                 r = &mut leg => break r,
@@ -484,10 +502,21 @@ impl AcpServer {
                     self.note_stream_lag(&mut events);
                     self.push_stream_event(io, &event).await?;
                 }
+                update = subagent_fut => {
+                    match update {
+                        Some(update) => self.push_update(io, &update).await?,
+                        // A child channel closed: if both have, no child can
+                        // report again this connection, and a closed receiver
+                        // yields nothing new, so drop the feed rather than
+                        // poll it every loop.
+                        None => subagent = None,
+                    }
+                }
                 frame = io.next_frame() => match frame {
                     Some(f) => {
                         if !self.route_turn_frame(io, &f).await? {
                             self.events = events;
+                            self.subagent = subagent;
                             return Err(ProtocolError::new(
                                 ErrorCategory::InvalidFrame,
                                 format!("unexpected frame mid-{phase}"),
@@ -498,6 +527,7 @@ impl AcpServer {
                     None => {
                         complete_on_disconnect(&mut leg, CLOSE_DRAIN_BUDGET, || self.runner.abort()).await;
                         self.events = events;
+                        self.subagent = subagent;
                         return Err(ProtocolError::new(
                             ErrorCategory::Unavailable,
                             format!("client closed mid-{phase}"),
@@ -518,6 +548,7 @@ impl AcpServer {
         // resolved, so the tail is not lost to streamed_text suppression.
         self.drain_event_tail(io, &mut events).await?;
         self.events = events;
+        self.subagent = subagent;
         Ok(outcome)
     }
 
@@ -617,10 +648,12 @@ mod permission;
 mod progress;
 mod prompt;
 mod stream;
+mod subagent_stream;
 
 use progress::ToolProgressThrottle;
 use prompt::prompt_text;
 use stream::next_turn_event;
+use subagent_stream::SubagentFeed;
 
 #[cfg(test)]
 mod tests;

@@ -38,6 +38,12 @@ pub struct ChildDescriptor {
     /// child, whose execution shares the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<String>,
+    /// The parent tool call that delegated this child, when the spawn came
+    /// from the agent tool. A streaming reader keys the child's live card to
+    /// the call already on screen, so progress appears on that card instead of
+    /// a second one. Empty when the spawn came from a source with no call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent_call: String,
 }
 
 impl ChildDescriptor {
@@ -53,6 +59,7 @@ impl ChildDescriptor {
             description: String::new(),
             run_mode,
             backend: None,
+            parent_call: String::new(),
         }
     }
 
@@ -65,6 +72,12 @@ impl ChildDescriptor {
     /// Attach the external program this child runs behind.
     pub fn with_backend(mut self, backend: impl Into<String>) -> Self {
         self.backend = Some(backend.into());
+        self
+    }
+
+    /// Attach the parent tool call that delegated this child.
+    pub fn with_parent_call(mut self, call_id: impl Into<String>) -> Self {
+        self.parent_call = call_id.into();
         self
     }
 }

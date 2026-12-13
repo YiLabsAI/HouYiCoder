@@ -22,6 +22,7 @@ use houyicoder_core::agent::multi_agent::bus_types::{
 use houyicoder_core::agent::multi_agent::registry::{
     AgentBackend, AgentDefinition, ExternalAcpSpec, IsolationMode,
 };
+use houyicoder_core::agent::multi_agent::spawn::TriggerSource;
 use houyicoder_protocol::frontend::completion::CompletionStatus;
 
 use super::MultiAgentRuntime;
@@ -67,6 +68,7 @@ pub(super) async fn run_external_child(
     this: &MultiAgentRuntime,
     args: &SpawnArgs,
     definition: &AgentDefinition,
+    trigger: &TriggerSource,
     cancel: CancellationToken,
 ) -> Result<SpawnOutcome, SpawnFailure> {
     let AgentBackend::ExternalAcp(spec) = &definition.backend else {
@@ -102,7 +104,7 @@ pub(super) async fn run_external_child(
     };
     // Every exit below reclaims the tree; it is this call's to release
     // whatever the child did.
-    let result = drive_in_workspace(this, args, spec, &workspace, cancel).await;
+    let result = drive_in_workspace(this, args, spec, trigger, &workspace, cancel).await;
     if let (Some(cw), Some(controller)) = (worktree, this.worktree_controller.as_ref()) {
         controller.cleanup_child(cw).await;
     }
@@ -115,6 +117,7 @@ async fn drive_in_workspace(
     this: &MultiAgentRuntime,
     args: &SpawnArgs,
     spec: &ExternalAcpSpec,
+    trigger: &TriggerSource,
     workspace: &Path,
     cancel: CancellationToken,
 ) -> Result<SpawnOutcome, SpawnFailure> {
@@ -157,6 +160,7 @@ async fn drive_in_workspace(
         ChildRunMode::Foreground,
     )
     .with_description(args.prompt_summary.clone())
+    .with_parent_call(trigger.parent_call().unwrap_or_default().to_string())
     .with_backend(super::program_label(&spec.program));
     super::announce_spawn(this.bus.as_ref(), descriptor.clone());
     let ceiling_hit = Arc::new(AtomicBool::new(false));

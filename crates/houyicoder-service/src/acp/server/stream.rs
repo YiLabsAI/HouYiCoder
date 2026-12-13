@@ -309,6 +309,18 @@ impl AcpServer {
         }
         Ok(())
     }
+
+    /// Send one session/update frame directly, for an update this turn built
+    /// itself rather than mapped from a turn event, such as a child's status
+    /// recorded on the parent call.
+    pub(super) async fn push_update(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        update: &SessionUpdate,
+    ) -> Result<(), ProtocolError> {
+        let notification = session_notification(self.session, update)?;
+        self.send_typed(io, &notification).await
+    }
     /// Forward one live turn event to the client. A tool update is preceded by
     /// the durable records it belongs to, so the call it updates has already
     /// been sent by the time the update arrives.

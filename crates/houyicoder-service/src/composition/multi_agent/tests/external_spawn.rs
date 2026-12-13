@@ -105,6 +105,14 @@ fn runtime_over_with_launcher(
     registry: Arc<dyn AgentRegistry>,
     launcher: Arc<dyn ProcessLauncher>,
 ) -> MultiAgentRuntime {
+    runtime_over_bus(registry, launcher, None)
+}
+
+fn runtime_over_bus(
+    registry: Arc<dyn AgentRegistry>,
+    launcher: Arc<dyn ProcessLauncher>,
+    bus: Option<Arc<AgentBus>>,
+) -> MultiAgentRuntime {
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::text("unused"));
     MultiAgentRuntime::new(MultiAgentDeps {
@@ -115,7 +123,7 @@ fn runtime_over_with_launcher(
         config: RunnerConfig::default(),
         worktree_controller: None,
         workspace: Some(temp_dir()),
-        bus: None,
+        bus,
         descriptor_store: None,
         skill_registry: None,
         conditional: None,
@@ -264,4 +272,28 @@ async fn test_background_spawn_refused() {
     args.run_in_background = true;
     let err = runtime.spawn(&ctx, args).await.expect_err("must refuse");
     assert!(matches!(err, SpawnFailure::CapabilityDenied), "{err:?}");
+}
+
+/// An external child's descriptor carries the parent tool call that delegated
+/// it, so a streaming reader keys the child's live card to that call. The
+/// internal child path is checked by the first-party announce test; this pins
+/// the external path, which builds its descriptor on its own.
+#[tokio::test]
+async fn test_external_child_parent_call() {
+    let bus = Arc::new(AgentBus::new());
+    let registry: Arc<dyn AgentRegistry> =
+        Arc::new(BuiltInRegistry::from_agents(vec![external_definition(
+            "canned",
+        )]));
+    let runtime = runtime_over_bus(registry, Arc::new(CannedAcpLauncher), Some(bus.clone()));
+    let mut announced = bus.subscribe(spawned_topic());
+    let ctx = ToolCtx::new("call_ext").with_session(SessionId::new());
+    let args = SpawnArgs::new("review", "review the diff", "review");
+    let _outcome = runtime.spawn(&ctx, args).await.expect("spawn");
+    match announced.try_recv().expect("spawn announced") {
+        BusMessage::Spawned { child } => {
+            assert_eq!(child.parent_call, "call_ext");
+        }
+        other => panic!("expected Spawned, got {other:?}"),
+    }
 }

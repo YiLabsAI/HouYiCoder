@@ -22,6 +22,7 @@ fn child(id: &str, run_mode: ChildRunMode) -> ChildDescriptor {
         description: String::new(),
         run_mode,
         backend: None,
+        parent_call: String::new(),
     }
 }
 

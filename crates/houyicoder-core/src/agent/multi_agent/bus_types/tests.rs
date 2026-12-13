@@ -16,6 +16,7 @@ fn test_agent_bus_pub_sub() {
                 description: String::new(),
                 run_mode: ChildRunMode::Foreground,
                 backend: None,
+                parent_call: String::new(),
             },
             turn: 1,
             tokens: 100,
@@ -43,6 +44,32 @@ fn test_topic_helpers() {
         permission_response_topic("c1", "call-9"),
         "task.c1.permission_response.call-9"
     );
+}
+
+/// The parent call field round-trips, and an older payload without it decodes
+/// to empty rather than failing. The field is skipped on the wire when empty,
+/// so a descriptor from a build that predates it still reads.
+#[test]
+fn test_parent_call_round_trip() {
+    let child =
+        ChildDescriptor::new("c1", "explore", ChildRunMode::Foreground).with_parent_call("call-9");
+    let json = serde_json::to_value(&child).expect("encodes");
+    assert_eq!(json["parent_call"], "call-9");
+    let back: ChildDescriptor = serde_json::from_value(json).expect("decodes");
+    assert_eq!(back.parent_call, "call-9");
+
+    // An empty call is omitted from the wire and reads back as empty.
+    let empty = ChildDescriptor::new("c2", "explore", ChildRunMode::Foreground);
+    let json = serde_json::to_value(&empty).expect("encodes");
+    assert!(json.get("parent_call").is_none(), "empty is skipped");
+    let gone = serde_json::json!({
+        "agent_id": "c3",
+        "agent_type": "explore",
+        "description": "",
+        "run_mode": "Foreground",
+    });
+    let old: ChildDescriptor = serde_json::from_value(gone).expect("old payload decodes");
+    assert_eq!(old.parent_call, "");
 }
 
 /// The child subscribes before publishing its request so the response

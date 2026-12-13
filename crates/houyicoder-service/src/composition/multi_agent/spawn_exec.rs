@@ -586,7 +586,7 @@ pub(super) async fn run_foreground_spawn(
     // the outcome returns directly.
     if let AgentBackend::ExternalAcp(_) = &def.backend {
         let cancel = cancel.unwrap_or_default();
-        return external::run_external_child(&this, &args, &def, cancel).await;
+        return external::run_external_child(&this, &args, &def, &trigger, cancel).await;
     }
     // Refuse a shutdown outright before queueing for a slot. Admitting after
     // the wait is the atomic re-check that also creates the credential.
