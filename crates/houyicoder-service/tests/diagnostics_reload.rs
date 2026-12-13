@@ -49,10 +49,10 @@ fn test_reload_reaches_core() {
     let (runner, _session) = common::stub_runner();
     let runner: Arc<Runner> = runner;
 
-    // Installed disabled: the engine's call site must produce nothing, so a
-    // normal run leaves no file traffic behind.
+    // Installed disabled: the engine's call site must produce nothing. The
+    // sink opens its file lazily, so a disabled sink leaves no file at all.
     runner.abort();
-    let quiet = read_to_string(&path).expect("the log file exists");
+    let quiet = read_to_string(&path).unwrap_or_default();
     assert!(
         !quiet.contains("abort"),
         "a disabled sink must not record the engine, got: {quiet}"
