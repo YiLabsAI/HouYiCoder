@@ -139,6 +139,11 @@ fn tool_call_bytes(call: &ToolCall) -> usize {
 fn tool_content_bytes(content: &ToolCallContent) -> usize {
     match content {
         ToolCallContent::Content { content } => content_block_bytes(content),
+        ToolCallContent::Diff {
+            path,
+            old_text,
+            new_text,
+        } => path.len() + old_text.as_ref().map_or(0, String::len) + new_text.len(),
     }
 }
 

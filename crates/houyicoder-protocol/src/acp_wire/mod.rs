@@ -16,6 +16,7 @@
 
 mod auth;
 mod capabilities;
+mod fs;
 mod initialize;
 mod permission;
 mod prompt;
@@ -25,6 +26,10 @@ pub use auth::{AuthMethod, AuthMethodAgent};
 pub use capabilities::{
     AgentCapabilities, ClientCapabilities, FileSystemCapabilities, Implementation, McpCapabilities,
     PromptCapabilities, SessionCapabilities, SessionListCapabilities,
+};
+pub use fs::{
+    FS_READ_TEXT_FILE, FS_WRITE_TEXT_FILE, ReadTextFileRequest, ReadTextFileResponse,
+    WriteTextFileRequest, WriteTextFileResponse,
 };
 pub use initialize::{InitializeRequest, InitializeResponse};
 pub use permission::{

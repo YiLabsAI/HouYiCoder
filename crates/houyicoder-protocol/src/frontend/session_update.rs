@@ -133,13 +133,30 @@ impl ToolCallLocation {
 }
 
 /// Content produced by a tool call (ACP ToolCallContent). Internally tagged
-/// by type. The Content variant wraps a standard content block. The Terminal
-/// variant is not emitted here.
+/// by type. The Content variant wraps a standard content block. The Diff
+/// variant carries a file change the client renders inline and, in an editor
+/// with a review panel, adds to its change list. The Terminal variant is
+/// not emitted here, since a command stays behind the host fence rather than
+/// the client's terminal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 #[non_exhaustive]
 pub enum ToolCallContent {
-    Content { content: ContentBlock },
+    Content {
+        content: ContentBlock,
+    },
+    Diff {
+        path: String,
+        /// The file's text before the change. None for a new file, which lets
+        /// the client render the whole file as added.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_text: Option<String>,
+        new_text: String,
+    },
 }
 
 /// A tool call the model requested (ACP ToolCall). camelCase fields. The

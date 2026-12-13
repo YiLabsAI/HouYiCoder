@@ -28,6 +28,7 @@ use acp::Content;
 use acp::ContentBlock;
 use acp::ContentChunk;
 use acp::Cost;
+use acp::Diff as AcpDiff;
 use acp::ImageContent;
 use acp::PermissionOption;
 use acp::PermissionOptionKind;
@@ -293,6 +294,39 @@ fn test_tool_update_content_crosses() {
     };
     let text = serde_json::to_string(&update.fields.content).expect("content serializes");
     assert!(text.contains("partial output"), "content returned: {text}");
+}
+
+#[test]
+fn test_tool_update_diff_crosses() {
+    // A file diff crosses both ways: the peer Diff decodes into ours and
+    // back, carrying the path and the before/after text.
+    let acp_val = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        ToolCallId::new("toolu_1"),
+        ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::Diff(
+                AcpDiff::new("/abs/a.rs", "new").old_text("old"),
+            )]),
+    ));
+    let ours = acp_to_ours(&acp_val);
+    let OurSessionUpdate::ToolCallUpdate(update) = &ours else {
+        panic!("expected ToolCallUpdate, got {ours:?}");
+    };
+    let text = serde_json::to_string(&update.fields.content).expect("content serializes");
+    assert!(text.contains(r#""type":"diff""#), "diff tag: {text}");
+    assert!(text.contains(r#""oldText":"old""#), "old text: {text}");
+    assert!(text.contains(r#""newText":"new""#), "new text: {text}");
+
+    let back = ours_to_acp(&ours);
+    let SessionUpdate::ToolCallUpdate(update) = back else {
+        panic!("expected ToolCallUpdate");
+    };
+    let text = serde_json::to_string(&update.fields.content).expect("content serializes");
+    assert!(text.contains("/abs/a.rs"), "path returned: {text}");
+    assert!(
+        text.contains(r#""newText":"new""#),
+        "new text returned: {text}"
+    );
 }
 
 #[test]

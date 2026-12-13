@@ -161,3 +161,32 @@ fn test_tool_update_carries_metadata() {
     assert_eq!(json["kind"], "edit");
     assert_eq!(json["locations"][0]["path"], "src/lib.rs");
 }
+
+#[test]
+fn test_diff_content_wire_shape() {
+    // A file change renders as an inline diff: the tag says diff, the paths
+    // and texts are camelCase, and a new file omits the old text.
+    let content = ToolCallContent::Diff {
+        path: "/abs/a.rs".into(),
+        old_text: Some("old".into()),
+        new_text: "new".into(),
+    };
+    let json = serde_json::to_value(&content).expect("serialize");
+    assert_eq!(json["type"], "diff");
+    assert_eq!(json["path"], "/abs/a.rs");
+    assert_eq!(json["oldText"], "old");
+    assert_eq!(json["newText"], "new");
+
+    let fresh = ToolCallContent::Diff {
+        path: "/abs/new.rs".into(),
+        old_text: None,
+        new_text: "body".into(),
+    };
+    let json = serde_json::to_value(&fresh).expect("serialize");
+    assert!(
+        json.get("oldText").is_none(),
+        "a new file omits the old text: {json}"
+    );
+    let back: ToolCallContent = serde_json::from_value(json).expect("decode");
+    assert!(matches!(back, ToolCallContent::Diff { old_text: None, .. }));
+}
