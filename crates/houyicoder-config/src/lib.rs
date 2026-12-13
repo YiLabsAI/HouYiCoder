@@ -49,9 +49,11 @@ pub use hook_spec::{
     HookPolicySettings, HookSpec, parse_hooks_from_settings, resolve_hook_policy_settings,
     resolve_hooks,
 };
+pub mod app_paths;
 pub mod lsp_servers;
 pub mod mcp_servers;
 pub mod trust;
+pub use app_paths::{AppPaths, AppPathsError, PathEnv};
 pub use lsp_servers::{
     FRONTEND_CONFIG_DIR_ENV, frontend_config_dir, language_for_extension,
     parse_settings_servers as parse_settings_lsp_servers, plugin_dir, remove_project_lsp_server,
@@ -336,16 +338,15 @@ pub fn resolve_default_model() -> String {
 
 /// The config-home directory under the user home. Falls back to the OS
 /// temp dir when no home is set (tests / headless CI) so load/save never
-/// panic — a missing home just means the settings file lives in a temp
-/// root and the defaults apply on the next load if it cannot be written.
+/// panic. New code should resolve AppPaths and handle the missing-home case
+/// explicitly; this function keeps the legacy callers working.
 /// HOUYICODER_CONFIG_HOME overrides the home-derived root (tests isolate
 /// the config dir from the developer's real home without env races on
 /// HOME itself).
 pub fn config_home() -> PathBuf {
-    if let Ok(dir) = var(ENV_HOUYICODER_CONFIG_HOME) {
-        return PathBuf::from(dir);
-    }
-    user_home().unwrap_or_else(temp_dir).join(".houyicoder")
+    AppPaths::resolve()
+        .map(|paths| paths.root().to_path_buf())
+        .unwrap_or_else(|_| user_home().unwrap_or_else(temp_dir).join(".houyicoder"))
 }
 
 /// The user home this crate resolves its own paths against, for callers that
@@ -354,22 +355,14 @@ pub fn user_home_dir() -> Option<PathBuf> {
     user_home()
 }
 
-/// The user home this crate resolves its own paths against.
-///
-/// This crate sits below the port layer, so it cannot call the path helper
-/// there; the platform order is repeated here rather than widened into a new
-/// dependency edge. Windows sets the profile path and leaves HOME to a shell,
-/// so reading HOME first would send a native Windows session's settings to the
-/// temp directory. An empty value counts as unset on both platforms.
+/// The user home this crate resolves its own paths against. Delegates to the
+/// single OS-aware home resolver in app_paths so the config crate carries one
+/// platform cfg, not two.
 fn user_home() -> Option<PathBuf> {
-    let home = var("HOME").ok().map(PathBuf::from);
-    let profile = var("USERPROFILE").ok().map(PathBuf::from);
-    let ordered = if cfg!(windows) {
-        profile.or(home)
-    } else {
-        home
-    };
-    ordered.filter(|path| !path.as_os_str().is_empty())
+    app_paths::user_home_from(
+        var("HOME").ok().filter(|s| !s.is_empty()).as_deref(),
+        var("USERPROFILE").ok().filter(|s| !s.is_empty()).as_deref(),
+    )
 }
 
 /// The settings file path inside the config-home directory.
