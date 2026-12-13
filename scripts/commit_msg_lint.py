@@ -36,6 +36,7 @@ from pathlib import Path
 # share one source.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rules.comments import CODENAME, COMPARISON, has_cjk, product_pattern  # noqa: E402
+from rules.vocabulary import BANNED_WORDS  # noqa: E402
 
 # Acceptance/charter internal tracking codes the shared CODENAME misses:
 # letter+digit phase-gate / journey / hazard ids and dotted version stamps.
@@ -68,9 +69,15 @@ _PHASE_WORDS = re.compile(
 _FILE_NAME = re.compile(
     r"\b[A-Za-z0-9_.-]+\.(?:rs|py|sh|toml|json|md|yml|yaml)\b"
 )
+# Banned jargon in commit prose, read from the single vocabulary source so the
+# commit gate and the identifier gate cannot drift. The pattern treats an
+# underscore as part of a word so pairs_with is matched as one token. The wire
+# noun is allowed in prose (wire protocol); only the verb forms wired and
+# wiring are banned.
 _BANNED_VOCAB = re.compile(
-    r"\b(?:wired|wiring|seam|seams|pill|pills|retire|retired|retirement"
-    r"|mint|minted|minting|in-flight|plumb|plumbed|plumbing|pairs_with)\b",
+    r"(?<![A-Za-z0-9_])(?:"
+    + "|".join(re.escape(w) for w in sorted(BANNED_WORDS))
+    + r")(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 

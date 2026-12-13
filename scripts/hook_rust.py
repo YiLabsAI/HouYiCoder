@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rules.comments import line_violations  # noqa: E402
+from rules.identifiers import banned_hits, declared_names  # noqa: E402
 from rules.imports import inline_use_violations, repeated_deep_paths  # noqa: E402
 from rules.naming import (  # noqa: E402
     ALLOWED_MOD_RS,
@@ -250,6 +251,13 @@ def _rust_violations(path, chunk, existing_lines, existing_paths):
             yield message, line_text
     for rule, name in _test_name_violations(chunk):
         yield rule, name
+    for name in declared_names(chunk):
+        for word, replacement, reason in banned_hits(name):
+            yield (
+                f"banned jargon '{word}' in new declaration '{name}'; use "
+                f"{replacement} ({reason})",
+                name,
+            )
     for message, preview in _comment_density_violations(chunk):
         yield message, preview
     for _lineno, line in inline_use_violations(chunk):

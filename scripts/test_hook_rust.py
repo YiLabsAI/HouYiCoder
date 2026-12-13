@@ -403,6 +403,33 @@ def main() -> int:
     finally:
         Path(tmp).unlink(missing_ok=True)
 
+    # Banned jargon in a new declaration blocks the write, so a coined name
+    # never arrives. A body edit that does not declare the name is left alone.
+    jargon_payload = {
+        "tool_name": "write",
+        "input": {
+            "path": "crates/x/src/y.rs",
+            "content": "fn mint_req_id() -> u64 { 0 }\n",
+        },
+    }
+    jargon_code, jargon_err = _run_hook_full(jargon_payload)
+    if jargon_code != 2:
+        failures.append(f"banned jargon declaration must exit 2, got {jargon_code}")
+    if "banned jargon 'mint'" not in jargon_err:
+        failures.append(
+            f"refusal should name the banned word mint, got {jargon_err!r}"
+        )
+    clean_decl_payload = {
+        "tool_name": "write",
+        "input": {
+            "path": "crates/x/src/y.rs",
+            "content": "fn next_request_id() -> u64 { 0 }\n",
+        },
+    }
+    clean_decl_code, _ = _run_hook_full(clean_decl_payload)
+    if clean_decl_code != 0:
+        failures.append("a clean canonical declaration was blocked")
+
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)

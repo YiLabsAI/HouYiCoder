@@ -41,6 +41,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rules.identifiers import (  # noqa: E402
+    DECL_RE as _DECL_RE,
+    declared_names as _declared_names,
+    identifier_words as _identifier_words,
+)
 from rules.paths import TEST_IGNORE_GLOBS, is_test_file, rs_source_files  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -307,26 +312,8 @@ def module_dead_code_ratchet() -> dict:
 
 # Declaration keywords that introduce a NEW name. impl is excluded: an impl
 # block names an existing trait/type, it does not declare a new one. let is
-# excluded as too noisy (locals).
-_DECL_RE = re.compile(
-    r"\b(?:fn|struct|enum|trait|const|static|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
-)
-
-
-def _identifier_words(name: str) -> list[str]:
-    """Split a snake_case / camelCase identifier into lowercase words of len>=2
-    with at least one alpha (keeps base64, drops i / x / 1)."""
-    raw = name.replace("_", " ")
-    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", raw)
-    return [
-        w.lower()
-        for w in spaced.split()
-        if len(w) >= 2 and any(c.isalpha() for c in w)
-    ]
-
-
-def _declared_names(text: str) -> list[str]:
-    return [m.group(1) for m in _DECL_RE.finditer(text)]
+# excluded as too noisy (locals). The regex and the tokenizer live in
+# rules/identifiers.py so this report and the identifier gate share one source.
 
 
 def new_word_introductions() -> dict:

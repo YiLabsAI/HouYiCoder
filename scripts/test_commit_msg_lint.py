@@ -89,6 +89,10 @@ def main() -> int:
         failures.append("backticks / file name in body should block, did not")
     if _lint("fix(tui): wire the footer pill seam\n") == 0:
         failures.append("banned jargon (wire/pill/seam) should block, did not")
+    # Words mirrored from the shared vocabulary tier (stamp, heal) are blocked
+    # in commit prose, proving the lint reads one source with the identifier gate.
+    if _lint("fix(x): stamp the file heal the index\n") == 0:
+        failures.append("shared-vocabulary banned words (stamp/heal) should block")
 
     # Generator and model attribution trailers are blocked, in the body and
     # in the subject. A plain "generated" word in prose must still pass.

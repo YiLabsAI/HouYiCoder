@@ -40,6 +40,7 @@ These scripts are part of the repository and run for every contributor:
 | Script | Concern |
 |---|---|
 | `check_rust_naming.py` | Test-fn `test_` prefix, segment/length caps, jargon, vague suffixes, flat-prefix module pairs |
+| `check_identifier_words.py` | New Rust declarations vs banned jargon (vocabulary.py) and RFC 430 pseudo-getter shapes (get_, _of, _for) |
 | `check_rs_comments.py` | .rs comment style — the six-rule detector: CJK, backtick, codename, doc-ref, own-crate name, comparison framing |
 | `check_file_size.py` | Per-file line-count ratchet (prod vs test thresholds, continuous excess) |
 | `check_dep_graph.py` | Crate-to-crate dependency layering whitelist |
@@ -120,6 +121,14 @@ hooks, so write-time and check-time enforce the same patterns:
   codename, doc-ref, own-crate name, comparison framing). Used by
   `check_rs_comments.py` and `hook_rust.py`.
 - `naming.py` — test-fn name rules (prefix, segment cap, length, jargon).
+- `vocabulary.py` — the standard systems-engineering canon, the Tier 1
+  banned-jargon table, and the Tier 2 restricted-word contracts. Read by
+  `commit_msg_lint.py`, `hook_rust.py`, and `check_identifier_words.py` so the
+  commit gate, the write-time hook, and the identifier gate share one wordlist.
+- `identifiers.py` — the Rust declaration regex and the snake_case / camelCase
+  tokenizer, shared by `report_structure_facts.py` and
+  `check_identifier_words.py`, plus the banned-hit, restricted-hit, and RFC 430
+  pseudo-getter helpers.
 - `paths.py` — `is_test_file` + the jscpd ignore globs.
 
 ## Misc

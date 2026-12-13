@@ -113,6 +113,7 @@ SCRIPT_TESTS=(
   test_hook_rust.py
   test_commit_msg_lint.py
   test_commit_msg_check.py
+  test_identifier_words.py
   test_cov_lcov.py
   test_flat_prefix.py
   test_flat_test_peer.py
@@ -140,6 +141,7 @@ done
 run_check "platform-pal" python3 scripts/check_platform_pal.py
 run_check "orphan-modules" python3 scripts/check_orphan_modules.py
 run_check "rust-naming" python3 scripts/check_rust_naming.py $RS_FILES
+run_check "identifier-words" python3 scripts/check_identifier_words.py
 run_check "struct-fields" python3 scripts/check_struct_fields.py
 run_check "app-mut-borrows" python3 scripts/check_app_mut_borrows.py
 run_check "dead-code-ratchet" python3 scripts/check_module_dead_code.py
