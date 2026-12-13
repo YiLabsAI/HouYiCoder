@@ -179,6 +179,13 @@ impl Pipeline {
         p
     }
 
+    #[cfg(test)]
+    pub(crate) fn from_validators(validators: Vec<Box<dyn Validator>>) -> Self {
+        let mut p = Self { validators };
+        p.validators.sort_by_key(|v| v.stage());
+        p
+    }
+
     /// Build the ladder with a fence view injected into the validators that
     /// need one. The gate calls this from with_containment so they see the
     /// real workspace root + authorized dirs without GateCtx gaining a

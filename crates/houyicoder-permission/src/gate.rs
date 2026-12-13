@@ -116,7 +116,10 @@ pub trait ModeGate: Send + Sync {
 /// and safe to share across the runner task and the TUI thread.
 pub struct DefaultModeGate {
     mode: Mutex<PermissionMode>,
-    rules: Mutex<Vec<Rule>>,
+    /// The rule set behind an Arc: a decide call clones the handle under the
+    /// lock and runs the pipeline on a snapshot without the lock held, so a
+    /// validator panic cannot poison it, and a rule change rebuilds the Arc.
+    rules: Mutex<Arc<[Rule]>>,
     history: Mutex<Vec<ModeChange>>,
     consent: Option<Arc<dyn ConsentStore>>,
     store: Option<Arc<dyn RuleStore>>,
@@ -163,7 +166,7 @@ impl DefaultModeGate {
     pub fn new() -> Self {
         Self {
             mode: Mutex::new(PermissionMode::Auto),
-            rules: Mutex::new(builtin_rules()),
+            rules: Mutex::new(builtin_rules().into()),
             history: Mutex::new(Vec::new()),
             consent: None,
             store: None,
@@ -182,7 +185,7 @@ impl DefaultModeGate {
     pub fn with_mode(mode: PermissionMode) -> Self {
         Self {
             mode: Mutex::new(mode),
-            rules: Mutex::new(builtin_rules()),
+            rules: Mutex::new(builtin_rules().into()),
             history: Mutex::new(Vec::new()),
             consent: None,
             store: None,
@@ -205,7 +208,7 @@ impl DefaultModeGate {
     pub(crate) fn new_without_builtins() -> Self {
         Self {
             mode: Mutex::new(PermissionMode::Auto),
-            rules: Mutex::new(Vec::new()),
+            rules: Mutex::new(Vec::new().into()),
             history: Mutex::new(Vec::new()),
             consent: None,
             store: None,
@@ -244,10 +247,10 @@ impl DefaultModeGate {
         match store.try_load() {
             Ok(persisted) => {
                 if !persisted.is_empty() {
-                    self.rules
-                        .lock()
-                        .expect("mode gate mutex")
-                        .extend(persisted);
+                    let mut rules = self.rules.lock().expect("mode gate mutex");
+                    let mut merged: Vec<Rule> = rules.to_vec();
+                    merged.extend(persisted);
+                    *rules = merged.into();
                 }
             }
             Err(error) => self.store_failure.record(&error),
@@ -343,7 +346,8 @@ impl DefaultModeGate {
     /// set, the session consent set, the mode, and the transitional toggles —
     /// then runs the validator registry lock-free against that snapshot.
     fn decide_inner(&self, req: &ToolRequest) -> (Decision, PermissionMode) {
-        let rules = self.rules.lock().expect("mode gate mutex");
+        // Drop the guard before the pipeline runs so a panic cannot poison it.
+        let rules = Arc::clone(&self.rules.lock().expect("mode gate mutex"));
         let raw_content = input_content(req.tool_name, req.input);
         // A shell command's environment prefix names no program, so the ladder
         // reasons about the command itself. Rules then describe the same text
@@ -363,7 +367,7 @@ impl DefaultModeGate {
             content: &content,
             segments: &segments,
             shell: *self.shell.lock().expect("shell gate mutex"),
-            rules: &rules,
+            rules: rules.as_ref(),
             consent: self.consent.as_deref(),
             effect,
             rule_tier,
@@ -510,7 +514,7 @@ impl ModeGate for DefaultModeGate {
     }
 
     fn rules(&self) -> Vec<Rule> {
-        self.rules.lock().expect("mode gate mutex").clone()
+        self.rules.lock().expect("mode gate mutex").to_vec()
     }
 
     fn add_rule(&self, rule: Rule) -> Result<(), StoreError> {
@@ -534,7 +538,9 @@ impl ModeGate for DefaultModeGate {
         // remove all matches on disk but leave the rest in memory).
         let mut rules = self.rules.lock().expect("mode gate mutex");
         if rules.iter().all(|r| !r.same_as(&rule)) {
-            rules.push(rule);
+            let mut grown: Vec<Rule> = rules.to_vec();
+            grown.push(rule);
+            *rules = grown.into();
         } else {
             tracing::debug!(
                 action = %rule.action,
@@ -602,7 +608,12 @@ impl ModeGate for DefaultModeGate {
                 .nth(index)
                 .map(|(i, _)| i);
             match durable_idx {
-                Some(i) => rules.remove(i),
+                Some(i) => {
+                    let mut kept: Vec<Rule> = rules.to_vec();
+                    let removed = kept.remove(i);
+                    *rules = kept.into();
+                    removed
+                }
                 None => return false,
             }
         };
@@ -676,7 +687,7 @@ impl ModeGate for DefaultModeGate {
             })
             .collect();
         seeded.extend(kept);
-        *rules = seeded;
+        *rules = seeded.into();
     }
 
     fn git_checkpoint_enabled(&self) -> bool {

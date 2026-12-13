@@ -41,6 +41,8 @@ mod matrix;
 #[cfg(test)]
 mod mode_decision;
 #[cfg(test)]
+mod panic_preserves_gate;
+#[cfg(test)]
 mod pipeline_contract;
 #[cfg(test)]
 mod rule_dedup;
