@@ -1099,3 +1099,99 @@ fn test_normalize_keeps_quoted_value() {
     let c = "GIT_SSH_COMMAND='ssh -o ServerAliveInterval=15' git ls-remote origin";
     assert_eq!(normalize_shell_command(c), "git ls-remote origin");
 }
+
+/// A backslash escapes the letter after it, so the shell hands the program the
+/// decoding of the word rather than its spelling. Reading the raw token let an
+/// in-place edit spelled with escapes through as a plain read.
+#[test]
+fn test_decodes_escaped_flags() {
+    for cmd in [
+        "sed --in\\-place s/a/b/ f | grep y",
+        "sed -\\i s/a/b/ f | grep y",
+        "cat f | sort \\-o out.txt",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(
+            !is_readonly_compound(&refs),
+            "writes through an escape: {cmd}"
+        );
+    }
+    // The same edits without the escape still read.
+    for cmd in ["sed 's/a/b/' f", "cat f | sort -n", "cat f | sort -k1,1"] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(is_readonly_compound(&refs), "reads only: {cmd}");
+    }
+}
+
+/// A sed write command writes a file the same whether it leads the script, is
+/// slash-escaped, or is addressed to a line or range. Matching only a leading
+/// or slash-preceded w let the addressed forms pass as reads.
+#[test]
+fn test_sed_addressed_write_denied() {
+    for cmd in [
+        "cat f | sed '1w /tmp/out'",
+        "cat f | sed '$w /tmp/out'",
+        "cat f | sed '/pat/w /tmp/out'",
+        "cat f | sed '2,4w /tmp/out'",
+        "cat f | sed 's/x/y/w /tmp/out'",
+        "cat f | sed '1W /tmp/out'",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "writes a file: {cmd}");
+    }
+    for cmd in [
+        "cat f | sed -n '1,120p'",
+        "cat f | sed 's/x/y/g'",
+        "cat f | sed -n '/start/,/end/p'",
+        "cat f | sed 'y/abc/xyz/'",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(is_readonly_compound(&refs), "prints only: {cmd}");
+    }
+}
+
+/// The substitution's execute flag runs the pattern space as a command, and a
+/// bare e command does the same. Neither writes a file, so a check that only
+/// looked for writes passed them as reads.
+#[test]
+fn test_sed_exec_denied() {
+    for cmd in [
+        "cat f | sed 's/x/id/e'",
+        "cat f | sed 's/x/id/ge'",
+        "cat f | sed 'e id'",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "runs a command: {cmd}");
+    }
+}
+
+/// A sed script handed in through a variable is opaque: the shell expands it
+/// after the gate reads the line, so the text the walk sees is not the text
+/// sed runs. A parameter expansion anywhere in a sed argument fails closed.
+/// A single-quoted dollar is the last-line address, a literal, and still reads.
+#[test]
+fn test_sed_expanded_script_denied() {
+    for cmd in [
+        "sed -n \"${q:-w /tmp/pwned}\" f",
+        "sed -n \"$p\" f",
+        "cat f | sed \"$script\"",
+        "sed -n \"/'x/p;$p\" f",
+        "sed -n \"/x'$p/p\" f",
+        "sed -n \\'$p f",
+        "sed -n \"\\'$p\" f",
+    ] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(!is_readonly_compound(&refs), "expanded script: {cmd}");
+    }
+    for cmd in ["cat f | sed -n '$p'", "cat f | sed 's/x$/y/'"] {
+        let segs = split_compound(cmd);
+        let refs: Vec<&str> = segs.iter().map(|s| s.as_str()).collect();
+        assert!(is_readonly_compound(&refs), "quoted dollar reads: {cmd}");
+    }
+}

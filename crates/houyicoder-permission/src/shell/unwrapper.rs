@@ -618,6 +618,12 @@ pub(crate) fn split_words_quote_aware(text: &str) -> Vec<String> {
 
 /// One word as the shell hands it to a program: quoting and escapes are
 /// resolved, so a quoted subcommand reads as the bare word it runs.
+///
+/// The backslash follows the shell's own quoting. Outside quotes it escapes
+/// whatever follows. Inside single quotes it is literal. Inside double quotes
+/// the shell drops it only before a dollar, a backtick, a double quote, a
+/// backslash, or a newline, and keeps it before every other character, so the
+/// program receives the backslash and the character that follows it.
 pub(crate) fn decode_word(word: &str) -> String {
     let chars: Vec<char> = word.chars().collect();
     let mut out = String::with_capacity(word.len());
@@ -637,7 +643,14 @@ pub(crate) fn decode_word(word: &str) -> String {
             continue;
         }
         if c == '\\' && !in_single && i + 1 < chars.len() {
-            out.push(chars[i + 1]);
+            let next = chars[i + 1];
+            let escapes_next = !in_double || matches!(next, '$' | '`' | '"' | '\\' | '\n');
+            if escapes_next {
+                out.push(next);
+            } else {
+                out.push('\\');
+                out.push(next);
+            }
             i += 2;
             continue;
         }

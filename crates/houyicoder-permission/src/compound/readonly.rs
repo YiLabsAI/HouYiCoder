@@ -7,17 +7,19 @@
 
 mod control_flow;
 mod git;
+mod sed;
 
 pub(crate) use control_flow::expand_readonly_clauses;
 pub(crate) use git::git_config_reads_only;
 use git::git_reads_only;
+use sed::sed_reads_only;
 
 use super::effect::read_redirect_token;
 use super::quotes_balanced;
 use super::shell_word_spans;
 use super::split_compound;
 use super::strip_safe_redirects;
-use crate::pipeline::detection::strip_quotes;
+use crate::shell::decode_word;
 
 /// Commands whose effect is reading or printing, provided their arguments
 /// carry no writing form. A segment whose first command token is in this set,
@@ -201,32 +203,6 @@ pub(crate) fn ssh_prints_local_config(args: &[&str]) -> bool {
         i += 1;
     }
     saw_local_flag
-}
-
-/// Whether a sed call only reads. The in-place flags and the script-file flag
-/// write, and a write command in the script writes, so each of them asks. The
-/// rest print, so a sed that pages a file with -n and a print range reads.
-fn sed_reads_only(args: &[&str]) -> bool {
-    for &arg in args {
-        if arg == "-i" || arg == "--in-place" || arg == "-f" || arg == "--file" {
-            return false;
-        }
-        // A short cluster like -in or -i.bak carries the in-place letter.
-        if let Some(cluster) = arg.strip_prefix('-')
-            && !cluster.starts_with('-')
-            && cluster.contains('i')
-        {
-            return false;
-        }
-        if arg.contains("/w ") || arg.contains(" w ") || arg.trim_end().ends_with(" w") {
-            return false;
-        }
-        // A sed write command like 'w file' or 's/a/b/w file'
-        if arg.starts_with("w ") || arg.starts_with("w/") {
-            return false;
-        }
-    }
-    true
 }
 
 /// Whether the network client would write, upload, or send a body. A request
@@ -561,12 +537,51 @@ fn is_readonly_segment(seg: &str, depth: u8) -> bool {
     if first.contains('=') {
         return false;
     }
-    let cmd = strip_quotes(first);
-    let args: Vec<&str> = tokens[1..].iter().map(|t| strip_quotes(t)).collect();
-    if !command_reads_only(cmd, &args, &rewritten, depth >= READONLY_DEPTH) {
+    let cmd = decode_word(first);
+    let args: Vec<String> = tokens[1..].iter().map(|t| decode_word(t)).collect();
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    // A live parameter expansion used as the script is opaque: the shell may
+    // expand it to a write command the walk never sees, and after expansion
+    // the text can inject a command separator inside a substitution. Command
+    // and arithmetic substitutions are already extracted above, so a dollar
+    // outside single quotes is a variable reference and fails closed. A
+    // single-quoted dollar is a literal, which is how a script spells its
+    // last-line address.
+    if cmd == "sed" && tokens.iter().any(|t| has_live_expansion(t)) {
+        return false;
+    }
+    if !command_reads_only(&cmd, &arg_refs, &rewritten, depth >= READONLY_DEPTH) {
         return false;
     }
     substitutions_read_only_depth(&bodies, depth - 1)
+}
+
+/// Whether a raw word carries an expansion the shell would perform: a dollar
+/// or a backtick outside single quotes, not escaped by a backslash. The scan
+/// follows the shell's own quoting, so an escaped quote is a literal and
+/// toggles nothing, and an escaped dollar is a literal the shell does not
+/// expand. A quote only opens its own mode: a double quote inside single
+/// quotes, or a single quote inside double quotes, is ordinary text, and
+/// inside double quotes the shell still expands a dollar. So a lone
+/// apostrophe or an escaped quote cannot hide the dollar that follows it.
+/// Inside single quotes a dollar is a literal, which is how a script spells
+/// its last-line address.
+fn has_live_expansion(raw: &str) -> bool {
+    let mut chars = raw.chars();
+    let mut in_single = false;
+    let mut in_double = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !in_single => {
+                chars.next();
+            }
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '$' | '`' if !in_single => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Skip the arithmetic expansion $((...)) whose dollar sits at open and return
