@@ -78,7 +78,7 @@ impl TranscriptFold {
                     self.append(SessionEvent::ToolResult {
                         call_id: update.tool_call_id.0.clone(),
                         output: update.fields.raw_output.clone().unwrap_or(Value::Null),
-                        duration_ms: update.fields.duration_ms.unwrap_or(0),
+                        duration_ms: update.recorded_duration_ms().unwrap_or(0),
                     })
                     .await?;
                 }

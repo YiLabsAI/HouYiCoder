@@ -43,6 +43,30 @@ fn meta(entries: &[(&str, &str)]) -> Meta {
         .collect()
 }
 
+/// A tool call counts its raw name on top of its title, and a tool call update
+/// counts its meta map, so neither extension rides outside the retained-window
+/// budget.
+#[test]
+fn test_tool_extension_bytes_counted() {
+    let filler = "n".repeat(FILLER_BYTES);
+    let bare = SessionUpdate::ToolCall(ToolCall::new("call-1", "Run"));
+    let named = SessionUpdate::ToolCall(ToolCall::new("call-1", "Run").name(filler.clone()));
+    assert!(
+        named.estimated_bytes() >= bare.estimated_bytes() + FILLER_BYTES,
+        "the raw tool name is resident"
+    );
+
+    let plain =
+        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("call-1", ToolCallUpdateFields::new()));
+    let mut with_meta = ToolCallUpdate::new("call-1", ToolCallUpdateFields::new());
+    with_meta.meta = Some(meta(&[("acpx", &filler)]));
+    let updated = SessionUpdate::ToolCallUpdate(with_meta);
+    assert!(
+        updated.estimated_bytes() >= plain.estimated_bytes() + FILLER_BYTES,
+        "the update meta map is resident"
+    );
+}
+
 /// The length of the filler every payload in the corpus test carries, so one
 /// floor covers a payload held as text, as JSON, or as both at once.
 const FILLER_BYTES: usize = 64;
@@ -60,6 +84,7 @@ fn test_update_carries_payload() {
         text: filler.clone(),
     };
     let mut call = ToolCall::new("call-1", filler.clone());
+    call.name = Some(filler.clone());
     call.content
         .push(ToolCallContent::Content { content: text() });
     call.locations.push(ToolCallLocation::new(filler.clone()));
@@ -71,19 +96,22 @@ fn test_update_carries_payload() {
         SessionUpdate::AgentMessageChunk(ContentChunk::new(text())),
         SessionUpdate::AgentThoughtChunk(ContentChunk::new(text())),
         SessionUpdate::ToolCall(call),
-        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-            ToolCallId("call-1".to_string()),
-            ToolCallUpdateFields {
-                status: None,
-                title: Some(filler.clone()),
-                kind: None,
-                locations: Vec::new(),
-                raw_input: Some(json!({ "path": filler.clone() })),
-                raw_output: Some(json!({ "stdout": filler.clone() })),
-                content: Vec::new(),
-                duration_ms: None,
-            },
-        )),
+        SessionUpdate::ToolCallUpdate({
+            let mut update = ToolCallUpdate::new(
+                ToolCallId("call-1".to_string()),
+                ToolCallUpdateFields {
+                    status: None,
+                    title: Some(filler.clone()),
+                    kind: None,
+                    locations: Vec::new(),
+                    raw_input: Some(json!({ "path": filler.clone() })),
+                    raw_output: Some(json!({ "stdout": filler.clone() })),
+                    content: Vec::new(),
+                },
+            );
+            update.meta = Some(meta(&[("acpx", &filler)]));
+            update
+        }),
         SessionUpdate::Plan(Plan {
             entries: vec![PlanEntry {
                 content: filler.clone(),
@@ -245,7 +273,6 @@ fn test_nested_arguments_count() {
             raw_input: Some(json!({ "edits": [{ "path": filler }] })),
             raw_output: None,
             content: Vec::new(),
-            duration_ms: None,
         },
     ));
 

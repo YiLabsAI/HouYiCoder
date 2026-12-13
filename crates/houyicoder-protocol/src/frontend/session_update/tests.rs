@@ -63,19 +63,45 @@ fn test_tool_call_update_flattens() {
 
 #[test]
 fn test_update_duration_on_wire() {
-    // The duration rides the flattened update as camelCase and is left out
-    // when the host did not time the call, so an untimed call and a timed one
-    // are distinguishable on the wire rather than both reading as zero.
-    let timed = SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-        "shell-1",
-        ToolCallUpdateFields::new().duration_ms(1250),
-    ));
+    // The duration rides _meta under the acpx namespace rather than the field
+    // root, so a strict client validating the standard field set sees no
+    // nonstandard key. It is left out when the host did not time the call, so
+    // an untimed call and a timed one are distinguishable on the wire.
+    let timed = SessionUpdate::ToolCallUpdate(
+        ToolCallUpdate::new("shell-1", ToolCallUpdateFields::new()).duration_ms(1250),
+    );
     let json = serde_json::to_string(&timed).expect("serialize");
-    assert!(json.contains(r#""durationMs":1250"#), "{json}");
+    assert!(
+        json.contains(r#""_meta":{"acpx":{"durationMs":1250}}"#),
+        "duration under _meta.acpx: {json}"
+    );
+    assert!(
+        !json.contains(r#""durationMs":1250,"status""#),
+        "duration must not sit at the field root: {json}"
+    );
+    let back: SessionUpdate = serde_json::from_str(&json).expect("deserialize");
+    let SessionUpdate::ToolCallUpdate(upd) = back else {
+        panic!("expected ToolCallUpdate");
+    };
+    assert_eq!(upd.recorded_duration_ms(), Some(1250));
     let untimed =
         SessionUpdate::ToolCallUpdate(ToolCallUpdate::new("shell-1", ToolCallUpdateFields::new()));
     let json = serde_json::to_string(&untimed).expect("serialize");
     assert!(!json.contains("durationMs"), "{json}");
+    assert!(!json.contains("_meta"), "{json}");
+}
+
+/// A caller that already parked a non-object under the acpx key must not lose
+/// the duration: the builder replaces the stray value with an object rather
+/// than dropping the timing silently.
+#[test]
+fn test_duration_replaces_stray_meta() {
+    let mut update = ToolCallUpdate::new("shell-1", ToolCallUpdateFields::new());
+    let mut meta = Meta::new();
+    meta.insert("acpx".to_string(), Value::String("stray".to_string()));
+    update.meta = Some(meta);
+    let timed = update.duration_ms(900);
+    assert_eq!(timed.recorded_duration_ms(), Some(900));
 }
 
 #[test]

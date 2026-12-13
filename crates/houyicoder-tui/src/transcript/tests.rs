@@ -42,13 +42,15 @@ fn tool_result(id: &str, output: Value) -> TranscriptFrame {
 }
 
 fn timed_tool_result(id: &str, output: Value, duration_ms: u64) -> TranscriptFrame {
-    TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-        id,
-        ToolCallUpdateFields::new()
-            .status(ToolCallStatus::Completed)
-            .raw_output(output)
-            .duration_ms(duration_ms),
-    )))
+    TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(
+        ToolCallUpdate::new(
+            id,
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .raw_output(output),
+        )
+        .duration_ms(duration_ms),
+    ))
 }
 
 /// A command typed at the dollar prompt draws its own prompt row carrying the

@@ -405,13 +405,13 @@ fn test_replay_duration_on_wire() {
     let SessionUpdate::ToolCallUpdate(upd) = update else {
         panic!("tool result is a tool-call update");
     };
-    assert_eq!(upd.fields.duration_ms, Some(1250));
+    assert_eq!(upd.recorded_duration_ms(), Some(1250));
     let untimed = SessionEvent::tool_result("shell-1", Value::Null);
     let update = map_session_update(&untimed).expect("a result maps");
     let SessionUpdate::ToolCallUpdate(upd) = update else {
         panic!("tool result is a tool-call update");
     };
-    assert_eq!(upd.fields.duration_ms, None);
+    assert_eq!(upd.recorded_duration_ms(), None);
 }
 
 #[test]

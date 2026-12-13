@@ -48,6 +48,7 @@ pub(crate) fn approval_to_acp_permission(
             content: reason_content(reason),
             ..Default::default()
         },
+        meta: None,
     };
     let mut meta_map = Map::new();
     if let Some(r) = reason {

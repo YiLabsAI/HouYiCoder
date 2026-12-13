@@ -502,6 +502,7 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
             input,
         } => SessionUpdate::ToolCall(
             ToolCall::new(call_id.clone(), tool.clone())
+                .name(tool.clone())
                 .kind(tool_kind(tool))
                 .locations(tool_locations(tool, Some(input)))
                 .raw_input(input.clone())
@@ -512,15 +513,16 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
             output,
             duration_ms,
         } => {
-            let mut fields = ToolCallUpdateFields::new()
+            let fields = ToolCallUpdateFields::new()
                 .status(ToolCallStatus::Completed)
                 .raw_output(output.clone());
+            let mut update = ToolCallUpdate::new(call_id.clone(), fields);
             // Zero means the host did not time the call, an absent measurement
             // rather than an instant call, so it is left out of the update.
             if *duration_ms > 0 {
-                fields = fields.duration_ms(*duration_ms);
+                update = update.duration_ms(*duration_ms);
             }
-            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(call_id.clone(), fields))
+            SessionUpdate::ToolCallUpdate(update)
         }
         SessionEvent::AssistantTextDelta { .. }
         | SessionEvent::MetaUser { .. }

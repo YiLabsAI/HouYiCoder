@@ -129,6 +129,7 @@ fn content_block_bytes(block: &ContentBlock) -> usize {
 fn tool_call_bytes(call: &ToolCall) -> usize {
     call.tool_call_id.0.len()
         + call.title.len()
+        + call.name.as_ref().map_or(0, String::len)
         + call.content.iter().map(tool_content_bytes).sum::<usize>()
         + call.locations.iter().map(|at| at.path.len()).sum::<usize>()
         + call.raw_input.as_ref().map_or(0, json_bytes)
@@ -154,6 +155,7 @@ fn tool_update_bytes(update: &ToolCallUpdate) -> usize {
             .iter()
             .map(tool_content_bytes)
             .sum::<usize>()
+        + meta_bytes(update.meta.as_ref())
 }
 
 /// The bytes of a plan, whose entries carry the step text a reader sees.

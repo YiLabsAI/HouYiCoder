@@ -14,15 +14,14 @@
 //! ACP adapter phase emits them; a standard client ignores an unknown
 //! sessionUpdate variant.
 //!
-//! Optional fields the server does not emit (_meta, annotations,
-//! uri, unstable message_id) are omitted: serde ignores unknown fields on
-//! decode so a peer emission carrying them still parses, and we never
-//! serialize them. Kinds the base protocol has no counterpart for
-//! (CompactionBoundary, Summary, PermissionDecision, MetaUser) do NOT ride
-//! session/update — they ride the acpx/context/* extension notifications
-//! (crate::acpx). The two streams are orthogonal: session/update is the
-//! ACP-standard turn stream; acpx/context/* is the durable-context audit
-//! stream.
+//! Optional fields the server does not emit, such as annotations and uri, are
+//! omitted because serde ignores unknown fields on decode. The one _meta we
+//! emit is a tool-call duration under the acpx namespace of a ToolCallUpdate.
+//! Kinds with no base-protocol counterpart, such as CompactionBoundary and
+//! Summary, do NOT ride session/update. They ride the acpx/context/* extension
+//! notifications in crate::acpx. The two streams are orthogonal, because
+//! session/update is the ACP-standard turn stream and acpx/context/* is the
+//! durable-context audit stream.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -134,8 +133,8 @@ impl ToolCallLocation {
 }
 
 /// Content produced by a tool call (ACP ToolCallContent). Internally tagged
-/// by type. The Content variant wraps a standard content block; Diff and
-/// Terminal land when the server emits them. non_exhaustive.
+/// by type. The Content variant wraps a standard content block. The Terminal
+/// variant is not emitted here.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -152,6 +151,12 @@ pub enum ToolCallContent {
 pub struct ToolCall {
     pub tool_call_id: ToolCallId,
     pub title: String,
+    /// The raw tool name the model invoked, such as bash, edit, or agent,
+    /// carried beside the human title so a client that keys on the tool
+    /// identity can render its own icon or route. Omitted when the call has no
+    /// stable name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "ToolKind::is_other")]
     pub kind: ToolKind,
     #[serde(default, skip_serializing_if = "ToolCallStatus::is_pending")]
@@ -171,6 +176,7 @@ impl ToolCall {
         Self {
             tool_call_id: tool_call_id.into(),
             title: title.into(),
+            name: None,
             kind: ToolKind::Other,
             status: ToolCallStatus::Pending,
             content: Vec::new(),
@@ -178,6 +184,13 @@ impl ToolCall {
             raw_input: None,
             raw_output: None,
         }
+    }
+
+    /// The raw tool name the model invoked, so a client keys on the identity
+    /// rather than only the display title.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
     }
 
     pub fn raw_input(mut self, input: Value) -> Self {
@@ -243,11 +256,6 @@ pub struct ToolCallUpdateFields {
     /// running command has printed so far.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub content: Vec<ToolCallContent>,
-    /// Wall-clock duration of the call this update answers, in ms. Set on the
-    /// completion update only, so a client can show how long the call took
-    /// without reading the session log. Absent when the host did not time it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<u64>,
 }
 
 impl ToolCallUpdateFields {
@@ -288,22 +296,22 @@ impl ToolCallUpdateFields {
         self.content = content;
         self
     }
-
-    pub fn duration_ms(mut self, duration_ms: u64) -> Self {
-        self.duration_ms = Some(duration_ms);
-        self
-    }
 }
 
 /// An update to a tool call's status or results (ACP ToolCallUpdate). The
 /// fields are flattened in so the wire shape is tool_call_id plus the
-/// updated fields inlined, matching the wire flatten.
+/// updated fields inlined, matching the wire flatten. Extension data such as
+/// the call's measured duration rides _meta rather than the field root, so a
+/// strict client that validates the field set is not tripped by a nonstandard
+/// key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallUpdate {
     pub tool_call_id: ToolCallId,
     #[serde(flatten)]
     pub fields: ToolCallUpdateFields,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
 }
 
 impl ToolCallUpdate {
@@ -311,7 +319,33 @@ impl ToolCallUpdate {
         Self {
             tool_call_id: tool_call_id.into(),
             fields,
+            meta: None,
         }
+    }
+
+    /// Attach the measured wall-clock duration of the call this update
+    /// answers, in milliseconds, under the acpx namespace of _meta. Set on
+    /// the completion update so a client shows how long the call took. The
+    /// value lives in _meta so the standard field set stays untouched.
+    pub fn duration_ms(mut self, duration_ms: u64) -> Self {
+        let meta = self.meta.get_or_insert_with(Meta::new);
+        // A pre-existing non-object acpx entry would swallow the duration, so
+        // replace it with an object rather than trusting whatever is there.
+        let entry = meta
+            .entry("acpx".to_string())
+            .or_insert_with(|| Value::Object(Meta::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Meta::new());
+        }
+        if let Value::Object(map) = entry {
+            map.insert("durationMs".to_string(), Value::from(duration_ms));
+        }
+        self
+    }
+
+    /// The measured duration in milliseconds recorded on this update, if any.
+    pub fn recorded_duration_ms(&self) -> Option<u64> {
+        self.meta.as_ref()?.get("acpx")?.get("durationMs")?.as_u64()
     }
 }
 

@@ -35,7 +35,9 @@ fn truncate(text: &str) -> String {
     format!("{kept}...")
 }
 
-/// The title a client renders for one tool call.
+/// The title a client renders for one tool call. Every built-in tool maps to
+/// a title a host can show without knowing the tool, and an unknown tool falls
+/// back to its bare name so a future tool still renders something.
 pub(crate) fn tool_title(tool: &str, input: Option<&Value>) -> String {
     match tool {
         "bash" => match input_str(input, "command") {
@@ -54,17 +56,54 @@ pub(crate) fn tool_title(tool: &str, input: Option<&Value>) -> String {
             Some(pattern) => format!("Search {pattern}"),
             None => "Search".to_string(),
         },
+        "WebFetch" => match input_str(input, "url") {
+            Some(url) => format!("Fetch {}", truncate(url)),
+            None => "Fetch a URL".to_string(),
+        },
+        "todo_write" => "Update the todo list".to_string(),
+        "skill" => match input_str(input, "skill") {
+            Some(name) => format!("Run skill {name}"),
+            None => "Run a skill".to_string(),
+        },
+        "AskUserQuestion" => "Ask the user a question".to_string(),
+        "lsp" => match input_str(input, "operation") {
+            Some(op) => format!("Language server {op}"),
+            None => "Query the language server".to_string(),
+        },
+        "enter_worktree" => "Enter a worktree".to_string(),
+        "exit_worktree" => "Leave the worktree".to_string(),
+        "conversation_search" => match input_str(input, "query") {
+            Some(query) => format!("Search conversations for {}", truncate(query)),
+            None => "Search conversations".to_string(),
+        },
+        "memory_read" | "memory_write" | "memory_search" | "memory_archive" | "memory_delete"
+        | "memory_promote" | "memory_demote" => format!("Memory: {tool}"),
+        "task_list" | "task_output" | "send_message" | "task_stop" => tool.to_string(),
+        "agent" => agent_title(input),
         _ => tool.to_string(),
     }
 }
 
-/// The category a client groups one tool call under.
+/// A delegation card names the subagent type and its task label, so a host
+/// shows what the child is doing rather than the generic tool name.
+fn agent_title(input: Option<&Value>) -> String {
+    let kind = input_str(input, "subagent_type").unwrap_or("general-purpose");
+    match input_str(input, "description") {
+        Some(desc) if !desc.is_empty() => format!("Agent ({kind}): {}", truncate(desc)),
+        _ => format!("Agent ({kind})"),
+    }
+}
+
+/// The category a client groups one tool call under. Tools with no matching
+/// standard category fall through to Other.
 pub(crate) fn tool_kind(tool: &str) -> ToolKind {
     match tool {
         "bash" => ToolKind::Execute,
         "write" | "edit" | "multiedit" => ToolKind::Edit,
         "read" => ToolKind::Read,
         "grep" | "glob" => ToolKind::Search,
+        "WebFetch" => ToolKind::Fetch,
+        "agent" => ToolKind::Think,
         _ => ToolKind::Other,
     }
 }

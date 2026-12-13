@@ -62,7 +62,7 @@ pub(super) fn collect_tool_updates<F: AsRef<TranscriptFrame>>(
 /// and call input from the registry the matching ToolCall populated.
 fn push_update(updates: &mut Vec<PendingUpdate>, tools: &mut ToolRegistry, upd: &ToolCallUpdate) {
     let call_id = upd.tool_call_id.0.clone();
-    let duration_ms = upd.fields.duration_ms;
+    let duration_ms = upd.recorded_duration_ms();
     let Some(out) = &upd.fields.raw_output else {
         if let Some(status) = upd.fields.status {
             let oc = match status {

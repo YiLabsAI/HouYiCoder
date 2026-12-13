@@ -151,6 +151,10 @@ impl EventEnvelope {
 /// addition and does not alter this one-shot snapshot shape.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "frame", content = "data", rename_all = "snake_case")]
+// A child transcript frame is built to be serialized and dropped, never
+// bulk-stored, so a wide tool-call SessionUpdate variant inflating the enum
+// costs nothing resident.
+#[allow(clippy::large_enum_variant)]
 pub enum ChildTranscriptFrame {
     /// A session/update chunk the child produced (user prompt echo, assistant
     /// message, tool call, tool-call update). The base turn stream.

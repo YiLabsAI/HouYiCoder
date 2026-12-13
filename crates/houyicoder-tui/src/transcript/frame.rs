@@ -19,6 +19,10 @@ pub(crate) mod payload;
 /// frontend appends its own rows to the same log; the transcript is a
 /// faithful fold of that ordered stream, never a stub.
 #[derive(Debug, Clone)]
+// A turn frame is a transient arrival record accumulated then folded, never
+// bulk-stored, so a wide tool-call SessionUpdate variant inflating the enum
+// costs nothing resident.
+#[allow(clippy::large_enum_variant)]
 pub enum TranscriptFrame {
     /// An ACP session/update chunk (user / agent / thought message, tool call,
     /// tool-call update). The standard turn stream the base protocol carries.

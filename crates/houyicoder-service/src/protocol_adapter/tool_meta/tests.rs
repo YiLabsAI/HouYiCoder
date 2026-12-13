@@ -73,3 +73,47 @@ fn test_missing_target_falls_back() {
     let empty = json!({ "path": "" });
     assert!(tool_locations("read", Some(&empty)).is_empty());
 }
+
+/// A delegation card names the subagent type and its task label, falls back to
+/// the type alone when no label is given, and groups under the reasoning
+/// category.
+#[test]
+fn test_agent_title_names_delegation() {
+    let typed = json!({ "subagent_type": "explore", "description": "map the bus" });
+    assert_eq!(
+        tool_title("agent", Some(&typed)),
+        "Agent (explore): map the bus"
+    );
+    assert_eq!(tool_kind("agent"), ToolKind::Think);
+    let bare = json!({ "subagent_type": "plan" });
+    assert_eq!(tool_title("agent", Some(&bare)), "Agent (plan)");
+    assert_eq!(tool_title("agent", None), "Agent (general-purpose)");
+}
+
+/// The fetch tool names its URL and groups under the fetch category, while the
+/// remaining built-ins each render a distinct title rather than their raw name.
+#[test]
+fn test_fetch_and_auxiliary_titles() {
+    let fetch = json!({ "url": "https://example.com", "prompt": "read" });
+    assert_eq!(
+        tool_title("WebFetch", Some(&fetch)),
+        "Fetch https://example.com"
+    );
+    assert_eq!(tool_kind("WebFetch"), ToolKind::Fetch);
+
+    let skill = json!({ "skill": "deep-review" });
+    assert_eq!(tool_title("skill", Some(&skill)), "Run skill deep-review");
+    assert_eq!(tool_title("todo_write", None), "Update the todo list");
+    assert_eq!(
+        tool_title("AskUserQuestion", None),
+        "Ask the user a question"
+    );
+    assert_eq!(tool_title("enter_worktree", None), "Enter a worktree");
+    assert_eq!(tool_title("exit_worktree", None), "Leave the worktree");
+    assert_eq!(tool_title("memory_read", None), "Memory: memory_read");
+    let conv = json!({ "query": "cache hit" });
+    assert_eq!(
+        tool_title("conversation_search", Some(&conv)),
+        "Search conversations for cache hit"
+    );
+}

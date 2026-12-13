@@ -4,11 +4,13 @@
 //! our protocol layer accepts, and our protocol layer produces JSON a peer with
 //! the real ACP SDK accepts.
 //!
-//! Semantic comparison only — our copy intentionally omits optional
-//! fields (annotations, uri, message_id, the monetary cost on usage updates,
-//! _meta) and skips default-valued fields, so bit-equality would fail; the
-//! fields we both carry must match. Each variant is tested in both directions
-//! (ACP to ours, ours to ACP).
+//! Semantic comparison only, since our copy intentionally omits optional
+//! fields such as annotations, uri, message_id, and the monetary cost on usage
+//! updates, and skips default-valued fields. Bit-equality would fail but the
+//! fields both sides carry must match. The one _meta we do emit is a tool-call
+//! duration under the acpx namespace, which a peer reads as a key rather than
+//! a root field. Each variant is tested in both directions, ACP to ours and
+//! ours to ACP.
 //!
 //! The SDK reorganized its schema types under schema::v1 in the 2.0 release;
 //! the v1 module is the stable wire this gate targets.
@@ -314,6 +316,65 @@ fn test_ours_acp_tool_update() {
         }
         _ => panic!("expected ToolCallUpdate"),
     }
+}
+
+/// The raw tool name our call carries sits in a key the official peer does not
+/// model. Decoding our call into the peer must still succeed because it ignores
+/// unknown keys, and decoding a peer call that omits the name into ours leaves
+/// the name unset rather than failing.
+#[test]
+fn test_tool_call_name_crosses() {
+    let ours = OurSessionUpdate::ToolCall(OurToolCall::new("toolu_1", "Run: ls").name("bash"));
+    // The name is an extension the peer does not model, so the discriminating
+    // check is the wire JSON: ours must serialize the raw tool name, and a
+    // payload carrying it must decode back with the name intact.
+    let wire = serde_json::to_value(&ours).expect("serialize ours");
+    assert_eq!(wire["name"], serde_json::json!("bash"), "{wire}");
+    let decoded: OurSessionUpdate = serde_json::from_value(wire).expect("decode back");
+    let OurSessionUpdate::ToolCall(call) = decoded else {
+        panic!("expected ToolCall");
+    };
+    assert_eq!(call.name.as_deref(), Some("bash"), "name survives the wire");
+    // The peer still decodes our frame: it ignores the unknown name key.
+    let acp_val = ours_to_acp(&ours);
+    let SessionUpdate::ToolCall(peer) = acp_val else {
+        panic!("expected ToolCall");
+    };
+    assert_eq!(peer.title, "Run: ls", "title survives the peer decode");
+    // A peer call models no name, so decoding it into ours leaves the name
+    // unset rather than inventing one.
+    let peer_call = SessionUpdate::ToolCall(ToolCall::new(ToolCallId::new("toolu_2"), "Read src"));
+    let OurSessionUpdate::ToolCall(call) = acp_to_ours(&peer_call) else {
+        panic!("expected ToolCall");
+    };
+    assert_eq!(call.name, None, "peer call carries no name");
+}
+
+/// The duration we record on a completion update rides _meta, a key the
+/// official peer does not model. The peer decodes our update without tripping
+/// on the extra metadata, and each side keeps the status it depends on.
+#[test]
+fn test_duration_meta_crosses() {
+    let ours = OurSessionUpdate::ToolCallUpdate(
+        OurToolCallUpdate::new(
+            "toolu_1",
+            OurToolCallUpdateFields::new().status(OurToolCallStatus::Completed),
+        )
+        .duration_ms(1250),
+    );
+    let acp_val = ours_to_acp(&ours);
+    let SessionUpdate::ToolCallUpdate(upd) = acp_val else {
+        panic!("expected ToolCallUpdate");
+    };
+    assert_eq!(upd.fields.status, Some(ToolCallStatus::Completed), "status");
+    // The peer preserves unknown _meta, so a strict client sees the duration
+    // under _meta.acpx rather than a nonstandard root field.
+    let root = serde_json::to_value(&upd).expect("serialize peer");
+    assert_eq!(root["_meta"]["acpx"]["durationMs"], serde_json::json!(1250));
+    assert!(
+        root.get("durationMs").is_none(),
+        "duration must not sit at the root: {root}"
+    );
 }
 
 // ---------------------------------------------------------------------------
