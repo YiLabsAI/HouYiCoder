@@ -218,7 +218,12 @@ pub struct BuildRunnerOptions {
 impl BuildRunnerOptions {
     /// Both stores on disk at the sid-keyed root when production persistence is opted in.
     pub fn disk(project: Option<String>, rule_store: Option<Arc<dyn RuleStore>>) -> Self {
-        Self::disk_at(session_log_root(), project, rule_store)
+        let mut opts = Self::disk_at(session_log_root(), project, rule_store);
+        // Production resolves the user home so user-level agent definitions
+        // and memory roots load. A test that isolates these passes None
+        // explicitly after calling disk_at.
+        opts.home = houyicoder_config::user_home_dir();
+        opts
     }
 
     /// The same preset at an explicit root, for a test isolating its session dir.

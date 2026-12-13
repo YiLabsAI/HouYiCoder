@@ -274,6 +274,10 @@ fn test_disk_options_construct_clean() {
         opts.descriptor_store.is_some(),
         "disk() must wire a descriptor store"
     );
+    assert!(
+        opts.home.is_some(),
+        "disk() must resolve the user home so user-level agent definitions load"
+    );
     let opts = BuildRunnerOptions::disk_at(temp_dir(), None, None);
     assert!(opts.backend.is_some(), "disk_at() must wire a backend");
     assert!(
