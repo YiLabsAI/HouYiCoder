@@ -227,6 +227,17 @@ fn test_help_after_separator() {
     );
 }
 
+/// A combined short cluster whose last character takes a value (-am) also
+/// consumes the next argument, so a help flag after it is a message value.
+#[test]
+fn test_cluster_help_inside_message() {
+    let args: Vec<String> = ["-am", "--help"].iter().map(|s| s.to_string()).collect();
+    assert!(
+        !git_prints_help(&args),
+        "a help flag after -am is the message value, not a help request"
+    );
+}
+
 /// A real help flag is still detected.
 #[test]
 fn test_help_flag_detected() {

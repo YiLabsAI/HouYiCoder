@@ -4,6 +4,7 @@
 
 use std::fs::remove_file;
 use std::io::{Error, ErrorKind, Result};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
@@ -50,9 +51,24 @@ pub fn bind_session(sessions_dir: &Path, session_id: &str) -> Result<LocalListen
 }
 
 /// The endpoint a session listens on: a socket file inside the session
-/// directory.
+/// directory. A path over the platform's Unix-domain socket limit is refused
+/// with a readable error rather than left to the bind call, which reports a
+/// bare pathname-too-long.
 pub fn session_endpoint(sessions_dir: &Path, session_id: &str) -> Result<String> {
+    // sockaddr_un.sun_path is 104 bytes on macOS and 108 on Linux, including
+    // the terminating NUL. The smaller bound is safe on both.
+    const MAX_SOCKET_PATH_BYTES: usize = 103;
     let path = sessions_dir.join(format!("{session_id}.sock"));
+    let len = path.as_os_str().as_bytes().len();
+    if len > MAX_SOCKET_PATH_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "the detached socket path is {len} bytes, over the {MAX_SOCKET_PATH_BYTES}-byte platform limit: {}. Point the runtime override at a shorter directory.",
+                path.display()
+            ),
+        ));
+    }
     path.into_os_string().into_string().map_err(|_| {
         Error::new(
             ErrorKind::InvalidInput,

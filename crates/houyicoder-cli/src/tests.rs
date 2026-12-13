@@ -5,6 +5,7 @@
 
 use super::*;
 
+use crate::cli_args::{LspCommand, McpCommand};
 use std::env::temp_dir;
 use std::fs::{create_dir_all, remove_dir_all};
 use std::path::PathBuf;
@@ -178,10 +179,98 @@ fn test_parse_version_long() {
     assert!(matches!(cmd, CliCommand::Version));
 }
 
+/// Non-session commands skip the diagnostic sink, so they leave no log file;
+/// every session command installs it.
+#[test]
+fn test_non_session_skips_sink() {
+    let skip = [
+        CliCommand::Help,
+        CliCommand::Version,
+        CliCommand::Ps,
+        CliCommand::Cleanup {
+            apply: false,
+            verbose: false,
+            yes: false,
+        },
+        CliCommand::Mcp {
+            action: McpCommand::List,
+        },
+        CliCommand::Lsp {
+            action: LspCommand::List,
+        },
+    ];
+    for cmd in skip {
+        assert!(
+            !crate::needs_diagnostic_sink(&cmd),
+            "{cmd:?} must skip the diagnostic sink"
+        );
+    }
+    let sessions = [
+        CliCommand::Tui {
+            project: None,
+            model: None,
+            no_sandbox: false,
+        },
+        CliCommand::Acp {
+            project: None,
+            model: None,
+            no_sandbox: false,
+        },
+        CliCommand::Serve {
+            project: None,
+            endpoint: None,
+            model: None,
+            no_sandbox: false,
+        },
+        CliCommand::Attach {
+            endpoint: None,
+            session: "sid".into(),
+            acp: false,
+        },
+        CliCommand::Resume {
+            value: "sid".into(),
+            project: None,
+            fork: false,
+            no_sandbox: false,
+        },
+        CliCommand::Continue {
+            project: None,
+            fork: false,
+            no_sandbox: false,
+        },
+    ];
+    for cmd in sessions {
+        assert!(
+            crate::needs_diagnostic_sink(&cmd),
+            "{cmd:?} must install the diagnostic sink"
+        );
+    }
+}
+
 #[test]
 fn test_parse_version_short() {
     let cmd = parse_args(vec!["-V".into()]).expect("must parse");
     assert!(matches!(cmd, CliCommand::Version));
+}
+
+/// A version flag is parsed at its position, so an option operand or a
+/// trailing unknown flag is not swallowed as a version request.
+#[test]
+fn test_version_not_hijacked() {
+    let resumed = parse_args(vec!["--resume".into(), "-V".into()]).expect("must parse");
+    assert!(
+        matches!(resumed, CliCommand::Resume { value, .. } if value == "-V"),
+        "-V is the --resume operand, not a version request"
+    );
+    let projected = parse_args(vec!["--project".into(), "--version".into()]).expect("must parse");
+    assert!(
+        matches!(projected, CliCommand::Tui { project: Some(p), .. } if p == "--version"),
+        "--version is the --project operand, not a version request"
+    );
+    assert!(
+        parse_args(vec!["--version".into(), "--bogus".into()]).is_err(),
+        "a trailing unknown flag after --version must error"
+    );
 }
 
 // ── parse_args: error paths ───────────────────────────────────────

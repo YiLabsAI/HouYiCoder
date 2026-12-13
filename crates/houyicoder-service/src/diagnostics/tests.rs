@@ -191,3 +191,53 @@ fn test_record_panic_appends() {
     }
     drop(remove_dir_all(&dir));
 }
+
+/// The lazy sink creates no directory or file at install time; only the
+/// first event at an enabled level opens the file, and each line carries the
+/// process id.
+#[test]
+fn test_lazy_sink_opens() {
+    let dir = temp_dir("lazy");
+    let path = dir.join("logs").join("debug.log");
+    let (subscriber, handle) = build_lazy(path.clone());
+    assert!(
+        !path.exists(),
+        "the log file must not exist before an enabled event"
+    );
+    assert!(
+        !path.parent().expect("log parent").exists(),
+        "the log directory must not exist before an enabled event"
+    );
+    with_default(subscriber, || {
+        handle.set_level(LevelFilter::DEBUG).expect("level change");
+        tracing::debug!("lazy sink first event");
+    });
+    assert!(path.exists(), "the first event creates the log file");
+    let content = read_to_string(&path).expect("read the log");
+    assert!(content.contains("lazy sink first event"));
+    let prefix = format!("[pid {}] ", id());
+    assert!(
+        content.starts_with(&prefix),
+        "the line starts with its process id: {content}"
+    );
+    drop(remove_dir_all(&dir));
+}
+
+/// A sink whose file cannot be opened records the error so /debug can report
+/// it, instead of silently dropping every event.
+#[test]
+fn test_sink_error_recorded() {
+    let dir = temp_dir("sink-error");
+    let path = dir.join("as-dir");
+    create_dir_all(&path).expect("make a directory at the log path");
+    let (subscriber, handle) = build_lazy(path);
+    with_default(subscriber, || {
+        handle.set_level(LevelFilter::DEBUG).expect("level change");
+        tracing::debug!("cannot write");
+    });
+    assert!(
+        sink_error().is_some(),
+        "an unwritable sink records its error"
+    );
+    drop(remove_dir_all(&dir));
+}

@@ -5,7 +5,6 @@
 //! conventional dir sits under the per-user runtime dir when that is set, and
 //! falls back to a sessions subdir of the user home.
 
-use std::env::temp_dir;
 use std::env::var_os;
 use std::error::Error;
 use std::fs::read_dir;
@@ -21,6 +20,7 @@ use std::process::id;
 use std::thread::spawn;
 
 use houyicoder_api::path::home_directory;
+use houyicoder_config::AppPaths;
 use houyicoder_platform::ipc;
 use houyicoder_platform::process;
 
@@ -33,24 +33,21 @@ const ENV_HOUYICODER_RUNTIME_DIR: &str = "HOUYICODER_RUNTIME_DIR";
 /// pidfiles live. Created owner-only on first use; never silently uses a
 /// shared world location.
 ///
-/// The runtime override sits above the standard per-user runtime dir so a
-/// test can point every endpoint and pidfile at its own temp directory: the
-/// tests that drive cleanup and listing must not touch the real home, where
-/// a cleanup pass would delete files the user placed there.
-///
-/// The home fallback joins the run directory under the dotted configuration
-/// directory the rest of the per-user state uses, separating runtime
-/// endpoints from session logs.
+/// The resolved AppPaths runtime directory is preferred, so the config-home
+/// and runtime overrides apply. A process with no resolvable root honors the
+/// explicit runtime override, then the home-derived run directory; it never
+/// falls back to a shared temp directory.
 pub fn runtime_dir() -> PathBuf {
-    let base = var_os(ENV_HOUYICODER_RUNTIME_DIR)
-        .or_else(|| var_os("XDG_RUNTIME_DIR"))
-        .map(PathBuf::from);
-    let dir = match base {
-        Some(runtime) => runtime.join("houyicoder"),
+    if let Ok(paths) = AppPaths::resolve() {
+        let dir = paths.runtime();
+        drop(ipc::create_owner_only_dir(&dir));
+        return dir;
+    }
+    let dir = match var_os(ENV_HOUYICODER_RUNTIME_DIR).or_else(|| var_os("XDG_RUNTIME_DIR")) {
+        Some(runtime) => PathBuf::from(runtime).join("houyicoder"),
         None => home_directory()
-            .unwrap_or_else(temp_dir)
-            .join(".houyicoder")
-            .join("run"),
+            .map(|home| home.join(".houyicoder").join("run"))
+            .unwrap_or_default(),
     };
     drop(ipc::create_owner_only_dir(&dir));
     dir
@@ -163,7 +160,41 @@ pub fn cleanup_stale() -> usize {
         drop(remove_file(session_pidfile(&s.id)));
         reaped += 1;
     }
-    reaped
+    reaped + cleanup_legacy_sessions()
+}
+
+/// Remove dead pid and endpoint sidecars an older layout left in the sessions
+/// directory. The sid-keyed session log subdirectories are untouched: only the
+/// flat pid and endpoint sidecars are considered. Best-effort; a remove
+/// failure leaves the file for the next pass.
+fn cleanup_legacy_sessions() -> usize {
+    let Ok(paths) = AppPaths::resolve() else {
+        return 0;
+    };
+    let dir = paths.sessions();
+    let Ok(entries) = read_dir(&dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(id) = name.strip_suffix(".pid") else {
+            continue;
+        };
+        let pid = read_to_string(entry.path())
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        if pid.map(process::alive).unwrap_or(false) {
+            continue;
+        }
+        drop(remove_file(entry.path()));
+        drop(remove_file(dir.join(format!("{id}.endpoint"))));
+        removed += 1;
+    }
+    removed
 }
 
 /// Bridge an external ACP client on stdio to a detached host's endpoint.

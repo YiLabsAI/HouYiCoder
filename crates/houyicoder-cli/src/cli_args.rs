@@ -150,6 +150,7 @@ struct Flags {
     model: Option<String>,
     no_sandbox: bool,
     serve: Option<Option<String>>,
+    version: bool,
 }
 
 fn parse_flag(iter: &mut IntoIter<String>, arg: &str, flags: &mut Flags) -> Result<bool, String> {
@@ -170,6 +171,11 @@ fn parse_flag(iter: &mut IntoIter<String>, arg: &str, flags: &mut Flags) -> Resu
         flags.serve = Some(Some(endpoint));
     } else if arg == "-h" || arg == "--help" {
         return Ok(false);
+    } else if arg == "-V" || arg == "--version" {
+        // Parsed positionally like help, so an option operand such as
+        // --resume -V is consumed as the option's value, not read as a
+        // version request, and a trailing unknown flag still errors.
+        flags.version = true;
     } else if arg == "--resume" {
         flags.resume = Some(
             iter.next()
@@ -198,6 +204,9 @@ fn validate_and_build(flags: Flags) -> Result<CliCommand, String> {
         return Err(
             "--model is for a fresh session; a resumed session restores its own model".into(),
         );
+    }
+    if flags.version {
+        return Ok(CliCommand::Version);
     }
     if let Some(value) = flags.resume {
         return Ok(CliCommand::Resume {
@@ -550,10 +559,6 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<CliCommand, String> {
     let mut rest: Vec<String> = first.into_iter().collect();
     rest.extend(iter);
 
-    if rest.iter().any(|a| a == "--version" || a == "-V") {
-        return Ok(CliCommand::Version);
-    }
-
     let mut iter = rest.into_iter();
 
     let mut flags = Flags {
@@ -565,6 +570,7 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<CliCommand, String> {
         model: None,
         no_sandbox: false,
         serve: None,
+        version: false,
     };
 
     while let Some(arg) = iter.next() {
@@ -578,7 +584,8 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<CliCommand, String> {
 /// Usage help text printed to stderr on -h / --help.
 pub(crate) fn print_help() {
     eprintln!(
-        "houyi [--project <path>] [--model <id>] [--no-sandbox] [--acp | --detached | --serve <endpoint> | --resume <file|sid> | --continue]\n  --project <path>   sandbox workspace = <path>\n  --model <id>      run with this model id for the session (overrides settings.json; fresh sessions only — a resumed session restores its own model)\n  --no-sandbox      run without operating system sandbox fence\n  --acp             launch the ACP server over stdio instead of the TUI\n  --detached        run detached: bind the conventional per-user endpoint\n                    (prints session_id + pid to stderr); ps lists sessions.\n  --serve <endpoint>  run detached at a custom endpoint (ps uses the\n                    conventional dir, so prefer --detached for discoverability).\n  --resume <file>   resume from an exported transcript file (one-time bootstrap).\n  --resume <sid>   resume a session already on disk by its session id.\n  -c, --continue    resume the most-recently-active session (no sid needed).\n  --fork-session    with --resume/--continue: mint a new sid seeded from the\n                    source so the original is untouched (non-destructive branch).\n  -V, --version     print the version and exit\n  attach <endpoint> <session_id>  connect a TUI to a detached session\n  ps                             list detached session ids + pids (kill <pid> to stop)\n  cleanup [--apply] [--verbose] [--yes]
+        "houyi [--project <path>] [--model <id>] [--no-sandbox] [--acp | --detached | --serve <endpoint> | --resume <file|sid> | --continue]\n  --project <path>   sandbox workspace = <path>\n  --model <id>      run with this model id for the session (overrides settings.json; fresh sessions only — a resumed session restores its own model)\n  --no-sandbox      run without operating system sandbox fence\n  --acp             launch the ACP server over stdio instead of the TUI\n  --detached        run detached: bind the conventional per-user endpoint\n                    (prints session_id + pid to stderr); ps lists sessions.\n  --serve <endpoint>  run detached at a custom endpoint (ps uses the\n                    conventional dir, so prefer --detached for discoverability).\n  --resume <file>   resume from an exported transcript file (one-time bootstrap).\n  --resume <sid>   resume a session already on disk by its session id.\n  -c, --continue    resume the most-recently-active session (no sid needed).\n  --fork-session    with --resume/--continue: mint a new sid seeded from the\n                    source so the original is untouched (non-destructive branch).\n  -V, --version     print the version and exit\n  attach <session_id>            connect a TUI to a detached session
+  attach <endpoint> <session_id>  connect through an explicit endpoint\n  ps                             list detached session ids + pids (kill <pid> to stop)\n  cleanup [--apply] [--verbose] [--yes]
                    review (or --apply to execute) the prune plan; --verbose lists
                    every entry; --yes skips the prompt (non-interactive)\n  mcp list\n  mcp add <name> [--project] (--url <url> | -- <command> [args...])\n  mcp remove <name> [--project]\n  mcp doctor\n                   manage the external tool servers: list what the scopes\n                   resolve to, add or remove an entry, or probe the enabled\n                   ones with a real handshake\n  lsp list\n  lsp add <name> [--project] --ext <suffix>=<language> [--ext ...] -- <command> [args...]\n  lsp remove <name> [--project]\n  lsp doctor\n                   manage the language servers: list what the scopes resolve\n                   to, add or remove an entry, or launch the enabled ones\n                   with a real handshake"
     );

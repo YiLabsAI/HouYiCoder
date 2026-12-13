@@ -32,11 +32,11 @@ use std::fs::OpenOptions;
 use std::fs::create_dir_all;
 #[cfg(test)]
 use std::fs::remove_dir_all;
+use std::io;
 use std::io::Write;
 use std::panic::PanicHookInfo;
 use std::path::Path;
 use std::path::PathBuf;
-#[cfg(test)]
 use std::process::id;
 use std::sync::Mutex;
 use std::sync::OnceLock;
@@ -44,6 +44,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::subscriber::set_global_default;
 use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::reload::Layer;
 use tracing_subscriber::{Registry, fmt, reload};
@@ -58,13 +59,14 @@ use tracing_subscriber::{Registry, fmt, reload};
 /// than silently succeeding.
 static HANDLE: OnceLock<Option<DiagnosticsHandle>> = OnceLock::new();
 
-/// Why installing the diagnostic sink failed. Creating the file is the only
-/// fallible step a caller can act on; a second install is a wiring mistake
-/// rather than a runtime condition, but it is reported rather than ignored
-/// so a composition root cannot silently end up with two sinks.
+/// Why installing the diagnostic sink failed. Install is filesystem-free: the
+/// log file opens lazily on the first written event, so the only failure a
+/// caller can hit at install is a second install. The File variant remains for
+/// the test-only eager open helper.
 #[derive(Debug)]
 pub enum InstallError {
-    /// The log file could not be created at the requested path.
+    /// The log file could not be created at the requested path (the test-only
+    /// eager open helper reports this; install does not).
     File(std::io::Error),
     /// A global subscriber was already installed in this process.
     AlreadyInstalled,
@@ -119,6 +121,7 @@ impl DiagnosticsHandle {
     }
 }
 
+#[cfg(test)]
 fn open_log_file(path: &Path) -> Result<File, InstallError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -130,6 +133,106 @@ fn open_log_file(path: &Path) -> Result<File, InstallError> {
         .append(true)
         .open(path)
         .map_err(InstallError::File)
+}
+
+/// The first failure the sink hit opening or writing its file. Stored so a
+/// caller can report that the log is unusable instead of believing the level
+/// change took effect. None until a write fails.
+static SINK_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn record_sink_error(message: String) {
+    let slot = SINK_ERROR.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock()
+        && guard.is_none()
+    {
+        *guard = Some(message);
+    }
+}
+
+/// The first error the diagnostic sink hit, if any. /debug reads this so a
+/// user is told the log is unwritable rather than shown a path that never
+/// receives an event.
+pub fn sink_error() -> Option<String> {
+    SINK_ERROR
+        .get()
+        .and_then(|slot| slot.lock().ok())
+        .and_then(|guard| guard.clone())
+}
+
+/// A log destination that opens its file on the first written event rather
+/// than at install time. The directory and file are created lazily, so a
+/// process that never enables the debug level leaves the filesystem
+/// untouched. Each event line carries the writing process id, so a log shared
+/// by concurrent processes can be attributed. A record is assembled into one
+/// buffer and written with a single append so two processes cannot interleave
+/// a prefix and a body.
+struct LazyLogFile {
+    path: PathBuf,
+    file: Mutex<Option<File>>,
+}
+
+impl LazyLogFile {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            file: Mutex::new(None),
+        }
+    }
+
+    fn write_event(&self, buf: &[u8]) -> io::Result<usize> {
+        let result = self.write_record(buf);
+        if let Err(e) = &result {
+            record_sink_error(e.to_string());
+        }
+        result
+    }
+
+    fn write_record(&self, buf: &[u8]) -> io::Result<usize> {
+        let mut guard = self
+            .file
+            .lock()
+            .map_err(|_| io::Error::other("diagnostic sink lock poisoned"))?;
+        if guard.is_none() {
+            if let Some(parent) = self.path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                create_dir_all(parent)?;
+            }
+            let file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?;
+            *guard = Some(file);
+        }
+        let Some(file) = guard.as_mut() else {
+            return Err(io::Error::other("diagnostic sink file missing"));
+        };
+        let mut line = Vec::with_capacity(buf.len() + 24);
+        write!(line, "[pid {}] ", id())?;
+        line.extend_from_slice(buf);
+        file.write_all(&line)?;
+        Ok(buf.len())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LazyLogFile {
+    type Writer = LazyLogWriter<'a>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LazyLogWriter(self)
+    }
+}
+
+struct LazyLogWriter<'a>(&'a LazyLogFile);
+
+impl Write for LazyLogWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write_event(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Compose the subscriber and its control handle, without claiming the
@@ -144,6 +247,7 @@ fn open_log_file(path: &Path) -> Result<File, InstallError> {
 /// Starts disabled, so a normal run pays a filter check per call site and no
 /// formatting. ANSI colouring is off because the destination is a file read
 /// with a pager or a grep, where escape sequences are noise.
+#[cfg(test)]
 fn build(
     file: File,
     path: PathBuf,
@@ -171,10 +275,34 @@ fn build(
     )
 }
 
+/// Compose the subscriber with a lazy file destination. The file is not
+/// opened here, so install never creates a directory or an empty log.
+fn build_lazy(
+    path: PathBuf,
+) -> (
+    impl tracing::Subscriber + Send + Sync + 'static,
+    DiagnosticsHandle,
+) {
+    let (filter, handle) = Layer::new(Targets::new().with_default(LevelFilter::OFF));
+    let subscriber = tracing_subscriber::registry().with(filter).with(
+        fmt::layer()
+            .with_writer(LazyLogFile::new(path.clone()))
+            .with_ansi(false),
+    );
+    (
+        subscriber,
+        DiagnosticsHandle {
+            inner: handle,
+            path,
+        },
+    )
+}
+
 /// Install the process-wide diagnostic sink, writing to path, and return the
-/// handle that changes its level later.
+/// handle that changes its level later. The file is opened lazily on the
+/// first event, so a process that never enables the level leaves no file.
 pub fn install(path: &Path) -> Result<DiagnosticsHandle, InstallError> {
-    let (subscriber, handle) = build(open_log_file(path)?, path.to_path_buf());
+    let (subscriber, handle) = build_lazy(path.to_path_buf());
     set_global_default(subscriber).map_err(|_| InstallError::AlreadyInstalled)?;
     // Store the handle for callers that did not receive it directly (the
     // composition root's start_local_server reads it via handle()). set
@@ -235,10 +363,13 @@ pub fn record_panic(info: &PanicHookInfo<'_>) {
         .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
         .unwrap_or_else(|| "unknown location".to_string());
     let backtrace = Backtrace::capture();
-    drop(writeln!(
-        file,
-        "[{now}] FATAL panic in thread '{thread_name}' at {location}: {payload}\n{backtrace}"
-    ));
+    // One contiguous write so a panic record cannot be split by a concurrent
+    // writer appending an event line.
+    let record = format!(
+        "[pid {}] [{now}] FATAL panic in thread '{thread_name}' at {location}: {payload}\n{backtrace}\n",
+        id()
+    );
+    drop(file.write_all(record.as_bytes()));
     drop(file.flush());
 }
 

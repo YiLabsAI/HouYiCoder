@@ -57,6 +57,7 @@ pub(crate) use cli_args::{CliCommand, parse_args, print_help};
 pub(crate) use composition::{
     AssembledSession, assemble_bundle, build_bundle, build_bundle_for_resume,
 };
+use houyicoder_config::AppPaths;
 pub(crate) use local_host::{HostLease, HostLeaseScope, HostLeaseSlot, LeaseScopeGuard};
 
 use crate::session::admission::{admit_existing_sid, continue_target, unavailable_lines};
@@ -92,6 +93,20 @@ use houyicoder_tui::app::run_with_runner;
 use std::process::id;
 use tokio::runtime::Builder;
 
+/// Whether a command runs a session and therefore needs the diagnostic sink.
+/// Non-session commands print text and exit, so they leave no log behind.
+fn needs_diagnostic_sink(cmd: &CliCommand) -> bool {
+    !matches!(
+        cmd,
+        CliCommand::Help
+            | CliCommand::Version
+            | CliCommand::Ps
+            | CliCommand::Cleanup { .. }
+            | CliCommand::Mcp { .. }
+            | CliCommand::Lsp { .. }
+    )
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = match parse_args(args) {
@@ -104,13 +119,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if cmd.no_sandbox() {
         houyicoder_service::set_unfenced(true);
     }
-    // Short commands that print text and exit skip the diagnostic sink so
-    // they never create a log file or directory.
-    let needs_sink = !matches!(cmd, CliCommand::Help | CliCommand::Version);
+    // Non-session commands print text and exit, so they skip the diagnostic
+    // sink and never create a log file or directory.
+    let needs_sink = needs_diagnostic_sink(&cmd);
     if needs_sink {
-        let log_path = houyicoder_config::config_home()
-            .join("logs")
-            .join("debug.log");
+        let logs = AppPaths::resolve()
+            .map(|paths| paths.logs())
+            .unwrap_or_else(|_| houyicoder_config::config_home().join("logs"));
+        let log_path = logs.join("debug.log");
         if let Err(e) = install(&log_path) {
             eprintln!("warning: could not install the diagnostic sink: {e}");
         }

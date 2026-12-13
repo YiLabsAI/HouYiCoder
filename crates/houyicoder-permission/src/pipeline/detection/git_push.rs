@@ -120,8 +120,21 @@ fn option_takes_next_value(arg: &str) -> bool {
     if arg.contains('=') {
         return false;
     }
-    if arg.len() == 2 && matches!(arg, "-o" | "-m" | "-C" | "-S" | "-c" | "-F" | "-t") {
-        return true;
+    // A short option cluster (-am, -amF) consumes the next argument only when
+    // the first value-taking character is the last one; characters after it
+    // are its glued value, so the next argument is a positional.
+    if let Some(cluster) = arg.strip_prefix('-') {
+        if cluster.is_empty() || cluster.starts_with('-') {
+            // A long option or a bare dash is handled below.
+        } else {
+            const VALUE_SHORT: &str = "omcCSFt";
+            for (i, c) in cluster.char_indices() {
+                if VALUE_SHORT.contains(c) {
+                    return i == cluster.len() - 1;
+                }
+            }
+            return false;
+        }
     }
     long_option_matches(arg, "push-option")
         || long_option_matches(arg, "message")
