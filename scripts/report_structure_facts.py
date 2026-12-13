@@ -45,8 +45,10 @@ from rules.identifiers import (  # noqa: E402
     DECL_RE as _DECL_RE,
     declared_names as _declared_names,
     identifier_words as _identifier_words,
+    restricted_hits,
 )
 from rules.paths import TEST_IGNORE_GLOBS, is_test_file, rs_source_files  # noqa: E402
+from rules.vocabulary import CANON_WORDS  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -318,15 +320,16 @@ def module_dead_code_ratchet() -> dict:
 
 def new_word_introductions() -> dict:
     """Identifiers introduced by the current change (working tree vs the dev
-    merge-base) whose words are NOT in the repo's existing vocabulary.
+    merge-base) whose words are NOT in the repo's vocabulary or the standard
+    systems canon.
 
-    The codebase IS the glossary -- no separate word list to maintain, so it
-    cannot drift (a stored glossary is a second copy of knowledge that always
-    falls behind). A "new word" is a signal, not a verdict: review asks
-    "new concept (accept) or synonym of an existing word (use the existing
-    one)?" -- dotdot vs traversal is the canonical case. Only flags INCREMENT
-    naming; the 8 existing synonym families (fence/containment/boundary ...)
-    are backlogged design decisions for L4, out of scope here.
+    The codebase IS the glossary, and the canon (rules.vocabulary) is the floor
+    of standard systems terms every reviewer already knows. A word absent from
+    both is a signal, not a verdict: review asks "new concept (accept) or
+    synonym of an existing word (use the existing one)?" -- dotdot vs traversal
+    is the canonical case. Restricted words (lease, fence, fold, and so on) are
+    surfaced separately so the reviewer records their contract in the naming
+    audit rather than stitching a synonym to silence the detector.
 
     impl + let are excluded (impl names an existing trait; let locals are
     noise). Words of len < 2 or pure-numeric are dropped.
@@ -341,7 +344,8 @@ def new_word_introductions() -> dict:
     if not base:
         base = "HEAD"
     # Vocabulary: words in declarations at the base tree (the codebase before
-    # this change). git grep over the base ref + the crates pathspec.
+    # this change) plus the standard canon. git grep over the base ref + the
+    # crates pathspec.
     try:
         head_grep = subprocess.run(
             ["git", "grep", "-h", "-I", "-P", _DECL_RE.pattern, base, "--", "crates"],
@@ -349,20 +353,25 @@ def new_word_introductions() -> dict:
         ).stdout
     except (OSError, subprocess.SubprocessError, subprocess.TimeoutExpired):
         head_grep = ""
-    vocab: set[str] = set()
+    vocab: set[str] = set(CANON_WORDS)
+    base_words: set[str] = set()
     for name in _declared_names(head_grep):
-        vocab.update(_identifier_words(name))
+        words = _identifier_words(name)
+        base_words.update(words)
+        vocab.update(words)
     # git grep -P can be unavailable (some builds lack PCRE: non-zero exit,
-    # empty stdout, no exception). Without this guard, vocab=0 flags every
-    # added identifier as "new" -- a report-only detector crying wolf gets
-    # ignored. Surface the failure; empty input is not an empty result.
-    if len(vocab) < 100:
+    # empty stdout, no exception). The canon floor keeps vocab above zero on
+    # its own, so the failure detector watches the base-tree word count
+    # instead: a base tree with no declarations means grep returned nothing,
+    # and without that guard every repo-specific word reads as unfamiliar.
+    if len(base_words) < 100:
         return {
             "base": base[:8],
             "vocab": len(vocab),
             "new": {},
-            "error": "vocabulary empty or tiny -- git grep -P unavailable "
-                     "or the base ref has no .rs declarations",
+            "restricted": {},
+            "error": "base-tree vocabulary empty or tiny -- git grep -P "
+                     "unavailable or the base ref has no .rs declarations",
         }
     # Added declarations in the working-tree diff vs base.
     try:
@@ -384,11 +393,20 @@ def new_word_introductions() -> dict:
             seen.add(name)
             ordered_added.append(name)
     new: dict[str, list[str]] = {}
+    restricted: dict[str, list[tuple[str, str]]] = {}
     for name in ordered_added:
         new_words = [w for w in _identifier_words(name) if w not in vocab]
         if new_words:
             new[name] = new_words
-    return {"base": base[:8], "vocab": len(vocab), "new": new}
+        hits = restricted_hits(name)
+        if hits:
+            restricted[name] = hits
+    return {
+        "base": base[:8],
+        "vocab": len(vocab),
+        "new": new,
+        "restricted": restricted,
+    }
 
 
 def main() -> int:
@@ -446,14 +464,23 @@ def main() -> int:
     print()
 
     # 6. New-word introductions (naming drift signal)
-    print(f"[New Words] (vocab {new_words['vocab']} at base {new_words['base']})")
+    print(f"[Unfamiliar Words] (vocab {new_words['vocab']} at base {new_words['base']})")
     if new_words.get("error"):
         print(f"  ERROR: {new_words['error']} -- detector unreliable, do not trust (none) below")
     elif new_words["new"]:
         for name, words in new_words["new"].items():
-            print(f"  {name}: new word(s) {', '.join(words)}")
+            print(f"  {name}: {', '.join(words)}")
     else:
-        print("  (none -- every introduced identifier's words are in the repo vocab)")
+        print("  (none)")
+    print()
+    # 6b. Restricted words in new declarations (require a naming-audit contract)
+    print("[Restricted Words] (record the contract in the naming audit)")
+    if new_words["restricted"]:
+        for name, hits in new_words["restricted"].items():
+            for word, contract in hits:
+                print(f"  {name}: {word} -- {contract}")
+    else:
+        print("  (none)")
     print()
 
     # 7. Module-level dead_code suppressions (blind-spot ratchet)
@@ -479,7 +506,9 @@ def main() -> int:
     if sup["without_reason"] > 0:
         triggers.append(f"suppression without-reason: {sup['without_reason']}")
     if new_words["new"]:
-        triggers.append(f"new naming words: {len(new_words['new'])}")
+        triggers.append(f"unfamiliar naming words: {len(new_words['new'])}")
+    if new_words["restricted"]:
+        triggers.append(f"restricted naming words: {len(new_words['restricted'])}")
     if mod_dead["delta"] > 0:
         triggers.append(f"module dead_code increase: +{mod_dead['delta']}")
 
@@ -494,7 +523,7 @@ def main() -> int:
         print("3. Cross-file duplication: see enum match sites + clone ratchet above")
         print("4. Reason truthfulness: see expect reasons above; verify per-function")
         print(f"5. Struct field count: see struct fields above; flag >{FIELD_WARN_THRESHOLD}/>{FIELD_REVIEW_THRESHOLD}")
-        print("6. Naming: see new words above; each is a new concept or a synonym of an existing word?")
+        print("6. Naming: see unfamiliar and restricted words above; each unfamiliar word is a new concept or a synonym of an existing one, and each restricted word records its contract in the naming audit.")
         print("7. Module dead_code: see files above; if a touched file has #![allow(dead_code)], is it still needed?")
     else:
         print("  (no triggers — deep review optional for this change)")

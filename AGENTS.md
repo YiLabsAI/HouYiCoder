@@ -92,10 +92,10 @@ change discovered only by dogfooding is a missing regression test.
 - **Reproducibility = control-plane-flow reproducible + snapshot-replay**,
   not literal re-run.
 - **Token is a first-class budget** — explicit, measured, cache-aware.
-- **Three surfaces, three questions.** Everything the terminal shows answers
+- **Three regions, three questions.** Everything the terminal shows answers
   exactly one of them, and that answer decides where it lives:
 
-  | Surface | Question | Properties |
+  | Region | Question | Properties |
   |---------|----------|------------|
   | transcript | what happened, and what is the current state of the work | permanent, scrolls, grows |
   | footer | what is happening right now that I may act on this second | pinned, budgeted, self-clearing |
@@ -116,7 +116,7 @@ change discovered only by dogfooding is a missing regression test.
      applies to their sum; each strip degrades full rows → one summary line →
      a status-bar count before the floor is breached. Queued input outranks
      agent progress: it is the user's own unsent content.
-  3. **An affordance degrades with its surface.** A per-row marker only
+  3. **An affordance degrades with its region.** A per-row marker only
      exists while rows do; a collapsed strip advertises the pane instead. The
      status bar, being the one row that never degrades, carries the count and
      the key hint whenever the footer holds anything live.
@@ -506,6 +506,17 @@ Choosing the delivery destination is a design decision, not a matter of taste:
   "mid-run" (ad-hoc; use during_run / concurrent), "wire-it", "the X
   thing". Name the CONCERN in domain terms a reader from any codebase
   recognizes.
+- The banned-jargon canon and the RFC 430 C-GETTER rule are machine-enforced.
+  scripts/rules/vocabulary.py is the single word source read by the commit
+  lint, the write-time hook, and scripts/check_identifier_words.py, which
+  gates new declarations against banned jargon and the get_, await_, _of, and
+  _for pseudo-getter shapes (standard idioms wait_for, search_for, size_of
+  stay).
+  scripts/report_structure_facts.py reports unfamiliar and restricted words
+  for the naming audit. New identifiers must use plain systems nouns and
+  verbs (Guard, Permit, Handle, Outcome, Fingerprint, resolve, acquire,
+  release); never mint, stamp, seam, pill, plumb, retire, nudge, heal,
+  ending, contact, surface, or coined participles.
 - No project-specific prefixes or codenames (e.g. `bug1_`, internal ids);
   describe the behavior.
 - Do not encode execution tier in names (no test_smoke_* / test_full_*);
