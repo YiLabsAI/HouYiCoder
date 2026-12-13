@@ -1415,7 +1415,7 @@ fn test_turn_list_other_boundaries() {
             TrajectoryRow::Turn(mk(
                 2,
                 TurnBoundary::Compacted(Box::new(CompactedBoundary {
-                    checkpoint_id: "ck-1".into(),
+                    checkpoint_id: "01J9GS104V3YSESZ8SDQHB9HT1".into(),
                     pre_tokens: 128_000,
                     post_tokens: 32_000,
                     at_secs: 0,
@@ -1440,16 +1440,20 @@ fn test_turn_list_other_boundaries() {
         "the model switch is named: {text}"
     );
     assert!(
-        text.contains("context compacted 128k → 32k (checkpoint ck-1)"),
-        "the compaction names its checkpoint and what it reclaimed: {text}"
+        text.contains("context compacted 128k → 32k ·"),
+        "the compaction states what it reclaimed: {text}"
+    );
+    assert!(
+        !text.contains("checkpoint"),
+        "the index separator omits the internal checkpoint id: {text}"
     );
 }
 
 #[test]
 fn test_compaction_without_counts() {
     // A log written before the boundary carried token counts deserializes to
-    // zeroes. The row then names the checkpoint without a bracket, rather than
-    // printing a fold from nothing to nothing.
+    // zeroes. The separator then states the event and its age without a
+    // bracket, matching the sibling boundary lines.
     let mk = |n: usize, boundary: TurnBoundary| TrajectoryTurn {
         boundary_before: vec![boundary],
         tokens_in: Some(10),
@@ -1465,7 +1469,7 @@ fn test_compaction_without_counts() {
         ..view(vec![TrajectoryRow::Turn(mk(
             1,
             TurnBoundary::Compacted(Box::new(CompactedBoundary {
-                checkpoint_id: "ck-1".into(),
+                checkpoint_id: "01J9GS104V3YSESZ8SDQHB9HT1".into(),
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
@@ -1485,8 +1489,12 @@ fn test_compaction_without_counts() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        text.contains("context compacted (checkpoint ck-1)"),
-        "an old boundary keeps its checkpoint label: {text}"
+        text.contains("context compacted ·"),
+        "an old boundary states the compaction event: {text}"
+    );
+    assert!(
+        !text.contains("checkpoint"),
+        "the index separator omits the internal checkpoint id: {text}"
     );
     assert!(
         !text.contains("→"),
@@ -1675,14 +1683,14 @@ fn test_detail_header_compactions() {
     let mut t = fixtures::turn(8, "long build");
     t.compactions = vec![
         CompactedBoundary {
-            checkpoint_id: "ck-a".into(),
+            checkpoint_id: "01J9GS104V3YSESZ8SDQHB9HT1".into(),
             pre_tokens: 349_200,
             post_tokens: 10_600,
             at_secs: 0,
             count: 1,
         },
         CompactedBoundary {
-            checkpoint_id: "ck-b".into(),
+            checkpoint_id: "01J9GWFSW6TC3BX4V6ASRR55E2".into(),
             pre_tokens: 430_000,
             post_tokens: 4_300,
             at_secs: 0,
@@ -1718,7 +1726,7 @@ fn test_detail_header_compactions() {
 fn test_compacts_column() {
     let mut t = fixtures::turn(5, "compacted");
     t.compactions = vec![CompactedBoundary {
-        checkpoint_id: "ck-1".into(),
+        checkpoint_id: "01J9GS104V3YSESZ8SDQHB9HT1".into(),
         pre_tokens: 200_000,
         post_tokens: 8_000,
         at_secs: 0,
@@ -1769,7 +1777,7 @@ fn test_compacts_column() {
 fn test_compaction_record_states_fold() {
     let mut record = fixtures::record_of(
         TrajectoryRecordKind::Compaction,
-        Some("checkpoint ck-a · 349.2k → 10.6k\n\nfirst pass\nsecond line"),
+        Some("checkpoint 01J9GS104V3YSESZ8SDQHB9HT1 · 349.2k → 10.6k\n\nfirst pass\nsecond line"),
     );
     record.ordinal = 1;
     record.summary = "349.2k → 10.6k · first pass".into();
@@ -1788,7 +1796,7 @@ fn test_compaction_record_states_fold() {
         record_detail::draw_event_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), 0);
     let text: String = body.iter().map(|l| l.to_string()).collect();
     assert!(
-        text.contains("checkpoint ck-a"),
+        text.contains("checkpoint 01J9GS104V3YSESZ8SDQHB9HT1"),
         "the drill states the checkpoint: {text}"
     );
     assert!(
@@ -1817,14 +1825,14 @@ fn test_truncated_detail_keeps_compactions() {
     let mut row_turn = fixtures::turn(8, "wide");
     row_turn.compactions = vec![
         CompactedBoundary {
-            checkpoint_id: "ck-a".into(),
+            checkpoint_id: "01J9GS104V3YSESZ8SDQHB9HT1".into(),
             pre_tokens: 349_200,
             post_tokens: 10_600,
             at_secs: 0,
             count: 1,
         },
         CompactedBoundary {
-            checkpoint_id: "ck-b".into(),
+            checkpoint_id: "01J9GWFSW6TC3BX4V6ASRR55E2".into(),
             pre_tokens: 430_000,
             post_tokens: 4_300,
             at_secs: 0,
@@ -1840,21 +1848,24 @@ fn test_truncated_detail_keeps_compactions() {
         2,
         "the row's compactions are restored"
     );
-    assert_eq!(detail_turn.compactions[0].checkpoint_id, "ck-a");
+    assert_eq!(
+        detail_turn.compactions[0].checkpoint_id,
+        "01J9GS104V3YSESZ8SDQHB9HT1"
+    );
 
     // A detail turn that carries as many compactions as the row keeps its own
     // list: the row only fills a gap.
     let mut full = fixtures::turn(8, "wide");
     full.compactions = vec![
         CompactedBoundary {
-            checkpoint_id: "ck-x".into(),
+            checkpoint_id: "01J9HD3T60WKKZPK1CE47Y8EC3".into(),
             pre_tokens: 1,
             post_tokens: 0,
             at_secs: 0,
             count: 1,
         },
         CompactedBoundary {
-            checkpoint_id: "ck-y".into(),
+            checkpoint_id: "01J9HD3T60WKKZPK1CE47Y8EC4".into(),
             pre_tokens: 2,
             post_tokens: 0,
             at_secs: 0,
@@ -1867,5 +1878,8 @@ fn test_truncated_detail_keeps_compactions() {
         2,
         "a complete detail turn keeps its own list"
     );
-    assert_eq!(full.compactions[0].checkpoint_id, "ck-x");
+    assert_eq!(
+        full.compactions[0].checkpoint_id,
+        "01J9HD3T60WKKZPK1CE47Y8EC3"
+    );
 }

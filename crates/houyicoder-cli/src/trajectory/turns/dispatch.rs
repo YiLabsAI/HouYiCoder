@@ -56,11 +56,14 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             };
             if builder.is_open() && builder.step_active() {
                 builder.add_compaction(boundary.clone());
-                builder.pending_compaction = Some(boundary);
+                builder.pending_compaction = Some((boundary, true));
             } else {
+                if builder.is_open() {
+                    builder.pending_compaction = Some((boundary.clone(), false));
+                }
                 // Merge consecutive between-turn compactions into one
                 // separator so two manual compacts in one gap do not stack.
-                // Only truly adjacent events merge: a step that opened and
+                // Only truly adjacent events merge, so a step that opened and
                 // closed between them keeps each compaction its own line.
                 if previous_was_compaction
                     && let Some(TurnBoundary::Compacted(existing)) = pending_boundary.last_mut()

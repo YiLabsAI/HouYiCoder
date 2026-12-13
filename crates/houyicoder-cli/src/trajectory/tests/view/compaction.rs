@@ -284,14 +284,17 @@ fn test_summary_without_boundary() {
     assert_eq!(record.output.as_deref(), Some("orphan text"));
 }
 
-/// A between-turn compaction's summary is not numbered among the turn's folds:
-/// the row's compact count states the folds that ran inside the turn.
+/// A between-turn compaction's summary is not numbered among the turn's folds
+/// (the row's compact count states the folds that ran inside the turn), while
+/// its drill body still carries the full checkpoint id and token bracket.
 #[test]
 fn test_manual_compaction_unnumbered() {
+    let checkpoint = CheckpointId::new();
+    let checkpoint_id = checkpoint.to_string();
     let boundary = ev(
         120,
         SessionEvent::CompactionBoundary {
-            checkpoint: CheckpointId::new(),
+            checkpoint,
             pre_tokens: 300_000,
             post_tokens: 9_000,
         },
@@ -328,7 +331,12 @@ fn test_manual_compaction_unnumbered() {
         .find(|r| r.kind == TrajectoryRecordKind::Compaction)
         .expect("the summary folds into a compaction record");
     assert_eq!(record.ordinal, 0, "a manual compaction is not numbered");
-    assert_eq!(record.summary, "manual pass");
+    assert_eq!(record.summary, "300k → 9k · manual pass");
+    let output = record.output.as_deref().unwrap_or_default();
+    assert_eq!(
+        output,
+        format!("checkpoint {checkpoint_id} · 300k → 9k\n\nmanual pass")
+    );
 }
 
 /// An in-step boundary with no recorded counts states the bracket as unknown

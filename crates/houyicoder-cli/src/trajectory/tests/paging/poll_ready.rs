@@ -13,7 +13,7 @@ fn test_poll_reports_page_landed() {
         LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
     )));
     let sid = SessionId::new();
-    rt_block_on(store.append(SessionLogEntry {
+    append_blocking(store.append(SessionLogEntry {
         id: EventId::new(),
         session: sid,
         ts: 0,
@@ -49,7 +49,7 @@ fn test_poll_reports_page_landed() {
 }
 
 /// Run one append on a scratch runtime.
-fn rt_block_on(
+fn append_blocking(
     append: impl std::future::Future<
         Output = Result<houyicoder_context::EventId, houyicoder_context::ContextError>,
     >,

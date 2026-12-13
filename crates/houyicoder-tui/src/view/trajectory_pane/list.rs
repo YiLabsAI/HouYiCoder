@@ -46,8 +46,7 @@ fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
             };
             line(vec![sp(
                 format!(
-                    "  ── context compacted{count_prefix}{bracket} (checkpoint {}) · {} ──",
-                    b.checkpoint_id,
+                    "  ── context compacted{count_prefix}{bracket} · {} ──",
                     relative_time(now_secs, b.at_secs)
                 ),
                 Color::DarkGray,

@@ -84,8 +84,8 @@ pub(super) struct TurnBuilder {
     success: bool,
     /// Index of the open model record, so its fields attach to one row.
     open_model: Option<usize>,
-    /// A compaction awaiting its Summary record.
-    pub(super) pending_compaction: Option<CompactedBoundary>,
+    /// A compaction awaiting its Summary record, paired with whether it ran in-step.
+    pub(super) pending_compaction: Option<(CompactedBoundary, bool)>,
     /// Tool calls awaiting their result, keyed by call id.
     open_tools: HashMap<String, usize>,
     /// Delegations awaiting their return, keyed by child session id.
@@ -660,17 +660,16 @@ impl TurnBuilder {
         self.push(record);
     }
 
-    /// Append the record a compaction summary belongs to. A summary that follows
-    /// an in-step boundary carries that fold's token bracket and checkpoint and is
-    /// numbered among the turn's folds. A between-turn summary, or one from an old
-    /// log with no boundary, stands alone and is not numbered: the turn's count of
-    /// folds stays the count its row states.
+    /// Append the record a compaction summary belongs to. Both in-step and
+    /// between-turn boundaries attach their token bracket and checkpoint to the
+    /// drill body, while only an in-step fold is numbered among the turn's folds
+    /// so the timeline agrees with the row's compact count.
     pub(super) fn push_compaction_record(&mut self, text: &str, ts: u64) {
         self.touch(ts);
         let pending = self.pending_compaction.take();
         let bracket = pending
             .as_ref()
-            .map(|c| bracket_text(c.pre_tokens, c.post_tokens));
+            .map(|(c, _)| bracket_text(c.pre_tokens, c.post_tokens));
         let summary = bracket
             .as_ref()
             .map_or_else(|| text.to_string(), |b| format!("{b} · {text}"));
@@ -680,13 +679,13 @@ impl TurnBuilder {
             preview(&summary),
             ts,
         );
-        if pending.is_some() {
+        if pending.as_ref().is_some_and(|(_, in_step)| *in_step) {
             self.compaction_count += 1;
             record.ordinal = self.compaction_count;
         }
         if self.mode == FoldMode::Records {
             record.output = Some(match (&pending, &bracket) {
-                (Some(c), Some(b)) => {
+                (Some((c, _)), Some(b)) => {
                     format!("checkpoint {} · {b}\n\n{text}", c.checkpoint_id)
                 }
                 (_, Some(b)) => format!("{b}\n\n{text}"),
