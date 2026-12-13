@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,11 +21,17 @@ use houyicoder_api::skill::{
 use houyicoder_protocol::frontend::SlashCommand;
 use houyicoder_skill::definition::{SkillDefinition, SkillFamily, SkillProvenance, SkillSource};
 use houyicoder_skill::disclose::script_gate::detect_skill_scripts;
-use houyicoder_skill::lifecycle::{should_swap, watch_roots};
+use houyicoder_skill::lifecycle::{should_swap, watch_roots_at};
 use houyicoder_skill::{bundled, discover, invoke};
 
 /// The stable wire label for a discovery family, used for grouping in the
 /// skills pane without exposing authority identity or filesystem paths.
+/// The platform's administrator-installed skills root. Every consumer (scan,
+/// watch, sandbox grant, pane heading) resolves it here so they agree.
+pub(super) fn managed_skills_root() -> PathBuf {
+    houyicoder_platform::managed_config_dir().join("skills")
+}
+
 fn source_label(source: &SkillSource) -> &'static str {
     match source.family {
         SkillFamily::ClaudeEco => "claude_eco",
@@ -33,6 +39,7 @@ fn source_label(source: &SkillSource) -> &'static str {
         SkillFamily::Mcp => "mcp",
         SkillFamily::Houyi => match source.provenance {
             SkillProvenance::Managed => "managed",
+            SkillProvenance::Bundled => "bundled",
             SkillProvenance::UserHome => "user",
             SkillProvenance::Project { .. } => "project",
             SkillProvenance::Remote { .. } => "mcp",
@@ -48,7 +55,9 @@ fn to_api_source(source: &SkillSource) -> ApiSkillSource {
         SkillFamily::Mcp => ApiSkillFamily::Mcp,
     };
     let provenance = match &source.provenance {
-        SkillProvenance::Managed => ApiSkillProvenance::Managed,
+        // A compiled-in skill is host-managed for the wire; the display key
+        // distinguishes it as built-in.
+        SkillProvenance::Managed | SkillProvenance::Bundled => ApiSkillProvenance::Managed,
         SkillProvenance::UserHome => ApiSkillProvenance::UserHome,
         SkillProvenance::Project { root } => {
             ApiSkillProvenance::Project(ProjectIdentity::from_canonical_root(root))
@@ -65,7 +74,7 @@ fn to_api_source(source: &SkillSource) -> ApiSkillSource {
 /// stay behind workspace trust, and remote skills never register commands.
 fn skill_source_to_kind(source: &SkillSource) -> Option<HookSourceKind> {
     match source.provenance {
-        SkillProvenance::Managed => Some(HookSourceKind::Managed),
+        SkillProvenance::Managed | SkillProvenance::Bundled => Some(HookSourceKind::Managed),
         SkillProvenance::UserHome => Some(HookSourceKind::User),
         SkillProvenance::Project { .. } => Some(HookSourceKind::Project),
         SkillProvenance::Remote { .. } => None,
@@ -246,7 +255,7 @@ impl SkillRegistryImpl {
     /// and swap take the write lock.
     pub fn reload(&self, cwd: Option<&Path>, home: Option<&Path>) -> ReloadOutcome {
         let new = build_skillset(cwd, home, self.include_bundled);
-        let roots_readable = watch_roots(cwd, home)
+        let roots_readable = watch_roots_at(cwd, home, &managed_skills_root())
             .iter()
             .all(|(p, _)| fs::read_dir(p).is_ok());
         let mut set = self.write_set();
@@ -424,7 +433,18 @@ impl SkillRegistry for SkillRegistryImpl {
 /// hooks once (safeParse — malformed hooks yield empty, the skill still
 /// loads). Extracted so both initial discovery and reload build the same way.
 fn build_skillset(cwd: Option<&Path>, home: Option<&Path>, include_bundled: bool) -> SkillSet {
-    let mut skills: Vec<SkillDefinition> = discover::discover_skills(cwd, home)
+    build_skillset_at(cwd, home, include_bundled, &managed_skills_root())
+}
+
+/// Build the skillset with an explicit managed root, so a test can point it
+/// at a temporary directory.
+pub(super) fn build_skillset_at(
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+    include_bundled: bool,
+    managed: &Path,
+) -> SkillSet {
+    let mut skills: Vec<SkillDefinition> = discover::discover_skills_at(cwd, home, managed)
         .into_iter()
         .filter(|s| {
             if SlashCommand::is_reserved_skill_name(&s.name) {

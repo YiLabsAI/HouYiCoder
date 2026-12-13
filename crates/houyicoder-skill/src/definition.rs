@@ -24,6 +24,8 @@ pub enum SkillFamily {
 pub enum SkillProvenance {
     /// Host-managed installation.
     Managed,
+    /// Compiled into the binary, not read from disk.
+    Bundled,
     /// Installation below the user's home directory.
     UserHome,
     /// Installation associated with a canonical project root.

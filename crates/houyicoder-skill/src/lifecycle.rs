@@ -186,11 +186,20 @@ pub fn should_swap(old_len: usize, new_len: usize, roots_readable: bool) -> bool
 /// at either level is skipped (a brand-new workspace with no config
 /// directory is not covered until restart). Deduplicates by canonical path.
 pub fn watch_roots(cwd: Option<&Path>, home: Option<&Path>) -> Vec<(PathBuf, WatchDepth)> {
+    watch_roots_at(cwd, home, Path::new(MANAGED_DIR))
+}
+
+/// Watch roots with an explicit managed skills directory, so the composition
+/// root passes the platform's administrator-installed root.
+pub fn watch_roots_at(
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+    managed: &Path,
+) -> Vec<(PathBuf, WatchDepth)> {
     let mut out: Vec<(PathBuf, WatchDepth)> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
 
     // Managed path is itself a skills directory.
-    let managed = Path::new(MANAGED_DIR);
     if managed.is_dir() {
         push_root(&mut out, &mut seen, managed.to_path_buf(), WatchDepth::Deep);
     }

@@ -12,6 +12,30 @@ fn create_skill_md(dir: &Path, name: &str, description: &str) {
     .unwrap();
 }
 
+/// The explicit managed root is scanned and its skill reports the managed
+/// provenance, so a caller can point discovery at the platform root.
+#[test]
+fn test_discover_reads_managed_root() {
+    let tmp = temp_dir().join(format!("skill-managed-{}", id()));
+    let managed = tmp.join("managed");
+    create_skill_md(
+        &managed.join("admin-skill"),
+        "admin-skill",
+        "Installed by the administrator",
+    );
+    let found = discover_skills_at(None, None, &managed);
+    let skill = found
+        .iter()
+        .find(|s| s.name == "admin-skill")
+        .expect("the managed skill is discovered");
+    assert_eq!(
+        skill.source.provenance,
+        SkillProvenance::Managed,
+        "a managed-root skill reports the managed provenance"
+    );
+    drop(fs::remove_dir_all(&tmp));
+}
+
 #[test]
 fn test_discover_finds_skill() {
     let tmp = temp_dir().join(format!("skill-test-{}", id()));

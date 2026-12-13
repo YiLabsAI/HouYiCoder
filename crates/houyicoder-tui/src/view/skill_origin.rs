@@ -11,6 +11,7 @@
 use houyicoder_protocol::frontend::skills::SkillEntry;
 use ratatui::style::Style;
 use ratatui::text::Span;
+use std::path::MAIN_SEPARATOR;
 
 use crate::command::render::format_tokens;
 use crate::transcript::records::ContextSkillEntry;
@@ -26,12 +27,18 @@ struct OriginGroup {
     path: &'static str,
 }
 
-/// Origins in fixed precedence order, managed first. Rendering walks this
-/// order, so the group order is stable across snapshots. Every key the skill
-/// registry can report for a discovered skill has an entry: a key missing
-/// here would still render, but without the path that says where the skill
-/// sits on disk.
+/// Display order: compiled-in skills first, then the on-disk tiers. Rendering
+/// walks this order, so the group order is stable across snapshots. A
+/// compiled-in skill is the lowest discovery precedence (a disk skill of the
+/// same name shadows it), so it is grouped first as the fallback layer. Every
+/// key the skill registry can report has an entry: a key missing here would
+/// still render, but without the path that says where the skill sits.
 const ORIGIN_ORDER: &[OriginGroup] = &[
+    OriginGroup {
+        key: "bundled",
+        label: "Built-in",
+        path: "(compiled in)",
+    },
     OriginGroup {
         key: "managed",
         label: "Managed",
@@ -69,6 +76,16 @@ fn origin_group(origin: &str) -> Option<&'static OriginGroup> {
     ORIGIN_ORDER.iter().find(|g| g.key == origin)
 }
 
+/// The directory a group's skills are read from. The managed root is resolved
+/// per platform, so the heading names the directory discovery actually scans.
+fn origin_path(group: &OriginGroup) -> String {
+    if group.key == "managed" {
+        let dir = houyicoder_platform::managed_config_dir().join("skills");
+        return format!("{}{}", dir.display(), MAIN_SEPARATOR);
+    }
+    group.path.to_string()
+}
+
 /// The label for one origin key, falling back to the key itself so an origin
 /// outside this vocabulary still names itself.
 fn origin_label(origin: &str) -> &str {
@@ -87,7 +104,7 @@ pub(crate) fn heading_spans(
     let mut heading = vec![Span::styled(origin_label(origin).to_string(), label_style)];
     if let Some(group) = origin_group(origin) {
         heading.push(Span::raw(HEADING_SEPARATOR));
-        heading.push(Span::styled(group.path.to_string(), path_style));
+        heading.push(Span::styled(origin_path(group), path_style));
     }
     heading
 }
@@ -97,7 +114,7 @@ pub(crate) fn heading_spans(
 /// heading uses, so neither can name a group the other does not.
 pub(crate) fn heading_text(origin: &str) -> String {
     match origin_group(origin) {
-        Some(group) => format!("{}{}{}", group.label, HEADING_SEPARATOR, group.path),
+        Some(group) => format!("{}{}{}", group.label, HEADING_SEPARATOR, origin_path(group)),
         None => origin_label(origin).to_string(),
     }
 }

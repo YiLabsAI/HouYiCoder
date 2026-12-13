@@ -22,7 +22,7 @@ const BUNDLED_SPECS: &[(&str, &str)] =
 pub fn bundled_skills() -> Vec<SkillDefinition> {
     let mut out = Vec::with_capacity(BUNDLED_SPECS.len());
     for &(name, raw) in BUNDLED_SPECS {
-        let source = SkillSource::new(SkillFamily::Houyi, SkillProvenance::Managed);
+        let source = SkillSource::new(SkillFamily::Houyi, SkillProvenance::Bundled);
         if let Ok(def) = parse_skill_with_source(
             raw,
             name,

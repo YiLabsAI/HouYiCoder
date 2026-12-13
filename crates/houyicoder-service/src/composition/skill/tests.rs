@@ -793,7 +793,10 @@ fn test_bundled_skill_overridden() {
         .find(|s| s.descriptor.name == "skillify")
         .expect("bundled skillify");
     assert!(builtin.descriptor.user_invocable);
-    assert_eq!(builtin.origin, "managed");
+    assert_eq!(
+        builtin.origin, "bundled",
+        "a compiled-in skill names its own origin"
+    );
 
     let review = reg
         .list_model_invocable()
@@ -808,5 +811,28 @@ fn test_bundled_skill_overridden() {
     assert!(outcome.swapped);
     let body = reg.prepare_body("skillify", None, None).expect("body");
     assert!(body.contains("custom project skillify"));
+    drop(fs::remove_dir_all(&tmp));
+}
+
+/// A skill in the injected managed root is discovered and reports the managed
+/// origin, so the platform root the composition root passes is what is read.
+#[test]
+fn test_managed_root_origin() {
+    let tmp = temp_dir().join(format!("skill-managed-{}", id()));
+    let managed = tmp.join("managed");
+    let skill_dir = managed.join("admin-skill");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: admin-skill\ndescription: admin\n---\nbody\n",
+    )
+    .unwrap();
+    let set = build_skillset_at(None, None, false, &managed);
+    let skill = set
+        .skills
+        .iter()
+        .find(|s| s.name == "admin-skill")
+        .expect("the managed skill is discovered");
+    assert_eq!(source_label(&skill.source), "managed");
     drop(fs::remove_dir_all(&tmp));
 }

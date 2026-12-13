@@ -32,6 +32,17 @@ fn test_origin_label_is_shared() {
     );
 }
 
+/// A compiled-in skill is named built-in and points at no directory, rather
+/// than claiming a managed install it does not have.
+#[test]
+fn test_bundled_origin_label() {
+    assert_eq!(origin_label("bundled"), "Built-in");
+    assert_eq!(
+        origin_group("bundled").map(|g| g.path),
+        Some("(compiled in)")
+    );
+}
+
 /// An origin the vocabulary does not carry still names itself rather than
 /// rendering as nothing, so a new discovery root shows up in both lists.
 #[test]

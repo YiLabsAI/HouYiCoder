@@ -54,13 +54,23 @@ pub fn user_skill_roots(home: &Path) -> Vec<PathBuf> {
 /// wants only the project + managed levels is not coupled to the process's
 /// real home directory.
 pub fn discover_skills(cwd: Option<&Path>, home: Option<&Path>) -> Vec<SkillDefinition> {
+    discover_skills_at(cwd, home, Path::new(MANAGED_DIR))
+}
+
+/// Discover skills with an explicit managed directory, so the composition
+/// root can pass the platform's administrator-installed root.
+pub fn discover_skills_at(
+    cwd: Option<&Path>,
+    home: Option<&Path>,
+    managed: &Path,
+) -> Vec<SkillDefinition> {
     let mut all: Vec<(SkillDefinition, u8)> = Vec::new();
     let mut seen_canonical: HashSet<PathBuf> = HashSet::new();
     let mut seen_names: HashSet<String> = HashSet::new();
 
     // Level 1: managed (highest precedence).
     collect_from_dir(
-        Path::new(MANAGED_DIR),
+        managed,
         SkillSource::new(SkillFamily::Houyi, SkillProvenance::Managed),
         0,
         &mut all,

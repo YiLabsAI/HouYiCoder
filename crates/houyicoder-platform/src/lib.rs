@@ -13,6 +13,31 @@ pub mod ipc;
 pub mod process;
 pub mod tls;
 
+#[cfg(target_os = "windows")]
+use std::env::var_os;
+use std::path::PathBuf;
+
+/// The system-managed configuration directory for this platform: the
+/// administrator-installed skills and plugins root. Package managers place
+/// files here once for every user on the machine.
+pub fn managed_config_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        PathBuf::from("/Library/Application Support/houyicoder")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+            .join("houyicoder")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        PathBuf::from("/etc/houyicoder")
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -21,3 +46,6 @@ mod macos;
 mod unix;
 #[cfg(target_os = "windows")]
 mod windows;
+
+#[cfg(test)]
+mod tests;

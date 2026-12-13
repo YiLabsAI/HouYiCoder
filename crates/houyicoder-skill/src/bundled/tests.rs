@@ -1,7 +1,24 @@
 //! Tests for built-in bundled skills.
 
 use super::*;
+use crate::definition::SkillProvenance;
 use crate::invoke::{SubstitutionContext, prepare_body};
+
+/// A compiled-in skill reports the bundled provenance, not a managed
+/// installation, so the skills pane names it built-in.
+#[test]
+fn test_bundled_provenance() {
+    let skills = bundled_skills();
+    assert!(!skills.is_empty(), "the bundled skills load");
+    for skill in &skills {
+        assert_eq!(
+            skill.source.provenance,
+            SkillProvenance::Bundled,
+            "{} is compiled in",
+            skill.name
+        );
+    }
+}
 
 #[test]
 fn test_bundled_skillify_loads() {

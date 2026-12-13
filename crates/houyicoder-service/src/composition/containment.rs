@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use super::degrade_with_notice;
 use super::resolve_project_workspace;
+use super::skill::managed_skills_root;
 use super::worktree::git_common_dir;
 use crate::sandbox_policy::{SandboxWarnings, network_policy_from, shell_program_from};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SandboxSession, SideEffect};
 use houyicoder_permission::{DefaultModeGate, RuleStore, StoreError};
 use houyicoder_resilience::resource_breaker::{ResourceBreaker, ResourceBreakerConfig};
 use houyicoder_sandbox::PlatformSession;
-use houyicoder_skill::discover::{MANAGED_DIR, user_skill_roots};
+use houyicoder_skill::discover::user_skill_roots;
 
 /// The fences and the permission gate one session runs under.
 pub(super) struct SessionFences {
@@ -339,7 +340,7 @@ fn attach_user_skill_roots(session: &dyn SandboxSession) {
         .unwrap_or_default();
     // The managed tree is a system path, so it does not depend on a home
     // resolving: discovery reads it either way.
-    roots.push(PathBuf::from(MANAGED_DIR));
+    roots.push(managed_skills_root());
     grant_read_roots(session, &roots);
 }
 

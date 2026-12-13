@@ -8,6 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use houyicoder_api::skill::SkillRegistry;
+
+use super::skill::managed_skills_root;
 use houyicoder_core::agent::{ConditionalSkillActivator, SkillHookRegistrar, SkillReloadGuard};
 use houyicoder_skill::lifecycle::{Action, ReloadScheduler, WatchDepth};
 #[cfg(target_os = "macos")]
@@ -17,7 +19,7 @@ use notify::RecommendedWatcher as PlatformWatcher;
 use notify::{RecursiveMode, Watcher};
 
 use super::skill::SkillRegistryImpl;
-use houyicoder_skill::lifecycle::watch_roots;
+use houyicoder_skill::lifecycle::watch_roots_at;
 use mpsc::TryRecvError;
 use notify::Config;
 use std::fs::metadata;
@@ -70,7 +72,7 @@ impl SkillReloader {
         cwd: Option<PathBuf>,
         home: Option<PathBuf>,
     ) -> Option<Arc<dyn SkillReloadGuard>> {
-        let roots = watch_roots(cwd.as_deref(), home.as_deref());
+        let roots = watch_roots_at(cwd.as_deref(), home.as_deref(), &managed_skills_root());
         if roots.is_empty() {
             tracing::info!("no skill watch roots; hot-reload inert this session");
             return None;

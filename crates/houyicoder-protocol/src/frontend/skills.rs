@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 pub struct SkillEntry {
     pub name: String,
     pub description: String,
-    /// Discovery source snake_case (managed/user/project/claude_eco/agents/
-    /// mcp) — the /skills pane groups entries by this field.
+    /// Discovery source snake_case (bundled/managed/user/project/claude_eco/
+    /// agents/mcp) — the /skills pane groups entries by this field. bundled
+    /// is compiled into the binary and has no on-disk directory.
     pub origin: String,
     /// False when frontmatter disable-model-invocation hides the skill from
     /// the model; the pane flags it so the user knows it is not callable.
