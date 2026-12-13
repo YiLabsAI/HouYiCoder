@@ -5,6 +5,8 @@ use houyicoder_api::sandbox::{CREDENTIAL_DIRS, CREDENTIAL_FILES, normalize_tool_
 use std::env::var;
 use std::path::Path;
 
+use super::sbpl_string;
+
 /// Git and search configuration denied for writing but kept readable for
 /// normal tool operation. Reads of git config can expose embedded credentials;
 /// value redaction remains necessary at the transcript boundary.
@@ -68,7 +70,9 @@ pub(crate) fn mandatory_deny(home: &str, tag: &str) -> String {
     let mut out = String::new();
     let emit = |out: &mut String, subpath: &str, regex: &str| {
         out.push_str(&format!(
-            "(deny file-read* file-write* (subpath \"{subpath}\") (regex #\"{regex}\") (with message \"{tag}\"))\n"
+            "(deny file-read* file-write* (subpath {}) (regex #\"{regex}\") (with message {}))\n",
+            sbpl_string(subpath),
+            sbpl_string(tag)
         ));
     };
     for file in CREDENTIAL_FILES {
@@ -107,7 +111,9 @@ pub(crate) fn mandatory_deny(home: &str, tag: &str) -> String {
     for dir in MANDATORY_DENY_WRITE_ONLY_DIRS {
         let escaped = dir.replace('.', r"\.");
         out.push_str(&format!(
-            "(deny file-write* (subpath \"{home}/{dir}\") (regex #\".*/{escaped}(/|$)\") (with message \"{tag}\"))\n"
+            "(deny file-write* (subpath {}) (regex #\".*/{escaped}(/|$)\") (with message {}))\n",
+            sbpl_string(&format!("{home}/{dir}")),
+            sbpl_string(tag)
         ));
     }
     for git_path in MANDATORY_DENY_GIT_PATHS {
@@ -115,7 +121,9 @@ pub(crate) fn mandatory_deny(home: &str, tag: &str) -> String {
         // Write-only (read verb omitted) so the read allow-back further
         // down can take effect; the hooks escape is a write, not a read.
         out.push_str(&format!(
-            "(deny file-write* (subpath \"{home}/{git_path}\") (regex #\".*/{escaped}(/|$)\") (with message \"{tag}\"))\n"
+            "(deny file-write* (subpath {}) (regex #\".*/{escaped}(/|$)\") (with message {}))\n",
+            sbpl_string(&format!("{home}/{git_path}")),
+            sbpl_string(tag)
         ));
     }
     out
@@ -127,7 +135,9 @@ fn deny_write_files(files: &[&str], home: &str, tag: &str) -> String {
         let escaped = file.replace('.', r"\.");
         let subpath = format!("{home}/{file}");
         out.push_str(&format!(
-            "(deny file-write* (subpath \"{subpath}\") (regex #\".*/{escaped}$\") (with message \"{tag}\"))\n"
+            "(deny file-write* (subpath {}) (regex #\".*/{escaped}$\") (with message {}))\n",
+            sbpl_string(&subpath),
+            sbpl_string(tag)
         ));
     }
     out
@@ -172,7 +182,8 @@ pub(crate) fn deny_shared_temp_guarded(tag: &str) -> String {
     let mut out = String::new();
     for root in ["/tmp", "/private/tmp"] {
         out.push_str(&format!(
-            "(deny file-write* (regex #\"^{root}/({alternation})\") (with message \"{tag}\"))\n"
+            "(deny file-write* (regex #\"^{root}/({alternation})\") (with message {}))\n",
+            sbpl_string(tag)
         ));
     }
     out
@@ -203,7 +214,8 @@ pub(crate) fn deny_home_snapshot_store(home: &str, tag: &str) -> String {
 /// a destructive command must not rewrite its way out of.
 pub(crate) fn deny_snapshot_stores_anywhere(tag: &str) -> String {
     format!(
-        "(deny file-write* (regex #\".*/\\.houyicoder/snapshots(/|$)\") (with message \"{tag}\"))\n"
+        "(deny file-write* (regex #\".*/\\.houyicoder/snapshots(/|$)\") (with message {}))\n",
+        sbpl_string(tag)
     )
 }
 
@@ -223,13 +235,17 @@ pub(crate) fn deny_snapshot_store(workspace: &Path, tag: &str) -> String {
 fn emit_store_deny(out: &mut String, store: &Path, tag: &str) {
     let raw = store.to_string_lossy();
     out.push_str(&format!(
-        "(deny file-write* (subpath \"{raw}\") (with message \"{tag}\"))\n"
+        "(deny file-write* (subpath {}) (with message {}))\n",
+        sbpl_string(raw.as_ref()),
+        sbpl_string(tag)
     ));
     if let Some(resolved) = normalize_tool_path(store) {
         let canonical = resolved.to_string_lossy();
         if canonical != raw {
             out.push_str(&format!(
-                "(deny file-write* (subpath \"{canonical}\") (with message \"{tag}\"))\n"
+                "(deny file-write* (subpath {}) (with message {}))\n",
+                sbpl_string(canonical.as_ref()),
+                sbpl_string(tag)
             ));
         }
     }

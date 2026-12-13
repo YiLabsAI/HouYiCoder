@@ -182,6 +182,18 @@ fn test_backslash_escaped() {
     assert!(s.contains("(subpath \"/tmp/dir\\\\\")"), "got {s}");
 }
 
+/// The message tag on the network deny is interpolated like every other; a
+/// quote in it must not inject a rule.
+#[test]
+fn test_tag_escaped() {
+    let p = contained();
+    let s = network_rules(&p, "t\")(allow network*)");
+    assert!(
+        s.contains("t\\\")(allow network*)"),
+        "the tag quote is escaped in place:\n{s}"
+    );
+}
+
 #[test]
 fn test_blanket_allows_any() {
     let mut p = contained();

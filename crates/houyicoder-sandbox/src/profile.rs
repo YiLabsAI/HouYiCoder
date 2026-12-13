@@ -16,6 +16,19 @@ use self::deny::{
 use self::network::network_rules;
 use std::env::var;
 
+/// Quote a value as a seatbelt string literal, including the surrounding quotes.
+///
+/// The workspace, the scratch directory, grant directories from config, the
+/// home directory, the store paths derived from them, and the violation tag
+/// all reach the profile from outside this module. None may be interpolated
+/// raw: an embedded quote closes the literal early and lets the rest of the
+/// value parse as profile syntax, which adds a rule the builder never
+/// intended. A backslash is escaped before the quote so an input ending in one
+/// cannot escape the closing quote.
+pub(crate) fn sbpl_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 /// Mach services required for process startup and native UI automation.
 const MACH_SERVICES: &[&str] = &[
     "com.apple.audio.systemsoundserver",
@@ -211,7 +224,10 @@ pub fn render(spec: &ProfileSpec<'_>) -> String {
         {
             continue;
         }
-        s.push_str(&format!("(allow mach-lookup (global-name \"{name}\"))\n"));
+        s.push_str(&format!(
+            "(allow mach-lookup (global-name {}))\n",
+            sbpl_string(name)
+        ));
     }
     s.push_str(&filesystem_rules_with_access(
         workspace,
@@ -277,10 +293,10 @@ pub fn allow_system_etc(tag: &str) -> String {
     // both spellings are emitted from the one list.
     let mut literals = Vec::new();
     for p in SYSTEM_ETC_ALLOW {
-        literals.push(format!("(literal \"{p}\")"));
+        literals.push(format!("(literal {})", sbpl_string(p)));
         let resolved = p.replacen("/etc", "/private/etc", 1);
         if resolved != *p {
-            literals.push(format!("(literal \"{resolved}\")"));
+            literals.push(format!("(literal {})", sbpl_string(&resolved)));
         }
     }
     // The leaf rules above never fire without this: the deny covers the /etc
@@ -302,7 +318,10 @@ pub fn allow_system_etc(tag: &str) -> String {
 /// aliases and url rewrites and leaves the secret readable by other means.
 pub fn allow_home_gitconfig(home: &str, tag: &str) -> String {
     let _ = tag;
-    format!("(allow file-read* (literal \"{home}/.gitconfig\"))\n")
+    format!(
+        "(allow file-read* (literal {}))\n",
+        sbpl_string(&format!("{home}/.gitconfig"))
+    )
 }
 
 /// Re-allow reads of the ssh tree for the ssh client itself.
@@ -321,7 +340,9 @@ pub fn allow_ssh_client_reads(home: &str, tag: &str) -> String {
     let mut out = String::new();
     for program in SSH_CLIENTS {
         out.push_str(&format!(
-            "(allow file-read* (require-all (subpath \"{home}/.ssh\") (process-path \"{program}\")))\n"
+            "(allow file-read* (require-all (subpath {}) (process-path {})))\n",
+            sbpl_string(&format!("{home}/.ssh")),
+            sbpl_string(program)
         ));
     }
     out
@@ -348,7 +369,7 @@ const SSH_CLIENTS: &[&str] = &[
 /// explicitly allowed is denied; the tag attributes the violation in
 /// log stream output for a future monitor.
 pub fn deny_default(tag: &str) -> String {
-    format!("(deny default (with message \"{tag}\"))\n")
+    format!("(deny default (with message {}))\n", sbpl_string(tag))
 }
 
 /// The allow-set: everything sh/dyld needs to start a process under
@@ -378,12 +399,12 @@ pub fn allow_set(tag: &str) -> String {
     let _ = tag;
     let mach = MACH_SERVICES
         .iter()
-        .map(|s| format!("(global-name \"{s}\")"))
+        .map(|s| format!("(global-name {})", sbpl_string(s)))
         .collect::<Vec<_>>()
         .join(" ");
     let dev_ioctl = DEV_IOCTL
         .iter()
-        .map(|d| format!("(literal \"{d}\")"))
+        .map(|d| format!("(literal {})", sbpl_string(d)))
         .collect::<Vec<_>>()
         .join(" ");
     format!(
@@ -436,26 +457,38 @@ fn filesystem_rules_with_access(
     let ws = workspace.to_string_lossy();
     let deny_regions = DENY_REGIONS
         .iter()
-        .map(|region| format!("(subpath \"{region}\")"))
+        .map(|region| format!("(subpath {})", sbpl_string(region)))
         .collect::<Vec<_>>()
         .join(" ");
-    let mut read_subs = format!("(subpath \"{ws}\") (subpath \"{tmpdir}\")");
+    let mut read_subs = format!(
+        "(subpath {}) (subpath {})",
+        sbpl_string(ws.as_ref()),
+        sbpl_string(tmpdir)
+    );
     for directory in read_only.iter().chain(read_write) {
         if !directory.is_empty() {
-            read_subs.push_str(&format!(" (subpath \"{directory}\")"));
+            read_subs.push_str(&format!(" (subpath {})", sbpl_string(directory)));
         }
     }
-    let mut write_subs = format!("(subpath \"{ws}\") (subpath \"{tmpdir}\")");
+    let mut write_subs = format!(
+        "(subpath {}) (subpath {})",
+        sbpl_string(ws.as_ref()),
+        sbpl_string(tmpdir)
+    );
     for directory in read_write {
         if !directory.is_empty() {
-            write_subs.push_str(&format!(" (subpath \"{directory}\")"));
+            write_subs.push_str(&format!(" (subpath {})", sbpl_string(directory)));
         }
     }
     format!(
         "(allow file-read*)\n\
-         (deny file-read* {deny_regions} (with message \"{tag}\"))\n\
+         (deny file-read* {deny_regions} (with message {}))\n\
          (allow file-read* {read_subs})\n\
-         (allow file-write* {write_subs} (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\"))\n"
+         (allow file-write* {write_subs} (literal {}) (literal {}) (literal {}))\n",
+        sbpl_string(tag),
+        sbpl_string("/dev/null"),
+        sbpl_string("/dev/stdout"),
+        sbpl_string("/dev/stderr")
     )
 }
 
@@ -471,7 +504,9 @@ fn filesystem_rules_with_access(
 /// under the home caches is.
 pub fn allow_cross_compilation_cache(home: &str) -> String {
     format!(
-        "(allow file-read* file-write* (subpath \"{home}/Library/Caches/cargo-xwin\") (subpath \"{home}/.cache/cargo-xwin\"))\n"
+        "(allow file-read* file-write* (subpath {}) (subpath {}))\n",
+        sbpl_string(&format!("{home}/Library/Caches/cargo-xwin")),
+        sbpl_string(&format!("{home}/.cache/cargo-xwin"))
     )
 }
 
@@ -487,7 +522,7 @@ fn allow_tmpdir_writes(tmpdir: &str, workspace: &Path) -> String {
     if trimmed.is_empty() || workspace.starts_with(Path::new(trimmed)) {
         return String::new();
     }
-    format!("(allow file-write* (subpath \"{trimmed}\"))\n")
+    format!("(allow file-write* (subpath {}))\n", sbpl_string(trimmed))
 }
 
 /// Allow reading project configuration files (.mcp.json, .lsp.json) inside
@@ -506,7 +541,8 @@ fn allow_scratch_config_reads(tmpdir: &str, workspace: &Path) -> String {
         return String::new();
     }
     format!(
-        "(allow file-read* (require-all (subpath \"{trimmed}\") (regex #\".*/\\.(mcp|lsp)\\.json$\")))\n"
+        "(allow file-read* (require-all (subpath {}) (regex #\".*/\\.(mcp|lsp)\\.json$\")))\n",
+        sbpl_string(trimmed)
     )
 }
 
@@ -539,7 +575,9 @@ pub fn deny_read_always(deny_paths: &[&str], allow_paths: &[&str], tag: &str) ->
             .any(|allow| !allow.is_empty() && deny.starts_with(&format!("{allow}/")));
         if nested {
             out.push_str(&format!(
-                "(deny file-read* (subpath \"{deny}\") (with message \"{tag}\"))\n"
+                "(deny file-read* (subpath {}) (with message {}))\n",
+                sbpl_string(deny),
+                sbpl_string(tag)
             ));
         }
     }

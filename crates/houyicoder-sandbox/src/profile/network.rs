@@ -8,17 +8,7 @@
 
 use houyicoder_api::sandbox::{NetworkPolicy, UnixSockets};
 
-/// Quote a path as an SBPL string literal, including the surrounding quotes.
-///
-/// Config-supplied paths are the only externally controlled strings that reach
-/// the profile text, so they cannot be interpolated raw: an embedded quote would
-/// close the literal early and let the remainder of the path be parsed as
-/// profile syntax, which is a rule-injection hole rather than a cosmetic bug.
-/// Backslash is escaped before the quote so an input ending in a backslash
-/// cannot escape the closing quote.
-fn sbpl_string(path: &str) -> String {
-    format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
-}
+use super::sbpl_string;
 
 /// The network segment of the profile.
 ///
@@ -39,7 +29,7 @@ pub(crate) fn network_rules(policy: &NetworkPolicy, tag: &str) -> String {
         // tier sits between this and the denied posture.
         return "(allow network*)\n".to_string();
     }
-    let mut s = format!("(deny network* (with message \"{tag}\"))\n");
+    let mut s = format!("(deny network* (with message {}))\n", sbpl_string(tag));
     if policy.allow_local_binding {
         s.push_str(&allow_local_binding_rules());
     }

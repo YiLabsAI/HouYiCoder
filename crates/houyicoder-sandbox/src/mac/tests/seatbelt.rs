@@ -1025,3 +1025,28 @@ fn test_app_launch_or_accumulate() {
     assert!(!p2.contains("(allow lsopen)"), "reset after clear: {p2}");
     remove_dir_all(&root).ok();
 }
+
+/// The worktree restriction amendment appends a .git/config read-allow built from
+/// the common directory path, which is the checkout location a repository can
+/// choose. A quote in that path must stay inside its literal rather than close
+/// the allow and inject a rule after the mandatory denials.
+#[test]
+fn test_worktree_git_config_escaped() {
+    let s = MacSeatbeltSession::new().expect("session");
+    let dir = PathBuf::from("/tmp/my\"repo/.git");
+    // A worktree restriction sets both the bound worktree and the common dir
+    // the amendment reads from. Set both so the current profile takes the
+    // render path.
+    *s.narrow_workspace.lock().expect("narrow workspace lock") =
+        Some(PathBuf::from("/tmp/my\"repo/wt"));
+    *s.narrow_git_common.lock().expect("narrow git common lock") = Some(dir.clone());
+    let p = s.current_profile();
+    assert!(
+        p.contains("my\\\"repo/.git/config"),
+        "the quote in the common dir is escaped in place:\n{p}"
+    );
+    assert!(
+        p.contains("my\\\"repo/.git/worktrees"),
+        "the sibling worktrees subpath is escaped too:\n{p}"
+    );
+}

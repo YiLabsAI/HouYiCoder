@@ -8,6 +8,7 @@ use houyicoder_api::sandbox::normalize_tool_path;
 use houyicoder_api::sandbox::remap_stale_session_tmpdir;
 use houyicoder_context::SandboxError;
 
+use crate::profile::sbpl_string;
 use crate::{ProfileSpec, render};
 
 use super::MacSeatbeltSession;
@@ -77,9 +78,9 @@ impl MacSeatbeltSession {
             // (blocks credential-helper insertion; the network fence blocks
             // exfil even if config pointed at a helper).
             p.push_str(&format!(
-                "(allow file-read* (literal \"{}\") (subpath \"{}\"))\n",
-                git_common.join("config").to_string_lossy(),
-                git_common.join("worktrees").to_string_lossy(),
+                "(allow file-read* (literal {}) (subpath {}))\n",
+                sbpl_string(&git_common.join("config").to_string_lossy()),
+                sbpl_string(&git_common.join("worktrees").to_string_lossy()),
             ));
         }
         p

@@ -567,3 +567,66 @@ fn test_temp_entries() {
     let entry = p.find("^/private/var/folders/[^/]+/[^/]+/T/tmp").unwrap();
     assert!(entry > guard, "the entry rule follows the guards:\n{p}");
 }
+
+/// A workspace path that carries a quote must not close the SBPL literal early.
+/// Raw interpolation would let the remainder parse as profile syntax and add a
+/// rule the builder never intended, so the quote is escaped in place.
+#[test]
+fn test_workspace_path_escaped() {
+    let injected = "/tmp/ws\") (allow network*) (allow x";
+    let p = render(&ProfileSpec::new(
+        Path::new(injected),
+        "/tmp",
+        "/Users/test",
+        "tag-x",
+    ));
+    assert!(
+        !p.contains("ws\") (allow network*)"),
+        "the raw injection must not appear unescaped:\n{p}"
+    );
+    assert!(
+        p.contains("ws\\\") (allow network*)"),
+        "the quote is escaped in place:\n{p}"
+    );
+}
+
+/// A grant directory added at runtime carries the same risk as the workspace:
+/// it reaches the write allow-back from config, so its quote is escaped too.
+#[test]
+fn test_extra_dir_escaped() {
+    let dir = "/tmp/extra\") (allow network*) (allow x";
+    let extra = [dir];
+    let spec = ProfileSpec::new(Path::new("/tmp/ws"), "/tmp", "/Users/test", "tag-x")
+        .with_additional(&extra);
+    let p = render(&spec);
+    assert!(
+        !p.contains("extra\") (allow network*)"),
+        "the raw grant injection must not appear unescaped:\n{p}"
+    );
+    assert!(
+        p.contains("extra\\\") (allow network*)"),
+        "the grant quote is escaped in place:\n{p}"
+    );
+}
+
+/// The message tag is interpolated into every deny rule; a quote in it must not
+/// break out of the message string.
+#[test]
+fn test_tag_escaped() {
+    let p = deny_default("t\")(allow network*)");
+    assert!(
+        p.contains("t\\\")(allow network*)"),
+        "the tag quote is escaped in place:\n{p}"
+    );
+}
+
+/// The home directory reaches several allow-backs; a quote in it must not add a
+/// rule.
+#[test]
+fn test_home_escaped() {
+    let p = allow_home_gitconfig("/Users/a\"b", "tag-x");
+    assert!(
+        p.contains("/Users/a\\\"b/.gitconfig"),
+        "the home quote is escaped in place:\n{p}"
+    );
+}

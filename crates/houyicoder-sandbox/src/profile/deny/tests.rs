@@ -252,3 +252,29 @@ fn test_store_deny_any_checkout() {
         "reading a store is not the hazard; only writing it is: {p}"
     );
 }
+
+/// The home directory reaches every credential deny path; a quote in it must not
+/// close the subpath literal early and inject a rule.
+#[test]
+fn test_home_deny_escaped() {
+    let p = mandatory_deny("/Users/a\"b", "tag-x");
+    assert!(
+        !p.contains("a\"b"),
+        "the raw home quote must not appear unescaped:\n{p}"
+    );
+    assert!(
+        p.contains("a\\\"b"),
+        "the home quote is escaped in place:\n{p}"
+    );
+}
+
+/// A snapshot store path derived from a quote-bearing home must be escaped the
+/// same way, so the deny literal stays intact.
+#[test]
+fn test_store_path_escaped() {
+    let p = deny_home_snapshot_store("/Users/a\"b", "tag-x");
+    assert!(
+        p.contains("a\\\"b"),
+        "the store path quote is escaped in place:\n{p}"
+    );
+}
