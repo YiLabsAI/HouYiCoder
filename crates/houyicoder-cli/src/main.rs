@@ -104,14 +104,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     if cmd.no_sandbox() {
         houyicoder_service::set_unfenced(true);
     }
-    let log_path = env::current_dir()
-        .unwrap_or_default()
-        .join(".houyicoder")
-        .join("debug.log");
-    if let Err(e) = install(&log_path) {
-        eprintln!("warning: could not install the diagnostic sink: {e}");
+    // Short commands that print text and exit skip the diagnostic sink so
+    // they never create a log file or directory.
+    let needs_sink = !matches!(cmd, CliCommand::Help | CliCommand::Version);
+    if needs_sink {
+        let log_path = houyicoder_config::config_home()
+            .join("logs")
+            .join("debug.log");
+        if let Err(e) = install(&log_path) {
+            eprintln!("warning: could not install the diagnostic sink: {e}");
+        }
+        composition::install_panic_hook();
     }
-    composition::install_panic_hook();
     match cmd {
         CliCommand::Help => {
             print_help();
