@@ -52,7 +52,7 @@ use crate::composition::start_local_server;
 use crate::local_host::{HostLease, HostLeaseScope, HostLeaseSlot};
 
 #[cfg(unix)]
-use crate::detach::{endpoint_file, is_session_live, read_endpoint, sessions_dir};
+use crate::detach::{endpoint_file, is_session_live, read_endpoint, runtime_dir};
 use crate::session::admission::{
     admit_existing_sid, continue_target, select_free, unavailable_lines,
 };
@@ -484,7 +484,7 @@ fn test_held_target_keeps_host() {
     impl Drop for LiveSessionGuard {
         fn drop(&mut self) {
             remove_file(endpoint_file(&self.sid)).ok();
-            remove_file(sessions_dir().join(format!("{}.pid", self.sid))).ok();
+            remove_file(runtime_dir().join(format!("{}.pid", self.sid))).ok();
         }
     }
     let target_sid = SessionId::new();
@@ -496,7 +496,7 @@ fn test_held_target_keeps_host() {
     };
     write(endpoint_file(&target_str), "staged-endpoint").expect("write the endpoint record");
     write(
-        sessions_dir().join(format!("{target_str}.pid")),
+        runtime_dir().join(format!("{target_str}.pid")),
         process_id().to_string(),
     )
     .expect("write live pidfile");
@@ -565,7 +565,7 @@ fn test_resume_refuses_live() {
     impl Drop for LiveSessionGuard {
         fn drop(&mut self) {
             remove_file(endpoint_file(&self.sid)).ok();
-            remove_file(sessions_dir().join(format!("{}.pid", self.sid))).ok();
+            remove_file(runtime_dir().join(format!("{}.pid", self.sid))).ok();
         }
     }
     let target_sid = SessionId::new();
@@ -575,7 +575,7 @@ fn test_resume_refuses_live() {
     };
     write(endpoint_file(&target_str), "staged-endpoint").expect("write the endpoint record");
     write(
-        sessions_dir().join(format!("{target_str}.pid")),
+        runtime_dir().join(format!("{target_str}.pid")),
         process_id().to_string(),
     )
     .expect("write live pidfile");

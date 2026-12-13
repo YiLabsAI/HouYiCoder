@@ -38,20 +38,19 @@ const ENV_HOUYICODER_RUNTIME_DIR: &str = "HOUYICODER_RUNTIME_DIR";
 /// tests that drive cleanup and listing must not touch the real home, where
 /// a cleanup pass would delete files the user placed there.
 ///
-/// The home fallback joins the dotted configuration directory the rest of
-/// the per-user state uses, so one prefix names every home-level path. The
-/// undotted path this replaced never held a session and no build binds an
-/// endpoint there any more, so no fallback reads it.
-pub fn sessions_dir() -> PathBuf {
+/// The home fallback joins the run directory under the dotted configuration
+/// directory the rest of the per-user state uses, separating runtime
+/// endpoints from session logs.
+pub fn runtime_dir() -> PathBuf {
     let base = var_os(ENV_HOUYICODER_RUNTIME_DIR)
         .or_else(|| var_os("XDG_RUNTIME_DIR"))
         .map(PathBuf::from);
     let dir = match base {
-        Some(runtime) => runtime.join("houyicoder").join("sessions"),
+        Some(runtime) => runtime.join("houyicoder"),
         None => home_directory()
             .unwrap_or_else(temp_dir)
             .join(".houyicoder")
-            .join("sessions"),
+            .join("run"),
     };
     drop(ipc::create_owner_only_dir(&dir));
     dir
@@ -61,12 +60,12 @@ pub fn sessions_dir() -> PathBuf {
 /// endpoint itself is a socket file on Unix and a pipe name on Windows, so the
 /// record is what lets both platforms share one discovery rule.
 pub(crate) fn endpoint_file(session_id: &str) -> PathBuf {
-    sessions_dir().join(format!("{session_id}.endpoint"))
+    runtime_dir().join(format!("{session_id}.endpoint"))
 }
 
 /// The pidfile path for a session id under the conventional dir.
 fn session_pidfile(session_id: &str) -> PathBuf {
-    sessions_dir().join(format!("{session_id}.pid"))
+    runtime_dir().join(format!("{session_id}.pid"))
 }
 
 /// Record the endpoint a session has already bound, so a listing can discover
@@ -108,7 +107,7 @@ pub struct DiscoveredSession {
 /// by id. A session whose pid is dead is still listed (so the listing can show
 /// it as stale); cleanup_stale reaps them.
 pub fn list_sessions() -> Vec<DiscoveredSession> {
-    let dir = sessions_dir();
+    let dir = runtime_dir();
     let mut out = Vec::new();
     let Ok(entries) = read_dir(&dir) else {
         return out;

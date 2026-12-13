@@ -433,7 +433,7 @@ fn run_detached_host(
             }
             None => {
                 let session_id = session.to_string();
-                let listener = ipc::bind_session(&detach::sessions_dir(), &session_id)?;
+                let listener = ipc::bind_session(&detach::runtime_dir(), &session_id)?;
                 detach::write_pidfile(&session_id);
                 detach::record_endpoint(&session_id, listener.endpoint())?;
                 listener
