@@ -309,9 +309,15 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         follow_newest_turn(&app.ui.trajectory, &traj);
         restore_selected_cursor(&app.ui.trajectory, &traj);
     } else {
-        // A drill is not following the tail. Record the newest turn so that
-        // returning to the list does not pull the reader off the turn they
-        // opened.
+        // A drill is not following the tail. If a turn opened while the reader
+        // is in an older turn's detail, returning to the list must not move
+        // them when the next turn arrives. Record the newest turn either way.
+        let drilled = app.ui.trajectory.drill();
+        if drilled.is_some_and(|d| {
+            d.history_generation == traj.history_generation && d.number < traj.total_turns
+        }) {
+            app.ui.trajectory.set_follow_tail(false);
+        }
         app.ui
             .trajectory
             .note_turn_total(traj.history_generation, traj.total_turns);

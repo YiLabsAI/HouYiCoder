@@ -427,6 +427,9 @@ pub(crate) struct PageAccumulator {
     unclaimed: Vec<String>,
     /// Each closed turn's records, for a fold that keeps them.
     records: Vec<(TrajectoryTurnKey, Vec<TrajectoryRecord>)>,
+    /// Whether the previous event belonged to a compaction. Carried across
+    /// batches so an append folds a gap the way a whole-page replay does.
+    previous_was_compaction: bool,
 }
 
 /// Track whether the previous event belongs to a compaction, so two adjacent
@@ -467,9 +470,8 @@ impl PageAccumulator {
                 self.open.drop_tool(&claimed);
             }
         }
-        let mut previous_was_compaction = false;
         for ev in events {
-            if apply_turn_boundary(
+            let boundary = apply_turn_boundary(
                 &mut self.open,
                 ev,
                 &mut self.turns,
@@ -477,12 +479,13 @@ impl PageAccumulator {
                 &mut self.pending_boundaries,
                 &mut self.last_usage,
                 &mut self.records,
-                previous_was_compaction,
-            ) {
-                previous_was_compaction = next_compaction_adjacency(previous_was_compaction, ev);
+                self.previous_was_compaction,
+            );
+            self.previous_was_compaction =
+                next_compaction_adjacency(self.previous_was_compaction, ev);
+            if boundary {
                 continue;
             }
-            previous_was_compaction = next_compaction_adjacency(previous_was_compaction, ev);
             // A page can start mid-run, where the first event is content: the
             // turn it belongs to is opened here, so it is numbered and it takes
             // that event's id as its identity.

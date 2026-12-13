@@ -84,9 +84,11 @@ fn trajectory_home(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryL
     {
         log.load_earliest();
         // The history's first turn, so the cursor lands on it once the head
-        // page arrives.
-        let generation = log.trajectory().history_generation;
-        state.select(1, generation);
+        // page arrives. The tail is followed only when that first turn is also
+        // the newest, so a later turn cannot pull the reader off it.
+        let view = log.trajectory();
+        state.select(1, view.history_generation);
+        state.set_follow_tail(view.total_turns <= 1);
     }
     if state.level() < 2 {
         state.set_cursor(0);

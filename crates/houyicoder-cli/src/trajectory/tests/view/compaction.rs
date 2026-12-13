@@ -461,6 +461,104 @@ fn test_adjacent_compactions_merge() {
     );
 }
 
+/// Two manual compacts split across two appends merge into one separator, the
+/// same as a whole-page replay. An append must fold a gap the way the page
+/// fold would, or the live pane and a reopened pane disagree.
+#[test]
+fn test_append_merges_manual_compactions() {
+    let ck1 = CheckpointId::new();
+    let ck2 = CheckpointId::new();
+    let first = vec![
+        ev(100, SessionEvent::UserInput { text: "t1".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::RunCompleted {
+                ms: Some(5_000),
+                outcome: None,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::CompactionBoundary {
+                checkpoint: ck1,
+                pre_tokens: 300_000,
+                post_tokens: 9_000,
+            },
+        ),
+        ev(
+            121,
+            SessionEvent::Summary {
+                text: "first".into(),
+            },
+        ),
+    ];
+    let second = vec![
+        ev(
+            122,
+            SessionEvent::CompactionBoundary {
+                checkpoint: ck2,
+                pre_tokens: 310_000,
+                post_tokens: 8_000,
+            },
+        ),
+        ev(
+            123,
+            SessionEvent::Summary {
+                text: "second".into(),
+            },
+        ),
+        ev(200, SessionEvent::UserInput { text: "t2".into() }),
+        ev(
+            205,
+            SessionEvent::TurnStarted {
+                turn: 2,
+                call_in_turn: 0,
+            },
+        ),
+    ];
+    let mut appended = PageAccumulator::from_events(&first, 1, FoldMode::Summary);
+    appended.apply(&second);
+    let appended_rows = appended.finish();
+    let mut all = first;
+    all.extend(second);
+    let replay_rows = build_rows(&all, 1);
+    let separators = |rows: &[TrajectoryRow]| -> Vec<(u32, u64, u64)> {
+        rows.iter()
+            .find_map(|row| match row {
+                TrajectoryRow::Turn(t) if t.n == 2 => Some(
+                    t.boundary_before
+                        .iter()
+                        .filter_map(|b| match b {
+                            TurnBoundary::Compacted(c) => {
+                                Some((c.count, c.pre_tokens, c.post_tokens))
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        separators(&appended_rows).len(),
+        1,
+        "two adjacent manual compacts stay one separator across an append"
+    );
+    assert_eq!(
+        separators(&appended_rows),
+        separators(&replay_rows),
+        "an append folds the gap like a whole-page replay"
+    );
+}
+
 /// A step that opens and closes between two between-turn compactions keeps
 /// them apart, because they are not adjacent in the log.
 #[test]

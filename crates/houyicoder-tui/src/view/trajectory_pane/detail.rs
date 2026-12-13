@@ -275,15 +275,7 @@ fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width:
             .compactions
             .iter()
             .map(|c| {
-                if c.pre_tokens > 0 || c.post_tokens > 0 {
-                    format!(
-                        "{} → {}",
-                        format_tokens(c.pre_tokens),
-                        format_tokens(c.post_tokens)
-                    )
-                } else {
-                    String::from("?")
-                }
+                token_bracket(c.pre_tokens, c.post_tokens).unwrap_or_else(|| String::from("?"))
             })
             .collect();
         let label = if turn.compactions.len() == 1 {

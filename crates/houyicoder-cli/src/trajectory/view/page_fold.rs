@@ -16,6 +16,7 @@ impl PageAccumulator {
             spawned: HashSet::new(),
             unclaimed: Vec::new(),
             records: Vec::new(),
+            previous_was_compaction: false,
         };
         accumulator.apply(events);
         accumulator

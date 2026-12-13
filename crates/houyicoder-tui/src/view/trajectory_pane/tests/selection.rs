@@ -272,6 +272,102 @@ fn test_draw_follows_new_turn() {
     );
 }
 
+/// Home moves the reader off the tail, so a turn that opens later must not
+/// pull the selection back to the newest one.
+#[test]
+fn test_home_holds_focus() {
+    let log = Arc::new(ScriptedLog::new(vec![
+        window_view(1, 3, 3, 1),
+        window_view(1, 4, 4, 1),
+    ]));
+    let mut app = app();
+    app.sessions.persistence.trajectory_log = Some(log.clone());
+    let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+    app.run_command(SlashCommand::Trajectory);
+    terminal
+        .draw(|f| {
+            working::draw(f, &app);
+        })
+        .unwrap();
+    handle_working(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+    assert_eq!(selected_number(&app), Some(1));
+    log.advance();
+    terminal
+        .draw(|f| {
+            working::draw(f, &app);
+        })
+        .unwrap();
+    assert_eq!(
+        selected_number(&app),
+        Some(1),
+        "a turn that opens later does not move the reader off the head"
+    );
+    let marked = screen_text(&terminal)
+        .lines()
+        .find(|line| line.contains('▸'))
+        .map(str::to_string)
+        .expect("a marked row");
+    assert!(
+        marked.contains("T1"),
+        "the cursor stays on the turn the reader chose: {marked}"
+    );
+}
+
+/// A turn that opens while the reader is inside an older turn's detail does
+/// not move the selection when they return to the list.
+#[test]
+fn test_drill_holds_focus() {
+    let log = Arc::new(ScriptedLog::new(vec![
+        window_view(1, 3, 3, 1),
+        window_view(1, 4, 4, 1),
+        window_view(1, 5, 5, 1),
+    ]));
+    let mut app = app();
+    app.sessions.persistence.trajectory_log = Some(log.clone());
+    let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
+    app.run_command(SlashCommand::Trajectory);
+    terminal
+        .draw(|f| {
+            working::draw(f, &app);
+        })
+        .unwrap();
+    assert_eq!(selected_number(&app), Some(3));
+    handle_working(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    terminal
+        .draw(|f| {
+            working::draw(f, &app);
+        })
+        .unwrap();
+    assert_eq!(app.ui.trajectory.level(), 1);
+    log.advance();
+    terminal
+        .draw(|f| {
+            working::draw(f, &app);
+        })
+        .unwrap();
+    handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    log.advance();
+    terminal
+        .draw(|f| {
+            working::draw(f, &app);
+        })
+        .unwrap();
+    assert_eq!(
+        selected_number(&app),
+        Some(3),
+        "the drilled turn stays selected after newer turns arrive"
+    );
+    let marked = screen_text(&terminal)
+        .lines()
+        .find(|line| line.contains('▸'))
+        .map(str::to_string)
+        .expect("a marked row");
+    assert!(
+        marked.contains("T3"),
+        "the cursor returns to the drilled turn: {marked}"
+    );
+}
+
 /// A session with no turn has none to name: opening the pane must not select
 /// turn zero, which is not a turn.
 #[test]
