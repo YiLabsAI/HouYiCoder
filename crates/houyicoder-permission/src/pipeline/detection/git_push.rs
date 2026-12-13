@@ -12,8 +12,30 @@ use crate::shell::long_option_matches;
 /// real writes through. The help subcommand itself is the subcommand slot, not
 /// an argument reached here.
 pub(crate) fn git_prints_help(args: &[String]) -> bool {
-    args.iter()
-        .any(|arg| arg == "-h" || arg == "--help" || arg.starts_with("--help="))
+    let mut after_separator = false;
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if after_separator {
+            continue;
+        }
+        if arg == "--" {
+            after_separator = true;
+            continue;
+        }
+        if arg == "-h" || arg == "--help" || arg.starts_with("--help=") {
+            return true;
+        }
+        // An option that takes its value as the next argument: that value is
+        // not a flag, so it is skipped rather than read as a help request.
+        if option_takes_next_value(arg) {
+            skip_next = true;
+        }
+    }
+    false
 }
 
 /// The value assigned to a leading git ssh command variable in a segment, if
@@ -54,12 +76,29 @@ pub(crate) fn git_push_reaches_network(args: &[String]) -> bool {
     }) {
         return true;
     }
+    let mut skip_next = false;
+    let mut after_separator = false;
     for arg in args {
-        if arg == "--" {
+        if skip_next {
+            skip_next = false;
             continue;
         }
-        // A flag, with or without a glued value, is not the destination.
+        if after_separator {
+            // After the separator everything is positional, so the option
+            // scan does not apply and the destination check runs on it.
+            if arg.starts_with('+') || arg.contains(':') {
+                continue;
+            }
+            return !is_local_git_destination(arg);
+        }
+        if arg == "--" {
+            after_separator = true;
+            continue;
+        }
         if arg.starts_with('-') {
+            if option_takes_next_value(arg) {
+                skip_next = true;
+            }
             continue;
         }
         // A refspec names a source and a destination, neither a host; the
@@ -71,6 +110,32 @@ pub(crate) fn git_push_reaches_network(args: &[String]) -> bool {
     }
     // No explicit destination: git uses the configured upstream remote.
     true
+}
+
+/// Whether an option takes its value as the next argument rather than glued
+/// with an equals sign. A glued value (--option=value) does not consume the
+/// next argument, so the scan continues past it. Covers the value-taking
+/// options git push and the commit family accept in space-separated form.
+fn option_takes_next_value(arg: &str) -> bool {
+    if arg.contains('=') {
+        return false;
+    }
+    if arg.len() == 2 && matches!(arg, "-o" | "-m" | "-C" | "-S" | "-c" | "-F" | "-t") {
+        return true;
+    }
+    long_option_matches(arg, "push-option")
+        || long_option_matches(arg, "message")
+        || long_option_matches(arg, "gpg-sign")
+        || long_option_matches(arg, "repo")
+        || long_option_matches(arg, "receive-pack")
+        || long_option_matches(arg, "exec")
+        || long_option_matches(arg, "author")
+        || long_option_matches(arg, "reedit-message")
+        || long_option_matches(arg, "file")
+        || long_option_matches(arg, "date")
+        || long_option_matches(arg, "cleanup")
+        || long_option_matches(arg, "template")
+        || long_option_matches(arg, "trailer")
 }
 
 /// Whether a git destination is a plain local path rather than a host or a URL.

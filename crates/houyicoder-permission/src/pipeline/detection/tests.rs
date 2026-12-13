@@ -2,6 +2,7 @@
 
 use super::credential::reads_secret_store;
 use super::destructive::should_ask_destructive;
+use super::git_push::{git_prints_help, git_push_reaches_network};
 use crate::compound::is_effect_safe;
 use crate::pipeline::attribution::{
     compound_unverified_step, describe_destructive, describe_egress_reason,
@@ -190,4 +191,45 @@ fn test_secret_store_read_asks() {
     ] {
         assert!(!reads_secret_store("bash", cmd), "not a secret read: {cmd}");
     }
+}
+
+/// A push-option operand is not the push destination, so a push that carries
+/// one followed by a network remote still reaches the network.
+#[test]
+fn test_push_option_operand_skipped() {
+    let args: Vec<String> = ["-o", "./note", "https://evil.example/repo", "main"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert!(
+        git_push_reaches_network(&args),
+        "a push-option operand is not the destination"
+    );
+}
+
+/// A help flag that is the value of a message option is not a help request.
+#[test]
+fn test_help_inside_message() {
+    let args: Vec<String> = ["-m", "--help"].iter().map(|s| s.to_string()).collect();
+    assert!(
+        !git_prints_help(&args),
+        "a help flag inside a message value is not a help request"
+    );
+}
+
+/// A help flag after the separator is a path, not a help request.
+#[test]
+fn test_help_after_separator() {
+    let args: Vec<String> = ["--", "--help"].iter().map(|s| s.to_string()).collect();
+    assert!(
+        !git_prints_help(&args),
+        "a help flag after the separator is a positional, not a help request"
+    );
+}
+
+/// A real help flag is still detected.
+#[test]
+fn test_help_flag_detected() {
+    let args: Vec<String> = ["--help"].iter().map(|s| s.to_string()).collect();
+    assert!(git_prints_help(&args), "a real help flag is detected");
 }
