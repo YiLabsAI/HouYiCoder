@@ -49,5 +49,5 @@ pub use crate::agent::tools::{
     WriteTool, bound_child_summary,
 };
 pub use crate::agent::turn_group::assemble_model_input;
-pub use crate::agent::verify::{MakeCheckGate, VerifyFailure, VerifyGate};
+pub use crate::agent::verify::{VerifyFailure, VerifyGate};
 pub use crate::agent::worktree_controller::WorktreeController;

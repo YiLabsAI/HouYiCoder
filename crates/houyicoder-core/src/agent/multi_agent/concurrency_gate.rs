@@ -5,9 +5,8 @@
 //! does not evict a wait it admitted: the wait runs when a slot frees unless
 //! its own caller goes away, in which case it returns its queue slot, so a
 //! cut-short wait does not consume the bound. Only overflow is refused, and
-//! that refusal is explicit. The token budget gate (budget.rs) guards total
-//! token spend; this gate guards concurrent resource use -- memory, live API
-//! requests, worktree fence slots.
+//! that refusal is explicit. This gate guards concurrent resource use: memory,
+//! live API requests, worktree fence slots.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
