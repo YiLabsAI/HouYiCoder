@@ -260,12 +260,16 @@ fn clause_is_destructive(words: &[String]) -> bool {
             idx += 1;
             continue;
         }
-        let base = word.rsplit('/').next().unwrap_or(word);
-        if base.eq_ignore_ascii_case("sudo") {
+        let base = word
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(word)
+            .to_ascii_lowercase();
+        if matches!(base.as_str(), "sudo" | "su" | "doas" | "pkexec") {
             return true;
         }
         if matches!(
-            base,
+            base.as_str(),
             "env" | "command" | "nohup" | "nice" | "time" | "xargs"
         ) {
             idx = skip_flags(words, idx + 1);
@@ -275,13 +279,19 @@ fn clause_is_destructive(words: &[String]) -> bool {
             idx = skip_timeout_args(words, idx + 1);
             continue;
         }
-        if matches!(base, "rm" | "rmdir" | "unlink") {
+        if matches!(base.as_str(), "rm" | "rmdir" | "unlink") {
             let operands: Vec<&str> = words[idx + 1..]
                 .iter()
                 .map(String::as_str)
                 .filter(|w| !w.starts_with('-'))
                 .collect();
             return operands.is_empty() || operands.iter().any(|op| !is_temp_target(op));
+        }
+        // A raw write or a truncation overwrites a file's bytes as directly as
+        // an rm removes it, so it takes a snapshot too. Neither carries a
+        // scratch exemption: the target is a file whose old bytes are lost.
+        if matches!(base.as_str(), "dd" | "truncate") {
+            return true;
         }
         return false;
     }

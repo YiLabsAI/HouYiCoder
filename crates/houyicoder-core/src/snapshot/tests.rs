@@ -201,6 +201,18 @@ fn test_destructive_command_detected() {
     assert!(!is_destructive_command("echo 'a > b'"));
 }
 
+/// A raw write or a truncation overwrites a file's bytes just as a redirect
+/// does, so both take a snapshot before running. A privilege launcher in front
+/// of a destructive verb is caught the same way.
+#[test]
+fn test_overwriting_commands_snapshot() {
+    assert!(is_destructive_command("dd if=/dev/zero of=src/blob"));
+    assert!(is_destructive_command("truncate -s 0 src/log"));
+    assert!(is_destructive_command("su -c 'rm -rf src'"));
+    assert!(is_destructive_command("doas rm -rf src"));
+    assert!(is_destructive_command("pkexec rm -rf src"));
+}
+
 /// A snapshot re-linked from a version without the complete marker is
 /// reported as unverified; a published one is described plainly.
 #[test]

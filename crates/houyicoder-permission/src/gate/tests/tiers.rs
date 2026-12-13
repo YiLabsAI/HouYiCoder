@@ -26,6 +26,21 @@ fn auto_gate() -> DefaultModeGate {
     DefaultModeGate::new_without_builtins()
 }
 
+/// A fence reporting path coverage, so writes are confined and a bounded
+/// removal can count down. The default capability derives from the coverage.
+struct WriteFence;
+
+impl Containment for WriteFence {
+    fn coverage(&self) -> Coverage {
+        Coverage::Fenced {
+            writable_roots: vec![PathBuf::from("/ws")],
+        }
+    }
+    fn would_block(&self, _effect: SideEffect) -> Option<String> {
+        None
+    }
+}
+
 /// A gate carrying the seeded builtin rules, which is what production runs.
 fn builtin_gate() -> DefaultModeGate {
     DefaultModeGate::new()
@@ -362,13 +377,76 @@ fn test_push_cd_glance() {
     );
 }
 
-/// A single destructive command is a glance: it recovers within the fence, so a
-/// countdown that lands on yes-once is safe.
+/// A destructive command only counts down inside a kernel write fence, where a
+/// bounded removal recovers. Without the fence, an ordinary rm reaches the whole
+/// filesystem, so even a bare rm of a workspace path waits for a human.
 #[test]
-fn test_destructive_is_glance() {
+fn test_destructive_glance_needs_fence() {
+    let unfenced = auto_gate();
+    unfenced.set_mode(PermissionMode::Auto, "test");
+    assert_eq!(
+        ask_tier(&unfenced, "rm -rf crates/build"),
+        Some(RiskTier::Confirm),
+        "with no write fence a workspace rm reaches past it and asks hard"
+    );
+    let fenced =
+        DefaultModeGate::with_mode(PermissionMode::Auto).with_containment(Arc::new(WriteFence));
+    assert_eq!(
+        ask_tier(&fenced, "rm -rf crates/build"),
+        Some(RiskTier::Glance),
+        "inside a write fence a bounded workspace rm counts down"
+    );
+}
+
+/// A privileged or unbounded destructive call never counts down. A privilege
+/// launcher and a raw device write both reach past the workspace a glance
+/// assumes, so they wait for a human. A plain bounded rm of a workspace path
+/// still counts down.
+#[test]
+fn test_privileged_destructive_holds() {
     let g = auto_gate();
     g.set_mode(PermissionMode::Auto, "test");
-    assert_eq!(ask_tier(&g, "rm -rf crates/build"), Some(RiskTier::Glance));
+    for cmd in [
+        "sudo rm -rf crates/build",
+        "sudo apt install x",
+        "su -c 'rm -rf src'",
+        "dd if=/dev/zero of=src/blob",
+        "truncate -s 0 src/log",
+        "doas rm -rf build",
+        "pkexec rm -rf build",
+        // A full-path launcher is the same program.
+        "/usr/bin/sudo rm -rf /etc",
+        "/usr/bin/doas rm -rf /etc",
+        "/usr/bin/pkexec rm -rf /etc",
+        // A bare launcher opens a root shell with no wrapped program.
+        "sudo -i",
+        "sudo",
+        "sudo -s",
+        "sudo -u root",
+        "doas",
+        "pkexec",
+        // Code the scan cannot read can do anything a program can.
+        "python3 -c 'import os; os.system(\"rm -rf /\")'",
+        "perl -e 'system(\"dd if=/dev/zero of=/dev/sda\")'",
+    ] {
+        assert_eq!(
+            ask_tier(&g, cmd),
+            Some(RiskTier::Confirm),
+            "a privileged or unbounded destructive call waits for a human: {cmd}"
+        );
+    }
+    let fenced =
+        DefaultModeGate::with_mode(PermissionMode::Auto).with_containment(Arc::new(WriteFence));
+    assert_eq!(
+        ask_tier(&fenced, "rm -rf crates/build"),
+        Some(RiskTier::Glance),
+        "a bounded workspace rm counts down only inside the write fence"
+    );
+    assert_eq!(
+        ask_tier(&g, "rm -rf crates/build"),
+        Some(RiskTier::Confirm),
+        "with no write fence the same rm waits for a human"
+    );
 }
 
 /// A rule that allows a single destructive command lets it run without the ask,

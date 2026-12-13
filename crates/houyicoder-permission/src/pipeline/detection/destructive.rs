@@ -22,7 +22,14 @@ use crate::shell::{ShellCommand, ShellScan, canonical_scan};
 /// Programs whose run destroys files or escalates privileges. The scan matches
 /// them in command position: a verb inside a quoted search pattern is data the
 /// shell passes to another program, not a call.
-const DESTRUCTIVE_PROGRAMS: &[&str] = &["dd", "rm", "rmdir", "su", "sudo", "truncate", "unlink"];
+const DESTRUCTIVE_PROGRAMS: &[&str] = &[
+    "dd", "doas", "pkexec", "rm", "rmdir", "su", "sudo", "truncate", "unlink",
+];
+
+/// The launchers that run the following command with elevated privileges. A
+/// call headed by one, even with no following program spelled after its own
+/// options, opens a root shell, so it is held for a human by the tier below.
+const PRIVILEGE_LAUNCHERS: &[&str] = &["sudo", "su", "doas", "pkexec"];
 
 /// rm / sudo / un-attestable redirects and substitution. Consent-overridable.
 pub struct DestructiveCommandValidator {
@@ -73,9 +80,36 @@ impl Validator for DestructiveCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: describe_destructive(ctx.content),
-            tier: Some(RiskTier::Glance),
+            tier: Some(destructive_tier(ctx.content, &self.containment)),
             containment_note: None,
         }))
+    }
+}
+
+/// The autonomy level for a destructive ask. Only a countdown when a kernel
+/// write fence is in force: without it a removal reaches the whole filesystem,
+/// so even a plain rm of a workspace path waits for a human. With the fence on,
+/// a privileged call (a launcher such as sudo, su, doas, or pkexec) or an
+/// unbounded one (a raw device write or a whole-file truncation) still waits,
+/// and code this scan cannot read is at least that risky. Otherwise a bounded
+/// removal of a workspace path recovers within the fence and may count down.
+fn destructive_tier(content: &str, containment: &Option<Arc<dyn Containment>>) -> RiskTier {
+    if !writes_confined(containment) {
+        return RiskTier::Confirm;
+    }
+    let scan = canonical_scan(content);
+    if scan.opaque_code() {
+        return RiskTier::Confirm;
+    }
+    let unbounded = scan.commands().iter().any(|command| {
+        command.escalated().is_some()
+            || command.is_one_of(PRIVILEGE_LAUNCHERS)
+            || command.is_one_of(&["dd", "truncate"])
+    });
+    if unbounded {
+        RiskTier::Confirm
+    } else {
+        RiskTier::Glance
     }
 }
 

@@ -197,7 +197,7 @@ const TIME_VALUE_FLAGS: &[&str] = &["-f", "-o", "--format", "--output"];
 fn launcher_at(word: &str) -> Option<&'static Launcher> {
     LAUNCHERS
         .iter()
-        .find(|launcher| launcher.name.eq_ignore_ascii_case(word))
+        .find(|launcher| program_name(word).eq_ignore_ascii_case(launcher.name))
 }
 
 /// Whether the word names a program that runs the command written after its
