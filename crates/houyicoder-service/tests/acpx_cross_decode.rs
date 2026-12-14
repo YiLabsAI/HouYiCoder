@@ -45,7 +45,12 @@ use acp::ToolCallUpdateFields;
 use acp::UsageUpdate;
 use agent_client_protocol::schema::v1 as acp;
 use houyicoder_protocol::acp_wire::{
+    AcpSessionSummary as OurAcpSessionSummary, AuthenticateRequest as OurAuthenticateRequest,
+    CloseSessionRequest as OurCloseSessionRequest, CloseSessionResponse as OurCloseSessionResponse,
+    DeleteSessionRequest as OurDeleteSessionRequest, ListSessionsRequest as OurListSessionsRequest,
+    ListSessionsResponse as OurListSessionsResponse, LogoutRequest as OurLogoutRequest,
     PermissionOption as OurPermissionOption, PermissionOptionKind as OurPermissionOptionKind,
+    ResumeSessionRequest as OurResumeSessionRequest,
     SetSessionConfigOptionResponse as OurSetSessionConfigOptionResponse,
     SetSessionModeResponse as OurSetSessionModeResponse,
 };
@@ -612,4 +617,135 @@ fn test_permission_option_carries_scope() {
     assert_eq!(back.option_id, "allow_once");
     assert_eq!(back.kind, OurPermissionOptionKind::AllowOnce);
     assert!(back.scope.is_none(), "a peer that omits scope reads none");
+}
+
+// ---------------------------------------------------------------------------
+// Session lifecycle requests and responses (session/list, delete, close,
+// resume, authenticate, logout). Fork is omitted because the schema crate
+// gates its fork types behind an unstable feature the dev-dep does not enable.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_list_sessions_cross_decode() {
+    let official = serde_json::json!({
+        "sessions": [
+            {
+                "sessionId": "sess-1",
+                "cwd": "/workspace",
+                "title": "Fix the flaky test",
+                "updatedAt": "2026-12-13T10:00:00Z"
+            }
+        ],
+        "nextCursor": "cursor-9"
+    });
+    let ours: OurListSessionsResponse =
+        serde_json::from_value(official.clone()).expect("ours decodes official list response");
+    assert_eq!(ours.sessions.len(), 1);
+    assert_eq!(ours.sessions[0].session_id, "sess-1");
+    assert_eq!(ours.sessions[0].cwd, "/workspace");
+    assert_eq!(ours.next_cursor.as_deref(), Some("cursor-9"));
+    let _official: acp::ListSessionsResponse =
+        serde_json::from_value(official).expect("official decodes its own list response");
+
+    let summary = OurAcpSessionSummary {
+        session_id: "sess-2".into(),
+        cwd: "/workspace".into(),
+        ..Default::default()
+    };
+    let ours_resp = OurListSessionsResponse {
+        sessions: vec![summary],
+        next_cursor: None,
+        meta: None,
+    };
+    let js = serde_json::to_value(&ours_resp).expect("ours serialize");
+    let official_resp: acp::ListSessionsResponse =
+        serde_json::from_value(js).expect("official decodes our list response");
+    assert_eq!(official_resp.sessions.len(), 1);
+
+    let req = OurListSessionsRequest {
+        cwd: Some("/workspace".into()),
+        cursor: Some("cursor-9".into()),
+        meta: None,
+    };
+    let js = serde_json::to_value(&req).expect("ours serialize request");
+    let official_req: acp::ListSessionsRequest =
+        serde_json::from_value(js).expect("official decodes our list request");
+    assert_eq!(official_req.cursor.as_deref(), Some("cursor-9"));
+}
+
+#[test]
+fn test_delete_session_roundtrip() {
+    let official = serde_json::json!({ "sessionId": "sess-1" });
+    let ours: OurDeleteSessionRequest =
+        serde_json::from_value(official.clone()).expect("ours decodes official delete");
+    assert_eq!(ours.session_id, "sess-1");
+    let _official: acp::DeleteSessionRequest =
+        serde_json::from_value(official).expect("official decodes delete");
+
+    let js = serde_json::to_value(&ours).expect("ours serialize");
+    let official: acp::DeleteSessionRequest =
+        serde_json::from_value(js).expect("official decodes our delete");
+    assert_eq!(official.session_id.0.as_ref(), "sess-1");
+}
+
+#[test]
+fn test_close_session_roundtrip() {
+    let official = serde_json::json!({ "sessionId": "sess-1" });
+    let ours: OurCloseSessionRequest =
+        serde_json::from_value(official.clone()).expect("ours decodes official close");
+    assert_eq!(ours.session_id, "sess-1");
+    let _official: acp::CloseSessionRequest =
+        serde_json::from_value(official).expect("official decodes close");
+
+    let js = serde_json::to_value(&ours).expect("ours serialize");
+    let _official: acp::CloseSessionRequest =
+        serde_json::from_value(js).expect("official decodes our close");
+
+    let ours_resp = OurCloseSessionResponse::default();
+    let js = serde_json::to_value(&ours_resp).expect("ours serialize response");
+    let _official: acp::CloseSessionResponse =
+        serde_json::from_value(js).expect("official decodes our close response");
+}
+
+#[test]
+fn test_resume_session_roundtrip() {
+    let official = serde_json::json!({ "sessionId": "sess-1", "cwd": "/workspace" });
+    let ours: OurResumeSessionRequest =
+        serde_json::from_value(official.clone()).expect("ours decodes official resume");
+    assert_eq!(ours.session_id, "sess-1");
+    assert_eq!(ours.cwd, "/workspace");
+    let _official: acp::ResumeSessionRequest =
+        serde_json::from_value(official).expect("official decodes resume");
+
+    let js = serde_json::to_value(&ours).expect("ours serialize");
+    let _official: acp::ResumeSessionRequest =
+        serde_json::from_value(js).expect("official decodes our resume");
+}
+
+#[test]
+fn test_authenticate_roundtrip() {
+    let official = serde_json::json!({ "methodId": "oauth" });
+    let ours: OurAuthenticateRequest =
+        serde_json::from_value(official.clone()).expect("ours decodes official authenticate");
+    assert_eq!(ours.method_id, "oauth");
+    let _official: acp::AuthenticateRequest =
+        serde_json::from_value(official).expect("official decodes authenticate");
+
+    let js = serde_json::to_value(&ours).expect("ours serialize");
+    let _official: acp::AuthenticateRequest =
+        serde_json::from_value(js).expect("official decodes our authenticate");
+}
+
+#[test]
+fn test_logout_roundtrip() {
+    let official = serde_json::json!({});
+    let _ours: OurLogoutRequest =
+        serde_json::from_value(official.clone()).expect("ours decodes official logout");
+    let _official: acp::LogoutRequest =
+        serde_json::from_value(official).expect("official decodes logout");
+
+    let ours = OurLogoutRequest::default();
+    let js = serde_json::to_value(&ours).expect("ours serialize");
+    let _official: acp::LogoutRequest =
+        serde_json::from_value(js).expect("official decodes our logout");
 }

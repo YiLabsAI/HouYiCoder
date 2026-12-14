@@ -22,10 +22,14 @@ mod permission;
 mod prompt;
 mod session;
 
-pub use auth::{AuthMethod, AuthMethodAgent};
+pub use auth::{
+    AuthMethod, AuthMethodAgent, AuthenticateRequest, AuthenticateResponse, LogoutRequest,
+    LogoutResponse,
+};
 pub use capabilities::{
     AgentCapabilities, ClientCapabilities, FileSystemCapabilities, Implementation, McpCapabilities,
-    PromptCapabilities, SessionCapabilities, SessionListCapabilities,
+    PromptCapabilities, SessionCapabilities, SessionCloseCapabilities, SessionDeleteCapabilities,
+    SessionForkCapabilities, SessionListCapabilities, SessionResumeCapabilities,
 };
 pub use fs::{
     FS_READ_TEXT_FILE, FS_WRITE_TEXT_FILE, ReadTextFileRequest, ReadTextFileResponse,
@@ -38,11 +42,14 @@ pub use permission::{
 };
 pub use prompt::{PromptRequest, PromptResponse};
 pub use session::{
-    EnvVariable, HttpHeader, LoadSessionRequest, LoadSessionResponse, McpServer, McpServerHttp,
-    McpServerSse, McpServerStdio, NewSessionRequest, NewSessionResponse, SessionConfigKind,
-    SessionConfigOption, SessionConfigOptionValue, SessionConfigSelectOption, SessionMode,
-    SessionModeState, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
-    SetSessionModeRequest, SetSessionModeResponse,
+    AcpSessionSummary, CloseSessionRequest, CloseSessionResponse, DeleteSessionRequest,
+    DeleteSessionResponse, EnvVariable, ForkSessionRequest, ForkSessionResponse, HttpHeader,
+    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse, McpServer,
+    McpServerHttp, McpServerSse, McpServerStdio, NewSessionRequest, NewSessionResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionValue, SessionConfigSelectOption, SessionMode, SessionModeState,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
+    SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse,
 };
 
 use serde::{Deserialize, Serialize};

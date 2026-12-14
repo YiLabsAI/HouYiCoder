@@ -88,6 +88,14 @@ pub struct McpCapabilities {
 pub struct SessionCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list: Option<SessionListCapabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete: Option<SessionDeleteCapabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close: Option<SessionCloseCapabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<SessionResumeCapabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fork: Option<SessionForkCapabilities>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
     pub meta: Option<Meta>,
 }
@@ -95,6 +103,34 @@ pub struct SessionCapabilities {
 /// The empty list-sessions capability marker (present = supported).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionListCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// The empty delete-session capability marker (present = supported).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionDeleteCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// The empty close-session capability marker (present = supported).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionCloseCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// The empty resume-session capability marker (present = supported).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionResumeCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// The empty fork-session capability marker (present = supported).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SessionForkCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
     pub meta: Option<Meta>,
 }

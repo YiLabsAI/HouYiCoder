@@ -30,3 +30,35 @@ pub struct AuthMethodAgent {
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
     pub meta: Option<Meta>,
 }
+
+/// Request parameters for authenticate: the client names which advertised
+/// method it is completing. Method-specific fields travel in the untagged
+/// remainder, so a client that carries extra data still decodes.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthenticateRequest {
+    pub method_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// Response to authenticate. The body is empty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuthenticateResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// Request parameters for logout. The body is empty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogoutRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// Response to logout. The body is empty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogoutResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
