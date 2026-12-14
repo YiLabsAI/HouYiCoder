@@ -7,6 +7,7 @@ use houyicoder_context::PermissionVerdict;
 use houyicoder_context::RecapSource;
 use houyicoder_context::RecapUsage;
 use houyicoder_context::SessionEvent;
+use houyicoder_context::ToolDiff;
 use houyicoder_context::{EventId, SessionId, SessionLogEntry};
 use houyicoder_core::agent::ApprovalRequest;
 use houyicoder_core::agent::RunError;
@@ -400,6 +401,7 @@ fn test_replay_duration_on_wire() {
         call_id: "shell-1".into(),
         output: Value::Null,
         duration_ms: 1250,
+        diff: None,
     };
     let update = map_session_update(&timed).expect("a result maps");
     let SessionUpdate::ToolCallUpdate(upd) = update else {
@@ -412,6 +414,35 @@ fn test_replay_duration_on_wire() {
         panic!("tool result is a tool-call update");
     };
     assert_eq!(upd.recorded_duration_ms(), None);
+}
+
+#[test]
+fn test_diff_maps_content() {
+    // A file-write result with a diff renders as a Diff content block, not a
+    // text block, so an editor shows the change inline with full old/new text.
+    let with_diff = SessionEvent::ToolResult {
+        call_id: "edit-1".into(),
+        output: Value::String("edited".into()),
+        duration_ms: 3,
+        diff: Some(ToolDiff {
+            path: "/abs/a.rs".into(),
+            old_text: Some("old".into()),
+            new_text: "new".into(),
+        }),
+    };
+    let update = map_session_update(&with_diff).expect("a result maps");
+    let SessionUpdate::ToolCallUpdate(upd) = update else {
+        panic!("tool result is a tool-call update");
+    };
+    let content = upd.fields.content;
+    assert!(!content.is_empty(), "the diff becomes content");
+    assert!(matches!(
+        &content[0],
+        ToolCallContent::Diff { path, old_text, new_text }
+            if path == "/abs/a.rs"
+                && old_text.as_deref() == Some("old")
+                && new_text == "new"
+    ));
 }
 
 #[test]
@@ -1089,6 +1120,7 @@ fn test_build_trajectory_carries_duration() {
         call_id: "c1".into(),
         output: serde_json::json!({}),
         duration_ms: 4200,
+        diff: None,
     });
     let entries = super::build_trajectory_entries(from_ref(&tool));
     assert_eq!(entries.len(), 1);

@@ -544,6 +544,7 @@ async fn test_extract_skips_main_saved() {
             call_id: "main-save".into(),
             output: serde_json::json!({"saved": "k"}),
             duration_ms: 0,
+            diff: None,
         },
     });
     let outcome = ext.run_extraction_once(&msgs).await.expect("run ok");
@@ -597,6 +598,7 @@ async fn test_extract_failed_save_runs() {
             call_id: "main-save-fail".into(),
             output: serde_json::json!({"error": "save_memory: invalid key"}),
             duration_ms: 0,
+            diff: None,
         },
     });
     let outcome = ext.run_extraction_once(&msgs).await.expect("run ok");

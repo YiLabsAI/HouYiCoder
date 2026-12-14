@@ -38,6 +38,7 @@ fn tool_turn_events() -> Vec<SessionLogEntry> {
                 call_id: "c1".into(),
                 output: serde_json::json!({"stdout": "hi"}),
                 duration_ms: 5,
+                diff: None,
             },
         ),
     ]

@@ -221,6 +221,24 @@ async fn test_write_skips_when_unchanged() {
 }
 
 #[tokio::test]
+async fn test_write_overwrite_reports_old() {
+    // Overwriting an existing file reports the old text under the diff so a
+    // client can show the whole-file change inline, while the model body keeps
+    // only the counts.
+    let session = Arc::new(ContentStubSession::with("a.rs", b"old body"));
+    let r = WriteTool::new(session)
+        .execute(
+            ToolCtx::new("c"),
+            json!({"path":"a.rs","content":"new body"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["_diff"]["old_text"], "old body");
+    assert_eq!(r["_diff"]["new_text"], "new body");
+    assert_eq!(r["_diff"]["path"], "a.rs");
+}
+
+#[tokio::test]
 async fn test_write_errors_missing_content() {
     let session: Arc<dyn SandboxSession> = Arc::new(ContentStubSession::new());
     let err = WriteTool::new(session)

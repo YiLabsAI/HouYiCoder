@@ -194,6 +194,7 @@ pub(in crate::trajectory) fn apply_turn_content(
             call_id,
             output,
             duration_ms,
+            ..
         } => {
             if spawned.contains(call_id) {
                 return;

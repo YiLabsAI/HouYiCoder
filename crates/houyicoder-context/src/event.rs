@@ -77,6 +77,18 @@ pub struct RecapUsage {
 mod notification;
 pub use notification::NotificationTopic;
 
+/// The full-text change a file-write tool produced: the path, the text before
+/// the change, and the text after. A new file has no old text. Kept beside the
+/// tool output so a client that shows a diff reads the whole file here while
+/// the model's tool result keeps only the bounded summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolDiff {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_text: Option<String>,
+    pub new_text: String,
+}
+
 /// Default for a measured ledger: a return written before the flag existed
 /// carried the figures its writer measured, so an absent flag reads as
 /// measured rather than as unknown.
@@ -237,6 +249,13 @@ pub enum SessionEvent {
         /// deserialize to 0. Zero when the host did not time the call.
         #[serde(default)]
         duration_ms: u64,
+        /// The file change a write-style tool produced, when the tool carried
+        /// one. Held here rather than inside output so the full old and new
+        /// text reaches a client that renders a diff without entering the
+        /// model's tool result, which reads only output. Absent for a non-file
+        /// call and for old logs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        diff: Option<ToolDiff>,
     },
     /// Per-turn LLM usage + model, recorded once per turn for the trajectory
     /// cost + cache dimensions. Inline primitive fields (not the provider
@@ -769,6 +788,7 @@ impl SessionEvent {
             call_id: call_id.into(),
             output,
             duration_ms: 0,
+            diff: None,
         }
     }
 

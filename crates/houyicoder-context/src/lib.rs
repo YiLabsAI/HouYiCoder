@@ -92,5 +92,5 @@ mod event;
 pub use event::{
     CachedBlockDecision, CachedModelView, CachedRead, NotificationTopic, PermissionVerdict,
     ReadActor, ReadOutcome, RecapSource, RecapUsage, RunCompletionStatus, SessionEvent,
-    SessionLogEntry, TruncationSignal, ViewForm,
+    SessionLogEntry, ToolDiff, TruncationSignal, ViewForm,
 };

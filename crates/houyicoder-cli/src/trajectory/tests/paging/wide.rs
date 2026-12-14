@@ -47,6 +47,7 @@ pub(super) fn disk_reader_wide_turn() -> (Arc<SessionStore>, SessionLogTrajector
                         call_id: format!("big-{k}"),
                         output: serde_json::json!({ "stdout": chunk }),
                         duration_ms: 0,
+                        diff: None,
                     },
                 }))
                 .expect("append wide tool result");

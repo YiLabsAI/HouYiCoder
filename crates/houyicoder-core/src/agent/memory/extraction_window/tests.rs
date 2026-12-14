@@ -48,6 +48,7 @@ fn tool_result(session: SessionId, call_id: &str) -> SessionLogEntry {
             call_id: call_id.to_string(),
             output: serde_json::json!({"saved": call_id}),
             duration_ms: 0,
+            diff: None,
         },
     )
 }

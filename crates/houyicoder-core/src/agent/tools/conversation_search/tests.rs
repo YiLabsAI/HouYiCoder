@@ -486,6 +486,7 @@ async fn test_results_search_answers() {
             call_id: "call-1".to_string(),
             output: Value::Object(output),
             duration_ms: 3,
+            diff: None,
         },
     }))
     .expect("the result is logged");
@@ -665,6 +666,7 @@ fn test_transcript_item_labels() {
                 call_id: "call_1".into(),
                 output: json!("found"),
                 duration_ms: 3,
+                diff: None,
             },
             ("Tool", "[call_1] \"found\""),
         ),
@@ -912,6 +914,7 @@ async fn test_call_id_reads_result() {
             call_id: "big".into(),
             output: json!({"stdout": long}),
             duration_ms: 1,
+            diff: None,
         }),
         make_event(SessionEvent::PayloadFolds {
             folds: vec![CachedBlockDecision {
@@ -975,6 +978,7 @@ async fn test_call_id_searchable() {
         call_id: "toolu_abc".into(),
         output: json!({"line": "needle"}),
         duration_ms: 1,
+        diff: None,
     })];
     let (tool, ctx, _meter) = harness(events, None);
     let out = tool

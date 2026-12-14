@@ -463,6 +463,7 @@ async fn test_orphan_keeps_answered_call() {
                 "color": null,
             }),
             duration_ms: 0,
+            diff: None,
         },
         SessionEvent::SubagentSpawn {
             child_session_id: dead.to_string(),
@@ -1470,6 +1471,7 @@ async fn test_orphan_ledger_matches_child() {
                 call_id: "t1".into(),
                 output: serde_json::json!({ "success": false, "exit_code": 1 }),
                 duration_ms: 5,
+                diff: None,
             },
         ),
         (
@@ -1486,6 +1488,7 @@ async fn test_orphan_ledger_matches_child() {
                 call_id: "t2".into(),
                 output: serde_json::json!({ "error": "missing" }),
                 duration_ms: 5,
+                diff: None,
             },
         ),
         (
@@ -1564,6 +1567,7 @@ async fn seed_dead_child(store: &SessionStore, child: SessionId) {
                 call_id: "t1".into(),
                 output: serde_json::json!({ "error": "missing" }),
                 duration_ms: 5,
+                diff: None,
             },
         ),
         (

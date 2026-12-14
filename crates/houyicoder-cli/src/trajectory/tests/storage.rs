@@ -66,6 +66,7 @@ fn turn_with_result(output: serde_json::Value) -> Vec<SessionLogEntry> {
                 call_id: "c1".into(),
                 output,
                 duration_ms: 40,
+                diff: None,
             },
         ),
     ]
@@ -279,6 +280,7 @@ fn test_storage_resets_turns() {
                 call_id: format!("c{i}"),
                 output: json!({ "lines": 10 }),
                 duration_ms: 5,
+                diff: None,
             },
         ));
     }
@@ -296,6 +298,7 @@ fn test_storage_resets_turns() {
             call_id: "c5".into(),
             output: kept_envelope(),
             duration_ms: 50,
+            diff: None,
         },
     ));
 

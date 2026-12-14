@@ -515,6 +515,7 @@ fn test_superseded_file_re_read() {
                 call_id: cid.into(),
                 output: serde_json::json!({"ok": true}),
                 duration_ms: 0,
+                diff: None,
             },
         }
     }
@@ -557,6 +558,7 @@ fn test_ranged_reads_not_superseded() {
                 call_id: cid.into(),
                 output: serde_json::json!({"ok": true}),
                 duration_ms: 0,
+                diff: None,
             },
         }
     }
@@ -639,6 +641,7 @@ fn test_pending_not_superseded() {
                 call_id: cid.into(),
                 output: serde_json::json!({"ok": true}),
                 duration_ms: 0,
+                diff: None,
             },
         }
     }
@@ -676,6 +679,7 @@ fn test_different_file_not_superseded() {
                 call_id: cid.into(),
                 output: serde_json::json!({}),
                 duration_ms: 0,
+                diff: None,
             },
         }
     }
@@ -709,6 +713,7 @@ fn test_edit_supersedes_prior_read() {
                 call_id: cid.into(),
                 output: serde_json::json!({}),
                 duration_ms: 0,
+                diff: None,
             },
         }
     }

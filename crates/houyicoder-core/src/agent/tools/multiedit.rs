@@ -134,6 +134,11 @@ impl Tool for MultiEditTool {
                 applied += 1;
             }
             let diff = unified_diff(&original, &content, 3);
+            let change = json!({
+                "path": path,
+                "old_text": original,
+                "new_text": content,
+            });
             write_recorded(
                 transaction.as_deref(),
                 session_id,
@@ -148,6 +153,7 @@ impl Tool for MultiEditTool {
                 "diff": diff,
                 "edits_applied": applied,
                 "bytes": original.len(),
+                "_diff": change,
             }))
         })
     }

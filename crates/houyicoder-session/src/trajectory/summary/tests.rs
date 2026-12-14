@@ -502,6 +502,7 @@ fn result(call_id: &str, output: serde_json::Value, duration_ms: u64) -> Session
             call_id: call_id.into(),
             output,
             duration_ms,
+            diff: None,
         },
     )
 }
@@ -767,6 +768,7 @@ fn test_cd_grep_not_failure() {
             call_id: "c1".into(),
             output: serde_json::json!({"success": false, "exit_code": 1, "stderr": ""}),
             duration_ms: 1,
+            diff: None,
         },
     );
     let summary = fold(&[call, ok]);
@@ -784,6 +786,7 @@ fn test_cd_grep_not_failure() {
                 "success": false, "exit_code": 1, "stderr": "cd: no such file"
             }),
             duration_ms: 1,
+            diff: None,
         },
     );
     let call = entry(

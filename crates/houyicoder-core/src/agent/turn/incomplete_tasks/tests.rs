@@ -43,6 +43,7 @@ fn test_incomplete_todos_detected() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            diff: None,
         }),
     ];
 
@@ -72,6 +73,7 @@ fn test_completed_todos_pass() {
                 "cleared": true,
             }),
             duration_ms: 5,
+            diff: None,
         }),
     ];
 
@@ -94,6 +96,7 @@ fn test_empty_todos_pass() {
                 "cleared": true,
             }),
             duration_ms: 5,
+            diff: None,
         }),
     ];
 
@@ -118,6 +121,7 @@ fn test_stale_prior_turn_ignored() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            diff: None,
         }),
         make_entry(SessionEvent::UserInput {
             text: "What branch am I on?".into(),
@@ -145,6 +149,7 @@ fn test_background_task_waits() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            diff: None,
         }),
         make_entry(SessionEvent::ToolResult {
             call_id: "c2".into(),
@@ -154,6 +159,7 @@ fn test_background_task_waits() {
                 "background_task": 1,
             }),
             duration_ms: 15_000,
+            diff: None,
         }),
     ];
 
@@ -189,6 +195,7 @@ fn test_mid_turn_resets_cap() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            diff: None,
         }),
     ];
 

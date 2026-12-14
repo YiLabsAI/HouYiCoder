@@ -207,6 +207,7 @@ fn test_switch_resets_before_assembly() {
                     "hint": "compacted",
                 }),
                 duration_ms: 1,
+                diff: None,
             },
         ),
     ];

@@ -113,6 +113,7 @@ async fn test_turn_logs_model_view() {
             call_id: "call-1".to_string(),
             output: json!({BLOCK_REF_KEY: block}),
             duration_ms: 3,
+            diff: None,
         },
     ))
     .await

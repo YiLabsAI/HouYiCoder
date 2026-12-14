@@ -107,6 +107,7 @@ fn append_ref(backend: &LocalFileBackend, session: SessionId, hash: &BlockHash) 
             call_id: "c1".into(),
             output: serde_json::json!({ "block_ref": hash.0, "preview": "..." }),
             duration_ms: 0,
+            diff: None,
         },
     };
     pollster::block_on(backend.append(event)).expect("append event");

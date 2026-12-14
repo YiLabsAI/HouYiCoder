@@ -56,6 +56,7 @@ fn test_turn_groups_by_input() {
                 call_id: "c1".into(),
                 output: serde_json::json!({"echo": 1}),
                 duration_ms: 50,
+                diff: None,
             },
         ),
         ev(
@@ -106,6 +107,7 @@ fn test_turn_groups_by_input() {
                 call_id: "c2".into(),
                 output: serde_json::json!({"error": "boom"}),
                 duration_ms: 10,
+                diff: None,
             },
         ),
         ev(
@@ -525,6 +527,7 @@ fn test_tool_result_extracts_body() {
                     "success": false,
                 }),
                 duration_ms: 5,
+                diff: None,
             },
         ),
     ];
@@ -588,6 +591,7 @@ fn test_failed_bash_counted() {
                     "stdout": "", "stderr": "", "exit_code": 1, "success": false,
                 }),
                 duration_ms: 5,
+                diff: None,
             },
         ),
     ];
@@ -640,6 +644,7 @@ fn test_grep_nomatch_ok() {
                     "stdout": "", "stderr": "", "exit_code": 1, "success": false,
                 }),
                 duration_ms: 5,
+                diff: None,
             },
         ),
     ];
@@ -688,6 +693,7 @@ fn test_error_key_counted() {
                 call_id: "c1".into(),
                 output: serde_json::json!({"error": "permission denied"}),
                 duration_ms: 1,
+                diff: None,
             },
         ),
     ];
@@ -1533,6 +1539,7 @@ fn test_fold_modes_agree() {
                 call_id: "c1".into(),
                 output: serde_json::json!({"text": "a b c"}),
                 duration_ms: 7,
+                diff: None,
             },
         ),
         ev(
@@ -1626,6 +1633,7 @@ fn test_delegation_split_across_batches() {
             call_id: "c1".into(),
             output: serde_json::json!({"text": "done"}),
             duration_ms: 5,
+            diff: None,
         },
     );
 

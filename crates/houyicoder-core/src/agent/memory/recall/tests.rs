@@ -606,6 +606,7 @@ fn test_session_written_keys() {
                 call_id: "a".into(),
                 output: json!({ "ok": true }),
                 duration_ms: 0,
+                diff: None,
             },
         ),
         ev(
@@ -624,6 +625,7 @@ fn test_session_written_keys() {
                 call_id: "b".into(),
                 output: json!({ "error": "not found" }),
                 duration_ms: 0,
+                diff: None,
             },
         ),
         ev(
@@ -642,6 +644,7 @@ fn test_session_written_keys() {
                 call_id: "c".into(),
                 output: json!({ "ok": true }),
                 duration_ms: 0,
+                diff: None,
             },
         ),
         ev(

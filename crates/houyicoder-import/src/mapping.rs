@@ -91,6 +91,7 @@ fn map_user(rec: &Value, sid: SessionId, ts_ms: u64, out: &mut Vec<SessionLogEnt
                                     call_id,
                                     output,
                                     duration_ms: 0,
+                                    diff: None,
                                 },
                             );
                         }

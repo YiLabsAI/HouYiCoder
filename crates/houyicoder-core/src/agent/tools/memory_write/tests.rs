@@ -576,6 +576,7 @@ async fn test_extraction_quotes_tool_bodies() {
             call_id: "c1".into(),
             output: serde_json::json!({"line": "build-gate passes in 4s"}),
             duration_ms: 0,
+            diff: None,
         },
     };
     let window: Arc<[SessionLogEntry]> = Arc::from(vec![call, result]);

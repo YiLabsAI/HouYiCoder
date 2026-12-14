@@ -33,6 +33,7 @@ async fn test_orphan_restores_missed_notice() {
             call_id: "c_bg".into(),
             output: serde_json::json!({ "agentId": child.to_string() }),
             duration_ms: 0,
+            diff: None,
         },
         SessionEvent::SubagentSpawn {
             child_session_id: child.to_string(),
@@ -112,6 +113,7 @@ async fn test_orphan_keeps_foreground_ending() {
             call_id: "c_fg".into(),
             output: serde_json::json!({ "agentId": child.to_string() }),
             duration_ms: 0,
+            diff: None,
         },
     ] {
         store
@@ -167,6 +169,7 @@ async fn test_orphan_skips_interrupted_foreground() {
             call_id: "c_fg".into(),
             output: serde_json::json!({ "error": "interrupted by user", "not_run": true }),
             duration_ms: 0,
+            diff: None,
         },
         SessionEvent::SubagentReturn {
             child_session_id: child.to_string(),
@@ -233,6 +236,7 @@ async fn test_orphan_repairs_interrupted_notice() {
             call_id: "c_bg".into(),
             output: serde_json::json!({ "agentId": child.to_string() }),
             duration_ms: 0,
+            diff: None,
         },
         SessionEvent::SubagentSpawn {
             child_session_id: child.to_string(),
@@ -291,6 +295,7 @@ async fn test_orphan_keeps_early_notice() {
             call_id: "c1".into(),
             output: serde_json::json!({ "agentId": child.to_string() }),
             duration_ms: 0,
+            diff: None,
         },
         spawn_event(&child),
         SessionEvent::NotificationInjected {
@@ -348,6 +353,7 @@ async fn test_orphan_notices_new_ending() {
             call_id: "c_one".into(),
             output: serde_json::json!({ "agentId": child.to_string() }),
             duration_ms: 0,
+            diff: None,
         },
         spawn_event(&child),
         return_event(parent_sid, &child).event,

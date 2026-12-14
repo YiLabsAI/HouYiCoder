@@ -35,12 +35,17 @@ async fn test_write_then_read() {
     let s = session();
     let w = WriteTool::new(s.clone());
     let r = ReadTool::new(s.clone());
-    w.execute(
-        ToolCtx::new("test"),
-        json!({"path": "dir/f.txt", "content": "hello tools"}),
-    )
-    .await
-    .expect("write executes");
+    let wrote = w
+        .execute(
+            ToolCtx::new("test"),
+            json!({"path": "dir/f.txt", "content": "hello tools"}),
+        )
+        .await
+        .expect("write executes");
+    // A new file carries its full text as the change, with no old text, so a
+    // client can show the created file as added.
+    assert_eq!(wrote["_diff"]["new_text"], "hello tools");
+    assert!(wrote["_diff"].get("old_text").is_none() || wrote["_diff"]["old_text"].is_null());
     let out = r
         .execute(ToolCtx::new("test"), json!({"path": "dir/f.txt"}))
         .await

@@ -504,6 +504,7 @@ fn test_turns_after_bounded() {
                         call_id: format!("call {i}-{k}"),
                         output: serde_json::json!({ "stdout": chunk }),
                         duration_ms: 0,
+                        diff: None,
                     },
                 )
             }))
@@ -1433,6 +1434,7 @@ fn write_measurement_turn(
             call_id: format!("call-{turn}"),
             output: serde_json::json!({ "stdout": measurement_filler(turn, 2, 500) }),
             duration_ms: (turn % 40) as u64 + 5,
+            diff: None,
         },
     );
     write_measurement_event(
@@ -1740,6 +1742,7 @@ fn session_with_wide_middle() -> (SessionHistory, PathBuf) {
             call_id: format!("big-{k}"),
             output: serde_json::json!({ "stdout": chunk }),
             duration_ms: 0,
+            diff: None,
         });
     }
     push(SessionEvent::UserInput {

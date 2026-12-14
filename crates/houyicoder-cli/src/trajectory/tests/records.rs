@@ -381,6 +381,7 @@ fn test_direct_tool_call_shows() {
                 call_id: "c9".into(),
                 output: serde_json::json!({"content": "fn main() {}"}),
                 duration_ms: 12,
+                diff: None,
             },
         ),
     ];

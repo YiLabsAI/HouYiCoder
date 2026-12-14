@@ -31,6 +31,7 @@ fn tool_result(call_id: &str, output: serde_json::Value) -> SessionLogEntry {
         call_id: call_id.into(),
         output,
         duration_ms: 0,
+        diff: None,
     })
 }
 

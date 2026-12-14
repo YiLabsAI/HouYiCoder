@@ -86,6 +86,7 @@ async fn seed(store: &dyn SessionLog, session: SessionId, marker: &str) {
                     call_id: call,
                     output: serde_json::json!({"stdout": output}),
                     duration_ms: 1,
+                    diff: None,
                 },
             ))
             .await

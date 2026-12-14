@@ -109,7 +109,7 @@ pub async fn apply_edit(
     old: &str,
     new: &str,
     replace_all: bool,
-) -> Result<(String, u32, usize), ToolError> {
+) -> Result<(String, u32, usize, String, String), ToolError> {
     let original = read_editable_text(session, path).await?;
     let n = original.matches(old).count() as u32;
     let modified = apply_one(&original, old, new, replace_all)
@@ -120,11 +120,11 @@ pub async fn apply_edit(
         session_id,
         session,
         path,
-        modified.into_bytes(),
+        modified.clone().into_bytes(),
     )
     .await
     .map_err(|reason| ToolError::Failed(format!("edit: {reason}")))?;
-    Ok((diff, n, original.len()))
+    Ok((diff, n, original.len(), original, modified))
 }
 
 #[cfg(test)]

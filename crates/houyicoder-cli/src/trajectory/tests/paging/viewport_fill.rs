@@ -34,6 +34,7 @@ fn seed_wide_tail(store: &Arc<SessionStore>, sid: SessionId) {
                         call_id: format!("big-{i}-{k}"),
                         output: serde_json::json!({ "stdout": chunk }),
                         duration_ms: 0,
+                        diff: None,
                     },
                 }))
                 .expect("append wide result");

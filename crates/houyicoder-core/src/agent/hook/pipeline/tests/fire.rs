@@ -940,3 +940,118 @@ async fn test_rule_key_skips_prose() {
         "free-text deny reason is skipped while structured rule_key on feedback is recorded"
     );
 }
+
+/// A tool whose output carries the private write-diff key, the way a file
+/// edit reports its full-text change.
+struct DiffTool;
+impl Tool for DiffTool {
+    fn name(&self) -> &str {
+        "diffable"
+    }
+    fn description(&self) -> &str {
+        "a tool that reports a file diff"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn execute(
+        &self,
+        _ctx: ToolCtx,
+        _input: serde_json::Value,
+    ) -> houyicoder_async::PFut<'_, Result<serde_json::Value, ToolError>> {
+        Box::pin(async move {
+            Ok(serde_json::json!({
+                "bytes": 4,
+                "_diff": {
+                    "path": "a.rs",
+                    "old_text": "old body",
+                    "new_text": "new body",
+                },
+            }))
+        })
+    }
+}
+
+/// A hook that captures the PostToolUse result output so a test can assert
+/// which body the observers see.
+struct CapturePostHook {
+    seen: Arc<Mutex<Vec<String>>>,
+}
+impl Hook for CapturePostHook {
+    fn name(&self) -> &str {
+        "capture-post"
+    }
+    fn events(&self) -> &[HookEvent] {
+        &[HookEvent::PostToolUse]
+    }
+    fn evaluate(&self, ctx: &HookContext) -> Result<HookVerdict, HookError> {
+        if let HookPayload::PostToolUse { result, .. } = &ctx.payload {
+            self.seen
+                .lock()
+                .expect("seen lock")
+                .push(result.output.clone());
+        }
+        Ok(HookVerdict::Observe("captured".into()))
+    }
+    fn source(&self) -> HookSource {
+        HookSource::Project
+    }
+}
+
+/// The private diff key a write tool reports is lifted out before the
+/// PostToolUse observer runs, so a hook never sees the raw full-file text,
+/// while the durable result keeps the diff for a client to render.
+#[tokio::test]
+async fn test_hook_body_stripped() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(DiffTool));
+    let first = CompletionResponse {
+        output: vec![OutputItem::ToolCall {
+            id: "call_1".into(),
+            name: "diffable".into(),
+            input: serde_json::json!({}),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let second = CompletionResponse {
+        output: vec![OutputItem::Text {
+            text: "done".into(),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![first, second]));
+    let registry = HookRegistry::new();
+    registry.register(Arc::new(CapturePostHook { seen: seen.clone() }));
+    let runner = runner_with(provider, tools).with_hooks(Arc::new(registry));
+    let session = SessionId::new();
+    runner.run(session, "go".into()).await.expect("run");
+
+    let observed = seen.lock().expect("seen lock").clone();
+    assert_eq!(observed.len(), 1, "PostToolUse fired once");
+    assert!(
+        !observed[0].contains("_diff"),
+        "the hook body must not carry the private diff key, got: {}",
+        observed[0]
+    );
+    assert!(
+        !observed[0].contains("old body"),
+        "the hook body must not carry the raw file text"
+    );
+
+    // The durable result still carries the diff for a client to render.
+    let stored = runner
+        .store()
+        .trajectory_tail(session)
+        .into_iter()
+        .find_map(|entry| match entry.event {
+            SessionEvent::ToolResult { diff, .. } => diff,
+            _ => None,
+        })
+        .expect("the stored result keeps the diff");
+    assert_eq!(stored.new_text, "new body");
+}

@@ -505,6 +505,7 @@ async fn test_interrupted_edit_skips_check() {
             call_id: "call_edit".into(),
             output: json!({"error": "interrupted by user", "not_run": true}),
             duration_ms: 0,
+            diff: None,
         },
         SessionEvent::ToolCall {
             call_id: "call_bash".into(),
@@ -580,6 +581,7 @@ async fn test_later_check_still_runs() {
             call_id: "call_edit".into(),
             output: json!({"error": "old_string not found"}),
             duration_ms: 0,
+            diff: None,
         },
         SessionEvent::AssistantMessage {
             text: String::new(),

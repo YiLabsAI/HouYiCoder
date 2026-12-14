@@ -628,6 +628,7 @@ fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
                 output,
                 call_id,
                 duration_ms,
+                ..
             } => {
                 if result_failed(output, call_id, &calls) {
                     acc.failures += 1;

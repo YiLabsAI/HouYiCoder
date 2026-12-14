@@ -75,6 +75,7 @@ fn aged_result(session: SessionId, rounds: usize, result_len: usize) -> Vec<Sess
             call_id: "big".into(),
             output: serde_json::json!({"stdout": "x".repeat(result_len)}),
             duration_ms: 1,
+            diff: None,
         },
     ));
     for round in 0..rounds {
@@ -100,6 +101,7 @@ fn aged_result(session: SessionId, rounds: usize, result_len: usize) -> Vec<Sess
                 call_id: call,
                 output: serde_json::json!({"line": "ok"}),
                 duration_ms: 1,
+                diff: None,
             },
         ));
     }
@@ -458,6 +460,7 @@ fn two_payloads(session: SessionId, later_rounds: usize) -> Vec<SessionLogEntry>
             call_id: "big".into(),
             output: serde_json::json!({"stdout": "x".repeat(120_000)}),
             duration_ms: 1,
+            diff: None,
         },
     ));
     for round in 0..24 {
@@ -483,6 +486,7 @@ fn two_payloads(session: SessionId, later_rounds: usize) -> Vec<SessionLogEntry>
                     call_id: "small".into(),
                     output: serde_json::json!({"stdout": "y".repeat(2_048)}),
                     duration_ms: 1,
+                    diff: None,
                 },
             ));
         }
@@ -622,6 +626,7 @@ async fn test_compacted_events_not_folded() {
             call_id: "old".into(),
             output: serde_json::json!({"stdout": "x".repeat(120_000)}),
             duration_ms: 1,
+            diff: None,
         },
     );
     let (call_id, result_id) = (call.id, result.id);
@@ -874,6 +879,7 @@ async fn test_fold_skips_growing_form() {
                 call_id: "big".into(),
                 output: serde_json::json!({"stdout": cjk}),
                 duration_ms: 1,
+                diff: None,
             },
         ),
     ];

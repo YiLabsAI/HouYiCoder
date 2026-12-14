@@ -12,12 +12,13 @@ mod fold;
 mod hook;
 mod input;
 mod large_output;
-#[cfg(test)]
 pub(crate) use large_output::ISOLATE_LARGE_OUTPUT_BYTES;
 mod prompt_recorder;
 mod prompt_writes;
 pub(crate) use prompt_recorder::PromptRecorder;
+mod tool_diff;
 pub(crate) use prompt_writes::PendingPromptWrites;
+pub(crate) use tool_diff::split_tool_diff;
 pub(crate) mod timing;
 pub(crate) use hook::{emit_user_notice, record_hook_signals};
 
@@ -29,7 +30,9 @@ use crate::agent::turn::result::run_completion_status;
 use crate::observability::evolution::REDUNDANCY_INPUT_PREVIEW_CAP;
 use crate::observability::truncate_str;
 use houyicoder_api::agent_event::{AgentEventHandlers, RunCompletionStatus, RunLifecycleEvent};
-use houyicoder_context::{EventId, NotificationTopic, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    EventId, NotificationTopic, SessionEvent, SessionId, SessionLogEntry, ToolDiff,
+};
 use houyicoder_protocol::llm::{OutputItem, Usage};
 use houyicoder_protocol::tool::is_user_shell_call_id;
 use serde_json::Value;
@@ -416,6 +419,25 @@ impl Runner {
         output: serde_json::Value,
         duration_ms: u64,
     ) -> Result<(), RunError> {
+        let (output, diff) = split_tool_diff(output);
+        self.append_tool_result_parts(session, call_id, tool, output, diff, duration_ms)
+            .await
+    }
+
+    /// Store a finished call whose diff is already lifted out of the body by
+    /// split_tool_diff. The dispatch chokepoint owns the split, so the hooks,
+    /// the redundancy observer, and the outcome telemetry run on the stripped
+    /// and bounded body rather than the raw full-file text, and the diff is
+    /// carried to storage without a second parse.
+    pub(crate) async fn append_tool_result_parts(
+        &self,
+        session: SessionId,
+        call_id: String,
+        tool: &str,
+        output: serde_json::Value,
+        diff: Option<ToolDiff>,
+        duration_ms: u64,
+    ) -> Result<(), RunError> {
         // A command the user typed at the direct shell prompt is already
         // bounded by the bash tool (a newline-aligned head and tail) and is
         // meant to expand inline in the transcript. Externalizing it here
@@ -434,6 +456,7 @@ impl Runner {
                     call_id,
                     output,
                     duration_ms,
+                    diff,
                 },
             ))
             .await?;

@@ -105,7 +105,7 @@ impl Tool for EditTool {
                 .get("replace_all")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let (diff, n, bytes) = apply_edit(
+            let (diff, n, bytes, original, modified) = apply_edit(
                 transaction.as_deref(),
                 session_id,
                 &session,
@@ -115,11 +115,17 @@ impl Tool for EditTool {
                 replace_all,
             )
             .await?;
+            let change = json!({
+                "path": path,
+                "old_text": original,
+                "new_text": modified,
+            });
             Ok(json!({
                 "path": path,
                 "diff": diff,
                 "occurrences_replaced": n,
                 "bytes": bytes,
+                "_diff": change,
             }))
         })
     }

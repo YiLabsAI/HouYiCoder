@@ -512,10 +512,22 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
             call_id,
             output,
             duration_ms,
+            diff,
         } => {
-            let fields = ToolCallUpdateFields::new()
+            let mut fields = ToolCallUpdateFields::new()
                 .status(ToolCallStatus::Completed)
                 .raw_output(output.clone());
+            // A file change the tool carried rides the same update as a diff
+            // content block, so an editor shows it inline and adds it to its
+            // review panel. The full old and new text live here, not in the
+            // model's tool result.
+            if let Some(change) = diff {
+                fields = fields.content(vec![ToolCallContent::Diff {
+                    path: change.path.clone(),
+                    old_text: change.old_text.clone(),
+                    new_text: change.new_text.clone(),
+                }]);
+            }
             let mut update = ToolCallUpdate::new(call_id.clone(), fields);
             // Zero means the host did not time the call, an absent measurement
             // rather than an instant call, so it is left out of the update.

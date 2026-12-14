@@ -36,6 +36,7 @@ use super::{
     HookContext, HookEvent, HookOutcome, HookPayload, HookRegistry, HookVerdict, ToolResult,
     combine_verdicts,
 };
+use crate::agent::append::split_tool_diff;
 use crate::agent::resolve::ToolCallPlan;
 use crate::agent::tools::SessionResultCapture;
 use crate::agent::turn::fallback::{
@@ -333,10 +334,11 @@ impl Runner {
                         }
                         out = group.next() => {
                             let Some((id, name, input, o, duration_ms)) = out else { break; };
-                            self.record_result(session, &id, &name, &input, &o, duration_ms)
+                            let body = self
+                                .record_result(session, &id, &name, &input, o, duration_ms)
                                 .await?;
                             completed.insert(id.clone());
-                            results.push((id, o));
+                            results.push((id, body));
                         }
                     }
                 }
@@ -446,31 +448,43 @@ impl Runner {
             Ok(v) => v,
             Err(e) => tool_error_json(&e),
         };
-        self.record_result(session, id, &name, &input, &output, duration_ms)
-            .await?;
-        Ok(output)
+        self.record_result(session, id, &name, &input, output, duration_ms)
+            .await
     }
 
     /// Record one finished call: fire PostToolUse or PostToolUseFailure, note
     /// the redundancy observation, and append the durable result. Every path
     /// that finishes a call lands here, so a call dispatched by the loop, a
     /// call inside a parallel batch, and a call released by an approval
-    /// decision cannot record different things.
+    /// decision cannot record different things. The file-change diff a
+    /// write-style tool reports is lifted out here, before the observers run,
+    /// so a hook or the redundancy observer never sees the raw full-file text;
+    /// the bounded diff is carried to storage. Returns the body the callers
+    /// fold into their tallies, with the private diff key already stripped.
     async fn record_result(
         &self,
         session: SessionId,
         id: &str,
         name: &str,
         input: &Value,
-        output: &Value,
+        output: Value,
         duration_ms: u64,
-    ) -> Result<(), RunError> {
-        let is_error = tool_failure_reason(output).is_some();
-        self.fire_post_tool_use(session, id, name, input, output, is_error)
+    ) -> Result<Value, RunError> {
+        let (body, diff) = split_tool_diff(output);
+        let is_error = tool_failure_reason(&body).is_some();
+        self.fire_post_tool_use(session, id, name, input, &body, is_error)
             .await;
-        self.record_redundancy(name, input, is_error, output);
-        self.append_tool_result(session, id.to_string(), name, output.clone(), duration_ms)
-            .await
+        self.record_redundancy(name, input, is_error, &body);
+        self.append_tool_result_parts(
+            session,
+            id.to_string(),
+            name,
+            body.clone(),
+            diff,
+            duration_ms,
+        )
+        .await?;
+        Ok(body)
     }
 
     /// Record a call the run stopped before it could produce a result, through
@@ -486,9 +500,8 @@ impl Runner {
         input: &Value,
     ) -> Result<Value, RunError> {
         let output = FallbackToolOutcome::Interrupted.to_json();
-        self.record_result(session, id, name, input, &output, 0)
-            .await?;
-        Ok(output)
+        self.record_result(session, id, name, input, output, 0)
+            .await
     }
 
     /// The capability set one tool call executes with: the run token a tool

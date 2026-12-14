@@ -376,6 +376,7 @@ fn seed_turns_with_tools(store: &Arc<SessionStore>, sid: SessionId, turns: usize
                 call_id: format!("c{i}"),
                 output: serde_json::json!({"stdout": "hi"}),
                 duration_ms: 0,
+                diff: None,
             },
         }))
         .expect("append tool result");

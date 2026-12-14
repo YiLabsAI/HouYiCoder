@@ -1654,6 +1654,7 @@ fn test_continuation_reuses_id() {
             call_id: "c1".into(),
             output: serde_json::json!({"block_ref": "h1", "preview": "x"}),
             duration_ms: 0,
+            diff: None,
         }),
     ];
     let input = AssemblyInput::default();

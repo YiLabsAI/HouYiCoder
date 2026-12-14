@@ -117,6 +117,7 @@ async fn seed_rounds(
                     call_id: call,
                     output: result,
                     duration_ms: 1,
+                    diff: None,
                 },
             ))
             .await

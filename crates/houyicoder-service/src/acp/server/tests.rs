@@ -1377,6 +1377,7 @@ async fn test_progress_after_result_dropped() {
             call_id: "toolu_1".into(),
             output: json!({"ok": true}),
             duration_ms: 1,
+            diff: None,
         },
     };
     server

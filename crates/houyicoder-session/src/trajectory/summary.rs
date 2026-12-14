@@ -422,6 +422,7 @@ impl TrajectorySummaryState {
                 call_id,
                 output,
                 duration_ms,
+                ..
             } => {
                 self.cas.fold_tool_result(output);
                 self.fold_tool_result(call_id, output, *duration_ms);

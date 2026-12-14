@@ -117,7 +117,25 @@ impl Tool for WriteTool {
             )
             .await
             .map_err(|reason| ToolError::Failed(format!("write: {reason}")))?;
-            Ok(json!({"path": path, "bytes": content.len(), "lines": lines}))
+            // Carry the full-text change so a client can show an inline diff.
+            // The old text is reported only when the earlier read returned the
+            // whole file (shorter than its cap); a truncated read leaves it out
+            // rather than show a wrong diff. A new file has no old text.
+            let old_text = existing
+                .as_ref()
+                .filter(|b| b.len() < cap)
+                .map(|b| String::from_utf8_lossy(b).into_owned());
+            let diff = json!({
+                "path": path,
+                "old_text": old_text,
+                "new_text": content,
+            });
+            Ok(json!({
+                "path": path,
+                "bytes": content.len(),
+                "lines": lines,
+                "_diff": diff,
+            }))
         })
     }
     fn is_destructive(&self) -> bool {

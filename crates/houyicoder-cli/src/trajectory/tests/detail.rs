@@ -396,6 +396,7 @@ fn test_long_turn_streams_whole() {
                 call_id,
                 output: serde_json::json!({ "text": format!("payload-{i}:{}", "y".repeat(400 * 1024)) }),
                 duration_ms: 5,
+                diff: None,
             },
         }))
         .expect("append result");

@@ -511,6 +511,7 @@ fn test_event_variants_round_trip() {
                 call_id: call_id.to_string(),
                 output: serde_json::json!(["ok", 42]),
                 duration_ms: 0,
+                diff: None,
             },
         ),
         event(

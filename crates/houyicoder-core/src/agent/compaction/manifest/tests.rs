@@ -40,6 +40,7 @@ fn result(call_id: &str, output: serde_json::Value) -> SessionEvent {
         call_id: call_id.into(),
         output,
         duration_ms: 0,
+        diff: None,
     }
 }
 
@@ -388,7 +389,8 @@ fn test_estimate_counts_each_kind() {
             &mk(ToolResult {
                 call_id: "c".into(),
                 output: serde_json::json!({"out": "data"}),
-                duration_ms: 0
+                duration_ms: 0,
+                diff: None
             }),
             &tokenizer
         ) > 0,

@@ -199,6 +199,7 @@ fn compute_tool_stats(events: &[SessionLogEntry]) -> Vec<ToolStat> {
             call_id,
             output,
             duration_ms,
+            ..
         } = &ev.event
         {
             let fail = if output.get("error").is_some() { 1 } else { 0 };

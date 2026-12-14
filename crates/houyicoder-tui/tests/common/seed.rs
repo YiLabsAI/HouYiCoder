@@ -462,6 +462,7 @@ impl FixtureWriter {
             call_id: format!("call-{turn}"),
             output: serde_json::json!({ "stdout": filler(turn, 2, 500) }),
             duration_ms: (turn % 40) as u64 + 5,
+            diff: None,
         });
         self.event(SessionEvent::AssistantMessage {
             text: filler(turn, 3, 200),

@@ -177,6 +177,7 @@ async fn test_window_trim_keeps_totals() {
                 call_id: "call".into(),
                 output: json!({ "content": body() }),
                 duration_ms: 0,
+                diff: None,
             },
         )
         .await;
