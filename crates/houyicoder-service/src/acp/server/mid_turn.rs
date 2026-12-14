@@ -30,7 +30,7 @@ impl AcpServer {
             .and_then(|params| params.get("sessionId"))
             .and_then(Value::as_str)
         {
-            None => self.scope.is_sole(),
+            None => self.connection.has_single_session(),
             Some(id) => SessionId::from_display_string(id) == Some(self.session),
         }
     }
@@ -68,7 +68,7 @@ impl AcpServer {
             .and_then(|params| params.get("sessionId"))
             .and_then(Value::as_str)
         {
-            None => self.scope.is_sole(),
+            None => self.connection.has_single_session(),
             Some(id) => SessionId::from_display_string(id) == Some(self.session),
         }
     }
@@ -217,15 +217,18 @@ impl AcpServer {
                 io.deliver_response(resp.clone());
                 Ok(())
             }
-            // A line that did not parse as a known frame is answered with a
-            // parse error rather than tearing down the connection.
+            // A line that did not parse as a known frame is answered on the
+            // null id, the way JSON-RPC answers a parse error. The id is never
+            // a guessed number: a client's real request can carry id zero, and
+            // a parse error on zero would wake and abort that request.
             InboundFrame::Unparseable(line) => {
+                tracing::warn!(bytes = line.len(), "inbound frame did not parse");
                 self.send_response(
                     io,
                     &AcpResponse::err(
-                        AcpRequestId::Number(0),
+                        AcpRequestId::Null,
                         AcpErrorCode::ParseError,
-                        format!("unparseable frame: {line}"),
+                        "frame did not parse as a request, response, or notification",
                     ),
                 )
                 .await?;

@@ -4,7 +4,7 @@
 //! running, rather than ending the connection or contaminating the live run.
 
 use super::*;
-use crate::acp::server::ConnectionScope;
+use crate::acp::server::ConnectionState;
 
 /// A client opening a second session while a turn runs names a request the
 /// live turn cannot serve, since the turn owns the pump. It is answered busy
@@ -105,9 +105,40 @@ async fn test_bare_frame_two_sessions() {
 
     // Two sessions now share the connection: the same bare frame no longer
     // names this server, so a steer or cancel is not misapplied here.
-    let shared = ConnectionScope::new();
-    shared.join();
-    shared.join();
-    srv.adopt_scope(shared);
+    let shared = ConnectionState::new();
+    shared.on_session_opened();
+    shared.on_session_opened();
+    srv.adopt_connection(shared);
     assert!(!srv.notification_targets_self(&bare_cancel));
+}
+
+/// A line that parses as no known frame is answered on the null id while a turn
+/// runs, so the parse error never lands on a real request's id (a client may
+/// use zero) and the running turn still completes.
+#[tokio::test]
+async fn test_unparsable_during_run() {
+    let session = SessionId::new();
+    let (runner, entered, release_tx) = blocking_runner();
+    let (handle, tx, mut rx) = spawn_server(runner, session);
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+
+    tx.send("{ this is not a frame\n".to_string())
+        .await
+        .expect("send");
+    let error = recv_acp_error(&mut rx).await;
+    assert!(
+        error.message.to_lowercase().contains("parse"),
+        "the unparsable frame is answered with a parse error: {error:?}"
+    );
+
+    // The live turn is untouched: it still finishes end to end.
+    drop(release_tx);
+    let result = recv_prompt_result(&mut rx, 1).await;
+    assert_eq!(result["stopReason"].as_str(), Some("end_turn"));
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
 }

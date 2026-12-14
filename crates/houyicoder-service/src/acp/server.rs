@@ -64,15 +64,15 @@ pub type ClientFsReceiver = Receiver<ClientFsRequest>;
 /// whether a frame that names no session is unambiguous: a bare cancel or
 /// steer belongs to the only session when one is live, and to none when
 /// several are, the same rule the idle dispatcher applies. A single-session
-/// server keeps its own scope with one live session, so its bare-frame
+/// server keeps its own state with one live session, so its bare-frame
 /// contract is unchanged.
-pub struct ConnectionScope {
+pub(crate) struct ConnectionState {
     next_req_id: AtomicI64,
     live_sessions: AtomicUsize,
 }
 
-impl ConnectionScope {
-    /// The scope of a connection that hosts exactly one session: every bare
+impl ConnectionState {
+    /// The state of a connection that hosts exactly one session: every bare
     /// frame targets it, and reverse ids start at zero. This is what a server
     /// built outside a registry owns.
     fn sole() -> Arc<Self> {
@@ -82,7 +82,7 @@ impl ConnectionScope {
         })
     }
 
-    /// The scope of a fresh multi-session connection, before any session is
+    /// The state of a fresh multi-session connection, before any session is
     /// registered.
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
@@ -97,13 +97,24 @@ impl ConnectionScope {
     }
 
     /// Record one more live session on the connection.
-    pub(crate) fn join(&self) {
+    pub(crate) fn on_session_opened(&self) {
         self.live_sessions.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Record one fewer live session, after a session closed. The count floors
+    /// at zero, so a doubled close cannot make a live session read as the sole
+    /// one and start answering bare frames meant for another.
+    pub(crate) fn on_session_closed(&self) {
+        self.live_sessions
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                Some(n.saturating_sub(1))
+            })
+            .ok();
     }
 
     /// True when this connection hosts at most one session, so a frame that
     /// names none can only mean it.
-    fn is_sole(&self) -> bool {
+    fn has_single_session(&self) -> bool {
         self.live_sessions.load(Ordering::Relaxed) <= 1
     }
 }
@@ -121,10 +132,10 @@ pub struct AcpServer {
     runner: Arc<Runner>,
     gate: Arc<dyn ModeGate>,
     session: SessionId,
-    /// The connection-wide scope: the shared reverse-request id counter and
-    /// live-session count. A server built outside a registry owns a sole scope;
+    /// The connection-wide state: the shared reverse-request id counter and
+    /// live-session count. A server built outside a registry owns a sole one;
     /// a registry hands every server on one pump the same shared one.
-    scope: Arc<ConnectionScope>,
+    connection: Arc<ConnectionState>,
     /// The multi-agent bus a child's permission ask arrives on, and the
     /// connection-scoped receiver that consumes it. None on the single-agent
     /// path: no bus means no child can publish, so no ask arrives.
@@ -211,7 +222,7 @@ impl AcpServer {
             runner,
             gate,
             session,
-            scope: ConnectionScope::sole(),
+            connection: ConnectionState::sole(),
             bus: None,
             child_perm_rx: Arc::new(DelegatedAskReceiver::default()),
             pushed_through: TrajectoryPosition::start(),
@@ -235,11 +246,11 @@ impl AcpServer {
         self.session
     }
 
-    /// Take the connection-wide scope a registry shares with every server on
-    /// its pump. Until this is called the server owns a sole scope, so a server
+    /// Take the connection-wide state a registry shares with every server on
+    /// its pump. Until this is called the server owns a sole one, so a server
     /// built and driven on its own keeps the single-session bare-frame contract.
-    pub(crate) fn adopt_scope(&mut self, scope: Arc<ConnectionScope>) {
-        self.scope = scope;
+    pub(crate) fn adopt_connection(&mut self, connection: Arc<ConnectionState>) {
+        self.connection = connection;
     }
 
     /// Wire the shared multi-agent bus so a child's permission ask reaches the

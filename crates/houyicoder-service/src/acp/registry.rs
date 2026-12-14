@@ -17,7 +17,7 @@ use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpNotification, AcpRequestId,
 use houyicoder_protocol::error::ProtocolError;
 
 use super::pump::{AcpDuplexPump, InboundFrame};
-use super::server::{AcpServer, ConnectionScope, IdleEvent};
+use super::server::{AcpServer, ConnectionState, IdleEvent};
 
 /// A boxed future that resolves to one session's between-turn event, tagged
 /// with the session it belongs to so the winner can be routed back. Boxed and
@@ -43,7 +43,7 @@ pub enum NextEvent {
 /// bare frame is only ever resolved when the connection hosts a single session.
 pub struct SessionRegistry {
     sessions: HashMap<SessionId, AcpServer>,
-    scope: Arc<ConnectionScope>,
+    connection: Arc<ConnectionState>,
 }
 
 impl Default for SessionRegistry {
@@ -54,24 +54,33 @@ impl Default for SessionRegistry {
 
 impl SessionRegistry {
     /// A registry with no sessions; the owner registers each as it opens. Every
-    /// server registered here shares this one scope.
+    /// server registered here shares this one connection state.
     pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
-            scope: ConnectionScope::new(),
+            connection: ConnectionState::new(),
         }
     }
 
     /// Register the server for a session the owner just built. Its session id
     /// is the routing key every later frame names. The server takes this
-    /// registry's shared scope so its reverse-request ids are connection-unique
+    /// registry's shared state so its reverse-request ids are connection-unique
     /// and the connection's live-session count includes it.
     pub fn register(&mut self, mut server: AcpServer) -> SessionId {
         let id = server.session();
-        self.scope.join();
-        server.adopt_scope(Arc::clone(&self.scope));
+        self.connection.on_session_opened();
+        server.adopt_connection(Arc::clone(&self.connection));
         self.sessions.insert(id, server);
         id
+    }
+
+    /// Drop a session's server and record one fewer live session, so a bare
+    /// frame once again resolves to the only session left. A close of a session
+    /// this connection never opened changes nothing.
+    pub fn close(&mut self, id: SessionId) -> Option<AcpServer> {
+        let server = self.sessions.remove(&id)?;
+        self.connection.on_session_closed();
+        Some(server)
     }
 
     /// How many sessions the connection currently hosts.

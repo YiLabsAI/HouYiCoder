@@ -154,19 +154,22 @@ impl SandboxSession for ClientFsSession {
         })
     }
 
-    /// Write a file. The inner session persists the bytes first, so the shell
-    /// and the file tools read the new content and the change is on disk even
-    /// when no client is attached. A connected client that declared
-    /// write-text-file then also writes its buffer, which records the change in
-    /// its list and runs its format-on-save; that step is best effort and never
-    /// turns a persisted write into a failure.
+    /// Write a file. When the client declared write-text-file it is asked to
+    /// persist the text first, while disk still holds the old content, so it
+    /// captures the true pre-edit baseline, records the change in its review
+    /// list, and runs its format-on-save. Only a client that did not take the
+    /// write (none attached, declined, failed, or a non-UTF-8 body a buffer
+    /// cannot hold) leaves the bytes to be persisted through the wrapped
+    /// session. The path is still resolved through the wrapped session first,
+    /// so a write that escapes the workspace is refused before any client
+    /// sees it.
     fn write_file(&self, path: &str, content: Vec<u8>) -> PFut<'_, Result<(), SandboxError>> {
         let resolved = match self.inner.resolve_write(path) {
             Ok(p) => p,
             Err(e) => return Box::pin(async move { Err(e) }),
         };
         // A client that declared no text write is never told: the write persists
-        // on disk and stays there.
+        // on disk through the wrapped session.
         if !self.bridge.writes() {
             let inner = Arc::clone(&self.inner);
             let path = path.to_string();
@@ -176,14 +179,16 @@ impl SandboxSession for ClientFsSession {
         let inner = Arc::clone(&self.inner);
         let path = path.to_string();
         Box::pin(async move {
-            // A non-UTF-8 write is not text an editor buffer can hold, so it
-            // takes the disk path only.
+            // Ask the client first, while disk still holds the old content, so
+            // the client captures the true baseline and records the change.
             let text = str::from_utf8(&content).ok().map(str::to_string);
-            inner.write_file(&path, content).await?;
-            if let Some(text) = text {
-                bridge.write_text(&resolved, &text).await;
+            if let Some(text) = text
+                && bridge.write_text(&resolved, &text).await
+            {
+                return Ok(());
             }
-            Ok(())
+            // No client took it: persist on disk through the wrapped session.
+            inner.write_file(&path, content).await
         })
     }
 

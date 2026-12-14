@@ -60,10 +60,8 @@ impl AcpServer {
                 if reply.is_closed() {
                     return Ok(());
                 }
-                self.request_client_write(io, &path, &text).await;
-                // A write reply carries the unit, so its send cannot fail to
-                // matter; the disk write is already saved.
-                reply.send(()).ok();
+                let handled = self.request_client_write(io, &path, &text).await;
+                reply.send(handled).ok();
             }
         }
         Ok(())
@@ -114,30 +112,39 @@ impl AcpServer {
         Ok(Some(bytes))
     }
 
-    /// Send fs/write_text_file. The caller has already saved to disk, so a
-    /// refusal or a dropped connection is not an error to report here — the
-    /// client simply did not record its buffer copy.
-    async fn request_client_write(&mut self, io: &mut AcpDuplexPump, path: &str, text: &str) {
+    /// Send fs/write_text_file and report whether the client took the write.
+    /// True only when the client answered with a result, meaning it persisted
+    /// the file itself and the caller leaves the disk write to it. A refusal,
+    /// a dropped connection, or a timeout returns false, and the caller
+    /// persists the bytes on disk through the wrapped session.
+    async fn request_client_write(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        path: &str,
+        text: &str,
+    ) -> bool {
         let req_id = self.next_request_id();
         let params = WriteTextFileRequest::new(self.session.to_string(), path, text);
         let Ok(params_value) = serde_json::to_value(&params) else {
-            return;
+            return false;
         };
         let req = AcpRequest::new(req_id, FS_WRITE_TEXT_FILE, params_value);
         if self.send_typed(io, &req).await.is_err() {
-            return;
+            return false;
         }
-        // The reply only confirms the client applied the write; its content is
-        // not the caller's concern, so a miss or a timeout is dropped. The
-        // waiter is forgotten on timeout so it does not linger.
-        if timeout(
+        match timeout(
             CLIENT_FS_REPLY_BUDGET,
             self.recv_client_fs_response(io, req_id),
         )
         .await
-        .is_err()
         {
-            io.forget_response(req_id);
+            Ok(Ok(Some(AcpResponse::Result { .. }))) => true,
+            Ok(Ok(_)) => false,
+            Ok(Err(_)) => false,
+            Err(_) => {
+                io.forget_response(req_id);
+                false
+            }
         }
     }
 

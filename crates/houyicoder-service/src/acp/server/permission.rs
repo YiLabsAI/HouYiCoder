@@ -30,7 +30,7 @@ impl AcpServer {
     /// asked. Distinct from any event seq so the two correlation axes never
     /// collide.
     pub(super) fn next_request_id(&mut self) -> i64 {
-        self.scope.next_request_id()
+        self.connection.next_request_id()
     }
 
     /// Send one permission card per pending ask and collect the verdicts.

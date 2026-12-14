@@ -14,6 +14,8 @@ use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::text::OutputEncoding;
 use tokio::sync::mpsc::Receiver;
 
+use std::sync::Mutex;
+
 use super::ClientFsSession;
 use super::bridge::{ClientFsBridge, ClientFsRequest};
 
@@ -140,7 +142,7 @@ async fn test_write_notifies_client() {
         };
         assert_eq!(path, "/ws/a.rs");
         assert_eq!(text, "new body");
-        reply.send(()).ok();
+        reply.send(true).ok();
     });
 
     session
@@ -148,6 +150,113 @@ async fn test_write_notifies_client() {
         .await
         .expect("write");
     drive.await.expect("drive loop");
+}
+
+/// A session whose file persistence is recorded, so a test can see whether the
+/// disk write happened and when relative to the client request.
+struct RecordingSession {
+    root: PathBuf,
+    writes: Arc<Mutex<Vec<String>>>,
+}
+
+impl SandboxSession for RecordingSession {
+    fn workspace_root(&self) -> Arc<Path> {
+        Arc::from(self.root.clone())
+    }
+
+    fn exec_with_config(
+        &self,
+        _command: &str,
+        _config: ExecConfig,
+    ) -> PFut<'_, Result<ExecResult, SandboxError>> {
+        Box::pin(async move {
+            Ok(ExecResult {
+                stdout: String::new(),
+                stderr: String::new(),
+                exit_code: Some(0),
+            })
+        })
+    }
+
+    fn write_file(&self, path: &str, _content: Vec<u8>) -> PFut<'_, Result<(), SandboxError>> {
+        let writes = Arc::clone(&self.writes);
+        let path = path.to_string();
+        Box::pin(async move {
+            writes.lock().unwrap().push(path);
+            Ok(())
+        })
+    }
+
+    fn read_file(&self, _path: &str, _max_bytes: usize) -> PFut<'_, Result<Vec<u8>, SandboxError>> {
+        Box::pin(async move { Ok(b"old-disk".to_vec()) })
+    }
+}
+
+/// The client is asked to write before the disk is touched, so it captures the
+/// true pre-edit baseline and records the change; a client that takes the write
+/// means the disk is left to the client, not written twice with the new body.
+#[tokio::test]
+async fn test_write_asks_client_first() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let inner: Arc<dyn SandboxSession> = Arc::new(RecordingSession {
+        root: PathBuf::from("/ws"),
+        writes: Arc::clone(&writes),
+    });
+    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let session = ClientFsSession::new(inner, bridge);
+
+    let probe = Arc::clone(&writes);
+    let drive = tokio::spawn(async move {
+        let Some(ClientFsRequest::Write { reply, .. }) = rx.recv().await else {
+            panic!("expected a delegated write");
+        };
+        assert!(
+            probe.lock().unwrap().is_empty(),
+            "the client sees the file before any disk write"
+        );
+        reply.send(true).ok();
+    });
+
+    session
+        .write_file("a.rs", b"new body".to_vec())
+        .await
+        .expect("write");
+    drive.await.expect("drive loop");
+    assert!(
+        writes.lock().unwrap().is_empty(),
+        "a client-handled write leaves the disk write to the client"
+    );
+}
+
+/// A client that refuses or fails the write leaves the bytes to be persisted
+/// on disk through the wrapped session, so the write still succeeds.
+#[tokio::test]
+async fn test_declined_write_persists() {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let inner: Arc<dyn SandboxSession> = Arc::new(RecordingSession {
+        root: PathBuf::from("/ws"),
+        writes: Arc::clone(&writes),
+    });
+    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let session = ClientFsSession::new(inner, bridge);
+
+    let drive = tokio::spawn(async move {
+        let Some(ClientFsRequest::Write { reply, .. }) = rx.recv().await else {
+            panic!("expected a delegated write");
+        };
+        reply.send(false).ok();
+    });
+
+    session
+        .write_file("a.rs", b"new body".to_vec())
+        .await
+        .expect("write");
+    drive.await.expect("drive loop");
+    assert_eq!(
+        *writes.lock().unwrap(),
+        vec!["a.rs".to_string()],
+        "a declined write persists on disk"
+    );
 }
 
 /// A client that declared only write is never asked for a read: the read goes
@@ -333,4 +442,34 @@ async fn test_write_times_out() {
         .write_file("a.rs", b"new body".to_vec())
         .await
         .expect("an unanswered write still succeeds on disk");
+}
+
+/// A write with no drive loop attached (the receiver already gone) fails at once
+/// and returns false, so the caller persists the bytes on disk instead of
+/// waiting on a channel no one polls.
+#[tokio::test]
+async fn test_write_without_loop() {
+    let (bridge, rx) = ClientFsBridge::channel(4, false, true);
+    drop(rx);
+    assert!(
+        !bridge.write_text(Path::new("/ws/a.rs"), "body").await,
+        "a closed channel falls back to the disk write"
+    );
+}
+
+/// A write the drive loop carries but never answers (the reply sender is
+/// dropped) returns false, so a vanished client does not strand the write.
+#[tokio::test]
+async fn test_write_reply_dropped() {
+    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let drive = tokio::spawn(async move {
+        let request = rx.recv().await.expect("a delegated write");
+        drop(request);
+    });
+
+    assert!(
+        !bridge.write_text(Path::new("/ws/a.rs"), "body").await,
+        "a dropped reply falls back to the disk write"
+    );
+    drive.await.expect("drive loop");
 }

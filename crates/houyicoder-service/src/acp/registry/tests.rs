@@ -403,3 +403,29 @@ async fn test_registry_rejects_unparsable() {
     drop(tx);
     handle.await.expect("join").expect("clean close");
 }
+
+/// Closing a registered session drops its server and records one fewer live
+/// session, so a bare frame once again resolves to the only session left. A
+/// second close of the same id changes nothing, which the count floors at zero
+/// to keep it safe.
+#[tokio::test]
+async fn test_close_records_fewer_sessions() {
+    let mut registry = SessionRegistry::new();
+    let a = SessionId::new();
+    let b = SessionId::new();
+    registry.register(server_with_session(a));
+    registry.register(server_with_session(b));
+    assert_eq!(registry.len(), 2, "both sessions are registered");
+
+    assert!(registry.close(a).is_some(), "a live session closes");
+    assert_eq!(registry.len(), 1, "the close drops the server");
+    assert!(
+        registry.close(a).is_none(),
+        "a second close of the same id changes nothing"
+    );
+    assert_eq!(
+        registry.len(),
+        1,
+        "the count is unchanged by a doubled close"
+    );
+}

@@ -41,11 +41,12 @@ pub enum ClientFsRequest {
         reply: oneshot::Sender<Option<Vec<u8>>>,
     },
     /// Ask the client to write this text into its buffer for this absolute
-    /// path. The caller ignores a write failure, having already saved to disk.
+    /// path. The reply is true when the client took the write, so the caller
+    /// knows whether it still has to persist the bytes on disk itself.
     Write {
         path: String,
         text: String,
-        reply: oneshot::Sender<()>,
+        reply: oneshot::Sender<bool>,
     },
 }
 
@@ -134,9 +135,10 @@ impl ClientFsBridge {
     }
 
     /// Ask the client to write text into its buffer for a path the caller
-    /// already resolved. Best effort: no drive loop, a closed connection, or a
-    /// client failure is ignored, because the caller already saved to disk.
-    pub(crate) async fn write_text(&self, path: &Path, text: &str) {
+    /// already resolved. Returns true when the client took the write, so the
+    /// caller leaves the disk write to it. A client that declined, failed, or
+    /// timed out returns false, and the caller persists the bytes on disk.
+    pub(crate) async fn write_text(&self, path: &Path, text: &str) -> bool {
         let (reply, answer) = oneshot::channel();
         let request = ClientFsRequest::Write {
             path: path.to_string_lossy().into_owned(),
@@ -144,14 +146,30 @@ impl ClientFsBridge {
             reply,
         };
         let carried = async {
-            if self.tx.send(request).await.is_err() {
-                tracing::debug!("file write reached disk: no drive loop attached to mirror it");
-                return;
-            }
-            let _ = answer.await;
+            self.tx
+                .send(request)
+                .await
+                .map_err(|_| Outgoing::NoDriveLoop)?;
+            answer.await.map_err(|_| Outgoing::ClientGone)
         };
-        if timeout(CLIENT_FS_REPLY_TIMEOUT, carried).await.is_err() {
-            tracing::debug!("file write reached disk but the client mirror timed out");
+        match timeout(CLIENT_FS_REPLY_TIMEOUT, carried).await {
+            Ok(Ok(true)) => true,
+            Ok(Ok(false)) => {
+                tracing::debug!("file write fell back to the sandbox: client declined");
+                false
+            }
+            Ok(Err(Outgoing::NoDriveLoop)) => {
+                tracing::debug!("file write stays on disk: no drive loop attached");
+                false
+            }
+            Ok(Err(Outgoing::ClientGone)) => {
+                tracing::debug!("file write fell back to the sandbox: no client answer");
+                false
+            }
+            Err(_) => {
+                tracing::debug!("file write fell back to the sandbox: client reply timed out");
+                false
+            }
         }
     }
 }
