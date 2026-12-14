@@ -76,6 +76,14 @@ top-level keys are:
 | `session_retention_days` | integer | 180 | TTL prune by last-active. |
 | `session_retention_count` | integer | 1000 | Count cap for the store. |
 | `prune_confirm_threshold` | integer | 100 | Auto-apply threshold. |
+| `auto_approve_delay_secs` | integer | 5 | Approval countdown length; 0 disables it. |
+| `recap.enabled` | boolean | false | Whether an idle session may be summarized. |
+| `recap.model` | string | session model | The model the recap request names. |
+| `recap.idle_trigger_secs` | integer | 300 | Idle time before a recap is considered. |
+| `mcpServers` | object | — | User-scope MCP servers keyed by name (project servers: `.mcp.json`). |
+| `lspServers` | object | — | User-scope LSP servers keyed by name (project servers: `.lsp.json`). |
+| `hooks` | object | — | Command hooks grouped by event. |
+| `trusted_projects` | object | — | Canonical project paths the user has trusted (written by the trust prompt). |
 
 ## Uninstall
 

@@ -28,7 +28,7 @@ pub(crate) struct DelegatedAskReceiver {
 }
 
 impl DelegatedAskReceiver {
-    pub(crate) fn lease(&self, bus: Option<&Arc<AgentBus>>) -> ReceiverSlotGuard<'_> {
+    pub(crate) fn acquire(&self, bus: Option<&Arc<AgentBus>>) -> ReceiverSlotGuard<'_> {
         let rx = if !self.subscribed.swap(true, Ordering::AcqRel) {
             bus.map(|b| b.subscribe(permission_request_topic()))
         } else {

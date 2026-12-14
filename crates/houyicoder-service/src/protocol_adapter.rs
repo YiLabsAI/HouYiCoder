@@ -141,20 +141,20 @@ pub(crate) fn map_run_result(run: &houyicoder_core::agent::RunResult) -> RunResu
 /// Ask the gate produced; None only when the call was raised without one, in
 /// which case the card renders a generic prompt. The grants are the directory
 /// capabilities the same verdict would install, so the remember option and
-/// its installation read one decision. The fence facts decide which options
+/// its installation read one decision. The sandbox facts decide which options
 /// the card may offer at all.
 pub(crate) fn build_approval_request(
     req: &EngineApprovalRequest,
     reason: Option<&AskReason>,
     delegation: Option<&DelegationSource>,
-    fence: SandboxSummary,
+    sandbox: SandboxSummary,
     grants: &[BoundaryGrant],
 ) -> ApprovalRequest {
     ApprovalRequest {
         call_id: req.call_id.clone(),
         tool_name: req.tool_name.clone(),
         input: req.input.clone(),
-        options: approval_options(&req.tool_name, &req.input, reason, fence, grants),
+        options: approval_options(&req.tool_name, &req.input, reason, sandbox, grants),
         reason: reason.cloned(),
         delegation: delegation.cloned(),
     }

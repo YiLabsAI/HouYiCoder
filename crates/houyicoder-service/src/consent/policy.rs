@@ -123,7 +123,7 @@ pub(crate) fn durable_grant(
     tool_name: &str,
     input: &serde_json::Value,
     reason: Option<&AskReason>,
-    fence: SandboxSummary,
+    sandbox: SandboxSummary,
     grants: &[BoundaryGrant],
 ) -> DurableGrant {
     let Some(reason) = reason else {
@@ -146,15 +146,15 @@ pub(crate) fn durable_grant(
         // A destination is not a command rule: the network check recognizes
         // programs, not hosts, so a remembered destination is its own entry.
         // A fence that refuses the egress keeps the ask single-shot.
-        if fence.egress_blocked {
+        if sandbox.egress_blocked {
             return DurableGrant::Once;
         }
         let command = houyicoder_permission::input_content(tool_name, Some(input));
-        if !egress_outputs_safe(&command, fence.writes_confined) {
+        if !egress_outputs_safe(&command, sandbox.writes_confined) {
             return DurableGrant::Once;
         }
         if let Some(scopes) =
-            houyicoder_permission::egress_scope_list(&command, fence.writes_confined)
+            houyicoder_permission::egress_scope_list(&command, sandbox.writes_confined)
             && !scopes.is_empty()
         {
             return DurableGrant::Network(scopes);
@@ -301,7 +301,7 @@ pub(crate) fn approval_options(
     tool_name: &str,
     input: &serde_json::Value,
     reason: Option<&AskReason>,
-    fence: SandboxSummary,
+    sandbox: SandboxSummary,
     grants: &[BoundaryGrant],
 ) -> Vec<PermissionOption> {
     let mut options = vec![PermissionOption {
@@ -311,7 +311,7 @@ pub(crate) fn approval_options(
         scope: None,
         meta: None,
     }];
-    let grant = durable_grant(tool_name, input, reason, fence, grants);
+    let grant = durable_grant(tool_name, input, reason, sandbox, grants);
     if let Some(label) = durable_label(&grant, grants) {
         options.push(PermissionOption {
             option_id: ALLOW_ALWAYS.into(),

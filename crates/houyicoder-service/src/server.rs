@@ -369,7 +369,7 @@ impl Server {
         session::resume_pending(&mut self, &mut io).await?;
         // Subscribe before re-emitting: a child asking while the user answers
         // an earlier card publishes on the same topic.
-        drop(self.child_perm_rx.lease(self.bus.as_ref()));
+        drop(self.child_perm_rx.acquire(self.bus.as_ref()));
         self.reemit_pending_child_permissions(&mut io).await;
         loop {
             let wake = self.next_serve_wake(&mut io).await;
@@ -493,7 +493,7 @@ impl Server {
 
     async fn next_serve_wake(&mut self, io: &mut FrameCarrier) -> ServeWake {
         let perm_owner = Arc::clone(&self.child_perm_rx);
-        let mut perm_lease = perm_owner.lease(self.bus.as_ref());
+        let mut perm_slot = perm_owner.acquire(self.bus.as_ref());
         let append_fut = match &self.append_notify {
             Some(notify) => Either::Left(notify.notified()),
             None => Either::Right(pending::<()>()),
@@ -507,7 +507,7 @@ impl Server {
             Some(due) => Either::Left(sleep_until(due)),
             None => Either::Right(pending::<()>()),
         };
-        let perm_fut = match perm_lease.receiver() {
+        let perm_fut = match perm_slot.receiver() {
             Some(rx) => Either::Left(rx.recv()),
             None => Either::Right(pending()),
         };

@@ -143,7 +143,7 @@ const COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
         variant: SlashCommand::Implement,
         name: "/implement",
-        help: "implement (work log + per-diff section diff approval)",
+        help: "implement (work log + per-section diff approval)",
     },
     CommandDescriptor {
         variant: SlashCommand::Review,

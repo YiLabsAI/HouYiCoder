@@ -205,8 +205,8 @@ impl AcpServer {
             // between prompts, not only mid-run. Race the next inbound frame
             // against the permission receiver so a child is never left
             // waiting for the next prompt to start a drive loop.
-            let mut perm_lease = perm_owner.lease(self.bus.as_ref());
-            let permission_fut = match perm_lease.receiver() {
+            let mut perm_slot = perm_owner.acquire(self.bus.as_ref());
+            let permission_fut = match perm_slot.receiver() {
                 Some(receiver) => Either::Left(receiver.recv()),
                 None => Either::Right(pending()),
             };
@@ -467,13 +467,13 @@ impl AcpServer {
     {
         let mut events = self.events.take();
         let perm_owner = Arc::clone(&self.child_perm_rx);
-        let mut perm_lease = perm_owner.lease(self.bus.as_ref());
+        let mut perm_slot = perm_owner.acquire(self.bus.as_ref());
         // biased: poll the leg first so a ready outcome resolves before an
         // inbound EOF frame wins the race (without this, a fast stub run plus
         // an immediate stdin close can drop the real reply for a spurious
         // client-closed error).
         let outcome = loop {
-            let permission_fut = match perm_lease.receiver() {
+            let permission_fut = match perm_slot.receiver() {
                 Some(receiver) => Either::Left(receiver.recv()),
                 None => Either::Right(pending()),
             };

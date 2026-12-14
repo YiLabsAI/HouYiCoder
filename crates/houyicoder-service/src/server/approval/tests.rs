@@ -1645,14 +1645,14 @@ fn server_over_gate(gate: Arc<dyn ModeGate>) -> Server {
 /// either fact from coverage alone, or swapping the two, reopens a card that
 /// promises more than the kernel keeps.
 #[test]
-fn test_card_fence_reads_axes() {
+fn test_sandbox_summary_reads_axes() {
     let withdrawn = server_over_gate(Arc::new(DefaultModeGate::new().with_containment(Arc::new(
         AxisFence {
             writes: false,
             egress: Some("the network policy denies egress"),
         },
     ))));
-    let facts = withdrawn.card_fence();
+    let facts = withdrawn.sandbox_summary();
     assert_eq!(
         facts,
         SandboxSummary {
@@ -1667,7 +1667,7 @@ fn test_card_fence_reads_axes() {
             egress: None,
         },
     ))));
-    let facts = confined.card_fence();
+    let facts = confined.sandbox_summary();
     assert_eq!(
         facts,
         SandboxSummary {

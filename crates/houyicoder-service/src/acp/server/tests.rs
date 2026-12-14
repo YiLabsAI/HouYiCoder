@@ -490,7 +490,7 @@ async fn test_child_ask_cancel_denies() {
 /// The leased receiver delivers a child ask the bus published, so the drive
 /// and serve loops' permission branch has a message to route.
 #[tokio::test]
-async fn test_perm_lease_delivers() {
+async fn test_perm_slot_delivers() {
     let session = SessionId::new();
     let runner = runner_with(FakeProvider::text("ok"), ToolRegistry::new());
     let bus: Arc<AgentBus> = Arc::new(Default::default());
@@ -501,8 +501,8 @@ async fn test_perm_lease_delivers() {
     ));
     let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session)
         .with_bus(Some(bus.clone()));
-    let mut lease = server.child_perm_rx.lease(Some(&bus));
-    let receiver = lease.receiver().expect("receiver present with a bus");
+    let mut slot = server.child_perm_rx.acquire(Some(&bus));
+    let receiver = slot.receiver().expect("receiver present with a bus");
     bus.publish(
         permission_request_topic(),
         BusMessage::PermissionRequest {

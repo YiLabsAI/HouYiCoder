@@ -208,7 +208,7 @@ async fn reemit_and_resolve_ask(
             &engine_approval,
             reason.as_ref(),
             None,
-            server.card_fence(),
+            server.sandbox_summary(),
             &directory_grants,
         )),
     );

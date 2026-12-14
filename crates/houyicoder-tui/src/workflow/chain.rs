@@ -42,7 +42,7 @@ impl App {
         }
     }
 
-    /// True when every diff diff section has been approved (none still pending or
+    /// True when every diff section has been approved (none still pending or
     /// rejected). Used to auto-advance from Implementing to Verify (review
     /// pane).
     pub fn all_sections_approved(&self) -> bool {

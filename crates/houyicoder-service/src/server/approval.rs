@@ -62,7 +62,7 @@ impl Server {
                 approval,
                 planned.reason.as_ref(),
                 planned.delegation.as_ref(),
-                planned.fence,
+                planned.sandbox,
                 &planned.directory_grants,
             )),
         );
@@ -127,7 +127,7 @@ impl Server {
             directory_grants: grants.to_vec(),
             grant,
             options: Vec::new(),
-            fence: policy.card_fence(),
+            sandbox: policy.sandbox_summary(),
         };
         let choice = RawConsentChoice {
             approved: decision.approved,
@@ -142,8 +142,8 @@ impl Server {
         Ok(completed.wire_decision)
     }
 
-    pub(crate) fn card_fence(&self) -> SandboxSummary {
-        self.consent().card_fence()
+    pub(crate) fn sandbox_summary(&self) -> SandboxSummary {
+        self.consent().sandbox_summary()
     }
 
     pub(crate) fn approval_directory_grants(

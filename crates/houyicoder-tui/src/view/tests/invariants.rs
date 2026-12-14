@@ -404,7 +404,7 @@ fn test_diff_stacks_below_100() {
         narrow.contains("rationale (evidence)"),
         "rationale column title must be present at 80 cols"
     );
-    // The patch content (a diff diff section marker) must appear on its own line,
+    // The patch content (a diff section header) must appear on its own line,
     // i.e. the patch area is wide enough to show real text.
     assert!(
         narrow.contains("@@"),

@@ -740,7 +740,7 @@ fn one_shot_plan() -> PlannedAsk {
                 meta: None,
             },
         ],
-        fence: SandboxSummary {
+        sandbox: SandboxSummary {
             writes_confined: true,
             egress_blocked: false,
         },
@@ -808,7 +808,7 @@ fn directory_plan() -> PlannedAsk {
                 meta: None,
             },
         ],
-        fence: SandboxSummary {
+        sandbox: SandboxSummary {
             writes_confined: true,
             egress_blocked: false,
         },

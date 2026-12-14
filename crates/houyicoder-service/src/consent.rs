@@ -65,7 +65,7 @@ impl ConsentPolicy {
     }
 
     /// Freeze the card one turn will show: the directories a yes would widen,
-    /// the reason with skill scripts and grants disclosed, the fence facts,
+    /// the reason with skill scripts and grants disclosed, the sandbox facts,
     /// the durable grant an always answer installs, and the options offered.
     pub(crate) fn plan_ask(
         &self,
@@ -79,19 +79,19 @@ impl ConsentPolicy {
             self.augment_skill_script_reason(current, &approval.tool_name, &approval.input);
         }
         disclose_directory_grants(&mut reason, &directory_grants);
-        let fence = self.card_fence();
+        let sandbox = self.sandbox_summary();
         let grant = durable_grant(
             &approval.tool_name,
             &approval.input,
             reason.as_ref(),
-            fence,
+            sandbox,
             &directory_grants,
         );
         let options = approval_options(
             &approval.tool_name,
             &approval.input,
             reason.as_ref(),
-            fence,
+            sandbox,
             &directory_grants,
         );
         PlannedAsk {
@@ -104,7 +104,7 @@ impl ConsentPolicy {
             directory_grants,
             grant,
             options,
-            fence,
+            sandbox,
         }
     }
 
@@ -245,7 +245,7 @@ pub(crate) struct PlannedAsk {
     pub(crate) directory_grants: Vec<BoundaryGrant>,
     pub(crate) grant: DurableGrant,
     pub(crate) options: Vec<PermissionOption>,
-    pub(crate) fence: SandboxSummary,
+    pub(crate) sandbox: SandboxSummary,
 }
 
 /// The stable lowercase label for a risk tier, written to the audit log so a

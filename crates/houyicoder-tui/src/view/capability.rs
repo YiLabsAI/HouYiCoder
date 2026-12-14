@@ -3,8 +3,8 @@
 //! rationale-evidence and patch), review findings, verify result, code graph,
 //! memory, agents. All data is placeholder.
 //!
-//! The per-diff section evidence diff lives here: the diff pane left column is a
-//! per-diff section evidence chain (spec clause + review finding + test ids, each a
+//! The per-section evidence diff lives here: the diff pane left column is a
+//! per-section evidence chain (spec clause + review finding + test ids, each a
 //! click-jump stub) plus inline approve/reject affordances. The right column
 //! is the patch.
 
@@ -375,7 +375,7 @@ fn focus_titled_block(app: &App, base: &str) -> Block<'static> {
         .title(title)
 }
 
-/// Full-width per-diff section diff approval: evidence chain
+/// Full-width per-section diff approval: evidence chain
 /// on the left, patch on the right. The header shows the focused diff section and its
 /// approval state; in Focus mode the progress bar is fused into the title.
 /// The left column ends with inline approve/reject buttons.

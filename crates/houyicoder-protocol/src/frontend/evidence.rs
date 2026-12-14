@@ -1,4 +1,4 @@
-//! Evidence-chain domain types: spec clauses with divergence, per-diff section
+//! Evidence-chain domain types: spec clauses with divergence, per-section
 //! evidence chains, enriched review findings, and the audit trail. These are
 //! wire types — they cross the frontend protocol as payloads of FrontendEvent
 //! and FrontendRequest. Pure data plus small domain queries; no UI coupling,
@@ -37,7 +37,7 @@ pub struct SpecClause {
     pub status: Divergence,
 }
 
-/// Evidence chain backing one diff diff section. A diff section is a claim: it cites the spec
+/// Evidence chain backing one diff section. A diff section is a claim: it cites the spec
 /// clause it implements, the review finding that flagged it, and the test that
 /// covers it. All ids are stubs.
 #[derive(Debug, Clone)]
@@ -50,7 +50,7 @@ pub struct DiffSectionEvidence {
     pub why: String,
 }
 
-/// One diff diff section: a file range plus its evidence chain and approval state.
+/// One diff section: a file range plus its evidence chain and approval state.
 /// approved is Verdict::Pending while awaiting a verdict, Approved when
 /// approved, Rejected when rejected.
 #[derive(Debug, Clone)]

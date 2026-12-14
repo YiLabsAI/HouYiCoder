@@ -21,8 +21,8 @@ use super::policy::{DurableGrant, SandboxSummary, durable_grant, installed_scope
 use super::{ConsentPolicy, format_skill_script_detail};
 
 impl ConsentPolicy {
-    /// The two fence facts an approval card's option list reads.
-    pub(crate) fn card_fence(&self) -> SandboxSummary {
+    /// The two sandbox facts an approval card's option list reads.
+    pub(crate) fn sandbox_summary(&self) -> SandboxSummary {
         SandboxSummary {
             writes_confined: self.gate.fence_capability().confines(FenceAxis::Writes),
             egress_blocked: self.gate.fence_would_block(SideEffect::Network).is_some(),
@@ -59,7 +59,7 @@ impl ConsentPolicy {
         reason: Option<&AskReason>,
         grants: &[BoundaryGrant],
     ) -> DurableGrant {
-        durable_grant(tool_name, input, reason, self.card_fence(), grants)
+        durable_grant(tool_name, input, reason, self.sandbox_summary(), grants)
     }
 
     /// Install the rule or destinations a grant plan keeps. A directory plan
@@ -184,7 +184,7 @@ impl ConsentPolicy {
         grants: &[BoundaryGrant],
         choice: ApprovalScope,
     ) -> Result<(), StoreError> {
-        let grant = durable_grant(tool_name, input, reason, self.card_fence(), grants);
+        let grant = durable_grant(tool_name, input, reason, self.sandbox_summary(), grants);
         self.apply_install(&grant, installed_scope(&grant, choice))
     }
 

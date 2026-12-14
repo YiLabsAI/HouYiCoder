@@ -313,7 +313,7 @@ fn test_slash_implement_opens_diff() {
     app.run_command(SlashCommand::Implement);
     assert_eq!(app.workflow.stage, Stage::Implementing);
     assert_eq!(app.ui.navigation.pane, Pane::Diff);
-    // /implement no longer raises the tool-approval popup; per-diff section
+    // /implement no longer raises the tool-approval popup; per-section
     // approval happens inline in the diff pane.
     assert!(app.approval().is_none());
 }

@@ -1,5 +1,5 @@
 //! Data-record types for the evidence and audit prototype that stay in the
-//! TUI crate: the diff data (per-diff section focus plus approve/reject) and the stub
+//! TUI crate: the diff data (per-section focus plus approve/reject) and the stub
 //! result and artifact records for each capability pane. The pure-domain
 //! evidence types (Divergence, SpecClause, DiffSection, DiffSectionEvidence, ReviewFinding,
 //! AuditEntry, Verdict, audit_entry) live in the protocol's frontend types
@@ -11,7 +11,7 @@ pub use houyicoder_protocol::frontend::{
 };
 
 /// Side-by-side diff data: the list of sections (each a claim with evidence) and
-/// which diff section is currently focused for per-diff section approval.
+/// which diff section is currently focused for per-section approval.
 #[derive(Debug, Clone)]
 pub struct DiffData {
     pub path: String,

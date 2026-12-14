@@ -234,15 +234,16 @@ impl AcpChildSession {
     }
 
     /// Send one prompt and fold the child's updates into the log until the
-    /// turn ends, the child asks for permission through the fence, or the
-    /// cancel token fires. Returns the wire stop reason as a word.
+    /// turn ends, the child asks for permission through the delegated
+    /// approval context, or the cancel token fires. Returns the wire stop
+    /// reason as a word.
     pub async fn drive_prompt(
         &mut self,
         session: SessionId,
         prompt: &str,
         log: &Arc<dyn SessionLog>,
         cancel: &CancellationToken,
-        fence: Option<&DelegatedApprovalContext>,
+        approval_context: Option<&DelegatedApprovalContext>,
     ) -> Result<String, AcpClientError> {
         let prompt_id = self.next_request_id();
         let params = serde_json::to_value(PromptRequest {
@@ -270,12 +271,12 @@ impl AcpChildSession {
                 {
                     tracing::warn!(%error, "could not send session/cancel; draining remaining output");
                 }
-                match timeout(self.cancel_grace, self.recv_until_prompt(prompt_id, &mut fold, fence)).await {
+                match timeout(self.cancel_grace, self.recv_until_prompt(prompt_id, &mut fold, approval_context)).await {
                     Ok(Ok(stop)) => Ok(stop),
                     _ => Err(AcpClientError::ChildExited("cancelled and killed".into())),
                 }
             }
-            result = self.recv_until_prompt(prompt_id, &mut fold, fence) => {
+            result = self.recv_until_prompt(prompt_id, &mut fold, approval_context) => {
                 result
             }
         };
@@ -292,7 +293,7 @@ impl AcpChildSession {
         &mut self,
         prompt_id: i64,
         fold: &mut TranscriptFold,
-        fence: Option<&DelegatedApprovalContext>,
+        approval_context: Option<&DelegatedApprovalContext>,
     ) -> Result<String, AcpClientError> {
         loop {
             let Some(frame) = self.pump.next_frame().await else {
@@ -329,12 +330,12 @@ impl AcpChildSession {
                 }
                 InboundFrame::Request(req) => {
                     if req.method == "session/request_permission" {
-                        if let Some(fence) = fence {
-                            self.answer_child_permission(&req, fence).await?;
+                        if let Some(approval_context) = approval_context {
+                            self.answer_child_permission(&req, approval_context).await?;
                         } else {
                             // Fail closed with an explicit cancelled response so
-                            // a child without a parent fence never hangs on its
-                            // request id.
+                            // a child without a delegated approval context never
+                            // hangs on its request id.
                             let cancelled = RequestPermissionResponse {
                                 outcome: RequestPermissionOutcome::Cancelled,
                                 meta: None,
@@ -365,14 +366,15 @@ impl AcpChildSession {
         }
     }
 
-    /// Answer one reverse permission ask from the child through the fence.
-    /// A fence escape or a gate verdict answers immediately; a gate ask is
+    /// Answer one reverse permission ask from the child through the delegated
+    /// approval context.
+    /// A workspace escape or a gate verdict answers immediately; a gate ask is
     /// delegated to the parent user through the bus, and the answer the user
     /// gives is returned to the child.
     async fn answer_child_permission(
         &mut self,
         req: &AcpRequest,
-        fence: &DelegatedApprovalContext,
+        approval_context: &DelegatedApprovalContext,
     ) -> Result<(), AcpClientError> {
         let ask: RequestPermissionRequest = match req.params.as_ref() {
             Some(p) => serde_json::from_value(p.clone())
@@ -388,11 +390,11 @@ impl AcpChildSession {
                 return Ok(());
             }
         };
-        let verdict = check_fence(&ask, &fence.workspace_root)
-            .or_else(|| check_gate(fence.gate.as_ref(), &ask));
+        let verdict = check_fence(&ask, &approval_context.workspace_root)
+            .or_else(|| check_gate(approval_context.gate.as_ref(), &ask));
         let resp = match verdict {
             Some(v) => verdict_response(&ask, &v),
-            None => self.delegate_to_parent(&ask, fence).await?,
+            None => self.delegate_to_parent(&ask, approval_context).await?,
         };
         let params = serde_json::to_value(&resp)
             .map_err(|e| AcpClientError::Protocol(protocol_err(format!("ask resp: {e}"))))?;
@@ -415,9 +417,9 @@ impl AcpChildSession {
     async fn delegate_to_parent(
         &mut self,
         ask: &RequestPermissionRequest,
-        fence: &DelegatedApprovalContext,
+        approval_context: &DelegatedApprovalContext,
     ) -> Result<RequestPermissionResponse, AcpClientError> {
-        let Some(bus) = fence.bus.clone() else {
+        let Some(bus) = approval_context.bus.clone() else {
             // No bus means no parent user to ask, so fail closed.
             return Ok(RequestPermissionResponse {
                 outcome: RequestPermissionOutcome::Cancelled,
@@ -432,15 +434,18 @@ impl AcpChildSession {
             .raw_input
             .clone()
             .unwrap_or(Value::Null);
-        let mut rx = bus.subscribe(&permission_response_topic(&fence.child_id, &call_id));
-        // The ask is parked in the parent's own table before it is published.
+        let mut rx = bus.subscribe(&permission_response_topic(
+            &approval_context.child_id,
+            &call_id,
+        ));
+        // The ask is recorded in the parent's own table before it is published.
         // A parent that holds a spawn handle verifies against that table and
         // drops an unregistered ask as stale, so publishing first would hand
         // the user a card the host then refuses to show.
-        if let Ok(mut parked) = fence.pending.lock() {
-            parked.push(PendingChildPermission {
-                child_id: fence.child_id.clone(),
-                subagent_type: fence.agent_type.clone(),
+        if let Ok(mut pending) = approval_context.pending.lock() {
+            pending.push(PendingChildPermission {
+                child_id: approval_context.child_id.clone(),
+                subagent_type: approval_context.agent_type.clone(),
                 call_id: call_id.clone(),
                 tool: tool.clone(),
                 input: input.clone(),
@@ -450,8 +455,8 @@ impl AcpChildSession {
         bus.publish(
             permission_request_topic(),
             BusMessage::PermissionRequest {
-                child_id: fence.child_id.clone(),
-                subagent_type: fence.agent_type.clone(),
+                child_id: approval_context.child_id.clone(),
+                subagent_type: approval_context.agent_type.clone(),
                 call_id: call_id.clone(),
                 tool,
                 input,
@@ -460,8 +465,8 @@ impl AcpChildSession {
         );
         let resp = tokio::select! {
             biased;
-            _ = fence.cancel.cancelled() => {
-                Self::clear_pending(&fence.pending, &call_id);
+            _ = approval_context.cancel.cancelled() => {
+                Self::clear_pending(&approval_context.pending, &call_id);
                 return Ok(RequestPermissionResponse {
                     outcome: RequestPermissionOutcome::Cancelled,
                     meta: None,
@@ -469,14 +474,14 @@ impl AcpChildSession {
             }
             r = rx.recv() => r,
             _ = sleep(PARENT_ASK_TIMEOUT) => {
-                Self::clear_pending(&fence.pending, &call_id);
+                Self::clear_pending(&approval_context.pending, &call_id);
                 return Ok(RequestPermissionResponse {
                     outcome: RequestPermissionOutcome::Cancelled,
                     meta: None,
                 });
             }
         };
-        Self::clear_pending(&fence.pending, &call_id);
+        Self::clear_pending(&approval_context.pending, &call_id);
         let Ok(BusMessage::PermissionResponse { approved, .. }) = resp else {
             return Ok(RequestPermissionResponse {
                 outcome: RequestPermissionOutcome::Cancelled,

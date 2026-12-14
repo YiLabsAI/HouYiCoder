@@ -58,14 +58,14 @@ impl Server {
     {
         tokio::pin!(work);
         let perm_owner = Arc::clone(&self.child_perm_rx);
-        let mut perm_lease = route_permissions.then(|| perm_owner.lease(self.bus.as_ref()));
+        let mut perm_slot = route_permissions.then(|| perm_owner.acquire(self.bus.as_ref()));
         loop {
             let notify_fut = match &self.append_notify {
                 Some(n) => Either::Left(n.notified()),
                 None => Either::Right(pending::<()>()),
             };
             let event_fut = self.event_sequencer.notified();
-            let permission_fut = match perm_lease.as_mut().and_then(|l| l.receiver()) {
+            let permission_fut = match perm_slot.as_mut().and_then(|l| l.receiver()) {
                 Some(receiver) => Either::Left(receiver.recv()),
                 None => Either::Right(pending::<Result<BusMessage, RecvError>>()),
             };
