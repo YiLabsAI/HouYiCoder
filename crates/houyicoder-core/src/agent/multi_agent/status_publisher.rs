@@ -106,8 +106,8 @@ impl ChildStatusPublisher {
 
     /// Install the cut reason this publisher shares with the child handle and,
     /// when the caller has one, the transcript that supplies the child's
-    /// partial output. Without a transcript a cut ending still reports itself
-    /// as one, falling back to the ending's own summary.
+    /// partial output. Without a transcript a cut outcome still reports itself
+    /// as one, falling back to the outcome's own summary.
     pub fn with_cut_report(
         mut self,
         cut_reason: Arc<Mutex<Option<CutReason>>>,
@@ -136,7 +136,7 @@ impl ChildStatusPublisher {
     }
 
     /// What the child had said when it stopped: its last assistant text, or
-    /// the ending's own summary when no transcript reader is installed, the
+    /// the outcome's own summary when no transcript reader is installed, the
     /// agent id names no session, or the child produced no text.
     fn partial_output(&self, summary: &str) -> String {
         let Some(reader) = self.partial.as_ref() else {
@@ -178,10 +178,10 @@ impl EventHandler<RunLifecycleEvent> for ChildStatusPublisher {
                 }
             }
             RunLifecycleEvent::Completed { status, summary } => {
-                // The ending carries the mode the child has now, not the one it
+                // The outcome carries the mode the child has now, not the one it
                 // started in: a child the reader handed to the background must
                 // still notify the parent, and one whose wait gave up must not
-                // report a foreground ending that would be dropped.
+                // report a foreground outcome that would be dropped.
                 let mut child = self.child.clone();
                 if !self.completion_route.route_to_caller() {
                     child.run_mode = ChildRunMode::Background;
@@ -213,7 +213,7 @@ impl EventHandler<RunLifecycleEvent> for ChildStatusPublisher {
 /// The cut recorded for a child, when one was.
 ///
 /// A poisoned slot reports none: the reason is advisory, and a panic in a
-/// writer must not turn every later read of the ending into a panic of its own.
+/// writer must not turn every later read of the outcome into a panic of its own.
 pub fn recorded_cut(slot: &Mutex<Option<CutReason>>) -> Option<CutReason> {
     slot.lock().ok().and_then(|cut| cut.clone())
 }
@@ -229,7 +229,7 @@ pub fn timed_out_summary(reason: &CutReason, child_id: &str, partial: &str) -> S
     }
 }
 
-/// The ending readers are told a child reached, from the engine's outcome.
+/// The outcome readers are told a child reached, from the engine's outcome.
 fn reported_outcome(status: RunCompletionStatus) -> CompletionStatus {
     match status {
         RunCompletionStatus::Completed | RunCompletionStatus::HandedOff => {

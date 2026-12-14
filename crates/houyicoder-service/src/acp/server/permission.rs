@@ -24,7 +24,7 @@ use houyicoder_protocol::frontend::run::DelegationSource;
 use std::sync::atomic::Ordering;
 
 impl AcpServer {
-    /// Mint a fresh reverse-request id for a mid-turn permission ask. Distinct
+    /// Allocate a fresh reverse-request id for a mid-turn permission ask. Distinct
     /// from any event seq so the two correlation axes never collide.
     pub(super) fn next_request_id(&mut self) -> i64 {
         let id = self.next_req_id as i64;

@@ -28,7 +28,7 @@ pub(crate) fn utc_date_line() -> String {
 }
 
 /// The date line for an instant in milliseconds since the Unix epoch. A
-/// session freezes this at its epoch start, so a resume does not stamp the
+/// session freezes this at its epoch start, so a resume does not record the
 /// reopen date onto a prompt the server already cached.
 pub(crate) fn utc_date_line_at(ms: u64) -> String {
     format!("Today's date is {}.", iso_date(ms / 1000))

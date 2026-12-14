@@ -519,7 +519,7 @@ fn validate_resume_target(req: &SpawnRequest, child_sid: SessionId) -> Result<()
         });
     }
     // Either durable record proves lineage, and both are checked because each
-    // can be missing on its own: the descriptor stamp is best effort, and a
+    // can be missing on its own: the descriptor fingerprint is best effort, and a
     // store that materializes none leaves only the log record.
     let stamped_by_parent = matches!(
         descriptor.as_ref().map(|descriptor| &descriptor.provenance),

@@ -85,7 +85,7 @@ fn test_runner_set_get_clear() {
     r.set_compaction_suppression(CompactionSuppression::Sticky);
     assert_eq!(r.compaction_suppression(), CompactionSuppression::Sticky);
 
-    // clear_sticky leaves a Turn-level suppress (the turn-start self-heal
+    // clear_sticky leaves a Turn-level suppress (the turn-start self-repair
     // owns that) but clears sticky/credit/auth.
     r.set_compaction_suppression(CompactionSuppression::Turn);
     r.clear_sticky_compaction_suppression();
@@ -97,7 +97,7 @@ fn test_model_switch_clears_sticky() {
     // A model switch may resolve a larger window, so a sticky suppress set
     // under the old (smaller) window lifts — at the next request boundary,
     // not when the pick lands. Turn-level is left to the turn-start
-    // self-heal.
+    // self-repair.
     let r = runner();
     // Seed the served marker so the runner has a prior id to switch from.
     r.snapshot_inference();
@@ -113,12 +113,12 @@ fn test_model_switch_clears_sticky() {
     assert_eq!(
         r.compaction_suppression(),
         CompactionSuppression::Turn,
-        "model switch leaves Turn to the turn-start self-heal"
+        "model switch leaves Turn to the turn-start self-repair"
     );
 }
 
 #[test]
-fn test_heal_clears_turn_level() {
+fn test_repair_clears_turn_level() {
     let r = runner();
     r.set_compaction_suppression(CompactionSuppression::Turn);
     r.repair_turn_start_suppression();
@@ -133,7 +133,7 @@ fn test_heal_clears_turn_level() {
     assert_eq!(
         r.compaction_suppression(),
         CompactionSuppression::Sticky,
-        "Sticky survives the turn-start heal"
+        "Sticky survives the turn-start repair"
     );
 }
 

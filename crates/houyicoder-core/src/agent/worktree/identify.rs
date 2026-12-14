@@ -378,7 +378,7 @@ pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
 /// Unix exposes the numbers its file systems name a directory by, and they are
 /// carried into the record of a removal that stopped so a later attempt deletes
 /// only the directory that removal checked. Windows exposes them only through an
-/// unstable part of the standard library, so the stamp compares nothing there
+/// unstable part of the standard library, so the fingerprint compares nothing there
 /// and a check passes; on that platform the record and identity checks around
 /// it are the ones that stand.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

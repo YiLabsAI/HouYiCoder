@@ -13,7 +13,7 @@ use houyicoder_context::{SessionEvent, SessionLogEntry};
 #[cfg(test)]
 mod tests;
 
-/// Maximum consecutive continuation nudges without checklist progress or new
+/// Maximum consecutive continuation hints without checklist progress or new
 /// user input before allowing the turn to end.
 pub(crate) const MAX_TODO_CONTINUATIONS: usize = 3;
 
@@ -32,7 +32,7 @@ pub(crate) fn check_incomplete_tasks(events: &[SessionLogEntry]) -> Option<Strin
         return None;
     }
 
-    if nudges_since_progress(turn_events) >= MAX_TODO_CONTINUATIONS {
+    if hints_since_progress(turn_events) >= MAX_TODO_CONTINUATIONS {
         return None;
     }
 
@@ -62,9 +62,9 @@ pub(crate) fn check_incomplete_tasks(events: &[SessionLogEntry]) -> Option<Strin
     ))
 }
 
-/// Count continuation nudges emitted since the latest user input, mid-turn
+/// Count continuation hints emitted since the latest user input, mid-turn
 /// interjection, completion notification, or checklist update.
-fn nudges_since_progress(turn_events: &[SessionLogEntry]) -> usize {
+fn hints_since_progress(turn_events: &[SessionLogEntry]) -> usize {
     let mut count = 0;
     for entry in turn_events.iter().rev() {
         match &entry.event {

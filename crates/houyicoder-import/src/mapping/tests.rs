@@ -55,7 +55,7 @@ fn test_user_string_maps_userinput() {
 fn test_user_meta_maps_metauser() {
     let mut model = None;
     let mut cwd = None;
-    let ev = map_record(&rec_user("nudge", true), sid(), 0, &mut model, &mut cwd);
+    let ev = map_record(&rec_user("hint", true), sid(), 0, &mut model, &mut cwd);
     assert_eq!(kinds(&ev), vec!["MetaUser"]);
 }
 

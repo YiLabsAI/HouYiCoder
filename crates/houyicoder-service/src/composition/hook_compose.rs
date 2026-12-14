@@ -288,13 +288,13 @@ impl ConfigHookReloader {
         workspace: Option<&Path>,
     ) -> Arc<Self> {
         let ws = workspace.map(PathBuf::from);
-        let stamps = Self::read_stamps(ws.as_deref());
+        let fingerprints = Self::read_fingerprints(ws.as_deref());
         Arc::new(Self {
             registry: Arc::downgrade(registry),
             launcher,
             fallback_cwd: ws.clone(),
             runner_cwd: Mutex::new(None),
-            snapshot: Mutex::new(Some((ws, stamps))),
+            snapshot: Mutex::new(Some((ws, fingerprints))),
         })
     }
 
@@ -314,14 +314,14 @@ impl ConfigHookReloader {
         self.fallback_cwd.clone()
     }
 
-    fn read_stamps(workspace: Option<&Path>) -> Vec<FileFingerprint> {
+    fn read_fingerprints(workspace: Option<&Path>) -> Vec<FileFingerprint> {
         candidate_settings_files(workspace)
             .into_iter()
             .map(|path| {
-                let stamp = metadata(&path)
+                let fingerprint = metadata(&path)
                     .ok()
                     .and_then(|m| Some((m.modified().ok()?, m.len())));
-                (path, stamp)
+                (path, fingerprint)
             })
             .collect()
     }
@@ -331,16 +331,15 @@ impl ConfigHookReloader {
             return;
         };
         let cwd = self.active_cwd();
-        let stamps = Self::read_stamps(cwd.as_deref());
+        let fingerprints = Self::read_fingerprints(cwd.as_deref());
         {
             let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-            if guard
-                .as_ref()
-                .is_some_and(|(prev_cwd, prev_stamps)| prev_cwd == &cwd && prev_stamps == &stamps)
-            {
+            if guard.as_ref().is_some_and(|(prev_cwd, prev_stamps)| {
+                prev_cwd == &cwd && prev_stamps == &fingerprints
+            }) {
                 return;
             }
-            *guard = Some((cwd.clone(), stamps));
+            *guard = Some((cwd.clone(), fingerprints));
         }
         let user_settings = read_settings_value(&settings_path());
         let specs = collect_configured_specs(&user_settings, cwd.as_deref());

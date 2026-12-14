@@ -1,4 +1,4 @@
-//! Unit tests for incomplete task detection and continuation nudges.
+//! Unit tests for incomplete task detection and continuation hints.
 
 use super::*;
 use houyicoder_context::{EventId, SessionId};
@@ -46,9 +46,9 @@ fn test_incomplete_todos_detected() {
         }),
     ];
 
-    let nudge = check_incomplete_tasks(&events);
-    assert!(nudge.is_some());
-    let msg = nudge.unwrap();
+    let hint = check_incomplete_tasks(&events);
+    assert!(hint.is_some());
+    let msg = hint.unwrap();
     assert!(msg.contains("incomplete item(s)"));
     assert!(msg.contains("task 2"));
 }
@@ -193,8 +193,8 @@ fn test_mid_turn_resets_cap() {
     ];
 
     for _ in 0..MAX_TODO_CONTINUATIONS {
-        let nudge = check_incomplete_tasks(&events).expect("nudge before cap");
-        events.push(make_entry(SessionEvent::MetaUser { text: nudge }));
+        let hint = check_incomplete_tasks(&events).expect("hint before cap");
+        events.push(make_entry(SessionEvent::MetaUser { text: hint }));
     }
     assert!(check_incomplete_tasks(&events).is_none());
 

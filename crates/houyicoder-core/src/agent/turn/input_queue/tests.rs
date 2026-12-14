@@ -19,7 +19,7 @@ use std::future::pending;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// One reported queue level: the transition stamp and the depth it left.
+/// One reported queue level: the transition fingerprint and the depth it left.
 type ReportedLevel = (u64, u32);
 
 /// The levels a runner reported, shared with the handler that records them.
@@ -110,9 +110,9 @@ async fn test_drain_reports_remaining_level() {
     assert_eq!(reported_depths(&seen), vec![1, 0]);
 }
 
-/// The level a reader attaches with carries a stamp taken under the queue
+/// The level a reader attaches with carries a fingerprint taken under the queue
 /// lock, so it orders against the producers' reports. A drain that lands
-/// after that reading must carry a newer stamp: the older reading cannot
+/// after that reading must carry a newer fingerprint: the older reading cannot
 /// resurrect a count the queue has already left, which would wake the client
 /// for an empty queue.
 #[tokio::test]
@@ -128,7 +128,7 @@ async fn test_attach_report_is_ordered() {
     assert_eq!(
         attach.map(|(_, count)| count),
         Some(1),
-        "the stamp carries the queue depth"
+        "the fingerprint carries the queue depth"
     );
     let attach_generation = attach.expect("a non-empty queue reports").0;
     r.drain_turn_boundary(SessionId::new())

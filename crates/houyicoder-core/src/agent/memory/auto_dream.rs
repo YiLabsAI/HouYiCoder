@@ -108,13 +108,13 @@ impl ConsolidationLock {
     /// Claim the dream slot, or None when another live process holds it.
     /// The claim does not wait: a held lock means that dream is working, and
     /// a second dream over one store would rewrite topics from a stale
-    /// listing. The pre-claim stamp is remembered so a claim that ends
+    /// listing. The pre-claim fingerprint is remembered so a claim that ends
     /// without a completed full dream restores it.
     pub(crate) fn try_acquire(&self) -> Option<ConsolidationGuard> {
         if let Some(parent) = self.path.parent() {
             drop(create_dir_all(parent));
         }
-        let prior_fingerprint = self.last_consolidated_at();
+        let prior_success_secs = self.last_consolidated_at();
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -124,43 +124,43 @@ impl ConsolidationLock {
         file.try_lock().ok()?;
         Some(ConsolidationGuard {
             file,
-            prior_fingerprint,
-            stamped: false,
+            prior_success_secs,
+            recorded: false,
         })
     }
 }
 
 /// A live dream's claim on the consolidation lock, released on drop.
 ///
-/// The stamp is owned here rather than by the lock: creating the lock file
+/// The fingerprint is owned here rather than by the lock: creating the lock file
 /// stamps its mtime, so a claim that did not complete a full dream must put
-/// the last-success stamp back. Otherwise a reward dream on a fresh store,
+/// the last-success fingerprint back. Otherwise a reward dream on a fresh store,
 /// or a failed dream, would close the interval gate as if it had succeeded.
 pub(crate) struct ConsolidationGuard {
-    /// Held open for as long as the kernel lock is held. The stamp is
+    /// Held open for as long as the kernel lock is held. The fingerprint is
     /// written through this handle: a second handle to a locked file is
     /// refused on some platforms.
     file: File,
-    /// The last-success stamp before the claim.
-    prior_fingerprint: u64,
-    /// Whether this claim completed a full dream and stamped its success.
-    stamped: bool,
+    /// The last-success fingerprint before the claim.
+    prior_success_secs: u64,
+    /// Whether this claim completed a full dream and recorded its success.
+    recorded: bool,
 }
 
 impl ConsolidationGuard {
     /// Stamp a completed full consolidation so the interval gate measures
     /// from the last success.
     pub(crate) fn record_consolidation(&mut self) {
-        match self.fingerprint() {
-            Ok(()) => self.stamped = true,
+        match self.record_success_marker() {
+            Ok(()) => self.recorded = true,
             Err(e) => {
-                let msg = format!("consolidation stamp failed: {e}");
+                let msg = format!("consolidation fingerprint failed: {e}");
                 tracing::warn!("{msg}");
             }
         }
     }
 
-    fn fingerprint(&self) -> io::Result<()> {
+    fn record_success_marker(&self) -> io::Result<()> {
         self.file.set_len(0)?;
         let mut file = &self.file;
         file.write_all(id().to_string().as_bytes())?;
@@ -170,11 +170,11 @@ impl ConsolidationGuard {
 
 impl Drop for ConsolidationGuard {
     fn drop(&mut self) {
-        if !self.stamped {
+        if !self.recorded {
             let times = FileTimes::new()
-                .set_modified(UNIX_EPOCH + Duration::from_secs(self.prior_fingerprint));
+                .set_modified(UNIX_EPOCH + Duration::from_secs(self.prior_success_secs));
             if let Err(e) = self.file.set_times(times) {
-                let msg = format!("consolidation stamp restore failed: {e}");
+                let msg = format!("consolidation fingerprint restore failed: {e}");
                 tracing::warn!("{msg}");
             }
         }

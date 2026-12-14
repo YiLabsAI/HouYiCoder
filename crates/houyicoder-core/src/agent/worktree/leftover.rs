@@ -37,7 +37,7 @@ const CONTROL_DIRS: [&str; 2] = [".claude", ".houyicoder"];
 /// Every refusal happens before the walk deletes: the path has to resolve to a
 /// direct child of a slot that itself resolves inside the repository, Git must
 /// not still list it as a worktree (a session inside a listed tree removes it),
-/// and the directory is stamped so the delete acts on the directory checked.
+/// and the directory carries its identity so the delete acts on the directory checked.
 pub fn remove_leftover(
     repo_root: &Path,
     path: &Path,
@@ -64,8 +64,8 @@ pub fn remove_leftover(
             ),
         });
     }
-    let stamp = TargetFingerprint::read(&resolved)?;
-    remove_tree(&resolved, stamp).map_err(|reason| WorktreeError::State {
+    let fingerprint = TargetFingerprint::read(&resolved)?;
+    remove_tree(&resolved, fingerprint).map_err(|reason| WorktreeError::State {
         path: resolved.clone(),
         reason,
     })?;

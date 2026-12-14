@@ -54,7 +54,7 @@ pub(crate) struct NotificationQueue {
 }
 
 impl NotificationQueue {
-    /// Apply one transition, returning the stamp it owns and how many of the
+    /// Apply one transition, returning the fingerprint it owns and how many of the
     /// items left would wake an idle session. Passive items are not counted:
     /// the level is the wake signal, and a passive item is drained by the
     /// next boundary whatever opens it.
@@ -149,7 +149,7 @@ impl Runner {
     /// Emit the authoritative queued-notification level.
     ///
     /// Every transition of the queue goes through here with the depth and the
-    /// transition stamp read under the same lock that produced them, so a
+    /// transition fingerprint read under the same lock that produced them, so a
     /// consumer can discard a report it receives out of order.
     fn publish_notification_count(&self, generation: u64, count: u32) {
         self.events
@@ -160,11 +160,11 @@ impl Runner {
     ///
     /// A client that just connected knows nothing about the queue, and no
     /// later event would tell it about endings that arrived before it. The
-    /// stamp is taken under the queue lock so the report orders against the
+    /// fingerprint is taken under the queue lock so the report orders against the
     /// producers': an older reading can never overwrite a newer one. An empty
     /// queue reports nothing, because every client already starts at zero.
     ///
-    /// The caller delivers the pair; taking the stamp here and delivering it
+    /// The caller delivers the pair; taking the fingerprint here and delivering it
     /// there keeps the report independent of whether this runner has an event
     /// handler installed.
     pub fn stamp_queued_notification_level(&self) -> Option<(u64, u32)> {

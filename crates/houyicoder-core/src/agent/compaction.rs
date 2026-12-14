@@ -45,7 +45,7 @@ pub(crate) enum CompactionSuppression {
     /// Not suppressed — the steady state. Auto-compact may fire.
     None = 0,
     /// Resolvable failure: suppressed for the current turn, cleared at the
-    /// next turn start so compaction self-heals once the cause clears.
+    /// next turn start so compaction self-repairs once the cause clears.
     Turn = 1,
     /// Fatal failure retrying cannot fix: survives turn boundaries, cleared
     /// only when the context budget changes (a model switch to a larger
@@ -66,7 +66,7 @@ impl CompactionSuppression {
             _ => Self::None,
         }
     }
-    /// True when the level self-heals at the next turn start (only Turn).
+    /// True when the level self-repairs at the next turn start (only Turn).
     pub(crate) fn clears_at_turn_start(self) -> bool {
         matches!(self, Self::Turn)
     }
@@ -105,7 +105,7 @@ impl Runner {
     }
     /// Clear a sticky suppress when the context budget changes
     /// (a model switch to a larger window). Turn-level is left to the
-    /// turn-start self-heal.
+    /// turn-start self-repair.
     pub(crate) fn clear_sticky_compaction_suppression(&self) {
         let prev = self.compaction_suppression();
         if !matches!(
@@ -140,7 +140,7 @@ impl Runner {
         };
         self.set_compaction_suppression(level);
     }
-    /// Turn-start self-heal: a Turn-level suppress (a transient failure last
+    /// Turn-start self-repair: a Turn-level suppress (a transient failure last
     /// turn) clears so auto-compact retries this turn. Sticky survives
     /// (it clears only on a context-budget change).
     pub(crate) fn repair_turn_start_suppression(&self) {

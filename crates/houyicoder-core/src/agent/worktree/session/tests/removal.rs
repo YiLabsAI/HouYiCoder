@@ -38,10 +38,10 @@ fn leftover(tag: &str, slug: &str) -> (PathBuf, PathBuf) {
     write_managed_worktree(&repo, &ManagedWorktree::new(slug, None)).expect("creation record");
     run_git(&repo, &["branch", &worktree_branch_name(slug)]).expect("branch");
     let resolved = dunce::canonicalize(&path).expect("resolve the leftover");
-    let stamp = TargetFingerprint::read(&resolved).expect("read the stamp");
+    let fingerprint = TargetFingerprint::read(&resolved).expect("read the fingerprint");
     write_pending(
         &repo,
-        &PendingCleanup::new(slug, &resolved, stamp, RemovalIntent::Conservative),
+        &PendingCleanup::new(slug, &resolved, fingerprint, RemovalIntent::Conservative),
     )
     .expect("cleanup record");
     (repo, resolved)

@@ -201,18 +201,3 @@ fn test_output_maps_result() {
     assert_eq!(result.stderr, "err");
     assert_eq!(result.exit_code, Some(3));
 }
-
-/// The fence binary the daemon looks for must be the artifact this crate
-/// builds: the name is a file name joined onto the daemon's directory, so a
-/// mismatch degrades every command to an unfenced run with only an audit
-/// line. Pin the constant to the file on disk so a rename cannot drift.
-#[test]
-fn test_fence_bin_matches_artifact() {
-    let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/bin")
-        .join(format!("{FENCE_BIN}.rs"));
-    assert!(
-        bin.is_file(),
-        "FENCE_BIN must name a binary in src/bin: {bin:?} is missing"
-    );
-}

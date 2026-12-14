@@ -61,7 +61,7 @@ pub(crate) fn map_record(
 
 /// A user record. The content is either a plain string (a human prompt) or a
 /// block array (tool_result blocks returning tool output, or text). isMeta
-/// marks injected control messages (e.g. the resume-directly nudge) -> map to
+/// marks injected control messages (e.g. the resume-directly hint) -> map to
 /// MetaUser, its own event rather than a user prompt: model input reads it as
 /// a directive, and it does not ride the frontend user-message stream.
 fn map_user(rec: &Value, sid: SessionId, ts_ms: u64, out: &mut Vec<SessionLogEntry>) {

@@ -31,7 +31,7 @@ pub mod sandbox_policy;
 pub mod server;
 pub mod turn_events;
 
-/// Re-exported so the binary entry can mint a cancel token for the serve
+/// Re-exported so the binary entry can create a cancel token for the serve
 /// path without a direct dependency on the async foundation crate.
 pub use houyicoder_async::CancellationToken;
 #[cfg(not(test))]

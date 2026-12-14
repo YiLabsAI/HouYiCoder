@@ -244,8 +244,8 @@ fn test_target_refuses_plain_dir() {
 /// A path that cannot be read has no numbers to hand, which is refused rather
 /// than read as a directory that is not there.
 #[test]
-fn test_stamp_read_refuses_file() {
-    let repo = temp_repo("stamp-file");
+fn test_fingerprint_read_refuses_file() {
+    let repo = temp_repo("fingerprint-file");
     let file = repo.join("plain.txt");
     write(&file, "keep").expect("write file");
 
@@ -255,7 +255,7 @@ fn test_stamp_read_refuses_file() {
         matches!(error, WorktreeError::State { .. }),
         "expected State, got {error:?}"
     );
-    // A file that resolves on its own is refused on the same terms: the stamp
+    // A file that resolves on its own is refused on the same terms: the fingerprint
     // answers for a directory, and a path that is not one has no numbers.
     let direct = TargetFingerprint::read(&file).expect_err("a file is not a directory");
     assert!(
@@ -292,12 +292,12 @@ fn test_parent_names_file() {
 /// A path with nothing at it has no numbers to hand, which is what tells a
 /// removal that the directory it verified is not there any more.
 #[test]
-fn test_stamp_when_dir_gone() {
-    let repo = temp_repo("stamp-gone");
+fn test_fingerprint_when_dir_gone() {
+    let repo = temp_repo("fingerprint-gone");
     let path = repo.join("target");
     create_dir_all(&path).expect("target dir");
-    let stamp = TargetFingerprint::read(&path)
-        .expect("read the stamp")
+    let fingerprint = TargetFingerprint::read(&path)
+        .expect("read the fingerprint")
         .expect("the directory is there");
     drop(remove_dir_all(&path));
     assert!(
@@ -307,7 +307,7 @@ fn test_stamp_when_dir_gone() {
         "a missing directory has no numbers"
     );
 
-    assert!(stamp.verify(&path).is_err(), "the directory is gone");
+    assert!(fingerprint.verify(&path).is_err(), "the directory is gone");
     drop(remove_dir_all(&repo));
 }
 
@@ -315,18 +315,18 @@ fn test_stamp_when_dir_gone() {
 /// system gives a directory are what tell the two apart.
 #[cfg(unix)]
 #[test]
-fn test_stamp_detects_replacement() {
-    let repo = temp_repo("stamp-replaced");
+fn test_fingerprint_detects_replacement() {
+    let repo = temp_repo("fingerprint-replaced");
     let path = repo.join("target");
     create_dir_all(&path).expect("target dir");
-    let stamp = TargetFingerprint::read(&path)
-        .expect("read the stamp")
+    let fingerprint = TargetFingerprint::read(&path)
+        .expect("read the fingerprint")
         .expect("the directory is there");
     rename(&path, repo.join("moved")).expect("move the directory away");
     create_dir_all(&path).expect("a new directory in its place");
 
     assert!(
-        stamp.verify(&path).is_err(),
+        fingerprint.verify(&path).is_err(),
         "the replacement is not the directory that was checked"
     );
     drop(remove_dir_all(&repo));

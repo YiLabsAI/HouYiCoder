@@ -110,7 +110,7 @@ fn test_lock_acquire_then_record() {
 
 /// A claim on a fresh store must not read as a consolidation: creating the
 /// lock file sets its mtime, and an uncompleted claim has to put the
-/// last-success stamp back. Otherwise the first reward dream on a new
+/// last-success fingerprint back. Otherwise the first reward dream on a new
 /// project closes the full dream's interval gate for a whole day.
 #[test]
 fn test_fresh_claim_keeps_zero() {
@@ -126,8 +126,8 @@ fn test_fresh_claim_keeps_zero() {
     drop(remove_dir_all(&dir));
 }
 
-/// Recording through the held claim advances the stamp while the claim is
-/// alive, and a confirmed claim keeps that stamp when it drops.
+/// Recording through the held claim advances the fingerprint while the claim is
+/// alive, and a confirmed claim keeps that fingerprint when it drops.
 #[test]
 fn test_record_stamps_held_claim() {
     let dir = temp_dir("record-held");
@@ -137,26 +137,26 @@ fn test_record_stamps_held_claim() {
     set_mtime(&lock_path(&dir), prior);
     let mut claim = lock.try_acquire().expect("an old lock is claimable");
     claim.record_consolidation();
-    let stamped = lock.last_consolidated_at();
+    let fingerprinted = lock.last_consolidated_at();
     assert!(
-        stamped > prior,
-        "recording while the claim is held advances the stamp: {stamped} vs {prior}"
+        fingerprinted > prior,
+        "recording while the claim is held advances the fingerprint: {fingerprinted} vs {prior}"
     );
     drop(claim);
     assert_eq!(
         lock.last_consolidated_at(),
-        stamped,
-        "a confirmed claim keeps its stamp on drop"
+        fingerprinted,
+        "a confirmed claim keeps its fingerprint on drop"
     );
     drop(remove_dir_all(&dir));
 }
 
 /// A reward dream claims the same slot as a full dream without moving the
-/// last-success stamp: only a completed full dream advances the interval
+/// last-success fingerprint: only a completed full dream advances the interval
 /// gate, so the reward pass cannot postpone the full one.
 #[test]
 fn test_claim_keeps_stamp() {
-    let dir = temp_dir("claim-keeps-stamp");
+    let dir = temp_dir("claim-keeps-fingerprint");
     let lock = ConsolidationLock::new(&dir);
     let prior_at = now_secs().saturating_sub(3600);
     drop(write(lock_path(&dir), "old"));
@@ -165,7 +165,7 @@ fn test_claim_keeps_stamp() {
     assert_eq!(
         lock.last_consolidated_at(),
         prior_at,
-        "claiming the slot must not move the last-success stamp"
+        "claiming the slot must not move the last-success fingerprint"
     );
     drop(remove_dir_all(&dir));
 }
@@ -848,7 +848,10 @@ async fn test_gate_open_fires_stamps() {
         1,
         "forked dream wrote one memory"
     );
-    assert!(root.join(LOCK_FILE).exists(), "lock stamped on success");
+    assert!(
+        root.join(LOCK_FILE).exists(),
+        "lock fingerprinted on success"
+    );
     // The dream touched one memory, so the sink fires one Consolidated notice.
     assert_eq!(
         recording.summaries(),
