@@ -6,7 +6,7 @@
 //! a read in flight as loading. This module owns the read state and when a read
 //! is needed; the view the pane draws is built in the window view submodule.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +17,7 @@ use houyicoder_tui::view::trajectory_pane::{
     RecordBodyRead, TrajectoryDetailView, TrajectoryView, TrajectoryViewState,
 };
 
-use crate::session::history::{PAGE_MAX_BYTES, SessionHistory, TurnAnchor, TurnPage};
+use crate::session::history::{SessionHistory, TurnAnchor, TurnPage};
 
 mod detail;
 mod drain;
@@ -29,8 +29,6 @@ pub(super) mod window_view;
 use super::view::build_view;
 use detail::TrajectoryDetailRead;
 use std::sync::mpsc::Receiver;
-use std::sync::mpsc::channel;
-use std::thread::spawn;
 
 /// How many turns the pane loads by default, and how many it adds each time
 /// the user asks for older history.
@@ -110,7 +108,7 @@ struct PendingPageRead {
     /// the page it returns is numbered from.
     total_turns: usize,
     read: PageRead,
-    rx: Receiver<TurnPage>,
+    rx: Receiver<(TurnPage, Option<(DurableWatermark, usize)>)>,
     /// Set when the read is superseded, so a read with more to do than one
     /// page stops instead of finishing for nobody. A head read walks the log
     /// to find where the history began, and a superseded one that kept walking
@@ -342,6 +340,8 @@ pub struct SessionLogTrajectory {
     /// A wake the reader calls after a background page or detail read lands,
     /// so the event loop redraws without waiting for the next timer tick.
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Cached child-session readers opened from delegated Agent rows.
+    children: Mutex<HashMap<String, Arc<SessionLogTrajectory>>>,
 }
 
 impl SessionLogTrajectory {
@@ -365,6 +365,7 @@ impl SessionLogTrajectory {
             detail: Mutex::new(TrajectoryDetailRead::default()),
             loaded_turns: AtomicUsize::new(TRAJECTORY_PAGE_TURNS),
             wake: None,
+            children: Mutex::new(HashMap::new()),
         }
     }
 
@@ -396,92 +397,6 @@ impl SessionLogTrajectory {
 
     fn max_turns(&self) -> usize {
         self.loaded_turns.load(Ordering::Relaxed)
-    }
-
-    /// Start a page read on a worker thread. The page is bounded, so the worker
-    /// finishes on its own: at most a page budget once a turn has opened, or up
-    /// to the single-turn ceiling to reach the opening of a turn wider than one
-    /// page. A reader that is dropped first simply leaves its result unclaimed.
-    fn dispatch(
-        &self,
-        state: &mut TrajectoryState,
-        read: PageRead,
-        dispatched: DurableWatermark,
-        total_turns: usize,
-    ) {
-        let history = self.history.clone();
-        let wake = self.wake.clone();
-        let page_turns = self.max_turns();
-        let epoch = dispatched.epoch;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = Arc::clone(&cancel);
-        let (tx, rx) = channel();
-        spawn(move || {
-            let page = match read {
-                PageRead::Tail { to } => history.turns_before(to, page_turns, PAGE_MAX_BYTES),
-                PageRead::Append { from, to } => {
-                    let window = history.window(from, to.saturating_sub(from));
-                    TurnPage {
-                        events: window.events,
-                        oldest_anchor: None,
-                        reached_epoch_start: false,
-                        oldest_byte: window.lines_start_offset,
-                        oldest_partial: false,
-                        skipped: window.skipped,
-                        end_offset: window.next_offset,
-                        reached_tail: false,
-                    }
-                }
-                // The offset alone cannot say whether it still names the turn
-                // it did when the anchor was taken, so the read checks it
-                // rather than paging the wrong history. An anchor that no
-                // longer holds yields no page, which the caller reads as one.
-                PageRead::Older(anchor) => {
-                    if history.anchor_holds(anchor) {
-                        history.turns_before(anchor.byte_offset, page_turns, PAGE_MAX_BYTES)
-                    } else {
-                        TurnPage::default()
-                    }
-                }
-                // A page whose oldest turn was too wide to walk to an opening
-                // carries no anchor; its own first byte is the place to read
-                // behind, so the walk still moves rather than stalling.
-                PageRead::OlderBytes(byte) => {
-                    history.turns_before(byte, page_turns, PAGE_MAX_BYTES)
-                }
-                // Forward from a byte toward the tail: the window is not
-                // following the tail, and the user walked past its newest turn
-                // toward newer turns that are not resident yet.
-                PageRead::Newer(from) => {
-                    history.turns_after(from, page_turns, PAGE_MAX_BYTES, &worker_cancel)
-                }
-                // The head is the start of the history in hand, not of the
-                // file: a cleared session's first turn is the one after the
-                // event that began its epoch.
-                PageRead::Head => {
-                    history.head_turns(epoch, page_turns, PAGE_MAX_BYTES, &worker_cancel)
-                }
-            };
-            // There is no generation tag on the result: one read is tracked at
-            // a time, so a page is always the one the pending slot waits for,
-            // and whether it still describes the current history is decided by
-            // the watermark the read was dispatched with. A superseded read
-            // keeps running and finds nobody to take its page.
-            if tx.send(page).is_err() {
-                // The reader was dropped while the page was being read, so
-                // there is nobody left to take it.
-            }
-            if let Some(wake) = &wake {
-                wake();
-            }
-        });
-        state.pending = Some(PendingPageRead {
-            dispatched,
-            total_turns,
-            read,
-            rx,
-            cancel,
-        });
     }
 
     /// Drop the read in flight, if any, so the intent that asks for it next is
@@ -675,9 +590,10 @@ impl SessionLogTrajectory {
             ),
             Err(_) => return false,
         };
+        let child_landed = self.poll_children();
         let detail_landed = detail::drain(&self.detail, &self.history, resident_epoch, &self.wake);
         if !pending {
-            return detail_landed;
+            return detail_landed || child_landed;
         }
         let head = self.session_log.trajectory_head(self.session_id);
         let watermark = watermark_of(&head);
@@ -685,7 +601,7 @@ impl SessionLogTrajectory {
             .state
             .lock()
             .is_ok_and(|mut state| self.drain(&mut state, watermark));
-        applied || detail_landed
+        applied || detail_landed || child_landed
     }
 }
 

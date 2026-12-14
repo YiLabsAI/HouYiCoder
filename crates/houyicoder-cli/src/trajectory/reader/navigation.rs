@@ -3,15 +3,22 @@
 //! stay in their own files, each under the size gate.
 
 use houyicoder_api::session::ChildCountBaseline;
+use houyicoder_context::SessionId;
 
 use super::drain;
-use super::{PageRead, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS};
+use super::{
+    DurableWatermark, PageRead, PendingPageRead, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS,
+    TrajectoryState, watermark_of,
+};
+use crate::session::history::{PAGE_MAX_BYTES, SessionHistory, TurnPage};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
     RecordBodyRead, TrajectoryDetailView, TrajectoryLog, TrajectoryView,
 };
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
+use std::thread::spawn;
 
 impl TrajectoryLog for SessionLogTrajectory {
     fn trajectory(&self) -> Arc<TrajectoryView> {
@@ -52,6 +59,10 @@ impl TrajectoryLog for SessionLogTrajectory {
 
     fn record(&self, key: &TrajectoryTurnKey, index: usize) -> RecordBodyRead {
         SessionLogTrajectory::record(self, key, index)
+    }
+
+    fn child_trajectory(&self, child_session_id: &str) -> Option<Arc<dyn TrajectoryLog>> {
+        self.child_trajectory_inner(child_session_id)
     }
 }
 
@@ -391,5 +402,152 @@ impl SessionLogTrajectory {
         state.window_watermark = None;
         state.auto_fill_reads = 0;
         Self::drop_view(&mut state);
+    }
+
+    /// Start a page read on a worker thread. The page is bounded, so the worker
+    /// finishes on its own: at most a page budget once a turn has opened, or up
+    /// to the single-turn ceiling to reach the opening of a turn wider than one
+    /// page. A reader that is dropped first simply leaves its result unclaimed.
+    pub(super) fn dispatch(
+        &self,
+        state: &mut TrajectoryState,
+        read: PageRead,
+        dispatched: DurableWatermark,
+        total_turns: usize,
+    ) {
+        let history = self.history.clone();
+        let session_log = Arc::clone(&self.session_log);
+        let session_id = self.session_id;
+        let wake = self.wake.clone();
+        let page_turns = self.max_turns();
+        let epoch = dispatched.epoch;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (tx, rx) = channel();
+        spawn(move || {
+            let restored = if matches!(read, PageRead::Tail { .. })
+                && dispatched.last_id.is_none()
+                && history.byte_windows()
+                && history.log_size() > 0
+                && session_log.replay_starts_at(session_id).is_ok()
+            {
+                let head = session_log.trajectory_head(session_id);
+                Some((watermark_of(&head), head.summary.total_turns))
+            } else {
+                None
+            };
+            let page = match read {
+                PageRead::Tail { to } => history.turns_before(to, page_turns, PAGE_MAX_BYTES),
+                PageRead::Append { from, to } => {
+                    let window = history.window(from, to.saturating_sub(from));
+                    TurnPage {
+                        events: window.events,
+                        oldest_anchor: None,
+                        reached_epoch_start: false,
+                        oldest_byte: window.lines_start_offset,
+                        oldest_partial: false,
+                        skipped: window.skipped,
+                        end_offset: window.next_offset,
+                        reached_tail: false,
+                    }
+                }
+                // The offset alone cannot say whether it still names the turn
+                // it did when the anchor was taken, so the read checks it
+                // rather than paging the wrong history. An anchor that no
+                // longer holds yields no page, which the caller reads as one.
+                PageRead::Older(anchor) => {
+                    if history.anchor_holds(anchor) {
+                        history.turns_before(anchor.byte_offset, page_turns, PAGE_MAX_BYTES)
+                    } else {
+                        TurnPage::default()
+                    }
+                }
+                // A page whose oldest turn was too wide to walk to an opening
+                // carries no anchor; its own first byte is the place to read
+                // behind, so the walk still moves rather than stalling.
+                PageRead::OlderBytes(byte) => {
+                    history.turns_before(byte, page_turns, PAGE_MAX_BYTES)
+                }
+                // Forward from a byte toward the tail: the window is not
+                // following the tail, and the user walked past its newest turn
+                // toward newer turns that are not resident yet.
+                PageRead::Newer(from) => {
+                    history.turns_after(from, page_turns, PAGE_MAX_BYTES, &worker_cancel)
+                }
+                // The head is the start of the history in hand, not of the
+                // file: a cleared session's first turn is the one after the
+                // event that began its epoch.
+                PageRead::Head => {
+                    history.head_turns(epoch, page_turns, PAGE_MAX_BYTES, &worker_cancel)
+                }
+            };
+            if tx.send((page, restored)).is_err() {
+                // The reader was dropped while the page was being read, so
+                // there is nobody left to take it.
+            }
+            if let Some(wake) = &wake {
+                wake();
+            }
+        });
+        state.pending = Some(PendingPageRead {
+            dispatched,
+            total_turns,
+            read,
+            rx,
+            cancel,
+        });
+    }
+
+    pub(super) fn poll_children(&self) -> bool {
+        let cached: Vec<Arc<SessionLogTrajectory>> = self
+            .children
+            .lock()
+            .map(|kids| kids.values().cloned().collect())
+            .unwrap_or_default();
+        let mut landed = false;
+        for child in cached {
+            if child.poll_ready() {
+                landed = true;
+            }
+        }
+        landed
+    }
+
+    fn child_trajectory_inner(&self, child_session_id: &str) -> Option<Arc<dyn TrajectoryLog>> {
+        if let Ok(kids) = self.children.lock()
+            && let Some(existing) = kids.get(child_session_id)
+        {
+            return Some(Arc::clone(existing) as Arc<dyn TrajectoryLog>);
+        }
+        let child_sid = SessionId::from_display_string(child_session_id)?;
+        let readable = if self.history.byte_windows() {
+            self.session_log.backend().log_size(child_sid) > 0
+        } else {
+            !self.session_log.trajectory_tail(child_sid).is_empty()
+        };
+        if !readable {
+            return None;
+        }
+        let child_history = Arc::new(SessionHistory::new(
+            Arc::clone(&self.session_log),
+            child_sid,
+        ));
+        let mut child = Self::with_history(
+            child_history,
+            Arc::clone(&self.session_log),
+            child_sid,
+            self.model.clone(),
+        );
+        if let Some(wake) = self.wake.clone() {
+            child = child.with_wake(wake);
+        }
+        let child = Arc::new(child);
+        if let Ok(mut kids) = self.children.lock() {
+            let entry = kids
+                .entry(child_session_id.to_string())
+                .or_insert_with(|| Arc::clone(&child));
+            return Some(Arc::clone(entry) as Arc<dyn TrajectoryLog>);
+        }
+        Some(child)
     }
 }

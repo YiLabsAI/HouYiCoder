@@ -13,8 +13,8 @@ use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
-    CompactedBoundary, RecordOutcome, StorageRead, TrajectoryRecord, TrajectoryRecordKind,
-    TrajectoryTurn, TurnBoundary,
+    ChildDelegation, CompactedBoundary, RecordOutcome, StorageRead, TrajectoryRecord,
+    TrajectoryRecordKind, TrajectoryTurn, TurnBoundary,
 };
 use std::mem::take;
 
@@ -113,6 +113,9 @@ pub(super) struct TurnBuilder {
     open_tools: HashMap<String, usize>,
     /// Delegations awaiting their return, keyed by child session id.
     open_agents: HashMap<String, usize>,
+    /// Spawn count per child session id within the open turn, so resumed
+    /// delegations target their matching turn in the child log.
+    child_spawns_seen: HashMap<String, usize>,
     /// The form the newest assembly took for each stored block, keyed by address.
     block_forms: HashMap<String, AssemblyFacts>,
     /// Records that name a stored result, by record index, with the call id
@@ -175,6 +178,7 @@ impl TurnBuilder {
             pending_block: None,
             open_tools: HashMap::new(),
             open_agents: HashMap::new(),
+            child_spawns_seen: HashMap::new(),
             block_forms: HashMap::new(),
             stored_results: Vec::new(),
             stored_reads: Vec::new(),
@@ -256,6 +260,7 @@ impl TurnBuilder {
         self.pending_block = None;
         self.open_tools.clear();
         self.open_agents.clear();
+        self.child_spawns_seen.clear();
         self.block_forms.clear();
         self.stored_results.clear();
         self.stored_reads.clear();
@@ -372,6 +377,7 @@ impl TurnBuilder {
             storage: None,
             body_deferred: self.defer_bodies,
             failures: 0,
+            child_delegation: None,
         }
     }
 

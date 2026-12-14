@@ -10,6 +10,7 @@ use super::record_detail;
 mod columns;
 mod fixtures;
 mod formatting;
+mod scope;
 mod scroll;
 mod selection;
 mod storage;
@@ -308,6 +309,7 @@ fn test_level2_renders_record_detail() {
             storage: None,
             body_deferred: false,
             failures: 0,
+            child_delegation: None,
         }
     }
     let turn = TrajectoryTurn {
@@ -432,6 +434,7 @@ fn test_event_detail_redacts_secrets() {
         storage: None,
         body_deferred: false,
         failures: 0,
+        child_delegation: None,
     }]);
     let (_, body, _, _) = record_detail::draw_event_detail(&turn, &detail, 0, Rect::ZERO, 0);
     let text = body

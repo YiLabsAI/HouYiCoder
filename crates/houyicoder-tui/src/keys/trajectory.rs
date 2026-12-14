@@ -8,9 +8,10 @@
 use crate::state::App;
 use crate::state::TrajectoryPaneState;
 use crate::state::enums::Pane;
+use crate::view::line_wrap::truncate_width;
 use crate::view::trajectory_pane;
-use crate::view::trajectory_pane::TrajectoryLog;
 use crate::view::trajectory_pane::state::RecordFilter;
+use crate::view::trajectory_pane::{TrajectoryLog, TrajectoryRecordKind};
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The lines a key moves the level-2 body, the step the sibling detail panes
@@ -230,16 +231,20 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             trajectory_pane::jump_detail_anomaly(app, true);
             true
         }
-        KeyCode::Enter if app.ui.input.editor.is_empty() => enter_trajectory(
-            &mut app.ui.trajectory,
-            app.sessions.persistence.trajectory_log.as_deref(),
-        ),
+        KeyCode::Enter if app.ui.input.editor.is_empty() => {
+            let log = app
+                .ui
+                .trajectory
+                .active_log(app.sessions.persistence.trajectory_log.as_ref());
+            enter_trajectory(&mut app.ui.trajectory, log.as_deref())
+        }
         // An ordinary character is not the pane's to keep: it closes the pane
         // and falls through to the input box. The shared pane policy would
         // otherwise drop it, and this pane's contract says a character key is
         // not intercepted. Closing first is what keeps that from typing into a
         // box the pane is covering.
         KeyCode::Char(_) => {
+            app.ui.trajectory.reset_scope();
             app.ui.navigation.pane = Pane::Transcript;
             // Closing the pane must also leave the viewport that drew it: a
             // pane closed while Focus still owns the screen would send the
@@ -251,6 +256,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             let level = app.ui.trajectory.level();
             match level {
                 0 => {
+                    app.ui.trajectory.reset_scope();
                     app.ui.navigation.pane = Pane::Transcript;
                     app.fold_to_working();
                 }
@@ -261,16 +267,18 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 // selection is what the draw restores from, so a page that
                 // arrived during the drill still lands on the same turn.
                 1 => {
-                    app.ui.trajectory.set_level(0);
-                    app.ui.trajectory.set_record_filter(RecordFilter::All);
-                    app.ui.trajectory.set_detail_record(None);
-                    // The row index is only a fallback for a drill whose turn
-                    // the window no longer holds. The selection the drill
-                    // recorded is what the draw restores the cursor from, so
-                    // recording it again here would rewrite it from whatever
-                    // turn the index happens to name now.
-                    app.ui.trajectory.set_cursor(app.ui.trajectory.turn_idx());
-                    app.ui.trajectory.clear_drill();
+                    if !app.ui.trajectory.pop_child_scope() {
+                        app.ui.trajectory.set_level(0);
+                        app.ui.trajectory.set_record_filter(RecordFilter::All);
+                        app.ui.trajectory.set_detail_record(None);
+                        // The row index is only a fallback for a drill whose turn
+                        // the window no longer holds. The selection the drill
+                        // recorded is what the draw restores the cursor from, so
+                        // recording it again here would rewrite it from whatever
+                        // turn the index happens to name now.
+                        app.ui.trajectory.set_cursor(app.ui.trajectory.turn_idx());
+                        app.ui.trajectory.clear_drill();
+                    }
                 }
                 // The record levels keep their cursor: the user was looking at
                 // one record, and stepping back shows the list it came from.
@@ -301,16 +309,40 @@ fn enter_trajectory(state: &mut TrajectoryPaneState, log: Option<&dyn Trajectory
         state.set_level(1);
         state.set_cursor(0);
     } else if level == 1 && !state.at_bg() {
+        if state.pending_child_turn().is_some() {
+            return true;
+        }
         let orig_idx = trajectory_pane::resolve_detail_record(state, log);
         if let Some(log) = log
             && let Some(drill) = state.drill()
-            && log
-                .detail(&drill.key)
-                .records
-                .get(orig_idx)
-                .is_some_and(|ev| ev.body_deferred)
         {
-            log.request_record(&drill.key, orig_idx);
+            let detail = log.detail(&drill.key);
+            if let Some(record) = detail.records.get(orig_idx) {
+                if record.kind == TrajectoryRecordKind::Agent
+                    && let Some(delegation) = &record.child_delegation
+                    && let Some(child_log) = log.child_trajectory(&delegation.session_id)
+                {
+                    let agent = record.name.as_deref().unwrap_or("agent");
+                    let summary = truncate_width(&record.summary, 28);
+                    let child_label = if summary.is_empty() {
+                        agent.to_string()
+                    } else {
+                        format!("{agent} ({summary})")
+                    };
+                    let prefer_failed = state.record_filter() == RecordFilter::Failed;
+                    state.push_child_scope(
+                        child_log.clone(),
+                        child_label,
+                        delegation.turn_hint,
+                        prefer_failed,
+                    );
+                    drop(child_log.trajectory());
+                    return true;
+                }
+                if record.body_deferred {
+                    log.request_record(&drill.key, orig_idx);
+                }
+            }
         }
         state.reset_detail_offset();
         state.set_level(2);

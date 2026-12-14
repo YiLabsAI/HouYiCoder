@@ -15,10 +15,10 @@ use houyicoder_session::SessionStore;
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
     RecordBodyRead, TrajectoryDetailState, TrajectoryDetailView, TrajectoryLog as _,
-    TrajectoryRecordKind, TrajectoryRow, TrajectoryTurn,
+    TrajectoryRecordKind, TrajectoryRow, TrajectoryTurn, TrajectoryViewState,
 };
 use std::env::temp_dir;
-use std::fs::{create_dir_all, read_to_string, write};
+use std::fs::{create_dir_all, read_to_string, remove_dir_all, write};
 use std::pin::Pin;
 use std::process::id;
 use std::sync::Arc;
@@ -769,4 +769,219 @@ fn test_detail_in_flight_eviction() {
         Some(oldest.n),
         "and answers for the turn the drill named"
     );
+}
+
+fn nested_return_ev(id: &SessionId, summary: &str, calls: u32) -> SessionEvent {
+    SessionEvent::SubagentReturn {
+        child_session_id: id.to_string(),
+        status: "completed".into(),
+        summary: summary.into(),
+        result_ref: id.to_string(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_write_input_tokens: 0,
+        reasoning_tokens: 0,
+        input_reported: false,
+        cache_read_reported: false,
+        cache_write_reported: false,
+        tool_calls: calls,
+        tool_failures: 0,
+        duration_ms: 100,
+        ledger_measured: true,
+        orphaned: false,
+        cut_axis: None,
+        soft_wrapped: None,
+        wrap_rescued: None,
+        effective_tokens: None,
+    }
+}
+
+fn seed_nested_sessions(
+    store: &Arc<SessionStore>,
+    parent_sid: SessionId,
+    child_sid: SessionId,
+    grandchild_sid: SessionId,
+) {
+    let rt = Runtime::new().expect("test runtime");
+    let append = |sid: SessionId, ts: u64, event: SessionEvent| {
+        rt.block_on(store.append(SessionLogEntry {
+            id: EventId::new(),
+            session: sid,
+            ts,
+            prev_hash: None,
+            event,
+        }))
+        .expect("append");
+    };
+    let spawn_ev = |id: &SessionId, summary: &str| SessionEvent::SubagentSpawn {
+        child_session_id: id.to_string(),
+        subagent_type: "explore".into(),
+        prompt_summary: summary.into(),
+        isolation: String::new(),
+        policy: String::new(),
+        trigger_source: String::new(),
+        run_in_background: false,
+    };
+
+    append(
+        parent_sid,
+        10,
+        SessionEvent::UserInput {
+            text: "root".into(),
+        },
+    );
+    append(parent_sid, 20, spawn_ev(&child_sid, "first pass"));
+    append(parent_sid, 30, nested_return_ev(&child_sid, "first ok", 1));
+    append(parent_sid, 40, spawn_ev(&child_sid, "send_message"));
+    append(parent_sid, 50, nested_return_ev(&child_sid, "second ok", 2));
+
+    append(
+        child_sid,
+        22,
+        SessionEvent::UserInput {
+            text: "leg one".into(),
+        },
+    );
+    append(
+        child_sid,
+        24,
+        SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "a.rs"}),
+        },
+    );
+    append(
+        child_sid,
+        26,
+        SessionEvent::tool_result("c1", serde_json::json!({"output": "child leg one"})),
+    );
+    append(
+        child_sid,
+        42,
+        SessionEvent::UserInput {
+            text: "leg two".into(),
+        },
+    );
+    append(child_sid, 44, spawn_ev(&grandchild_sid, "nested check"));
+    append(
+        child_sid,
+        48,
+        nested_return_ev(&grandchild_sid, "nested ok", 1),
+    );
+
+    append(
+        grandchild_sid,
+        45,
+        SessionEvent::UserInput {
+            text: "grandchild task".into(),
+        },
+    );
+    append(
+        grandchild_sid,
+        46,
+        SessionEvent::ToolCall {
+            call_id: "gc1".into(),
+            tool: "bash".into(),
+            input: serde_json::json!({"command": "echo hi"}),
+        },
+    );
+    append(
+        grandchild_sid,
+        47,
+        SessionEvent::tool_result("gc1", serde_json::json!({"stdout": "grandchild ok"})),
+    );
+}
+
+#[test]
+fn test_child_drill_reads_nested() {
+    let (store, reader, parent_sid, _history, root) = disk_reader_at(0);
+    let child_sid = SessionId::new();
+    let grandchild_sid = SessionId::new();
+    seed_nested_sessions(&store, parent_sid, child_sid, grandchild_sid);
+
+    let parent_view = pump(&reader);
+    let parent_turn = match &parent_view.rows[0] {
+        TrajectoryRow::Turn(turn) => turn.clone(),
+        _ => panic!("expected parent turn"),
+    };
+    reader.request_detail(&drill_of(&parent_turn));
+    let parent_detail = pump_detail(&reader, &parent_turn.key);
+    let agents: Vec<_> = parent_detail
+        .records
+        .iter()
+        .filter(|r| r.kind == TrajectoryRecordKind::Agent)
+        .collect();
+    assert_eq!(agents.len(), 2);
+    let d1 = agents[0]
+        .child_delegation
+        .as_ref()
+        .expect("first delegation");
+    let d2 = agents[1]
+        .child_delegation
+        .as_ref()
+        .expect("second delegation");
+    assert_eq!(d1.turn_hint, 1);
+    assert_eq!(d2.turn_hint, 2);
+
+    assert!(
+        reader
+            .child_trajectory(&SessionId::new().to_string())
+            .is_none()
+    );
+    let child_log = reader
+        .child_trajectory(&d2.session_id)
+        .expect("child trajectory opens");
+    for _ in 0..400 {
+        if child_log.trajectory().state == TrajectoryViewState::Ready {
+            break;
+        }
+        reader.poll_ready();
+        sleep(Duration::from_millis(5));
+    }
+    let child_view = child_log.trajectory();
+    assert_eq!(child_view.rows.len(), 2);
+    let child_t2 = match &child_view.rows[1] {
+        TrajectoryRow::Turn(turn) => turn.clone(),
+        _ => panic!("expected child turn 2"),
+    };
+    let child_drill = TrajectoryDrill {
+        key: child_t2.key.clone(),
+        number: child_t2.n,
+        history_generation: child_view.history_generation,
+    };
+    child_log.request_detail(&child_drill);
+    for _ in 0..400 {
+        if child_log.detail(&child_t2.key).state == TrajectoryDetailState::Ready {
+            break;
+        }
+        reader.poll_ready();
+        sleep(Duration::from_millis(5));
+    }
+    let child_detail = child_log.detail(&child_t2.key);
+    let gc_agent = child_detail
+        .records
+        .iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Agent)
+        .expect("nested grandchild row");
+    let gc_id = gc_agent
+        .child_delegation
+        .as_ref()
+        .expect("nested delegation")
+        .session_id
+        .clone();
+    let gc_log = child_log
+        .child_trajectory(&gc_id)
+        .expect("grandchild trajectory opens");
+    for _ in 0..400 {
+        if gc_log.trajectory().state == TrajectoryViewState::Ready {
+            break;
+        }
+        reader.poll_ready();
+        sleep(Duration::from_millis(5));
+    }
+    let gc_view = gc_log.trajectory();
+    assert_eq!(gc_view.rows.len(), 1);
+    drop(remove_dir_all(root));
 }

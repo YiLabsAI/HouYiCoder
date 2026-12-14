@@ -28,12 +28,25 @@ impl TurnBuilder {
         } else {
             preview(prompt_summary)
         };
-        let index = self.push(self.record(
+        let turn_hint = {
+            let seen = self
+                .child_spawns_seen
+                .entry(child_session_id.to_string())
+                .or_insert(0);
+            *seen += 1;
+            *seen
+        };
+        let mut record = self.record(
             TrajectoryRecordKind::Agent,
             Some(subagent_type.to_string()),
             summary,
             ts,
-        ));
+        );
+        record.child_delegation = Some(ChildDelegation {
+            session_id: child_session_id.to_string(),
+            turn_hint,
+        });
+        let index = self.push(record);
         self.open_agents.insert(child_session_id.to_string(), index);
     }
 
@@ -54,12 +67,16 @@ impl TurnBuilder {
             // The spawn sits outside the loaded window: show the return on its
             // own record rather than dropping it silently.
             None => {
-                let record = self.record(
+                let mut record = self.record(
                     TrajectoryRecordKind::Agent,
                     None,
                     format!("{child_session_id} returned"),
                     ts,
                 );
+                record.child_delegation = Some(ChildDelegation {
+                    session_id: child_session_id.to_string(),
+                    turn_hint: 1,
+                });
                 self.push(record)
             }
         };

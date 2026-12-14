@@ -40,6 +40,7 @@ use filter::TurnFacts;
 mod list;
 mod record_detail;
 mod sample;
+mod scope;
 mod view;
 
 pub(crate) use axis::ActiveAxis;
@@ -53,11 +54,13 @@ use sample::sample_trajectory;
 use crate::state::App;
 pub use detail::{TrajectoryDetailState, TrajectoryDetailView};
 use ratatui::layout::{Constraint, Direction, Layout};
+use state::RecordFilter;
 pub use view::{
-    BlockForm, CompactedBoundary, EventTiming, EventUsage, ModelSwitchBoundary, ReadActor,
-    ReadOutcome, RecapSpend, RecordOutcome, SessionTiming, StorageFact, StorageRead, StoredBlock,
-    SubagentUsage, TrajectoryBg, TrajectoryRecord, TrajectoryRecordKind, TrajectoryRow,
-    TrajectoryTurn, TrajectoryView, TrajectoryViewState, TurnBoundary, short_address,
+    BlockForm, ChildDelegation, CompactedBoundary, EventTiming, EventUsage, ModelSwitchBoundary,
+    ReadActor, ReadOutcome, RecapSpend, RecordOutcome, SessionTiming, StorageFact, StorageRead,
+    StoredBlock, SubagentUsage, TrajectoryBg, TrajectoryRecord, TrajectoryRecordKind,
+    TrajectoryRow, TrajectoryTurn, TrajectoryView, TrajectoryViewState, TurnBoundary,
+    short_address,
 };
 
 /// State of an on-demand read of a trajectory record body.
@@ -125,6 +128,12 @@ pub trait TrajectoryLog: Send + Sync {
     /// Read one lazily fetched record body, if ready.
     fn record(&self, _key: &TrajectoryTurnKey, _index: usize) -> RecordBodyRead {
         RecordBodyRead::Unavailable
+    }
+
+    /// Open a trajectory reader for a delegated child session, when its durable
+    /// log is readable in the shared store.
+    fn child_trajectory(&self, _child_session_id: &str) -> Option<Arc<dyn TrajectoryLog>> {
+        None
     }
 }
 
@@ -336,7 +345,11 @@ fn detail_for(app: &App, drill: Option<&TrajectoryDrill>) -> Arc<TrajectoryDetai
     let Some(drill) = drill else {
         return Arc::new(TrajectoryDetailView::default());
     };
-    match app.sessions.persistence.trajectory_log.as_ref() {
+    let active = app
+        .ui
+        .trajectory
+        .active_log(app.sessions.persistence.trajectory_log.as_ref());
+    match active.as_ref() {
         Some(log) => {
             // Asking again is how a draw polls; the source answers from what it
             // has and asks the disk once per drill.
@@ -384,22 +397,31 @@ impl BodyScroll {
 /// line occupies a body line without being a selectable row, so the two are not
 /// the same number.
 pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
+    let active_log = app
+        .ui
+        .trajectory
+        .active_log(app.sessions.persistence.trajectory_log.as_ref());
     // Real data when wired; fallback sample in unwired modes so the pane
     // still renders demonstration rows.
-    let traj = app
-        .sessions
-        .persistence
-        .trajectory_log
+    let traj = active_log
         .as_ref()
         .map(|l| l.trajectory())
         .unwrap_or_else(|| Arc::new(sample_trajectory()));
     let level = app.ui.trajectory.level();
+    if level == 1
+        && let Some((header, body, footer, window)) =
+            scope::resolve_pending_child_scope(app, area, active_log.as_ref(), &traj)
+    {
+        app.ui.trajectory.set_list_len(0);
+        render_scrolled(f, area, header, body, footer, window);
+        return;
+    }
     // The window slides, so the selection is a turn number and the row is
     // found from it again rather than carried as an index.
     if level == 0 {
         follow_newest_turn(&app.ui.trajectory, &traj);
         restore_selected_cursor(&app.ui.trajectory, &traj);
-    } else {
+    } else if !app.ui.trajectory.in_child_scope() {
         // A drill is not following the tail. If a turn opened while the reader
         // is in an older turn's detail, returning to the list must not move
         // them when the next turn arrives. Record the newest turn either way.
@@ -435,6 +457,12 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         _ => None,
     });
     let detail = detail_for(app, drill.as_ref());
+    if detail.state == TrajectoryDetailState::Ready
+        && app.ui.trajectory.take_prefer_failed_filter()
+        && TurnFacts::of(&detail.records).failed_rows > 0
+    {
+        app.ui.trajectory.set_record_filter(RecordFilter::Failed);
+    }
     // The turn's own facts come from the detail once it is in hand: the row it
     // came from may have left the window by then.
     let mut turn = detail.turn.clone().or_else(|| match row {
@@ -453,29 +481,15 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             (None, Some(TrajectoryRow::Bg(bg))) => detail::draw_bg_detail(bg, cursor, area, app),
             _ => detail::draw_drill_gone(),
         },
-        2 => match turn.as_ref() {
-            Some(turn) => {
-                let orig_idx = app.ui.trajectory.detail_record().unwrap_or(cursor);
-                let fetched = drill.as_ref().and_then(|d| {
-                    let ev = detail.records.get(orig_idx)?;
-                    if !ev.body_deferred {
-                        return None;
-                    }
-                    let log = app.sessions.persistence.trajectory_log.as_ref()?;
-                    log.request_record(&d.key, orig_idx);
-                    Some(log.record(&d.key, orig_idx))
-                });
-                record_detail::draw_event_detail_resolved(
-                    turn,
-                    &detail,
-                    orig_idx,
-                    fetched.unwrap_or(RecordBodyRead::Unavailable),
-                    area,
-                    app.ui.trajectory.detail_offset(),
-                )
-            }
-            None => detail::draw_drill_gone(),
-        },
+        2 => draw_record_level(
+            app,
+            area,
+            active_log.as_ref(),
+            drill.as_ref(),
+            turn.as_ref(),
+            &detail,
+            cursor,
+        ),
         _ => list::draw_turn_list(&app.ui.trajectory, &traj, cursor, area),
     };
     // Stash the body length so the Up/Down handler can clamp the cursor in
@@ -501,6 +515,38 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         // view cannot depend on which of the two ran last.
         app.ui.trajectory.set_detail_max_offset(max_offset);
     }
+}
+
+fn draw_record_level(
+    app: &App,
+    area: Rect,
+    active_log: Option<&Arc<dyn TrajectoryLog>>,
+    drill: Option<&TrajectoryDrill>,
+    turn: Option<&TrajectoryTurn>,
+    detail: &TrajectoryDetailView,
+    cursor: usize,
+) -> scope::PaneSections {
+    let Some(turn) = turn else {
+        return detail::draw_drill_gone();
+    };
+    let orig_idx = app.ui.trajectory.detail_record().unwrap_or(cursor);
+    let fetched = drill.and_then(|d| {
+        let ev = detail.records.get(orig_idx)?;
+        if !ev.body_deferred {
+            return None;
+        }
+        let log = active_log?;
+        log.request_record(&d.key, orig_idx);
+        Some(log.record(&d.key, orig_idx))
+    });
+    record_detail::draw_event_detail_resolved(
+        turn,
+        detail,
+        orig_idx,
+        fetched.unwrap_or(RecordBodyRead::Unavailable),
+        area,
+        app.ui.trajectory.detail_offset(),
+    )
 }
 
 /// Render a pane as a header, a positioned body, and a footer, and report the

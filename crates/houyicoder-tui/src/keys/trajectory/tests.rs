@@ -235,6 +235,7 @@ fn sample_l1_app() -> App {
             storage: None,
             body_deferred: false,
             failures: usize::from(failed),
+            child_delegation: None,
         });
     }
     let mut app = working_app();

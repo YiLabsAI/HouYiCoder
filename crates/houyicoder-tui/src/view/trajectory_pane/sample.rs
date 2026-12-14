@@ -148,6 +148,7 @@ fn ev(
         storage: None,
         body_deferred: false,
         failures: usize::from(!ok),
+        child_delegation: None,
     }
 }
 fn bg(kind: &str, summary: &str, ms: u64) -> TrajectoryBg {

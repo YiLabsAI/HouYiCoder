@@ -537,12 +537,12 @@ impl SessionLogTrajectory {
             return false;
         };
         match pending.rx.try_recv() {
-            Ok(outcome) => {
+            Ok((outcome, restored)) => {
                 let read = pending.read;
-                let dispatched = pending.dispatched;
-                let total_turns = pending.total_turns;
+                let (dispatched, total_turns) =
+                    restored.unwrap_or((pending.dispatched, pending.total_turns));
                 state.pending = None;
-                if dispatched.epoch != current.epoch {
+                if restored.is_none() && dispatched.epoch != current.epoch {
                     // The session was cleared while this read was in flight.
                     // The drop is a change the draw must see, so the epoch is
                     // read again and the window rebuilt from it.

@@ -43,6 +43,7 @@ pub struct TrajectoryDetailView {
 use super::filter::{
     TurnFacts, filter_status_line, jump_target_label, overview_line, visible_indices,
 };
+use super::scope::push_breadcrumbs;
 use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
@@ -93,90 +94,87 @@ pub(super) fn draw_turn_detail(
 ) {
     let mut header = Vec::new();
     let mut body = Vec::new();
-    {
-        {
-            app.ui.trajectory.set_at_bg(false);
-            let cache_str = format_turn_cache(turn);
-            header.push(line(vec![
-                sp(
-                    format!(" T{}  \"{}\"", turn.n, truncate_width(&turn.title, 30)),
-                    Color::Cyan,
-                ),
-                sp(
-                    format!(
-                        "  {} in {} out{} · total {}",
-                        tokens_or_dash(turn.tokens_in),
-                        tokens_or_dash(turn.tokens_out),
-                        cache_str,
-                        format_span_ms(turn.duration_ms)
-                    ),
-                    Color::Gray,
-                ),
-            ]));
-            push_turn_meta(&mut header, turn, area.width);
-            header.push(blank());
+    app.ui.trajectory.set_at_bg(false);
+    push_breadcrumbs(&mut header, app, Some(turn.n), area.width);
+    let cache_str = format_turn_cache(turn);
+    header.push(line(vec![
+        sp(
+            format!(" T{}  \"{}\"", turn.n, truncate_width(&turn.title, 30)),
+            Color::Cyan,
+        ),
+        sp(
+            format!(
+                "  {} in {} out{} · total {}",
+                tokens_or_dash(turn.tokens_in),
+                tokens_or_dash(turn.tokens_out),
+                cache_str,
+                format_span_ms(turn.duration_ms)
+            ),
+            Color::Gray,
+        ),
+    ]));
+    push_turn_meta(&mut header, turn, area.width);
+    header.push(blank());
 
-            let ready = matches!(detail.state, TrajectoryDetailState::Ready);
-            let compact = (area.width as usize) < TIMELINE_MIN_W;
-            let (kind_w, dur_w) = timeline_column_widths(&detail.records);
-            let prefix_w = 2 + kind_w + 1 + TIMELINE_NAME_W;
-            let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W + TIMELINE_MARK_W;
-            let bar_area = (area.width as usize)
-                .saturating_sub(prefix_w + suffix_w + TIMELINE_SUMMARY_MIN_W)
-                .clamp(8, TIMELINE_BAR_MAX_W);
-            let summary_w = (area.width as usize).saturating_sub(prefix_w + bar_area + suffix_w);
+    let ready = matches!(detail.state, TrajectoryDetailState::Ready);
+    let compact = (area.width as usize) < TIMELINE_MIN_W;
+    let (kind_w, dur_w) = timeline_column_widths(&detail.records);
+    let prefix_w = 2 + kind_w + 1 + TIMELINE_NAME_W;
+    let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W + TIMELINE_MARK_W;
+    let bar_area = (area.width as usize)
+        .saturating_sub(prefix_w + suffix_w + TIMELINE_SUMMARY_MIN_W)
+        .clamp(8, TIMELINE_BAR_MAX_W);
+    let summary_w = (area.width as usize).saturating_sub(prefix_w + bar_area + suffix_w);
 
-            if detail.truncated {
-                header.push(line(vec![sp(
-                    truncate_width("  … some records could not be loaded", area.width as usize),
-                    Color::Yellow,
-                )]));
-            }
-            let facts = TurnFacts::of(&detail.records);
-            let (show_nav, visible, clamped, viewport) = push_nav_and_ruler(
-                &mut header,
-                turn,
-                detail,
-                &facts,
-                cursor,
-                area,
-                app,
-                ready,
-                compact,
-                prefix_w,
-                bar_area,
-            );
-            let axis = ActiveAxis::new(&detail.records);
-            match detail.state {
-                TrajectoryDetailState::Ready => {
-                    for row_idx in viewport {
-                        let orig_idx = visible[row_idx];
-                        let ev = &detail.records[orig_idx];
-                        let selected = row_idx == clamped;
-                        let row = if compact {
-                            compact_record_row(ev, selected, area.width as usize, kind_w)
-                        } else {
-                            record_row(ev, selected, &axis, bar_area, summary_w, kind_w, dur_w)
-                        };
-                        body.push(if selected { selected_row(row) } else { row });
-                    }
-                }
-                TrajectoryDetailState::Loading => body.push(line(vec![sp(
-                    "  reading this turn's records...",
-                    Color::DarkGray,
-                )])),
-                TrajectoryDetailState::Failed => body.push(line(vec![sp(
-                    "  could not read this turn's records",
-                    Color::Red,
-                )])),
-                // The history was cleared under the drill: the key names a turn
-                // that is not this session's to show.
-                TrajectoryDetailState::Stale => return draw_drill_gone(),
-            }
-            let footer = detail_footer(show_nav, &facts);
-            (header, body, footer, BodyScroll::Offset(0))
-        }
+    if detail.truncated {
+        header.push(line(vec![sp(
+            truncate_width("  … some records could not be loaded", area.width as usize),
+            Color::Yellow,
+        )]));
     }
+    let facts = TurnFacts::of(&detail.records);
+    let (show_nav, visible, clamped, viewport) = push_nav_and_ruler(
+        &mut header,
+        turn,
+        detail,
+        &facts,
+        cursor,
+        area,
+        app,
+        ready,
+        compact,
+        prefix_w,
+        bar_area,
+    );
+    let axis = ActiveAxis::new(&detail.records);
+    match detail.state {
+        TrajectoryDetailState::Ready => {
+            for row_idx in viewport {
+                let orig_idx = visible[row_idx];
+                let ev = &detail.records[orig_idx];
+                let selected = row_idx == clamped;
+                let row = if compact {
+                    compact_record_row(ev, selected, area.width as usize, kind_w)
+                } else {
+                    record_row(ev, selected, &axis, bar_area, summary_w, kind_w, dur_w)
+                };
+                body.push(if selected { selected_row(row) } else { row });
+            }
+        }
+        TrajectoryDetailState::Loading => body.push(line(vec![sp(
+            "  reading this turn's records...",
+            Color::DarkGray,
+        )])),
+        TrajectoryDetailState::Failed => body.push(line(vec![sp(
+            "  could not read this turn's records",
+            Color::Red,
+        )])),
+        // The history was cleared under the drill: the key names a turn
+        // that is not this session's to show.
+        TrajectoryDetailState::Stale => return draw_drill_gone(),
+    }
+    let footer = detail_footer(show_nav, &facts);
+    (header, body, footer, BodyScroll::Offset(0))
 }
 
 fn detail_footer(show_nav: bool, facts: &TurnFacts) -> Vec<Line<'static>> {

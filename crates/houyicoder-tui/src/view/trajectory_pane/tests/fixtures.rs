@@ -55,6 +55,7 @@ pub(super) fn record_of(kind: TrajectoryRecordKind, output: Option<&str>) -> Tra
         storage: None,
         body_deferred: false,
         failures: 0,
+        child_delegation: None,
     }
 }
 

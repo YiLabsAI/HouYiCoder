@@ -8,6 +8,17 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use crate::state::TrajectoryTurnKey;
 use houyicoder_protocol::llm::UsageProvenance;
 
+/// Identity of a delegated child session run for drilling from a parent
+/// timeline into that child session's own timeline.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ChildDelegation {
+    /// Child session identifier matching its own durable log.
+    pub session_id: String,
+    /// One-based turn number in the child session: 1 for the first spawn,
+    /// incremented when the child is resumed in the same parent turn.
+    pub turn_hint: usize,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct TrajectoryRecord {
     pub kind: TrajectoryRecordKind,
@@ -54,6 +65,9 @@ pub struct TrajectoryRecord {
     /// ended without its result. The turn's fails figure is the sum over its
     /// rows, so the list and the detail state one number.
     pub failures: usize,
+    /// Delegated child session identity when this record is an Agent run, so
+    /// Enter opens the child's own turn timeline when its log is available.
+    pub child_delegation: Option<ChildDelegation>,
 }
 
 #[derive(Clone, PartialEq, Debug)]

@@ -178,10 +178,9 @@ impl App {
         let search = self.pump_search_read();
         let parked = self.pump_parked_row();
         let trajectory = self
-            .sessions
-            .persistence
-            .trajectory_log
-            .as_ref()
+            .ui
+            .trajectory
+            .active_log(self.sessions.persistence.trajectory_log.as_ref())
             .is_some_and(|log| log.poll_ready());
         history || scan || search || parked || trajectory
     }

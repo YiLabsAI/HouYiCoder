@@ -38,6 +38,8 @@ pub(crate) struct TurnFacts {
     pub failed_rows: usize,
     /// Rows a policy hook blocked.
     pub blocked_rows: usize,
+    /// Rows representing delegated subagent runs.
+    pub agent_rows: usize,
     /// Rows at or above the slow threshold.
     pub slow_rows: usize,
 }
@@ -51,12 +53,14 @@ impl TurnFacts {
             failures: 0,
             failed_rows: 0,
             blocked_rows: 0,
+            agent_rows: 0,
             slow_rows: 0,
         };
         for record in records {
             facts.failures += record.failures;
             facts.failed_rows += usize::from(record.failures > 0);
             facts.blocked_rows += usize::from(record.outcome == RecordOutcome::Blocked);
+            facts.agent_rows += usize::from(record.kind == TrajectoryRecordKind::Agent);
             facts.slow_rows += usize::from(is_slow(record, slow_ms));
         }
         facts
@@ -74,6 +78,7 @@ fn matches(record: &TrajectoryRecord, filter: RecordFilter, facts: &TurnFacts) -
         RecordFilter::All => true,
         RecordFilter::Failed => record.failures > 0,
         RecordFilter::Blocked => record.outcome == RecordOutcome::Blocked,
+        RecordFilter::Agents => record.kind == TrajectoryRecordKind::Agent,
         RecordFilter::Slow => is_slow(record, facts.slow_ms),
     }
 }
@@ -135,6 +140,9 @@ fn available_filters(facts: &TurnFacts) -> Vec<RecordFilter> {
     }
     if facts.blocked_rows > 0 {
         out.push(RecordFilter::Blocked);
+    }
+    if facts.agent_rows > 0 {
+        out.push(RecordFilter::Agents);
     }
     if facts.slow_rows > 0 {
         out.push(RecordFilter::Slow);
@@ -221,22 +229,10 @@ pub(crate) fn jump_anomaly(
     found.unwrap_or(clamped)
 }
 
-/// The filter labels on the left and the selected row's position on the
-/// right, e.g. "  [all 3,032] · fails 60 · blocked 23 · slow 145   45 / 3,032".
-///
-/// The fails label counts failures, the figure the turn row states; the
-/// position counts rows in the active filter, so it moves by one per Up/Down.
-pub(crate) fn filter_status_line(
-    records: &[TrajectoryRecord],
-    facts: &TurnFacts,
-    active: RecordFilter,
-    cursor: usize,
-    view_len: usize,
-    width: u16,
-) -> Line<'static> {
+fn filter_labels(records_len: usize, facts: &TurnFacts) -> Vec<(RecordFilter, String, Color)> {
     let mut labels: Vec<(RecordFilter, String, Color)> = vec![(
         RecordFilter::All,
-        format!("all {}", format_count(records.len())),
+        format!("all {}", format_count(records_len)),
         Color::Gray,
     )];
     if facts.failed_rows > 0 {
@@ -253,6 +249,13 @@ pub(crate) fn filter_status_line(
             Color::Yellow,
         ));
     }
+    if facts.agent_rows > 0 {
+        labels.push((
+            RecordFilter::Agents,
+            format!("agents {}", format_count(facts.agent_rows)),
+            Color::Gray,
+        ));
+    }
     if facts.slow_rows > 0 {
         labels.push((
             RecordFilter::Slow,
@@ -260,6 +263,23 @@ pub(crate) fn filter_status_line(
             Color::Gray,
         ));
     }
+    labels
+}
+
+/// The filter labels on the left and the selected row's position on the
+/// right, e.g. "  [all 3,032] · fails 60 · blocked 23 · slow 145   45 / 3,032".
+///
+/// The fails label counts failures, the figure the turn row states; the
+/// position counts rows in the active filter, so it moves by one per Up/Down.
+pub(crate) fn filter_status_line(
+    records: &[TrajectoryRecord],
+    facts: &TurnFacts,
+    active: RecordFilter,
+    cursor: usize,
+    view_len: usize,
+    width: u16,
+) -> Line<'static> {
+    let labels = filter_labels(records.len(), facts);
 
     let mut spans = vec![sp("  ", Color::DarkGray)];
     let mut left_w = 2usize;
@@ -298,6 +318,7 @@ pub(crate) fn filter_status_line(
             RecordFilter::All => "[all]",
             RecordFilter::Failed => "[fails]",
             RecordFilter::Blocked => "[blocked]",
+            RecordFilter::Agents => "[agents]",
             RecordFilter::Slow => "[slow]",
         };
         let label_w = UnicodeWidthStr::width(active_label);

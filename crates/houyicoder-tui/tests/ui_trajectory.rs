@@ -839,3 +839,138 @@ fn test_trajectory_switch_visible_narrow() {
         s.screen().contents()
     );
 }
+
+fn seed_subagent_sessions(sessions_dir: &Path, parent_sid: &str, child_sid: &str) {
+    let child_events = vec![
+        SessionEvent::UserInput {
+            text: "child audit task".into(),
+        },
+        SessionEvent::ToolCall {
+            call_id: "child-call-1".into(),
+            tool: "bash".into(),
+            input: serde_json::json!({"command": "echo child"}),
+        },
+        SessionEvent::ToolResult {
+            call_id: "child-call-1".into(),
+            output: serde_json::json!({"stdout": "child unique result"}),
+            duration_ms: 40,
+        },
+        SessionEvent::RunCompleted {
+            ms: Some(200),
+            outcome: None,
+        },
+    ];
+    common::seed_session_events(sessions_dir, child_sid, "traj-model", &child_events);
+
+    let parent_events = vec![
+        SessionEvent::UserInput {
+            text: "parent prompt".into(),
+        },
+        SessionEvent::SubagentSpawn {
+            child_session_id: child_sid.into(),
+            subagent_type: "explore".into(),
+            prompt_summary: "audit auth".into(),
+            isolation: String::new(),
+            policy: String::new(),
+            trigger_source: String::new(),
+            run_in_background: false,
+        },
+        SessionEvent::SubagentReturn {
+            child_session_id: child_sid.into(),
+            status: "completed".into(),
+            summary: "parent summary".into(),
+            result_ref: child_sid.into(),
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            input_reported: false,
+            cache_read_reported: false,
+            cache_write_reported: false,
+            tool_calls: 1,
+            tool_failures: 0,
+            duration_ms: 200,
+            ledger_measured: true,
+            orphaned: false,
+            cut_axis: None,
+            soft_wrapped: None,
+            wrap_rescued: None,
+            effective_tokens: None,
+        },
+    ];
+    common::seed_session_events(sessions_dir, parent_sid, "traj-model", &parent_events);
+}
+
+#[test]
+#[ignore]
+fn test_trajectory_drills_subagent() {
+    let sessions_dir = fresh_temp_dir("sessions-traj-subagent");
+    let parent_sid = "66666666-6666-6666-6666-666666666666";
+    let child_sid = "77777777-7777-7777-7777-777777777777";
+    seed_subagent_sessions(&sessions_dir, parent_sid, child_sid);
+
+    let mut s = PtySession::launch_with_sessions_dir(
+        None,
+        None,
+        None,
+        None,
+        &["--resume".to_string(), parent_sid.to_string()],
+        sessions_dir,
+    );
+    assert!(
+        s.wait_for("let's build, or / for commands", RENDER_TIMEOUT),
+        "working screen after sid resume:\n{}",
+        s.output()
+    );
+    run_slash_command(&mut s, "trajectory");
+    assert!(
+        s.wait_for_screen("▸ T1", RENDER_TIMEOUT),
+        "the turn list opens on T1:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Enter);
+    assert!(
+        s.wait_for_screen("audit auth", RENDER_TIMEOUT),
+        "parent L1 shows the delegated agent row:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Down);
+    s.send_key(&Key::Enter);
+    assert!(
+        s.wait_for_screen("child unique result", RENDER_TIMEOUT),
+        "drilling the agent row opens the child timeline:\n{}",
+        s.screen().contents()
+    );
+    let child_l1 = s.screen().contents();
+    assert!(
+        child_l1.contains("main") && child_l1.contains("explore"),
+        "child L1 shows the breadcrumb:\n{child_l1}"
+    );
+    s.send_key(&Key::Down);
+    s.send_key(&Key::Enter);
+    assert!(
+        s.wait_for_screen("Record 2 of 2", RENDER_TIMEOUT),
+        "Enter inside child L1 opens child L2:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Esc);
+    assert!(
+        s.wait_for_screen("child audit task", RENDER_TIMEOUT),
+        "first Esc returns to child L1:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Esc);
+    assert!(
+        wait_until(&mut s, |screen| screen.contains("parent prompt")
+            && !screen.contains("child unique result")),
+        "second Esc pops back to parent L1:\n{}",
+        s.screen().contents()
+    );
+    s.send_key(&Key::Esc);
+    assert!(
+        s.wait_for_screen("▸ T1", RENDER_TIMEOUT),
+        "third Esc returns to parent L0:\n{}",
+        s.screen().contents()
+    );
+}
