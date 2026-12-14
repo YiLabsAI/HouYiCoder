@@ -1,15 +1,15 @@
-//! Level-1 filter lenses, anomaly jumps, and single-line heatmap navigation for
+//! Level-1 record filters, anomaly jumps, and single-line heatmap navigation for
 //! turns that exceed a single viewport.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use super::state::DetailLens;
+use super::state::RecordFilter;
 use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp, truncate_width};
 
 /// Minimum duration (in milliseconds) before a record qualifies for the slow
-/// lens, paired with the turn's p95 duration so fast turns stay uncluttered.
+/// filter, paired with the turn's p95 duration so fast turns stay uncluttered.
 const SLOW_FLOOR_MS: u64 = 5_000;
 
 /// Label for Left/Right jump hint based on whether the turn has failures.
@@ -34,7 +34,7 @@ pub(crate) fn format_count(n: usize) -> String {
     out.chars().rev().collect()
 }
 
-/// Duration threshold for the slow lens: max(5s, p95 of measured spans).
+/// Duration threshold for the slow filter: max(5s, p95 of measured spans).
 pub(crate) fn slow_threshold_ms(records: &[TrajectoryRecord]) -> u64 {
     let mut spans: Vec<u64> = records
         .iter()
@@ -51,7 +51,7 @@ pub(crate) fn slow_threshold_ms(records: &[TrajectoryRecord]) -> u64 {
     spans[idx].max(SLOW_FLOOR_MS)
 }
 
-/// Whether a record belongs in the slow/milestone lens.
+/// Whether a record belongs in the slow/milestone filter.
 pub(crate) fn is_slow_record(record: &TrajectoryRecord, threshold_ms: u64) -> bool {
     record.duration_ms >= threshold_ms
         || matches!(
@@ -60,30 +60,30 @@ pub(crate) fn is_slow_record(record: &TrajectoryRecord, threshold_ms: u64) -> bo
         )
 }
 
-/// Ordered lenses that hold at least one row for this turn.
-pub(crate) fn available_lenses(records: &[TrajectoryRecord]) -> Vec<DetailLens> {
-    let mut out = vec![DetailLens::All];
+/// Ordered filters that hold at least one row for this turn.
+pub(crate) fn available_filters(records: &[TrajectoryRecord]) -> Vec<RecordFilter> {
+    let mut out = vec![RecordFilter::All];
     if records.iter().any(|r| r.outcome == RecordOutcome::Failed) {
-        out.push(DetailLens::Fails);
+        out.push(RecordFilter::Failed);
     }
     let thresh = slow_threshold_ms(records);
     if records.iter().any(|r| is_slow_record(r, thresh)) {
-        out.push(DetailLens::Slow);
+        out.push(RecordFilter::Slow);
     }
     out
 }
 
-/// Original indices in records selected by the given lens, preserving
+/// Original indices in records selected by the given filter, preserving
 /// chronological order.
-pub(crate) fn visible_indices(records: &[TrajectoryRecord], lens: DetailLens) -> Vec<usize> {
-    match lens {
-        DetailLens::All => (0..records.len()).collect(),
-        DetailLens::Fails => records
+pub(crate) fn visible_indices(records: &[TrajectoryRecord], filter: RecordFilter) -> Vec<usize> {
+    match filter {
+        RecordFilter::All => (0..records.len()).collect(),
+        RecordFilter::Failed => records
             .iter()
             .enumerate()
             .filter_map(|(i, r)| (r.outcome == RecordOutcome::Failed).then_some(i))
             .collect(),
-        DetailLens::Slow => {
+        RecordFilter::Slow => {
             let thresh = slow_threshold_ms(records);
             records
                 .iter()
@@ -94,47 +94,50 @@ pub(crate) fn visible_indices(records: &[TrajectoryRecord], lens: DetailLens) ->
     }
 }
 
-/// Switch lenses while keeping the cursor anchored to the same underlying
-/// record (or the nearest matching record when the target lens excludes it).
-pub(crate) fn step_lens(
+/// Switch filters while keeping the cursor anchored to the same underlying
+/// record (or the nearest matching record when the target filter excludes it).
+pub(crate) fn cycle_filter(
     records: &[TrajectoryRecord],
-    current: DetailLens,
+    current: RecordFilter,
     cursor: usize,
     forward: bool,
-) -> (DetailLens, usize) {
-    let lenses = available_lenses(records);
-    if lenses.len() <= 1 {
-        return (DetailLens::All, cursor.min(records.len().saturating_sub(1)));
+) -> (RecordFilter, usize) {
+    let filters = available_filters(records);
+    if filters.len() <= 1 {
+        return (
+            RecordFilter::All,
+            cursor.min(records.len().saturating_sub(1)),
+        );
     }
     let current_visible = visible_indices(records, current);
     let anchor_orig = current_visible
         .get(cursor.min(current_visible.len().saturating_sub(1)))
         .copied()
         .unwrap_or(0);
-    let pos = lenses.iter().position(|l| *l == current).unwrap_or(0);
+    let pos = filters.iter().position(|l| *l == current).unwrap_or(0);
     let next_pos = if forward {
-        (pos + 1) % lenses.len()
+        (pos + 1) % filters.len()
     } else {
-        (pos + lenses.len() - 1) % lenses.len()
+        (pos + filters.len() - 1) % filters.len()
     };
-    let next_lens = lenses[next_pos];
-    let next_visible = visible_indices(records, next_lens);
+    let next_filter = filters[next_pos];
+    let next_visible = visible_indices(records, next_filter);
     let next_cursor = next_visible
         .iter()
         .position(|orig| *orig >= anchor_orig)
         .unwrap_or_else(|| next_visible.len().saturating_sub(1));
-    (next_lens, next_cursor)
+    (next_filter, next_cursor)
 }
 
 /// Jump to the previous or next failure (or milestone when no record failed)
 /// inside the active filtered view, clamping at both ends.
 pub(crate) fn jump_anomaly(
     records: &[TrajectoryRecord],
-    lens: DetailLens,
+    filter: RecordFilter,
     cursor: usize,
     forward: bool,
 ) -> usize {
-    let visible = visible_indices(records, lens);
+    let visible = visible_indices(records, filter);
     if visible.is_empty() {
         return 0;
     }
@@ -171,11 +174,11 @@ pub(crate) fn jump_anomaly(
     }
 }
 
-/// Single-line lens bar: active lens indicators left, 1-based visible range
+/// Single-line filter bar: active filter indicators left, 1-based visible range
 /// right-aligned to the pane width.
-pub(crate) fn lens_bar_line(
+pub(crate) fn filter_status_line(
     records: &[TrajectoryRecord],
-    active: DetailLens,
+    active: RecordFilter,
     vis_start: usize,
     vis_end: usize,
     view_len: usize,
@@ -188,39 +191,39 @@ pub(crate) fn lens_bar_line(
     let thresh = slow_threshold_ms(records);
     let slow_count = records.iter().filter(|r| is_slow_record(r, thresh)).count();
 
-    let mut chips: Vec<(DetailLens, String)> = vec![(
-        DetailLens::All,
+    let mut labels: Vec<(RecordFilter, String)> = vec![(
+        RecordFilter::All,
         format!("all {}", format_count(records.len())),
     )];
     if fail_count > 0 {
-        chips.push((
-            DetailLens::Fails,
+        labels.push((
+            RecordFilter::Failed,
             format!("fails {}", format_count(fail_count)),
         ));
     }
     if slow_count > 0 {
-        chips.push((
-            DetailLens::Slow,
+        labels.push((
+            RecordFilter::Slow,
             format!("slow {}", format_count(slow_count)),
         ));
     }
 
     let mut spans = vec![sp("  ", Color::DarkGray)];
     let mut left_w = 2usize;
-    for (idx, (lens, label)) in chips.into_iter().enumerate() {
+    for (idx, (filter, label)) in labels.into_iter().enumerate() {
         if idx > 0 {
             spans.push(sp(" · ", Color::DarkGray));
             left_w += 3;
         }
-        let text = if lens == active {
+        let text = if filter == active {
             format!("[{label}]")
         } else {
             label
         };
         left_w += UnicodeWidthStr::width(text.as_str());
-        let color = if lens == active {
+        let color = if filter == active {
             Color::Cyan
-        } else if lens == DetailLens::Fails {
+        } else if filter == RecordFilter::Failed {
             Color::Red
         } else {
             Color::DarkGray
@@ -243,9 +246,9 @@ pub(crate) fn lens_bar_line(
     let right_w = UnicodeWidthStr::width(range_text.as_str());
     if left_w + right_w + 1 > width as usize {
         let active_label = match active {
-            DetailLens::All => "[all]",
-            DetailLens::Fails => "[fails]",
-            DetailLens::Slow => "[slow]",
+            RecordFilter::All => "[all]",
+            RecordFilter::Failed => "[fails]",
+            RecordFilter::Slow => "[slow]",
         };
         let width = width as usize;
         let label_w = UnicodeWidthStr::width(active_label);

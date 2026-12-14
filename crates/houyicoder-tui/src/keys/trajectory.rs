@@ -10,7 +10,7 @@ use crate::state::TrajectoryPaneState;
 use crate::state::enums::Pane;
 use crate::view::trajectory_pane;
 use crate::view::trajectory_pane::TrajectoryLog;
-use crate::view::trajectory_pane::state::DetailLens;
+use crate::view::trajectory_pane::state::RecordFilter;
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The lines a key moves the level-2 body, the step the sibling detail panes
@@ -215,11 +215,11 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             trajectory_end(&mut app.ui.trajectory, log)
         }
         KeyCode::Tab if app.ui.trajectory.level() == 1 => {
-            trajectory_pane::step_detail_lens(app, true);
+            trajectory_pane::cycle_record_filter(app, true);
             true
         }
         KeyCode::BackTab if app.ui.trajectory.level() == 1 => {
-            trajectory_pane::step_detail_lens(app, false);
+            trajectory_pane::cycle_record_filter(app, false);
             true
         }
         KeyCode::Left if app.ui.trajectory.level() == 1 => {
@@ -262,7 +262,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 // arrived during the drill still lands on the same turn.
                 1 => {
                     app.ui.trajectory.set_level(0);
-                    app.ui.trajectory.set_detail_lens(DetailLens::All);
+                    app.ui.trajectory.set_record_filter(RecordFilter::All);
                     app.ui.trajectory.set_detail_record(None);
                     // The row index is only a fallback for a drill whose turn
                     // the window no longer holds. The selection the drill
@@ -296,7 +296,7 @@ fn enter_trajectory(state: &mut TrajectoryPaneState, log: Option<&dyn Trajectory
                 log.request_detail(&drill);
             }
         }
-        state.set_detail_lens(DetailLens::All);
+        state.set_record_filter(RecordFilter::All);
         state.set_detail_record(None);
         state.set_level(1);
         state.set_cursor(0);

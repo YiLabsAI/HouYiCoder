@@ -69,12 +69,12 @@ pub struct TrajectorySelection {
     pub history_generation: u64,
 }
 
-/// Active filter lens inside level-1 turn detail.
+/// Active record filter inside level-1 turn detail.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum DetailLens {
+pub enum RecordFilter {
     #[default]
     All,
-    Fails,
+    Failed,
     Slow,
 }
 
@@ -125,8 +125,8 @@ pub struct TrajectoryPaneState {
     /// Whether the pane is following the tail. Set when it opens or lands on
     /// the newest turn, cleared when the reader moves to an older turn.
     follow_tail: Cell<bool>,
-    /// Active filter lens inside level-1 turn detail.
-    detail_lens: Cell<DetailLens>,
+    /// Active record filter inside level-1 turn detail.
+    record_filter: Cell<RecordFilter>,
     /// Original record index selected when drilling from level 1 into level 2,
     /// so filtered views still open the right record in the full turn.
     detail_record: Cell<Option<usize>>,
@@ -296,14 +296,14 @@ impl TrajectoryPaneState {
         self.column_floors.set(ColumnFloors::default());
     }
 
-    /// Active level-1 filter lens.
-    pub fn detail_lens(&self) -> DetailLens {
-        self.detail_lens.get()
+    /// Active level-1 record filter.
+    pub fn record_filter(&self) -> RecordFilter {
+        self.record_filter.get()
     }
 
-    /// Switch the active level-1 filter lens.
-    pub fn set_detail_lens(&self, lens: DetailLens) {
-        self.detail_lens.set(lens);
+    /// Switch the active level-1 record filter.
+    pub fn set_record_filter(&self, filter: RecordFilter) {
+        self.record_filter.set(filter);
     }
 
     /// Original record index chosen for level-2 display.

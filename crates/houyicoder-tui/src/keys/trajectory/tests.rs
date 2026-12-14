@@ -11,7 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::handle;
 use crate::state::{App, Pane, TrajectoryDrill, TrajectoryTurnKey};
 use crate::test_harness::working_app;
-use crate::view::trajectory_pane::state::DetailLens;
+use crate::view::trajectory_pane::state::RecordFilter;
 use crate::view::trajectory_pane::{
     RecordOutcome, SessionTiming, TrajectoryDetailState, TrajectoryDetailView, TrajectoryLog,
     TrajectoryRecord, TrajectoryRecordKind, TrajectoryRow, TrajectoryTurn, TrajectoryView,
@@ -259,11 +259,11 @@ fn sample_l1_app() -> App {
 }
 
 #[test]
-fn test_lens_tab_keeps_anchor() {
+fn test_tab_keeps_selection() {
     let mut app = sample_l1_app();
     app.ui.trajectory.set_cursor(2);
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::Fails);
+    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Failed);
     assert_eq!(
         app.ui.trajectory.cursor(),
         0,
@@ -277,7 +277,7 @@ fn test_lens_tab_keeps_anchor() {
     );
 
     assert!(handle(&mut app, key(KeyCode::BackTab)));
-    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::All);
+    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::All);
     assert_eq!(
         app.ui.trajectory.cursor(),
         7,
@@ -285,11 +285,11 @@ fn test_lens_tab_keeps_anchor() {
     );
 
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::Fails);
+    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Failed);
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::Slow);
+    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Slow);
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::All);
+    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::All);
     assert_eq!(app.ui.trajectory.cursor(), 5, "anchors onto slow record 5");
 }
 

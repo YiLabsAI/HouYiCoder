@@ -35,7 +35,7 @@ use unicode_width::UnicodeWidthStr;
 
 mod axis;
 mod detail;
-mod lens;
+mod filter;
 mod list;
 mod record_detail;
 mod sample;
@@ -240,9 +240,9 @@ fn drilled_row(state: &TrajectoryPaneState, view: &TrajectoryView) -> Option<usi
     Some(index)
 }
 
-/// Switch level-1 filter lenses while keeping the cursor anchored to the same
+/// Switch level-1 record filters while keeping the cursor anchored to the same
 /// underlying record in the turn.
-pub(crate) fn step_detail_lens(app: &App, forward: bool) {
+pub(crate) fn cycle_record_filter(app: &App, forward: bool) {
     let Some(drill) = app.ui.trajectory.drill() else {
         return;
     };
@@ -250,21 +250,21 @@ pub(crate) fn step_detail_lens(app: &App, forward: bool) {
     if detail.records.is_empty() {
         return;
     }
-    let current = app.ui.trajectory.detail_lens();
-    let (next_lens, next_cursor) = lens::step_lens(
+    let current = app.ui.trajectory.record_filter();
+    let (next_filter, next_cursor) = filter::cycle_filter(
         &detail.records,
         current,
         app.ui.trajectory.cursor(),
         forward,
     );
-    let next_len = lens::visible_indices(&detail.records, next_lens).len();
-    app.ui.trajectory.set_detail_lens(next_lens);
+    let next_len = filter::visible_indices(&detail.records, next_filter).len();
+    app.ui.trajectory.set_record_filter(next_filter);
     app.ui.trajectory.set_cursor(next_cursor);
     app.ui.trajectory.set_list_len(next_len);
 }
 
 /// Jump to the previous or next failure (or milestone when no record failed)
-/// inside the active level-1 lens.
+/// inside the active level-1 filter.
 pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
     let Some(drill) = app.ui.trajectory.drill() else {
         return;
@@ -273,8 +273,8 @@ pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
     if detail.records.is_empty() {
         return;
     }
-    let current = app.ui.trajectory.detail_lens();
-    let next_cursor = lens::jump_anomaly(
+    let current = app.ui.trajectory.record_filter();
+    let next_cursor = filter::jump_anomaly(
         &detail.records,
         current,
         app.ui.trajectory.cursor(),
@@ -297,7 +297,7 @@ pub(crate) fn resolve_detail_record(
         Some(log) => log.detail(&drill.key),
         None => Arc::new(sample::sample_detail(&drill.key)),
     };
-    let visible = lens::visible_indices(&detail.records, state.detail_lens());
+    let visible = filter::visible_indices(&detail.records, state.record_filter());
     let orig_idx = visible
         .get(state.cursor())
         .copied()
@@ -478,7 +478,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.
     let active_len = match level {
-        1 => lens::visible_indices(&detail.records, app.ui.trajectory.detail_lens()).len(),
+        1 => filter::visible_indices(&detail.records, app.ui.trajectory.record_filter()).len(),
         0 => traj.rows.len(),
         _ => 0,
     };

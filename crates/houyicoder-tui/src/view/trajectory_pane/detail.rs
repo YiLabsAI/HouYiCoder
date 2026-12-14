@@ -40,8 +40,8 @@ pub struct TrajectoryDetailView {
     /// the whole of it.
     pub truncated: bool,
 }
-use super::lens::{heatmap_line, jump_target_label, lens_bar_line, visible_indices};
-use super::state::DetailLens;
+use super::filter::{filter_status_line, heatmap_line, jump_target_label, visible_indices};
+use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
 
@@ -341,13 +341,13 @@ fn push_nav_and_ruler(
     let ruler_rows = usize::from(!compact && ready);
     let plain_room = (area.height as usize).saturating_sub(header.len() + ruler_rows + footer_len);
     let show_nav = ready && !detail.records.is_empty() && detail.records.len() > plain_room;
-    let lens = if show_nav {
-        app.ui.trajectory.detail_lens()
+    let filter = if show_nav {
+        app.ui.trajectory.record_filter()
     } else {
-        app.ui.trajectory.set_detail_lens(DetailLens::All);
-        DetailLens::All
+        app.ui.trajectory.set_record_filter(RecordFilter::All);
+        RecordFilter::All
     };
-    let visible = visible_indices(&detail.records, lens);
+    let visible = visible_indices(&detail.records, filter);
     let clamped = cursor.min(visible.len().saturating_sub(1));
     let mut viewport = 0..visible.len();
     if show_nav {
@@ -357,9 +357,9 @@ fn push_nav_and_ruler(
         let vis_start = BodyScroll::Cursor(clamped).resolve(visible.len(), body_room);
         let vis_end = (vis_start + body_room).min(visible.len());
         viewport = vis_start..vis_end;
-        header.push(lens_bar_line(
+        header.push(filter_status_line(
             &detail.records,
-            lens,
+            filter,
             vis_start,
             vis_end,
             visible.len(),

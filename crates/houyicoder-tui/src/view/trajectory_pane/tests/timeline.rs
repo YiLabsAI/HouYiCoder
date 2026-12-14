@@ -6,7 +6,7 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
-use crate::view::trajectory_pane::state::DetailLens;
+use crate::view::trajectory_pane::state::RecordFilter;
 use ratatui::style::{Color, Modifier};
 use std::slice::from_ref;
 
@@ -456,7 +456,7 @@ fn test_short_turn_hides_heatmap() {
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     let text = lines_text(&header);
     assert!(!text.contains('▐'), "short turn omits heatmap: {text:?}");
-    assert!(!text.contains("[all "), "short turn omits lens: {text:?}");
+    assert!(!text.contains("[all "), "short turn omits filter: {text:?}");
 }
 
 #[test]
@@ -479,7 +479,7 @@ fn test_long_turn_renders_heatmap() {
     let (header, body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 17, Rect::new(0, 0, 120, 20), &app);
     let text = lines_text(&header);
-    assert!(text.contains("[all 80]"), "lens line present: {text:?}");
+    assert!(text.contains("[all 80]"), "filter line present: {text:?}");
     assert!(text.contains("fails 1"), "fail count shown: {text:?}");
     assert!(text.contains(" / 80"), "viewport range shown: {text:?}");
     let heat = header
@@ -494,15 +494,19 @@ fn test_long_turn_renders_heatmap() {
     );
     assert_eq!(body.len(), 20 - header.len() - 2);
 
-    app.ui.trajectory.set_detail_lens(DetailLens::Fails);
+    app.ui.trajectory.set_record_filter(RecordFilter::Failed);
     let (f_head, f_body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     let f_text = lines_text(&f_head);
     assert!(
         f_text.contains("[fails 1]"),
-        "active lens bracketed: {f_text:?}"
+        "active filter bracketed: {f_text:?}"
     );
-    assert_eq!(f_body.len(), 1, "fails lens filters to failing records");
+    assert_eq!(
+        f_body.len(),
+        1,
+        "the failed filter keeps only failing records"
+    );
 }
 
 #[test]
@@ -581,7 +585,7 @@ fn test_narrow_hides_heatmap_bar() {
 fn test_heatmap_underlines_visible_failure() {
     let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 50];
     records[1].outcome = RecordOutcome::Failed;
-    let heat = lens::heatmap_line(&records, &[1], 40).expect("heatmap");
+    let heat = filter::heatmap_line(&records, &[1], 40).expect("heatmap");
     let failure = heat
         .spans
         .iter()
@@ -598,7 +602,7 @@ fn test_narrow_filter_shows_range() {
     let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 2_925];
     records[17].outcome = RecordOutcome::Failed;
     records[18].duration_ms = 45_000;
-    let bar = lens::lens_bar_line(&records, DetailLens::All, 1_419, 1_435, 2_925, 34);
+    let bar = filter::filter_status_line(&records, RecordFilter::All, 1_419, 1_435, 2_925, 34);
     let rendered = lines_text(from_ref(&bar));
     assert!(
         UnicodeWidthStr::width(rendered.as_str()) <= 34,
@@ -610,7 +614,7 @@ fn test_narrow_filter_shows_range() {
 #[test]
 fn test_empty_viewport_reports_zero() {
     let records = vec![record_of(TrajectoryRecordKind::Tool, None); 12];
-    let bar = lens::lens_bar_line(&records, DetailLens::All, 5, 5, 12, 6);
+    let bar = filter::filter_status_line(&records, RecordFilter::All, 5, 5, 12, 6);
     let rendered = lines_text(from_ref(&bar));
     assert_eq!(rendered, "0 / 12");
 }
