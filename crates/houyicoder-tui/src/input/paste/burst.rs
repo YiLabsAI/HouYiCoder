@@ -136,7 +136,7 @@ struct PasteRun {
     /// Events that are not text, kept to emit after the paste.
     preserved: Vec<Event>,
     /// The real key that ended the text run, if one did.
-    ending: Option<Event>,
+    terminator: Option<Event>,
     /// Every record in arrival order, returned unchanged when the run turns
     /// out not to be a paste.
     records: Vec<Event>,
@@ -149,7 +149,7 @@ impl PasteRun {
         match contribution {
             Contribution::Text => {}
             Contribution::Preserved => self.preserved.push(event.clone()),
-            Contribution::Ends => self.ending = Some(event.clone()),
+            Contribution::Ends => self.terminator = Some(event.clone()),
         }
         self.records.push(event);
         contribution
@@ -201,7 +201,7 @@ impl PasteRun {
         let mut events = Vec::with_capacity(2 + self.preserved.len());
         events.push(Event::Paste(text));
         events.extend(self.preserved);
-        events.extend(self.ending);
+        events.extend(self.terminator);
         events
     }
 }

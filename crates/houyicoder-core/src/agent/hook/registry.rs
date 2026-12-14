@@ -136,7 +136,7 @@ impl HookRegistry {
                 ids.retain(|id| !old.contains(id));
             }
         }
-        let mut minted = Vec::with_capacity(hooks.len());
+        let mut allocated = Vec::with_capacity(hooks.len());
         let tail: Vec<HookId> = inner.order.drain(..).collect();
         for hook in hooks {
             let id = HookId(inner.next_id);
@@ -147,7 +147,7 @@ impl HookRegistry {
             inner.order.push(id);
             inner.configured.push(id);
             inner.hooks.insert(id, Arc::clone(hook));
-            minted.push(id);
+            allocated.push(id);
         }
         inner.order.extend(tail);
         // Rebuild per-event lists in registration order so configured hooks
@@ -156,7 +156,7 @@ impl HookRegistry {
         for ids in inner.by_event.values_mut() {
             ids.sort_by_key(|id| order.iter().position(|x| x == id).unwrap_or(usize::MAX));
         }
-        minted
+        allocated
     }
 
     /// Set the registry-wide evaluate timeout. This is the default for

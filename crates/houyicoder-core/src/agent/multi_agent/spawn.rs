@@ -521,7 +521,7 @@ fn validate_resume_target(req: &SpawnRequest, child_sid: SessionId) -> Result<()
     // Either durable record proves lineage, and both are checked because each
     // can be missing on its own: the descriptor fingerprint is best effort, and a
     // store that materializes none leaves only the log record.
-    let stamped_by_parent = matches!(
+    let assigned_by_parent = matches!(
         descriptor.as_ref().map(|descriptor| &descriptor.provenance),
         Some(SessionProvenance::SpawnedBy { parent_session_id, .. })
             if parent_session_id == &parent
@@ -533,7 +533,7 @@ fn validate_resume_target(req: &SpawnRequest, child_sid: SessionId) -> Result<()
                 if parent_session_id == &parent
         )
     });
-    if stamped_by_parent || delegated_by_parent {
+    if assigned_by_parent || delegated_by_parent {
         return Ok(());
     }
     Err(SpawnError::InvalidResumeTarget {

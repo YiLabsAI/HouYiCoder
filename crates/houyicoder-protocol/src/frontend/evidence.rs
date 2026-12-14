@@ -90,7 +90,7 @@ pub struct ReviewFinding {
     pub lens: String,
     pub verdict: String,
     pub severity: String,
-    pub hunk_id: String,
+    pub section_id: String,
     pub spec_clause_id: String,
     pub test_id: String,
     pub adversarial: String,

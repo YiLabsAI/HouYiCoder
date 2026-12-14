@@ -62,7 +62,7 @@ pub fn handle_console(app: &mut App, k: KeyEvent) {
         }
         KeyCode::Char('p') => {
             if let Some(r) = app.workflow.review.findings.get(app.workflow.review.focus) {
-                app.system_line(format!("replay -> {} (stub)", r.hunk_id));
+                app.system_line(format!("replay -> {} (stub)", r.section_id));
             }
         }
         KeyCode::Esc | KeyCode::Char('q') => app.ui.quit = true,

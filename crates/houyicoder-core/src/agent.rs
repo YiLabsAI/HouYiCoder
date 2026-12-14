@@ -648,14 +648,14 @@ impl Runner {
             return Ok(None);
         }
         let snapshot = self.store.current_view(session).await?;
-        if let Some(nudge) = incomplete_tasks::check_incomplete_tasks(&snapshot.events) {
+        if let Some(reminder) = incomplete_tasks::check_incomplete_tasks(&snapshot.events) {
             *continuations += 1;
             tracing::info!(
                 turn,
                 continuations = *continuations,
                 "intercepted premature final output with incomplete tasks"
             );
-            self.append_meta_user(session, nudge).await?;
+            self.append_meta_user(session, reminder).await?;
             return Ok(Some(NextStep::RunAgain));
         }
         Ok(None)

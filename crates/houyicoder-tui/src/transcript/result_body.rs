@@ -219,16 +219,16 @@ pub(crate) fn output_has_diff(output: &str) -> bool {
 fn looks_like_unified_diff(text: &str) -> bool {
     let mut saw_old = false;
     let mut saw_new = false;
-    let mut saw_hunk = false;
+    let mut saw_section_header = false;
     for line in text.lines() {
         if line.starts_with("diff --git ") {
             return true;
         }
         saw_old |= line.starts_with("--- ");
         saw_new |= line.starts_with("+++ ");
-        saw_hunk |= line.starts_with("@@ ");
+        saw_section_header |= line.starts_with("@@ ");
     }
-    saw_old && saw_new && saw_hunk
+    saw_old && saw_new && saw_section_header
 }
 
 /// The set of bash commands that produce no output on success by design.

@@ -53,8 +53,8 @@ fn test_dispatch_stamps_epoch() {
     let _lease = reads.dispatch(HistoryFingerprint::new(3, DiskFront::At(4096), None), rx);
     let pending = reads.take().expect("a read is pending");
     assert_eq!(pending.epoch, reads.epoch());
-    assert_eq!(pending.stamp.dispatch_front, 3);
-    assert_eq!(pending.stamp.dispatch_disk_front, DiskFront::At(4096));
+    assert_eq!(pending.fingerprint.dispatch_front, 3);
+    assert_eq!(pending.fingerprint.dispatch_disk_front, DiskFront::At(4096));
 }
 
 /// An invalidation raises the flag the dispatched worker holds, which is the

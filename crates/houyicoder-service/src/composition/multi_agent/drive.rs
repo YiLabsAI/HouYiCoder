@@ -35,7 +35,7 @@ pub(super) async fn drive_child_to_terminal(
     session: SessionId,
     task: String,
     cancel: CancellationToken,
-    contact: ParentApprovalChannel,
+    approval_channel: ParentApprovalChannel,
     child_id: &str,
     agent_type: &str,
 ) -> Result<RunResult, RunError> {
@@ -44,7 +44,7 @@ pub(super) async fn drive_child_to_terminal(
     // tool results its turn already dispatched and reports Interrupted, which
     // is a terminal status the fleet clears the child's row on. The run arm
     // comes first so a run that has not been polled yet still starts — its
-    // cancel token is minted on the first poll, and abort cannot reach it
+    // cancel token is allocated on the first poll, and abort cannot reach it
     // before then.
     let mut result = tokio::select! {
         biased;
@@ -64,7 +64,7 @@ pub(super) async fn drive_child_to_terminal(
         };
         // No bus: headless. The Interruption result reaches the caller's
         // terminal_summary, which maps it to "interrupted".
-        let Some(bus) = contact.bus.as_ref() else {
+        let Some(bus) = approval_channel.bus.as_ref() else {
             return result;
         };
         // The run is parked on a human answer, not stalled: the watchdog reads
@@ -76,7 +76,7 @@ pub(super) async fn drive_child_to_terminal(
             agent_type,
             approvals,
             &cancel,
-            &contact.pending_permissions,
+            &approval_channel.pending_permissions,
         )
         .await
         {

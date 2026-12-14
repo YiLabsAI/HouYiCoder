@@ -569,11 +569,11 @@ impl TasksCapability {
     /// is older than what the cache holds, so it is dropped rather than
     /// reverting a row the user already read as finished.
     pub(crate) fn record(&mut self, task: BackgroundTaskSnapshot) {
-        let reverts_ending = self
+        let reverts_completion = self
             .snapshots
             .get(&task.id)
             .is_some_and(|held| held.status.is_terminal() && !task.status.is_terminal());
-        if reverts_ending {
+        if reverts_completion {
             return;
         }
         self.snapshots.insert(task.id, task);

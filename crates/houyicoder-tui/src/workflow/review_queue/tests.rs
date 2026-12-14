@@ -6,7 +6,7 @@ fn finding(id: &str) -> ReviewFinding {
         lens: "correctness".to_string(),
         verdict: "real".to_string(),
         severity: "high".to_string(),
-        hunk_id: "h".to_string(),
+        section_id: "h".to_string(),
         spec_clause_id: "c".to_string(),
         test_id: "t".to_string(),
         adversarial: String::new(),

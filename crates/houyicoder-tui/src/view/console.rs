@@ -152,11 +152,11 @@ fn draw_finding_detail(f: &mut Frame, area: Rect, app: &App) {
         ]),
         Line::from(format!(
             "  evidence: {} ({}) | spec {} | test {}",
-            r.hunk_id, r.note, r.spec_clause_id, r.test_id
+            r.section_id, r.note, r.spec_clause_id, r.test_id
         ))
         .style(white),
         components::consensus_line(&app.workflow.review.findings),
-        Line::from(format!("  replay: [p] jump to {} ", r.hunk_id)).style(dim),
+        Line::from(format!("  replay: [p] jump to {} ", r.section_id)).style(dim),
         Line::from(""),
         components::signoff_row(r.signoff),
     ];

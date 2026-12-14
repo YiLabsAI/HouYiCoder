@@ -188,7 +188,7 @@ async fn drive_in_workspace(
     this.unregister_external_child(&child_string);
     session.shutdown().await;
     let ceiling = ceiling_hit.load(Ordering::SeqCst);
-    let (status, ending, summary) = match &outcome {
+    let (status, completion_status, summary) = match &outcome {
         Ok(stop_reason) => (
             "completed",
             CompletionStatus::Completed,
@@ -204,7 +204,7 @@ async fn drive_in_workspace(
     if let Some(bus) = this.bus.as_ref() {
         let message = BusMessage::Completed {
             child: descriptor,
-            status: ending,
+            status: completion_status,
             summary: summary.clone(),
         };
         bus.publish(&completed_topic(&child_string), message.clone());

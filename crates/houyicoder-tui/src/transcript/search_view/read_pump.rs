@@ -178,7 +178,7 @@ impl App {
                     toward,
                     query,
                     ..
-                } = &read.stamp
+                } = &read.fingerprint
                 else {
                     tracing::warn!("a stepped outcome arrived for a read that was not a step");
                     return;

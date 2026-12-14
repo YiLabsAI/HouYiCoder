@@ -112,10 +112,10 @@ impl App {
         // slot for the length of the walk: an invalidation before that point
         // stops the worker but cannot take the slot back from it.
         let history_reads = &mut self.sessions.current.history_reads;
-        let stamp = HistoryFingerprint::new(dispatch_front, dispatch_disk_front, lookback);
-        let lease = history_reads.dispatch(stamp, rx);
+        let fingerprint = HistoryFingerprint::new(dispatch_front, dispatch_disk_front, lookback);
+        let guard = history_reads.dispatch(fingerprint, rx);
         shared_runtime().spawn_blocking(move || {
-            job.run_and_send(tx, lease.stop());
+            job.run_and_send(tx, guard.stop());
             // The result sits in the channel now; wake the loop so it drains
             // the read instead of waiting for a frame timer.
             ui_wake().wake();
@@ -243,17 +243,18 @@ impl App {
             );
             return;
         }
-        if self.sessions.current.transcript.frame_window_start() != read.stamp.dispatch_front {
+        if self.sessions.current.transcript.frame_window_start() != read.fingerprint.dispatch_front
+        {
             tracing::debug!(
-                dispatch_front = read.stamp.dispatch_front,
+                dispatch_front = read.fingerprint.dispatch_front,
                 current = self.sessions.current.transcript.frame_window_start(),
                 "history read dropped: the resident front moved"
             );
             return;
         }
-        if self.sessions.current.transcript.disk_front() != read.stamp.dispatch_disk_front {
+        if self.sessions.current.transcript.disk_front() != read.fingerprint.dispatch_disk_front {
             tracing::debug!(
-                dispatch_disk_front = ?read.stamp.dispatch_disk_front,
+                dispatch_disk_front = ?read.fingerprint.dispatch_disk_front,
                 current = ?self.sessions.current.transcript.disk_front(),
                 "history read dropped: the disk-rows state moved"
             );
@@ -268,7 +269,7 @@ impl App {
                 // without it: no later read finds the row there either, so the
                 // viewport gives up the place rather than holding one the
                 // history cannot fill.
-                self.release_chased_row(&read.stamp.lookback, RowRelease::RowLeftHistory);
+                self.release_chased_row(&read.fingerprint.lookback, RowRelease::RowLeftHistory);
             }
             HistoryReadOutcome::LookbackMissed => {
                 // The walk spent its budget with the log still holding older
@@ -276,11 +277,15 @@ impl App {
                 // is not a log that ends here.
                 tracing::debug!("lookback read stopped at its budget without the row");
                 self.sessions.current.history_reads.record_read_success();
-                self.release_chased_row(&read.stamp.lookback, RowRelease::RowOutOfReach);
+                self.release_chased_row(&read.fingerprint.lookback, RowRelease::RowOutOfReach);
             }
             HistoryReadOutcome::Rows(result) => {
                 let transcript = &mut self.sessions.current.transcript;
-                transcript.prepend_disk_rows(result.rows, result.anchor, read.stamp.dispatch_front);
+                transcript.prepend_disk_rows(
+                    result.rows,
+                    result.anchor,
+                    read.fingerprint.dispatch_front,
+                );
                 // The rows landed above the viewport; the rebuild resolves the
                 // parked anchor over them, so the viewport holds its place by
                 // the row it stands on rather than by counting what arrived.

@@ -270,7 +270,7 @@ fn test_focus_renders_diff_full() {
 
 // The word diff section must not appear in any user-facing rendered text. The stub
 // change ids, status hints, memory summary, release notes, and evidence rows
-// all use change instead. Internal type names (DiffSection, hunk_id field) are
+// all use change instead. Internal type names (DiffSection, section_id field) are
 // unchanged.
 #[test]
 fn test_no_hunk_rendered() {

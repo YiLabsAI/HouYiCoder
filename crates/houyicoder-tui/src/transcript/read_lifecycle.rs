@@ -115,13 +115,13 @@ impl WorkerSlotGuard {
 /// over; the task owns the sender and drops it on exit. The stop flag is shared
 /// with that task, and dropping this record raises it, so every way a read stops
 /// being wanted tells the worker rather than only silencing it.
-pub(crate) struct PendingRead<Stamp, Outcome> {
+pub(crate) struct PendingRead<Fingerprint, Outcome> {
     /// The owner epoch when the read was dispatched. A reset moves the epoch
     /// on, and a result from an older generation never applies even when the
     /// rebuilt view's numbers match the dispatch again.
     pub epoch: u64,
     /// What the consumer's apply side re-checks before applying the result.
-    pub stamp: Stamp,
+    pub fingerprint: Fingerprint,
     /// Raised when the read stops being wanted. The owner holds it here and the
     /// task holds its own reference to the same flag, so the one that decides
     /// the read is unwanted is the one that says so.
@@ -129,17 +129,17 @@ pub(crate) struct PendingRead<Stamp, Outcome> {
     rx: mpsc::Receiver<Outcome>,
 }
 
-impl<Stamp: Debug, Outcome> Debug for PendingRead<Stamp, Outcome> {
+impl<Fingerprint: Debug, Outcome> Debug for PendingRead<Fingerprint, Outcome> {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
         f.debug_struct("PendingRead")
             .field("epoch", &self.epoch)
-            .field("stamp", &self.stamp)
+            .field("fingerprint", &self.fingerprint)
             .field("stop", &self.stop.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
 }
 
-impl<Stamp, Outcome> Drop for PendingRead<Stamp, Outcome> {
+impl<Fingerprint, Outcome> Drop for PendingRead<Fingerprint, Outcome> {
     /// Tell the worker its rows are unwanted on the way out.
     ///
     /// Every way a read stops being wanted ends in this drop: an invalidation
@@ -163,7 +163,7 @@ pub(crate) enum ReadPoll<Outcome> {
     Disconnected,
 }
 
-impl<Stamp, Outcome> PendingRead<Stamp, Outcome> {
+impl<Fingerprint, Outcome> PendingRead<Fingerprint, Outcome> {
     /// Drain the channel without blocking. Pending keeps the record; Ready
     /// returns the outcome for the caller to apply and clear it; Disconnected
     /// means the worker is gone and the record must be cleared.
@@ -188,11 +188,11 @@ impl<Stamp, Outcome> PendingRead<Stamp, Outcome> {
 /// new session dispatches against starts at zero and inherits nothing from the
 /// worker the old session abandoned.
 #[derive(Debug)]
-pub struct ReadLifecycle<Stamp, Outcome> {
+pub struct ReadLifecycle<Fingerprint, Outcome> {
     /// Bumped on every invalidation. Strictly monotonic within one App; a
     /// session switch rebuilds the whole owner instead.
     epoch: u64,
-    pending: Option<PendingRead<Stamp, Outcome>>,
+    pending: Option<PendingRead<Fingerprint, Outcome>>,
     /// Slots the dispatched workers hold. Shared with every permit handed out,
     /// so the budget reads what is executing rather than what the record above
     /// still names.
@@ -202,7 +202,7 @@ pub struct ReadLifecycle<Stamp, Outcome> {
 }
 
 /// The state a fresh owner starts in: no read on file, budget free, no cooldown.
-impl<Stamp, Outcome> Default for ReadLifecycle<Stamp, Outcome> {
+impl<Fingerprint, Outcome> Default for ReadLifecycle<Fingerprint, Outcome> {
     fn default() -> Self {
         Self {
             epoch: 0,
@@ -213,7 +213,7 @@ impl<Stamp, Outcome> Default for ReadLifecycle<Stamp, Outcome> {
     }
 }
 
-impl<Stamp, Outcome> ReadLifecycle<Stamp, Outcome> {
+impl<Fingerprint, Outcome> ReadLifecycle<Fingerprint, Outcome> {
     /// The current generation. A landed read compares its stamp to this before
     /// applying.
     pub(crate) fn epoch(&self) -> u64 {
@@ -283,10 +283,10 @@ impl<Stamp, Outcome> ReadLifecycle<Stamp, Outcome> {
     /// for it is a programming error rather than a runtime condition: the guard
     /// is may_dispatch and it sits at the dispatch point, so reaching this
     /// method means a caller skipped it.
-    #[must_use = "the lease is what the task holds, and it frees the slot on drop"]
+    #[must_use = "the guard is what the task holds, and it frees the slot on drop"]
     pub(crate) fn dispatch(
         &mut self,
-        stamp: Stamp,
+        fingerprint: Fingerprint,
         rx: mpsc::Receiver<Outcome>,
     ) -> WorkerSlotGuard {
         debug_assert!(
@@ -301,7 +301,7 @@ impl<Stamp, Outcome> ReadLifecycle<Stamp, Outcome> {
         let stop = Arc::new(AtomicBool::new(false));
         self.pending = Some(PendingRead {
             epoch: self.epoch,
-            stamp,
+            fingerprint,
             stop: Arc::clone(&stop),
             rx,
         });
@@ -314,14 +314,14 @@ impl<Stamp, Outcome> ReadLifecycle<Stamp, Outcome> {
     /// Take the read on file out for polling. On Ready or Disconnected the
     /// caller leaves it cleared by not putting it back; on Pending it must put
     /// the record back to keep the read alive.
-    pub(crate) fn take(&mut self) -> Option<PendingRead<Stamp, Outcome>> {
+    pub(crate) fn take(&mut self) -> Option<PendingRead<Fingerprint, Outcome>> {
         self.pending.take()
     }
 
     /// Put a pending read back after a Pending poll. Single-caller contract:
     /// only the loop's pump holds a taken record, and it puts back before
     /// anything else can dispatch, so nothing is on file on return.
-    pub(crate) fn put_back(&mut self, read: PendingRead<Stamp, Outcome>) {
+    pub(crate) fn put_back(&mut self, read: PendingRead<Fingerprint, Outcome>) {
         debug_assert!(
             self.pending.is_none(),
             "put_back must not clobber a read already on file"

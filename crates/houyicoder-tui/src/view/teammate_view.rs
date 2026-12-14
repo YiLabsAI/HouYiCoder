@@ -43,22 +43,22 @@ pub fn draw_banner(f: &mut Frame, app: &App, area: Rect) {
     // A child that finishes while its view is open announces it here: the
     // parent has already resumed, so a static completed label would leave the
     // reader in a view whose work is over with nothing saying so.
-    // The ending is the same typed outcome and the same word the footer row
+    // The outcome is the same typed value and the same word the footer row
     // states, so a child cannot read one way here and another there.
     let entry = app.fleet_entry(&view.child_sid);
     let running = entry.is_some_and(|e| e.outcome.is_none());
-    let ending = entry
+    let outcome = entry
         .and_then(|e| e.outcome)
         .unwrap_or(SubagentOutcome::Unknown);
     let hint = if running {
         " (running) · Esc to return · Ctrl+X to kill".to_string()
     } else {
-        format!(" ({}) · Esc to return to the main session", ending.label())
+        format!(" ({}) · Esc to return to the main session", outcome.label())
     };
     let hint_style = if running {
         Style::default().add_modifier(Modifier::DIM)
     } else {
-        outcome_style(ending).add_modifier(Modifier::BOLD)
+        outcome_style(outcome).add_modifier(Modifier::BOLD)
     };
     let title = Line::from(vec![
         Span::raw("Viewing "),

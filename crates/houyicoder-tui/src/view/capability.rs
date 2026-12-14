@@ -571,7 +571,7 @@ fn draw_review(f: &mut Frame, area: Rect, app: &App) {
         ]),
         Line::from(format!(
             "  evidence: {} | spec {} | test {}",
-            r.hunk_id, r.spec_clause_id, r.test_id
+            r.section_id, r.spec_clause_id, r.test_id
         ))
         .style(white),
         Line::from(format!("  note:     {}", r.note)).style(white),
