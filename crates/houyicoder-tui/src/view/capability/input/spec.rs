@@ -121,19 +121,18 @@ fn is_effect_word(word: &str) -> bool {
     )
 }
 
-/// Whether a word names an ask tier (glance / confirm and their l1 / l2
-/// level aliases).
+/// Whether a word names an ask tier (countdown / confirm and legacy aliases).
 fn is_tier_word(word: &str) -> bool {
     matches!(
         word.to_ascii_lowercase().as_str(),
-        "glance" | "l1" | "confirm" | "l2"
+        "countdown" | "glance" | "l1" | "confirm" | "l2"
     )
 }
 
 /// Parse a tier word into its wire form.
 fn parse_tier(word: &str) -> Option<PermissionAskTier> {
     match word.to_ascii_lowercase().as_str() {
-        "glance" | "l1" => Some(PermissionAskTier::Glance),
+        "countdown" | "glance" | "l1" => Some(PermissionAskTier::Countdown),
         "confirm" | "l2" => Some(PermissionAskTier::Confirm),
         _ => None,
     }

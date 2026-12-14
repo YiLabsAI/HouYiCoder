@@ -29,7 +29,7 @@ pub(crate) fn permission_rule_from_wire(
     });
     let scope = wire_destination_to_scope(rule.destination);
     let tier = match rule.tier {
-        Some(PermissionAskTier::Glance) => Some(AskTier::Glance),
+        Some(PermissionAskTier::Countdown) => Some(AskTier::Countdown),
         Some(PermissionAskTier::Confirm) => Some(AskTier::Confirm),
         None => None,
     };
@@ -59,7 +59,7 @@ pub(crate) fn permission_rule_to_wire(rule: &houyicoder_permission::Rule) -> Per
         content,
         effect,
         tier: rule.tier.map(|t| match t {
-            AskTier::Glance => PermissionAskTier::Glance,
+            AskTier::Countdown => PermissionAskTier::Countdown,
             AskTier::Confirm => PermissionAskTier::Confirm,
         }),
         destination: scope_to_wire_destination(rule.scope),

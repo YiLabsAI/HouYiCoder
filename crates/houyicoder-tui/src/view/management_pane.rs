@@ -28,7 +28,7 @@ pub(crate) const REFRESH_BUDGET: u16 = 60;
 pub(crate) struct Pending<Receipt> {
     pub request: RequestId,
     pub receipt: Option<Receipt>,
-    pub expect_settle: bool,
+    pub poll_after_reply: bool,
 }
 
 /// One pane's interaction state. Level 0 is the list; level 1 is the open
@@ -71,74 +71,74 @@ impl<Row, Receipt: Clone> PaneMachine<Row, Receipt> {
     }
 
     /// Replace the rows from a host reply. A reply whose request does not
-    /// match the pending one changes nothing; a matching one settles the
+    /// match the pending one changes nothing; a matching one completes the
     /// pending action and hands back its receipt, so the confirmation and
-    /// the refreshed rows land on the same reply. settling names the states
-    /// that finish later without a reply of their own.
+    /// the refreshed rows arrive on the same reply. in_progress names the
+    /// states that finish later without a reply of their own.
     pub(crate) fn apply_status(
         &mut self,
         request: RequestId,
         rows: Vec<Row>,
-        settling: impl Fn(&Row) -> bool,
+        in_progress: impl Fn(&Row) -> bool,
     ) -> Option<Receipt> {
         if self.pending.as_ref().is_none_or(|p| p.request != request) {
             return None;
         }
         let completed = self.pending.take();
         let receipt = completed.as_ref().and_then(|p| p.receipt.clone());
-        let expect_settle = completed.is_some_and(|p| p.expect_settle);
+        let poll_after_reply = completed.is_some_and(|p| p.poll_after_reply);
         self.rows = rows;
         if self.cursor >= self.rows.len() {
             self.cursor = self.rows.len().saturating_sub(1);
         }
-        let unsettled = expect_settle || self.rows.iter().any(settling);
-        self.refresh_at = unsettled
+        let needs_poll = poll_after_reply || self.rows.iter().any(in_progress);
+        self.refresh_at = needs_poll
             .then(|| Instant::now() + REFRESH_INTERVAL)
             .filter(|_| self.refresh_left > 0);
         receipt
     }
 
-    /// Mark a read-only status query as pending, with a fresh settling
+    /// Mark a read-only status query as pending, with a fresh polling
     /// budget so a new request is not starved by a spent one.
     pub(crate) fn mark_pending(&mut self, request: RequestId) {
         self.begin(request, None, false);
     }
 
-    /// Mark an action as pending. expect_settle makes the pane ask again
+    /// Mark an action as pending. poll_after_reply makes the pane ask again
     /// even when the reply reads completed, because some replies are sent
     /// before the work they start has finished.
     pub(crate) fn mark_pending_action(
         &mut self,
         request: RequestId,
         receipt: Option<Receipt>,
-        expect_settle: bool,
+        poll_after_reply: bool,
     ) {
-        self.begin(request, receipt, expect_settle);
+        self.begin(request, receipt, poll_after_reply);
     }
 
-    /// Mark a settling follow-up ask as pending without refilling its
-    /// budget: a poll the budget charged for must not pay itself back, or
-    /// the cap would never bind.
-    pub(crate) fn mark_settling_pending(&mut self, request: RequestId) {
+    /// Mark a follow-up poll as pending without refilling its budget: a poll
+    /// the budget charged for must not pay itself back, or the cap would
+    /// never bind.
+    pub(crate) fn mark_poll_pending(&mut self, request: RequestId) {
         self.pending = Some(Pending {
             request,
             receipt: None,
-            expect_settle: false,
+            poll_after_reply: false,
         });
     }
 
-    fn begin(&mut self, request: RequestId, receipt: Option<Receipt>, expect_settle: bool) {
+    fn begin(&mut self, request: RequestId, receipt: Option<Receipt>, poll_after_reply: bool) {
         self.pending = Some(Pending {
             request,
             receipt,
-            expect_settle,
+            poll_after_reply,
         });
         self.refresh_left = REFRESH_BUDGET;
     }
 
-    /// Whether a settling follow-up ask is still armed. The event loop reads
-    /// this to keep its wake cadence; a completed pane arms nothing.
-    pub(crate) fn refresh_armed(&self) -> bool {
+    /// Whether a follow-up poll is scheduled. The event loop reads this to
+    /// keep its wake cadence; a completed pane schedules nothing.
+    pub(crate) fn refresh_scheduled(&self) -> bool {
         self.refresh_at.is_some() && self.refresh_left > 0
     }
 

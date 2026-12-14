@@ -7,7 +7,7 @@ use super::{PermissionAskTier, PermissionEffect, PermissionRuleContent, parse_ru
 /// from the right and the trailing tier attached to the ask.
 #[test]
 fn test_multiword_prefix() {
-    let spec = parse_rule_spec("bash git push:ask glance").expect("parses");
+    let spec = parse_rule_spec("bash git push:ask countdown").expect("parses");
     assert_eq!(spec.action, "bash");
     assert_eq!(
         spec.content,
@@ -16,7 +16,7 @@ fn test_multiword_prefix() {
         })
     );
     assert_eq!(spec.effect, PermissionEffect::Ask);
-    assert_eq!(spec.tier, Some(PermissionAskTier::Glance));
+    assert_eq!(spec.tier, Some(PermissionAskTier::Countdown));
 
     let commit = parse_rule_spec("bash git commit:ask confirm").expect("parses");
     assert_eq!(
@@ -32,7 +32,7 @@ fn test_multiword_prefix() {
 /// many words it holds.
 #[test]
 fn test_quoted_exact() {
-    let spec = parse_rule_spec("bash \"git push\":ask glance").expect("parses");
+    let spec = parse_rule_spec("bash \"git push\":ask countdown").expect("parses");
     assert_eq!(
         spec.content,
         Some(PermissionRuleContent::Exact {
@@ -40,14 +40,14 @@ fn test_quoted_exact() {
         })
     );
     assert_eq!(spec.effect, PermissionEffect::Ask);
-    assert_eq!(spec.tier, Some(PermissionAskTier::Glance));
+    assert_eq!(spec.tier, Some(PermissionAskTier::Countdown));
 }
 
 /// A trailing :* marks a prefix and is removed, so the stored value is the bare
 /// leading word a command begins with, not a token that never matches.
 #[test]
 fn test_star_marker_stripped() {
-    let spec = parse_rule_spec("bash npm:*:ask glance").expect("parses");
+    let spec = parse_rule_spec("bash npm:*:ask countdown").expect("parses");
     assert_eq!(
         spec.content,
         Some(PermissionRuleContent::Prefix {
@@ -55,7 +55,7 @@ fn test_star_marker_stripped() {
         })
     );
     assert_eq!(spec.effect, PermissionEffect::Ask);
-    assert_eq!(spec.tier, Some(PermissionAskTier::Glance));
+    assert_eq!(spec.tier, Some(PermissionAskTier::Countdown));
 }
 
 /// The plain shapes still parse: a tool-level effect alone, a tool-level ask
@@ -67,10 +67,10 @@ fn test_plain_shapes() {
     assert_eq!(allow.effect, PermissionEffect::Allow);
     assert_eq!(allow.tier, None);
 
-    let tiered = parse_rule_spec("bash ask:glance").expect("parses");
+    let tiered = parse_rule_spec("bash ask:glance").expect("legacy alias parses");
     assert_eq!(tiered.content, None);
     assert_eq!(tiered.effect, PermissionEffect::Ask);
-    assert_eq!(tiered.tier, Some(PermissionAskTier::Glance));
+    assert_eq!(tiered.tier, Some(PermissionAskTier::Countdown));
 
     let spaced = parse_rule_spec("bash git push ask").expect("parses");
     assert_eq!(

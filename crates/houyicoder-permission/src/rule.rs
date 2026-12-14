@@ -302,7 +302,7 @@ pub fn builtin_rules() -> Vec<Rule> {
                 // that lands on yes-once costs the user nothing they cannot
                 // undo, and a hard confirm on every commit is the regression
                 // this avoids.
-                tier: Some(AskTier::Glance),
+                tier: Some(AskTier::Countdown),
                 scope: Scope::Builtin,
                 unknown_members: Map::new(),
             }

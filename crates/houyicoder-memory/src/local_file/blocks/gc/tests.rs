@@ -1250,8 +1250,8 @@ fn test_reclaim_keeps_recorded_bytes() {
 /// stops the pass, so a sweep never runs under a mark that missed a source.
 #[test]
 fn test_relist_allows_one_change() {
-    assert!(matches!(relist(false, false), Relist::Settled));
-    assert!(matches!(relist(false, true), Relist::Settled));
+    assert!(matches!(relist(false, false), Relist::Stable));
+    assert!(matches!(relist(false, true), Relist::Stable));
     assert!(matches!(relist(true, false), Relist::Restart));
     assert!(matches!(relist(true, true), Relist::Moved));
 }

@@ -21,7 +21,10 @@ use std::path::PathBuf;
 #[test]
 fn test_tier_converts_each_variant() {
     assert_eq!(WireRiskTier::from(RiskTier::Silent), WireRiskTier::Silent);
-    assert_eq!(WireRiskTier::from(RiskTier::Glance), WireRiskTier::Glance);
+    assert_eq!(
+        WireRiskTier::from(RiskTier::Countdown),
+        WireRiskTier::Countdown
+    );
     assert_eq!(WireRiskTier::from(RiskTier::Confirm), WireRiskTier::Confirm);
 }
 

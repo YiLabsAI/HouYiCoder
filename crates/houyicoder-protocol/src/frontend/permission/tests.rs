@@ -257,11 +257,15 @@ fn test_allow_reason_round_trips() {
 
 #[test]
 fn test_ask_tier_round_trips() {
-    for tier in [PermissionAskTier::Glance, PermissionAskTier::Confirm] {
+    for tier in [PermissionAskTier::Countdown, PermissionAskTier::Confirm] {
         let json = serde_json::to_string(&tier).expect("serialize");
         let back: PermissionAskTier = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, tier);
     }
+    let legacy: PermissionAskTier = serde_json::from_str("\"glance\"").expect("legacy alias");
+    assert_eq!(legacy, PermissionAskTier::Countdown);
+    let legacy_risk: RiskTier = serde_json::from_str("\"glance\"").expect("legacy risk alias");
+    assert_eq!(legacy_risk, RiskTier::Countdown);
 }
 
 /// A rule written before tiers existed carries no tier field, so it

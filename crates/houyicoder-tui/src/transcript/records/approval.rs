@@ -127,7 +127,7 @@ impl Approval {
         if self.is_entitlement() {
             return false;
         }
-        matches!(self.tier, Some(RiskTier::Glance))
+        matches!(self.tier, Some(RiskTier::Countdown))
     }
 
     /// Start the auto-approve countdown if the card is eligible and the delay

@@ -34,7 +34,7 @@ impl App {
         let Some(req_id) = self.claim_request_id() else {
             return false;
         };
-        self.ui.lsp_pane.mark_settling_pending(req_id);
+        self.ui.lsp_pane.mark_poll_pending(req_id);
         self.enqueue_refresh(ClientCommand::LspStatusQuery { req_id });
         true
     }

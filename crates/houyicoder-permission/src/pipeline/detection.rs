@@ -350,7 +350,7 @@ impl Validator for SignalCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail: "a command that signals another process needs confirmation".into(),
-            tier: Some(RiskTier::Glance),
+            tier: Some(RiskTier::Countdown),
             containment_note: None,
         }))
     }
@@ -507,7 +507,7 @@ fn git_checkpoint_tier(git_word: &str) -> RiskTier {
     if git_word == "push" {
         RiskTier::Confirm
     } else {
-        RiskTier::Glance
+        RiskTier::Countdown
     }
 }
 
@@ -561,7 +561,7 @@ impl Validator for CompoundCommandValidator {
             source: AskSource::Detection,
             validator: self.name(),
             detail,
-            tier: Some(RiskTier::Glance),
+            tier: Some(RiskTier::Countdown),
             containment_note: None,
         }))
     }

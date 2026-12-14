@@ -192,7 +192,7 @@ pub struct ReclaimStop {
 /// What a re-read of the source list means for a pass that already marked.
 enum Relist {
     /// The list is the one the mark read.
-    Settled,
+    Stable,
     /// The list moved once, so the mark reads the new one.
     Restart,
     /// The list moved again, so the pass stops.
@@ -204,7 +204,7 @@ enum Relist {
 /// mark that missed it; a list still moving after a restart ends the pass.
 fn relist(changed: bool, restarted: bool) -> Relist {
     match (changed, restarted) {
-        (false, _) => Relist::Settled,
+        (false, _) => Relist::Stable,
         (true, false) => Relist::Restart,
         (true, true) => Relist::Moved,
     }
@@ -604,7 +604,7 @@ impl LocalFileBackend {
                 report: run.report,
             })?;
             match relist(source_fingerprint(&now) != run.fingerprint, restarted) {
-                Relist::Settled => break,
+                Relist::Stable => break,
                 Relist::Moved => {
                     return Err(ReclaimStop {
                         error: ReclaimError::Sources {

@@ -57,7 +57,8 @@ impl Default for PermissionEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionAskTier {
-    Glance,
+    #[serde(alias = "glance", alias = "Glance")]
+    Countdown,
     Confirm,
 }
 
@@ -195,14 +196,15 @@ pub enum DenySource {
     Unknown,
 }
 
-/// The autonomy level of a verdict, wire form: silent runs at once, glance
+/// The autonomy level of a verdict, wire form: silent runs at once, countdown
 /// prompts and auto-approves after the countdown, confirm prompts and always
 /// waits for a human.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskTier {
     Silent,
-    Glance,
+    #[serde(alias = "glance", alias = "Glance")]
+    Countdown,
     Confirm,
 }
 

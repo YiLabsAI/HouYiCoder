@@ -109,7 +109,7 @@ fn destructive_tier(content: &str, containment: &Option<Arc<dyn Containment>>) -
     if unbounded {
         RiskTier::Confirm
     } else {
-        RiskTier::Glance
+        RiskTier::Countdown
     }
 }
 

@@ -660,7 +660,7 @@ fn test_plain_push_is_glance() {
         Outcome::Ask,
         "a plain push still asks softly"
     );
-    assert_eq!(tier_of(&push), Some(RiskTier::Glance));
+    assert_eq!(tier_of(&push), Some(RiskTier::Countdown));
     // An agent habitually pipes a push through a read-only consumer or echoes
     // its exit, so the push stays the plain single append it is. A second
     // effectful or network stage still holds the whole command at confirm.
@@ -673,7 +673,7 @@ fn test_plain_push_is_glance() {
         let decision = g.decide(&bash_req(command));
         assert_eq!(
             tier_of(&decision),
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
             "a push joined to read-only output stays a glance: {command}"
         );
     }
@@ -809,7 +809,7 @@ fn test_foreign_push_confirms() {
     ] {
         assert_eq!(
             tier_of(&g.decide(&bash_req(command))),
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
             "a push run inside the workspace root stays a glance: {command}"
         );
     }

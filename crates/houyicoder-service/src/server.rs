@@ -211,7 +211,7 @@ impl Server {
     /// TUI, ACP exit), false abandons it (serve detach keeps the session).
     pub fn with_complete_on_close(mut self, complete: bool) -> Self {
         self.close = if complete {
-            OnClose::Settle
+            OnClose::Complete
         } else {
             OnClose::Abandon
         };

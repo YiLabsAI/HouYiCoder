@@ -89,7 +89,7 @@ pub fn scan_prompts(
     // closes the case the read contract allows for: bytes consumed that held a
     // record too wide to return whole. A log longer than the head window leaves
     // the answer to the tail read below.
-    let mut newest_settled = head_end >= head.bytes_total && head.unread_records() == 0;
+    let mut newest_complete = head_end >= head.bytes_total && head.unread_records() == 0;
     let mut bytes_read = head_end;
     if head_end < head.bytes_total {
         // The head stopped short of the end, so the newest statement lives in
@@ -114,7 +114,7 @@ pub fn scan_prompts(
                 // newer statement may live there -- unless the windows met,
                 // where the head holds the bytes the tail did not reach and
                 // the two reads cover the log through.
-                newest_settled = tail.newest_line_returned
+                newest_complete = tail.newest_line_returned
                     && found
                         .last
                         .as_ref()
@@ -133,14 +133,14 @@ pub fn scan_prompts(
                     session = %session,
                     "prompt backfill: tail read failed: {error}"
                 );
-                newest_settled = false;
+                newest_complete = false;
                 coverage = PromptCoverage::Partial;
             }
         }
     }
     ScanOutcome::Scanned(PromptScan {
         first: found.earliest(),
-        last: found.newest(newest_settled),
+        last: found.newest(newest_complete),
         coverage,
         bytes_read,
     })

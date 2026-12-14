@@ -42,7 +42,7 @@ fn test_default_close_policy() {
 fn test_local_close_policy() {
     assert_eq!(
         server().with_complete_on_close(true).close_policy(),
-        OnClose::Settle
+        OnClose::Complete
     );
 }
 

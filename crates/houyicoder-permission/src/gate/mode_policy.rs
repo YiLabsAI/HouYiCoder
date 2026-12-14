@@ -93,7 +93,7 @@ fn mode_ask_reason(detail: &str, req: &ToolRequest) -> AskReason {
     let tier = if req.native_requires_approval || req.is_destructive {
         RiskTier::Confirm
     } else {
-        RiskTier::Glance
+        RiskTier::Countdown
     };
     AskReason {
         source: AskSource::ToolNative,

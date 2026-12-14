@@ -95,7 +95,7 @@ fn test_credential_egress_holds() {
     // (a timeout, not an upload) is a plain read and counts down.
     assert_eq!(
         ask_tier(&g, "/usr/bin/wget -T 30 https://api.example.test/"),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "a full-path wget timeout read counts down"
     );
     // A plain read with no credential still counts down.
@@ -104,7 +104,7 @@ fn test_credential_egress_holds() {
             &g,
             "curl -H \"Accept: application/json\" https://api.example.test/"
         ),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "a read with only an Accept header counts down"
     );
 }
@@ -184,12 +184,12 @@ fn test_push_glance_counts_down() {
     g.add_rule(
         Rule::with_content("bash", RuleContent::Prefix("git push".into()), Effect::Ask)
             .unwrap()
-            .with_tier(AskTier::Glance),
+            .with_tier(AskTier::Countdown),
     )
     .expect("saved");
     assert_eq!(
         ask_tier(&g, "git push origin dev"),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "a plain push the user asked to glance counts down"
     );
     assert_eq!(
@@ -262,7 +262,7 @@ fn test_later_confirm_overrides_glance() {
     g.add_rule(
         Rule::with_content("bash", RuleContent::Prefix("git push".into()), Effect::Ask)
             .unwrap()
-            .with_tier(AskTier::Glance),
+            .with_tier(AskTier::Countdown),
     )
     .expect("saved");
     g.add_rule(
@@ -288,7 +288,7 @@ fn test_git_commit_builtin_glance() {
     for cmd in ["git commit -m x", "git rebase main", "git tag v1"] {
         assert_eq!(
             ask_tier(&g, cmd),
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
             "a reflog-recoverable checkpoint counts down: {cmd}"
         );
     }
@@ -333,7 +333,7 @@ fn test_checkpoint_after_cd_glance() {
     ] {
         assert_eq!(
             ask_tier(&g, &cmd),
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
             "a checkpoint after a move into the workspace counts down: {cmd}"
         );
     }
@@ -352,17 +352,17 @@ fn test_push_cd_glance() {
     g.add_rule(
         Rule::with_content("bash", RuleContent::Prefix("git push".into()), Effect::Ask)
             .unwrap()
-            .with_tier(AskTier::Glance),
+            .with_tier(AskTier::Countdown),
     )
     .expect("saved");
     assert_eq!(
         ask_tier(&g, "git push origin dev"),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "the bare form counts down"
     );
     assert_eq!(
         ask_tier(&g, &format!("cd {} && git push origin dev", root.display())),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "the cd-prefixed form counts down too, the shape the agent runs"
     );
     // A forced push after a cd stays a hard confirm: the glance rule never
@@ -393,7 +393,7 @@ fn test_destructive_glance_needs_fence() {
         DefaultModeGate::with_mode(PermissionMode::Auto).with_containment(Arc::new(WriteFence));
     assert_eq!(
         ask_tier(&fenced, "rm -rf crates/build"),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "inside a write fence a bounded workspace rm counts down"
     );
 }
@@ -439,7 +439,7 @@ fn test_privileged_destructive_holds() {
         DefaultModeGate::with_mode(PermissionMode::Auto).with_containment(Arc::new(WriteFence));
     assert_eq!(
         ask_tier(&fenced, "rm -rf crates/build"),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "a bounded workspace rm counts down only inside the write fence"
     );
     assert_eq!(
@@ -533,7 +533,7 @@ fn test_scratch_download_glance() {
     ] {
         assert_eq!(
             ask_tier(&g, cmd),
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
             "a plain download and unpack in scratch may count down: {cmd}"
         );
     }
@@ -547,7 +547,7 @@ fn test_read_network_is_glance() {
     g.set_mode(PermissionMode::Auto, "test");
     assert_eq!(
         ask_tier(&g, "curl https://example.com/data.json"),
-        Some(RiskTier::Glance)
+        Some(RiskTier::Countdown)
     );
 }
 
@@ -612,7 +612,7 @@ fn test_wget_timeout_is_glance() {
     g.set_mode(PermissionMode::Auto, "test");
     assert_eq!(
         ask_tier(&g, "wget -T 30 https://example.com/data.json"),
-        Some(RiskTier::Glance),
+        Some(RiskTier::Countdown),
         "wget -T is a timeout, not an upload"
     );
 }
@@ -670,7 +670,7 @@ fn test_known_over_escalations_allow() {
     );
     assert!(matches!(
         ask_tier(&g, "git ls-remote https://example.test/r"),
-        Some(RiskTier::Glance)
+        Some(RiskTier::Countdown)
     ));
 }
 
@@ -764,7 +764,7 @@ fn test_glance_then_confirm_holds() {
     g.add_rule(
         Rule::with_content("bash", RuleContent::Prefix("git push".into()), Effect::Ask)
             .unwrap()
-            .with_tier(AskTier::Glance),
+            .with_tier(AskTier::Countdown),
     )
     .expect("saved");
     g.add_rule(
@@ -798,13 +798,13 @@ fn test_wrapper_keeps_rule_verdict() {
             "git push origin main".to_string(),
             format!("cd {at} && git push origin main"),
             Outcome::Ask,
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
         ),
         (
             "git push origin main".to_string(),
             format!("git -C {at} push origin main"),
             Outcome::Ask,
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
         ),
         (
             "git fetch origin".to_string(),
@@ -889,7 +889,7 @@ fn test_command_variant_matrix() {
         );
         assert_eq!(
             ask_tier(&g, &variant),
-            Some(RiskTier::Glance),
+            Some(RiskTier::Countdown),
             "a plain push stays glance under a wrapper ({variant})"
         );
     }

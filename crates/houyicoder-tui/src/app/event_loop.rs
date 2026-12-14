@@ -397,8 +397,8 @@ fn wake_needed(app: &App) -> bool {
         || app.ui.navigation.pane == Pane::Tasks
         // The /mcp pane asks again while a row is still settling, so an
         // idle pane has its own clock until the rows come to rest.
-        || (app.ui.navigation.pane == Pane::Mcp && app.ui.mcp_pane.refresh_armed())
-        || (app.ui.navigation.pane == Pane::Lsp && app.ui.lsp_pane.refresh_armed())
+        || (app.ui.navigation.pane == Pane::Mcp && app.ui.mcp_pane.refresh_scheduled())
+        || (app.ui.navigation.pane == Pane::Lsp && app.ui.lsp_pane.refresh_scheduled())
 }
 
 /// Whether something on screen advances on a clock of its own, so a frame has

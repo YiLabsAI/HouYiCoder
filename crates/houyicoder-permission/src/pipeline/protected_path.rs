@@ -185,7 +185,7 @@ impl ProtectedPathValidator {
             }
             _ => {
                 if memory_note_write(req) {
-                    RiskTier::Glance
+                    RiskTier::Countdown
                 } else {
                     RiskTier::Confirm
                 }

@@ -55,15 +55,15 @@ pub(super) fn egress_tier(
     // held at confirm by the checkpoint validator instead, so this only
     // softens a plain append.
     if is_plain_push(req, ctx, containment) {
-        return RiskTier::Glance;
+        return RiskTier::Countdown;
     }
     if has_countdown_ask_rule(req, ctx, containment) {
-        return RiskTier::Glance;
+        return RiskTier::Countdown;
     }
     if egress_sends_work(content) || !reads_network(content) {
         return RiskTier::Confirm;
     }
-    RiskTier::Glance
+    RiskTier::Countdown
 }
 
 /// Whether a command is one plain git push: a single call whose destination is
@@ -203,9 +203,9 @@ fn has_countdown_ask_rule(
     // The deciding tier must be glance (last-match-wins, so a later confirm
     // override is already reflected), and the last rule for this subcommand is
     // that glance ask, so a glance for another subcommand never softens this.
-    ctx.rule_tier == Some(AskTier::Glance)
+    ctx.rule_tier == Some(AskTier::Countdown)
         && last_subcommand_rule(req, ctx, subcommand)
-            .is_some_and(|rule| rule.effect == Effect::Ask && rule.tier == Some(AskTier::Glance))
+            .is_some_and(|rule| rule.effect == Effect::Ask && rule.tier == Some(AskTier::Countdown))
 }
 
 /// The last rule whose prefix names this git subcommand, or None when no rule

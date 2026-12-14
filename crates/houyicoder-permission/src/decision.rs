@@ -59,14 +59,15 @@ pub enum AskSource {
 
 /// The three autonomy levels a verdict can carry. Declared in increasing
 /// strictness so a later aggregation can order them: Silent runs at once, a
-/// Glance prompt auto-approves after a countdown, a Confirm prompt waits for a
-/// human.
+/// Countdown prompt auto-approves after a countdown, a Confirm prompt waits
+/// for a human.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum RiskTier {
     /// No prompt, run immediately.
     Silent,
     /// Prompt under Auto, auto-approve after the countdown.
-    Glance,
+    #[serde(alias = "Glance", alias = "glance")]
+    Countdown,
     /// Prompt under Auto, never auto-approve.
     Confirm,
 }
@@ -76,7 +77,8 @@ pub enum RiskTier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AskTier {
     /// Prompt, then auto-approve after the countdown.
-    Glance,
+    #[serde(alias = "Glance", alias = "glance")]
+    Countdown,
     /// Prompt, always wait for a human.
     Confirm,
 }
@@ -84,7 +86,7 @@ pub enum AskTier {
 impl From<AskTier> for RiskTier {
     fn from(tier: AskTier) -> Self {
         match tier {
-            AskTier::Glance => RiskTier::Glance,
+            AskTier::Countdown => RiskTier::Countdown,
             AskTier::Confirm => RiskTier::Confirm,
         }
     }

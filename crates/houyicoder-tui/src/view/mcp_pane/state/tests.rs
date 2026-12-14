@@ -193,7 +193,10 @@ fn test_reset_clears() {
     assert_eq!(pane.cursor, 0);
     assert_eq!(pane.level, 0);
     assert_eq!(pane.detail_offset(), 0);
-    assert!(!pane.refresh_armed(), "no settling poll survives a reset");
+    assert!(
+        !pane.refresh_scheduled(),
+        "no settling poll survives a reset"
+    );
 }
 
 /// A reply that leaves a row settling arms one follow-up ask, not before the
@@ -207,7 +210,10 @@ fn test_settling_poll_arms() {
         RequestId(1),
         vec![row("alpha", McpConnectionState::Pending, false)],
     );
-    assert!(pane.refresh_armed(), "a starting row arms the follow-up");
+    assert!(
+        pane.refresh_scheduled(),
+        "a starting row arms the follow-up"
+    );
     let now = Instant::now();
     assert!(
         !pane.take_due_refresh(now),
@@ -215,14 +221,14 @@ fn test_settling_poll_arms() {
     );
     let later = now + MCP_REFRESH_INTERVAL;
     assert!(pane.take_due_refresh(later), "the due ask fires once");
-    assert!(!pane.refresh_armed(), "one ask at a time");
-    pane.mark_settling_pending(RequestId(2));
+    assert!(!pane.refresh_scheduled(), "one ask at a time");
+    pane.mark_poll_pending(RequestId(2));
     pane.apply_status(
         RequestId(2),
         vec![row("alpha", McpConnectionState::Connected, false)],
     );
     assert!(
-        !pane.refresh_armed(),
+        !pane.refresh_scheduled(),
         "a completed row disarms the follow-up"
     );
 }
@@ -239,7 +245,7 @@ fn test_reconnect_expects_settle() {
         vec![row("alpha", McpConnectionState::Connected, false)],
     );
     assert!(
-        pane.refresh_armed(),
+        pane.refresh_scheduled(),
         "a reconnect arms one follow-up despite a completed reply"
     );
 }
@@ -263,7 +269,7 @@ fn test_settling_poll_budget() {
         assert!(pane.take_due_refresh(now));
         now += MCP_REFRESH_INTERVAL;
         // Every poll's reply still shows the row settling.
-        pane.mark_settling_pending(RequestId(2));
+        pane.mark_poll_pending(RequestId(2));
         pane.apply_status(
             RequestId(2),
             vec![row(
@@ -273,7 +279,7 @@ fn test_settling_poll_budget() {
             )],
         );
     }
-    assert!(!pane.refresh_armed(), "the budget is spent");
+    assert!(!pane.refresh_scheduled(), "the budget is spent");
     assert!(
         !pane.take_due_refresh(now + MCP_REFRESH_INTERVAL),
         "a spent budget asks nothing"

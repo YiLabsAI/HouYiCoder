@@ -40,10 +40,18 @@ fn test_fence_proof_eligibility() {
     assert!(FenceProof::new(&fenced, SideEffect::Filesystem).is_none());
 }
 
-/// A user rule's ask tier maps to the matching verdict tier, so a glance rule
-/// and a confirm rule land on distinct levels.
+/// A user rule's ask tier maps to the matching verdict tier, so a countdown
+/// rule and a confirm rule land on distinct levels.
 #[test]
 fn test_ask_tier_to_risk() {
-    assert_eq!(RiskTier::from(AskTier::Glance), RiskTier::Glance);
+    assert_eq!(RiskTier::from(AskTier::Countdown), RiskTier::Countdown);
     assert_eq!(RiskTier::from(AskTier::Confirm), RiskTier::Confirm);
+}
+
+#[test]
+fn test_legacy_tier_alias_deserializes() {
+    let ask: AskTier = serde_json::from_str("\"Glance\"").expect("legacy AskTier");
+    assert_eq!(ask, AskTier::Countdown);
+    let risk: RiskTier = serde_json::from_str("\"Glance\"").expect("legacy RiskTier");
+    assert_eq!(risk, RiskTier::Countdown);
 }

@@ -1127,7 +1127,7 @@ fn card_app(selected: usize) -> App {
             args: r#"{"command":"rm -rf /tmp/scratch"}"#.into(),
             reason: "this command removes a directory".into(),
             selected,
-            tier: Some(RiskTier::Glance),
+            tier: Some(RiskTier::Countdown),
             call_id: String::new(),
             options: vec![
                 PermissionOption {
@@ -1168,7 +1168,7 @@ fn app_with_draft_card(selected: usize) -> App {
             reason: "this command writes outside the workspace".into(),
             source: Some(AskSource::Detection),
             selected,
-            tier: Some(RiskTier::Glance),
+            tier: Some(RiskTier::Countdown),
             call_id: String::new(),
             options: Vec::new(),
             ..Default::default()
@@ -1373,7 +1373,7 @@ fn test_eligible_card_stays_plain() {
                 args: r#"{"command":"ls"}"#.into(),
                 reason: "runs a command".into(),
                 selected: 0,
-                tier: Some(RiskTier::Glance),
+                tier: Some(RiskTier::Countdown),
                 call_id: String::new(),
                 options: Vec::new(),
                 ..Default::default()

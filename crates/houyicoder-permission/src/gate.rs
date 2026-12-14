@@ -436,7 +436,7 @@ fn stricter_tier(a: Option<AskTier>, b: Option<AskTier>) -> Option<AskTier> {
     match (a, b) {
         (Some(AskTier::Confirm), _) | (_, Some(AskTier::Confirm)) => Some(AskTier::Confirm),
         (None, None) => None,
-        _ => Some(AskTier::Glance),
+        _ => Some(AskTier::Countdown),
     }
 }
 

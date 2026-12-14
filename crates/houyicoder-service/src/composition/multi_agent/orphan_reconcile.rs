@@ -393,8 +393,8 @@ fn is_live(children: &Arc<Mutex<HashMap<String, ChildEntry>>>, child: &str) -> b
 enum CloseOutcome {
     /// This pass wrote the boundary or the record it owed.
     Closed,
-    /// A live ending completed the boundary first and owns the model's record.
-    Settled,
+    /// A live completion closed the boundary first and owns the model's record.
+    Completed,
     /// The child is running and owns its own ending. This pass releases the
     /// claim it took, and the entry reports the boundary unresolved, because
     /// the live ending may have been refused that claim in between.
@@ -504,7 +504,7 @@ async fn close_boundary(
     };
     match record_orphaned_child(store.as_ref(), parent_sid, &found).await {
         Ok(BoundaryOutcome::Closed) => CloseOutcome::Closed,
-        Ok(BoundaryOutcome::Settled) => CloseOutcome::Settled,
+        Ok(BoundaryOutcome::Completed) => CloseOutcome::Completed,
         Err(error) => {
             tracing::warn!(?error, %child, "orphan reconciliation boundary write failed");
             CloseOutcome::Failed

@@ -8,6 +8,6 @@ use super::*;
 #[test]
 fn test_tier_label_spells_level() {
     assert_eq!(tier_label(RiskTier::Silent), "silent");
-    assert_eq!(tier_label(RiskTier::Glance), "glance");
+    assert_eq!(tier_label(RiskTier::Countdown), "countdown");
     assert_eq!(tier_label(RiskTier::Confirm), "confirm");
 }

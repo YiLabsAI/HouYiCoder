@@ -51,7 +51,10 @@ fn test_apply_status_settles() {
     assert_eq!(pane.rows.len(), 3);
     assert_eq!(pane.cursor, 2, "the cursor clamps into the list");
     assert!(pane.pending.is_none());
-    assert!(pane.refresh_armed(), "the settling row arms a follow-up");
+    assert!(
+        pane.refresh_scheduled(),
+        "the settling row arms a follow-up"
+    );
 }
 
 /// An action whose reply is sent before its work finishes asks again even
@@ -62,7 +65,7 @@ fn test_expect_settle_arms() {
     pane.mark_pending_action(RequestId(9), None, true);
     let completed = vec![Row { settling: false }];
     pane.apply_status(RequestId(9), completed, |row| row.settling);
-    assert!(pane.refresh_armed());
+    assert!(pane.refresh_scheduled());
 }
 
 /// The follow-up fires only when due, and one action spends at most the
@@ -78,10 +81,10 @@ fn test_refresh_budget() {
     for _ in 0..REFRESH_BUDGET {
         assert!(pane.take_due_refresh(later));
         later += REFRESH_INTERVAL;
-        pane.mark_settling_pending(RequestId(2));
+        pane.mark_poll_pending(RequestId(2));
         pane.apply_status(RequestId(2), rows(), |row| row.settling);
     }
-    assert!(!pane.refresh_armed(), "the budget is spent");
+    assert!(!pane.refresh_scheduled(), "the budget is spent");
     assert!(!pane.take_due_refresh(later));
 }
 
@@ -157,5 +160,5 @@ fn test_reset_clears() {
     assert_eq!(pane.cursor, 0);
     assert_eq!(pane.level, 0);
     assert_eq!(pane.detail_offset(), 0);
-    assert!(!pane.refresh_armed());
+    assert!(!pane.refresh_scheduled());
 }

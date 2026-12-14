@@ -108,8 +108,8 @@ impl ConsentStore for InMemoryConsentStore {
             // confirm grant covers a glance ask.
             let covers = match (e.grant_tier, ask_tier) {
                 (AskTier::Confirm, _) => true,
-                (AskTier::Glance, AskTier::Glance) => true,
-                (AskTier::Glance, AskTier::Confirm) => false,
+                (AskTier::Countdown, AskTier::Countdown) => true,
+                (AskTier::Countdown, AskTier::Confirm) => false,
             };
             if covers && e.tool == tool && e.args_key == args_key {
                 hit = true;

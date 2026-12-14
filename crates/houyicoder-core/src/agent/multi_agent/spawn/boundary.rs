@@ -300,8 +300,8 @@ pub struct OrphanedChild<'a> {
 pub enum BoundaryOutcome {
     /// The pass wrote everything the boundary owed.
     Closed,
-    /// A live ending completed the boundary first and owns the model's record.
-    Settled,
+    /// A live completion closed the boundary first and owns the model's record.
+    Completed,
 }
 
 /// Close a delegation boundary an earlier host left open: write the missing
@@ -313,9 +313,10 @@ pub enum BoundaryOutcome {
 /// model already holds ends the pass: the notice is the record for a call the
 /// model cannot see, not a second report of one it has read.
 ///
-/// Returns Settled when the log closed the boundary between the scan's read
-/// and this write, which means a live ending wrote the return and the model's
-/// normal completion path owns the record; the scan writes nothing more.
+/// Returns Completed when the log closed the boundary between the scan's read
+/// and this write, which means a live completion wrote the return and the
+/// model's normal completion path owns the record; the scan writes nothing
+/// more.
 pub async fn record_orphaned_child(
     store: &dyn SessionLog,
     parent_sid: SessionId,
@@ -339,7 +340,7 @@ pub async fn record_orphaned_child(
         )
         .await?;
         if !written {
-            return Ok(BoundaryOutcome::Settled);
+            return Ok(BoundaryOutcome::Completed);
         }
     }
     match found.record {

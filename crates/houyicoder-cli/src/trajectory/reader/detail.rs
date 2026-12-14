@@ -67,7 +67,7 @@ pub(super) struct TrajectoryDetailRead {
     /// Per-record byte spans (open, close) for deferred long turn records.
     record_spans: Vec<RecordSpan>,
     /// Only the last requested body is retained.
-    settled_record: Option<(usize, RecordBodyRead)>,
+    loaded_record: Option<(usize, RecordBodyRead)>,
     /// Single-record lazy read currently in flight for level 2.
     pending_record: Option<(usize, Receiver<Option<TrajectoryRecord>>)>,
 }
@@ -284,7 +284,7 @@ pub(super) fn request(
     state.view = None;
     state.pending = None;
     state.record_spans.clear();
-    state.settled_record = None;
+    state.loaded_record = None;
     state.pending_record = None;
     let Some(offset) = anchor else {
         // The window moved past the turn, so there are no bytes to read:
@@ -366,7 +366,7 @@ fn poll_pending(
             .is_some_and(|view| view.state == TrajectoryDetailState::Stale);
         state.pending = None;
         state.pending_record = None;
-        state.settled_record = None;
+        state.loaded_record = None;
         state.view = Some(Arc::new(stale_detail()));
         return !was_stale;
     }
@@ -410,7 +410,7 @@ fn poll_record(state: &mut TrajectoryDetailRead) -> bool {
         Ok(None) | Err(TryRecvError::Disconnected) => RecordBodyRead::Unavailable,
         Err(TryRecvError::Empty) => return false,
     };
-    state.settled_record = Some((idx, record));
+    state.loaded_record = Some((idx, record));
     state.pending_record = None;
     true
 }
@@ -429,14 +429,14 @@ pub(super) fn request_record(
     if state.requested.as_ref() != Some(key)
         || state.pending_record.is_some()
         || state
-            .settled_record
+            .loaded_record
             .as_ref()
             .is_some_and(|(cached, _)| *cached == index)
     {
         return;
     }
     let Some(span) = state.record_spans.get(index).copied() else {
-        state.settled_record = Some((index, RecordBodyRead::Unavailable));
+        state.loaded_record = Some((index, RecordBodyRead::Unavailable));
         return;
     };
     let Some(summary) = state
@@ -447,7 +447,7 @@ pub(super) fn request_record(
     else {
         return;
     };
-    state.settled_record = None;
+    state.loaded_record = None;
     let history = Arc::clone(history);
     let wake = wake.clone();
     let (tx, rx) = channel();
@@ -491,7 +491,7 @@ pub(super) fn record(
         return RecordBodyRead::Unavailable;
     }
     state
-        .settled_record
+        .loaded_record
         .as_ref()
         .filter(|(cached, _)| *cached == index)
         .map(|(_, read)| read.clone())

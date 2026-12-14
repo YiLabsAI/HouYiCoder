@@ -15,7 +15,7 @@ impl From<RiskTier> for codec::RiskTier {
     fn from(t: RiskTier) -> Self {
         match t {
             RiskTier::Silent => Self::Silent,
-            RiskTier::Glance => Self::Glance,
+            RiskTier::Countdown => Self::Countdown,
             RiskTier::Confirm => Self::Confirm,
         }
     }

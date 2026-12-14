@@ -82,9 +82,9 @@ fn test_args_key_none_empty() {
 #[test]
 fn test_glance_grant_holds_confirm() {
     let s = InMemoryConsentStore::non_expiring();
-    s.record_at("bash", "push", AskTier::Glance);
+    s.record_at("bash", "push", AskTier::Countdown);
     assert!(
-        s.recall_at("bash", "push", AskTier::Glance),
+        s.recall_at("bash", "push", AskTier::Countdown),
         "a glance grant covers a glance ask"
     );
     assert!(
@@ -97,7 +97,7 @@ fn test_glance_grant_holds_confirm() {
         "a confirm grant covers a confirm ask"
     );
     assert!(
-        s.recall_at("bash", "push", AskTier::Glance),
+        s.recall_at("bash", "push", AskTier::Countdown),
         "a confirm grant covers a glance ask too"
     );
 }

@@ -30,7 +30,7 @@ struct BatchCall {
 /// What releasing parked calls left behind, folded into the session tallies
 /// once every response is completed.
 #[derive(Default)]
-struct BatchSettlement {
+struct BatchCompletion {
     results: Vec<(String, Value)>,
     call_names: HashMap<String, String>,
     call_inputs: HashMap<String, Value>,
@@ -45,7 +45,8 @@ impl Runner {
     ///
     /// Requires call_id to be unique within the session. Decisions route only
     /// by call_id, so a duplicate could authorize the wrong call. IDs are
-    /// minted at the provider boundary; this function does not revalidate them.
+    /// allocated at the provider boundary; this function does not revalidate
+    /// them.
     pub(crate) async fn apply_decisions(
         &self,
         session: SessionId,
@@ -53,7 +54,7 @@ impl Runner {
         token: &CancellationToken,
     ) -> Result<Vec<ApprovalRequest>, RunError> {
         let mut remaining = Vec::new();
-        let mut completed = BatchSettlement::default();
+        let mut completed = BatchCompletion::default();
         for batch in self.pending_state(session).await? {
             let still_pending = self
                 .complete_batch(session, batch, decisions, token, &mut completed)
@@ -89,7 +90,7 @@ impl Runner {
         Ok(remaining)
     }
 
-    /// Settle one response's parked calls against the decisions, returning
+    /// Complete one response's pending calls against the decisions, returning
     /// the requests that still await one.
     async fn complete_batch(
         &self,
@@ -97,7 +98,7 @@ impl Runner {
         batch: Vec<BatchCall>,
         decisions: &[ApprovalDecision],
         token: &CancellationToken,
-        completed: &mut BatchSettlement,
+        completed: &mut BatchCompletion,
     ) -> Result<Vec<ApprovalRequest>, RunError> {
         let mut remaining = Vec::new();
         // The same check rule the live turn applies, seeded from the log: the

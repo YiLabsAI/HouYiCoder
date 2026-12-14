@@ -253,7 +253,7 @@ pub(crate) struct PlannedAsk {
 fn tier_label(tier: RiskTier) -> String {
     match tier {
         RiskTier::Silent => "silent",
-        RiskTier::Glance => "glance",
+        RiskTier::Countdown => "countdown",
         RiskTier::Confirm => "confirm",
     }
     .to_string()

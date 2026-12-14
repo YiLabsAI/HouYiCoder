@@ -35,7 +35,7 @@ fn card(tier: Option<RiskTier>) -> Approval {
 /// A glance ask counts down; a confirm ask waits for a human press.
 #[test]
 fn test_tier_drives_countdown() {
-    assert!(card(Some(RiskTier::Glance)).auto_approve_eligible());
+    assert!(card(Some(RiskTier::Countdown)).auto_approve_eligible());
     assert!(!card(Some(RiskTier::Confirm)).auto_approve_eligible());
 }
 
@@ -50,7 +50,7 @@ fn test_missing_tier_holds() {
 /// glance: widening the fence to blocked services is a human decision.
 #[test]
 fn test_entitlement_holds() {
-    let mut c = card(Some(RiskTier::Glance));
+    let mut c = card(Some(RiskTier::Countdown));
     c.tool = ENTITLEMENT_TOOL.into();
     assert!(!c.auto_approve_eligible());
 }
@@ -59,8 +59,8 @@ fn test_entitlement_holds() {
 /// countdown and the withheld remember answer are independent, so a note write
 /// the gate rated a glance lands unattended without offering standing consent.
 #[test]
-fn test_safety_glance_hides_remember() {
-    let mut c = card(Some(RiskTier::Glance));
+fn test_safety_countdown_hides_remember() {
+    let mut c = card(Some(RiskTier::Countdown));
     c.source = Some(AskSource::SystemSafety);
     assert!(c.auto_approve_eligible());
     assert!(c.remember_hidden());
@@ -68,8 +68,8 @@ fn test_safety_glance_hides_remember() {
 
 /// A glance card starts a countdown; a confirm card does not.
 #[test]
-fn test_glance_starts_countdown() {
-    let mut a = card(Some(RiskTier::Glance));
+fn test_countdown_tier_starts_timer() {
+    let mut a = card(Some(RiskTier::Countdown));
     a.start_auto_approve(7);
     assert!(
         a.auto_approve_at.is_some(),
@@ -87,7 +87,7 @@ fn test_glance_starts_countdown() {
 /// A zero delay disables the countdown even for a glance card.
 #[test]
 fn test_zero_delay_disables() {
-    let mut a = card(Some(RiskTier::Glance));
+    let mut a = card(Some(RiskTier::Countdown));
     a.start_auto_approve(0);
     assert!(a.auto_approve_at.is_none(), "zero delay means no countdown");
 }
@@ -95,7 +95,7 @@ fn test_zero_delay_disables() {
 /// A cursor parked on No by a sticky reject does not start the countdown.
 #[test]
 fn test_sticky_reject_skips() {
-    let mut a = card(Some(RiskTier::Glance));
+    let mut a = card(Some(RiskTier::Countdown));
     a.selected = 1;
     a.start_auto_approve(7);
     assert!(
@@ -107,7 +107,7 @@ fn test_sticky_reject_skips() {
 /// One navigation key cancels the countdown for the life of the card.
 #[test]
 fn test_cancel_clears_countdown() {
-    let mut a = card(Some(RiskTier::Glance));
+    let mut a = card(Some(RiskTier::Countdown));
     a.start_auto_approve(7);
     a.cancel_auto_approve();
     assert!(a.auto_approve_at.is_none(), "cancel clears the deadline");
@@ -120,7 +120,7 @@ fn test_cancel_clears_countdown() {
 /// The countdown reports seconds left and fires once the deadline passes.
 #[test]
 fn test_auto_approve_fires() {
-    let mut a = card(Some(RiskTier::Glance));
+    let mut a = card(Some(RiskTier::Countdown));
     a.auto_approve_at = Some(Instant::now() + Duration::from_secs(3));
     let now = Instant::now();
     let left = a

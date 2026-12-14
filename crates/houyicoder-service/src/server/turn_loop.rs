@@ -35,7 +35,7 @@ pub(super) enum OnClose {
     /// Cancel the work the way an Escape key press does, and wait for the
     /// result. A direct shell command has already appended its call, so
     /// dropping the future would leave a call no result answers.
-    Settle,
+    Complete,
 }
 
 impl Server {
@@ -75,7 +75,7 @@ impl Server {
                 frame = io.next_frame() => match frame {
                     Ok(Some(f)) => self.dispatch_during_run_frame(io, &f).await,
                     Ok(None) => {
-                        if on_close == OnClose::Settle {
+                        if on_close == OnClose::Complete {
                             self.complete_on_close(&mut work).await;
                         }
                         return Err(ProtocolError::new(
@@ -87,7 +87,7 @@ impl Server {
                     // A transport error ends the connection the same way a
                     // clean close does, so the work keeps the same handling.
                     Err(e) => {
-                        if on_close == OnClose::Settle {
+                        if on_close == OnClose::Complete {
                             self.complete_on_close(&mut work).await;
                         }
                         return Err(e);
