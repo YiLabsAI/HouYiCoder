@@ -954,6 +954,7 @@ fn test_change_reads_last_prompt() {
         },
         InputItem::Assistant {
             content: "ack".to_string(),
+            reasoning: None,
             tool_calls: Vec::new(),
         },
         InputItem::User {
@@ -970,6 +971,7 @@ fn test_change_reads_last_prompt() {
         },
         InputItem::Assistant {
             content: "ack".to_string(),
+            reasoning: None,
             tool_calls: Vec::new(),
         },
         InputItem::User {

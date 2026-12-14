@@ -265,6 +265,7 @@ async fn test_loop_uses_assembled_messages() {
         InputItem::Assistant {
             content,
             tool_calls,
+            ..
         } => {
             assert_eq!(content, "let me check");
             assert_eq!(tool_calls.len(), 1);

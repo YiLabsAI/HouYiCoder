@@ -73,6 +73,7 @@ fn test_build_body_user_assistant() {
             },
             InputItem::Assistant {
                 content: "let me call".into(),
+                reasoning: None,
                 tool_calls: vec![AssistantToolCall {
                     id: "c1".into(),
                     name: "echo".into(),
@@ -221,6 +222,7 @@ fn test_positional_markers_lowered() {
             },
             InputItem::Assistant {
                 content: "let me look".into(),
+                reasoning: None,
                 tool_calls: vec![],
             },
             InputItem::ToolResult {
@@ -317,6 +319,7 @@ fn test_marker_skips_empty() {
             },
             InputItem::Assistant {
                 content: String::new(),
+                reasoning: None,
                 tool_calls: vec![AssistantToolCall {
                     id: "c2".into(),
                     name: "edit".into(),
@@ -413,6 +416,7 @@ fn test_cache_key_excludes_history() {
         },
         InputItem::Assistant {
             content: "calling edit".into(),
+            reasoning: None,
             tool_calls: vec![AssistantToolCall {
                 id: "c1".into(),
                 name: "edit".into(),
@@ -667,6 +671,7 @@ fn test_append_prefix_reuses() {
         },
         InputItem::Assistant {
             content: "reply".into(),
+            reasoning: None,
             tool_calls: vec![],
         },
         InputItem::User {
@@ -1448,4 +1453,38 @@ fn test_budget_clamps() {
     );
     let body = build_request_body(&r);
     assert_eq!(body["thinking_budget"], json!(8191));
+}
+
+#[test]
+fn test_reasoning_content_wire_field() {
+    let r = req(
+        vec![
+            InputItem::User {
+                content: "prove bounds".into(),
+            },
+            InputItem::Assistant {
+                content: String::new(),
+                reasoning: Some("step 1 proof".into()),
+                tool_calls: vec![AssistantToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    input: json!({"path": "a.rs"}),
+                }],
+            },
+            InputItem::ToolResult {
+                call_id: "c1".into(),
+                output: json!({"ok": true}),
+            },
+            InputItem::Assistant {
+                content: "verified".into(),
+                reasoning: None,
+                tool_calls: vec![],
+            },
+        ],
+        vec![],
+    );
+    let body = build_request_body(&r);
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs[2]["reasoning_content"], json!("step 1 proof"));
+    assert!(msgs[4].get("reasoning_content").is_none());
 }

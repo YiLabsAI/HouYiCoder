@@ -106,9 +106,13 @@ impl Tokenizer {
             InputItem::User { content } => self.count(content),
             InputItem::Assistant {
                 content,
+                reasoning,
                 tool_calls,
             } => {
                 let mut t = self.count(content);
+                if let Some(thinking) = reasoning.as_deref() {
+                    t += self.count(thinking);
+                }
                 for c in tool_calls {
                     t += self.count_assistant_tool_call(c);
                 }
@@ -191,10 +195,12 @@ fn item_hash<H: Hasher>(item: &InputItem, hasher: &mut H) {
         }
         InputItem::Assistant {
             content,
+            reasoning,
             tool_calls,
         } => {
             1u8.hash(hasher);
             content.hash(hasher);
+            reasoning.hash(hasher);
             tool_calls.len().hash(hasher);
             for call in tool_calls {
                 call.id.hash(hasher);

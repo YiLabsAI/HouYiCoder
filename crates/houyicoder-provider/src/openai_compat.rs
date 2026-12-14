@@ -472,9 +472,13 @@ fn map_input_item(item: &InputItem) -> Value {
         InputItem::User { content } => json!({"role": "user", "content": content}),
         InputItem::Assistant {
             content,
+            reasoning,
             tool_calls,
         } => {
             let mut msg = json!({"role": "assistant", "content": content});
+            if let Some(thinking) = reasoning.as_deref().filter(|s| !s.is_empty()) {
+                msg["reasoning_content"] = json!(thinking);
+            }
             if !tool_calls.is_empty() {
                 let tcs: Vec<Value> = tool_calls
                     .iter()

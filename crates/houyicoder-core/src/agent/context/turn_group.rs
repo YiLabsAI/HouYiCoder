@@ -215,9 +215,57 @@ fn push_tool_call(items: &mut Vec<InputItem>, call: AssistantToolCall) {
         Some(InputItem::Assistant { tool_calls, .. }) => tool_calls.push(call),
         _ => items.push(InputItem::Assistant {
             content: String::new(),
+            reasoning: None,
             tool_calls: vec![call],
         }),
     }
+}
+
+/// Index where the active turn opened. Reasoning produced in earlier
+/// completed turns is stripped to preserve cross-turn input budget and cache
+/// stability, while reasoning inside the active tool-calling turn stays
+/// attached so subsequent steps keep their chain of thought.
+fn active_turn_start(events: &[SessionLogEntry]) -> usize {
+    let mut start = 0;
+    let mut last_asst_had_tools = false;
+    let mut open_calls: usize = 0;
+    for (i, entry) in events.iter().enumerate() {
+        match &entry.event {
+            SessionEvent::UserInput { .. }
+            | SessionEvent::Summary { .. }
+            | SessionEvent::ContextCleared { .. } => {
+                start = i;
+                last_asst_had_tools = false;
+                open_calls = 0;
+            }
+            SessionEvent::AssistantMessage { .. } => {
+                let mut j = i + 1;
+                let mut count = 0;
+                while j < events.len() {
+                    if matches!(events[j].event, SessionEvent::ToolCall { .. }) {
+                        count += 1;
+                        j += 1;
+                    } else if matches!(events[j].event, SessionEvent::AssistantTextDelta { .. }) {
+                        j += 1;
+                    } else {
+                        break;
+                    }
+                }
+                last_asst_had_tools = count > 0;
+                open_calls += count;
+            }
+            SessionEvent::ToolResult { .. } => {
+                open_calls = open_calls.saturating_sub(1);
+            }
+            SessionEvent::NotificationInjected { .. }
+                if open_calls == 0 && !last_asst_had_tools =>
+            {
+                start = i;
+            }
+            _ => {}
+        }
+    }
+    start
 }
 
 /// The collaborators one assembly walk shares: the block store a result may
@@ -268,6 +316,7 @@ pub(crate) fn assemble_model_input_cached(
         folded_cache,
     };
     let mut items = Vec::with_capacity(events.len());
+    let turn_start = active_turn_start(events);
     let mut i = 0;
     let mut held = HeldUserText::default();
     while i < events.len() {
@@ -277,7 +326,7 @@ pub(crate) fn assemble_model_input_cached(
             continue;
         }
         match &events[i].event {
-            SessionEvent::AssistantMessage { text, .. } => {
+            SessionEvent::AssistantMessage { text, thinking } => {
                 held.finish_open_group(&mut items, events, i, walk, &plan);
                 let (tool_calls, next) = gather_tool_calls(events, i + 1, &plan, walk);
                 #[cfg(debug_assertions)]
@@ -287,8 +336,12 @@ pub(crate) fn assemble_model_input_cached(
                 for call in &tool_calls {
                     held.open_call(&call.id);
                 }
+                let reasoning = (i >= turn_start)
+                    .then(|| thinking.as_ref().filter(|s| !s.is_empty()).cloned())
+                    .flatten();
                 items.push(InputItem::Assistant {
                     content: text.clone(),
+                    reasoning,
                     tool_calls,
                 });
                 i = next;

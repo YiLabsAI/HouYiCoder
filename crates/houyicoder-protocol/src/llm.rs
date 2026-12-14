@@ -363,6 +363,11 @@ pub enum InputItem {
     },
     Assistant {
         content: String,
+        /// Thinking text retained only while the user turn is still active,
+        /// so multi-step tool loops do not re-derive prior reasoning from
+        /// scratch. Cleared once a newer turn opens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning: Option<String>,
         /// Tool calls this assistant turn produced, in emit order. Empty when
         /// the assistant emitted only text. Kept here (not a separate item) so
         /// one Assistant item + its ToolResults reconstruct one API message.

@@ -48,6 +48,7 @@ fn test_assembles_user_assistant_toolresult() {
         InputItem::Assistant {
             content,
             tool_calls,
+            ..
         } => {
             assert_eq!(content, "let me echo");
             assert_eq!(tool_calls.len(), 1);
@@ -140,6 +141,7 @@ fn test_skips_assistant_text_deltas() {
         InputItem::Assistant {
             content,
             tool_calls,
+            ..
         } => {
             assert_eq!(content, "hello");
             assert!(tool_calls.is_empty());
@@ -780,4 +782,145 @@ fn test_fifty_commands_fit_budget() {
         serde_json::to_string(&items).expect("items serialize"),
         "a second assembly of the same log carries the same commands"
     );
+}
+
+#[test]
+fn test_active_turn_keeps_reasoning() {
+    let events = vec![
+        evt(user("check path normalization")),
+        evt(SessionEvent::AssistantMessage {
+            text: String::new(),
+            thinking: Some("step 1 proof".into()),
+        }),
+        evt(SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "a.rs"}),
+        }),
+        evt(SessionEvent::tool_result(
+            "c1",
+            serde_json::json!({"ok": true}),
+        )),
+        evt(SessionEvent::NotificationInjected {
+            child_session_id: "task-1".into(),
+            turn: 1,
+            order: 0,
+            topic: "task".into(),
+            summary: "task finished".into(),
+            capture: None,
+        }),
+        evt(SessionEvent::AssistantMessage {
+            text: String::new(),
+            thinking: Some("step 2 proof".into()),
+        }),
+        evt(SessionEvent::ToolCall {
+            call_id: "c2".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "b.rs"}),
+        }),
+        evt(SessionEvent::tool_result(
+            "c2",
+            serde_json::json!({"ok": true}),
+        )),
+    ];
+    let items = assemble_model_input(&events, None);
+    let reasonings: Vec<Option<String>> = items
+        .iter()
+        .filter_map(|item| match item {
+            InputItem::Assistant { reasoning, .. } => Some(reasoning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasonings,
+        vec![Some("step 1 proof".into()), Some("step 2 proof".into())]
+    );
+}
+
+#[test]
+fn test_finished_turn_drops_reasoning() {
+    let events = vec![
+        evt(user("first question")),
+        evt(SessionEvent::AssistantMessage {
+            text: String::new(),
+            thinking: Some("old proof".into()),
+        }),
+        evt(SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "a.rs"}),
+        }),
+        evt(SessionEvent::tool_result(
+            "c1",
+            serde_json::json!({"ok": true}),
+        )),
+        evt(SessionEvent::AssistantMessage {
+            text: "done".into(),
+            thinking: Some("old conclusion".into()),
+        }),
+        evt(user("second question")),
+        evt(SessionEvent::AssistantMessage {
+            text: String::new(),
+            thinking: Some("new proof".into()),
+        }),
+        evt(SessionEvent::ToolCall {
+            call_id: "c2".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "b.rs"}),
+        }),
+        evt(SessionEvent::tool_result(
+            "c2",
+            serde_json::json!({"ok": true}),
+        )),
+    ];
+    let items = assemble_model_input(&events, None);
+    let reasonings: Vec<Option<String>> = items
+        .iter()
+        .filter_map(|item| match item {
+            InputItem::Assistant { reasoning, .. } => Some(reasoning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasonings, vec![None, None, Some("new proof".into())]);
+}
+
+#[test]
+fn test_notify_turn_drops_reasoning() {
+    let events = vec![
+        evt(user("start build")),
+        evt(SessionEvent::AssistantMessage {
+            text: "started".into(),
+            thinking: Some("old wake thought".into()),
+        }),
+        evt(SessionEvent::NotificationInjected {
+            child_session_id: "task-1".into(),
+            turn: 1,
+            order: 0,
+            topic: "task".into(),
+            summary: "build done".into(),
+            capture: None,
+        }),
+        evt(SessionEvent::AssistantMessage {
+            text: String::new(),
+            thinking: Some("fresh wake thought".into()),
+        }),
+        evt(SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "a.rs"}),
+        }),
+        evt(SessionEvent::tool_result(
+            "c1",
+            serde_json::json!({"ok": true}),
+        )),
+    ];
+    let items = assemble_model_input(&events, None);
+    let reasonings: Vec<Option<String>> = items
+        .iter()
+        .filter_map(|item| match item {
+            InputItem::Assistant { reasoning, .. } => Some(reasoning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasonings, vec![None, Some("fresh wake thought".into())]);
 }
