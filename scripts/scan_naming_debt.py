@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rules.identifiers import (  # noqa: E402
     DECL_RE,
+    TOKEN_RE,
     banned_hits,
     ends_with_for_lookup,
     ends_with_of,
@@ -26,7 +27,45 @@ from rules.identifiers import (  # noqa: E402
 )
 from rules.paths import is_test_file  # noqa: E402
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 _ATTRIBUTE = re.compile(r"#\[[^\]]*\]")
+
+
+def _production_rs_files() -> list[str]:
+    try:
+        out = subprocess.run(
+            ["git", "ls-tree", "-r", "--name-only", "HEAD", "crates"],
+            capture_output=True,
+            text=True,
+            cwd=str(REPO_ROOT),
+            timeout=60,
+        ).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError, subprocess.TimeoutExpired):
+        return []
+    return [p for p in out if p.endswith(".rs") and not is_test_file(p)]
+
+
+def _scan_banned_tokens(paths: list[str]) -> list[tuple[str, int, str, str, str, str]]:
+    """Yield (path, lineno, token, word, replacement, reason) across every
+    identifier token in production .rs files (declarations, enum variants,
+    struct fields, generic parameters, and local bindings)."""
+    hits: list[tuple[str, int, str, str, str, str]] = []
+    seen: set[tuple[str, int, str, str]] = set()
+    for rel in paths:
+        try:
+            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        clean = strip_comments_and_strings(src)
+        for lineno, line in enumerate(clean.splitlines(), 1):
+            for m in TOKEN_RE.finditer(line):
+                token = m.group(0)
+                for word, replacement, reason in banned_hits(token):
+                    key = (rel, lineno, token, word)
+                    if key not in seen:
+                        seen.add(key)
+                        hits.append((rel, lineno, token, word, replacement, reason))
+    return hits
 
 
 def _grep_declarations() -> list[tuple[str, int, str, str, str, str]]:
@@ -108,13 +147,11 @@ def main() -> int:
         print("scan_naming_debt: no declarations found (git grep unavailable)")
         return 0
 
-    banned = []
+    banned = _scan_banned_tokens(_production_rs_files())
     restricted = []
     rfc430 = []
 
     for path, lineno, keyword, name, visibility, _text in decls:
-        for word, replacement, reason in banned_hits(name):
-            banned.append((path, lineno, name, visibility, word, replacement, reason))
         for word, contract in restricted_hits(name):
             restricted.append(
                 (path, lineno, name, visibility, word, contract)
@@ -135,11 +172,11 @@ def main() -> int:
     print("=== Naming Debt Inventory (pre-existing production code) ===")
     print()
     print(f"Banned jargon ({len(banned)} hits):")
-    for path, lineno, name, visibility, word, replacement, reason in banned[:80]:
+    for path, lineno, name, word, replacement, reason in banned[:80]:
         count = _reference_count(name)
         refs = "unknown" if count is None else str(count)
         print(
-            f"  {path}:{lineno} {visibility} {name} -- {word} ({reason}) "
+            f"  {path}:{lineno} {name} -- {word} ({reason}) "
             f"-> {replacement} [refs={refs}]"
         )
     if len(banned) > 80:

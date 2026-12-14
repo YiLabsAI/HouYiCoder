@@ -18,6 +18,8 @@ DECL_RE = re.compile(
     r"\b(fn|struct|enum|trait|const(?!\s+fn\b)|static|type|mod)\s+([A-Za-z_][A-Za-z0-9_]*)"
 )
 
+TOKEN_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+
 # Standard-library relational idioms that end in _for and are not severed
 # pseudo-getters. A pure lookup named foo_for is banned; wait_for and its
 # kin are kept.
@@ -31,33 +33,23 @@ _OF_WHITELIST: frozenset[str] = frozenset({
     "size_of", "align_of", "offset_of",
 })
 
-# Declaration names that appear inside a line comment or string literal are
-# not real declarations. Strip both before matching so a comment that names a
-# banned function is not counted as declaring one, and a string that carries
-# a declaration-shaped word is not read as code.
-_LINE_COMMENT = re.compile(r"//.*$", re.MULTILINE)
-_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
-_CHAR = re.compile(r"'(?:[^'\\]|\\.)'")
+# Lexical stripper covering line comments, block comments, raw/byte strings,
+# normal strings (including multi-line), and character literals in one pass so
+# a URL inside a string never truncates the line at its slashes and multi-line
+# string literals preserve exact line numbers.
+_RUST_LEX = re.compile(
+    r"//[^\n]*"
+    r"|/\*(?:[^*]|\*(?!/))*\*/"
+    r'|b?r(#*)"[\s\S]*?"\1'
+    r'|b?"(?:[^"\\]|\\[\s\S])*"'
+    r"|'(?:[^'\\]|\\.)'"
+)
 
 
 def strip_comments_and_strings(text: str) -> str:
-    """Remove comments and string/char literals from rust source.
-
-    A declaration-shaped word inside a comment or string is data, not a
-    declaration, so the scans that match declarations strip it first. Strings
-    are removed before line comments so a URL inside a string does not
-    truncate the line at its slashes. This is a lexical approximation and is
-    line-scoped: it does not strip a block comment that spans lines, parse
-    raw strings, or handle nested block comments. A caller that scans one
-    line at a time sees a multi-line block comment only on its first and last
-    lines.
-    """
-    text = _BLOCK_COMMENT.sub(" ", text)
-    text = _STRING.sub('""', text)
-    text = _CHAR.sub("''", text)
-    text = _LINE_COMMENT.sub(" ", text)
-    return text
+    """Remove comments and string/char literals from Rust source, preserving
+    newlines so 1-based line numbers remain aligned with the original file."""
+    return _RUST_LEX.sub(lambda m: "\n" * m.group(0).count("\n") + " ", text)
 
 
 def identifier_words(name: str) -> list[str]:

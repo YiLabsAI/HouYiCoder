@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """Incremental identifier naming gate.
 
-Scans Rust declarations ADDED by the current change (working tree relative to
-the dev merge-base) for banned jargon and for RFC 430 pseudo-getter shapes.
-Exit 1 blocks the commit; exit 0 with restricted-word reminders passes.
+Scans Rust code ADDED by the current change (working tree relative to the dev
+merge-base) for banned jargon and for RFC 430 pseudo-getter shapes. Exit 1
+blocks the commit; exit 0 with restricted-word reminders passes.
 
-Checked on each added declaration (fn, struct, enum, trait, const, static,
-type, mod):
-  - a word in BANNED_WORDS (vocabulary.py Tier 1) -> ERROR
+Checked on added lines:
+  - every identifier token in production .rs files (declarations, enum
+    variants, struct fields, generic parameters, and local bindings) and every
+    declaration in test .rs files against BANNED_WORDS -> ERROR
   - the wire stem outside a wire-protocol context -> ERROR
   - a non-test fn with a get_ prefix (C-GETTER) -> ERROR
-  - a name ending in _of (severed pseudo-getter) -> ERROR
+  - a fn ending in _of (severed pseudo-getter) -> ERROR
   - a fn ending in _for as a pure lookup, except the standard relational
     idioms (wait_for, search_for, poll_for, sleep_for) -> ERROR
-  - a word in RESTRICTED_WORDS -> reminder, exit 0
-
-Struct fields and enum variants are not parsed by this revision; the
-declaration regex covers the names a reader meets at the module boundary.
+  - an async/plain fn starting with await_ -> ERROR
+  - a declaration word in RESTRICTED_WORDS -> reminder, exit 0
 """
 import re
 import subprocess
@@ -26,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rules.identifiers import (  # noqa: E402
     DECL_RE,
+    TOKEN_RE,
     banned_hits,
     ends_with_for_lookup,
     ends_with_of,
@@ -34,6 +34,9 @@ from rules.identifiers import (  # noqa: E402
     restricted_hits,
     strip_comments_and_strings,
 )
+from rules.paths import is_test_file  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _diff(base: str) -> str:
@@ -52,8 +55,24 @@ def _diff(base: str) -> str:
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
-def _added_declarations(diff: str):
-    """Yield (path, lineno, name, is_fn) for declarations on added lines."""
+def _clean_file_lines(path: str, file_cache: dict[str, list[str] | None]) -> list[str] | None:
+    if path not in file_cache:
+        full = REPO_ROOT / path
+        if full.is_file():
+            try:
+                src = full.read_text(encoding="utf-8")
+                file_cache[path] = strip_comments_and_strings(src).splitlines()
+            except OSError:
+                file_cache[path] = None
+        else:
+            file_cache[path] = None
+    return file_cache[path]
+
+
+def _added_clean_lines(diff: str):
+    """Yield (path, lineno, clean_text) for added lines, using whole-file
+    comment and multi-line string stripping when the file exists on disk."""
+    file_cache: dict[str, list[str] | None] = {}
     path = None
     lineno = 0
     for line in diff.splitlines():
@@ -67,17 +86,36 @@ def _added_declarations(diff: str):
                 lineno = int(m.group(1))
             continue
         if line.startswith("+") and not line.startswith("+++"):
-            text = strip_comments_and_strings(line[1:])
-            for m in DECL_RE.finditer(text):
-                keyword = m.group(1)
-                name = m.group(2)
-                if path is not None:
-                    yield path, lineno, name, keyword == "fn"
+            if path is not None and path.endswith(".rs"):
+                clean_lines = _clean_file_lines(path, file_cache)
+                if clean_lines is not None and 1 <= lineno <= len(clean_lines):
+                    text = clean_lines[lineno - 1]
+                else:
+                    text = strip_comments_and_strings(line[1:])
+                yield path, lineno, text
             lineno += 1
         elif line.startswith("-"):
             continue
         else:
             lineno += 1
+
+
+def _added_declarations(diff: str):
+    """Yield (path, lineno, name, is_fn) for declarations on added lines."""
+    for path, lineno, text in _added_clean_lines(diff):
+        for m in DECL_RE.finditer(text):
+            yield path, lineno, m.group(2), m.group(1) == "fn"
+
+
+def _added_production_tokens(diff: str):
+    """Yield (path, lineno, token) for every identifier token on added lines of
+    production .rs files (covers enum variants, struct fields, type parameters,
+    and local bindings)."""
+    for path, lineno, text in _added_clean_lines(diff):
+        if is_test_file(path):
+            continue
+        for m in TOKEN_RE.finditer(text):
+            yield path, lineno, m.group(0)
 
 
 def main() -> int:
@@ -100,6 +138,16 @@ def main() -> int:
     errors: list[str] = []
     reminders: list[str] = []
     seen: set[tuple] = set()
+    for path, lineno, token in _added_production_tokens(diff):
+        for word, replacement, reason in banned_hits(token):
+            key = (path, lineno, token, word)
+            if key in seen:
+                continue
+            seen.add(key)
+            errors.append(
+                f"{path}:{lineno}: ERROR: banned word '{word}' in '{token}' "
+                f"-- {replacement} ({reason})"
+            )
     for path, lineno, name, is_fn in _added_declarations(diff):
         for word, replacement, reason in banned_hits(name):
             key = (path, lineno, name, word)

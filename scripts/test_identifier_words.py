@@ -215,11 +215,42 @@ def main() -> int:
         failures.append("size_of should be whitelisted, not flagged as _of")
     if not ends_with_of("partial_of"):
         failures.append("partial_of should be flagged as _of")
-    # Wire component matching: a substring false negative is closed.
+    # Wire component matching: a substring false negative is closed, and
+    # PascalCase Wire* DTO aliases are recognized as wire-protocol types.
     if "wire" not in _words("auto_wire"):
         failures.append("wire should be banned in auto_wire (not a protocol context)")
     if "wire" in _words("encode_wire_bytes"):
         failures.append("wire should be allowed in encode_wire_bytes (protocol context)")
+    if "wire" in _words("WireSessionId"):
+        failures.append("wire should be allowed in WireSessionId (wire DTO type)")
+    if "wired" not in _words("WiredService"):
+        failures.append("wired should still be banned in WiredService")
+
+    # Production token scan catches enum variants, struct fields, and locals,
+    # while ignoring string literals (such as serde backward-compat aliases).
+    diff_members = (
+        "+++ b/crates/x/src/y.rs\n"
+        "@@ -0,0 +1,5 @@\n"
+        '+    #[serde(alias = "Glance")]\n'
+        "+    Glance,\n"
+        "+    settled_record: Option<u8>,\n"
+        "+    let nudge = 1;\n"
+        "+    Countdown,\n"
+    )
+    tokens_found = [tok for _, _, tok in gate._added_production_tokens(diff_members)]
+    for bad in ("Glance", "settled_record", "nudge"):
+        if bad not in tokens_found or not banned_hits(bad):
+            failures.append(f"production token gate missed banned member/local {bad}: {tokens_found}")
+    # Only the variant line had Glance; the serde alias string literal was stripped.
+    if tokens_found.count("Glance") != 1:
+        failures.append(f"serde alias string literal leaked into tokens: {tokens_found}")
+    # Multi-line raw string literals preserve line numbers and strip inner text.
+    raw_src = 'let p = r#"line1\nfn mint_req_id() {}\nline3"#;\nfn ok_fn() {}\n'
+    clean_raw = strip_comments_and_strings(raw_src)
+    if len(clean_raw.splitlines()) != len(raw_src.splitlines()):
+        failures.append("multi-line raw string stripping changed line count")
+    if declared_functions(clean_raw) != ["ok_fn"]:
+        failures.append(f"raw string body leaked into declarations: {declared_functions(clean_raw)}")
     # Inflected restricted forms are surfaced.
     if not any(w == "armed" for w, _ in restricted_hits("armed_guard")):
         failures.append("armed should be restricted in armed_guard")

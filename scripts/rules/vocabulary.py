@@ -118,6 +118,7 @@ WIRE_PROTOCOL_CONTEXTS: frozenset[str] = frozenset({
     "wire_error_reason", "wire_destination_to_scope",
     "render_trajectory_wire", "render_permission_rules_wire",
     "accumulate_wire_state", "acp_wire", "obs_wire",
+    "wire_session", "wire_event", "wire_decision", "wire_id", "wire_rule",
 })
 
 
@@ -126,16 +127,14 @@ def is_wire_protocol_context(name: str) -> bool:
 
     A name carries the protocol sense when one of the protocol compounds
     (wire_format, to_wire, wire_bytes, and so on) appears as a contiguous run
-    of whole underscore-separated components: the stem names the serialized
-    format there, not dependency injection. A raw substring match would let
-    auto_wire through because it contains to_wire as a substring, so the check
-    splits on underscores and matches component by component.
-
-    The bare module name wire (the protocol serialization module) is also
-    exempt: it is not a verb or a DI noun but the module that holds the
-    protocol types.
+    of whole underscore-separated components, or when a PascalCase DTO alias
+    begins with Wire followed by an uppercase type stem (WireSessionId,
+    WireRiskTier). Dependency-injection verbs and nouns (wire_service,
+    auto_wire, wired, wiring) do not match.
     """
     if name.lower() == "wire":
+        return True
+    if name.startswith("Wire") and len(name) > 4 and name[4].isupper():
         return True
     parts = name.lower().split("_")
     for token in WIRE_PROTOCOL_CONTEXTS:
