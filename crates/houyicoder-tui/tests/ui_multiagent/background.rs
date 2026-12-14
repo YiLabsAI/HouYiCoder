@@ -83,13 +83,17 @@ fn test_background_spawn_unblocks_parent() {
 
 /// The background completion notification wakes the parent without pasting the
 /// child report into the parent transcript, while Enter on the finished trace
-/// opens the child transcript holding what the child produced.
+/// opens the child transcript holding what the child produced. The child and
+/// the memory extraction pass answer from routed replies, so the parent's
+/// replies do not depend on which request reaches the provider first.
 #[test]
 #[ignore]
 fn test_background_output_reaches_parent() {
     let script = r#"[
-        [{"type":"ToolCall","id":"toolu_1","name":"agent","input":{"subagent_type":"explore","prompt":"find auth","description":"find auth","run_in_background":true}},{"type":"Text","text":"parent continues"}],
-        [{"type":"Text","text":"background child produced this"}],
+        [{"type":"ToolCall","id":"toolu_1","name":"agent","input":{"subagent_type":"explore","prompt":"trace the auth flow","description":"find auth","run_in_background":true}},{"type":"Text","text":"parent continues"}],
+        {"user_contains":"trace the auth flow","output":[{"type":"Text","text":"background child produced this"}]},
+        {"user_contains":"memory-extraction sub-agent","output":[{"type":"Text","text":"no memories"}]},
+        [{"type":"Text","text":"parent waits"}],
         [{"type":"Text","text":"parent synthesized answer"}],
         [{"type":"Text","text":"ok"}]
     ]"#;
@@ -145,12 +149,16 @@ fn test_background_spawn_reports_start() {
 /// at a turn boundary, proving the detached-child completion reaches the
 /// parent. (Counting exact drain events is a unit-level concern; here the
 /// render stays across frames so the buffer count is not a drain count.)
+/// Routed replies keep the child and the memory extraction pass off the
+/// parent's sequence.
 #[test]
 #[ignore]
 fn test_background_notice_arrives_once() {
     let script = r#"[
-        [{"type":"ToolCall","id":"toolu_1","name":"agent","input":{"subagent_type":"explore","prompt":"find auth","description":"find auth","run_in_background":true}},{"type":"Text","text":"parent continues"}],
-        [{"type":"Text","text":"child finished"}],
+        [{"type":"ToolCall","id":"toolu_1","name":"agent","input":{"subagent_type":"explore","prompt":"trace the auth flow","description":"find auth","run_in_background":true}},{"type":"Text","text":"parent continues"}],
+        {"user_contains":"trace the auth flow","output":[{"type":"Text","text":"child finished"}]},
+        {"user_contains":"memory-extraction sub-agent","output":[{"type":"Text","text":"no memories"}]},
+        [{"type":"Text","text":"parent waits"}],
         [{"type":"Text","text":"parent noticed ending"}],
         [{"type":"Text","text":"follow up reply"}]
     ]"#;

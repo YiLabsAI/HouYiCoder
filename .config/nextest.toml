@@ -6,11 +6,6 @@
 # busy machine does not turn into a failing gate.
 slow-timeout = { period = "1s", terminate-after = 20 }
 
-# Replaying a multi-megabyte session log through a debug-profile binary in a
-# terminal holds this test at tens of seconds, which is the default kill line
-# itself, so a healthy run was reported as a hang. The budget stays where a
-# stall shows (ten seconds of silence) and the kill sits well above the
-# replay's own runtime.
 [[profile.default.overrides]]
 # A unit test over 200ms is named on the spot. The kill line sits far above
 # that: an ignored kernel-fence test in the verify suite legitimately takes
@@ -19,6 +14,11 @@ slow-timeout = { period = "1s", terminate-after = 20 }
 filter = 'kind(lib)'
 slow-timeout = { period = "200ms", terminate-after = 100 }
 
+# Replaying a multi-megabyte session log through a debug-profile binary in a
+# terminal holds these tests at tens of seconds, which is the default kill line
+# itself, so a healthy run under the parallel verify load was reported as a
+# hang. The budget stays where a stall shows (ten seconds of silence) and the
+# kill sits well above the replay's own runtime.
 [[profile.default.overrides]]
-filter = 'test(test_history_loads_without_keys)'
+filter = 'test(test_history_loads_without_keys) | test(test_smaller_budget_drains_front)'
 slow-timeout = { period = "10s", terminate-after = 12 }

@@ -203,3 +203,39 @@ fn test_model_not_found_display() {
     assert!(s.contains("qwen3.8-max"), "id in display: {s}");
     assert!(s.contains("no model named"), "absence in display: {s}");
 }
+
+/// A routed script answers a request by a marker in its user messages, so a parent
+/// and a child sharing one provider each get their own replies whichever calls
+/// first; unrouted entries keep the shared order.
+#[test]
+fn test_script_routes_by_marker() {
+    let script: Vec<ScriptEntry> = serde_json::from_str(
+        r#"[
+            [{"type":"Text","text":"parent one"}],
+            {"user_contains":"child task","output":[{"type":"Text","text":"child reply"}]},
+            [{"type":"Text","text":"parent two"}]
+        ]"#,
+    )
+    .expect("script parses");
+    let p = FakeProvider::from_script(script);
+    let ask = |text: &str| {
+        let mut req = stub_req();
+        req.input = vec![
+            InputItem::User {
+                content: text.into(),
+            },
+            InputItem::User {
+                content: "a later message".into(),
+            },
+        ];
+        let resp = pollster::block_on(p.complete(req)).expect("fake completes");
+        match &resp.output[0] {
+            OutputItem::Text { text } => text.clone(),
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    assert_eq!(ask("run the child task now"), "child reply");
+    assert_eq!(ask("find auth"), "parent one");
+    assert_eq!(ask("find auth"), "parent two");
+    assert_eq!(ask("child task again"), "child reply");
+}

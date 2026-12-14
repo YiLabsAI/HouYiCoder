@@ -17,10 +17,10 @@ use houyicoder_config::{
     resolve_base_url,
 };
 use houyicoder_platform::host::net::ProxyConfigCache;
-use houyicoder_protocol::llm::OutputItem;
 
 use crate::FakeProvider;
 use crate::OpenAiCompatibleProvider;
+use crate::ScriptEntry;
 use crate::api_key;
 
 /// What the provider's configuration resolved to, for a surface that reports
@@ -99,11 +99,13 @@ pub fn resolve(workspace: Option<&Path>) -> ProviderResolution {
     // fold — is exercised end-to-end. The env holds a JSON array of per-call
     // output-item lists; the first response typically carries a ToolCall, the
     // rest plain text so the run ends cleanly (a stateless stub re-emits the
-    // same ToolCall every call and loops to max_turns). Falls through to the
+    // same ToolCall every call and loops to max_turns). An entry may instead
+    // be an object routing its reply to requests whose user messages hold a
+    // marker, so a child or a background pass cannot take a parent's reply. Falls through to the
     // normal stub path on any parse failure. Honest test knob, not a feature
     // — the stub providers exist for dev/test.
     if let Ok(raw) = var(ENV_HOUYICODER_TEST_STUB_RESPONSE_SCRIPT)
-        && let Ok(per_call) = serde_json::from_str::<Vec<Vec<OutputItem>>>(&raw)
+        && let Ok(per_call) = serde_json::from_str::<Vec<ScriptEntry>>(&raw)
         && !per_call.is_empty()
     {
         // The scripted provider never resolves a key, so no origin is reported
@@ -111,7 +113,7 @@ pub fn resolve(workspace: Option<&Path>) -> ProviderResolution {
         // output, and a notice about the repo's traffic would describe a
         // request that is not being made.
         return ProviderResolution {
-            provider: Arc::new(FakeProvider::from_outputs(per_call)),
+            provider: Arc::new(FakeProvider::from_script(per_call)),
             facts: ProviderFacts {
                 base_url: settings.base_url,
                 key_origin: None,
