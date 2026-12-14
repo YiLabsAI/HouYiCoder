@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://houyicoder.dev/settings.schema.json",
+  "$id": "https://raw.githubusercontent.com/YiLabsAI/HouYiCoder/main/docs/settings.schema.json",
   "title": "houyicoder settings",
   "description": "The settings.json file that configures a session: model, provider endpoint, sandbox, runner budgets, and retention.",
   "type": "object",

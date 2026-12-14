@@ -8,18 +8,35 @@ the sandbox, the runner budgets, and the retention policy.
 Settings are read from three layers, merged deepest-first so the later
 layer wins:
 
-1. **User** — `~/.houyicoder/settings.json` (or the directory
-   `HOUYICODER_CONFIG_HOME` points at). This is the file the `/model`
-   pane and the `/settings` command write to.
+1. **User** — `~/.houyicoder/settings.json` (`%USERPROFILE%\.houyicoder\settings.json`
+   on Windows, or `<HOUYICODER_CONFIG_HOME>/settings.json`). Created
+   automatically on first interactive change (`/model`, `/mcp`, `/lsp`,
+   or workspace trust), or hand-edited directly.
 2. **Project** — `<workspace>/.houyicoder/settings.json`. A team can pin
-   a base_url or a model here without touching the user's global file.
+   a `provider.base_url` or `model.id` here without touching the user's
+   global file.
 3. **Local** — `<workspace>/.houyicoder/settings.local.json`. Overrides
-   the project layer for one checkout. This file is excluded from the
-   repository's status automatically.
+   the project layer for one checkout and is excluded from Git status
+   automatically.
 
-A `HOUYICODER_CONFIG_HOME` environment variable redirects the user layer
-to a directory of your choice, so a test or an alternate home does not
-touch the developer's real settings.
+## Quick template (`~/.houyicoder/settings.json`)
+
+Add `$schema` for editor autocompletion and inline validation in VS Code,
+Zed, Cursor, Windsurf, and JetBrains IDEs:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/YiLabsAI/HouYiCoder/main/docs/settings.schema.json",
+  "provider": {
+    "base_url": "https://api.example.com/v1"
+  },
+  "model": {
+    "id": "gpt-4.1",
+    "effort_level": "High"
+  },
+  "apiKeyHelper": "op read op://Personal/OpenAI/credential"
+}
+```
 
 ## Secret source fields
 

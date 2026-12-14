@@ -193,22 +193,26 @@ export OPENAI_BASE_URL=https://api.example.com/v1
 ```
 
 Persist configuration in `~/.houyicoder/settings.json`
-(`%USERPROFILE%\.houyicoder\settings.json` on Windows):
+(`%USERPROFILE%\.houyicoder\settings.json` on Windows; full reference in
+[docs/configuration.md](docs/configuration.md) and JSON Schema in
+[docs/settings.schema.json](docs/settings.schema.json)):
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/YiLabsAI/HouYiCoder/main/docs/settings.schema.json",
   "provider": { "base_url": "https://api.example.com/v1" },
   "model": { "id": "<model-id>" },
   "apiKeyHelper": "your-secret-manager read api-key"
 }
 ```
 
-Session, detached-host, MCP, and LSP commands:
+Session, detached-host, import, MCP, and LSP commands:
 
 ```bash
 houyi                                  # start an interactive TUI session
 houyi --continue                       # resume the latest free session in this workspace
 houyi --resume <sid> --fork-session    # branch a new session from an existing session ID
+houyi import --from claude-code <file> # import an external JSONL transcript into sessions/
 houyi --detached                       # start a background session host
 houyi ps                               # list live and stale detached hosts
 houyi attach <session-id>              # attach a TUI to a detached host (add --acp for stdio ACP bridge)

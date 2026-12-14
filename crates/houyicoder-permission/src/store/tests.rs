@@ -436,7 +436,7 @@ fn test_directory_save_failure_reported() {
 }
 
 #[test]
-fn test_load_stamps_scope_file() {
+fn test_load_sets_file_scope() {
     // A legacy rule written to user.json before the scope field existed (no
     // scope in the JSON) deserializes to the serde default (Project). load()
     // must stamp the scope from the FILE it was read from, so remove_rule
@@ -445,7 +445,7 @@ fn test_load_stamps_scope_file() {
     let dir = tempdir();
     let file_store = tmp_store(&dir, "i");
     // Write a bare legacy rule (no scope field) straight to user.json.
-    let user_path = file_store.path_for(Scope::User).to_path_buf();
+    let user_path = file_store.scope_path(Scope::User).unwrap().to_path_buf();
     fs::create_dir_all(user_path.parent().unwrap()).ok();
     fs::write(&user_path, r#"[{"action":"bash","effect":"Allow"}]"#).unwrap();
     let store = Arc::new(file_store) as Arc<dyn RuleStore>;
@@ -455,7 +455,7 @@ fn test_load_stamps_scope_file() {
     assert_eq!(
         loaded[0].scope,
         Scope::User,
-        "load stamps scope from the file location, not the missing serialized field"
+        "load sets scope from the file location, not the missing serialized field"
     );
     // remove_rule finds it in user.json (not project) + deletes it.
     assert!(gate.remove_rule(0));
@@ -730,7 +730,7 @@ fn tempdir() -> PathBuf {
 /// returning the store and the path a caller can compare against.
 fn seeded_store(dir: &Path, name: &str, bytes: &[u8]) -> (FileRuleStore, PathBuf) {
     let store = tmp_store(dir, name);
-    let path = store.path_for(Scope::Project).to_path_buf();
+    let path = store.scope_path(Scope::Project).unwrap().to_path_buf();
     fs::create_dir_all(path.parent().expect("the scope directory")).expect("mkdir scope");
     fs::write(&path, bytes).expect("seed the scope file");
     (store, path)
@@ -812,7 +812,7 @@ fn test_empty_store_blocks_writes() {
 fn test_directory_path_blocks_writes() {
     let dir = tempdir();
     let store = tmp_store(&dir, "dirpath");
-    let path = store.path_for(Scope::Project).to_path_buf();
+    let path = store.scope_path(Scope::Project).unwrap().to_path_buf();
     fs::create_dir_all(&path).expect("a directory in the file's place");
     let error = store
         .add(&Rule::new("bash", Effect::Allow).unwrap())
@@ -1003,7 +1003,7 @@ fn test_remove_absent_is_noop() {
     store
         .remove(&absent)
         .expect("remove from missing file is Ok");
-    let project_path = store.path_for(Scope::Project).to_path_buf();
+    let project_path = store.scope_path(Scope::Project).unwrap().to_path_buf();
     assert!(
         !project_path.exists(),
         "no-op remove must not create the file"
@@ -1028,14 +1028,18 @@ fn test_supplied_user_path_used() {
     let ws = dir.join("proj");
     let user = dir.join("cfg").join("permissions.json");
     let store = FileRuleStore::for_project(Some(&ws.to_string_lossy()), Some(user.clone()));
-    assert_eq!(store.path_for(Scope::User), user);
+    assert_eq!(store.scope_path(Scope::User), Some(user.as_path()));
     assert_eq!(
-        store.path_for(Scope::Project),
-        ws.join(".houyicoder").join("permissions.json")
+        store.scope_path(Scope::Project),
+        Some(ws.join(".houyicoder").join("permissions.json").as_path())
     );
     assert_eq!(
-        store.path_for(Scope::Local),
-        ws.join(".houyicoder").join("permissions.local.json")
+        store.scope_path(Scope::Local),
+        Some(
+            ws.join(".houyicoder")
+                .join("permissions.local.json")
+                .as_path()
+        )
     );
 }
 
@@ -1045,27 +1049,63 @@ fn test_for_workspace_anchors_local() {
     let ws = dir.join("proj");
     let store = FileRuleStore::for_workspace(&ws);
     assert_eq!(
-        store.path_for(Scope::Project),
-        ws.join(".houyicoder").join("permissions.json")
+        store.scope_path(Scope::Project),
+        Some(ws.join(".houyicoder").join("permissions.json").as_path())
     );
     assert_eq!(
-        store.path_for(Scope::Local),
-        ws.join(".houyicoder").join("permissions.local.json")
+        store.scope_path(Scope::Local),
+        Some(
+            ws.join(".houyicoder")
+                .join("permissions.local.json")
+                .as_path()
+        )
     );
     let fallback = FileRuleStore::for_workspace(Path::new(""));
     assert!(
         fallback
-            .path_for(Scope::Local)
+            .scope_path(Scope::Local)
+            .unwrap()
             .ends_with("permissions.local.json")
     );
     let from_project = FileRuleStore::for_project(Some(&ws.to_string_lossy()), None);
     assert_eq!(
-        from_project.path_for(Scope::Local),
-        ws.join(".houyicoder").join("permissions.local.json")
+        from_project.scope_path(Scope::Local),
+        Some(
+            ws.join(".houyicoder")
+                .join("permissions.local.json")
+                .as_path()
+        )
     );
     assert!(
         FileRuleStore::for_project(None, None)
-            .path_for(Scope::Local)
+            .scope_path(Scope::Local)
+            .unwrap()
             .ends_with("permissions.local.json")
     );
+}
+
+#[test]
+fn test_unbound_user_skips_project() {
+    let dir = tempdir();
+    let ws = dir.join("proj");
+    let store = FileRuleStore::anchored(None, &ws);
+    assert!(store.scope_path(Scope::User).is_none());
+
+    let project_rule = Rule::new("bash", Effect::Allow).unwrap();
+    store.add(&project_rule).expect("project write succeeds");
+    let loaded = store.try_load().expect("load succeeds without user file");
+    assert_eq!(loaded.len(), 1, "project rule must not load twice as user");
+    assert_eq!(loaded[0].scope, Scope::Project);
+
+    let user_rule = Rule::new("bash", Effect::Deny)
+        .unwrap()
+        .with_scope(Scope::User);
+    let err = store
+        .add(&user_rule)
+        .expect_err("writing user scope without a home must fail");
+    assert!(matches!(
+        err,
+        StoreError::ScopeUnavailable { scope: Scope::User }
+    ));
+    fs::remove_dir_all(&dir).ok();
 }

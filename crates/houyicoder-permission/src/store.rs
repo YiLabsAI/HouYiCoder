@@ -1,15 +1,15 @@
 //! Persistent rule storage. The in-memory gate is the single source of truth
-//! for the live process; this module is the persistence seam that survives a
-//! restart. Three scopes follow the layered settings hierarchy: user (home,
+//! for the live process; this module is the persistence backend that survives
+//! a restart. Three scopes follow the layered settings hierarchy: user (home,
 //! shared across projects), project (repo root, checked into the repo), and
-//! local (a runtime temp path, ephemeral). A new process that never held the
-//! rules in memory hydrates from these files on construction.
+//! local (a machine-private file under the repo). A new process that never
+//! held the rules in memory hydrates from these files on construction.
 //!
 //! Merge policy for v1 is union: rules from all three scopes combine into one
 //! flat list, and the gate's existing last-match-wins + deny-wins evaluator
 //! resolves order at decision time. Cross-scope precedence (a project rule
 //! overriding a user rule for the same action) is intentionally NOT resolved
-//! at this layer for v1 — union keeps the store a pure persistence seam and
+//! at this layer for v1 — union keeps the store a pure persistence backend and
 //! avoids a second precedence model drifting from the evaluator. A later
 //! revision can layer precedence on top of this contract without changing the
 //! trait shape.
@@ -106,6 +106,9 @@ pub enum StoreError {
         path: PathBuf,
         reason: String,
     },
+    ScopeUnavailable {
+        scope: Scope,
+    },
     Io,
     Decode,
     Encode,
@@ -124,6 +127,11 @@ impl Display for StoreError {
                 scope.label(),
                 path.display()
             ),
+            Self::ScopeUnavailable { scope } => write!(
+                f,
+                "the {} permission scope has no configured directory",
+                scope.label()
+            ),
             Self::Io => f.write_str("rule store I/O failure"),
             Self::Decode => f.write_str("rule store decode failure"),
             Self::Encode => f.write_str("rule store encode failure"),
@@ -133,7 +141,7 @@ impl Display for StoreError {
 
 impl Error for StoreError {}
 
-/// The persistence seam for durable rules. Object-safe so the gate holds a
+/// The persistence backend for durable rules. Object-safe so the gate holds a
 /// single shared dispatcher. The in-memory fast path skips this entirely; an
 /// impl is attached when an always-allow verdict should survive a restart.
 ///
@@ -284,36 +292,42 @@ impl FileRuleStore {
     pub fn for_project(project: Option<&str>, user: Option<PathBuf>) -> Self {
         let workspace = Path::new(project.unwrap_or(""));
         match user {
-            Some(user) => Self::anchored(user, workspace),
+            Some(user) => Self::anchored(Some(user), workspace),
             None => Self::for_workspace(workspace),
         }
     }
 
     /// Use conventional paths for the three scopes: User under the home dot
-    /// directory, Project and Local anchored under workspace so an ACP host
-    /// launching from another directory never mixes workspace authorizations
-    /// across projects. Local is machine-private and never checked in.
+    /// directory when a home is known, Project and Local anchored under
+    /// workspace so an ACP host launching from another directory never mixes
+    /// workspace authorizations across projects. When no home directory is
+    /// known, User is left unbound rather than pointed at the current
+    /// directory, so global user rules and project rules never alias one file.
     pub fn for_workspace(workspace: &Path) -> Self {
-        Self::anchored(
-            home_dir().join(".houyicoder").join("permissions.json"),
-            workspace,
-        )
+        let user = home_directory().map(|home| home.join(".houyicoder").join("permissions.json"));
+        Self::anchored(user, workspace)
     }
 
     /// The Project and Local files under workspace, or under the current dir
-    /// when workspace is empty, beside the given User file.
-    fn anchored(user: PathBuf, workspace: &Path) -> Self {
+    /// when workspace is empty, beside an optional User file.
+    fn anchored(user: Option<PathBuf>, workspace: &Path) -> Self {
         let base = if workspace.as_os_str().is_empty() {
             current_dir().unwrap_or_else(|_| PathBuf::from("."))
         } else {
             workspace.to_path_buf()
         };
         let dir = base.join(".houyicoder");
-        Self::new(
-            user,
-            dir.join("permissions.json"),
-            dir.join("permissions.local.json"),
-        )
+        let mut paths = HashMap::new();
+        if let Some(user) = user {
+            paths.insert(Scope::User, user);
+        }
+        paths.insert(Scope::Project, dir.join("permissions.json"));
+        paths.insert(Scope::Local, dir.join("permissions.local.json"));
+        Self {
+            paths,
+            write_scope: Scope::Project,
+            lock: Mutex::new(()),
+        }
     }
 
     /// Change the scope that add, remove, and clear write to. Returns the
@@ -329,10 +343,8 @@ impl FileRuleStore {
         self.write_scope
     }
 
-    fn path_for(&self, scope: Scope) -> &Path {
-        self.paths
-            .get(&scope)
-            .expect("every scope has a path at construction")
+    fn scope_path(&self, scope: Scope) -> Option<&Path> {
+        self.paths.get(&scope).map(PathBuf::as_path)
     }
 
     /// Compose one read-modify-write of a scope file. The in-process lock and
@@ -348,7 +360,9 @@ impl FileRuleStore {
         F: FnOnce(&mut PermissionsFile) -> bool,
     {
         let _guard = self.lock.lock().expect("rule store lock");
-        let path = self.path_for(scope);
+        let path = self
+            .scope_path(scope)
+            .ok_or(StoreError::ScopeUnavailable { scope })?;
         let _scope_lock = ScopeLock::acquire(path)?;
         let mut env = self.read_envelope(scope)?;
         if !edit(&mut env) {
@@ -391,7 +405,9 @@ impl FileRuleStore {
     /// rule, so initializing it as empty would silently drop that rule both
     /// for this decision and for the rewrite that follows.
     fn read_envelope(&self, scope: Scope) -> Result<PermissionsFile, StoreError> {
-        let path = self.path_for(scope);
+        let Some(path) = self.scope_path(scope) else {
+            return Ok(PermissionsFile::empty());
+        };
         let bytes = match read(path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -416,7 +432,7 @@ impl RuleStore for FileRuleStore {
         // Stable order: user, then project, then local. Last-match-wins in
         // the evaluator means a later scope's rule shadows an earlier one
         // for the same action; this matches the intuitive layering (local
-        // overrides project overrides user at decision time). The read stamps
+        // overrides project overrides user at decision time). The read sets
         // each rule's scope from its file location (the single source of
         // truth), so a legacy or hand-edited rule lands in the right scope.
         for scope in [Scope::User, Scope::Project, Scope::Local] {
@@ -541,14 +557,6 @@ impl RuleStore for FileRuleStore {
             env.directories.len() + env.read_directories.len() != before
         })
     }
-}
-
-/// Resolve the user home directory. Falls back to the project-local dot
-/// directory when the platform reports no home (a sandboxed environment) so the
-/// user scope still has a writable path; the project scope is the authoritative
-/// one in that case anyway.
-fn home_dir() -> PathBuf {
-    home_directory().unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Whether two spellings name the same granted directory. Windows compares
