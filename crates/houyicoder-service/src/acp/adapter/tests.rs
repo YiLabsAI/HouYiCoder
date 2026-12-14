@@ -46,6 +46,58 @@ fn test_initialize_replies_acpx_caps() {
 }
 
 #[test]
+fn test_initialize_advertises_agent_info() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let resp = block_on(adapter.handle(&req("initialize", 5)));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let s = result.to_string();
+            assert!(s.contains(r#""agentInfo":{"name":"houyi""#), "{s}");
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
+fn test_initialize_auth_with_terminal() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let mut request = req("initialize", 5);
+    request.params = Some(serde_json::json!({
+        "protocolVersion": 1,
+        "clientCapabilities": { "terminal": true }
+    }));
+    let resp = block_on(adapter.handle(&request));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let s = result.to_string();
+            assert!(s.contains(r#""authMethods":[{"id":"provider-key""#), "{s}");
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
+fn test_initialize_auth_omitted() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let mut request = req("initialize", 5);
+    request.params = Some(serde_json::json!({
+        "protocolVersion": 1,
+        "clientCapabilities": { "terminal": false }
+    }));
+    let resp = block_on(adapter.handle(&request));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let s = result.to_string();
+            assert!(
+                !s.contains("provider-key"),
+                "no terminal, no auth method: {s}"
+            );
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
 fn test_load_capability_enabled() {
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
         .with_load_session(true);
@@ -416,6 +468,9 @@ fn test_new_session_reports_view() {
     assert!(s.contains(r#""configOptions""#), "{s}");
     assert!(s.contains(r#""id":"model""#), "{s}");
     assert!(s.contains(r#""currentValue":"m1""#), "{s}");
+    // The thought-depth option is in the same list, so a client can switch
+    // effort from session/new onward rather than only after a load.
+    assert!(s.contains(r#""id":"thought_level""#), "{s}");
 }
 
 /// A load of a known session answers with the modes and config options the

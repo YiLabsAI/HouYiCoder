@@ -10,7 +10,8 @@ use std::time::Instant;
 use super::AcpServer;
 use crate::acp::pump::AcpDuplexPump;
 use crate::protocol_adapter::{
-    map_notice, map_session_update, map_stream_event, map_tool_progress, tool_title,
+    map_acpx_notification, map_notice, map_session_update, map_stream_event, map_tool_progress,
+    tool_title,
 };
 use crate::turn_events::{TurnEventSubscriber, TurnStreamEvent};
 use houyicoder_api::agent_event::{ResponseStreamEvent, ToolExecutionEvent, UserNoticeEvent};
@@ -22,7 +23,8 @@ use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::ContentBlock;
 use houyicoder_protocol::frontend::session_update::{
-    ContentChunk, SessionUpdate, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ContentChunk, Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, SessionUpdate,
+    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
 };
 
 /// A session/update notification in the envelope the base protocol defines:
@@ -39,6 +41,35 @@ pub(super) fn session_notification(
         })?,
     });
     Ok(AcpNotification::new("session/update", params))
+}
+
+/// Build a Plan update from a todo_write result when the output carries a
+/// todos array. Each todo maps to a plan entry; the todo schema has no
+/// priority, so every entry is neutral. A result without the array yields
+/// None, so a non-todo tool result never emits a plan.
+pub(super) fn plan_from_todo_output(output: &serde_json::Value) -> Option<Plan> {
+    let todos = output.get("todos")?.as_array()?;
+    let entries = todos
+        .iter()
+        .map(|t| {
+            let content = t.get("content")?.as_str()?.to_string();
+            let status = match t.get("status").and_then(|s| s.as_str()) {
+                Some("in_progress") => PlanEntryStatus::InProgress,
+                Some("completed") => PlanEntryStatus::Completed,
+                _ => PlanEntryStatus::Pending,
+            };
+            Some(PlanEntry {
+                content,
+                priority: PlanEntryPriority::Medium,
+                status,
+                meta: None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Plan {
+        entries,
+        meta: None,
+    })
 }
 
 /// The next live event, or pending forever when no stream is installed. A
@@ -277,6 +308,21 @@ impl AcpServer {
             let notification = session_notification(self.session, &update)?;
             self.send_typed(io, &notification).await?;
         }
+        if let SessionEvent::ToolResult { output, .. } = &ev.event
+            && let Some(plan) = plan_from_todo_output(output)
+        {
+            self.push_update(io, &SessionUpdate::Plan(plan)).await?;
+        }
+        // The audit events with no standard session/update variant travel on
+        // the extension channel: the compaction boundary the client renders
+        // as a CompactionUpdate, the summary, and the delivery marks. A
+        // client that negotiated acpx gets them after the standard record.
+        // One that did not is not sent a frame it cannot decode.
+        if self.client_acpx
+            && let Some(notification) = map_acpx_notification(&ev.event)
+        {
+            self.send_typed(io, &notification).await?;
+        }
         Ok(())
     }
 
@@ -321,6 +367,26 @@ impl AcpServer {
         let notification = session_notification(self.session, update)?;
         self.send_typed(io, &notification).await
     }
+
+    /// Emit the context-watermark update after a turn so the client's usage
+    /// meter shows the tokens this turn put in the request against the window.
+    /// The used figure is the assembled-context occupancy, never the
+    /// cumulative provider tally, so a long session never reads past 100%.
+    pub(super) async fn emit_usage_update(
+        &mut self,
+        io: &mut AcpDuplexPump,
+    ) -> Result<(), ProtocolError> {
+        let snapshot = self.runner.status_snapshot();
+        let used = u64::from(snapshot.context_used_tokens.unwrap_or(0));
+        let size = u64::from(snapshot.context_window);
+        let update = SessionUpdate::UsageUpdate(UsageUpdate {
+            used,
+            size,
+            meta: None,
+        });
+        self.push_update(io, &update).await
+    }
+
     /// Forward one live turn event to the client. A tool update is preceded by
     /// the durable records it belongs to, so the call it updates has already
     /// been sent by the time the update arrives.

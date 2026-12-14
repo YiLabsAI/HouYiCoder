@@ -327,6 +327,7 @@ impl AcpServer {
                     }
                     _ => {
                         let run_view = map_run_result(&run);
+                        self.emit_usage_update(io).await?;
                         let resp = PromptResponse {
                             stop_reason: run_view.stop_reason,
                             meta: None,

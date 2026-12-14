@@ -20,11 +20,13 @@ use houyicoder_permission::ModeGate;
 use houyicoder_permission::PermissionMode;
 use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpNotification, AcpRequest, AcpResponse};
 use houyicoder_protocol::acp_wire::{
-    AgentCapabilities, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
-    NewSessionRequest, NewSessionResponse, PromptCapabilities, SessionConfigKind,
-    SessionConfigOption, SessionConfigSelectOption, SessionMode, SessionModeState,
+    AgentCapabilities, AuthMethod, AuthMethodAgent, Implementation, InitializeRequest,
+    InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest,
+    NewSessionResponse, PromptCapabilities, SessionConfigKind, SessionConfigOption,
+    SessionConfigSelectOption, SessionMode, SessionModeState,
 };
 use houyicoder_protocol::acpx::{AcpxCapabilities, TakeControlOutcome, TakeControlParams};
+use houyicoder_protocol::llm::EffortLevel;
 
 use crate::lifecycle::LifecycleError;
 use crate::lifecycle::{Lifecycle, SessionLeaseStore, SessionRecord};
@@ -118,7 +120,7 @@ pub fn session_config_options(runner: &Runner, models: &[String]) -> Vec<Session
             meta: None,
         });
     }
-    vec![SessionConfigOption {
+    let mut opts = vec![SessionConfigOption {
         id: "model".into(),
         name: "Model".into(),
         description: Some("The model the agent runs".into()),
@@ -128,8 +130,60 @@ pub fn session_config_options(runner: &Runner, models: &[String]) -> Vec<Session
             options,
         },
         meta: None,
-    }]
+    }];
+    opts.push(thought_level_option(runner));
+    opts
 }
+
+/// The reasoning-effort select. The current value is the runner's active pick,
+/// or the "default" sentinel when it follows the resolution chain. Choosing a
+/// value binds it to the runner so the next completion serves that effort.
+fn thought_level_option(runner: &Runner) -> SessionConfigOption {
+    let levels = [
+        EffortLevel::Low,
+        EffortLevel::Medium,
+        EffortLevel::High,
+        EffortLevel::XHigh,
+        EffortLevel::Max,
+    ];
+    let mut options: Vec<SessionConfigSelectOption> = levels
+        .iter()
+        .map(|e| SessionConfigSelectOption {
+            value: e.label().into(),
+            name: e.label().into(),
+            description: None,
+            meta: None,
+        })
+        .collect();
+    options.insert(
+        0,
+        SessionConfigSelectOption {
+            value: DEFAULT_THOUGHT_LEVEL.into(),
+            name: "default".into(),
+            description: Some("follow the model's own default reasoning effort".into()),
+            meta: None,
+        },
+    );
+    let current = runner
+        .active_effort()
+        .map(|e| e.label().to_string())
+        .unwrap_or_else(|| DEFAULT_THOUGHT_LEVEL.to_string());
+    SessionConfigOption {
+        id: "thought_level".into(),
+        name: "Reasoning effort".into(),
+        description: Some("The reasoning effort the model applies".into()),
+        category: Some("thought_level".into()),
+        kind: SessionConfigKind::Select {
+            current_value: current,
+            options,
+        },
+        meta: None,
+    }
+}
+
+/// The select value meaning "follow the resolution chain", distinct from any
+/// explicit EffortLevel so the client can return to the model default.
+pub const DEFAULT_THOUGHT_LEVEL: &str = "default";
 
 /// The adapter's static config: the capability block it advertises at
 /// initialize. Built by the composition root from what the agent supports.
@@ -240,6 +294,30 @@ impl AcpAdapter {
             "acpx".into(),
             serde_json::to_value(&self.caps).expect("capabilities serialize"),
         );
+        let terminal = req
+            .params
+            .as_ref()
+            .and_then(|p| serde_json::from_value::<InitializeRequest>(p.clone()).ok())
+            .map(|r| r.client_capabilities.terminal)
+            .unwrap_or(false);
+        let auth_methods = if terminal {
+            // There is no interactive login subcommand yet, so the method
+            // names the two places a provider key actually comes from: the
+            // environment, or the apiKeyHelper or keychain a settings file
+            // declares. The id is stable so a client can show the same entry.
+            vec![AuthMethod::Agent(AuthMethodAgent {
+                id: "provider-key".into(),
+                name: "Configure a model provider key".into(),
+                description: Some(
+                    "set DASHSCOPE_API_KEY or OPENAI_API_KEY in the environment, \
+                     or declare apiKeyHelper or keychain in the houyi settings file"
+                        .into(),
+                ),
+                meta: None,
+            })]
+        } else {
+            Vec::new()
+        };
         let resp = InitializeResponse {
             protocol_version: self.protocol_version,
             agent_capabilities: AgentCapabilities {
@@ -251,8 +329,13 @@ impl AcpAdapter {
                 prompt_capabilities: PromptCapabilities::default(),
                 ..Default::default()
             },
-            auth_methods: Vec::new(),
-            agent_info: None,
+            auth_methods,
+            agent_info: Some(Implementation {
+                name: "houyi".into(),
+                title: Some("houyicoder".into()),
+                version: env!("CARGO_PKG_VERSION").into(),
+                meta: None,
+            }),
             meta: Some(meta),
         };
         AcpResponse::ok(

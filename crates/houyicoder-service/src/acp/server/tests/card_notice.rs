@@ -169,6 +169,92 @@ async fn test_notice_skips_acpx_channel() {
     );
 }
 
+/// A durable record with no standard session/update variant, the compaction
+/// boundary a client renders as a CompactionUpdate, reaches an acpx client on
+/// the extension channel after its standard record is skipped.
+#[tokio::test]
+async fn test_compaction_reaches_acpx_channel() {
+    let session = SessionId::new();
+    let runner = runner_with(FakeProvider::text("ok"), ToolRegistry::new());
+    let mut server = AcpServer::new(
+        Arc::new(AcpAdapter::new(
+            AcpxCapabilities::default(),
+            1,
+            SessionLeaseStore::new(),
+        )),
+        runner,
+        Arc::new(DefaultModeGate::new()),
+        session,
+    );
+    server.client_acpx = true;
+    let (_client_tx, server_rx) = mpsc::channel::<String>(16);
+    let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
+    let mut io = from_line_channels(server_rx, server_tx);
+    let entry = SessionLogEntry {
+        id: EventId::new(),
+        session,
+        ts: 0,
+        prev_hash: None,
+        event: SessionEvent::CompactionBoundary {
+            checkpoint: CheckpointId::new(),
+            pre_tokens: 1000,
+            post_tokens: 300,
+        },
+    };
+    server
+        .push_durable_event(&mut io, &entry)
+        .await
+        .expect("push_durable_event");
+    let frame = recv(&mut client_rx).await;
+    assert!(
+        frame.contains("_acpx/context/compaction_boundary"),
+        "compaction boundary on the extension channel: {frame}"
+    );
+    assert!(frame.contains("\"postTokens\":300"), "{frame}");
+}
+
+/// The same compaction record does not reach a client that did not negotiate
+/// acpx, because it has no standard session/update variant to carry it.
+#[tokio::test]
+async fn test_compaction_skipped_without_acpx() {
+    let session = SessionId::new();
+    let runner = runner_with(FakeProvider::text("ok"), ToolRegistry::new());
+    let mut server = AcpServer::new(
+        Arc::new(AcpAdapter::new(
+            AcpxCapabilities::default(),
+            1,
+            SessionLeaseStore::new(),
+        )),
+        runner,
+        Arc::new(DefaultModeGate::new()),
+        session,
+    );
+    let (_client_tx, server_rx) = mpsc::channel::<String>(16);
+    let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
+    let mut io = from_line_channels(server_rx, server_tx);
+    let entry = SessionLogEntry {
+        id: EventId::new(),
+        session,
+        ts: 0,
+        prev_hash: None,
+        event: SessionEvent::CompactionBoundary {
+            checkpoint: CheckpointId::new(),
+            pre_tokens: 1000,
+            post_tokens: 300,
+        },
+    };
+    server
+        .push_durable_event(&mut io, &entry)
+        .await
+        .expect("push_durable_event");
+    assert!(
+        timeout(Duration::from_millis(50), client_rx.recv())
+            .await
+            .is_err(),
+        "no extension frame without acpx"
+    );
+}
+
 /// A session/set_mode arriving while a permission card is pending is
 /// answered in place; the card stays up and the turn resumes after the
 /// verdict.

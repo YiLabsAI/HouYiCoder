@@ -5,7 +5,7 @@
 
 use super::AcpServer;
 use super::stream::session_notification;
-use crate::acp::adapter::session_config_options;
+use crate::acp::adapter::{DEFAULT_THOUGHT_LEVEL, session_config_options};
 use crate::acp::pump::AcpDuplexPump;
 use houyicoder_permission::PermissionMode;
 use houyicoder_protocol::acp_wire::{
@@ -14,6 +14,8 @@ use houyicoder_protocol::acp_wire::{
 };
 use houyicoder_protocol::error::ProtocolError;
 use houyicoder_protocol::frontend::session_update::{CurrentModeUpdate, SessionUpdate};
+use houyicoder_protocol::llm::EffortLevel;
+use serde_json::Value;
 
 impl AcpServer {
     /// Handle session/set_mode: map the wire mode id to a permission mode,
@@ -113,84 +115,65 @@ impl AcpServer {
         let params: SetSessionConfigOptionRequest = match req.params.as_ref() {
             Some(v) => match serde_json::from_value(v.clone()) {
                 Ok(p) => p,
-                Err(e) => {
-                    return self
-                        .send_response(
-                            io,
-                            &AcpResponse::err(
-                                req.id.clone(),
-                                AcpErrorCode::InvalidParams,
-                                format!("bad params: {e}"),
-                            ),
-                        )
-                        .await;
-                }
+                Err(e) => return self.reject(io, req, format!("bad params: {e}")).await,
             },
-            None => {
-                return self
-                    .send_response(
-                        io,
-                        &AcpResponse::err(
-                            req.id.clone(),
-                            AcpErrorCode::InvalidParams,
-                            "missing params",
-                        ),
-                    )
-                    .await;
-            }
+            None => return self.reject(io, req, "missing params".into()).await,
         };
         if params.session_id != self.session.to_string() {
             return self
-                .send_response(
+                .reject(
                     io,
-                    &AcpResponse::err(
-                        req.id.clone(),
-                        AcpErrorCode::InvalidParams,
-                        format!("session id mismatch: got {}", params.session_id),
-                    ),
+                    req,
+                    format!("session id mismatch: got {}", params.session_id),
                 )
                 .await;
         }
-        if params.config_id != "model" {
+        if params.config_id != "model" && params.config_id != "thought_level" {
             return self
-                .send_response(
+                .reject(
                     io,
-                    &AcpResponse::err(
-                        req.id.clone(),
-                        AcpErrorCode::InvalidParams,
-                        format!("unknown config option: {}", params.config_id),
-                    ),
+                    req,
+                    format!("unknown config option: {}", params.config_id),
                 )
                 .await;
         }
-        let new_model = match &params.value {
+        let new_value = match &params.value {
             SessionConfigOptionValue::ValueId { value } => value.clone(),
             SessionConfigOptionValue::Boolean { .. } => {
                 return self
-                    .send_response(
+                    .reject(
                         io,
-                        &AcpResponse::err(
-                            req.id.clone(),
-                            AcpErrorCode::InvalidParams,
-                            "model option expects a value id, not a boolean",
-                        ),
+                        req,
+                        "this option expects a value id, not a boolean".into(),
                     )
                     .await;
             }
         };
-        if !self.model_options.iter().any(|m| m == &new_model) {
-            return self
-                .send_response(
-                    io,
-                    &AcpResponse::err(
-                        req.id.clone(),
-                        AcpErrorCode::InvalidParams,
-                        format!("model not in catalog: {new_model}"),
-                    ),
-                )
-                .await;
+        if params.config_id == "thought_level" {
+            let effort = if new_value == DEFAULT_THOUGHT_LEVEL {
+                None
+            } else {
+                // The wire value is the same lowercase label the enum
+                // serializes as, so parse it through serde rather than a
+                // second hand-written table that could drift.
+                match serde_json::from_value::<EffortLevel>(Value::String(new_value.clone())) {
+                    Ok(e) => Some(e),
+                    Err(_) => {
+                        return self
+                            .reject(io, req, format!("unknown reasoning effort: {new_value}"))
+                            .await;
+                    }
+                }
+            };
+            self.runner.set_effort(effort);
+        } else {
+            if !self.model_options.iter().any(|m| m == &new_value) {
+                return self
+                    .reject(io, req, format!("model not in catalog: {new_value}"))
+                    .await;
+            }
+            self.runner.set_model(new_value);
         }
-        self.runner.set_model(new_model);
         let options = session_config_options(&self.runner, &self.model_options);
         let resp = SetSessionConfigOptionResponse {
             config_options: options,
@@ -202,6 +185,21 @@ impl AcpServer {
                 req.id.clone(),
                 serde_json::to_value(&resp).expect("config response serialize"),
             ),
+        )
+        .await
+    }
+
+    /// Answer a set_config_option request with InvalidParams carrying the
+    /// reason. Kept beside the handler so each rejection is one call.
+    async fn reject(
+        &self,
+        io: &mut AcpDuplexPump,
+        req: &AcpRequest,
+        message: String,
+    ) -> Result<(), ProtocolError> {
+        self.send_response(
+            io,
+            &AcpResponse::err(req.id.clone(), AcpErrorCode::InvalidParams, message),
         )
         .await
     }

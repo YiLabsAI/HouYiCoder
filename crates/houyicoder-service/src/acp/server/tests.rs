@@ -8,6 +8,7 @@
 mod card_notice;
 mod editor_fs;
 mod load;
+mod observability;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -20,7 +21,9 @@ use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
 use houyicoder_async::PStream;
 use houyicoder_async::bus::MessageBus;
-use houyicoder_context::{EventId, PermissionVerdict, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    CheckpointId, EventId, PermissionVerdict, SessionEvent, SessionId, SessionLogEntry,
+};
 use houyicoder_core::agent::multi_agent::bus_types::{
     AgentBus, BusMessage, ChildDescriptor, ChildRunMode, global_progress_topic,
     permission_request_topic, permission_response_topic,
@@ -43,8 +46,8 @@ use houyicoder_protocol::frontend::run::StopReason;
 #[cfg(feature = "acp-cross-decode")]
 use houyicoder_protocol::frontend::session_update::{ContentChunk, SessionUpdate};
 use houyicoder_protocol::llm::{
-    CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, OutputItem, ProviderError,
-    Usage,
+    CompletionRequest, CompletionResponse, EffortLevel, LlmEvent, ModelCapabilities, OutputItem,
+    ProviderError, Usage,
 };
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
@@ -1054,6 +1057,42 @@ async fn test_set_config_option_switches() {
         bool_reply.contains("value id, not a boolean"),
         "{bool_reply}"
     );
+
+    // The thought-level option binds an explicit effort on the runner, and the
+    // default sentinel returns it to the resolution chain.
+    let effort = json!({
+        "sessionId": session.to_string(),
+        "configId": "thought_level",
+        "value": "high",
+    });
+    send(
+        &tx,
+        &AcpRequest::new(5, "session/set_config_option", effort),
+    )
+    .await;
+    let effort_reply = recv(&mut rx).await;
+    assert!(
+        effort_reply.contains(r#""currentValue":"high""#),
+        "{effort_reply}"
+    );
+    assert_eq!(inspector.active_effort(), Some(EffortLevel::High));
+
+    let default = json!({
+        "sessionId": session.to_string(),
+        "configId": "thought_level",
+        "value": "default",
+    });
+    send(
+        &tx,
+        &AcpRequest::new(6, "session/set_config_option", default),
+    )
+    .await;
+    let default_reply = recv(&mut rx).await;
+    assert!(
+        default_reply.contains(r#""currentValue":"default""#),
+        "{default_reply}"
+    );
+    assert_eq!(inspector.active_effort(), None);
 
     drop(tx);
     handle.await.expect("join").expect("clean close");
