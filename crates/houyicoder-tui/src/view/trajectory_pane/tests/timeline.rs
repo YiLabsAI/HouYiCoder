@@ -472,7 +472,7 @@ fn test_long_turn_renders_heatmap() {
         }
         records.push(r);
     }
-    let mut turn = turn(1, "mega");
+    let mut turn = turn(1, "long");
     turn.duration_ms = 4000;
     let detail = detail_of_all(records);
     let app = app();

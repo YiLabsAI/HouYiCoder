@@ -364,7 +364,7 @@ fn test_detail_stale_after_clear() {
 /// hydrates individual records on demand for level 2 instead of truncating at
 /// the first megabyte.
 #[test]
-fn test_mega_turn_streams_whole() {
+fn test_long_turn_streams_whole() {
     let (store, reader, sid, _, root) = disk_reader_at(1);
     let rt = Runtime::new().expect("test runtime");
     let call_ids = [
@@ -416,7 +416,7 @@ fn test_mega_turn_streams_whole() {
     assert_eq!(detail.state, TrajectoryDetailState::Ready);
     assert!(
         !detail.truncated,
-        "mega-turn loads past 1 MiB without cutting"
+        "long turn loads past 1 MiB without cutting"
     );
     assert_eq!(detail.records.len(), 5, "user input + 4 tool calls loaded");
     assert!(

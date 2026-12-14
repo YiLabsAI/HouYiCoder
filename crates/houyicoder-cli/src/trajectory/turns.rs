@@ -63,7 +63,7 @@ pub(super) struct TurnBuilder {
     /// level 2 fetches their full payloads lazily on demand.
     defer_bodies: bool,
     /// Byte offset of the event currently being folded, paired with
-    /// record_spans so mega-turn level-2 drills seek directly to a record.
+    /// record_spans so long turn level-2 drills seek directly to a record.
     current_anchor: Option<RecordAnchor>,
     record_spans: Vec<RecordSpan>,
     /// The event that opened this turn, kept as the durable identity.

@@ -117,7 +117,7 @@ pub trait TrajectoryLog: Send + Sync {
         false
     }
 
-    /// Ask for one record's full body when a mega-turn's level-1 index deferred
+    /// Ask for one record's full body when a long turn's level-1 index deferred
     /// heavy payloads. Default no-op for sources that already carry full records.
     fn request_record(&self, _key: &TrajectoryTurnKey, _index: usize) {}
 

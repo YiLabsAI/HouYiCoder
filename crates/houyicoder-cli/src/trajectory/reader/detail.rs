@@ -19,8 +19,8 @@ use super::super::turns::{FoldMode, RecordSpan};
 use super::super::view::fold_rows;
 use super::TrajectoryState;
 
-mod mega;
-use mega::{fetch_single_record, stream_mega_turn};
+mod streaming;
+use streaming::{fetch_single_record, stream_turn};
 
 use crate::session::history::{SessionHistory, is_user_input};
 use std::sync::mpsc::Receiver;
@@ -29,7 +29,7 @@ use std::sync::mpsc::channel;
 use std::thread::spawn;
 
 /// How much of a turn one chunk reads before switching to streaming summary
-/// mode for mega-turns.
+/// mode for long turns.
 const DETAIL_MAX_BYTES: u64 = 1024 * 1024;
 
 /// Payload returned by a detail read worker: the level-1 view plus per-record
@@ -64,7 +64,7 @@ pub(super) struct TrajectoryDetailRead {
     /// the reads are not working, and the pane says so rather than asking again
     /// forever.
     pub(super) read_failures: usize,
-    /// Per-record byte spans (open, close) for deferred mega-turn records.
+    /// Per-record byte spans (open, close) for deferred long turn records.
     record_spans: Vec<RecordSpan>,
     /// Only the last requested body is retained.
     settled_record: Option<(usize, RecordBodyRead)>,
@@ -151,7 +151,7 @@ pub(super) fn read_detail_with_spans(
         .skip(1)
         .any(|event| is_user_input(&event.entry));
     if !reaches_next_turn && window.next_offset < history.log_size() {
-        let (view, spans) = stream_mega_turn(history, offset, window, drill, cancelled);
+        let (view, spans) = stream_turn(history, offset, window, drill, cancelled);
         return DetailReadOutcome { view, spans };
     }
     let (events, _) = one_turn(window.events.iter().map(|event| &event.entry));

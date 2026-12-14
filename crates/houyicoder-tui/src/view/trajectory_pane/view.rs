@@ -46,7 +46,7 @@ pub struct TrajectoryRecord {
     /// reports. None for every record that never touched the store, so the
     /// rows for ordinary work carry nothing about it.
     pub storage: Option<StorageFact>,
-    /// True when the level-1 fold omitted heavy bodies so a mega-turn stays
+    /// True when the level-1 fold omitted heavy bodies so a long turn stays
     /// compact and level-2 fetches this record on demand.
     pub body_deferred: bool,
 }

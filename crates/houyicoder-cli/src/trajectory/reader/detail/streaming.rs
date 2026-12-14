@@ -1,4 +1,4 @@
-//! Streaming summary fold for mega-turns wider than one chunk and on-demand
+//! Streaming summary fold for long turns wider than one chunk and on-demand
 //! single-record hydration when level 2 opens a deferred row.
 
 use std::collections::HashSet;
@@ -19,7 +19,7 @@ use super::{DETAIL_MAX_BYTES, failed_detail};
 use crate::session::history::{EventWindow, SessionHistory, is_user_input};
 
 /// Hard scan ceiling for a single turn so a corrupt multi-gigabyte log stays
-/// bounded while normal mega-turns load completely.
+/// bounded while normal long turns load completely.
 const DETAIL_SCAN_MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Maximum records kept in one level-1 index.
@@ -30,7 +30,7 @@ const MODEL_RECORD_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Stream a turn larger than one chunk in summary mode so level 1 holds all
 /// records without retaining thinking, input, or output bodies in memory.
-pub(super) fn stream_mega_turn(
+pub(super) fn stream_turn(
     history: &SessionHistory,
     offset: u64,
     first_window: EventWindow,

@@ -323,7 +323,7 @@ fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width:
 /// kind last.
 #[expect(
     clippy::too_many_arguments,
-    reason = "renders optional mega-turn navigation and timeline ruler into header"
+    reason = "renders optional long turn navigation and timeline ruler into header"
 )]
 fn push_nav_and_ruler(
     header: &mut Vec<Line<'static>>,
