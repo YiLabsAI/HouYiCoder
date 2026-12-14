@@ -333,6 +333,7 @@ fn test_resume_sid_reopens_errors() {
         None,
         ProviderResolution::stub(),
         None,
+        Vec::new(),
     )
     .expect("resume sid reopens");
     let runner = resumed.assembled.runner;
@@ -354,6 +355,7 @@ fn test_resume_sid_reopens_errors() {
         None,
         ProviderResolution::stub(),
         None,
+        Vec::new(),
     )
     .err()
     .expect("missing sid errors");
@@ -402,6 +404,7 @@ fn test_resume_sid_proceeds_unverified() {
         None,
         ProviderResolution::stub(),
         None,
+        Vec::new(),
     )
     .expect("resume proceeds despite unverified chain");
     let sid = resumed.assembled.session;
@@ -451,6 +454,7 @@ fn test_resume_sid_missing_descriptor() {
         None,
         ProviderResolution::stub(),
         None,
+        Vec::new(),
     )
     .expect("resume succeeds without descriptor");
     let sid = resumed.assembled.session;
@@ -508,6 +512,7 @@ fn test_resume_records_log_start() {
         None,
         ProviderResolution::stub(),
         None,
+        Vec::new(),
     )
     .expect("a session with a log resumes by id");
 
@@ -558,6 +563,7 @@ fn test_resume_keeps_child_class() {
         None,
         ProviderResolution::stub(),
         None,
+        Vec::new(),
     )
     .expect("a child log resumes by id");
 

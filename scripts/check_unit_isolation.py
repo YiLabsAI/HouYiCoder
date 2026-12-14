@@ -88,6 +88,7 @@ SYNC_POLICY_NONE = re.compile(r"\bSyncPolicy::None\b")
 LOCAL_FILE_PROD_OWNERS = frozenset(
     {
         "crates/houyicoder-service/src/composition.rs",
+        "crates/houyicoder-service/src/composition/options.rs",
         "crates/houyicoder-service/src/composition/resume.rs",
         "crates/houyicoder-service/src/lifecycle/reclaim.rs",
     }

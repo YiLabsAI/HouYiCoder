@@ -182,6 +182,9 @@ pub fn build_runner_for_resume_export(
         // load path has no initialize handshake in scope, so file reads and
         // writes stay on the sandbox.
         None,
+        // The export and fork paths reopen a session from a saved bundle, not
+        // from a live client, so they name no session-scoped tool servers.
+        Vec::new(),
     );
     // Opening a session through resume is its own entry: the user is coming
     // back, so a summary of what they left is owed whether or not they look
@@ -217,7 +220,11 @@ fn report_chain_verdict(sid: SessionId, consequence: &str, verdict: ChainVerdict
 /// is already there. The model is restored from the session.json descriptor
 /// (fallback to the current config when the descriptor is missing or its model
 /// is empty), and a missing descriptor is written so prompts from this run
-/// have a record. Returns the 6-tuple the TUI wiring expects.
+/// have a record. Returns the resumed runner the wiring drives.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered reattach sequence: read log, restore model, assemble, recap"
+)]
 pub fn build_runner_for_resume_sid(
     sid: SessionId,
     sessions_root: &Path,
@@ -225,6 +232,7 @@ pub fn build_runner_for_resume_sid(
     rule_store: Option<Arc<dyn RuleStore>>,
     resolved: ProviderResolution,
     client_fs: Option<ClientFsBridge>,
+    client_mcp: Vec<ScopedMcpServerConfig>,
 ) -> Result<ResumedRunner, ResumeError> {
     let log_path = session_dir(sessions_root, sid).join(LOG_FILE);
     if !log_path.exists() {
@@ -362,6 +370,9 @@ pub fn build_runner_for_resume_sid(
         // still reach the editor's buffer for the connection's declared
         // capabilities.
         client_fs,
+        // The client may name session-scoped tool servers on load as well as
+        // on new, so a reloaded session mounts the same endpoints.
+        client_mcp,
     );
     // Same entry as the export path: the session is being reopened after an
     // absence, which is what a resume recap describes.
@@ -480,6 +491,9 @@ pub fn build_runner_for_fork(
         // load path has no initialize handshake in scope, so file reads and
         // writes stay on the sandbox.
         None,
+        // The export and fork paths reopen a session from a saved bundle, not
+        // from a live client, so they name no session-scoped tool servers.
+        Vec::new(),
     );
     Ok(ResumedRunner {
         assembled,

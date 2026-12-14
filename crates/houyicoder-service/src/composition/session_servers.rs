@@ -14,6 +14,7 @@ use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::ToolSource;
 use houyicoder_permission::GuardedTool;
 use houyicoder_permission::ModeGate;
+use houyicoder_protocol::mcp::ScopedMcpServerConfig;
 use tokio::runtime::Handle;
 
 use crate::mcp;
@@ -25,11 +26,16 @@ use crate::mcp::ReadMcpResourceTool;
 /// registry: the live tool source plus the two host tools that read a
 /// server's resources. An untrusted workspace's project entries are disabled
 /// by the resolver before anything is launched.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each input names a distinct source the session is assembled from"
+)]
 pub(super) fn start_and_attach(
     tools: ToolRegistry,
     home: Option<&Path>,
     workspace: Option<&Path>,
     env_servers: Option<&str>,
+    client_servers: Vec<ScopedMcpServerConfig>,
     runtime: Option<&Handle>,
     gate: &Arc<dyn ModeGate>,
     log: Arc<dyn SessionLog>,
@@ -47,6 +53,7 @@ pub(super) fn start_and_attach(
         workspace,
         trusted,
         env_servers,
+        client_servers,
         runtime,
         Arc::clone(gate),
         Arc::clone(&log),

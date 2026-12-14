@@ -307,6 +307,7 @@ fn scope_label(scope: McpConfigScope) -> &'static str {
         McpConfigScope::User => "user",
         McpConfigScope::Project => "project",
         McpConfigScope::Env => "env",
+        McpConfigScope::Client => "client",
     }
 }
 

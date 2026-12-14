@@ -20,6 +20,7 @@ mod hook_compose;
 mod lsp_setup;
 mod memory;
 pub mod multi_agent;
+mod options;
 mod recap;
 mod reloader;
 mod resume;
@@ -89,6 +90,7 @@ use houyicoder_memory::{
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_permission::{GuardedTool, ModeGate, RuleStore};
 use houyicoder_protocol::frontend::model::SpeedMode;
+use houyicoder_protocol::mcp::ScopedMcpServerConfig;
 use houyicoder_session::SessionStore;
 
 pub use houyicoder_provider::{ProviderFacts, ProviderResolution};
@@ -165,6 +167,9 @@ pub struct BuildRunnerOptions {
     /// on every non-ACP path, which leaves the sandbox as the bare platform
     /// session.
     pub client_fs: Option<ClientFsBridge>,
+    /// Tool servers the connected client named at session/new, merged over the
+    /// configured scopes by name before start. Empty on every non-ACP path.
+    pub client_mcp: Vec<ScopedMcpServerConfig>,
 }
 
 impl BuildRunnerOptions {
@@ -194,6 +199,7 @@ impl BuildRunnerOptions {
             runtime: None,
             session: None,
             client_fs: None,
+            client_mcp: Vec::new(),
         }
     }
 }
@@ -250,6 +256,7 @@ pub fn build_runner(options: BuildRunnerOptions) -> AssembledRunner {
         options.home,
         options.runtime,
         options.client_fs,
+        options.client_mcp,
     )
 }
 
@@ -283,6 +290,7 @@ pub(crate) fn assemble(
     home: Option<PathBuf>,
     runtime: Option<Handle>,
     client_fs: Option<ClientFsBridge>,
+    client_mcp: Vec<ScopedMcpServerConfig>,
 ) -> AssembledRunner {
     let model = model_selection.model;
     let ProviderResolution {
@@ -343,6 +351,7 @@ pub(crate) fn assemble(
         home.as_deref(),
         fences.workspace.as_deref(),
         env_servers.as_deref(),
+        client_mcp,
         runtime.as_ref(),
         &gate_dyn,
         Arc::clone(&store) as Arc<dyn SessionLog>,

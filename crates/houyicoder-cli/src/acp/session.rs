@@ -14,8 +14,10 @@ use houyicoder_core::agent::Runner;
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
 use houyicoder_permission::ModeGate;
 use houyicoder_protocol::acp_wire::AcpRequest;
+use houyicoder_protocol::acp_wire::McpServer;
 use houyicoder_protocol::acp_wire::NewSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
+use houyicoder_protocol::mcp::ScopedMcpServerConfig;
 use houyicoder_service::acp::adapter::AcpAdapter;
 use houyicoder_service::acp::adapter::SessionFacts;
 use houyicoder_service::acp::adapter::SessionView;
@@ -65,11 +67,13 @@ pub(crate) fn build_fresh_runner(
     workspace: Option<String>,
     model_override: Option<&str>,
     client_fs: Option<ClientFsBridge>,
+    client_mcp: Vec<ScopedMcpServerConfig>,
 ) -> AssembledRunner {
     let provider = resolve_provider(workspace.as_deref());
     let mut options = production_runner(workspace, provider, model_override.map(str::to_string));
     options.session = session;
     options.client_fs = client_fs;
+    options.client_mcp = client_mcp;
     // This entry assembles inside its own runtime's block_on, so the tool
     // servers start on that runtime rather than on a second pool.
     options.runtime = Handle::try_current().ok();
@@ -82,8 +86,9 @@ pub(crate) fn build_acp_session(
     workspace: Option<String>,
     model_override: Option<&str>,
     client_fs: Option<ClientFsBridge>,
+    client_mcp: Vec<ScopedMcpServerConfig>,
 ) -> Result<AcpSessionParts, Box<dyn Error>> {
-    let bundle = build_fresh_runner(None, workspace, model_override, client_fs);
+    let bundle = build_fresh_runner(None, workspace, model_override, client_fs, client_mcp);
     let lease = SessionLock::acquire(&bundle.session.to_string(), &session_log_root())?;
     // A fresh session's binding moves the context onto the workspace the
     // client names when session/new runs, so finish installs the binding and
@@ -234,6 +239,48 @@ pub(crate) fn workspace_for(
     }))
 }
 
+/// The external tool servers the client named on this request. Both session
+/// creation and load carry the same field, so one extractor serves both. A
+/// present-but-invalid list is an error rather than a silent empty result:
+/// the client asked for servers, so dropping them without a word hides a
+/// problem the client can fix. Absence yields an empty list, the common case.
+///
+/// The list is bounded because each entry becomes a supervised child the host
+/// launches on the client's word, and an empty name cannot be referenced by a
+/// later call, so it is dropped rather than mounted under the empty key.
+pub(crate) fn client_servers(request: &AcpRequest) -> Result<Vec<ScopedMcpServerConfig>, String> {
+    const MAX_CLIENT_SERVERS: usize = 32;
+    let Some(params) = request.params.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let Some(raw) = params.get("mcpServers") else {
+        return Ok(Vec::new());
+    };
+    if raw.is_null() {
+        return Ok(Vec::new());
+    }
+    let servers: Vec<McpServer> =
+        serde_json::from_value(raw.clone()).map_err(|e| format!("bad mcpServers: {e}"))?;
+    if servers.len() > MAX_CLIENT_SERVERS {
+        return Err(format!(
+            "too many mcpServers: {} exceeds the limit of {MAX_CLIENT_SERVERS}",
+            servers.len()
+        ));
+    }
+    Ok(servers
+        .into_iter()
+        .map(McpServer::into_scoped)
+        .filter(|server| {
+            if server.name.is_empty() {
+                tracing::warn!("dropping an mcpServers entry with an empty name");
+                false
+            } else {
+                true
+            }
+        })
+        .collect())
+}
+
 /// Release one session's resources in teardown order. The runner is
 /// aborted first so an active turn stops, then its background work,
 /// children, and external servers are joined concurrently, and the lock
@@ -260,3 +307,6 @@ pub(crate) async fn shutdown_parts(parts: AcpSessionParts) {
     tokio::join!(join_children, join_dreams, mcp_shutdown, lsp_shutdown);
     drop(parts.lease);
 }
+
+#[cfg(test)]
+mod tests;

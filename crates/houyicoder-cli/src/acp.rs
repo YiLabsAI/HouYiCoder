@@ -47,6 +47,7 @@ use crate::session::lock::SessionLock;
 use self::session::AcpSessionParts;
 use self::session::build_acp_session;
 use self::session::build_fresh_runner;
+use self::session::client_servers;
 use self::session::finish_acp_session;
 use self::session::shutdown_parts;
 use self::session::workspace_for;
@@ -62,6 +63,10 @@ const LOAD_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Run the ACP server over stdin and stdout until the client closes the
 /// stream.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request dispatch loop; each arm is a distinct method and a split would scatter the routing"
+)]
 pub(crate) fn run_acp_stdio(
     project: Option<String>,
     model_override: Option<String>,
@@ -115,19 +120,35 @@ pub(crate) fn run_acp_stdio(
                     } else {
                         (None, None)
                     };
-                    let parts =
-                        match build_acp_session(workspace, model_override.as_deref(), client_fs) {
-                            Ok(parts) => parts,
-                            Err(e) => {
-                                let response = AcpResponse::err(
-                                    request.id.clone(),
-                                    AcpErrorCode::InternalError,
-                                    format!("{e}"),
-                                );
-                                send_acp_frame(&mut pump, &response).await?;
-                                continue;
-                            }
-                        };
+                    let client_mcp = match client_servers(&request) {
+                        Ok(servers) => servers,
+                        Err(message) => {
+                            let response = AcpResponse::err(
+                                request.id.clone(),
+                                AcpErrorCode::InvalidParams,
+                                message,
+                            );
+                            send_acp_frame(&mut pump, &response).await?;
+                            continue;
+                        }
+                    };
+                    let parts = match build_acp_session(
+                        workspace,
+                        model_override.as_deref(),
+                        client_fs,
+                        client_mcp,
+                    ) {
+                        Ok(parts) => parts,
+                        Err(e) => {
+                            let response = AcpResponse::err(
+                                request.id.clone(),
+                                AcpErrorCode::InternalError,
+                                format!("{e}"),
+                            );
+                            send_acp_frame(&mut pump, &response).await?;
+                            continue;
+                        }
+                    };
                     // Answer session/new through the same binding the server
                     // will use, so the id and modes the client receives are
                     // the ones the running session drives.
@@ -185,6 +206,10 @@ pub(crate) fn run_acp_stdio(
 /// disk, replays history, serves the session to its end, and returns true so
 /// the caller ends the connection. Any failure replies an error and returns
 /// false, leaving the loop able to open a new session instead.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered request path: parse, lock, build, serve; a split would separate steps that must stay in order"
+)]
 async fn handle_load_stdio(
     pump: &mut AcpDuplexPump,
     request: &AcpRequest,
@@ -258,6 +283,13 @@ async fn handle_load_stdio(
     };
     let assembled = if dir.join(LOG_FILE).exists() {
         let project_opt = cwd.clone();
+        let client_mcp = match client_servers(request) {
+            Ok(servers) => servers,
+            Err(message) => {
+                drop(lease);
+                return refuse(pump, request, AcpErrorCode::InvalidParams, message).await;
+            }
+        };
         match block_in_place(|| {
             build_runner_for_resume_sid(
                 sid,
@@ -266,6 +298,7 @@ async fn handle_load_stdio(
                 Some(Arc::new(build_rule_store(None))),
                 resolve_provider(cwd.as_deref()),
                 client_fs,
+                client_mcp,
             )
         }) {
             Ok(resumed) => resumed.assembled,
@@ -275,7 +308,20 @@ async fn handle_load_stdio(
             }
         }
     } else {
-        build_fresh_runner(Some(sid), cwd.clone(), model_override, client_fs)
+        let client_mcp = match client_servers(request) {
+            Ok(servers) => servers,
+            Err(message) => {
+                drop(lease);
+                return refuse(pump, request, AcpErrorCode::InvalidParams, message).await;
+            }
+        };
+        build_fresh_runner(
+            Some(sid),
+            cwd.clone(),
+            model_override,
+            client_fs,
+            client_mcp,
+        )
     };
     let parts = finish_acp_session(assembled, lease, cwd, additional);
     let mut server = AcpServer::new(

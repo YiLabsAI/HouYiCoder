@@ -30,6 +30,7 @@ pub(crate) fn build_bundle_for_resume_sid(
             Some(rule_store),
             provider,
             None,
+            Vec::new(),
         )
     })?;
     Ok(crate::assemble_bundle(

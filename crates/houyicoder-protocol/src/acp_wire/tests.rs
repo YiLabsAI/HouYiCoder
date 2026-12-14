@@ -3,6 +3,8 @@
 use super::*;
 use crate::acpx::AcpxCapabilities;
 use crate::frontend::run::StopReason;
+use crate::mcp::McpConfigScope;
+use crate::mcp::McpTransportKind;
 use serde_json::Map;
 
 #[test]
@@ -245,4 +247,89 @@ fn test_load_response_reads_legacy() {
         Some("manual")
     );
     assert_eq!(back.config_options.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
+fn test_stdio_server_maps() {
+    let request: NewSessionRequest = serde_json::from_value(serde_json::json!({
+        "cwd": "/proj",
+        "mcpServers": [{
+            "name": "docs",
+            "command": "mcp-docs",
+            "args": ["--root", "site"],
+            "env": [{ "name": "TOKEN", "value": "t" }]
+        }]
+    }))
+    .expect("a stdio server entry decodes");
+    let scoped = request
+        .mcp_servers
+        .into_iter()
+        .next()
+        .unwrap()
+        .into_scoped();
+    assert_eq!(scoped.name, "docs");
+    assert_eq!(scoped.scope, McpConfigScope::Client);
+    assert!(!scoped.disabled);
+    assert_eq!(scoped.transport.endpoint, "mcp-docs");
+    assert_eq!(scoped.transport.arguments, ["--root", "site"]);
+    assert_eq!(
+        scoped
+            .transport
+            .environment
+            .get("TOKEN")
+            .map(String::as_str),
+        Some("t")
+    );
+}
+
+#[test]
+fn test_http_server_maps() {
+    let request: NewSessionRequest = serde_json::from_value(serde_json::json!({
+        "cwd": "/proj",
+        "mcpServers": [{
+            "type": "http",
+            "name": "remote",
+            "url": "https://mcp.example/v1",
+            "headers": [{ "name": "Authorization", "value": "Bearer x" }]
+        }]
+    }))
+    .expect("an http server entry decodes");
+    let scoped = request
+        .mcp_servers
+        .into_iter()
+        .next()
+        .unwrap()
+        .into_scoped();
+    assert_eq!(scoped.name, "remote");
+    assert_eq!(scoped.transport.endpoint, "https://mcp.example/v1");
+    assert_eq!(
+        scoped
+            .transport
+            .headers
+            .get("Authorization")
+            .map(String::as_str),
+        Some("Bearer x")
+    );
+}
+
+#[test]
+fn test_sse_server_maps() {
+    let request: NewSessionRequest = serde_json::from_value(serde_json::json!({
+        "cwd": "/proj",
+        "mcpServers": [{
+            "type": "sse",
+            "name": "stream",
+            "url": "https://sse.example/v1"
+        }]
+    }))
+    .expect("an sse server entry decodes");
+    let scoped = request
+        .mcp_servers
+        .into_iter()
+        .next()
+        .unwrap()
+        .into_scoped();
+    assert_eq!(scoped.name, "stream");
+    assert_eq!(scoped.transport.endpoint, "https://sse.example/v1");
+    assert_eq!(scoped.transport.kind, McpTransportKind::Http);
 }

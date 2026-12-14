@@ -98,6 +98,7 @@ async fn test_settings_entry_starts_runtime() {
         None,
         true,
         None,
+        Vec::new(),
         Some(&Handle::current()),
         auto_gate(),
         session_log(),
@@ -145,6 +146,7 @@ async fn test_untrusted_project_server_disabled() {
         Some(&workspace),
         false,
         None,
+        Vec::new(),
         Some(&Handle::current()),
         auto_gate(),
         session_log(),
@@ -166,4 +168,42 @@ async fn test_untrusted_project_server_disabled() {
     assert!(runtime.source.names().is_empty());
     runtime.manager.shutdown().await;
     drop(fs::remove_dir_all(&root));
+}
+
+fn client(name: &str) -> ScopedMcpServerConfig {
+    ScopedMcpServerConfig::from_client(name, McpTransportConfig::http("http://client.example"))
+}
+
+fn configured(name: &str) -> ScopedMcpServerConfig {
+    let mut server =
+        ScopedMcpServerConfig::from_client(name, McpTransportConfig::stdio("run", Vec::new()));
+    server.scope = McpConfigScope::User;
+    server
+}
+
+#[test]
+fn test_merge_prefers_client() {
+    let merged = merge_client_servers(
+        vec![configured("alpha"), configured("beta")],
+        vec![client("beta"), client("gamma")],
+    );
+    let names: Vec<&str> = merged.iter().map(|server| server.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "beta", "gamma"]);
+    let beta = merged.iter().find(|server| server.name == "beta").unwrap();
+    assert_eq!(
+        beta.scope,
+        McpConfigScope::Client,
+        "the client entry wins the name collision"
+    );
+    assert_eq!(
+        beta.transport.endpoint, "http://client.example",
+        "the winning entry carries the client's endpoint, not the configured one"
+    );
+}
+
+#[test]
+fn test_merge_keeps_configured() {
+    let merged = merge_client_servers(vec![configured("solo")], Vec::new());
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].scope, McpConfigScope::User);
 }

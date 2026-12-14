@@ -20,6 +20,10 @@ pub enum McpConfigScope {
     Project,
     /// The environment variable a caller passes servers through.
     Env,
+    /// A server the connected client named for this session only. It carries
+    /// the client's explicit request, so it is never subject to workspace
+    /// trust and its entries win a name collision with the configured scopes.
+    Client,
 }
 
 /// How one server is reached: a child process over standard streams, or a
@@ -162,6 +166,21 @@ pub struct ScopedMcpServerConfig {
     /// How long one tool call on this server may run before it is cancelled.
     #[serde(default = "default_tool_timeout_ms")]
     pub tool_timeout_ms: u64,
+}
+
+impl ScopedMcpServerConfig {
+    /// A server the connected client named for this session. It is enabled,
+    /// carries the client scope, and takes the default call timeout: the
+    /// client named a live endpoint, so it needs no further approval to run.
+    pub fn from_client(name: impl Into<String>, transport: McpTransportConfig) -> Self {
+        Self {
+            name: name.into(),
+            scope: McpConfigScope::Client,
+            transport,
+            disabled: false,
+            tool_timeout_ms: default_tool_timeout_ms(),
+        }
+    }
 }
 
 /// The behavior hints the MCP specification lets a server attach to a tool.

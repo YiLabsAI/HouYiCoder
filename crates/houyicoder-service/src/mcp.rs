@@ -21,6 +21,7 @@ pub(crate) use resources::{
 };
 pub use tools::McpToolSource;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::path::Path;
 use std::path::PathBuf;
@@ -31,6 +32,7 @@ use houyicoder_api::session::SessionLog;
 use houyicoder_config::resolve_scoped_mcp_servers;
 use houyicoder_permission::ModeGate;
 use houyicoder_platform::tls::install_tls_provider;
+use houyicoder_protocol::mcp::McpConfigScope;
 use houyicoder_protocol::mcp::ScopedMcpServerConfig;
 use tokio::runtime::Handle;
 
@@ -52,11 +54,16 @@ pub struct McpRuntime {
 /// trust answer meet: the resolver merges the scopes, disables an untrusted
 /// workspace's project servers before anything is expanded, and the manager
 /// is told what to start.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the settings, environment, client list, and runtime are independent inputs"
+)]
 pub fn start_servers(
     settings_path: &Path,
     workspace: Option<&Path>,
     trusted: bool,
     env_raw: Option<&str>,
+    client_servers: Vec<ScopedMcpServerConfig>,
     handle: Option<&Handle>,
     gate: Arc<dyn ModeGate>,
     log: Arc<dyn SessionLog>,
@@ -64,7 +71,9 @@ pub fn start_servers(
     // A value a server entry references through ${VAR} is read here rather
     // than at the entry: the expansion contract names the process env.
     let lookup = |name: &str| env::var(name).ok();
-    let servers = resolve_scoped_mcp_servers(settings_path, workspace, env_raw, trusted, &lookup);
+    let configured =
+        resolve_scoped_mcp_servers(settings_path, workspace, env_raw, trusted, &lookup);
+    let servers = merge_client_servers(configured, client_servers);
     let Some(handle) = handle else {
         if !servers.is_empty() {
             tracing::warn!(
@@ -76,6 +85,37 @@ pub fn start_servers(
         return None;
     };
     start_resolved(handle, servers, trusted, workspace, gate, log)
+}
+
+/// Fold the servers the connected client named into the configured list. A
+/// client entry replaces a configured one of the same name: the client named
+/// a live endpoint for this session, so it is the one that should run. The
+/// result is ordered by name so two assemblies over the same inputs launch
+/// the same sequence.
+fn merge_client_servers(
+    configured: Vec<ScopedMcpServerConfig>,
+    client_servers: Vec<ScopedMcpServerConfig>,
+) -> Vec<ScopedMcpServerConfig> {
+    if client_servers.is_empty() {
+        return configured;
+    }
+    let mut by_name: BTreeMap<String, ScopedMcpServerConfig> = configured
+        .into_iter()
+        .map(|server| (server.name.clone(), server))
+        .collect();
+    for server in client_servers {
+        if by_name
+            .get(&server.name)
+            .is_some_and(|prior| prior.scope == McpConfigScope::Client)
+        {
+            tracing::warn!(
+                server = %server.name,
+                "client named a duplicate tool server; the later entry wins"
+            );
+        }
+        by_name.insert(server.name.clone(), server);
+    }
+    by_name.into_values().collect()
 }
 
 /// Start a runtime over an already resolved server list, or None when the

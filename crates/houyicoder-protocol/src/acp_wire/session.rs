@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::Meta;
+use crate::mcp::{McpTransportConfig, ScopedMcpServerConfig};
 
 /// One header an HTTP or SSE MCP server is reached with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +72,38 @@ pub enum McpServer {
     Sse(McpServerSse),
     #[serde(untagged)]
     Stdio(McpServerStdio),
+}
+
+impl McpServer {
+    /// Resolve this entry into the manager's server config. The client names
+    /// a live endpoint the host connects to, so the entry is enabled and
+    /// scoped to the connection: an Sse entry shares the streamable-HTTP
+    /// transport the manager speaks, and a Stdio entry carries its command,
+    /// arguments, and environment.
+    pub fn into_scoped(self) -> ScopedMcpServerConfig {
+        let (name, transport) = match self {
+            McpServer::Http(http) => {
+                let mut transport = McpTransportConfig::http(http.url);
+                transport.headers = http
+                    .headers
+                    .into_iter()
+                    .map(|h| (h.name, h.value))
+                    .collect();
+                (http.name, transport)
+            }
+            McpServer::Sse(sse) => {
+                let mut transport = McpTransportConfig::http(sse.url);
+                transport.headers = sse.headers.into_iter().map(|h| (h.name, h.value)).collect();
+                (sse.name, transport)
+            }
+            McpServer::Stdio(stdio) => {
+                let mut transport = McpTransportConfig::stdio(stdio.command, stdio.args);
+                transport.environment = stdio.env.into_iter().map(|e| (e.name, e.value)).collect();
+                (stdio.name, transport)
+            }
+        };
+        ScopedMcpServerConfig::from_client(name, transport)
+    }
 }
 
 /// Create a session: the client pins the working directory, extra workspace
