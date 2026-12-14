@@ -48,6 +48,12 @@ pub struct ClientCapabilities {
     pub fs: FileSystemCapabilities,
     #[serde(default)]
     pub terminal: bool,
+    /// The client can render a child agent as its own clickable thread and
+    /// consults the child's own session stream. When false, the agent keeps a
+    /// child's progress on the delegating card and never sends a subagent
+    /// announcement.
+    #[serde(default)]
+    pub subagents: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
     pub meta: Option<Meta>,
 }

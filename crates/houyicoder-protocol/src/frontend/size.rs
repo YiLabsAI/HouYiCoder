@@ -51,6 +51,12 @@ impl SessionUpdate {
             SessionUpdate::ConfigOptionUpdate(update) => options_bytes(update),
             SessionUpdate::SessionInfoUpdate(update) => info_bytes(update),
             SessionUpdate::UsageUpdate(update) => meta_bytes(update.meta.as_ref()),
+            SessionUpdate::SubagentUpdate(update) => {
+                update.session_id.len()
+                    + update.title.len()
+                    + update.cwd.as_deref().map_or(0, str::len)
+                    + update.parent_call.len()
+            }
         }
     }
 }

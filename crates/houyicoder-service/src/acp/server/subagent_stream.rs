@@ -14,7 +14,8 @@ use houyicoder_core::agent::multi_agent::bus_types::{
 use houyicoder_protocol::frontend::completion::CompletionStatus;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::session_update::{
-    SessionUpdate, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    SessionUpdate, SubagentUpdate, ToolCallContent, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields,
 };
 
 use super::progress::ToolProgressThrottle;
@@ -41,6 +42,8 @@ pub(super) fn subscribe_topics(
 pub(super) struct SubagentStatus {
     /// The parent tool call the child was delegated from.
     pub(super) parent_call: String,
+    /// The child agent's own id, the key for its thread.
+    pub(super) child_session_id: String,
     /// The child's role title, naming the role and the job it was asked to do.
     pub(super) title: String,
     /// Turns the child has finished.
@@ -71,6 +74,7 @@ impl SubagentStatus {
         }
         Some(Self {
             parent_call: child.parent_call.clone(),
+            child_session_id: child.agent_id.clone(),
             title: role_title(child),
             turn,
             tokens,
@@ -91,6 +95,7 @@ impl SubagentStatus {
         }
         Some(Self {
             parent_call: child.parent_call.clone(),
+            child_session_id: child.agent_id.clone(),
             title: role_title(child),
             turn: 0,
             tokens: 0,
@@ -128,6 +133,17 @@ impl SubagentStatus {
                     content: ContentBlock::Text { text: body },
                 }]),
         ))
+    }
+
+    /// The announcement a client that declared subagents support turns into a
+    /// thread: the child id, its role title, and the parent call it came from.
+    pub(super) fn to_announcement(&self) -> SessionUpdate {
+        SessionUpdate::SubagentUpdate(SubagentUpdate {
+            session_id: self.child_session_id.clone(),
+            title: self.title.clone(),
+            cwd: None,
+            parent_call: self.parent_call.clone(),
+        })
     }
 }
 
@@ -173,14 +189,22 @@ fn role_title(child: &ChildDescriptor) -> String {
 pub(super) struct SubagentStream {
     throttle: ToolProgressThrottle,
     completed: HashSet<String>,
+    /// Whether the client declared it renders child threads, so a child is
+    /// announced once before its card updates. False keeps the card-only path.
+    subagents: bool,
+    /// Child ids already announced, so the thread is opened once per child.
+    announced: HashSet<String>,
 }
 
 impl SubagentStream {
-    /// Build a stream with the standard throttle.
-    pub(super) fn new() -> Self {
+    /// Build a stream with the standard throttle and the client's declared
+    /// subagent support.
+    pub(super) fn new(subagents: bool) -> Self {
         Self {
             throttle: ToolProgressThrottle::new(),
             completed: HashSet::new(),
+            subagents,
+            announced: HashSet::new(),
         }
     }
 
@@ -223,6 +247,12 @@ impl SubagentStream {
             }
             _ => return None,
         };
+        // A client that renders child threads is told about the child once, as
+        // an announcement, before its first card update. A client that does not
+        // is never sent one.
+        if self.subagents && self.announced.insert(status.child_session_id.clone()) {
+            return Some(status.to_announcement());
+        }
         Some(status.to_update())
     }
 
@@ -231,6 +261,7 @@ impl SubagentStream {
     pub(super) fn reset(&mut self) {
         self.throttle.reset();
         self.completed.clear();
+        self.announced.clear();
     }
 }
 
@@ -245,11 +276,12 @@ pub(super) struct SubagentFeed {
 }
 
 impl SubagentFeed {
-    /// Subscribe to both child-status topics on the given bus.
-    pub(super) fn subscribe(bus: &Arc<AgentBus>) -> Self {
+    /// Subscribe to both child-status topics on the given bus, gating the
+    /// thread announcement on the client's declared subagent support.
+    pub(super) fn subscribe(bus: &Arc<AgentBus>, subagents: bool) -> Self {
         let (progress, completed) = subscribe_topics(bus);
         Self {
-            stream: SubagentStream::new(),
+            stream: SubagentStream::new(subagents),
             progress,
             completed,
         }

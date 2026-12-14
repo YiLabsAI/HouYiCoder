@@ -186,6 +186,9 @@ pub struct AcpServer {
     /// and other extension notifications ride the acpx channel beside the
     /// standard session/update stream.
     client_acpx: bool,
+    /// Whether the client declared it renders child agents as their own
+    /// threads. When false, no subagent announcement is ever sent.
+    client_subagents: bool,
     /// Translations of child bus status into parent tool-call updates, and the
     /// subscriptions those statuses arrive on. Present only when a bus exists,
     /// since a single-agent run spawns no child to report.
@@ -235,6 +238,7 @@ impl AcpServer {
             cancel_requested: AtomicBool::new(false),
             active_prompt: None,
             client_acpx: false,
+            client_subagents: false,
             subagent: None,
             client_fs_rx: None,
         }
@@ -257,8 +261,18 @@ impl AcpServer {
     /// ACP approval flow, and subscribe the parent card to the child status
     /// stream. None on the single-agent path.
     pub fn with_bus(mut self, bus: Option<Arc<AgentBus>>) -> Self {
-        self.subagent = bus.as_ref().map(SubagentFeed::subscribe);
+        let subagents = self.client_subagents;
+        self.subagent = bus
+            .as_ref()
+            .map(|bus| SubagentFeed::subscribe(bus, subagents));
         self.bus = bus;
+        self
+    }
+
+    /// Record whether the client declared subagent thread support, so the child
+    /// feed announces a child only to a client that can render it.
+    pub fn with_client_subagents(mut self, enabled: bool) -> Self {
+        self.client_subagents = enabled;
         self
     }
 

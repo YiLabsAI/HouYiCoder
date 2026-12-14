@@ -13,13 +13,13 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use super::fork::open_fork_session;
 use houyicoder_context::SessionId;
 use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, session_dir};
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
 use houyicoder_protocol::acp_wire::CloseSessionRequest;
-use houyicoder_protocol::acp_wire::ForkSessionRequest;
 use houyicoder_protocol::acp_wire::InitializeRequest;
 use houyicoder_protocol::acp_wire::LoadSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
@@ -33,7 +33,6 @@ use houyicoder_service::acp::registry::NextEvent;
 use houyicoder_service::acp::registry::SessionRegistry;
 use houyicoder_service::acp::server::AcpServer;
 use houyicoder_service::acp::server::ClientFsReceiver;
-use houyicoder_service::composition::build_runner_for_fork;
 use houyicoder_service::composition::build_runner_for_resume_sid;
 use houyicoder_service::composition::resolve_provider;
 use houyicoder_service::composition::session_log_root;
@@ -87,6 +86,7 @@ pub(super) async fn serve(
         .with_load_session(true)
         .with_catalog(Arc::clone(&catalog));
     let mut fs_caps = ClientFsCaps::default();
+    let mut client_subagents = false;
     let mut registry = SessionRegistry::new();
     let mut live: HashMap<SessionId, AcpSessionParts> = HashMap::new();
     let mut fatal: Option<Box<dyn Error>> = None;
@@ -105,6 +105,7 @@ pub(super) async fn serve(
                     project.as_deref(),
                     model_override.as_deref(),
                     fs_caps,
+                    client_subagents,
                 )
                 .await?
                 {
@@ -130,11 +131,13 @@ pub(super) async fn serve(
                     project.as_deref(),
                     model_override.as_deref(),
                     fs_caps,
+                    client_subagents,
                 )
                 .await?;
             }
             NextEvent::Frame(InboundFrame::Request(req)) if req.method == "initialize" => {
                 fs_caps = ClientFsCaps::from_params(req.params.as_ref());
+                client_subagents = subagents_from_params(req.params.as_ref());
                 let response = handshake.handle(&req).await;
                 send_acp_frame(&mut pump, &response).await?;
             }
@@ -227,87 +230,6 @@ async fn close_named_session(
     Ok(())
 }
 
-/// Build and reply to one session/fork: seed a fresh session from a stored
-/// source, bind it to the client, and reply with the new session id.
-async fn open_fork_session(
-    pump: &mut AcpDuplexPump,
-    frame: &InboundFrame,
-    fs_caps: ClientFsCaps,
-) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
-    let InboundFrame::Request(request) = frame else {
-        return Ok(None);
-    };
-    let Some(params) = decode_request::<ForkSessionRequest>(pump, request).await? else {
-        return Ok(None);
-    };
-    let Some(source) = SessionId::from_display_string(&params.session_id) else {
-        reply_err(
-            pump,
-            request,
-            AcpErrorCode::InvalidParams,
-            "bad session id".into(),
-        )
-        .await?;
-        return Ok(None);
-    };
-    let root = session_log_root();
-    let cwd = Some(params.cwd.clone());
-    let additional = params.additional_directories.clone();
-    let (client_fs, fs_rx) = fs_bridge(fs_caps);
-    let client_mcp = match client_servers(request) {
-        Ok(servers) => servers,
-        Err(message) => {
-            reply_err(pump, request, AcpErrorCode::InvalidParams, message).await?;
-            return Ok(None);
-        }
-    };
-    let resumed = match block_in_place(|| {
-        build_runner_for_fork(
-            source,
-            &root,
-            cwd.clone(),
-            Some(Arc::new(build_rule_store(None))),
-            resolve_provider(cwd.as_deref()),
-            client_fs,
-            client_mcp,
-        )
-    }) {
-        Ok(resumed) => resumed,
-        Err(e) => {
-            reply_err(
-                pump,
-                request,
-                AcpErrorCode::ResourceNotFound,
-                format!("{e}"),
-            )
-            .await?;
-            return Ok(None);
-        }
-    };
-    let new_sid = resumed.assembled.session;
-    let lease = match acquire_load_lock(new_sid, &root).await {
-        Ok(lease) => lease,
-        Err(message) => {
-            reply_err(pump, request, AcpErrorCode::InternalError, message).await?;
-            return Ok(None);
-        }
-    };
-    let parts = finish_acp_session(resumed.assembled, lease, cwd, additional);
-    let id = parts.session;
-    let mut server = build_server(&parts, fs_rx);
-    let response = AcpResponse::ok(
-        request.id.clone(),
-        serde_json::json!({ "sessionId": id.to_string() }),
-    );
-    send_acp_frame(pump, &response).await?;
-    if let Err(e) = server.push_available_commands(pump).await {
-        shutdown_parts(parts).await;
-        return Err(Box::new(e));
-    }
-    fire_after_bundle(id);
-    Ok(Some((id, parts, server)))
-}
-
 /// Build and reply to one session/new, registering nothing yet. Returns the
 /// fresh session's id, parts, and server, or None when a build step replied an
 /// error and the connection should keep serving. A send failure is fatal.
@@ -317,6 +239,7 @@ async fn open_new_session(
     project: Option<&str>,
     model_override: Option<&str>,
     fs_caps: ClientFsCaps,
+    client_subagents: bool,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let workspace = match workspace_for(req, project) {
         Ok(workspace) => workspace,
@@ -341,7 +264,7 @@ async fn open_new_session(
         }
     };
     let id = parts.session;
-    let mut server = build_server(&parts, fs_rx);
+    let mut server = build_server(&parts, fs_rx, client_subagents);
     // Answer through the same binding the server will use, so the id and modes
     // the client receives are the ones the running session drives.
     let reply = parts.adapter.handle(req).await;
@@ -369,6 +292,7 @@ async fn open_load_session(
     project: Option<&str>,
     model_override: Option<&str>,
     fs_caps: ClientFsCaps,
+    client_subagents: bool,
     replay: bool,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let InboundFrame::Request(request) = frame else {
@@ -430,7 +354,7 @@ async fn open_load_session(
     };
     let parts = finish_acp_session(assembled, lease, cwd, additional);
     let id = parts.session;
-    let mut server = build_server(&parts, fs_rx);
+    let mut server = build_server(&parts, fs_rx, client_subagents);
     // A load replays history and replies to the load before the session joins
     // the registry, so every session/update the client receives precedes the
     // reply it waits on. A resume binds the same way but replays nothing, so it
@@ -512,7 +436,11 @@ async fn match_load_target(
 
 /// The ACP server for one session, wired to that session's event stream, model
 /// options, background bus, and delegated file channel.
-fn build_server(parts: &AcpSessionParts, fs_rx: Option<ClientFsReceiver>) -> AcpServer {
+pub(crate) fn build_server(
+    parts: &AcpSessionParts,
+    fs_rx: Option<ClientFsReceiver>,
+    client_subagents: bool,
+) -> AcpServer {
     AcpServer::new(
         Arc::clone(&parts.adapter),
         Arc::clone(&parts.runner),
@@ -521,6 +449,7 @@ fn build_server(parts: &AcpSessionParts, fs_rx: Option<ClientFsReceiver>) -> Acp
     )
     .with_events(parts.events.subscribe())
     .with_model_options(parts.model_options.clone())
+    .with_client_subagents(client_subagents)
     .with_bus(parts.bus.clone())
     .with_client_fs(fs_rx)
 }
@@ -528,7 +457,9 @@ fn build_server(parts: &AcpSessionParts, fs_rx: Option<ClientFsReceiver>) -> Acp
 /// The delegated file channel for a client with filesystem capability. A client
 /// that declares neither keeps every file call on the sandbox, so it gets no
 /// bridge.
-fn fs_bridge(fs_caps: ClientFsCaps) -> (Option<ClientFsBridge>, Option<ClientFsReceiver>) {
+pub(crate) fn fs_bridge(
+    fs_caps: ClientFsCaps,
+) -> (Option<ClientFsBridge>, Option<ClientFsReceiver>) {
     if fs_caps.any() {
         let (bridge, rx) =
             ClientFsBridge::channel(16, fs_caps.read_text_file, fs_caps.write_text_file);
@@ -539,7 +470,7 @@ fn fs_bridge(fs_caps: ClientFsCaps) -> (Option<ClientFsBridge>, Option<ClientFsR
 }
 
 /// Reply an error to a request. A send failure is fatal to the connection.
-async fn reply_err(
+pub(crate) async fn reply_err(
     pump: &mut AcpDuplexPump,
     request: &AcpRequest,
     code: AcpErrorCode,
@@ -552,6 +483,9 @@ async fn reply_err(
 /// Dispatch one attach request: a load replays a stored session on a fresh or
 /// live server, a resume continues one without replay, and a fork seeds a new
 /// session from a stored source. Each registers the session it builds.
+// The dispatcher threads the loop's routing state straight through; the
+// alternative is a bag struct that only this one call site would ever read.
+#[allow(clippy::too_many_arguments)]
 async fn attach_session(
     pump: &mut AcpDuplexPump,
     registry: &mut SessionRegistry,
@@ -560,6 +494,7 @@ async fn attach_session(
     project: Option<&str>,
     model_override: Option<&str>,
     fs_caps: ClientFsCaps,
+    client_subagents: bool,
 ) -> Result<(), Box<dyn Error>> {
     let InboundFrame::Request(request) = &frame else {
         return Ok(());
@@ -582,15 +517,25 @@ async fn attach_session(
                 }
                 return Ok(());
             }
-            if let Some((id, parts, server)) =
-                open_load_session(pump, &frame, project, model_override, fs_caps, replay).await?
+            if let Some((id, parts, server)) = open_load_session(
+                pump,
+                &frame,
+                project,
+                model_override,
+                fs_caps,
+                client_subagents,
+                replay,
+            )
+            .await?
             {
                 live.insert(id, parts);
                 registry.register(server);
             }
         }
         "session/fork" => {
-            if let Some((id, parts, server)) = open_fork_session(pump, &frame, fs_caps).await? {
+            if let Some((id, parts, server)) =
+                open_fork_session(pump, &frame, fs_caps, client_subagents).await?
+            {
                 live.insert(id, parts);
                 registry.register(server);
             }
@@ -601,7 +546,7 @@ async fn attach_session(
 }
 
 /// Decode a request's params as T, or reply invalid params and report None.
-async fn decode_request<T: DeserializeOwned>(
+pub(crate) async fn decode_request<T: DeserializeOwned>(
     pump: &mut AcpDuplexPump,
     request: &AcpRequest,
 ) -> Result<Option<T>, Box<dyn Error>> {
@@ -629,7 +574,7 @@ async fn decode_request<T: DeserializeOwned>(
 /// and releases the lock within the budget). A session a live detached process
 /// owns has no such handoff, so it is refused at once rather than retried.
 /// Returns the lock or the refusal message.
-async fn acquire_load_lock(sid: SessionId, root: &Path) -> Result<SessionLock, String> {
+pub(crate) async fn acquire_load_lock(sid: SessionId, root: &Path) -> Result<SessionLock, String> {
     if detach::is_session_live(&sid.to_string()) {
         // A detached process owns this session with no reload handoff coming.
         // Take the lock if it is somehow free; otherwise report the admission
@@ -679,7 +624,7 @@ fn request_session(frame: &InboundFrame) -> Option<SessionId> {
 }
 
 /// Write one reply frame to the client.
-async fn send_acp_frame(
+pub(crate) async fn send_acp_frame(
     pump: &mut AcpDuplexPump,
     response: &AcpResponse,
 ) -> Result<(), Box<dyn Error>> {
@@ -692,7 +637,7 @@ async fn send_acp_frame(
 /// client gets text reads of its unsaved buffer and text writes into its
 /// buffer; one that declares neither keeps every file call on the sandbox.
 #[derive(Default, Clone, Copy)]
-struct ClientFsCaps {
+pub(crate) struct ClientFsCaps {
     read_text_file: bool,
     write_text_file: bool,
 }
@@ -717,4 +662,16 @@ impl ClientFsCaps {
     fn any(&self) -> bool {
         self.read_text_file || self.write_text_file
     }
+}
+
+/// Whether the client declared it renders child agents as their own threads,
+/// read from the initialize request. Absent or malformed params mean no, so a
+/// client that did not ask is never sent a subagent announcement.
+fn subagents_from_params(params: Option<&serde_json::Value>) -> bool {
+    let Ok(request) =
+        serde_json::from_value::<InitializeRequest>(params.cloned().unwrap_or_default())
+    else {
+        return false;
+    };
+    request.client_capabilities.subagents
 }

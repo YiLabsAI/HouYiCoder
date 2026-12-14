@@ -50,7 +50,7 @@ fn update_status(update: &SessionUpdate) -> ToolCallStatus {
 
 #[test]
 fn test_progress_renders_role_title() {
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let msg = progress(child("s1", "explore", "find the cache", "call_a"), 1, 120);
     let update = stream.render(msg, Instant::now()).expect("renders");
     let body = update_text(&update);
@@ -63,7 +63,7 @@ fn test_progress_renders_role_title() {
 
 #[test]
 fn test_progress_throttled_within_window() {
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let base = Instant::now();
     let first = stream.render(
         progress(child("s1", "explore", "job", "call_a"), 1, 10),
@@ -84,7 +84,7 @@ fn test_progress_throttled_within_window() {
 
 #[test]
 fn test_completion_bypasses_throttle() {
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let base = Instant::now();
     stream
         .render(
@@ -110,7 +110,7 @@ fn test_completion_bypasses_throttle() {
 fn test_failed_child_status_failed() {
     // A child that fails must not paint green on the parent card. The status
     // field is what a client keys on, not the body text.
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let done = BusMessage::Completed {
         child: child("s1", "review", "job", "call_a"),
         status: CompletionStatus::Failed,
@@ -129,7 +129,7 @@ fn test_failed_child_status_failed() {
 fn test_stopped_child_status_failed() {
     // A child stopped from outside did not finish its work, so the card reads
     // failed even though the body says it was stopped.
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let done = BusMessage::Completed {
         child: child("s1", "review", "job", "call_a"),
         status: CompletionStatus::Killed,
@@ -146,7 +146,7 @@ fn test_stopped_child_status_failed() {
 
 #[test]
 fn test_orphan_child_skipped() {
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let orphan = ChildDescriptor::new("s1", "explore", ChildRunMode::Foreground);
     let msg = progress(orphan, 1, 10);
     assert!(
@@ -157,7 +157,7 @@ fn test_orphan_child_skipped() {
 
 #[test]
 fn test_children_key_separate_calls() {
-    let mut stream = SubagentStream::new();
+    let mut stream = SubagentStream::new(false);
     let base = Instant::now();
     let a = stream
         .render(
@@ -185,7 +185,7 @@ fn test_children_key_separate_calls() {
 #[tokio::test]
 async fn test_feed_drives_two_children() {
     let bus = Arc::new(AgentBus::new());
-    let mut feed = SubagentFeed::subscribe(&bus);
+    let mut feed = SubagentFeed::subscribe(&bus, false);
     // Two children on two parent calls, published through the real bus. Their
     // role titles differ, so the feed must keep them apart.
     MessageBus::publish(
@@ -233,7 +233,7 @@ async fn test_late_progress_skipped() {
     // completion can be read after it. Once the call is terminal, a late
     // progress must not paint the card back to running.
     let bus = Arc::new(AgentBus::new());
-    let mut feed = SubagentFeed::subscribe(&bus);
+    let mut feed = SubagentFeed::subscribe(&bus, false);
     MessageBus::publish(
         bus.as_ref(),
         global_completed_topic(),
@@ -290,7 +290,7 @@ fn test_empty_description_title() {
 #[tokio::test]
 async fn test_ignored_messages_and_reset() {
     let bus = Arc::new(AgentBus::new());
-    let mut feed = SubagentFeed::subscribe(&bus);
+    let mut feed = SubagentFeed::subscribe(&bus, false);
     // A message on the progress topic that is not a child status is ignored
     // rather than rendered, and a progress status within the throttle window
     // is dropped until reset clears the window.
@@ -333,4 +333,63 @@ async fn test_ignored_messages_and_reset() {
         .expect("renders after reset")
         .expect("renders");
     assert_eq!(update_status(&after), ToolCallStatus::InProgress);
+}
+
+#[test]
+fn test_subagent_announced_when_declared() {
+    // A client that declared subagents support is told about the child once, as
+    // a thread announcement, before its card updates.
+    let mut stream = SubagentStream::new(true);
+    let base = Instant::now();
+    let first = stream
+        .render(
+            progress(child("s1", "explore", "find it", "call_a"), 1, 10),
+            base,
+        )
+        .expect("renders");
+    let SessionUpdate::SubagentUpdate(ann) = &first else {
+        panic!("the first frame for a declared client is the announcement");
+    };
+    assert_eq!(ann.session_id, "s1");
+    assert_eq!(ann.parent_call, "call_a");
+    assert!(ann.title.contains("explore"), "{}", ann.title);
+    assert!(
+        first.estimated_bytes() >= ann.session_id.len(),
+        "the size walk must account for the announcement fields"
+    );
+
+    let second = stream
+        .render(
+            progress(child("s1", "explore", "find it", "call_a"), 2, 20),
+            base + Duration::from_millis(60),
+        )
+        .expect("renders");
+    assert!(
+        matches!(second, SessionUpdate::ToolCallUpdate(_)),
+        "the child is announced once, then updates ride the card"
+    );
+}
+
+#[test]
+fn test_subagent_silent_when_undeclared() {
+    // A client that did not declare subagents support is never sent an
+    // announcement; every frame is a card update.
+    let mut stream = SubagentStream::new(false);
+    let base = Instant::now();
+    for turn in 1..=3 {
+        let update = stream
+            .render(
+                progress(
+                    child("s1", "explore", "find it", "call_a"),
+                    turn,
+                    u64::from(turn) * 10,
+                ),
+                base + Duration::from_millis(60 * u64::from(turn)),
+            )
+            .expect("renders");
+        assert!(
+            matches!(update, SessionUpdate::ToolCallUpdate(_)),
+            "an undeclared client never receives a subagent announcement"
+        );
+    }
 }

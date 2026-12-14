@@ -13,6 +13,7 @@ use houyicoder_service::acp::pump::spawn_pump;
 use tokio::runtime::Builder;
 
 mod connection;
+mod fork;
 mod session;
 
 /// Run the ACP server over stdin and stdout until the client closes the

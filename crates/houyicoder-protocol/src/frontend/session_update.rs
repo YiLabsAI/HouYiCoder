@@ -400,6 +400,27 @@ pub enum SessionUpdate {
     SessionInfoUpdate(SessionInfoUpdate),
     /// Context window usage report (tokens in use vs window size).
     UsageUpdate(UsageUpdate),
+    /// A delegating tool call started a child agent, announced so a client can
+    /// offer the child as its own thread. Only sent to a client that declared
+    /// subagents support.
+    SubagentUpdate(SubagentUpdate),
+}
+
+/// The announcement that a delegating tool call started a child agent. A client
+/// that declared subagents support turns this into a thread keyed by the child
+/// session id; a client that did not is never sent this update.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentUpdate {
+    /// The child agent's own session id, the key for its thread.
+    pub session_id: String,
+    /// The role and job, for the thread title.
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The parent tool call the child was delegated from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub parent_call: String,
 }
 
 /// A plan entry: a content line, a priority, and a status.
