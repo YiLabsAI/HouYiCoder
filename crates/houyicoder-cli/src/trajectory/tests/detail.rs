@@ -985,3 +985,39 @@ fn test_child_drill_reads_nested() {
     assert_eq!(gc_view.rows.len(), 1);
     drop(remove_dir_all(root));
 }
+
+/// Reopening children keeps at most eight readers: the least recently opened
+/// is dropped first, and reopening a cached child moves it to the newest end
+/// instead of building a second reader for it.
+#[test]
+fn test_child_readers_stay_bounded() {
+    let (store, reader, _parent, _history, root) = disk_reader_at(0);
+    let rt = Runtime::new().expect("test runtime");
+    let children: Vec<SessionId> = (0..9).map(|_| SessionId::new()).collect();
+    for (i, child) in children.iter().enumerate() {
+        rt.block_on(store.append(SessionLogEntry {
+            id: EventId::new(),
+            session: *child,
+            ts: i as u64,
+            prev_hash: None,
+            event: SessionEvent::UserInput {
+                text: format!("child {i}"),
+            },
+        }))
+        .expect("append");
+    }
+    let ids: Vec<String> = children.iter().map(ToString::to_string).collect();
+    let first = reader.child_trajectory(&ids[0]).expect("first child opens");
+    for id in &ids[1..8] {
+        assert!(reader.child_trajectory(id).is_some());
+    }
+    let again = reader.child_trajectory(&ids[0]).expect("reopened");
+    assert!(Arc::ptr_eq(&first, &again), "a cached child is reused");
+    assert!(reader.child_trajectory(&ids[8]).is_some());
+    let cached = reader.cached_children();
+    assert_eq!(cached.len(), 8, "the cache holds eight readers");
+    assert!(!cached.contains(&ids[1]), "the least recently opened left");
+    assert_eq!(cached.last(), Some(&ids[8]), "the newest is last");
+    assert!(cached.contains(&ids[0]), "the reopened child stayed");
+    drop(remove_dir_all(root));
+}

@@ -20,6 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::thread::spawn;
 
+/// How many child session readers one reader keeps for reopening.
+const MAX_CACHED_CHILDREN: usize = 8;
+
 impl TrajectoryLog for SessionLogTrajectory {
     fn trajectory(&self) -> Arc<TrajectoryView> {
         self.trajectory_view()
@@ -503,26 +506,18 @@ impl SessionLogTrajectory {
         });
     }
 
-    pub(super) fn poll_children(&self) -> bool {
-        let cached: Vec<Arc<SessionLogTrajectory>> = self
-            .children
-            .lock()
-            .map(|kids| kids.values().cloned().collect())
-            .unwrap_or_default();
-        let mut landed = false;
-        for child in cached {
-            if child.poll_ready() {
-                landed = true;
-            }
-        }
-        landed
-    }
-
+    /// The cached reader for a child session, moved to the most recently used
+    /// end, or a new one when the child's log is readable. Readers past the
+    /// cap are dropped from the oldest end; a reader the pane still shows
+    /// stays alive through the pane's own handle.
     fn child_trajectory_inner(&self, child_session_id: &str) -> Option<Arc<dyn TrajectoryLog>> {
-        if let Ok(kids) = self.children.lock()
-            && let Some(existing) = kids.get(child_session_id)
+        if let Ok(mut kids) = self.children.lock()
+            && let Some(at) = kids.iter().position(|(id, _)| id == child_session_id)
+            && let Some(entry) = kids.remove(at)
         {
-            return Some(Arc::clone(existing) as Arc<dyn TrajectoryLog>);
+            let reader = Arc::clone(&entry.1);
+            kids.push_back(entry);
+            return Some(reader);
         }
         let child_sid = SessionId::from_display_string(child_session_id)?;
         let readable = if self.history.byte_windows() {
@@ -548,11 +543,20 @@ impl SessionLogTrajectory {
         }
         let child = Arc::new(child);
         if let Ok(mut kids) = self.children.lock() {
-            let entry = kids
-                .entry(child_session_id.to_string())
-                .or_insert_with(|| Arc::clone(&child));
-            return Some(Arc::clone(entry) as Arc<dyn TrajectoryLog>);
+            while kids.len() >= MAX_CACHED_CHILDREN {
+                kids.pop_front();
+            }
+            kids.push_back((child_session_id.to_string(), Arc::clone(&child)));
         }
         Some(child)
+    }
+
+    /// The child session ids with a cached reader, least recently used first.
+    #[cfg(test)]
+    pub(crate) fn cached_children(&self) -> Vec<String> {
+        self.children
+            .lock()
+            .map(|kids| kids.iter().map(|(id, _)| id.clone()).collect())
+            .unwrap_or_default()
     }
 }

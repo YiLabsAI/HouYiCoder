@@ -6,7 +6,7 @@
 //! a read in flight as loading. This module owns the read state and when a read
 //! is needed; the view the pane draws is built in the window view submodule.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -342,8 +342,11 @@ pub struct SessionLogTrajectory {
     /// A wake the reader calls after a background page or detail read lands,
     /// so the event loop redraws without waiting for the next timer tick.
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// Cached child-session readers opened from delegated Agent rows.
-    children: Mutex<HashMap<String, Arc<SessionLogTrajectory>>>,
+    /// Readers for child sessions opened from agent rows, most recently used
+    /// last, at most MAX_CACHED_CHILDREN of them. Each holds its own window of
+    /// pages, so a session that delegated hundreds of times must not keep a
+    /// reader for every child the user ever opened.
+    children: Mutex<VecDeque<(String, Arc<SessionLogTrajectory>)>>,
 }
 
 impl SessionLogTrajectory {
@@ -367,7 +370,7 @@ impl SessionLogTrajectory {
             detail: Mutex::new(TrajectoryDetailRead::default()),
             loaded_turns: AtomicUsize::new(TRAJECTORY_PAGE_TURNS),
             wake: None,
-            children: Mutex::new(HashMap::new()),
+            children: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -592,10 +595,9 @@ impl SessionLogTrajectory {
             ),
             Err(_) => return false,
         };
-        let child_landed = self.poll_children();
         let detail_landed = detail::drain(&self.detail, &self.history, resident_epoch, &self.wake);
         if !pending {
-            return detail_landed || child_landed;
+            return detail_landed;
         }
         let head = self.session_log.trajectory_head(self.session_id);
         let watermark = watermark_of(&head);
@@ -603,7 +605,7 @@ impl SessionLogTrajectory {
             .state
             .lock()
             .is_ok_and(|mut state| self.drain(&mut state, watermark));
-        applied || detail_landed || child_landed
+        applied || detail_landed
     }
 }
 
