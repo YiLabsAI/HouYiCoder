@@ -26,7 +26,9 @@ use launcher::{
     argument_programs, container_command_index, is_assignment_word, launcher_escalates,
     runner_command_text, split_string_value, wrapped_index,
 };
-use reader::{program_bodies, scan_body, scan_pipelines};
+use reader::{
+    is_literal_heredoc_cat, program_bodies, scan_body, scan_pipelines, scan_written_bodies,
+};
 pub(crate) use unwrapper::{
     decode_word, has_process_substitution, leading_command_substitution, mark_substitutions,
     split_words_quote_aware, substitution_bodies,
@@ -195,6 +197,7 @@ pub(crate) struct ShellScan {
     commands: Vec<ShellCommand>,
     codes: Vec<String>,
     opaque_code: bool,
+    unreadable_code: bool,
 }
 
 impl ShellScan {
@@ -216,6 +219,17 @@ impl ShellScan {
     pub(crate) fn opaque_code(&self) -> bool {
         self.opaque_code
     }
+
+    /// Whether the text executes code whose source could not be read from the
+    /// command itself, such as an unknown pipeline input or a dynamic command.
+    pub(crate) fn unreadable_code(&self) -> bool {
+        self.unreadable_code
+    }
+
+    pub(super) fn mark_unreadable(&mut self) {
+        self.opaque_code = true;
+        self.unreadable_code = true;
+    }
 }
 
 /// Read a shell command as the programs it runs.
@@ -224,6 +238,7 @@ pub(crate) fn canonical_scan(content: &str) -> ShellScan {
         commands: Vec::new(),
         codes: Vec::new(),
         opaque_code: false,
+        unreadable_code: false,
     };
     // A heredoc body is literal text to the shell and code to the program
     // reading it, so it is judged by what that program does with it rather
@@ -234,60 +249,48 @@ pub(crate) fn canonical_scan(content: &str) -> ShellScan {
     scan_text(content, MAX_DEPTH, None, &mut scan);
     scan_pipelines(content, MAX_DEPTH, &mut scan);
     // A command that writes a file with a redirect or heredoc and then runs a
-    // script naming that same file executes code the scan wrote but did not
-    // read: the body is the threat, not the script name. Compare the two sets,
-    // and when a written file is the executed script, read every heredoc body
-    // as command text so an egress or destructive step it carries is judged and
-    // escalated, then hold the code opaque for the file's unseen remainder. A
-    // command that writes a data file (a commit message, a JSON body) and runs
-    // a separate tracked helper is judged by the ordinary read paths.
-    if runs_written_script(content, &scan.commands) {
-        for body in program_bodies(content) {
-            scan_text(&body.body, MAX_DEPTH, None, &mut scan);
-            scan_pipelines(&body.body, MAX_DEPTH, &mut scan);
-        }
-        scan.opaque_code = true;
+    // script naming that same file executes code the scan wrote: read every
+    // heredoc body as command and interpreter text, and mark the code
+    // unreadable when any write to that script lacked a literal heredoc body.
+    if let Some(non_heredoc_write) = written_script_state(content, &scan.commands) {
+        scan_written_bodies(content, non_heredoc_write, &mut scan);
     }
     scan
 }
 
-/// Whether the command writes a file and then runs a script naming that same
-/// file. Both sides are compared by base name, so a redirect to a scratch path
-/// and a script invoked through another directory still match. The run may be
-/// through an interpreter operand (sh script), a direct execution of the file
-/// (./script), or a shell reading the file on stdin (sh < script).
-fn runs_written_script(content: &str, commands: &[ShellCommand]) -> bool {
-    let written = written_targets(content);
+/// Inspect whether the command writes a file and runs that same file as a
+/// script, returning whether any write to the executed script came from a
+/// redirect without a heredoc operator on the same clause.
+fn written_script_state(content: &str, commands: &[ShellCommand]) -> Option<bool> {
+    let stripped = strip_heredoc_bodies(content);
+    let written = written_targets(&stripped);
     if written.is_empty() {
-        return false;
+        return None;
     }
-    let matches_written = |candidate: &str| {
-        written
-            .iter()
-            .any(|target| base_name(candidate) == base_name(target))
+    let is_executed = |target: &str| {
+        let name = base_name(target);
+        commands.iter().any(|command| {
+            base_name(command.program()) == name
+                || (shell_interpreter(command.program())
+                    && read_targets(&stripped).iter().any(|t| base_name(t) == name))
+                || (runs_script_file(command)
+                    && script_operands(command)
+                        .into_iter()
+                        .any(|op| base_name(&op) == name))
+        })
     };
-    // A shell reading a written file on stdin (sh < script) has no operand, so
-    // the redirect target itself is the script the shell will run.
-    let stdin_reads_written = commands.iter().any(|command| {
-        shell_interpreter(command.program())
-            && read_targets(content).iter().any(|t| matches_written(t))
-    });
-    if stdin_reads_written {
-        return true;
-    }
-    commands.iter().any(|command| {
-        // A direct execution of the written file: the program itself is the
-        // script, as in ./s.sh or /tmp/s.sh.
-        if matches_written(command.program()) {
-            return true;
+    let mut ran_written = false;
+    let mut non_heredoc = false;
+    for segment in split_compound(&stripped) {
+        let from_heredoc = is_literal_heredoc_cat(&segment);
+        for target in written_targets(&segment) {
+            if is_executed(&target) {
+                ran_written = true;
+                non_heredoc |= !from_heredoc;
+            }
         }
-        // The written file as a script operand to an interpreter, or as the
-        // stdin a shell reads: sh script, sh < script.
-        runs_script_file(command)
-            && script_operands(command)
-                .into_iter()
-                .any(|operand| matches_written(&operand))
-    })
+    }
+    ran_written.then_some(non_heredoc)
 }
 
 /// The base name of a path, so a redirect target and a script operand compare
@@ -511,7 +514,7 @@ fn scan_text(content: &str, depth: u8, escalation: Option<&str>, scan: &mut Shel
     if depth == 0 {
         // Nested shell code this scan refuses to follow is code it cannot
         // vouch for, so a caller judging effect holds.
-        scan.opaque_code = true;
+        scan.mark_unreadable();
         return;
     }
     // A heredoc body is text the shell hands to the reading program, never a
@@ -550,7 +553,7 @@ fn scan_segment(segment: &str, depth: u8, escalation: Option<&str>, scan: &mut S
         if unresolved_program(command.program()) {
             // The program name is text the shell forms at run time, so no
             // stage-level check can vouch for what runs.
-            scan.opaque_code = true;
+            scan.mark_unreadable();
             return;
         }
         if reads_code_from_input(segment, &command) {
@@ -559,7 +562,7 @@ fn scan_segment(segment: &str, depth: u8, escalation: Option<&str>, scan: &mut S
         if awk_runs_a_command(&command) {
             // The awk program carries a call this scan does not read, so the
             // stage can do whatever that call does.
-            scan.opaque_code = true;
+            scan.mark_unreadable();
         }
         record_command(command, depth, escalation, scan);
     }
@@ -590,7 +593,7 @@ fn record_command(
         if depth > 1 {
             scan_text(&code, depth - 1, command.escalated.as_deref(), scan);
         } else {
-            scan.opaque_code = true;
+            scan.mark_unreadable();
         }
         return;
     }
@@ -604,7 +607,7 @@ fn record_command(
         if depth > 1 {
             scan_text(&snippet, depth - 1, escalation.as_deref(), scan);
         } else {
-            scan.opaque_code = true;
+            scan.mark_unreadable();
         }
         return;
     }

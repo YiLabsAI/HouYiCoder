@@ -79,7 +79,7 @@ pub(super) fn scan_body(body: ProgramBody, scan: &mut ShellScan) {
     if body.unreadable {
         // A program downstream reads the body as code, but a stage between
         // them transforms it, so the text here is not the code that runs.
-        scan.opaque_code = true;
+        scan.mark_unreadable();
         return;
     }
     // A shell reader parses the body whether or not the shell expanded it, so
@@ -101,7 +101,7 @@ pub(super) fn scan_body(body: ProgramBody, scan: &mut ShellScan) {
         // and an expansion this scan does not evaluate could change the code
         // it receives.
         if body.reads_stdin && names_expansion(&body.body) {
-            scan.opaque_code = true;
+            scan.mark_unreadable();
             return;
         }
     }
@@ -114,6 +114,62 @@ pub(super) fn scan_body(body: ProgramBody, scan: &mut ShellScan) {
             scan,
         );
     }
+}
+
+/// Inspect the heredoc bodies of a command that writes a script file and then
+/// executes that file. When any write lacked a literal heredoc body, the file
+/// contains text this scan could not read, so the scan marks it unreadable.
+pub(super) fn scan_written_bodies(content: &str, non_heredoc_write: bool, scan: &mut ShellScan) {
+    let bodies = program_bodies(content);
+    let literal = !non_heredoc_write
+        && !bodies.is_empty()
+        && bodies
+            .iter()
+            .all(|body| !body.unreadable && (body.quoted || !names_expansion(&body.body)));
+    for body in bodies {
+        super::scan_text(&body.body, MAX_DEPTH, None, scan);
+        scan_pipelines(&body.body, MAX_DEPTH, scan);
+        scan.codes.push(body.body);
+    }
+    scan.opaque_code = true;
+    if !literal {
+        scan.unreadable_code = true;
+    }
+}
+
+/// Whether a clause writes its redirect target solely from a heredoc via cat,
+/// with no extra file operands concatenated in alongside the heredoc body.
+pub(super) fn is_literal_heredoc_cat(segment: &str) -> bool {
+    let Some((before_heredoc, _)) = segment.split_once("<<") else {
+        return false;
+    };
+    let without_redirects = strip_write_redirects(before_heredoc);
+    let mut words = without_redirects.split_whitespace();
+    matches!(words.next(), Some("cat")) && words.next().is_none()
+}
+
+fn strip_write_redirects(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'>' {
+            i += 1;
+            if i < bytes.len() && bytes[i] == b'>' {
+                i += 1;
+            }
+            while i < bytes.len() && bytes[i] == b' ' {
+                i += 1;
+            }
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
 }
 
 /// Whether shell text carries an expansion this scan does not evaluate.
@@ -317,7 +373,7 @@ pub(super) fn scan_pipelines(content: &str, depth: u8, scan: &mut ShellScan) {
                     classify_interpreter_input(&program, &code, depth, escalation.as_deref(), scan);
                 }
                 StdinSource::Handled => {}
-                StdinSource::Unknown => scan.opaque_code = true,
+                StdinSource::Unknown => scan.mark_unreadable(),
             }
         }
     }

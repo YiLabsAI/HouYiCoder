@@ -39,7 +39,7 @@ pub(super) fn classify_interpreter_input(
             if depth > 1 {
                 scan_text(code, depth - 1, escalation, scan);
             } else {
-                scan.opaque_code = true;
+                scan.mark_unreadable();
             }
         }
         Some(CodeReader::Python) => {
@@ -48,7 +48,15 @@ pub(super) fn classify_interpreter_input(
                 scan.opaque_code = true;
             }
         }
-        Some(CodeReader::Opaque) | None => scan.opaque_code = true,
+        Some(CodeReader::Opaque) => {
+            if name == "osascript" {
+                scan.mark_unreadable();
+            } else {
+                scan.codes.push(code.to_string());
+                scan.opaque_code = true;
+            }
+        }
+        None => scan.mark_unreadable(),
     }
 }
 
