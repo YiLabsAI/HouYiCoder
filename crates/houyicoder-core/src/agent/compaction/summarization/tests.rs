@@ -375,3 +375,59 @@ fn test_byte_len_spawn_zero() {
     };
     assert_eq!(event_byte_len(&ev), 0);
 }
+
+#[tokio::test]
+async fn test_summarizer_uses_plain_prompt() {
+    let provider = Arc::new(CaptureProvider::text("clean summary"));
+    let summarizer = LlmSummarizer::new(provider.clone(), "test".into());
+    let s = SessionId::new();
+    let events = vec![
+        ev(s, EventId::new(), user("check tests")),
+        ev(s, EventId::new(), assistant("running cargo")),
+        ev(
+            s,
+            EventId::new(),
+            SessionEvent::ToolCall {
+                call_id: "c1".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "cargo test"}),
+            },
+        ),
+        ev(
+            s,
+            EventId::new(),
+            SessionEvent::tool_result("c1", serde_json::json!({"exit_code": 0})),
+        ),
+    ];
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert_eq!(outcome.text, "clean summary");
+    let seen = provider.seen.lock().expect("seen");
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].input.len(), 1);
+    match &seen[0].input[0] {
+        InputItem::User { content } => {
+            assert!(content.contains("[Tool bash]"));
+            assert!(content.contains("Respond with plain text ONLY"));
+        }
+        other => panic!("expected plain User prompt, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_summarizer_rejects_dsml_markup() {
+    let leaked = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">";
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::text(leaked));
+    let summarizer = LlmSummarizer::new(provider, "test".into());
+    let s = SessionId::new();
+    let events = vec![
+        ev(s, EventId::new(), user("hi")),
+        ev(s, EventId::new(), assistant("hello")),
+    ];
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(
+        outcome.text.contains("Earlier conversation context"),
+        "leaked tool markup must fall back cleanly: {}",
+        outcome.text
+    );
+    assert!(!outcome.text.contains("DSML"));
+}

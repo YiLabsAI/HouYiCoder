@@ -4,6 +4,7 @@ use SessionEvent::*;
 use houyicoder_context::CheckpointId;
 use houyicoder_context::PermissionVerdict;
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
+use std::sync::Mutex;
 
 fn ev(session: SessionId, id: EventId, kind: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {
@@ -447,4 +448,92 @@ fn test_estimate_counts_each_kind() {
         0,
         "Unknown is non-text (future-binary event)"
     );
+}
+
+struct RecordingSummarizer {
+    seen: Mutex<Vec<Vec<EventId>>>,
+    seen_texts: Mutex<Vec<Vec<String>>>,
+}
+
+impl Summarizer for RecordingSummarizer {
+    fn summarize<'a>(
+        &'a self,
+        events: &'a [SessionLogEntry],
+        _custom_instructions: Option<&'a str>,
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
+        let ids: Vec<EventId> = events.iter().map(|e| e.id).collect();
+        let texts: Vec<String> = events
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::UserInput { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        self.seen.lock().expect("seen").push(ids);
+        self.seen_texts.lock().expect("texts").push(texts);
+        Box::pin(async move {
+            Ok(SummaryOutcome {
+                text: "compact summary two".into(),
+                spend: None,
+            })
+        })
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[tokio::test]
+async fn test_recompact_skips_folded_events() {
+    let s = SessionId::new();
+    let id_vec = ids(7);
+    let mut events = vec![
+        ev(s, id_vec[0], user("initial task")),
+        ev(s, id_vec[1], assistant("old step 1")),
+        ev(s, id_vec[2], assistant("old step 2")),
+        ev(s, id_vec[3], assistant("recent step 3")),
+    ];
+    let policy = CompressPolicy {
+        tail_turns: 1,
+        preserve_recent_tokens: 0,
+        large_output_bytes: 0,
+    };
+    let first = build_manifest(&events, &policy, &HeuristicSummarizer, None)
+        .await
+        .manifest;
+    assert_eq!(disposition_of(&first, id_vec[0]), Disposition::Summarized);
+    assert_eq!(disposition_of(&first, id_vec[2]), Disposition::Summarized);
+    assert_eq!(disposition_of(&first, id_vec[3]), Disposition::Verbatim);
+
+    events.push(ev(s, id_vec[4], assistant("new step 4")));
+    events.push(ev(s, id_vec[5], assistant("new step 5")));
+    events.push(ev(s, id_vec[6], assistant("tail step 6")));
+
+    let rec = RecordingSummarizer {
+        seen: Mutex::new(Vec::new()),
+        seen_texts: Mutex::new(Vec::new()),
+    };
+    let second = build_manifest_from(&events, Some(&first), &policy, &rec, None)
+        .await
+        .manifest;
+
+    let seen_ids = rec.seen.lock().expect("seen");
+    assert_eq!(seen_ids.len(), 1);
+    assert!(!seen_ids[0].contains(&id_vec[0]));
+    assert!(!seen_ids[0].contains(&id_vec[1]));
+    assert!(!seen_ids[0].contains(&id_vec[2]));
+    assert!(seen_ids[0].contains(&id_vec[3]));
+    assert!(seen_ids[0].contains(&id_vec[4]));
+    assert!(seen_ids[0].contains(&id_vec[5]));
+
+    let texts = rec.seen_texts.lock().expect("texts");
+    assert!(
+        texts[0]
+            .iter()
+            .any(|t| t.contains("Earlier conversation context")),
+        "prior summary must enter the second pass"
+    );
+    assert_eq!(disposition_of(&second, id_vec[0]), Disposition::Summarized);
+    assert_eq!(disposition_of(&second, id_vec[5]), Disposition::Summarized);
+    assert_eq!(disposition_of(&second, id_vec[6]), Disposition::Verbatim);
 }

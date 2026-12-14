@@ -8,6 +8,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent::context::Tokenizer;
+use crate::agent::selection::apply_manifest;
 use houyicoder_async::PFut;
 use houyicoder_context::TurnGroup;
 use houyicoder_context::{
@@ -189,6 +190,19 @@ pub async fn build_manifest(
     summarizer: &dyn Summarizer,
     custom_instructions: Option<&str>,
 ) -> ManifestBuild {
+    build_manifest_from(events, None, policy, summarizer, custom_instructions).await
+}
+
+/// Build a CheckpointManifest over events, reusing a prior manifest's summary
+/// for already-folded history so repeated compactions summarize only the
+/// prior summary plus newly appended events instead of re-reading from start.
+pub async fn build_manifest_from(
+    events: &[SessionLogEntry],
+    prev: Option<&CheckpointManifest>,
+    policy: &CompressPolicy,
+    summarizer: &dyn Summarizer,
+    custom_instructions: Option<&str>,
+) -> ManifestBuild {
     let session = events.first().map(|e| e.session).unwrap_or_default();
     let last_event = events.last().map(|e| e.id).unwrap_or_default();
     let ts = SystemTime::now()
@@ -196,53 +210,15 @@ pub async fn build_manifest(
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    // 1. Compute the verbatim/summarized boundary. The token estimate uses
-    //    the same tokenizer as the assembled context so the preserve_recent_tokens
-    //    ceiling and the assembled-context count never disagree on what a token is.
     let tokenizer = Tokenizer::new();
-    let mut boundary = verbatim_boundary(events, policy.tail_turns);
-    if policy.preserve_recent_tokens > 0 {
-        boundary = apply_token_ceiling(events, boundary, policy.preserve_recent_tokens, &tokenizer);
-    }
+    let (dispositions, folded_owned) = plan_dispositions(events, prev, policy, &tokenizer);
 
-    // 2. Per-event dispositions: Verbatim at/after the boundary, Summarized
-    //    before. Only Verbatim or Summarized — Referenced is an Isolate
-    //    concern, not a Compress disposition.
-    let dispositions: Vec<Disposition> = (0..events.len())
-        .map(|i| {
-            if i >= boundary {
-                Disposition::Verbatim
-            } else {
-                Disposition::Summarized
-            }
-        })
-        .collect();
-
-    // 3. Group events into TurnGroups. A new group starts at each
-    //    AssistantMessage (an API-round boundary) so thinking and its
-    //    tool_use never split. Deltas are excluded (no disposition).
     let plan = group_into_turn_groups(events, &dispositions);
 
-    // 4. Summary of the folded (Summarized) span (deltas excluded so the
-    //    LLM summarizer does not see duplicated text). SkillBody is also
-    //    excluded: an invoked skill's body is revived post-compact, not
-    //    summarized, so it never enters the summary channel (no untrusted-
-    //    text leak, no double-billing when the revive re-serves it).
-    let folded: Vec<&SessionLogEntry> = events
-        .iter()
-        .zip(dispositions.iter())
-        .filter(|(e, d)| {
-            !is_delta(&e.event)
-                && **d == Disposition::Summarized
-                && !matches!(e.event, SessionEvent::SkillBody { .. })
-        })
-        .map(|(e, _)| e)
-        .collect();
     let mut summary_spend = None;
-    let summary = if folded.is_empty() {
-        None
+    let summary = if folded_owned.is_empty() {
+        prev.and_then(|prior| prior.summary.clone())
     } else {
-        let folded_owned: Vec<SessionLogEntry> = folded.into_iter().cloned().collect();
         match summarizer
             .summarize(&folded_owned, custom_instructions)
             .await
@@ -283,6 +259,75 @@ pub async fn build_manifest(
             ts,
         },
         summary_spend,
+    }
+}
+
+fn plan_dispositions(
+    events: &[SessionLogEntry],
+    prev: Option<&CheckpointManifest>,
+    policy: &CompressPolicy,
+    tokenizer: &Tokenizer,
+) -> (Vec<Disposition>, Vec<SessionLogEntry>) {
+    match prev {
+        Some(prior) => {
+            let selected = apply_manifest(events, prior, None);
+            let mut boundary = verbatim_boundary(&selected, policy.tail_turns);
+            if policy.preserve_recent_tokens > 0 {
+                boundary = apply_token_ceiling(
+                    &selected,
+                    boundary,
+                    policy.preserve_recent_tokens,
+                    tokenizer,
+                );
+            }
+            let verbatim_ids: HashSet<houyicoder_context::EventId> =
+                selected[boundary..].iter().map(|e| e.id).collect();
+            let dispositions = events
+                .iter()
+                .map(|e| {
+                    if verbatim_ids.contains(&e.id) {
+                        Disposition::Verbatim
+                    } else {
+                        Disposition::Summarized
+                    }
+                })
+                .collect();
+            let folded = selected[..boundary]
+                .iter()
+                .filter(|e| {
+                    !is_delta(&e.event) && !matches!(e.event, SessionEvent::SkillBody { .. })
+                })
+                .cloned()
+                .collect();
+            (dispositions, folded)
+        }
+        None => {
+            let mut boundary = verbatim_boundary(events, policy.tail_turns);
+            if policy.preserve_recent_tokens > 0 {
+                boundary =
+                    apply_token_ceiling(events, boundary, policy.preserve_recent_tokens, tokenizer);
+            }
+            let dispositions: Vec<Disposition> = (0..events.len())
+                .map(|i| {
+                    if i >= boundary {
+                        Disposition::Verbatim
+                    } else {
+                        Disposition::Summarized
+                    }
+                })
+                .collect();
+            let folded = events
+                .iter()
+                .zip(dispositions.iter())
+                .filter(|(e, d)| {
+                    !is_delta(&e.event)
+                        && **d == Disposition::Summarized
+                        && !matches!(e.event, SessionEvent::SkillBody { .. })
+                })
+                .map(|(e, _)| e.clone())
+                .collect();
+            (dispositions, folded)
+        }
     }
 }
 

@@ -30,7 +30,7 @@ use crate::agent::hook::{
     CompactTrigger, HookContext, HookEvent, HookPayload, HookVerdict, combine_verdicts,
 };
 use crate::agent::manifest::{
-    CompressPolicy, ManifestBuild, build_manifest, estimate_transcript_tokens,
+    CompressPolicy, ManifestBuild, build_manifest_from, estimate_transcript_tokens,
 };
 use crate::agent::selection;
 use crate::agent::{RunError, Runner};
@@ -194,13 +194,13 @@ impl Runner {
             .fire_pre_compact(session, trigger, events.len(), pre_compact_tokens as usize)
             .await;
 
-        let policy = CompressPolicy::default();
         let ManifestBuild {
             mut manifest,
             summary_spend,
-        } = build_manifest(
+        } = build_manifest_from(
             &events,
-            &policy,
+            current.manifest.as_ref(),
+            &CompressPolicy::default(),
             self.summarizer.as_ref(),
             custom_instructions.as_deref(),
         )

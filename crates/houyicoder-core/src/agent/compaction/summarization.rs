@@ -10,13 +10,13 @@ use houyicoder_async::PFut;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
 use houyicoder_protocol::llm::{
-    CompletionRequest, CompletionResponse, ModelSettings, OutputItem, Usage,
+    CompletionRequest, CompletionResponse, InputItem, ModelSettings, OutputItem, Usage,
 };
 
 use crate::agent::manifest::{
     HeuristicSummarizer, SummarizeError, Summarizer, SummarizerSpend, SummaryOutcome,
 };
-use crate::agent::turn_group;
+use crate::agent::turn_group::user_text_of;
 #[cfg(test)]
 use futures::stream::iter;
 #[cfg(test)]
@@ -24,12 +24,14 @@ use houyicoder_protocol::llm::LlmEvent;
 #[cfg(test)]
 use houyicoder_protocol::llm::ModelCapabilities;
 use std::any::Any;
+use std::fmt::Write as _;
 use std::mem::take;
 
 /// Structured instructions emphasizing the information needed to resume work.
 const SUMMARIZER_INSTRUCTION: &str = "You are a helpful AI assistant tasked with \
-summarizing the conversation below. Produce a plain-text summary with these \
-sections, each a labeled paragraph (skip a section if it is empty):\n\
+summarizing the conversation below. Respond with plain text ONLY — do NOT call any \
+tools and do NOT emit any tool-call or XML/DSML markup. Produce a plain-text summary \
+with these sections, each a labeled paragraph (skip a section if it is empty):\n\
 1. Primary intent: what the user asked for and the high-level goal of the session.\n\
 2. Current work: the active task right before this summary — the last tool calls, \
 the last result, and what was about to happen next.\n\
@@ -90,10 +92,18 @@ impl Summarizer for LlmSummarizer {
             let mut spend: Option<Usage> = None;
             let mut summaries: Vec<String> = Vec::with_capacity(batches.len());
             for batch in &batches {
-                let input = turn_group::assemble_model_input(batch, None);
-                if input.is_empty() {
+                let transcript = render_batch_transcript(batch);
+                if transcript.is_empty() {
                     continue;
                 }
+                let input = vec![InputItem::User {
+                    content: format!(
+                        "CRITICAL: Respond with plain text ONLY. Do NOT call any tools and \
+                         do NOT emit tool-call or XML/DSML markup.\n\n\
+                         <conversation>\n{transcript}</conversation>\n\n\
+                         Write the structured plain-text summary of the conversation above now."
+                    ),
+                }];
                 let req = CompletionRequest {
                     model: model.clone(),
                     instructions: instructions.clone(),
@@ -111,10 +121,12 @@ impl Summarizer for LlmSummarizer {
                             None => resp.usage.clone(),
                         });
                         match extract_text(&resp) {
-                            Some(text) if !text.is_empty() => summaries.push(text),
+                            Some(text) if !text.is_empty() && !contains_tool_markup(&text) => {
+                                summaries.push(text)
+                            }
                             _ => {
                                 return self
-                                    .fallback_text(events, spend, "no text in provider response")
+                                    .fallback_text(events, spend, "unusable summary response")
                                     .await;
                             }
                         }
@@ -178,6 +190,44 @@ fn extract_text(resp: &CompletionResponse) -> Option<String> {
         OutputItem::Text { text } => Some(text.clone()),
         _ => None,
     })
+}
+
+/// Detect leaked tool-call markup emitted instead of prose when a model treats
+/// a conversation batch as an open tool-use loop.
+fn contains_tool_markup(text: &str) -> bool {
+    text.contains("<｜DSML｜")
+        || text.contains("<|DSML|")
+        || text.contains("<tool_call>")
+        || text.contains("<function_calls>")
+        || text.contains("<invoke ")
+}
+
+/// Render a batch of session events into a plain-text transcript inside one
+/// user message so models never mistake trailing tool results for an active
+/// tool loop.
+fn render_batch_transcript(batch: &[SessionLogEntry]) -> String {
+    let mut out = String::new();
+    for entry in batch {
+        if let Some(text) = user_text_of(&entry.event) {
+            let _ = writeln!(out, "[User]\n{text}\n");
+            continue;
+        }
+        match &entry.event {
+            SessionEvent::AssistantMessage { text, .. } => {
+                if !text.is_empty() {
+                    let _ = writeln!(out, "[Assistant]\n{text}\n");
+                }
+            }
+            SessionEvent::ToolCall { tool, input, .. } => {
+                let _ = writeln!(out, "[Tool {tool}]: {input}\n");
+            }
+            SessionEvent::ToolResult { output, .. } => {
+                let _ = writeln!(out, "[Result]: {output}\n");
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Split events into summary batches, each staying under the token budget.
