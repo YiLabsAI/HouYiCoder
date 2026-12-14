@@ -724,6 +724,8 @@ fn test_fork_keeps_source_untouched() {
         None,
         None,
         ProviderResolution::stub(),
+        None,
+        Vec::new(),
     )
     .expect("fork seeds new session");
     let runner = resumed.assembled.runner;
@@ -781,8 +783,15 @@ fn test_fork_keeps_source_untouched() {
 fn test_fork_empty_source_errors() {
     let sessions = temp_root();
     let empty_sid = SessionId::new();
-    let result =
-        super::build_runner_for_fork(empty_sid, &sessions, None, None, ProviderResolution::stub());
+    let result = super::build_runner_for_fork(
+        empty_sid,
+        &sessions,
+        None,
+        None,
+        ProviderResolution::stub(),
+        None,
+        Vec::new(),
+    );
     let err = result
         .err()
         .expect("forking a sid with no log must error, not mint an empty session");
@@ -832,6 +841,8 @@ fn test_fork_proceeds_unverified_source() {
         None,
         None,
         ProviderResolution::stub(),
+        None,
+        Vec::new(),
     )
     .expect("fork proceeds despite unverified source chain");
     let forked_sid = resumed.assembled.session;

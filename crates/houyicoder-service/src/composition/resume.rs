@@ -396,6 +396,8 @@ pub fn build_runner_for_fork(
     project: Option<String>,
     rule_store: Option<Arc<dyn RuleStore>>,
     resolved: ProviderResolution,
+    client_fs: Option<ClientFsBridge>,
+    client_mcp: Vec<ScopedMcpServerConfig>,
 ) -> Result<ResumedRunner, ResumeError> {
     let append_notify = Arc::new(Notify::new());
     let backend = LocalFileBackend::new(sessions_root.to_path_buf());
@@ -487,13 +489,10 @@ pub fn build_runner_for_fork(
         // so its caller enters the runtime around this call; the handle is
         // the process one when it does.
         Handle::try_current().ok(),
-        // A resumed session does not carry a client file-system bridge: the
-        // load path has no initialize handshake in scope, so file reads and
-        // writes stay on the sandbox.
-        None,
-        // The export and fork paths reopen a session from a saved bundle, not
-        // from a live client, so they name no session-scoped tool servers.
-        Vec::new(),
+        // A fork from a live ACP client carries its file bridge and names its
+        // session-scoped tool servers; the export path passes none.
+        client_fs,
+        client_mcp,
     );
     Ok(ResumedRunner {
         assembled,
