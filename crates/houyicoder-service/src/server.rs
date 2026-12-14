@@ -530,7 +530,7 @@ impl Server {
     /// tell it about endings that arrived earlier. The stamp orders this
     /// report against the producers', so a drain that lands first survives.
     fn emit_queued_notification_count(&self) {
-        let Some((generation, count)) = self.runner.stamp_queued_notification_level() else {
+        let Some((generation, count)) = self.runner.queued_notification_level() else {
             return;
         };
         // Through the queue handler, not a bare frame, so this report updates

@@ -124,7 +124,7 @@ async fn test_attach_report_is_ordered() {
         "done".into(),
         None,
     );
-    let attach = r.stamp_queued_notification_level();
+    let attach = r.queued_notification_level();
     assert_eq!(
         attach.map(|(_, count)| count),
         Some(1),

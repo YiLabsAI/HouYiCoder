@@ -167,7 +167,7 @@ impl Runner {
     /// The caller delivers the pair; taking the fingerprint here and delivering it
     /// there keeps the report independent of whether this runner has an event
     /// handler installed.
-    pub fn stamp_queued_notification_level(&self) -> Option<(u64, u32)> {
+    pub fn queued_notification_level(&self) -> Option<(u64, u32)> {
         let (generation, count) = {
             let mut q = self
                 .queued_notifications

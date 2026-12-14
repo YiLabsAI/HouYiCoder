@@ -402,7 +402,7 @@ impl TargetFingerprint {
                         reason: "the path is not a directory".to_string(),
                     });
                 }
-                let (device, inode) = stamp_of(&meta);
+                let (device, inode) = file_identity(&meta);
                 Ok(Some(Self { device, inode }))
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -455,13 +455,13 @@ pub(super) fn parent_names_file(path: &Path) -> bool {
 /// The numbers that name a directory on its file system. Zero on a platform
 /// that does not expose them, which makes every directory compare equal.
 #[cfg(unix)]
-fn stamp_of(meta: &Metadata) -> (u64, u64) {
+fn file_identity(meta: &Metadata) -> (u64, u64) {
     (meta.dev(), meta.ino())
 }
 
 /// See the Unix form.
 #[cfg(not(unix))]
-fn stamp_of(_meta: &Metadata) -> (u64, u64) {
+fn file_identity(_meta: &Metadata) -> (u64, u64) {
     (0, 0)
 }
 
