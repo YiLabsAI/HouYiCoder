@@ -276,8 +276,8 @@ pub(crate) fn command_is_silent_success(call_input: Option<&Value>, output: &Val
 }
 
 /// Count additions (+) and removals (-) in a unified-diff body, skipping the
-/// +++/--- file headers (defensive — the engine emits none) and @@ hunk
-/// headers. Context lines (leading space) and hunk headers are not counted.
+/// +++/--- file headers (defensive — the engine emits none) and @@ diff section
+/// headers. Context lines (leading space) and diff section headers are not counted.
 pub(crate) fn count_diff_lines(diff: &str) -> (u32, u32) {
     let mut added = 0u32;
     let mut removed = 0u32;

@@ -32,15 +32,15 @@ fn working() -> App {
 
 // A transcript Edit result renders the structured-diff layout: a ⎿ summary
 // head (Added/removed counts), then line-numbered green/red rows with the
-// sigil gutter, and a dim "..." between hunks. The @@ hunk header is consumed
+// sigil gutter, and a dim "..." between sections. The @@ diff section header is consumed
 // as metadata and never appears as rendered text. Drives the real render
 // path (result_body_rows → plan_diff_body → render_diff_plan → diff_row)
 // over an authentic unified_diff body, not a hand-rolled fixture.
 #[test]
 fn test_transcript_diff_gutter_gap() {
     let mut app = working();
-    // Two far-apart edits so the engine emits TWO hunks (Myers) — the
-    // inter-hunk "..." gap is exercised only with >1 hunk, so the edits
+    // Two far-apart edits so the engine emits TWO sections (Myers) — the
+    // inter-diff section "..." gap is exercised only with >1 diff section, so the edits
     // must sit more than 2*context lines apart or similar merges them.
     let mut orig = String::from("fn foo() {\n    let a = 1;\n}\n");
     let mut new = String::from("fn foo() {\n    let a = ONE;\n}\n");
@@ -81,10 +81,10 @@ fn test_transcript_diff_gutter_gap() {
     // Added/removed line content surfaces (sigil gutter does not strip it).
     assert!(out.contains("let a = ONE;"), "added line content: {out}");
     assert!(out.contains("let a = 1;"), "removed line content: {out}");
-    // The @@ hunk header is metadata, never rendered as text.
+    // The @@ diff section header is metadata, never rendered as text.
     assert!(!out.contains("@@ -"), "@@ header leaked into render: {out}");
-    // Two hunks ⇒ the inter-hunk dim "..." gap renders.
-    assert!(out.contains("..."), "inter-hunk gap missing: {out}");
+    // Two sections ⇒ the inter-diff section dim "..." gap renders.
+    assert!(out.contains("..."), "inter-diff section gap missing: {out}");
 }
 
 // The green/red background fills the FULL pane width (the renderer space-
@@ -268,9 +268,9 @@ fn test_focus_renders_diff_full() {
     );
 }
 
-// The word hunk must not appear in any user-facing rendered text. The stub
+// The word diff section must not appear in any user-facing rendered text. The stub
 // change ids, status hints, memory summary, release notes, and evidence rows
-// all use change instead. Internal type names (Hunk, hunk_id field) are
+// all use change instead. Internal type names (DiffSection, hunk_id field) are
 // unchanged.
 #[test]
 fn test_no_hunk_rendered() {
@@ -280,8 +280,8 @@ fn test_no_hunk_rendered() {
     let diff = render_text(&app, 100, 28);
     println!("--- diff pane ---\n{diff}\n--- end ---");
     assert!(
-        !diff.contains("hunk"),
-        "diff pane must not say hunk: {diff}"
+        !diff.contains("diff section"),
+        "diff pane must not say diff section: {diff}"
     );
     assert!(diff.contains("change"), "diff pane should say change");
 
@@ -290,8 +290,8 @@ fn test_no_hunk_rendered() {
     let review = render_text(&app, 100, 28);
     println!("--- review pane ---\n{review}\n--- end ---");
     assert!(
-        !review.contains("hunk"),
-        "review pane must not say hunk: {review}"
+        !review.contains("diff section"),
+        "review pane must not say diff section: {review}"
     );
 
     // Memory pane carries the prose summary referencing changes.
@@ -299,8 +299,8 @@ fn test_no_hunk_rendered() {
     let mem = render_text(&app, 100, 28);
     println!("--- memory pane ---\n{mem}\n--- end ---");
     assert!(
-        !mem.contains("hunk"),
-        "memory pane must not say hunk: {mem}"
+        !mem.contains("diff section"),
+        "memory pane must not say diff section: {mem}"
     );
 
     // Release notes reference per-change evidence.
@@ -308,8 +308,8 @@ fn test_no_hunk_rendered() {
     let notes = render_text(&app, 100, 28);
     println!("--- release notes ---\n{notes}\n--- end ---");
     assert!(
-        !notes.contains("hunk"),
-        "release notes must not say hunk: {notes}"
+        !notes.contains("diff section"),
+        "release notes must not say diff section: {notes}"
     );
 
     // Console replay line references the change id.
@@ -317,8 +317,8 @@ fn test_no_hunk_rendered() {
     let console = render_text(&app, 100, 28);
     println!("--- console ---\n{console}\n--- end ---");
     assert!(
-        !console.contains("hunk"),
-        "console must not say hunk: {console}"
+        !console.contains("diff section"),
+        "console must not say diff section: {console}"
     );
 }
 
@@ -354,7 +354,7 @@ fn test_repeated_approve_advances() {
     assert!(
         app.workflow
             .diff
-            .hunks
+            .sections
             .iter()
             .all(|h| h.approved == Verdict::Approved),
         "all changes should be approved"
@@ -404,7 +404,7 @@ fn test_diff_stacks_below_100() {
         narrow.contains("rationale (evidence)"),
         "rationale column title must be present at 80 cols"
     );
-    // The patch content (a diff hunk marker) must appear on its own line,
+    // The patch content (a diff diff section marker) must appear on its own line,
     // i.e. the patch area is wide enough to show real text.
     assert!(
         narrow.contains("@@"),

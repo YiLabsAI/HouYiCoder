@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The controller's cwd handle starts as a dummy; the composition root calls
 /// set_cwd_handle on it once the runner is built so enter/exit writes reach
 /// the runner's ContextBuilder.
-pub fn wire_worktree_controller(
+pub fn attach_worktree_controller(
     workspace: Option<&Path>,
     sandbox_session: Option<&Arc<dyn SandboxSession>>,
     store: &Arc<SessionStore>,

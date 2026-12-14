@@ -23,8 +23,8 @@ use crate::agent_message::SessionMessage;
 use crate::artifact::{ArtifactSession, StubProposer};
 use crate::console_state::ConsoleState;
 use crate::evidence::{
-    AuditEntry, ConsoleTodo, DiffData, Divergence, GraphResult, Hunk, HunkEvidence, PlanArtifact,
-    ReviewFinding, SpecArtifact, SpecClause, Verdict, VerifyResult, audit_entry,
+    AuditEntry, ConsoleTodo, DiffData, DiffSection, DiffSectionEvidence, Divergence, GraphResult,
+    PlanArtifact, ReviewFinding, SpecArtifact, SpecClause, Verdict, VerifyResult, audit_entry,
 };
 use crate::palette::PaletteState;
 use crate::records::SpecContext;
@@ -183,9 +183,9 @@ fn spec_context() -> SpecContext {
 }
 
 fn spec_clauses() -> Vec<SpecClause> {
-    // All clauses start unimplemented: no hunk is approved yet. As hunks are
+    // All clauses start unimplemented: no diff section is approved yet. As sections are
     // approved in the implement stage, each clause moves to partial; at verify
-    // time, clauses with approved hunks move to satisfied. The strip reflects
+    // time, clauses with approved sections move to satisfied. The strip reflects
     // this live (unimpl -> partial -> satisfied).
     vec![
         SpecClause {
@@ -210,13 +210,13 @@ fn diff_data() -> DiffData {
     DiffData {
         path: "src/lib.rs".to_string(),
         focus: 0,
-        hunks: vec![
-            Hunk {
+        sections: vec![
+            DiffSection {
                 id: "change-1".to_string(),
                 file: "src/lib.rs".to_string(),
                 range: "1-4".to_string(),
                 patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,4 @@\n fn main() {\n+    // placeholder edit\n }\n".to_string(),
-                evidence: HunkEvidence {
+                evidence: DiffSectionEvidence {
                     spec_clause_id: "clause-1".to_string(),
                     spec_clause_desc: "the placeholder bug no longer reproduces".to_string(),
                     finding_id: "S-1".to_string(),
@@ -226,12 +226,12 @@ fn diff_data() -> DiffData {
                 },
                 approved: Verdict::Pending,
             },
-            Hunk {
+            DiffSection {
                 id: "change-2".to_string(),
                 file: "src/lib.rs".to_string(),
                 range: "12-18".to_string(),
                 patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -12,6 +12,7 @@\n-    return Ok(())\n+    Ok(())\n".to_string(),
-                evidence: HunkEvidence {
+                evidence: DiffSectionEvidence {
                     spec_clause_id: "clause-2".to_string(),
                     spec_clause_desc: "fn main returns Result".to_string(),
                     finding_id: "S-2".to_string(),
@@ -241,12 +241,12 @@ fn diff_data() -> DiffData {
                 },
                 approved: Verdict::Pending,
             },
-            Hunk {
+            DiffSection {
                 id: "change-3".to_string(),
                 file: "src/lib.rs".to_string(),
                 range: "20-24".to_string(),
                 patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -20,3 +20,5 @@\n+    #[cfg(test)]\n+    mod tests {}\n".to_string(),
-                evidence: HunkEvidence {
+                evidence: DiffSectionEvidence {
                     spec_clause_id: "clause-3".to_string(),
                     spec_clause_desc: "no new warnings under clippy -D warnings".to_string(),
                     finding_id: "S-3".to_string(),

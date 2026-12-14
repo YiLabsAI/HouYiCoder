@@ -1,5 +1,5 @@
 //! Guided-chain review and approval state on App: resetting the chain to a
-//! fresh draft, moving a clause's divergence status, and the all-hunks-
+//! fresh draft, moving a clause's divergence status, and the all-sections-
 //! approved gate. Split from App so the chain's working state is one cohesive
 //! unit rather than scattered App methods.
 
@@ -7,12 +7,12 @@ use crate::evidence::{Divergence, Verdict};
 use crate::state::App;
 
 impl App {
-    /// Reset the guided-chain working state to a fresh draft: hunks back to
+    /// Reset the guided-chain working state to a fresh draft: sections back to
     /// Pending, findings back to Pending, audit trail cleared, clause statuses
     /// reset, artifact approvals cleared, replaying off. The stage and its
     /// history belong to Workflow, which resets them itself.
     pub fn reset_chain_state(&mut self) {
-        for h in &mut self.workflow.diff.hunks {
+        for h in &mut self.workflow.diff.sections {
             h.approved = Verdict::Pending;
         }
         self.workflow.diff.focus = 0;
@@ -42,15 +42,15 @@ impl App {
         }
     }
 
-    /// True when every diff hunk has been approved (none still pending or
+    /// True when every diff diff section has been approved (none still pending or
     /// rejected). Used to auto-advance from Implementing to Verify (review
     /// pane).
-    pub fn all_hunks_approved(&self) -> bool {
-        !self.workflow.diff.hunks.is_empty()
+    pub fn all_sections_approved(&self) -> bool {
+        !self.workflow.diff.sections.is_empty()
             && self
                 .workflow
                 .diff
-                .hunks
+                .sections
                 .iter()
                 .all(|h| h.approved == Verdict::Approved)
     }

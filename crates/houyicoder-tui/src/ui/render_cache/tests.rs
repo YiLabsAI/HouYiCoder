@@ -1,7 +1,7 @@
 use super::*;
 use crate::markdown::render_agent_text;
 use crate::records::ToolOutcome;
-use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK};
+use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION};
 use crate::view::markers::result_body_rows;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
@@ -223,7 +223,7 @@ fn test_lazy_diff_matches_direct() {
         .filter(|(tag, ..)| {
             matches!(
                 *tag,
-                TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_HUNK | TAG_DIFF_CTX
+                TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_SECTION | TAG_DIFF_CTX
             )
         })
         .map(|(tag, text, _, _, word)| (*tag, text.clone(), word.clone()))

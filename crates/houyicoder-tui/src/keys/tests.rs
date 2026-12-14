@@ -1112,7 +1112,7 @@ fn test_diff_approve_key_sets() {
     app.ui.input.editor.clear();
     handle_working(&mut app, key(KeyCode::Down));
     handle_working(&mut app, key(KeyCode::Char('a')));
-    assert_eq!(app.workflow.diff.hunks[1].approved, Verdict::Approved);
+    assert_eq!(app.workflow.diff.sections[1].approved, Verdict::Approved);
 }
 
 #[test]

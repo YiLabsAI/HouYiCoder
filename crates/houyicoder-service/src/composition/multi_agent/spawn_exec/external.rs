@@ -26,7 +26,7 @@ use houyicoder_protocol::frontend::completion::CompletionStatus;
 
 use super::MultiAgentRuntime;
 use super::isolation_mode;
-use crate::acp::client::session::{AcpChildSession, PermissionFence};
+use crate::acp::client::session::{AcpChildSession, DelegatedApprovalContext};
 
 impl MultiAgentRuntime {
     /// The workspace root an external ACP child runs in: the runtime's cwd,
@@ -142,7 +142,7 @@ async fn drive_in_workspace(
     // asks. It carries the stop token, so a stop during a user wait ends the
     // wait, and the parent's parked-ask table, so a host that verifies an ask
     // against it holds this one.
-    let fence = PermissionFence {
+    let fence = DelegatedApprovalContext {
         workspace_root: workspace.to_path_buf(),
         gate: this.mode_gate.clone(),
         bus: this.bus.clone(),

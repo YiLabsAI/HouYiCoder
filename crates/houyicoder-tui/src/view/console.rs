@@ -1,7 +1,7 @@
 //! Review-node console (review and audit): NOT a PR dashboard, but a review/audit surface.
 //! Reached after SSO/API-key login or via /console from the working surface.
 //! Left column = review queue: each finding carries a verdict, severity, an
-//! evidence trail (hunk + spec clause + test + adversarial summary), a replay
+//! evidence trail (diff section + spec clause + test + adversarial summary), a replay
 //! button (stub), and sign-off / reject affordances. Right column = audit
 //! trail: signed-off/rejected findings with who/when/replayable and
 //! a stub hash-chain view. All data is placeholder.

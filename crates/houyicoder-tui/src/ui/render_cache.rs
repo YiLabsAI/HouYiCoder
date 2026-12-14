@@ -28,7 +28,7 @@ use ratatui::text::Line;
 
 use crate::markdown::render_agent_text;
 use crate::records::ToolOutcome;
-use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK};
+use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION};
 use crate::ui::rows::row_set::PreRendered;
 use crate::view::line_wrap::wrap_indented_block;
 use crate::view::line_wrap::wrap_plain_block;
@@ -389,7 +389,7 @@ impl RenderCache {
                 .filter(|(tag, ..)| {
                     matches!(
                         *tag,
-                        TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_HUNK | TAG_DIFF_CTX
+                        TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_SECTION | TAG_DIFF_CTX
                     )
                 })
                 .map(|(tag, text, _, _, word)| (*tag, text.clone(), word.clone()))

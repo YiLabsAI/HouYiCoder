@@ -1,6 +1,6 @@
 //! Unified-diff plan parsing for the Edit/MultiEdit result body: turn a
 //! one-line summary + a unified diff into the pre-collapse display plan
-//! (summary row + line-numbered diff rows + dim gap rows between hunks),
+//! (summary row + line-numbered diff rows + dim gap rows between sections),
 //! with soft-wrap and word-level diff pairing. Pure (no App, no Frame) so
 //! the layout is unit-testable in isolation. Extracted from markers.rs so
 //! that file stays under the size gate.
@@ -10,7 +10,7 @@ use crate::view::word_diff::WordDiffPart;
 use crate::view::word_diff::word_diff;
 
 /// A unified-diff line kind (add / remove / nochange). The sigil is the
-/// leading char of the raw hunk line (+ / - / space).
+/// leading char of the raw section line (+ / - / space).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum DiffKind {
     Add,
@@ -18,15 +18,15 @@ pub(super) enum DiffKind {
     Context,
 }
 
-/// A parsed unified-diff hunk: both file start line numbers from the
+/// A parsed unified-diff section: both file start line numbers from the
 /// @@ -N,... +M,... header plus the classified lines (sigil stripped). The @@
 /// header itself is consumed as metadata, never rendered.
 ///
-/// Both starts are kept because a hunk can grow the file. The old and new
-/// line numbers diverge by however much the earlier hunks added or removed, so
-/// a hunk numbered from one counter alone repeats numbers across the omitted
-/// region between hunks.
-struct DiffHunk {
+/// Both starts are kept because a section can grow the file. The old and new
+/// line numbers diverge by however much the earlier sections added or removed, so
+/// a section numbered from one counter alone repeats numbers across the omitted
+/// region between sections.
+struct DiffSectionPlan {
     old_start: usize,
     new_start: usize,
     lines: Vec<(DiffKind, String)>,
@@ -35,7 +35,7 @@ struct DiffHunk {
 /// The kind of a fully-planned display row (before collapse + gutter
 /// formatting). Summary is the result's one-line head; Diff is a numbered
 /// add/remove/context line; Gap is the dim "..." interspersed
-/// between hunks (the omitted unchanged context between two hunks).
+/// between sections (the omitted unchanged context between two sections).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum PlanKind {
     Summary,
@@ -44,7 +44,7 @@ pub(super) enum PlanKind {
 }
 
 /// A display row in the pre-collapse plan: its kind, the line number to show
-/// in the gutter (None for the summary + the inter-hunk gap), the text, and
+/// in the gutter (None for the summary + the inter-section gap), the text, and
 /// the word-level diff parts for an adjacent remove+add pair below the change
 /// threshold (None otherwise). When present, the renderer splits the content
 /// into word-spans so a small inline edit highlights just the changed words;
@@ -58,28 +58,28 @@ pub(super) struct PlanRow {
 }
 
 /// Parse an Edit/MultiEdit result body (one-line summary + a unified diff)
-/// into the pre-collapse display plan: the summary row, then for each hunk
+/// into the pre-collapse display plan: the summary row, then for each diff_section
 /// its line-numbered diff rows, with a dim Gap row interspersed between
-/// hunks. Line numbers follow the standard structured-patch scheme with one
+/// sections. Line numbers follow the standard structured-patch scheme with one
 /// counter per file: a removal advances only the old-file counter, an addition
 /// only the new-file counter, and a context line advances both and shows the
-/// new-file number. Each hunk starts from the two positions its own header
-/// states, so a file that grew in an earlier hunk does not repeat numbers.
+/// new-file number. Each section starts from the two positions its own header
+/// states, so a file that grew in an earlier section does not repeat numbers.
 /// Returns None when
-/// the body carries no @@ hunk header (not a structured diff body) so the
+/// the body carries no @@ section header (not a structured diff body) so the
 /// caller falls back to plain line-by-line rendering.
 pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
     let mut lines = body.trim_end_matches('\n').split('\n');
     let summary = lines.next()?.to_string();
-    let mut hunks: Vec<DiffHunk> = Vec::new();
-    let mut cur: Option<DiffHunk> = None;
+    let mut sections: Vec<DiffSectionPlan> = Vec::new();
+    let mut cur: Option<DiffSectionPlan> = None;
     for line in lines {
         if let Some(rest) = line.strip_prefix("@@ ") {
             if let Some(h) = cur.take() {
-                hunks.push(h);
+                sections.push(h);
             }
             // "@@ -N,... +M,... @@" — the old-file start follows the first
-            // '-', the new-file start follows the first '+'. A new-file hunk
+            // '-', the new-file start follows the first '+'. A new-file diff_section
             // emits "-0" (empty old); parse falls back to 1 on a malformed
             // header (fail safe, never panic). A header naming no plus side
             // falls back to the old start, which is what a one-sided header
@@ -90,7 +90,7 @@ pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
                 .split_once('+')
                 .and_then(|(_, after_plus)| leading_number(after_plus))
                 .unwrap_or(old_start);
-            cur = Some(DiffHunk {
+            cur = Some(DiffSectionPlan {
                 old_start,
                 new_start,
                 lines: Vec::new(),
@@ -102,7 +102,7 @@ pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
             // line counters or render as numbered source lines.
             continue;
         }
-        let hunk = cur.as_mut()?;
+        let section = cur.as_mut()?;
         let (kind, text) = if let Some(t) = line.strip_prefix('+') {
             (DiffKind::Add, t.to_string())
         } else if let Some(t) = line.strip_prefix('-') {
@@ -112,24 +112,25 @@ pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
             // bare-empty context line stays empty.
             (DiffKind::Context, line.get(1..).unwrap_or("").to_string())
         };
-        hunk.lines.push((kind, text));
+        section.lines.push((kind, text));
     }
     if let Some(h) = cur.take() {
-        hunks.push(h);
+        sections.push(h);
     }
-    if hunks.is_empty() {
+    if sections.is_empty() {
         return None;
     }
 
-    let mut plan =
-        Vec::with_capacity(1 + hunks.len() + hunks.iter().map(|h| h.lines.len()).sum::<usize>());
+    let mut plan = Vec::with_capacity(
+        1 + sections.len() + sections.iter().map(|h| h.lines.len()).sum::<usize>(),
+    );
     plan.push(PlanRow {
         kind: PlanKind::Summary,
         num: None,
         text: summary,
         word: None,
     });
-    for (hi, hunk) in hunks.iter().enumerate() {
+    for (hi, section) in sections.iter().enumerate() {
         if hi > 0 {
             plan.push(PlanRow {
                 kind: PlanKind::Gap,
@@ -138,7 +139,7 @@ pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
                 word: None,
             });
         }
-        plan.extend(per_hunk_rows(hunk));
+        plan.extend(per_section_rows(section));
     }
     wrap_diff_plan(&mut plan, width);
     Some(plan)
@@ -228,22 +229,22 @@ fn content_wrap_width(plan: &[PlanRow], width: u16) -> Option<usize> {
     width.checked_sub(gutter)
 }
 
-/// Number + pair the lines of one hunk into planned rows.
+/// Number + pair the lines of one section into planned rows.
 ///
 /// Two counters run side by side, one per file, because the two files stop
 /// agreeing at the first change. A removed line consumes a line of the old
 /// file only; an added line consumes one of the new file only; a context line
-/// consumes one of each. Both start from the hunk's own header, so a hunk that
+/// consumes one of each. Both start from the section's own header, so a section that
 /// follows an earlier one which grew or shrank the file continues from the
 /// numbers the header states instead of repeating the old side's.
 ///
 /// After numbering, adjacent remove+add blocks are paired for inline
 /// word-level diff (pair_word_diffs).
-fn per_hunk_rows(hunk: &DiffHunk) -> Vec<PlanRow> {
-    let mut rows = Vec::with_capacity(hunk.lines.len());
-    let mut old_line = hunk.old_start;
-    let mut new_line = hunk.new_start;
-    for (kind, text) in &hunk.lines {
+fn per_section_rows(section: &DiffSectionPlan) -> Vec<PlanRow> {
+    let mut rows = Vec::with_capacity(section.lines.len());
+    let mut old_line = section.old_start;
+    let mut new_line = section.new_start;
+    for (kind, text) in &section.lines {
         let num = match kind {
             DiffKind::Remove => {
                 let num = old_line;
@@ -279,7 +280,7 @@ fn leading_number(text: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-/// Pair adjacent remove+add blocks within a hunk + attach word-level diff
+/// Pair adjacent remove+add blocks within a section + attach word-level diff
 /// parts to the paired rows — an adjacent-line pairing +
 /// word-diff + change-threshold gate. A remove block followed by an
 /// add block pairs min(remove_len, add_len) lines; for each pair the change

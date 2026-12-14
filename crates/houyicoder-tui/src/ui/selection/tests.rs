@@ -75,13 +75,13 @@ fn test_extract_skips_spinner_row() {
 // A structured-diff content row carries a line-number and sigil gutter that
 // must not be copied because the gutter is wrapped in a no-select span so a
 // fullscreen drag yields clean code, and non-content rows like the
-// inter-hunk gap are dropped entirely. A drag across an add, a gap,
+// inter-diff section gap are dropped entirely. A drag across an add, a gap,
 // and a context row copies the two content lines bare.
 #[test]
 fn test_copy_diff_strips_gutter() {
     let rows: Vec<(u8, String)> = vec![
         (TAG_DIFF_ADD, "+ 3 let x = 1;".to_string()),
-        (TAG_DIFF_HUNK, "...".to_string()),
+        (TAG_DIFF_SECTION, "...".to_string()),
         (TAG_DIFF_CTX, "  2 fn foo() {".to_string()),
     ];
     let mut s = Selection::default();

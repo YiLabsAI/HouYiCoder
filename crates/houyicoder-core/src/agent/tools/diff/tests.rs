@@ -35,14 +35,17 @@ fn test_diff_delete_only() {
 
 #[test]
 fn test_diff_multi_hunk_separated() {
-    // Two far-apart changes must produce TWO hunks (Myers), not one merged
+    // Two far-apart changes must produce TWO sections (Myers), not one merged
     // block with duplicated unchanged middle lines (the old hand-rolled
-    // single-hunk bug).
+    // single-diff section bug).
     let orig = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n";
     let new = "L1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nL10\n";
     let d = unified_diff(orig, new, 1);
     let hunk_count = d.matches("@@").count();
-    assert!(hunk_count >= 2, "expected >=2 hunks, got {hunk_count}\n{d}");
+    assert!(
+        hunk_count >= 2,
+        "expected >=2 sections, got {hunk_count}\n{d}"
+    );
     // Middle unchanged lines must not be duplicated as both - and +.
     assert!(!d.contains("-l5\n+l5"));
 }
@@ -60,7 +63,7 @@ fn test_diff_no_newline_marker() {
 
 #[test]
 fn test_diff_crlf_normalized() {
-    // CRLF input must not leak CR into the hunk body.
+    // CRLF input must not leak CR into the diff section body.
     let d = unified_diff("a\r\nb\r\n", "a\r\nx\r\n", 1);
     assert!(!d.contains('\r'), "CRLF leaked into diff:\n{d}");
     assert!(d.contains("+x"));

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use crate::rows::row_set::RowSet;
 use crate::rows::snapshot::{SnapshotIds, SnapshotRows};
 use crate::selection::{
-    TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_SYSTEM, TAG_USER,
+    TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION, TAG_SYSTEM, TAG_USER,
 };
 use crate::state::App;
 use crate::transcript::row_id::RowId;
@@ -140,7 +140,7 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
                 None => match *tag {
                     TAG_USER => user_row(r, &q, is_current, inner.width),
                     TAG_SYSTEM => highlighted_line(r, &q, is_current).style(dim),
-                    TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_HUNK | TAG_DIFF_CTX => {
+                    TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_SECTION | TAG_DIFF_CTX => {
                         diff_row(r, *tag, inner.width, None, None)
                     }
                     _ => {

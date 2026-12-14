@@ -561,7 +561,7 @@ fn test_shell_diff_detected() {
         &serde_json::json!({"stdout": stdout}).to_string()
     ));
     // A log that merely mentions dashed paths is not a diff.
-    let log = "checking --- old\nand +++ new\nbut no hunk header\n";
+    let log = "checking --- old\nand +++ new\nbut no diff section header\n";
     assert!(!output_has_diff(
         &serde_json::json!({"stdout": log}).to_string()
     ));

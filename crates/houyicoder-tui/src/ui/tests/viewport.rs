@@ -466,7 +466,7 @@ fn test_scroll_typing_exits() {
     keys::handle_working(&mut app, KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
     assert_eq!(app.ui.navigation.viewport, ViewportMode::Scroll);
     // A typing key exits scroll to the previous mode (Focus). The key is
-    // consumed by the exit and does not approve a hunk.
+    // consumed by the exit and does not approve a diff section.
     let before = app.workflow.diff.current().map(|h| h.approved);
     keys::handle_working(
         &mut app,
@@ -480,7 +480,7 @@ fn test_scroll_typing_exits() {
     assert_eq!(
         app.workflow.diff.current().map(|h| h.approved),
         before,
-        "exit key should not approve a hunk"
+        "exit key should not approve a diff section"
     );
 }
 

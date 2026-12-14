@@ -48,7 +48,8 @@ pub use context::{
 };
 pub use event::FrontendEvent;
 pub use evidence::{
-    AuditEntry, Divergence, Hunk, HunkEvidence, ReviewFinding, SpecClause, audit_entry,
+    AuditEntry, DiffSection, DiffSectionEvidence, Divergence, ReviewFinding, SpecClause,
+    audit_entry,
 };
 pub use memory::{
     MemoryChange, MemoryChangeCausality, MemoryChangeId, MemoryChangeOrigin, MemoryChangeScope,

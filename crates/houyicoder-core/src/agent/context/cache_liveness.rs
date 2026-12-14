@@ -34,7 +34,7 @@ impl Runner {
     /// sharing this runner's cached-prefix state. Called once at construction
     /// so the serve path's block_ref decisions stay stable while the cached
     /// prefix is live and recompute aggressively once it expires.
-    pub(crate) fn wire_cache_liveness_policy(&self) {
+    pub(crate) fn install_cache_liveness_policy(&self) {
         let cache_policy = Arc::new(CacheLivenessRetentionPolicy::new(Arc::clone(
             &self.cached_prefix,
         )));

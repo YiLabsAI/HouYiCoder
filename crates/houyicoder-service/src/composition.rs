@@ -17,7 +17,7 @@ use catalog_resolver::SettingsCatalogResolver;
 pub use catalog_resolver::{effort_to_persist, persist_model_pick};
 mod built_in_tools;
 mod hook_compose;
-mod lsp_wiring;
+mod lsp_setup;
 mod memory;
 pub mod multi_agent;
 mod recap;
@@ -292,7 +292,7 @@ pub(crate) fn assemble(
     let gate_dyn: Arc<dyn ModeGate> = fences.gate.clone();
     let (mut tools, stored_results) =
         build_base_tools(&store, &recall_meter, &agent_registry, &gate_dyn);
-    let worktree_controller = worktree::wire_worktree_controller(
+    let worktree_controller = worktree::attach_worktree_controller(
         fences.workspace.as_deref(),
         fences.sandbox_session.as_ref(),
         &store,
@@ -311,7 +311,7 @@ pub(crate) fn assemble(
         BackgroundTasks::with_max_running(runner_settings.max_background_tasks)
             .with_session(session),
     );
-    let lsp = lsp_wiring::start(home.as_deref(), fences.workspace.as_deref());
+    let lsp = lsp_setup::start(home.as_deref(), fences.workspace.as_deref());
     let capabilities = ToolCapabilities {
         background_tasks: background_tasks.clone(),
         foreground_budget: Duration::from_millis(runner_settings.bash_foreground_budget_ms),

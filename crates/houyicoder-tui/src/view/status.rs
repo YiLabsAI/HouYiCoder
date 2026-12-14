@@ -301,7 +301,7 @@ pub fn draw_focus_status(f: &mut Frame, area: Rect, app: &App) {
 fn focus_action_hint(app: &App) -> String {
     match (app.ui.navigation.pane, app.workflow.stage) {
         (Pane::Diff, Stage::Implementing) => {
-            let n = app.workflow.diff.hunks.len();
+            let n = app.workflow.diff.sections.len();
             let i = app.workflow.diff.focus + 1;
             format!("change {i}/{n}  a=approve r=reject  Up/Down=change")
         }

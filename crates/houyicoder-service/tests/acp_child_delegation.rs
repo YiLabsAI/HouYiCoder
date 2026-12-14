@@ -46,7 +46,7 @@ use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::{DefaultModeGate, ModeGate, PermissionMode};
 use houyicoder_platform::process::alive as process_alive;
 use houyicoder_provider::FakeProvider;
-use houyicoder_service::acp::client::session::{AcpChildSession, PermissionFence};
+use houyicoder_service::acp::client::session::{AcpChildSession, DelegatedApprovalContext};
 use houyicoder_service::composition::multi_agent::{MultiAgentDeps, MultiAgentRuntime};
 use houyicoder_session::SessionStore;
 use tokio::runtime::Builder as RuntimeBuilder;
@@ -333,7 +333,7 @@ async fn test_acp_child_kill_reaps() {
     let cancel_for_task = cancel.clone();
     let gate: Arc<dyn ModeGate> = Arc::new(DefaultModeGate::new());
     let task = tokio::spawn(async move {
-        let fence = PermissionFence {
+        let fence = DelegatedApprovalContext {
             workspace_root: root.clone(),
             gate: Some(gate),
             bus: None,

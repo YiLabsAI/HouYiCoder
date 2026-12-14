@@ -516,7 +516,7 @@ async fn test_ask_without_fence_cancels() {
 async fn test_missing_ask_params_refused() {
     let (mut session, tx, mut rx) = channel_session();
     let prompt_id = session.next_request_id();
-    let fence = PermissionFence {
+    let fence = DelegatedApprovalContext {
         workspace_root: temp_dir(),
         gate: Some(Arc::new(DefaultModeGate::with_mode(PermissionMode::Manual))),
         bus: None,
@@ -553,7 +553,7 @@ async fn test_delegated_ask_round_trip() {
     let root = temp_dir().join(format!("fence-rt-{}", id()));
     create_dir_all(&root).expect("root");
     let gate: Arc<dyn ModeGate> = Arc::new(DefaultModeGate::with_mode(PermissionMode::Manual));
-    let fence = PermissionFence {
+    let fence = DelegatedApprovalContext {
         workspace_root: root.clone(),
         gate: Some(gate),
         bus: Some(bus.clone()),
@@ -614,7 +614,7 @@ async fn test_ask_keeps_string_id() {
     let prompt_id = session.next_request_id();
     // Manual mode with no bus reaches the fail-closed answer, which is the
     // path that has to carry the child's id spelling back.
-    let fence = PermissionFence {
+    let fence = DelegatedApprovalContext {
         workspace_root: temp_dir(),
         gate: Some(Arc::new(DefaultModeGate::with_mode(PermissionMode::Manual))),
         bus: None,
@@ -656,7 +656,7 @@ async fn test_stop_ends_parent_wait() {
     // the child has reached the parent wait.
     let mut asks = bus.subscribe(permission_request_topic());
     let stop = CancellationToken::new();
-    let fence = PermissionFence {
+    let fence = DelegatedApprovalContext {
         workspace_root: temp_dir(),
         gate: Some(Arc::new(DefaultModeGate::with_mode(PermissionMode::Manual))),
         bus: Some(bus),

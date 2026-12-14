@@ -31,7 +31,7 @@ mod shell;
 const ARTIFACT_PAGE_SIZE: usize = 10;
 
 /// Input box keys: type, send, open palette, switch pane, toggle plan mode,
-/// and per-pane hunk/finding keys.
+/// and per-pane diff section/finding keys.
 pub(super) fn handle_input(app: &mut App, k: KeyEvent) {
     // Any keystroke that reaches the composer edits or moves through the
     // draft, so the range a drag selected no longer describes what is there.

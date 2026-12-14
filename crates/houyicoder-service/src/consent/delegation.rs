@@ -28,13 +28,13 @@ pub(crate) struct DelegatedAskReceiver {
 }
 
 impl DelegatedAskReceiver {
-    pub(crate) fn lease(&self, bus: Option<&Arc<AgentBus>>) -> PermissionLease<'_> {
+    pub(crate) fn lease(&self, bus: Option<&Arc<AgentBus>>) -> ReceiverSlotGuard<'_> {
         let rx = if !self.subscribed.swap(true, Ordering::AcqRel) {
             bus.map(|b| b.subscribe(permission_request_topic()))
         } else {
             self.slot.lock().ok().and_then(|mut s| s.take())
         };
-        PermissionLease {
+        ReceiverSlotGuard {
             owner: &self.slot,
             rx,
         }
@@ -43,18 +43,18 @@ impl DelegatedAskReceiver {
 
 /// Drop guard that returns the shared broadcast receiver to its slot on every
 /// exit path, including cancellation at an await point.
-pub(crate) struct PermissionLease<'a> {
+pub(crate) struct ReceiverSlotGuard<'a> {
     owner: &'a Mutex<Option<Receiver<BusMessage>>>,
     rx: Option<Receiver<BusMessage>>,
 }
 
-impl PermissionLease<'_> {
+impl ReceiverSlotGuard<'_> {
     pub(crate) fn receiver(&mut self) -> Option<&mut Receiver<BusMessage>> {
         self.rx.as_mut()
     }
 }
 
-impl Drop for PermissionLease<'_> {
+impl Drop for ReceiverSlotGuard<'_> {
     fn drop(&mut self) {
         if let Some(rx) = self.rx.take()
             && let Ok(mut slot) = self.owner.lock()

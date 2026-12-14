@@ -20,11 +20,11 @@ use trajectory_row::{event_name, hex_short};
 
 use houyicoder_core::agent::RunOutcome as EngineOutcome;
 
-pub(crate) use crate::consent::{CardFence, approval_options};
 #[cfg(test)]
 pub(crate) use crate::consent::{DurableGrant, consent_rule_for, durable_grant, installed_scope};
 #[cfg(test)]
 pub(crate) use crate::consent::{FENCED, UNFENCED};
+pub(crate) use crate::consent::{SandboxSummary, approval_options};
 use AcpxMethod::*;
 pub(crate) use acp_permission::{acp_permission_response_to_decision, approval_to_acp_permission};
 use houyicoder_api::agent_event::{ResponseStreamEvent, ToolExecutionEvent, UserNoticeEvent};
@@ -147,7 +147,7 @@ pub(crate) fn build_approval_request(
     req: &EngineApprovalRequest,
     reason: Option<&AskReason>,
     delegation: Option<&DelegationSource>,
-    fence: CardFence,
+    fence: SandboxSummary,
     grants: &[BoundaryGrant],
 ) -> ApprovalRequest {
     ApprovalRequest {

@@ -22,8 +22,8 @@ use crate::rows::row_set::{Row, RowSet};
 use crate::rows::slots_key::SlotsKey;
 use crate::rows::snapshot::{SnapshotIds, SnapshotRows};
 use crate::selection::{
-    TAG_AGENT_FIRST, TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_FOLD, TAG_PLAIN,
-    TAG_SPINNER, TAG_SYSTEM, TAG_USER,
+    TAG_AGENT_FIRST, TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION, TAG_FOLD,
+    TAG_PLAIN, TAG_SPINNER, TAG_SYSTEM, TAG_USER,
 };
 use crate::state::App;
 use crate::state::enums::LiveBlock;
@@ -256,7 +256,7 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
                     } else {
                         dim
                     }),
-                    TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_HUNK | TAG_DIFF_CTX => {
+                    TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_SECTION | TAG_DIFF_CTX => {
                         diff_row(r, *tag, inner.width, None, None)
                     }
                     _ => {
@@ -318,7 +318,7 @@ pub(crate) fn push_line_rows(
     const SYSTEM: u8 = TAG_SYSTEM;
     const DIFF_ADD: u8 = TAG_DIFF_ADD;
     const DIFF_DEL: u8 = TAG_DIFF_DEL;
-    const DIFF_HUNK: u8 = TAG_DIFF_HUNK;
+    const DIFF_SECTION: u8 = TAG_DIFF_SECTION;
     const DIFF_CTX: u8 = TAG_DIFF_CTX;
     // Thinking is not rendered as a row (folded into the thought-for line
     // below the answer); its content stays for /search. line_display_rows
@@ -371,7 +371,7 @@ pub(crate) fn push_line_rows(
         let mut diff_index: u32 = 0;
         for (tag, text, oc, cid, _word) in rows {
             let cid = if sink.in_subagent() { None } else { cid };
-            let is_diff_row = matches!(tag, DIFF_ADD | DIFF_DEL | DIFF_HUNK | DIFF_CTX);
+            let is_diff_row = matches!(tag, DIFF_ADD | DIFF_DEL | DIFF_SECTION | DIFF_CTX);
             let row = Row::new(tag, text)
                 .outcome(oc)
                 .callid(cid)

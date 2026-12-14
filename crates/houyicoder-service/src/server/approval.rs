@@ -15,7 +15,7 @@ use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::permission::AskReason;
 use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope, DelegationSource};
 
-use crate::consent::{CardFence, ConsentInstall, ConsentPolicy, PlannedAsk, RawConsentChoice};
+use crate::consent::{ConsentInstall, ConsentPolicy, PlannedAsk, RawConsentChoice, SandboxSummary};
 use crate::protocol_adapter::{build_approval_request, parse_approval_decision};
 
 use super::{Server, frame_carrier::FrameCarrier};
@@ -142,7 +142,7 @@ impl Server {
         Ok(completed.wire_decision)
     }
 
-    pub(crate) fn card_fence(&self) -> CardFence {
+    pub(crate) fn card_fence(&self) -> SandboxSummary {
         self.consent().card_fence()
     }
 

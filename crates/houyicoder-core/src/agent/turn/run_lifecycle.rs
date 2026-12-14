@@ -124,7 +124,7 @@ impl Runner {
             background_tasks: None,
             agent_identity: AgentIdentity::top_level(),
         };
-        runner.wire_cache_liveness_policy();
+        runner.install_cache_liveness_policy();
         runner
     }
 

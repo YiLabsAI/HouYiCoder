@@ -3,8 +3,8 @@
 //! rationale-evidence and patch), review findings, verify result, code graph,
 //! memory, agents. All data is placeholder.
 //!
-//! The per-hunk evidence diff lives here: the diff pane left column is a
-//! per-hunk evidence chain (spec clause + review finding + test ids, each a
+//! The per-diff section evidence diff lives here: the diff pane left column is a
+//! per-diff section evidence chain (spec clause + review finding + test ids, each a
 //! click-jump stub) plus inline approve/reject affordances. The right column
 //! is the patch.
 
@@ -375,13 +375,13 @@ fn focus_titled_block(app: &App, base: &str) -> Block<'static> {
         .title(title)
 }
 
-/// Full-width per-hunk diff approval: evidence chain
-/// on the left, patch on the right. The header shows the focused hunk and its
+/// Full-width per-diff section diff approval: evidence chain
+/// on the left, patch on the right. The header shows the focused diff section and its
 /// approval state; in Focus mode the progress bar is fused into the title.
 /// The left column ends with inline approve/reject buttons.
 pub fn draw_diff_full(f: &mut Frame, area: Rect, app: &App) {
     let diff = &app.workflow.diff;
-    let total = diff.hunks.len();
+    let total = diff.sections.len();
     let idx = diff.focus.min(total.saturating_sub(1));
     let approved = diff.current().map_or(Verdict::Pending, |h| h.approved);
     let state_label = match approved {
@@ -428,7 +428,7 @@ pub fn draw_diff_full(f: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-/// Left column: the evidence chain for the focused hunk, rendered as labeled
+/// Left column: the evidence chain for the focused diff section, rendered as labeled
 /// lines (spec / review / test / why) plus an approve/reject button row.
 fn draw_evidence(f: &mut Frame, area: Rect, app: &App) {
     let block = Block::default()

@@ -313,14 +313,14 @@ fn test_stdout_caps_pathological_body() {
 
 // --- diff parsing + numbering ------------------------------------------
 
-/// A single-hunk diff: the @@ header is consumed, not rendered; the add
+/// A single-diff section diff: the @@ header is consumed, not rendered; the add
 /// and remove lines carry line numbers; removals show the old-file
 /// number, additions the new-file number (numberDiffLines rollback).
 #[test]
 fn test_plan_single_hunk_numbers() {
     let body = "Added 1 line, removed 1 line\n@@ -2,3 +2,3 @@\n ctx\n-old\n+new\n tail";
     let plan = plan_diff_body(body, 80).expect("parses");
-    assert_eq!(plan.len(), 5); // summary + 4 diff lines, no gap (single hunk)
+    assert_eq!(plan.len(), 5); // summary + 4 diff lines, no gap (single diff section)
     assert_eq!(plan[0].kind, PlanKind::Summary);
     // Context at old_start=2, then removal at 3, then add at 3 (rollback),
     // then trailing context at 4.
@@ -416,7 +416,7 @@ fn test_plan_remove_block_rollback() {
     assert_eq!(plan[4].kind, PlanKind::Diff(DiffKind::Add));
 }
 
-/// Two hunks: a dim Gap row is interspersed BETWEEN them (not before the
+/// Two sections: a dim Gap row is interspersed BETWEEN them (not before the
 /// first, not after the last) — the intersperse gap.
 #[test]
 fn test_plan_multi_hunk_gap() {
@@ -431,7 +431,7 @@ fn test_plan_multi_hunk_gap() {
     assert_eq!(plan[3].kind, PlanKind::Diff(DiffKind::Add));
 }
 
-/// A body with no @@ hunk header is not a structured diff: plan_diff_body
+/// A body with no @@ diff section header is not a structured diff: plan_diff_body
 /// returns None so the caller falls back to plain line-by-line rendering.
 #[test]
 fn test_plan_non_diff_none() {
@@ -470,7 +470,7 @@ fn test_diff_rows_numbered() {
 /// wrap budget must equal the rendered gutter (marker + sep + num + sep),
 /// not overshoot or undershoot. The old budget mismatched the render by one
 /// column, so a line that fit the budget overflowed the pane by one char on
-/// every row. Pins the budget==render invariant for a single-hunk diff.
+/// every row. Pins the budget==render invariant for a single-diff section diff.
 #[test]
 fn test_diff_wrap_budget_matches() {
     // max_w = 1 (line numbers 1..2). gutter = 1 + 3 = 4. At width 40, avail = 36.
@@ -491,14 +491,14 @@ fn test_diff_wrap_budget_matches() {
     assert!(w <= 40, "row overflowed the pane: {w} > 40 ({add_row:?})");
 }
 
-/// A multi-hunk diff renders a dim "..." gap row between hunks.
+/// A multi-diff section diff renders a dim "..." gap row between sections.
 #[test]
 fn test_diff_gap_between_hunks() {
     let body = "Added 2 lines\n@@ -1 +1 @@\n+a\n@@ -10 +10 @@\n+b";
     let rows = result_body_rows(body, "c1", None, true, true, 80);
     // summary plus first add row plus gap plus second add row.
     assert_eq!(rows.len(), 4);
-    assert_eq!(rows[2].0, TAG_DIFF_HUNK);
+    assert_eq!(rows[2].0, TAG_DIFF_SECTION);
     assert_eq!(rows[2].1, "..."); // dim gap, not the @@ header
 }
 
@@ -512,7 +512,7 @@ fn test_diff_gap_between_hunks() {
 #[test]
 fn test_diff_collapses_and_counts() {
     let body = "Added 4 lines\n@@ -1 +1 @@\n+a\n@@ -2 +2 @@\n+b\n@@ -3 +3 @@\n+c\n@@ -4 +4 @@\n+d";
-    // diff plan has summary plus add rows and hunk gaps for eight total rows.
+    // diff plan has summary plus add rows and diff section gaps for eight total rows.
     // diffs render full without a collapse hint so expanded states match.
     let rows = result_body_rows(body, "c1", None, false, true, 80);
     assert_eq!(rows.len(), 8); // full diff, no collapse hint
@@ -554,7 +554,7 @@ fn test_count_render_no_drift() {
         result_body_rows(body, "c1", None, true, false, 80).len(),
         "is_diff=false + @@ body must not drift count vs render"
     );
-    // diff plan has summary plus add rows and hunk gaps without header rows.
+    // diff plan has summary plus add rows and diff section gaps without header rows.
     assert_eq!(result_row_count(body, true, true, 80), 4);
     assert_eq!(
         result_row_count(body, true, true, 80),
@@ -657,21 +657,21 @@ fn test_diff_gutter_skip_widths() {
     assert_eq!(diff_gutter_skip("just some stdout"), 0);
 }
 
-/// The inter-hunk gap row renders dim (no cyan @@ text, no background):
+/// The inter-diff section gap row renders dim (no cyan @@ text, no background):
 /// the tag has no bg so no padding span is appended.
 #[test]
 fn test_diff_row_gap_dim() {
-    let line = diff_row("...", TAG_DIFF_HUNK, 20, None, None);
+    let line = diff_row("...", TAG_DIFF_SECTION, 20, None, None);
     let joined: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined, "...");
     assert_eq!(line.spans.len(), 1); // body only, no padding (no bg)
     assert!(line.spans[0].style.bg.is_none());
 }
 
-/// A hunk header states both file positions. Numbering a hunk from the old
+/// A diff section header states both file positions. Numbering a diff section from the old
 /// side alone repeats numbers across the omitted region whenever an earlier
-/// hunk grew or shrank the file: the first hunk ends on new-file line 204, the
-/// omitted region is skipped, and the next hunk then restarts its context at
+/// diff section grew or shrank the file: the first diff section ends on new-file line 204, the
+/// omitted region is skipped, and the next diff section then restarts its context at
 /// the old-file line 204 again. The user reads two 204s around one "...".
 #[test]
 fn test_diff_hunks_number_sides() {
@@ -694,7 +694,7 @@ fn test_diff_hunks_number_sides() {
     // A removal carries the old-file number, which is lower than the context
     // above it once the file has grown, so the whole column is not monotonic.
     // What must hold is the seam: the omitted region is skipped, and the next
-    // hunk continues from the number its own header states.
+    // diff section continues from the number its own header states.
     let first_gap = plan
         .iter()
         .position(|r| r.kind == PlanKind::Gap)
@@ -708,11 +708,14 @@ fn test_diff_hunks_number_sides() {
         .iter()
         .find_map(|r| r.num)
         .expect("a numbered row after the gap");
-    assert_eq!(before, 205, "the hunk ends on its last new-file number");
+    assert_eq!(
+        before, 205,
+        "the diff section ends on its last new-file number"
+    );
     assert_eq!(
         after,
         before + 1,
-        "the next hunk continues from there, so no number repeats across the gap"
+        "the next diff section continues from there, so no number repeats across the gap"
     );
 }
 

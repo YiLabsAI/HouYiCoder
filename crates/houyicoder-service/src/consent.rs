@@ -30,7 +30,7 @@ pub(crate) use delegation::{
 };
 pub(crate) use grant_install::ConsentInstall;
 pub(crate) use policy::{
-    ALLOW_ALWAYS, ALLOW_ONCE, CardFence, DurableGrant, approval_options, durable_grant,
+    ALLOW_ALWAYS, ALLOW_ONCE, DurableGrant, SandboxSummary, approval_options, durable_grant,
     installed_scope,
 };
 #[cfg(test)]
@@ -245,7 +245,7 @@ pub(crate) struct PlannedAsk {
     pub(crate) directory_grants: Vec<BoundaryGrant>,
     pub(crate) grant: DurableGrant,
     pub(crate) options: Vec<PermissionOption>,
-    pub(crate) fence: CardFence,
+    pub(crate) fence: SandboxSummary,
 }
 
 /// The stable lowercase label for a risk tier, written to the audit log so a

@@ -1,22 +1,22 @@
 //! Per-pane approval state machine. Approving, rejecting, and reworking move
 //! the spec-to-signoff chain, and each pane decides what its own verdict
 //! means. Focused navigation inside those panes lives here too, because the
-//! key that walks a hunk list and the key that approves one answer the same
+//! key that walks a section list and the key that approves one answer the same
 //! pane.
 
 use crate::evidence::{Divergence, Verdict};
 use crate::state::{App, Pane, Stage};
 
 impl App {
-    /// Approve the artifact/hunk/finding/proposal for the current pane. Each
+    /// Approve the artifact/section/finding/proposal for the current pane. Each
     /// pane knows what approval means: spec/plan approve the design; diff
-    /// approves a hunk; review signs off a finding; verify completes the chain;
+    /// approves a section; review signs off a finding; verify completes the chain;
     /// artifact applies the pending proposed edit (stage-independent).
     pub(crate) fn approve_in_pane(&mut self) {
         let stage = self.workflow.stage;
         match self.ui.navigation.pane {
             Pane::Spec | Pane::Plan if stage == Stage::Design => self.approve_design(),
-            Pane::Diff if stage == Stage::Implementing => self.approve_focused_hunk(),
+            Pane::Diff if stage == Stage::Implementing => self.approve_focused_section(),
             Pane::Review if stage == Stage::Verify => self.signoff_focused_finding(),
             Pane::Verify if stage == Stage::Verify => self.complete_verify(),
             Pane::Artifact => {
@@ -27,11 +27,13 @@ impl App {
         }
     }
 
-    /// Reject the focused hunk/finding/proposal for the current pane. The
+    /// Reject the focused section/finding/proposal for the current pane. The
     /// artifact pane rejects the pending proposed edit (stage-independent).
     pub(crate) fn reject_in_pane(&mut self) {
         match self.ui.navigation.pane {
-            Pane::Diff if self.workflow.stage == Stage::Implementing => self.reject_focused_hunk(),
+            Pane::Diff if self.workflow.stage == Stage::Implementing => {
+                self.reject_focused_section()
+            }
             Pane::Review if self.workflow.stage == Stage::Verify => self.reject_focused_finding(),
             Pane::Artifact => {
                 self.workflow.artifact.reject_pending();
@@ -41,7 +43,7 @@ impl App {
         }
     }
 
-    /// Move focus up/down within the current pane (hunks in diff, findings in
+    /// Move focus up/down within the current pane (sections in diff, findings in
     /// review, clauses in spec, lines in artifact). No-op on panes without a
     /// focusable list.
     pub(crate) fn navigate_pane(&mut self, down: bool) {
@@ -98,18 +100,18 @@ impl App {
         );
     }
 
-    fn approve_focused_hunk(&mut self) {
+    fn approve_focused_section(&mut self) {
         if !self.workflow.diff.approve_focused() {
             return;
         }
-        let hunk = self.workflow.diff.current();
-        let clause_id = hunk
-            .map(|h| h.evidence.spec_clause_id.clone())
+        let section = self.workflow.diff.current();
+        let clause_id = section
+            .map(|s| s.evidence.spec_clause_id.clone())
             .unwrap_or_default();
         // A change now implements the requirement: unimpl -> partial.
         self.set_clause_status(&clause_id, Divergence::Partial);
         self.system_line("change approved -> spec requirement moved to partial");
-        if self.all_hunks_approved() {
+        if self.all_sections_approved() {
             // All changes approved -> verify stage, agent-review phase first.
             self.enter_stage(
                 Stage::Verify,
@@ -125,7 +127,7 @@ impl App {
         }
     }
 
-    fn reject_focused_hunk(&mut self) {
+    fn reject_focused_section(&mut self) {
         if !self.workflow.diff.reject_focused() {
             return;
         }
@@ -167,7 +169,7 @@ impl App {
         // Collect ids first to avoid borrowing self.workflow.diff while mutating clauses.
         let diff = &self.workflow.diff;
         let approved_clauses: Vec<String> = diff
-            .hunks
+            .sections
             .iter()
             .filter(|h| h.approved == Verdict::Approved)
             .map(|h| h.evidence.spec_clause_id.clone())

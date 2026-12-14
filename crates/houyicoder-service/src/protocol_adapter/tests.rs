@@ -740,7 +740,7 @@ fn one_shot_plan() -> PlannedAsk {
                 meta: None,
             },
         ],
-        fence: CardFence {
+        fence: SandboxSummary {
             writes_confined: true,
             egress_blocked: false,
         },
@@ -808,7 +808,7 @@ fn directory_plan() -> PlannedAsk {
                 meta: None,
             },
         ],
-        fence: CardFence {
+        fence: SandboxSummary {
             writes_confined: true,
             egress_blocked: false,
         },
@@ -1254,7 +1254,7 @@ fn test_blocked_egress_hides_remember() {
         Decision::Ask(reason) => AskReason::from(&reason),
         other => panic!("expected an egress approval: {other:?}"),
     };
-    let blocked = CardFence {
+    let blocked = SandboxSummary {
         writes_confined: true,
         egress_blocked: true,
     };

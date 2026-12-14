@@ -142,7 +142,7 @@ fn test_clear_resets_full_chain() {
     assert!(
         app.workflow
             .diff
-            .hunks
+            .sections
             .iter()
             .all(|h| h.approved == Verdict::Pending)
     );

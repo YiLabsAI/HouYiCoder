@@ -2,15 +2,15 @@
 //! result bodies, and unified diff blocks. styled_row colors a call or
 //! continuation row by outcome; result_body_rows lays out a multi-line result
 //! body with a gutter, continuation indent, and collapse + Ctrl+O expand. For an Edit/MultiEdit
-//! result body the renderer parses the unified diff into structured hunks
+//! result body the renderer parses the unified diff into structured sections
 //! (consuming the @@ header as metadata, never rendering it) and lays out a
-//! line-numbered green/red gutter with a dim "..." between hunks — a
-//! structured-hunk + numbered-line + interspersed-gap shape.
+//! line-numbered green/red gutter with a dim "..." between sections — a
+//! structured-diff section + numbered-line + interspersed-gap shape.
 //! Both result helpers are pure (no App, no Frame) so the layout is unit-
 //! testable in isolation.
 
 use crate::records::ToolOutcome;
-use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_HUNK, TAG_PLAIN};
+use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION, TAG_PLAIN};
 use crate::transcript::markdown::{highlighter_for_path, syn_to_ratatui, syntax_set};
 use crate::view::word_diff::WordDiffPart;
 use crate::view::{ERROR_RED, SUCCESS_GREEN};
@@ -232,7 +232,7 @@ fn trim_collapsed_tail_blanks(wrows: &[String], shown: usize, hidden: usize) -> 
 /// Ctrl+O can target it); continuation rows are 5-space indented and carry the
 /// outcome only for error or hook-blocked bodies; a collapsed body ends in a
 /// dim +N lines hint row. For an Edit diff body the continuation rows carry a
-/// line-number + sigil gutter and a dim "..." separates hunks; expanded bodies
+/// line-number + sigil gutter and a dim "..." separates sections; expanded bodies
 /// show every row; bodies at or under collapse_limit(outcome) never collapse.
 pub(crate) fn result_body_rows(
     body: &str,
@@ -377,7 +377,7 @@ pub(crate) fn result_body_rows(
 
 /// Render a parsed diff plan to display rows: the summary row (⎿ gutter +
 /// outcome + call_id) followed by the line-numbered diff rows with a dim
-/// "..." gap between hunks, under the same COLLAPSE_SHOW + Ctrl+O expand
+/// "..." gap between sections, under the same COLLAPSE_SHOW + Ctrl+O expand
 /// regime as a plain body. The gutter is right-aligned to the plan's max
 /// line-number width; each diff row is <indent><num> <sigil> <text>.
 fn render_diff_plan(
@@ -415,9 +415,9 @@ fn render_diff_plan(
                 ));
             }
             PlanKind::Gap => {
-                // Dim "..." between hunks — the intersperse
+                // Dim "..." between sections — the intersperse
                 // separator for the omitted unchanged context.
-                out.push((TAG_DIFF_HUNK, "...".to_string(), None, None, None));
+                out.push((TAG_DIFF_SECTION, "...".to_string(), None, None, None));
             }
             PlanKind::Diff(kind) => {
                 let sigil = match kind {
@@ -455,7 +455,7 @@ fn render_diff_plan(
 /// The display-row count a tool result body renders to. Delegates directly
 /// to result_body_rows(...).len() so the count path and the render path share
 /// ONE source of truth — the is_diff gate, the @@ header consumption, the
-/// inter-hunk "..." gap insertion, and the COLLAPSE_SHOW + Ctrl+O math all
+/// inter-diff section "..." gap insertion, and the COLLAPSE_SHOW + Ctrl+O math all
 /// live in result_body_rows + plan_diff_body, never duplicated. A separate
 /// A separately-maintained count copy was a drift class (an is_diff=false body
 /// that happened to contain @@ made count consume the @@ as a diff while render
@@ -467,7 +467,7 @@ pub(crate) fn result_row_count(body: &str, expanded: bool, is_diff: bool, width:
 }
 
 /// Render a diff row where the marker and line-number gutter are colored by
-/// tag with additions green, removals red, and the inter-hunk gap dim. The
+/// tag with additions green, removals red, and the inter-diff section gap dim. The
 /// gutter is found via diff_gutter_skip with sigil at col 0. Additions and
 /// removals also carry a tinted background across the WHOLE pane width
 /// (a trailing run of bg-styled spaces pads the row so a changed line
@@ -524,13 +524,13 @@ fn diff_row_with(
     let word_red = Style::new()
         .fg(Color::Rgb(255, 180, 190))
         .bg(Color::Rgb(120, 50, 56));
-    // TAG_DIFF_HUNK marks the inter-hunk "..." gap (the @@ header is consumed
+    // TAG_DIFF_SECTION marks the inter-diff section "..." gap (the @@ header is consumed
     // as metadata by plan_diff_body, never emitted as a row), so it renders
     // dim rather than the old cyan @@ rendering.
     let style = match tag {
         TAG_DIFF_ADD => green,
         TAG_DIFF_DEL => red,
-        TAG_DIFF_HUNK => dim,
+        TAG_DIFF_SECTION => dim,
         _ => dim,
     };
     let content_start = diff_gutter_skip(row).min(row.len());

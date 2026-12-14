@@ -136,7 +136,7 @@ fn test_reject_hunk_state() {
     app.run_command(SlashCommand::Implement);
     app.reject_in_pane();
     let out = render(&app);
-    println!("--- after hunk reject ---\n{out}\n--- end ---");
+    println!("--- after diff section reject ---\n{out}\n--- end ---");
     assert_eq!(
         app.workflow.diff.current().unwrap().approved,
         Verdict::Rejected

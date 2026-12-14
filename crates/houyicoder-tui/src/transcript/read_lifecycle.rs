@@ -97,12 +97,12 @@ impl Drop for WorkerPermit {
 /// worker's rather than to the caller's: the lease moves into the task, so the
 /// slot comes back when the task does and not before.
 #[must_use = "dropping a lease frees its slot and discards its stop flag"]
-pub(crate) struct WorkerLease {
+pub(crate) struct WorkerSlotGuard {
     stop: StopSignal,
     _permit: WorkerPermit,
 }
 
-impl WorkerLease {
+impl WorkerSlotGuard {
     /// The flag the worker checks between windows.
     pub(crate) fn stop(&self) -> &StopSignal {
         &self.stop
@@ -284,7 +284,11 @@ impl<Stamp, Outcome> ReadLifecycle<Stamp, Outcome> {
     /// is may_dispatch and it sits at the dispatch point, so reaching this
     /// method means a caller skipped it.
     #[must_use = "the lease is what the task holds, and it frees the slot on drop"]
-    pub(crate) fn dispatch(&mut self, stamp: Stamp, rx: mpsc::Receiver<Outcome>) -> WorkerLease {
+    pub(crate) fn dispatch(
+        &mut self,
+        stamp: Stamp,
+        rx: mpsc::Receiver<Outcome>,
+    ) -> WorkerSlotGuard {
         debug_assert!(
             self.may_dispatch(),
             "a read was dispatched with no room for it: {} running \
@@ -301,7 +305,7 @@ impl<Stamp, Outcome> ReadLifecycle<Stamp, Outcome> {
             stop: Arc::clone(&stop),
             rx,
         });
-        WorkerLease {
+        WorkerSlotGuard {
             stop,
             _permit: permit,
         }

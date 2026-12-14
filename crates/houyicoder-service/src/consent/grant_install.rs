@@ -17,13 +17,13 @@ use houyicoder_protocol::frontend::run::ApprovalScope;
 
 use crate::composition::ContainmentAdapter;
 
-use super::policy::{CardFence, DurableGrant, durable_grant, installed_scope};
+use super::policy::{DurableGrant, SandboxSummary, durable_grant, installed_scope};
 use super::{ConsentPolicy, format_skill_script_detail};
 
 impl ConsentPolicy {
     /// The two fence facts an approval card's option list reads.
-    pub(crate) fn card_fence(&self) -> CardFence {
-        CardFence {
+    pub(crate) fn card_fence(&self) -> SandboxSummary {
+        SandboxSummary {
             writes_confined: self.gate.fence_capability().confines(FenceAxis::Writes),
             egress_blocked: self.gate.fence_would_block(SideEffect::Network).is_some(),
         }

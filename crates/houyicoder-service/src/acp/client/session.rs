@@ -56,7 +56,7 @@ const MAX_BANNER_LINES: usize = 32;
 const PARENT_ASK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The parent-side context one external child's permission asks run under.
-pub struct PermissionFence {
+pub struct DelegatedApprovalContext {
     /// The workspace root the child is confined to.
     pub workspace_root: PathBuf,
     /// The parent's gate, consulted before delegating to the user. None
@@ -242,7 +242,7 @@ impl AcpChildSession {
         prompt: &str,
         log: &Arc<dyn SessionLog>,
         cancel: &CancellationToken,
-        fence: Option<&PermissionFence>,
+        fence: Option<&DelegatedApprovalContext>,
     ) -> Result<String, AcpClientError> {
         let prompt_id = self.next_request_id();
         let params = serde_json::to_value(PromptRequest {
@@ -292,7 +292,7 @@ impl AcpChildSession {
         &mut self,
         prompt_id: i64,
         fold: &mut TranscriptFold,
-        fence: Option<&PermissionFence>,
+        fence: Option<&DelegatedApprovalContext>,
     ) -> Result<String, AcpClientError> {
         loop {
             let Some(frame) = self.pump.next_frame().await else {
@@ -372,7 +372,7 @@ impl AcpChildSession {
     async fn answer_child_permission(
         &mut self,
         req: &AcpRequest,
-        fence: &PermissionFence,
+        fence: &DelegatedApprovalContext,
     ) -> Result<(), AcpClientError> {
         let ask: RequestPermissionRequest = match req.params.as_ref() {
             Some(p) => serde_json::from_value(p.clone())
@@ -415,7 +415,7 @@ impl AcpChildSession {
     async fn delegate_to_parent(
         &mut self,
         ask: &RequestPermissionRequest,
-        fence: &PermissionFence,
+        fence: &DelegatedApprovalContext,
     ) -> Result<RequestPermissionResponse, AcpClientError> {
         let Some(bus) = fence.bus.clone() else {
             // No bus means no parent user to ask, so fail closed.

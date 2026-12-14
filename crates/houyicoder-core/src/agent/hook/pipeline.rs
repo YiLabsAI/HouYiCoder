@@ -583,7 +583,7 @@ impl Runner {
 
     /// Whether a hook registry is wired (the runner fires hooks at runtime).
     #[cfg(test)]
-    pub(super) fn hooks_wired(&self) -> bool {
+    pub(super) fn hooks_registered(&self) -> bool {
         self.hooks.is_some()
     }
 }

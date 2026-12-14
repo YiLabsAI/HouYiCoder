@@ -219,7 +219,7 @@ fn test_controller_registers_tools() {
     let gate: Arc<dyn ModeGate> = Arc::new(DefaultModeGate::new());
 
     let mut tools = ToolRegistry::new();
-    let wired = wire_worktree_controller(
+    let wired = attach_worktree_controller(
         Some(dir.as_path()),
         Some(&sandbox),
         &store,
@@ -238,7 +238,8 @@ fn test_controller_registers_tools() {
     );
 
     let mut bare = ToolRegistry::new();
-    let unwired = wire_worktree_controller(None, None, &store, SessionId::new(), &mut bare, &gate);
+    let unwired =
+        attach_worktree_controller(None, None, &store, SessionId::new(), &mut bare, &gate);
     assert!(unwired.is_none(), "None when no workspace or sandbox");
     assert!(
         bare.get("enter_worktree").is_none(),

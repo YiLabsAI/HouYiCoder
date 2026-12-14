@@ -327,7 +327,10 @@ async fn test_no_registry_no_fire() {
         1,
         "tool executes when no hook denies it"
     );
-    assert!(!runner.hooks_wired(), "no registry wired on a plain runner");
+    assert!(
+        !runner.hooks_registered(),
+        "no registry wired on a plain runner"
+    );
 }
 
 /// A hook that returns a Feedback verdict on PreToolUse for the recordable

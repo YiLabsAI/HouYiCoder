@@ -21,7 +21,7 @@ use houyicoder_protocol::frontend::run::ApprovalScope;
 /// refusal decides whether a remembered destination is a promise the kernel
 /// keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CardFence {
+pub(crate) struct SandboxSummary {
     /// Whether the fence confines where writes land.
     pub writes_confined: bool,
     /// Whether the fence will refuse the egress this call asks for.
@@ -31,14 +31,14 @@ pub(crate) struct CardFence {
 /// A fence that confines both filesystem axes and permits egress: the state
 /// every path fence reports.
 #[cfg(test)]
-pub(crate) const FENCED: CardFence = CardFence {
+pub(crate) const FENCED: SandboxSummary = SandboxSummary {
     writes_confined: true,
     egress_blocked: false,
 };
 
 /// A fence that confines neither axis.
 #[cfg(test)]
-pub(crate) const UNFENCED: CardFence = CardFence {
+pub(crate) const UNFENCED: SandboxSummary = SandboxSummary {
     writes_confined: false,
     egress_blocked: false,
 };
@@ -123,7 +123,7 @@ pub(crate) fn durable_grant(
     tool_name: &str,
     input: &serde_json::Value,
     reason: Option<&AskReason>,
-    fence: CardFence,
+    fence: SandboxSummary,
     grants: &[BoundaryGrant],
 ) -> DurableGrant {
     let Some(reason) = reason else {
@@ -301,7 +301,7 @@ pub(crate) fn approval_options(
     tool_name: &str,
     input: &serde_json::Value,
     reason: Option<&AskReason>,
-    fence: CardFence,
+    fence: SandboxSummary,
     grants: &[BoundaryGrant],
 ) -> Vec<PermissionOption> {
     let mut options = vec![PermissionOption {

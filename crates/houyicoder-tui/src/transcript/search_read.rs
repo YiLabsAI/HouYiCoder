@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::mpsc::Sender;
 
-use crate::transcript::read_lifecycle::{PendingRead, ReadLifecycle, ReadPoll, WorkerLease};
+use crate::transcript::read_lifecycle::{PendingRead, ReadLifecycle, ReadPoll, WorkerSlotGuard};
 use crate::transcript::scroll::{SEARCH_LOG_THRESHOLD, WINDOW_MAX_BYTES, holds_matching_line};
 use crate::transcript::snapshot::{SnapshotLoad, TranscriptSnapshot, WindowLoad};
 
@@ -272,7 +272,7 @@ impl SearchReads {
         &mut self,
         job: SearchReadJob,
         rx: mpsc::Receiver<SearchReadOutcome>,
-    ) -> WorkerLease {
+    ) -> WorkerSlotGuard {
         self.reads.dispatch(job, rx)
     }
 

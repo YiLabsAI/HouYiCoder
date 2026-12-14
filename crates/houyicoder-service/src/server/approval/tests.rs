@@ -4,7 +4,7 @@
 use super::*;
 use crate::composition::SkillRegistryImpl;
 use crate::consent::grant_failure_detail;
-use crate::protocol_adapter::{CardFence, FENCED};
+use crate::protocol_adapter::{FENCED, SandboxSummary};
 use crate::server::tests::NoticeLog;
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
@@ -1655,7 +1655,7 @@ fn test_card_fence_reads_axes() {
     let facts = withdrawn.card_fence();
     assert_eq!(
         facts,
-        CardFence {
+        SandboxSummary {
             writes_confined: false,
             egress_blocked: true,
         }
@@ -1670,7 +1670,7 @@ fn test_card_fence_reads_axes() {
     let facts = confined.card_fence();
     assert_eq!(
         facts,
-        CardFence {
+        SandboxSummary {
             writes_confined: true,
             egress_blocked: false,
         }

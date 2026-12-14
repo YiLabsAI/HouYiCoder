@@ -26,11 +26,11 @@ pub const TAG_USER: u8 = 1;
 pub const TAG_SYSTEM: u8 = 2;
 pub const TAG_SPINNER: u8 = 3;
 /// Diff-body line tags (a colored Edit/MultiEdit result continuation row).
-/// Additions green, removals red, hunk headers cyan; context lines reuse
+/// Additions green, removals red, diff section headers cyan; context lines reuse
 /// TAG_PLAIN (dim). All are content rows — copy/selection does not skip them.
 pub const TAG_DIFF_ADD: u8 = 4;
 pub const TAG_DIFF_DEL: u8 = 5;
-pub const TAG_DIFF_HUNK: u8 = 6;
+pub const TAG_DIFF_SECTION: u8 = 6;
 /// The first line of an agent reply carries the leading glyph prefix
 /// (a circle plus a space, 2 display cols). It is non-content chrome,
 /// so copy skips the first 2 cols of these rows and the glyph is
@@ -55,14 +55,14 @@ pub const TAG_WIDGET: u8 = 9;
 pub const TAG_DIFF_CTX: u8 = 10;
 
 /// True when the row tag marks a non-content row such as a spinner,
-/// widget-painted row, or the inter-hunk gap. No selection starts or snaps on
+/// widget-painted row, or the inter-diff section gap. No selection starts or snaps on
 /// one, and copy drops it. The overlay paints these rows like any other, so
 /// a range that spans one keeps one unbroken highlight. A fold summary
 /// (TAG_FOLD) is NOT here: its text is selectable so a user can copy the
 /// chip summary, and the toggle is dispatched on a clean release instead of
 /// swallowing the press.
 pub fn is_non_selectable(tag: u8) -> bool {
-    tag == TAG_SPINNER || tag == TAG_WIDGET || tag == TAG_DIFF_HUNK
+    tag == TAG_SPINNER || tag == TAG_WIDGET || tag == TAG_DIFF_SECTION
 }
 
 /// The number of leading display columns to skip when copying a structured-

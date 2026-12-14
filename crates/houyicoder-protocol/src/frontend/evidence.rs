@@ -1,4 +1,4 @@
-//! Evidence-chain domain types: spec clauses with divergence, per-hunk
+//! Evidence-chain domain types: spec clauses with divergence, per-diff section
 //! evidence chains, enriched review findings, and the audit trail. These are
 //! wire types — they cross the frontend protocol as payloads of FrontendEvent
 //! and FrontendRequest. Pure data plus small domain queries; no UI coupling,
@@ -9,11 +9,11 @@ use super::verdict::Verdict;
 /// Spec-vs-impl divergence status for one spec clause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divergence {
-    /// No hunk implements this clause yet.
+    /// No diff section implements this clause yet.
     Unimplemented,
-    /// A hunk exists but no test covers it.
+    /// A diff section exists but no test covers it.
     Partial,
-    /// A hunk exists and a passing test covers it.
+    /// A diff section exists and a passing test covers it.
     Satisfied,
 }
 
@@ -29,7 +29,7 @@ impl Divergence {
 }
 
 /// One spec clause (acceptance contract line) with its divergence status.
-/// Stub data; the real model would point at hunk/test ids covering it.
+/// Stub data; the real model would point at diff section/test ids covering it.
 #[derive(Debug, Clone)]
 pub struct SpecClause {
     pub id: String,
@@ -37,11 +37,11 @@ pub struct SpecClause {
     pub status: Divergence,
 }
 
-/// Evidence chain backing one diff hunk. A hunk is a claim: it cites the spec
+/// Evidence chain backing one diff diff section. A diff section is a claim: it cites the spec
 /// clause it implements, the review finding that flagged it, and the test that
 /// covers it. All ids are stubs.
 #[derive(Debug, Clone)]
-pub struct HunkEvidence {
+pub struct DiffSectionEvidence {
     pub spec_clause_id: String,
     pub spec_clause_desc: String,
     pub finding_id: String,
@@ -50,21 +50,21 @@ pub struct HunkEvidence {
     pub why: String,
 }
 
-/// One diff hunk: a file range plus its evidence chain and approval state.
+/// One diff diff section: a file range plus its evidence chain and approval state.
 /// approved is Verdict::Pending while awaiting a verdict, Approved when
 /// approved, Rejected when rejected.
 #[derive(Debug, Clone)]
-pub struct Hunk {
+pub struct DiffSection {
     pub id: String,
     pub file: String,
     pub range: String,
     pub patch: String,
-    pub evidence: HunkEvidence,
+    pub evidence: DiffSectionEvidence,
     pub approved: Verdict,
 }
 
-impl Hunk {
-    /// True when this hunk has been approved or rejected.
+impl DiffSection {
+    /// True when this diff section has been approved or rejected.
     pub fn resolved(&self) -> bool {
         !matches!(self.approved, Verdict::Pending)
     }
@@ -81,7 +81,7 @@ impl Hunk {
 
 /// One review finding from the multi-agent adversarial review. Enriched for
 /// the review-node console: a finding carries a verdict (real/refuted),
-/// severity, an evidence trail (hunk id + spec clause + test + adversarial
+/// severity, an evidence trail (diff section id + spec clause + test + adversarial
 /// summary), and a sign-off state. Sign-off/reject feeds the audit trail;
 /// reject also writes back to org eval (stub).
 #[derive(Debug, Clone)]

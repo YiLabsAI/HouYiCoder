@@ -114,6 +114,11 @@ BANNED_WORDS: dict[str, tuple[str, str]] = {
 WIRE_PROTOCOL_CONTEXTS: frozenset[str] = frozenset({
     "to_wire", "from_wire", "wire_format", "wire_bytes", "wire_codec",
     "wire_type", "wire_field", "wire_message",
+    "wire_event_kind", "wire_verdict_kind", "wire_error_kind",
+    "wire_error_reason", "wire_destination_to_scope",
+    "render_trajectory_wire", "render_permission_rules_wire",
+    "accumulate_wire_state", "acp_wire", "obs_wire",
+    "wire",
 })
 
 
