@@ -159,12 +159,14 @@ pub(super) fn background_output(
 ) -> Value {
     let mut message = match budget {
         Some(waited) => format!(
-            "bash: still running after {}s; moved to the background as task {}. Its ending arrives as a task notification at the start of the next turn; do not poll it.",
+            "bash: still running after {}s; moved to the background as task {}. Its ending arrives as a task notification at the start of the next turn. If no independent work remains, either end your reply with no tool calls to wait for that notification or call task_output with task_id={} and block=true; never run sleep, echo, or true to wait.",
             waited.as_secs(),
+            task.label(),
             task.label(),
         ),
         None => format!(
-            "bash: started in the background as task {}. Its ending arrives as a task notification at the start of the next turn; do not poll it.",
+            "bash: started in the background as task {}. Its ending arrives as a task notification at the start of the next turn. If no independent work remains, either end your reply with no tool calls to wait for that notification or call task_output with task_id={} and block=true; never run sleep, echo, or true to wait.",
+            task.label(),
             task.label(),
         ),
     };

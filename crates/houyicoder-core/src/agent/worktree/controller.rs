@@ -308,6 +308,13 @@ impl WorktreeController {
         self.enter_checked(slug)
     }
 
+    /// Enter an existing worktree at path, narrowing the sandbox fence and
+    /// switching the session cwd into it.
+    pub async fn enter_at(&self, path: &Path) -> Result<EnterResult, WorktreeError> {
+        let prepared = self.enter_at_prepared(path)?;
+        self.finish_enter(prepared).await
+    }
+
     /// Enter the worktree a directory names, whoever created it.
     ///
     /// A tree this product created is entered through its slug, which reads
@@ -316,7 +323,12 @@ impl WorktreeController {
     /// works in the directory Git lists, takes a lease on it, and leaves its
     /// branch alone when the session ends.
     pub fn enter_at_prepared(&self, path: &Path) -> Result<PreparedEnter, WorktreeError> {
-        let target = resolve_target(&self.repo_root, path)?;
+        let resolved_input = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.repo_root.join(path)
+        };
+        let target = resolve_target(&self.repo_root, &resolved_input)?;
         let _entering = self.enter_lock.lock().expect("enter lock");
         match &target.role {
             WorktreeRole::Linked { slug: Some(slug) } => self.enter_checked(Some(slug.clone())),

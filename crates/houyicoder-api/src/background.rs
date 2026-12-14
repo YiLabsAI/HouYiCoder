@@ -17,7 +17,9 @@ use houyicoder_context::SessionId;
 use houyicoder_platform::host::text::{OutputEncoding, StreamDecoder};
 use houyicoder_protocol::capture_record::CaptureStopReason;
 use houyicoder_protocol::frontend::BackgroundTaskId;
+use houyicoder_protocol::frontend::tasks::BackgroundTaskStatus;
 use serde_json::Value;
+use std::time::Duration;
 
 use crate::capture::{CaptureStop, CaptureVerdict, CapturedStream, RawOutputReceiver};
 
@@ -403,6 +405,42 @@ pub trait BackgroundCommandLauncher: Send + Sync {
     /// Take ownership of a still-running command unconditionally and return
     /// the number the host assigned it.
     fn launch(&self, command: DetachedCommand) -> BackgroundTaskId;
+
+    /// Whether this registry currently holds any active background command.
+    fn has_active_tasks(&self) -> bool {
+        false
+    }
+}
+
+/// Whether reading a background command's output returns immediately or waits
+/// up to a bounded timeout for the command to finish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundOutputWait {
+    /// Return the current snapshot immediately.
+    Immediate,
+    /// Block up to this duration until the command reaches a terminal state.
+    UntilComplete(Duration),
+}
+
+/// Snapshot of a background shell command returned to tools reading its output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackgroundTaskSnapshotView {
+    /// Session-scoped background task identifier.
+    pub id: BackgroundTaskId,
+    /// Lifecycle state of the command at snapshot time.
+    pub status: BackgroundTaskStatus,
+    /// Full command line launched into the background.
+    pub command: String,
+    /// Process exit code once the command has finished.
+    pub exit_code: Option<i32>,
+    /// Retained stdout output.
+    pub stdout: String,
+    /// Retained stderr output.
+    pub stderr: String,
+    /// Recent interleaved output lines.
+    pub tail: Vec<String>,
+    /// Elapsed milliseconds since launch (or total runtime when finished).
+    pub elapsed_ms: u64,
 }
 
 /// What stopping a background command reported, so a caller tells a stop that
@@ -426,6 +464,17 @@ pub trait BackgroundTaskControl: Send + Sync {
     /// Stop the running command in the given session's registry, reporting
     /// whether it stopped, had already ended, or was not that session's.
     fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome;
+
+    /// Read a background command's status and output under the requested wait
+    /// mode.
+    fn read_output(
+        &self,
+        _session: SessionId,
+        _id: BackgroundTaskId,
+        _wait: BackgroundOutputWait,
+    ) -> PFut<'_, Option<BackgroundTaskSnapshotView>> {
+        Box::pin(async { None })
+    }
 }
 
 #[cfg(test)]

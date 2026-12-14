@@ -8,11 +8,12 @@
 //! which delivers it at the next turn boundary.
 
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use houyicoder_api::background::{
-    BackgroundCommandLauncher, BackgroundRefusal, BackgroundTaskControl, BackgroundTaskStopOutcome,
-    CommandCompletion, CommandTail, DetachedCommand, LaunchedTask, MAX_RUNNING_BACKGROUND_TASKS,
+    BackgroundCommandLauncher, BackgroundOutputWait, BackgroundRefusal, BackgroundTaskControl,
+    BackgroundTaskSnapshotView, BackgroundTaskStopOutcome, CommandCompletion, CommandTail,
+    DetachedCommand, LaunchedTask, MAX_RUNNING_BACKGROUND_TASKS,
 };
 use houyicoder_async::CancellationToken;
 use houyicoder_async::PFut;
@@ -24,6 +25,8 @@ use houyicoder_protocol::frontend::tasks::{
 };
 use houyicoder_protocol::tool::bash_exit_succeeded;
 use serde_json::Value;
+use tokio::sync::Notify;
+use tokio::time::{Instant as TokioInstant, sleep_until};
 
 use crate::server::EventSequencer;
 
@@ -92,6 +95,8 @@ struct Inner {
     /// Canceled when the registry drops, which ends every command still
     /// running. Each task holds a child token of this one.
     shutdown: CancellationToken,
+    /// Wakes readers waiting on a background task to reach a terminal state.
+    changed: Notify,
 }
 
 /// One command's ending: the completion the run produced, or the
@@ -176,6 +181,7 @@ impl BackgroundTasks {
             inner: Arc::new(Inner {
                 table: Mutex::new(TaskTable::default()),
                 shutdown: CancellationToken::new(),
+                changed: Notify::new(),
             }),
             max_running: max_running.max(1),
             session: None,
@@ -360,12 +366,60 @@ impl BackgroundTaskControl for BackgroundTasks {
     fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
         self.stop_owned(session, id)
     }
+
+    fn read_output(
+        &self,
+        session: SessionId,
+        id: BackgroundTaskId,
+        wait: BackgroundOutputWait,
+    ) -> PFut<'_, Option<BackgroundTaskSnapshotView>> {
+        Box::pin(async move {
+            if self.session != Some(session) {
+                return None;
+            }
+            let (block, timeout) = match wait {
+                BackgroundOutputWait::Immediate => (false, Duration::ZERO),
+                BackgroundOutputWait::UntilComplete(limit) => (true, limit),
+            };
+            let deadline = TokioInstant::now() + timeout.min(Duration::from_secs(600));
+            loop {
+                let notified = self.inner.changed.notified();
+                let view = {
+                    let table = self.inner.table.lock().expect("background tasks lock");
+                    table.tasks.iter().find(|task| task.id == id).map(|record| {
+                        BackgroundTaskSnapshotView {
+                            id: record.id,
+                            status: record.status.clone(),
+                            command: record.full_command.clone(),
+                            exit_code: record.exit_code,
+                            stdout: record.stdout.clone(),
+                            stderr: record.stderr.clone(),
+                            tail: record.tail.snapshot(),
+                            elapsed_ms: elapsed_ms(record),
+                        }
+                    })
+                }?;
+                if !block || view.status.is_terminal() || TokioInstant::now() >= deadline {
+                    return Some(view);
+                }
+                tokio::select! {
+                    _ = notified => {}
+                    _ = sleep_until(deadline) => {}
+                }
+            }
+        })
+    }
 }
 
 impl BackgroundCommandLauncher for BackgroundTasks {
     fn check_admission(&self, command: &str) -> Result<(), BackgroundRefusal> {
         let table = self.inner.table.lock().expect("background tasks lock");
         judge_launch(&table.tasks, self.max_running, command, true).map(|_| ())
+    }
+
+    fn has_active_tasks(&self) -> bool {
+        let table = self.inner.table.lock().expect("background tasks lock");
+        table.tasks.iter().any(|task| !task.status.is_terminal())
     }
 
     fn try_launch(
@@ -464,6 +518,7 @@ async fn finish_run(
         prune_finished(&mut table);
         snapshot
     };
+    inner.changed.notify_waiters();
     if let (Some(sequencer), Some(task)) = (sequencer, snapshot) {
         sequencer.enqueue_reliable(FrontendEvent::BackgroundTaskChanged { task });
     }

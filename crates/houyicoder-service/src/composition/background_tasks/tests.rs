@@ -2,7 +2,7 @@
 
 use super::test_support::wait_until;
 use super::*;
-use houyicoder_api::background::BackgroundCommandLauncher;
+use houyicoder_api::background::{BackgroundCommandLauncher, BackgroundOutputWait};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_core::agent::TaskStopTool;
 use houyicoder_core::agent::ToolRegistry;
@@ -14,6 +14,7 @@ use houyicoder_session::SessionStore;
 use std::future::pending;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tokio::sync::oneshot;
 use tokio::task::yield_now;
 
 fn completion(exit_code: Option<i32>, timed_out: bool) -> CommandCompletion {
@@ -879,4 +880,30 @@ async fn test_detail_command_is_bounded() {
         detail.command.ends_with('\u{2026}'),
         "an over-long command ends in an ellipsis"
     );
+}
+
+#[tokio::test]
+async fn test_read_output_blocks_wakeup() {
+    let session = SessionId::new();
+    let tasks = BackgroundTasks::new().with_session(session);
+    let (tx, rx) = oneshot::channel::<CommandCompletion>();
+    let id = tasks.launch(detached(
+        "cargo check",
+        CommandTail::new(),
+        Box::pin(async move { rx.await.unwrap_or_else(|_| completion(Some(1), false)) }),
+    ));
+    let reader = tasks.read_output(
+        session,
+        id,
+        BackgroundOutputWait::UntilComplete(Duration::from_secs(5)),
+    );
+    let finisher = tokio::spawn(async move {
+        yield_now().await;
+        drop(tx.send(completion(Some(0), false)));
+    });
+    let view = reader.await.expect("task snapshot returned");
+    finisher.await.unwrap();
+    assert_eq!(view.status, BackgroundTaskStatus::Finished);
+    assert_eq!(view.exit_code, Some(0));
+    assert_eq!(view.stdout, "built 2 targets");
 }

@@ -5,6 +5,7 @@
 //! serializes it (a cwd + fence switch is process-global state; a parallel
 //! tool dispatch in the same turn would race it).
 
+use std::path::Path;
 use std::sync::Arc;
 
 use houyicoder_api::tool::{Tool, ToolCtx};
@@ -25,13 +26,12 @@ impl EnterWorktreeTool {
 }
 
 const DESCRIPTION: &str = "\
-Create an isolated git worktree and switch the session into it. \
-Use this tool ONLY when the user explicitly asks to work in a worktree \
-(start a worktree, work in a worktree, create a worktree, use a worktree). \
-Do NOT call it for plain branch work or feature work — use normal git \
-commands then. The worktree is created under the project state dir on a new \
-branch based on HEAD. The session cwd + sandbox fence narrow to the worktree \
-so the agent edits the isolated copy, not the main working tree. Use \
+Create or enter an isolated git worktree and switch the session into it. \
+Use this tool when the user explicitly asks to work in a worktree or after \
+creating one with git worktree add. Do NOT call it for plain branch work — \
+use normal git commands then. Pass path to adopt an existing linked worktree \
+at that directory (syncing session cwd and sandbox fence), or omit path to \
+create one under the project state dir (optionally named by name). Use \
 exit_worktree to leave (keep or remove).";
 
 impl Tool for EnterWorktreeTool {
@@ -47,7 +47,11 @@ impl Tool for EnterWorktreeTool {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Optional name for the worktree. Each slash-separated segment may contain only letters, digits, dots, underscores, and dashes; max 64 chars. A random name is generated when not provided."
+                    "description": "Optional name for a new worktree. Each slash-separated segment may contain only letters, digits, dots, underscores, and dashes; max 64 chars."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Optional path to an existing linked git worktree (absolute or relative to repo root) to adopt as the session cwd and sandbox fence."
                 }
             }
         })
@@ -55,11 +59,24 @@ impl Tool for EnterWorktreeTool {
     fn execute(&self, _ctx: ToolCtx, input: Value) -> PFut<'_, Result<Value, ToolError>> {
         let controller = Arc::clone(&self.controller);
         Box::pin(async move {
-            let name = input.get("name").and_then(|v| v.as_str()).map(String::from);
-            let result = controller
-                .enter(name)
-                .await
-                .map_err(|e| ToolError::Failed(e.to_string()))?;
+            let path = input
+                .get("path")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let result = if let Some(target) = path {
+                controller
+                    .enter_at(Path::new(&target))
+                    .await
+                    .map_err(|e| ToolError::Failed(e.to_string()))?
+            } else {
+                let name = input.get("name").and_then(|v| v.as_str()).map(String::from);
+                controller
+                    .enter(name)
+                    .await
+                    .map_err(|e| ToolError::Failed(e.to_string()))?
+            };
             Ok(json!({
                 "worktree_path": result.worktree_path,
                 "worktree_branch": result.worktree_branch,

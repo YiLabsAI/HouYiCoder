@@ -12,6 +12,7 @@ use houyicoder_context::SessionId;
 use serde_json::json;
 
 use super::ExitWorktreeTool;
+use crate::agent::tools::worktree_enter::EnterWorktreeTool;
 use crate::agent::worktree::controller::tests::test_controller;
 use crate::agent::worktree::test_support::make_repo;
 use crate::agent::worktree_controller::ExitAction;
@@ -232,5 +233,40 @@ async fn test_path_rejects_keep() {
         )
         .await;
     assert!(refused.is_err(), "path only applies to action=remove");
+    drop(remove_dir_all(&repo));
+}
+
+#[tokio::test]
+async fn test_enter_adopts_linked_worktree() {
+    let repo = make_repo(99);
+    let (controller, _store, cwd_handle) = test_controller(&repo, 0);
+    let linked = repo.join(".worktrees").join("adopted");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test scaffolding creating a linked git worktree"
+    )]
+    let out = Command::new("git")
+        .args(["worktree", "add", "-b", "feat/adopted"])
+        .arg(&linked)
+        .current_dir(&repo)
+        .output()
+        .expect("git worktree add");
+    assert!(out.status.success(), "{:?}", out);
+
+    let enter_tool = EnterWorktreeTool::new(controller.clone());
+    let entered = enter_tool
+        .execute(ToolCtx::new("call"), json!({"path": ".worktrees/adopted"}))
+        .await
+        .expect("enter_worktree adopts linked tree by relative path");
+    assert_eq!(entered["worktree_branch"], "feat/adopted");
+    assert!(controller.current());
+    assert_eq!(
+        dunce::canonicalize(&*cwd_handle.read().unwrap()).unwrap(),
+        dunce::canonicalize(&linked).unwrap()
+    );
+    controller
+        .exit(ExitAction::Keep, false)
+        .await
+        .expect("exit keep");
     drop(remove_dir_all(&repo));
 }

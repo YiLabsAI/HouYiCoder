@@ -5,7 +5,7 @@
 //! command port the runtime attaches to every ToolCtx, so a nested agent
 //! orchestrates its own children the same way the root does.
 
-use houyicoder_api::background::BackgroundTaskStopOutcome;
+use houyicoder_api::background::{BackgroundOutputWait, BackgroundTaskStopOutcome};
 use houyicoder_api::spawn::SpawnArgs;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
@@ -13,6 +13,9 @@ use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use tokio::select;
+use tokio::time::sleep;
 
 /// List every child the session delegates to, running and finished.
 pub struct TaskListTool;
@@ -78,14 +81,14 @@ impl Tool for TaskListTool {
 /// window of what it printed.
 pub struct TaskOutputTool;
 
-const OUTPUT_DESCRIPTION: &str = "Read one subagent task's output. Only accepts spawned subagent \
-session ids (from spawn or task_list); do not pass background bash task numbers (those \
-deliver their ending via task notification automatically). Returns the task's status, its \
-result summary when it has one, and a window of its output text — pass offset and limit to \
-page through a long output.
+const OUTPUT_DESCRIPTION: &str = "Read or wait for a background task's output. Accepts either \
+a spawned subagent session id (UUID from spawn or task_list) or a background bash task \
+number (#3 or task-3). Set block=true to wait up to timeout_ms (default 30000, max 600000) \
+for a running task to finish instead of polling with sleep or echo. For subagents, pass \
+offset and limit to page through long output text.
 
-Input: {task_id: the subagent child session id, offset?: character position to start at \
-(default 0), limit?: characters to read (default 8000)}.";
+Input: {task_id: subagent session id or background bash task number, block?: boolean, \
+timeout_ms?: integer, offset?: integer, limit?: integer}.";
 
 impl Tool for TaskOutputTool {
     fn name(&self) -> &str {
@@ -100,15 +103,25 @@ impl Tool for TaskOutputTool {
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "The spawned subagent child session id (UUID), never a background bash task number"
+                    "description": "Spawned subagent child session id (UUID) or background bash task number (#3, task-3, or 3)"
+                },
+                "block": {
+                    "type": "boolean",
+                    "description": "Whether to wait for a running task to finish before returning. Defaults to false."
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 600_000,
+                    "description": "Maximum milliseconds to wait when block is true. Defaults to 30000."
                 },
                 "offset": {
                     "type": "integer",
-                    "description": "Character position to start reading at. Defaults to 0."
+                    "description": "Character position to start reading at for subagent output. Defaults to 0."
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Characters to read in this window. Defaults to 8000."
+                    "description": "Characters to read in this window for subagent output. Defaults to 8000."
                 }
             },
             "required": ["task_id"]
@@ -122,23 +135,87 @@ impl Tool for TaskOutputTool {
     }
     fn execute(&self, ctx: ToolCtx, input: Value) -> PFut<'_, Result<Value, ToolError>> {
         Box::pin(async move {
-            let Some(handle) = ctx.spawn_handle.as_ref() else {
-                return Err(ToolError::Failed(
-                    "task_output: no agent runtime is wired in this session".into(),
-                ));
-            };
             let Some(parent) = ctx.session_id else {
                 return Err(ToolError::Failed(
                     "task_output: this dispatch is not bound to a session".into(),
                 ));
             };
             let task_id = string_field(&input, "task_id", "task_output")?;
+            let block = input.get("block").and_then(Value::as_bool).unwrap_or(false);
+            let timeout_ms = input
+                .get("timeout_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(30_000)
+                .clamp(1, 600_000);
+            if let Some(id) = background_task_id(&task_id) {
+                let Some(control) = ctx.background_tasks.as_ref() else {
+                    return Err(ToolError::Failed(
+                        "task_output: no background command registry is attached in this session"
+                            .into(),
+                    ));
+                };
+                let wait = if block {
+                    BackgroundOutputWait::UntilComplete(Duration::from_millis(timeout_ms))
+                } else {
+                    BackgroundOutputWait::Immediate
+                };
+                let view = if let Some(cancel) = ctx.cancel.as_ref() {
+                    select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            return Err(ToolError::Failed("task_output: interrupted".into()));
+                        }
+                        res = control.read_output(parent, id, wait) => res,
+                    }
+                } else {
+                    control.read_output(parent, id, wait).await
+                };
+                let Some(view) = view else {
+                    return Err(ToolError::Failed(format!(
+                        "task_output: {task_id} is not a background command of this session"
+                    )));
+                };
+                return Ok(json!({
+                    "task_id": view.id.label(),
+                    "task_type": "background_bash",
+                    "status": view.status.as_str(),
+                    "command": view.command,
+                    "exit_code": view.exit_code,
+                    "stdout": view.stdout,
+                    "stderr": view.stderr,
+                    "tail": view.tail,
+                    "elapsed_ms": view.elapsed_ms,
+                    "timed_out": block && !view.status.is_terminal(),
+                }));
+            }
+            let Some(handle) = ctx.spawn_handle.as_ref() else {
+                return Err(ToolError::Failed(
+                    "task_output: no agent runtime is wired in this session".into(),
+                ));
+            };
             let offset = input.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(8_000) as usize;
-            let view = handle
-                .child_output(parent, &task_id, offset, limit)
-                .await
-                .map_err(ToolError::Failed)?;
+            let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+            let view = loop {
+                let current = handle
+                    .child_output(parent, &task_id, offset, limit)
+                    .await
+                    .map_err(ToolError::Failed)?;
+                if !block || current.status != "running" || Instant::now() >= deadline {
+                    break current;
+                }
+                if let Some(cancel) = ctx.cancel.as_ref() {
+                    select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            return Err(ToolError::Failed("task_output: interrupted".into()));
+                        }
+                        _ = sleep(Duration::from_millis(100)) => {}
+                    }
+                } else {
+                    sleep(Duration::from_millis(100)).await;
+                }
+            };
             let more = view.offset + view.text.chars().count() < view.total_chars;
             Ok(json!({
                 "task_id": view.child_session_id,

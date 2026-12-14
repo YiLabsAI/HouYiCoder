@@ -1,13 +1,16 @@
 //! Tests for the model-facing task tools.
 
 use super::*;
-use houyicoder_api::background::{BackgroundTaskControl, BackgroundTaskStopOutcome};
+use houyicoder_api::background::{
+    BackgroundOutputWait, BackgroundTaskControl, BackgroundTaskSnapshotView,
+    BackgroundTaskStopOutcome,
+};
 use houyicoder_api::spawn::{
     ChildOutputView, ChildTaskSummary, SpawnFailure, SpawnHandle, SpawnOutcome,
 };
 use houyicoder_async::PFut;
 use houyicoder_context::SessionId;
-use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
+use houyicoder_protocol::frontend::tasks::{BackgroundTaskId, BackgroundTaskStatus};
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -354,7 +357,7 @@ fn test_tool_surfaces() {
     assert!(TaskOutputTool.is_read_only());
     assert!(
         TaskOutputTool.description().contains("background bash"),
-        "task_output warns against background bash task numbers"
+        "task_output documents background bash task numbers"
     );
     assert!(!SendMessageTool.is_read_only());
     assert!(!TaskStopTool.is_read_only());
@@ -469,6 +472,44 @@ impl BackgroundTaskControl for FakeBackground {
         self.stopped.lock().unwrap().push(id);
         BackgroundTaskStopOutcome::Stopped
     }
+
+    fn read_output(
+        &self,
+        session: SessionId,
+        id: BackgroundTaskId,
+        _wait: BackgroundOutputWait,
+    ) -> PFut<'_, Option<BackgroundTaskSnapshotView>> {
+        Box::pin(async move {
+            if session != self.session {
+                return None;
+            }
+            Some(BackgroundTaskSnapshotView {
+                id,
+                status: BackgroundTaskStatus::Finished,
+                command: "cargo test".into(),
+                exit_code: Some(0),
+                stdout: "all ok\n".into(),
+                stderr: String::new(),
+                tail: vec!["all ok".into()],
+                elapsed_ms: 420,
+            })
+        })
+    }
+}
+
+#[test]
+fn test_output_reads_background_bash() {
+    let (ctx, _session, _background) = background_ctx();
+    let out = pollster::block_on(TaskOutputTool.execute(
+        ctx,
+        json!({"task_id": "#4", "block": true, "timeout_ms": 5000}),
+    ))
+    .unwrap();
+    assert_eq!(out["task_id"], "#4");
+    assert_eq!(out["task_type"], "background_bash");
+    assert_eq!(out["status"], "finished");
+    assert_eq!(out["exit_code"], 0);
+    assert_eq!(out["stdout"], "all ok\n");
 }
 
 fn background_ctx() -> (ToolCtx, SessionId, Arc<FakeBackground>) {

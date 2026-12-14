@@ -156,6 +156,10 @@ impl Tool for BashTool {
     }
     fn description(&self) -> &str {
         "Run a shell command in the sandbox workspace. \
+         IMPORTANT: Avoid using bash for file reading or search when dedicated tools \
+         apply — use read (not cat/head/tail/sed), edit/multiedit (not sed/perl/awk), \
+         write (not cat heredoc/echo >), glob (not find/ls), and grep (not grep/rg). \
+         Batch independent read, grep, and bash calls in one response. \
          Input: {command: string, timeout_ms?: number, run_in_background?: boolean}. \
          Returns stdout/stderr/exit_code; a call stopped at its budget returns \
          timed_out and what the command printed before the stop. \
@@ -181,7 +185,9 @@ impl Tool for BashTool {
          multi-minute commands such as full test suites or remote pushes, or let \
          a command crossing the foreground budget move to the background \
          automatically; the call answers with the task number and the ending \
-         arrives as a task notification, so do not poll it with sleep. Output \
+         arrives as a task notification. If waiting with no other work, end your \
+         reply with no tool calls or call task_output with block=true — never \
+         poll with sleep, echo, or true. Output \
          over 30 KB is cut to its tail: the note above it names where the rest \
          was kept, and conversation_search reads it back in windows."
     }
@@ -210,94 +216,35 @@ impl Tool for BashTool {
         let snapshot_store = self.snapshot_store.clone();
         let background = self.background.clone();
         let has_skill = self.has_active_skill();
-        let progress = ctx.progress.clone();
         Box::pin(async move {
             let cmd = input
                 .get("command")
                 .and_then(Value::as_str)
                 .ok_or_else(|| ToolError::InvalidInput("bash: command (string) required".into()))?
                 .to_string();
-            let in_child = ctx
-                .agent_identity
+            if background
                 .as_ref()
-                .is_some_and(|identity| identity.depth > 0);
-            let budgets = resolve_run_budgets(
-                &input,
-                in_child,
-                background.as_ref().map(|policy| policy.budget),
-            );
-            if budgets.explicit_background
-                && let Some(policy) = background.as_ref()
+                .is_some_and(|policy| policy.launcher.has_active_tasks())
+                && is_wait_spin_command(&cmd)
             {
-                policy
-                    .launcher
-                    .check_admission(&cmd)
-                    .map_err(|refusal| ToolError::Failed(format!("bash: {refusal}")))?;
+                return Err(ToolError::Failed(
+                    "bash: refused spin-wait command while background tasks are active; \
+                     end your reply with no tool calls to wait for the automatic task \
+                     notification, or call task_output with task_id and block=true"
+                        .into(),
+                ));
             }
-            let notice = match (&snapshot_store, &undo_stack) {
-                (Some(store), Some(stack)) if is_destructive_command(&cmd) => {
-                    bash_snapshot::prepare(store, stack, &*session)?
-                }
-                _ => None,
-            };
-            let started_at = Instant::now();
-            let capture = begin_capture(&ctx, session.output_encoding());
-            let (mut exec, tail, tail_receiver) = start_captured_exec(
-                Arc::clone(&session),
-                cmd.clone(),
-                budgets.exec_wall_ms,
-                &capture,
-            );
-            let call_id = ctx.call_id.clone();
-            let cancel = ctx.cancel.clone();
-            let pick = wait_for_run(
-                &mut exec,
-                cancel.as_ref(),
-                budgets.handover_budget,
-                progress.as_ref(),
-                &tail,
-                started_at,
-                budgets.fallback_foreground_ms,
+            execute_command(
+                session,
+                undo_stack,
+                snapshot_store,
+                background,
+                has_skill,
+                ctx,
+                input,
+                cmd,
             )
-            .await;
-            let completion = match pick {
-                RunPick::Cancelled => return Ok(FallbackToolOutcome::Interrupted.to_json()),
-                RunPick::Budget => {
-                    let Some(policy) = background.as_ref() else {
-                        return Err(ToolError::Failed(
-                            "bash: foreground budget without a background host".into(),
-                        ));
-                    };
-                    let detached = build_detached(
-                        cmd,
-                        started_at,
-                        tail,
-                        tail_receiver,
-                        exec,
-                        capture,
-                        notice,
-                        call_id,
-                    );
-                    match handover_or_wait(detached, policy, &budgets, cancel.as_ref()).await? {
-                        HandoverOutcome::Backgrounded(out) => return Ok(out),
-                        HandoverOutcome::Interrupted => {
-                            return Ok(FallbackToolOutcome::Interrupted.to_json());
-                        }
-                        HandoverOutcome::Completed(done) => done,
-                    }
-                }
-                RunPick::Done(outcome) => {
-                    complete_run(
-                        outcome,
-                        capture,
-                        tail_receiver.fallback_stop(),
-                        notice,
-                        call_id,
-                    )
-                    .await
-                }
-            };
-            format_foreground_result(completion, has_skill, session).await
+            .await
         })
     }
     fn is_destructive(&self) -> bool {
@@ -329,6 +276,104 @@ impl Tool for BashTool {
         );
         Some(effective)
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tool invocation state frozen from BashTool::execute"
+)]
+async fn execute_command(
+    session: Arc<dyn SandboxSession>,
+    undo_stack: Option<Arc<Mutex<UndoStack>>>,
+    snapshot_store: Option<Arc<SnapshotStore>>,
+    background: Option<BackgroundPolicy>,
+    has_skill: bool,
+    ctx: ToolCtx,
+    input: Value,
+    cmd: String,
+) -> Result<Value, ToolError> {
+    let progress = ctx.progress.clone();
+    let in_child = ctx
+        .agent_identity
+        .as_ref()
+        .is_some_and(|identity| identity.depth > 0);
+    let budgets = resolve_run_budgets(
+        &input,
+        in_child,
+        background.as_ref().map(|policy| policy.budget),
+    );
+    if budgets.explicit_background
+        && let Some(policy) = background.as_ref()
+    {
+        policy
+            .launcher
+            .check_admission(&cmd)
+            .map_err(|refusal| ToolError::Failed(format!("bash: {refusal}")))?;
+    }
+    let notice = match (&snapshot_store, &undo_stack) {
+        (Some(store), Some(stack)) if is_destructive_command(&cmd) => {
+            bash_snapshot::prepare(store, stack, &*session)?
+        }
+        _ => None,
+    };
+    let started_at = Instant::now();
+    let capture = begin_capture(&ctx, session.output_encoding());
+    let (mut exec, tail, tail_receiver) = start_captured_exec(
+        Arc::clone(&session),
+        cmd.clone(),
+        budgets.exec_wall_ms,
+        &capture,
+    );
+    let call_id = ctx.call_id.clone();
+    let cancel = ctx.cancel.clone();
+    let pick = wait_for_run(
+        &mut exec,
+        cancel.as_ref(),
+        budgets.handover_budget,
+        progress.as_ref(),
+        &tail,
+        started_at,
+        budgets.fallback_foreground_ms,
+    )
+    .await;
+    let completion = match pick {
+        RunPick::Cancelled => return Ok(FallbackToolOutcome::Interrupted.to_json()),
+        RunPick::Budget => {
+            let Some(policy) = background.as_ref() else {
+                return Err(ToolError::Failed(
+                    "bash: foreground budget without a background host".into(),
+                ));
+            };
+            let detached = build_detached(
+                cmd.clone(),
+                started_at,
+                tail,
+                tail_receiver,
+                exec,
+                capture,
+                notice,
+                call_id,
+            );
+            match handover_or_wait(detached, policy, &budgets, cancel.as_ref()).await? {
+                HandoverOutcome::Backgrounded(out) => return Ok(out),
+                HandoverOutcome::Interrupted => {
+                    return Ok(FallbackToolOutcome::Interrupted.to_json());
+                }
+                HandoverOutcome::Completed(done) => done,
+            }
+        }
+        RunPick::Done(outcome) => {
+            complete_run(
+                outcome,
+                capture,
+                tail_receiver.fallback_stop(),
+                notice,
+                call_id,
+            )
+            .await
+        }
+    };
+    format_foreground_result(completion, &cmd, has_skill, session).await
 }
 
 /// Begin the capture for this call, recording the encoding the command's
@@ -404,7 +449,8 @@ fn build_detached(
 }
 
 async fn format_foreground_result(
-    completion: CommandCompletion,
+    mut completion: CommandCompletion,
+    command: &str,
     has_skill: bool,
     session: Arc<dyn SandboxSession>,
 ) -> Result<Value, ToolError> {
@@ -414,12 +460,74 @@ async fn format_foreground_result(
     if completion.timed_out {
         return Ok(completion_output(completion, Vec::new()));
     }
+    if completion.is_success() && creates_git_worktree(command) {
+        let note = "Note: call enter_worktree with the new worktree path to switch the \
+                    session cwd and sandbox fence into it instead of prefixing commands with cd.";
+        completion.stderr = output::fold_notice(Some(note.to_string()), completion.stderr);
+    }
     let authorizable = if has_skill && !completion.is_success() {
         discover_authorizable_if_failed(false, &completion.stderr, session).await
     } else {
         Vec::new()
     };
     Ok(completion_output(completion, authorizable))
+}
+
+fn creates_git_worktree(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words
+        .windows(3)
+        .any(|w| w[0] == "git" && w[1] == "worktree" && w[2] == "add")
+}
+
+/// Detect pure wait-spin or sleep-poll commands issued while background tasks are
+/// active, so the caller uses task notifications or blocking task_output
+/// instead of burning turns and background slots.
+fn is_wait_spin_command(command: &str) -> bool {
+    let trimmed = strip_leading_cd(command.trim());
+    if trimmed.is_empty() {
+        return false;
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if matches!(words.first().copied(), Some("for" | "while")) && words.contains(&"sleep") {
+        return true;
+    }
+    if trimmed.contains('>') || trimmed.contains('|') {
+        return false;
+    }
+    if starts_with_long_sleep(&words) {
+        return true;
+    }
+    trimmed
+        .split([';', '\n'])
+        .flat_map(|s| s.split("&&"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .all(|part| {
+            let ws: Vec<&str> = part.split_whitespace().collect();
+            matches!(ws.first().copied(), Some("true" | ":" | "echo" | "printf"))
+                || starts_with_long_sleep(&ws)
+        })
+}
+
+fn strip_leading_cd(mut cmd: &str) -> &str {
+    if let Some(rest) = cmd.strip_prefix("cd ")
+        && let Some(idx) = rest.find("&&")
+    {
+        cmd = rest[idx + 2..].trim_start();
+    }
+    cmd
+}
+
+fn starts_with_long_sleep(words: &[&str]) -> bool {
+    if words.first().copied() != Some("sleep") {
+        return false;
+    }
+    let Some(arg) = words.get(1) else {
+        return false;
+    };
+    let num = arg.trim_end_matches(';');
+    num.parse::<f64>().is_ok_and(|secs| secs >= 2.0)
 }
 
 /// Wait for a command to end, to be cancelled, or to reach the foreground

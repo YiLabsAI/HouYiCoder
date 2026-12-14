@@ -62,6 +62,7 @@ impl SandboxSession for SlowExec {
 pub(super) struct RecordingLauncher {
     launched: Mutex<Vec<DetachedCommand>>,
     refusal: Mutex<Option<BackgroundRefusal>>,
+    active: Mutex<bool>,
 }
 
 impl RecordingLauncher {
@@ -71,6 +72,10 @@ impl RecordingLauncher {
 
     fn refuse_with(&self, refusal: BackgroundRefusal) {
         *self.refusal.lock().expect("refusal lock") = Some(refusal);
+    }
+
+    fn set_active(&self, active: bool) {
+        *self.active.lock().expect("active lock") = active;
     }
 }
 
@@ -101,6 +106,10 @@ impl BackgroundCommandLauncher for RecordingLauncher {
         let mut launched = self.launched.lock().expect("launcher lock");
         launched.push(command);
         BackgroundTaskId(launched.len() as u64)
+    }
+
+    fn has_active_tasks(&self) -> bool {
+        *self.active.lock().expect("active lock")
     }
 }
 
@@ -443,5 +452,32 @@ fn test_lock_sibling_notice_shown() {
             .as_str()
             .is_some_and(|s| s.contains("task #1") && s.contains("build lock")),
         "expected lock sibling hint in stderr: {out}"
+    );
+}
+
+#[tokio::test]
+async fn test_active_spin_wait_refused() {
+    let (session, _release) = slow_session();
+    let launcher = Arc::new(RecordingLauncher::default());
+    launcher.set_active(true);
+    let tool = BashTool::new(session).with_background_commands(
+        Arc::clone(&launcher) as Arc<dyn BackgroundCommandLauncher>,
+        Duration::from_millis(10),
+    );
+    for cmd in [
+        "echo .",
+        "true",
+        "sleep 30 && tail -5 out.log",
+        "for i in 1 2; do sleep 5; done",
+    ] {
+        let err = tool
+            .execute(ToolCtx::new("c1"), serde_json::json!({"command": cmd}))
+            .await
+            .expect_err("spin-wait command must be refused when tasks run");
+        assert!(err.to_string().contains("task_output"), "{cmd}: {err}");
+    }
+    assert!(
+        !is_wait_spin_command("echo ok > out.txt"),
+        "redirection writes are not spin waits"
     );
 }
