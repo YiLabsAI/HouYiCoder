@@ -198,6 +198,10 @@ pub struct AcpServer {
     /// session was built; the drive loop selects on it and carries each file
     /// call to the client.
     client_fs_rx: Option<ClientFsReceiver>,
+    /// The W3C trace context bound to the running turn, extracted from the
+    /// prompt's meta bag. Southbound requests this turn makes read it to derive
+    /// a child span under the same trace id. None while no prompt is running.
+    turn_trace: Option<TurnTrace>,
 }
 
 /// The turn result a cancel during a permission ask produces: the turn ended
@@ -241,6 +245,7 @@ impl AcpServer {
             client_subagents: false,
             subagent: None,
             client_fs_rx: None,
+            turn_trace: None,
         }
     }
 
@@ -334,6 +339,7 @@ impl AcpServer {
         self.active_prompt = Some(req.id.clone());
         let result = self.run_prompt(io, req).await;
         self.active_prompt = None;
+        self.turn_trace = None;
         result
     }
 
@@ -393,6 +399,12 @@ impl AcpServer {
                     ),
                 )
                 .await;
+        }
+        // Bind this turn's trace: the client's traceparent when the prompt
+        // carried one, a fresh root otherwise. Southbound work reads it.
+        self.turn_trace = Some(TurnTrace::from_meta(params.meta.as_ref()));
+        if let Some(trace) = &self.turn_trace {
+            tracing::debug!(traceparent = %trace.trace_parent(), "bound turn trace");
         }
         // Each turn begins un-cancelled: a cancel that ended the previous turn
         // must not leak into this one. A cancel queued before this prompt still
@@ -679,11 +691,13 @@ mod prompt;
 mod serve;
 mod stream;
 mod subagent_stream;
+mod trace_context;
 
 use progress::ToolProgressThrottle;
 use prompt::prompt_text;
 use stream::next_turn_event;
 use subagent_stream::SubagentFeed;
+use trace_context::TurnTrace;
 
 pub use idle::IdleEvent;
 

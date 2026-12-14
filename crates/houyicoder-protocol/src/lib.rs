@@ -35,4 +35,5 @@ pub mod lsp;
 pub mod maybe_undefined;
 pub mod mcp;
 pub mod result_catalog;
+pub mod telemetry;
 pub mod tool;
