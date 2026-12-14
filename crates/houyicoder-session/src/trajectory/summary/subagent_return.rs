@@ -5,6 +5,7 @@
 
 use super::TrajectorySummaryState;
 use houyicoder_context::SessionEvent;
+use houyicoder_protocol::tool::delegation_failed;
 
 impl TrajectorySummaryState {
     /// Fold a child return: the per-leg tool-count growth joins the session
@@ -15,6 +16,7 @@ impl TrajectorySummaryState {
     pub(super) fn fold_subagent_return(&mut self, event: &SessionEvent) {
         let SessionEvent::SubagentReturn {
             child_session_id,
+            status,
             tool_calls,
             tool_failures,
             ledger_measured,
@@ -32,6 +34,11 @@ impl TrajectorySummaryState {
             self.successes = self
                 .successes
                 .saturating_add(calls.saturating_sub(failures));
+        }
+        // A run that ended without its result is one failure of the call
+        // that delegated it, the same rule the turn rows apply.
+        if delegation_failed(status) {
+            self.failures = self.failures.saturating_add(1);
         }
         self.subagent.record(event);
     }

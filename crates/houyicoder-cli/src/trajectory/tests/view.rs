@@ -1620,8 +1620,8 @@ fn test_delegation_split_across_batches() {
     );
     assert_eq!(
         counts(&split_rows),
-        vec![(0, 0)],
-        "the delegation's tool call is not counted as a plain tool call"
+        vec![(1, 0)],
+        "the delegation's tool call counts once, through its agent record"
     );
 }
 

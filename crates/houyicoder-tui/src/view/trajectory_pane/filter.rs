@@ -1,6 +1,12 @@
-//! Level-1 record filters, anomaly jumps, and single-line heatmap navigation for
-//! turns that exceed a single viewport.
+//! Level-1 record filters, issue jumps, and the one-line overview for turns
+//! that exceed a single viewport.
+//!
+//! Every count shown here is derived from the same per-row facts the turn row
+//! sums: a row's failures, whether it was stopped, and its duration against
+//! the turn's slow threshold. The fails figure on a turn row and the fails
+//! filter of its detail are therefore one number.
 
+use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -12,12 +18,82 @@ use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp, truncate_
 /// filter, paired with the turn's p95 duration so fast turns stay uncluttered.
 const SLOW_FLOOR_MS: u64 = 5_000;
 
-/// Label for Left/Right jump hint based on whether the turn has failures.
-pub(crate) fn jump_target_label(records: &[TrajectoryRecord]) -> &'static str {
-    if records.iter().any(|r| r.outcome == RecordOutcome::Failed) {
-        "next fail"
+/// Background of the overview columns whose rows are on screen, a step
+/// darker than the selected row's so the two never read as one mark.
+const VIEWPORT_BG: Color = Color::Indexed(236);
+
+/// Overview heights from empty to full, in the rich glyph set and in plain
+/// ASCII for terminals that cannot draw block elements.
+const RICH_LEVELS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+const ASCII_LEVELS: [char; 9] = [' ', '.', ':', '-', '=', '+', '*', '#', '@'];
+
+/// The per-turn facts every filter reads, computed once per frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TurnFacts {
+    /// Duration at or above which a row is slow.
+    pub slow_ms: u64,
+    /// Failures summed over the rows, the figure the turn row states.
+    pub failures: usize,
+    /// Rows that carry at least one failure.
+    pub failed_rows: usize,
+    /// Rows that did not run.
+    pub stopped_rows: usize,
+    /// Rows at or above the slow threshold.
+    pub slow_rows: usize,
+}
+
+impl TurnFacts {
+    /// Fold the facts of one turn's rows.
+    pub(crate) fn of(records: &[TrajectoryRecord]) -> Self {
+        let slow_ms = slow_threshold_ms(records);
+        let mut facts = Self {
+            slow_ms,
+            failures: 0,
+            failed_rows: 0,
+            stopped_rows: 0,
+            slow_rows: 0,
+        };
+        for record in records {
+            facts.failures += record.failures;
+            facts.failed_rows += usize::from(record.failures > 0);
+            facts.stopped_rows += usize::from(record.outcome == RecordOutcome::Stopped);
+            facts.slow_rows += usize::from(is_slow(record, slow_ms));
+        }
+        facts
+    }
+
+    /// Whether any row is worth an issue jump: a failure or a stopped call.
+    fn has_issues(&self) -> bool {
+        self.failed_rows > 0 || self.stopped_rows > 0
+    }
+}
+
+/// Whether a row belongs to a filter.
+fn matches(record: &TrajectoryRecord, filter: RecordFilter, facts: &TurnFacts) -> bool {
+    match filter {
+        RecordFilter::All => true,
+        RecordFilter::Failed => record.failures > 0,
+        RecordFilter::Stopped => record.outcome == RecordOutcome::Stopped,
+        RecordFilter::Slow => is_slow(record, facts.slow_ms),
+    }
+}
+
+/// Whether a row is an issue a Left/Right jump stops at.
+fn is_issue(record: &TrajectoryRecord) -> bool {
+    record.failures > 0 || record.outcome == RecordOutcome::Stopped
+}
+
+fn is_slow(record: &TrajectoryRecord, slow_ms: u64) -> bool {
+    record.duration_ms >= slow_ms
+}
+
+/// Label for the Left/Right hint: issues when the turn has any, else the slow
+/// rows the jump falls back to.
+pub(crate) fn jump_target_label(facts: &TurnFacts) -> &'static str {
+    if facts.has_issues() {
+        "next issue"
     } else {
-        "milestone"
+        "next slow"
     }
 }
 
@@ -35,7 +111,7 @@ pub(crate) fn format_count(n: usize) -> String {
 }
 
 /// Duration threshold for the slow filter: max(5s, p95 of measured spans).
-pub(crate) fn slow_threshold_ms(records: &[TrajectoryRecord]) -> u64 {
+fn slow_threshold_ms(records: &[TrajectoryRecord]) -> u64 {
     let mut spans: Vec<u64> = records
         .iter()
         .map(|r| r.duration_ms)
@@ -44,72 +120,58 @@ pub(crate) fn slow_threshold_ms(records: &[TrajectoryRecord]) -> u64 {
     if spans.is_empty() {
         return SLOW_FLOOR_MS;
     }
-    spans.sort_unstable();
     let idx = ((spans.len() * 95).div_ceil(100))
         .saturating_sub(1)
         .min(spans.len() - 1);
-    spans[idx].max(SLOW_FLOOR_MS)
+    let (_, p95, _) = spans.select_nth_unstable(idx);
+    (*p95).max(SLOW_FLOOR_MS)
 }
 
-/// Whether a record belongs in the slow/milestone filter.
-pub(crate) fn is_slow_record(record: &TrajectoryRecord, threshold_ms: u64) -> bool {
-    record.duration_ms >= threshold_ms
-        || matches!(
-            record.kind,
-            TrajectoryRecordKind::Agent | TrajectoryRecordKind::Compaction
-        )
-}
-
-/// Ordered filters that hold at least one row for this turn.
-pub(crate) fn available_filters(records: &[TrajectoryRecord]) -> Vec<RecordFilter> {
+/// The filters that hold at least one row for this turn, in Tab order.
+fn available_filters(facts: &TurnFacts) -> Vec<RecordFilter> {
     let mut out = vec![RecordFilter::All];
-    if records.iter().any(|r| r.outcome == RecordOutcome::Failed) {
+    if facts.failed_rows > 0 {
         out.push(RecordFilter::Failed);
     }
-    let thresh = slow_threshold_ms(records);
-    if records.iter().any(|r| is_slow_record(r, thresh)) {
+    if facts.stopped_rows > 0 {
+        out.push(RecordFilter::Stopped);
+    }
+    if facts.slow_rows > 0 {
         out.push(RecordFilter::Slow);
     }
     out
 }
 
-/// Original indices in records selected by the given filter, preserving
-/// chronological order.
-pub(crate) fn visible_indices(records: &[TrajectoryRecord], filter: RecordFilter) -> Vec<usize> {
-    match filter {
-        RecordFilter::All => (0..records.len()).collect(),
-        RecordFilter::Failed => records
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| (r.outcome == RecordOutcome::Failed).then_some(i))
-            .collect(),
-        RecordFilter::Slow => {
-            let thresh = slow_threshold_ms(records);
-            records
-                .iter()
-                .enumerate()
-                .filter_map(|(i, r)| is_slow_record(r, thresh).then_some(i))
-                .collect()
-        }
-    }
+/// Original indices of the rows a filter keeps, in log order.
+pub(crate) fn visible_indices(
+    records: &[TrajectoryRecord],
+    filter: RecordFilter,
+    facts: &TurnFacts,
+) -> Vec<usize> {
+    records
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| matches(r, filter, facts).then_some(i))
+        .collect()
 }
 
-/// Switch filters while keeping the cursor anchored to the same underlying
-/// record (or the nearest matching record when the target filter excludes it).
+/// Switch filters while keeping the cursor on the same underlying record, or
+/// on the next one the target filter keeps when it drops that record.
 pub(crate) fn cycle_filter(
     records: &[TrajectoryRecord],
     current: RecordFilter,
     cursor: usize,
     forward: bool,
 ) -> (RecordFilter, usize) {
-    let filters = available_filters(records);
+    let facts = TurnFacts::of(records);
+    let filters = available_filters(&facts);
     if filters.len() <= 1 {
         return (
             RecordFilter::All,
             cursor.min(records.len().saturating_sub(1)),
         );
     }
-    let current_visible = visible_indices(records, current);
+    let current_visible = visible_indices(records, current, &facts);
     let anchor_orig = current_visible
         .get(cursor.min(current_visible.len().saturating_sub(1)))
         .copied()
@@ -121,7 +183,7 @@ pub(crate) fn cycle_filter(
         (pos + filters.len() - 1) % filters.len()
     };
     let next_filter = filters[next_pos];
-    let next_visible = visible_indices(records, next_filter);
+    let next_visible = visible_indices(records, next_filter, &facts);
     let next_cursor = next_visible
         .iter()
         .position(|orig| *orig >= anchor_orig)
@@ -129,209 +191,219 @@ pub(crate) fn cycle_filter(
     (next_filter, next_cursor)
 }
 
-/// Jump to the previous or next failure (or milestone when no record failed)
-/// inside the active filtered view, clamping at both ends.
+/// Jump to the previous or next issue inside the active filter, or the
+/// previous or next slow row when the turn has no issue, clamping at both ends.
 pub(crate) fn jump_anomaly(
     records: &[TrajectoryRecord],
     filter: RecordFilter,
     cursor: usize,
     forward: bool,
 ) -> usize {
-    let visible = visible_indices(records, filter);
+    let facts = TurnFacts::of(records);
+    let visible = visible_indices(records, filter, &facts);
     if visible.is_empty() {
         return 0;
     }
     let clamped = cursor.min(visible.len() - 1);
-    let has_fails = visible
-        .iter()
-        .any(|orig| records[*orig].outcome == RecordOutcome::Failed);
-    let matches_target = |orig: usize| {
-        if has_fails {
-            records[orig].outcome == RecordOutcome::Failed
+    let issues = facts.has_issues();
+    let target = |orig: usize| {
+        if issues {
+            is_issue(&records[orig])
         } else {
-            matches!(
-                records[orig].kind,
-                TrajectoryRecordKind::Agent | TrajectoryRecordKind::Compaction
-            )
+            is_slow(&records[orig], facts.slow_ms)
         }
     };
-    if forward {
-        visible
-            .iter()
-            .enumerate()
-            .skip(clamped + 1)
-            .find(|(_, orig)| matches_target(**orig))
-            .map(|(idx, _)| idx)
-            .unwrap_or(clamped)
+    let found = if forward {
+        (clamped + 1..visible.len()).find(|&idx| target(visible[idx]))
     } else {
-        visible[..clamped]
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, orig)| matches_target(**orig))
-            .map(|(idx, _)| idx)
-            .unwrap_or(clamped)
-    }
+        (0..clamped).rev().find(|&idx| target(visible[idx]))
+    };
+    found.unwrap_or(clamped)
 }
 
-/// Single-line filter bar: active filter indicators left, 1-based visible range
-/// right-aligned to the pane width.
+/// The filter labels on the left and the selected row's position on the
+/// right, e.g. "  [all 3,032] · fails 60 · stopped 23 · slow 128   45 / 3,032".
+///
+/// The fails label counts failures, the figure the turn row states; the
+/// position counts rows in the active filter, so it moves by one per Up/Down.
 pub(crate) fn filter_status_line(
     records: &[TrajectoryRecord],
+    facts: &TurnFacts,
     active: RecordFilter,
-    vis_start: usize,
-    vis_end: usize,
+    cursor: usize,
     view_len: usize,
     width: u16,
 ) -> Line<'static> {
-    let fail_count = records
-        .iter()
-        .filter(|r| r.outcome == RecordOutcome::Failed)
-        .count();
-    let thresh = slow_threshold_ms(records);
-    let slow_count = records.iter().filter(|r| is_slow_record(r, thresh)).count();
-
-    let mut labels: Vec<(RecordFilter, String)> = vec![(
+    let mut labels: Vec<(RecordFilter, String, Color)> = vec![(
         RecordFilter::All,
         format!("all {}", format_count(records.len())),
+        Color::Gray,
     )];
-    if fail_count > 0 {
+    if facts.failed_rows > 0 {
         labels.push((
             RecordFilter::Failed,
-            format!("fails {}", format_count(fail_count)),
+            format!("fails {}", format_count(facts.failures)),
+            Color::Red,
         ));
     }
-    if slow_count > 0 {
+    if facts.stopped_rows > 0 {
+        labels.push((
+            RecordFilter::Stopped,
+            format!("stopped {}", format_count(facts.stopped_rows)),
+            Color::Yellow,
+        ));
+    }
+    if facts.slow_rows > 0 {
         labels.push((
             RecordFilter::Slow,
-            format!("slow {}", format_count(slow_count)),
+            format!("slow {}", format_count(facts.slow_rows)),
+            Color::Gray,
         ));
     }
 
     let mut spans = vec![sp("  ", Color::DarkGray)];
     let mut left_w = 2usize;
-    for (idx, (filter, label)) in labels.into_iter().enumerate() {
+    for (idx, (filter, label, color)) in labels.into_iter().enumerate() {
         if idx > 0 {
             spans.push(sp(" · ", Color::DarkGray));
             left_w += 3;
         }
-        let text = if filter == active {
-            format!("[{label}]")
+        let (text, style) = if filter == active {
+            (
+                format!("[{label}]"),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            label
+            (label, Style::default().fg(color))
         };
         left_w += UnicodeWidthStr::width(text.as_str());
-        let color = if filter == active {
-            Color::Cyan
-        } else if filter == RecordFilter::Failed {
-            Color::Red
-        } else {
-            Color::DarkGray
-        };
-        spans.push(sp(text, color));
+        spans.push(Span::styled(text, style));
     }
 
-    let range_text = if view_len == 0 {
+    let position = if view_len == 0 {
         "0 / 0".to_string()
-    } else if vis_end <= vis_start {
-        format!("0 / {}", format_count(view_len))
     } else {
         format!(
-            "{}–{} / {}",
-            format_count(vis_start + 1),
-            format_count(vis_end),
+            "{} / {}",
+            format_count(cursor.min(view_len - 1) + 1),
             format_count(view_len)
         )
     };
-    let right_w = UnicodeWidthStr::width(range_text.as_str());
-    if left_w + right_w + 1 > width as usize {
+    let right_w = UnicodeWidthStr::width(position.as_str());
+    let width = width as usize;
+    if left_w + right_w + 1 > width {
         let active_label = match active {
             RecordFilter::All => "[all]",
             RecordFilter::Failed => "[fails]",
+            RecordFilter::Stopped => "[stopped]",
             RecordFilter::Slow => "[slow]",
         };
-        let width = width as usize;
         let label_w = UnicodeWidthStr::width(active_label);
         if label_w + right_w < width {
             return Line::from(vec![
                 sp(active_label, Color::Cyan),
                 sp(" ".repeat(width - label_w - right_w), Color::DarkGray),
-                sp(range_text, Color::Gray),
+                sp(position, Color::Gray),
             ]);
         }
-        return Line::from(sp(truncate_width(&range_text, width), Color::Gray));
+        return Line::from(sp(truncate_width(&position, width), Color::Gray));
     }
-    let pad_w = (width as usize).saturating_sub(left_w + right_w + 1);
-    if pad_w > 0 {
-        spans.push(sp(" ".repeat(pad_w), Color::DarkGray));
-    } else {
-        spans.push(sp(" ", Color::DarkGray));
-    }
-    spans.push(sp(range_text, Color::Gray));
+    spans.push(sp(" ".repeat(width - left_w - right_w), Color::DarkGray));
+    spans.push(sp(position, Color::Gray));
     Line::from(spans)
 }
 
-/// Single-line density and anomaly heatmap spanning all records in record-index
-/// order. Each bucket keeps the highest-priority signal so sparse failures are
-/// never diluted, and overlays the visible viewport span in cyan.
-pub(crate) fn heatmap_line(
+/// One bucket of the overview: the rows it covers, folded.
+#[derive(Clone, Copy, Default)]
+struct Bucket {
+    longest_ms: u64,
+    failed: bool,
+    stopped: bool,
+    compacted: bool,
+    slow: bool,
+    in_view: bool,
+    selected: bool,
+}
+
+/// The one-line overview of the whole turn, in row order.
+///
+/// Each column folds a run of rows. Its height is the longest row in the run
+/// on a square-root scale, so the expensive calls stand out as peaks; its colour is the
+/// most urgent fact in the run (a failure, then a stopped call, then a
+/// compaction, then a slow row), so one failure among many rows is never
+/// averaged away. The columns whose rows are on screen share a background, and
+/// the column holding the selected row is drawn inverted, so a jump shows on
+/// the overview as well as in the list.
+pub(crate) fn overview_line(
     records: &[TrajectoryRecord],
-    visible: &[usize],
+    facts: &TurnFacts,
+    on_screen: &[usize],
+    selected: Option<usize>,
     width: u16,
 ) -> Option<Line<'static>> {
     if width < 40 || records.is_empty() {
         return None;
     }
     let n = records.len();
-    let buckets = (width as usize - 4).min(96).min(n);
-    let bucket_for = |idx: usize| idx * buckets / n;
+    let columns = (width as usize - 4).min(n);
+    let bucket_of = |idx: usize| idx * columns / n;
 
-    let mut bucket_dur = vec![0u64; buckets];
-    let mut bucket_has_fail = vec![false; buckets];
-    let mut bucket_has_compact = vec![false; buckets];
-    let mut bucket_in_view = vec![false; buckets];
+    let mut buckets = vec![Bucket::default(); columns];
     for (index, record) in records.iter().enumerate() {
-        let b = bucket_for(index);
-        bucket_dur[b] = bucket_dur[b].saturating_add(record.duration_ms);
-        bucket_has_fail[b] |= record.outcome == RecordOutcome::Failed;
-        bucket_has_compact[b] |= record.kind == TrajectoryRecordKind::Compaction;
+        let b = &mut buckets[bucket_of(index)];
+        b.longest_ms = b.longest_ms.max(record.duration_ms);
+        b.failed |= record.failures > 0;
+        b.stopped |= record.outcome == RecordOutcome::Stopped;
+        b.compacted |= record.kind == TrajectoryRecordKind::Compaction;
+        b.slow |= is_slow(record, facts.slow_ms);
     }
-    for index in visible.iter().copied().filter(|&index| index < n) {
-        bucket_in_view[bucket_for(index)] = true;
+    for index in on_screen.iter().copied().filter(|&index| index < n) {
+        buckets[bucket_of(index)].in_view = true;
+    }
+    if let Some(index) = selected.filter(|&index| index < n) {
+        buckets[bucket_of(index)].selected = true;
     }
 
-    let mut sorted_durs = bucket_dur.clone();
-    sorted_durs.sort_unstable();
-    let p90 = sorted_durs[(sorted_durs.len() * 9 / 10).min(sorted_durs.len() - 1)];
-    let hot_floor = p90.max(2_000);
-    let mid_floor = 250u64;
-
-    let mut spans = vec![sp("  ▐", Color::DarkGray)];
-    for b in 0..buckets {
-        let in_view = bucket_in_view[b];
-        let (ch, mut style) = if bucket_has_fail[b] {
-            ('┃', Style::default().fg(Color::Red))
-        } else if bucket_has_compact[b] {
-            ('│', Style::default().fg(Color::Yellow))
-        } else if in_view {
-            (
-                '━',
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )
-        } else if bucket_dur[b] >= hot_floor {
-            ('▓', Style::default().fg(Color::Green))
-        } else if bucket_dur[b] >= mid_floor {
-            ('▒', Style::default().fg(Color::Gray))
+    let levels = match detect_glyph_set() {
+        GlyphSet::Rich => &RICH_LEVELS,
+        GlyphSet::Safe | GlyphSet::Console => &ASCII_LEVELS,
+    };
+    let longest = buckets.iter().map(|b| b.longest_ms).max().unwrap_or(0) as f64;
+    let mut spans = vec![sp("  ", Color::DarkGray)];
+    for bucket in &buckets {
+        // A square-root scale keeps a call of a few seconds low and lets the
+        // calls that took minutes stand out; the floor is one step, so a run
+        // of instant rows still draws a baseline the eye can follow.
+        let level = if longest > 0.0 {
+            ((bucket.longest_ms as f64 / longest).sqrt() * 8.0).ceil() as usize
         } else {
-            ('░', Style::default().fg(Color::DarkGray))
-        };
-        if in_view && (bucket_has_fail[b] || bucket_has_compact[b]) {
-            style = style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+            0
         }
-        spans.push(Span::styled(ch.to_string(), style));
+        .clamp(1, 8);
+        let fg = if bucket.failed {
+            Color::Red
+        } else if bucket.stopped {
+            Color::Yellow
+        } else if bucket.compacted {
+            Color::Magenta
+        } else if bucket.slow {
+            Color::White
+        } else {
+            Color::DarkGray
+        };
+        let style = if bucket.selected {
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else if bucket.in_view {
+            Style::default().fg(fg).bg(VIEWPORT_BG)
+        } else {
+            Style::default().fg(fg)
+        };
+        spans.push(Span::styled(levels[level].to_string(), style));
     }
-    spans.push(sp("▌", Color::DarkGray));
     Some(Line::from(spans))
 }

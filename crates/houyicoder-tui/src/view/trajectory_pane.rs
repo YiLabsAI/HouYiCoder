@@ -17,7 +17,7 @@ pub mod state;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -36,6 +36,7 @@ use unicode_width::UnicodeWidthStr;
 mod axis;
 mod detail;
 mod filter;
+use filter::TurnFacts;
 mod list;
 mod record_detail;
 mod sample;
@@ -257,14 +258,15 @@ pub(crate) fn cycle_record_filter(app: &App, forward: bool) {
         app.ui.trajectory.cursor(),
         forward,
     );
-    let next_len = filter::visible_indices(&detail.records, next_filter).len();
+    let facts = TurnFacts::of(&detail.records);
+    let next_len = filter::visible_indices(&detail.records, next_filter, &facts).len();
     app.ui.trajectory.set_record_filter(next_filter);
     app.ui.trajectory.set_cursor(next_cursor);
     app.ui.trajectory.set_list_len(next_len);
 }
 
-/// Jump to the previous or next failure (or milestone when no record failed)
-/// inside the active level-1 filter.
+/// Jump to the previous or next issue (or slow row when the turn has no
+/// issue) inside the active level-1 filter.
 pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
     let Some(drill) = app.ui.trajectory.drill() else {
         return;
@@ -297,7 +299,8 @@ pub(crate) fn resolve_detail_record(
         Some(log) => log.detail(&drill.key),
         None => Arc::new(sample::sample_detail(&drill.key)),
     };
-    let visible = filter::visible_indices(&detail.records, state.record_filter());
+    let facts = TurnFacts::of(&detail.records);
+    let visible = filter::visible_indices(&detail.records, state.record_filter(), &facts);
     let orig_idx = visible
         .get(state.cursor())
         .copied()
@@ -478,7 +481,12 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.
     let active_len = match level {
-        1 => filter::visible_indices(&detail.records, app.ui.trajectory.record_filter()).len(),
+        1 => filter::visible_indices(
+            &detail.records,
+            app.ui.trajectory.record_filter(),
+            &TurnFacts::of(&detail.records),
+        )
+        .len(),
         0 => traj.rows.len(),
         _ => 0,
     };
@@ -537,6 +545,23 @@ fn blank() -> Line<'static> {
 }
 fn sp(text: impl Into<String>, color: Color) -> Span<'static> {
     Span::styled(text.into(), Style::default().fg(color))
+}
+/// Background of the selected row, shared by the turn list and the turn
+/// detail so the selection reads the same at both levels.
+const SELECTED_BG: Color = Color::Indexed(238);
+/// Draw a row as the selected one: the whole row takes the selection
+/// background and bold weight, so the cursor is found at a glance rather than
+/// by its marker alone.
+fn selected_row(line: Line<'static>) -> Line<'static> {
+    let spans = line
+        .spans
+        .into_iter()
+        .map(|span| {
+            let style = span.style.bg(SELECTED_BG).add_modifier(Modifier::BOLD);
+            Span::styled(span.content, style)
+        })
+        .collect::<Vec<_>>();
+    Line::from(spans)
 }
 /// Pad a string to a display width, counting columns rather than characters
 /// so a wide glyph cannot shift the columns after it.

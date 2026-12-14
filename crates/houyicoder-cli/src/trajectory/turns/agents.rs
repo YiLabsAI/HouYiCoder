@@ -2,6 +2,7 @@
 //! child's spend folds into the turn it belongs to.
 
 use super::*;
+use houyicoder_protocol::tool::delegation_failed;
 use houyicoder_tui::view::trajectory_pane::EventUsage;
 
 /// Child-side tool counts and span carried by a SubagentReturn event.
@@ -70,16 +71,24 @@ impl TurnBuilder {
         } else if record.duration_ms == 0 && stats.duration_ms > 0 {
             record.duration_ms = stats.duration_ms;
         }
-        if stats.calls > 0 {
-            record.summary = format!("{} ({} calls)", record.summary, stats.calls);
+        // The run itself is one call from the parent's side, so a run that
+        // ended without its result is one failure on top of the child's own.
+        let run_failed = delegation_failed(status);
+        let failures = stats.failures as usize + usize::from(run_failed);
+        match (stats.calls, failures) {
+            (0, 0) => {}
+            (calls, 0) => record.summary = format!("{} ({calls} calls)", record.summary),
+            (calls, fails) => {
+                record.summary = format!("{} ({calls} calls · {fails} failed)", record.summary);
+            }
         }
+        record.failures = failures;
         self.tool_count = self.tool_count.saturating_add(stats.calls as usize);
-        self.tool_fail = self.tool_fail.saturating_add(stats.failures as usize);
-        // An unrecognised status is unknown, not a success.
+        self.tool_fail = self.tool_fail.saturating_add(failures);
         record.outcome = match status {
-            "completed" | "ok" => RecordOutcome::Ok,
             "" => RecordOutcome::Pending,
-            _ => RecordOutcome::Failed,
+            _ if run_failed || stats.failures > 0 => RecordOutcome::Failed,
+            _ => RecordOutcome::Ok,
         };
         // A child's usage also accumulates into the turn's own tokens, so the
         // turn row reports what this user request spent overall.

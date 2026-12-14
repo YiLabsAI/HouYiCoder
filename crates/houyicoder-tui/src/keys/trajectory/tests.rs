@@ -234,6 +234,7 @@ fn sample_l1_app() -> App {
             model_switch_from: None,
             storage: None,
             body_deferred: false,
+            failures: usize::from(failed),
         });
     }
     let mut app = working_app();

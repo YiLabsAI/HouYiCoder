@@ -49,6 +49,11 @@ pub struct TrajectoryRecord {
     /// True when the level-1 fold omitted heavy bodies so a long turn stays
     /// compact and level-2 fetches this record on demand.
     pub body_deferred: bool,
+    /// The failures this row accounts for: one for a failed tool call, and
+    /// for a delegation the child's own failed calls plus one when the run
+    /// ended without its result. The turn's fails figure is the sum over its
+    /// rows, so the list and the detail state one number.
+    pub failures: usize,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -106,7 +111,12 @@ pub struct TrajectoryTurn {
     /// what the turn thought, but a turn where nobody reported states nothing
     /// rather than zero.
     pub reasoning_ms: Option<u64>,
+    /// Tool calls the turn made, its delegations included, plus the calls its
+    /// delegated children made. The session header is the sum of these.
     pub tool_count: usize,
+    /// Failures among those calls: failed tool results, failed child calls,
+    /// and delegated runs that ended without their result. Equal to the sum
+    /// of the failures on the turn's detail rows.
     pub tool_fail: usize,
     pub retries: usize,
     pub duration_ms: u64,
@@ -300,6 +310,7 @@ pub struct TrajectoryView {
     /// children, so a child that reported nothing leaves the account partial
     /// even when every one of the session's own turns reported.
     pub usage_provenance: UsageProvenance,
+    /// Failures across the session, counted by the rule each turn row uses.
     pub failures: usize,
     /// Tool calls the session issued, from the session summary rather than
     /// from the rows the window happens to hold.
@@ -426,6 +437,9 @@ pub enum RecordOutcome {
     /// not in progress, just unknowable. Distinct from Pending so a past read
     /// does not borrow the in-progress glyph.
     Unknown,
+    /// Did not run: a hook or the user refused the call, or the turn ended
+    /// before it. Not a failed execution, so it is not counted as one.
+    Stopped,
 }
 
 impl RecordOutcome {
@@ -437,6 +451,7 @@ impl RecordOutcome {
             Self::Failed => set.gate_blocked(),
             Self::Pending => "-",
             Self::Unknown => "?",
+            Self::Stopped => set.warning_marker(),
         }
     }
 }

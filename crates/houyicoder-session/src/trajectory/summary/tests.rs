@@ -947,7 +947,9 @@ fn test_unmeasured_ledger_not_counted() {
     )];
     let usage = fold(&events).usage;
     assert_eq!(usage.tool_calls, 0);
-    assert_eq!(usage.failures, 0);
+    // The interrupted run is one failure of the delegating call; the child's
+    // unmeasured counts add nothing.
+    assert_eq!(usage.failures, 1);
     assert_eq!(usage.successes, 0);
 }
 

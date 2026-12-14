@@ -11,6 +11,7 @@ use super::view::{bracket_text, preview};
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
+use houyicoder_protocol::tool::tool_result_not_run;
 use houyicoder_tui::result_body::extract_body;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
@@ -334,10 +335,11 @@ impl TurnBuilder {
         ts: u64,
     ) -> TrajectoryRecord {
         // Context, memory, and compaction rows are facts that already
-        // happened; an error row is a failure marker. A tool, agent, or model
+        // happened; an error row marks a call a hook blocked or a turn that
+        // was stopped, which is not a failed execution. A tool, agent, or model
         // call is only pending until its completion lands.
         let outcome = match kind {
-            TrajectoryRecordKind::Error => RecordOutcome::Failed,
+            TrajectoryRecordKind::Error => RecordOutcome::Stopped,
             TrajectoryRecordKind::Tool
             | TrajectoryRecordKind::Agent
             | TrajectoryRecordKind::Model => RecordOutcome::Pending,
@@ -365,6 +367,7 @@ impl TurnBuilder {
             model_switch_from: None,
             storage: None,
             body_deferred: self.defer_bodies,
+            failures: 0,
         }
     }
 
@@ -437,13 +440,19 @@ impl TurnBuilder {
             record.output = Some(body);
         }
         record.duration_ms = duration_ms;
+        // A call the runner answered without running it, because a hook or the
+        // user refused it or the turn ended first, neither failed nor
+        // succeeded: it was stopped.
         record.outcome = if failed {
             RecordOutcome::Failed
+        } else if tool_result_not_run(output) {
+            RecordOutcome::Stopped
         } else {
             RecordOutcome::Ok
         };
         if failed {
             self.tool_fail += 1;
+            record.failures = 1;
         }
         // What the store kept of this result travels with the row even though
         // the bounded text reads as the whole answer, and the block each
@@ -459,6 +468,12 @@ impl TurnBuilder {
     }
 
     /// Drop the record a delegation's trigger call opened.
+    /// Count a delegation's tool call, whose row is its Agent record.
+    pub(super) fn count_delegation_call(&mut self, ts: u64) {
+        self.touch(ts);
+        self.tool_count += 1;
+    }
+
     pub(super) fn drop_tool(&mut self, call_id: &str) -> bool {
         let Some(index) = self.open_tools.remove(call_id) else {
             return false;
@@ -467,7 +482,8 @@ impl TurnBuilder {
         if !self.record_spans.is_empty() {
             self.record_spans.remove(index);
         }
-        self.tool_count = self.tool_count.saturating_sub(1);
+        // The delegation's Agent record stands for this call, so the call
+        // stays counted: the session header counts every call the model made.
         // The records after it move down, so the indices held for the calls
         // still open move with them.
         for other in self.open_tools.values_mut() {

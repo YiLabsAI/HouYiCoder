@@ -344,8 +344,8 @@ fn test_delegation_hides_tool_call() {
         "the delegation itself is"
     );
     assert_eq!(
-        turn.tool_count, 0,
-        "and it is not counted as a tool call either"
+        turn.tool_count, 1,
+        "it is counted once, through the agent record, as the header counts it"
     );
 }
 
@@ -460,7 +460,12 @@ fn test_hook_verdict_neutral() {
         .find(|r| r.name.as_deref() == Some("style"))
         .expect("the denial is recorded");
     assert_eq!(denied.kind, TrajectoryRecordKind::Error);
-    assert_eq!(denied.outcome, RecordOutcome::Failed);
+    assert_eq!(
+        denied.outcome,
+        RecordOutcome::Stopped,
+        "a denial stops work; it is not a failed execution"
+    );
+    assert_eq!(denied.failures, 0);
 }
 
 /// A spawn written before the trigger field existed carries an empty source,
@@ -736,7 +741,7 @@ fn test_subagent_return_folds_calls() {
         .find(|r| r.kind == TrajectoryRecordKind::Agent)
         .expect("the delegation is a record");
     assert!(
-        agent.summary.contains("(91 calls)"),
+        agent.summary.contains("(91 calls · 2 failed)"),
         "the agent record states the child call count: {}",
         agent.summary
     );
@@ -804,13 +809,15 @@ fn test_unmeasured_child_not_counted() {
         TrajectoryRow::Turn(t) => t,
         _ => unreachable!(),
     };
+    // The interrupted run is the delegation's one failure; the child's
+    // unmeasured counts add nothing.
     assert_eq!(turn.tool_count, 0, "an unmeasured ledger is not a zero");
-    assert_eq!(turn.tool_fail, 0);
+    assert_eq!(turn.tool_fail, 1);
     assert_eq!(
         view.tool_calls, 0,
         "the session header applies the same gate as the turn row"
     );
-    assert_eq!(view.failures, 0);
+    assert_eq!(view.failures, 1);
 }
 
 /// Model calls are numbered inside their turn, so a multi-call turn reads as a

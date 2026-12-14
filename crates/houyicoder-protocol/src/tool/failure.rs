@@ -378,3 +378,27 @@ fn git_diff_reports_change(command: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// The tool a model delegation is issued through. Its launch result is not
+/// the delegation's outcome; the return's status is.
+pub const DELEGATION_TOOL: &str = "agent";
+
+/// Whether a call's result counts as a failure in the session's tallies.
+///
+/// A delegation's launch result is not its outcome; its return's status is,
+/// and that is counted when the return arrives. Every other tool reads the
+/// shared failure rule.
+pub fn call_result_failed(output: &Value, tool_name: &str, call_input: &Value) -> bool {
+    tool_name != DELEGATION_TOOL && tool_result_failed(output, tool_name, call_input)
+}
+
+/// Whether a delegated run ended without its result.
+///
+/// A delegation is one call from the parent's side, so a run that failed,
+/// timed out, hit its turn limit, or was stopped counts as one failure of
+/// that call. A run still in flight has no status yet and is not a failure.
+/// Every count of failures reads this one rule, so the turn rows, the session
+/// header, and the turn detail agree.
+pub fn delegation_failed(status: &str) -> bool {
+    !matches!(status, "" | "completed" | "ok")
+}

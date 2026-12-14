@@ -40,7 +40,9 @@ pub struct TrajectoryDetailView {
     /// the whole of it.
     pub truncated: bool,
 }
-use super::filter::{filter_status_line, heatmap_line, jump_target_label, visible_indices};
+use super::filter::{
+    TurnFacts, filter_status_line, jump_target_label, overview_line, visible_indices,
+};
 use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
@@ -52,6 +54,7 @@ pub(super) fn outcome_color(outcome: RecordOutcome) -> Color {
         RecordOutcome::Failed => Color::Red,
         RecordOutcome::Pending => Color::DarkGray,
         RecordOutcome::Unknown => Color::DarkGray,
+        RecordOutcome::Stopped => Color::Yellow,
     }
 }
 
@@ -113,10 +116,12 @@ pub(super) fn draw_turn_detail(
                     Color::Yellow,
                 )]));
             }
+            let facts = TurnFacts::of(&detail.records);
             let (show_nav, visible, clamped, viewport) = push_nav_and_ruler(
                 &mut header,
                 turn,
                 detail,
+                &facts,
                 cursor,
                 area,
                 app,
@@ -131,19 +136,13 @@ pub(super) fn draw_turn_detail(
                     for row_idx in viewport {
                         let orig_idx = visible[row_idx];
                         let ev = &detail.records[orig_idx];
-                        body.push(if compact {
-                            compact_record_row(ev, row_idx == clamped, area.width as usize, kind_w)
+                        let selected = row_idx == clamped;
+                        let row = if compact {
+                            compact_record_row(ev, selected, area.width as usize, kind_w)
                         } else {
-                            record_row(
-                                ev,
-                                row_idx == clamped,
-                                &axis,
-                                bar_area,
-                                summary_w,
-                                kind_w,
-                                dur_w,
-                            )
-                        });
+                            record_row(ev, selected, &axis, bar_area, summary_w, kind_w, dur_w)
+                        };
+                        body.push(if selected { selected_row(row) } else { row });
                     }
                 }
                 TrajectoryDetailState::Loading => body.push(line(vec![sp(
@@ -158,19 +157,19 @@ pub(super) fn draw_turn_detail(
                 // that is not this session's to show.
                 TrajectoryDetailState::Stale => return draw_drill_gone(),
             }
-            let footer = detail_footer(show_nav, &detail.records);
+            let footer = detail_footer(show_nav, &facts);
             (header, body, footer, BodyScroll::Offset(0))
         }
     }
 }
 
-fn detail_footer(show_nav: bool, records: &[TrajectoryRecord]) -> Vec<Line<'static>> {
+fn detail_footer(show_nav: bool, facts: &TurnFacts) -> Vec<Line<'static>> {
     if show_nav {
         vec![
             blank(),
             key_hint(&[
                 ("Up/Down", "select"),
-                ("Left/Right", jump_target_label(records)),
+                ("Left/Right", jump_target_label(facts)),
                 ("Tab", "filter"),
                 ("Enter", "open"),
                 ("Esc", "back"),
@@ -329,6 +328,7 @@ fn push_nav_and_ruler(
     header: &mut Vec<Line<'static>>,
     turn: &TrajectoryTurn,
     detail: &TrajectoryDetailView,
+    facts: &TurnFacts,
     cursor: usize,
     area: Rect,
     app: &App,
@@ -347,7 +347,7 @@ fn push_nav_and_ruler(
         app.ui.trajectory.set_record_filter(RecordFilter::All);
         RecordFilter::All
     };
-    let visible = visible_indices(&detail.records, filter);
+    let visible = visible_indices(&detail.records, filter, facts);
     let clamped = cursor.min(visible.len().saturating_sub(1));
     let mut viewport = 0..visible.len();
     if show_nav {
@@ -359,14 +359,27 @@ fn push_nav_and_ruler(
         viewport = vis_start..vis_end;
         header.push(filter_status_line(
             &detail.records,
+            facts,
             filter,
-            vis_start,
-            vis_end,
+            clamped,
             visible.len(),
             area.width,
         ));
-        if let Some(heat) = heatmap_line(&detail.records, &visible[vis_start..vis_end], area.width)
-        {
+        // Under a filter the rows on screen are scattered across the turn, so
+        // only the selected row is marked; the span on screen is drawn for the
+        // whole list, where it is one contiguous run.
+        let on_screen = if filter == RecordFilter::All {
+            &visible[vis_start..vis_end]
+        } else {
+            &[]
+        };
+        if let Some(heat) = overview_line(
+            &detail.records,
+            facts,
+            on_screen,
+            visible.get(clamped).copied(),
+            area.width,
+        ) {
             header.push(heat);
         }
     }

@@ -436,7 +436,11 @@ pub(super) fn turn_row(
     duration.push(' ');
     spans.push(sp(duration, Color::Gray));
     spans.push(sp(glyph, gc));
-    out.push(line(spans));
+    out.push(if selected {
+        selected_row(line(spans))
+    } else {
+        line(spans)
+    });
     out
 }
 

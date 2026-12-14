@@ -72,9 +72,16 @@ pub struct TrajectorySelection {
 /// Active record filter inside level-1 turn detail.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum RecordFilter {
+    /// Every row of the turn.
     #[default]
     All,
+    /// Rows that carry a failure: a failed tool call, or a delegation whose
+    /// run or child calls failed.
     Failed,
+    /// Calls that did not run: refused by a hook or the user, or cut off when
+    /// the turn ended.
+    Stopped,
+    /// Rows at or above the turn's slow threshold.
     Slow,
 }
 

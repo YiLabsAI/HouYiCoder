@@ -307,6 +307,7 @@ fn test_level2_renders_record_detail() {
             model_switch_from: None,
             storage: None,
             body_deferred: false,
+            failures: 0,
         }
     }
     let turn = TrajectoryTurn {
@@ -430,6 +431,7 @@ fn test_event_detail_redacts_secrets() {
         model_switch_from: None,
         storage: None,
         body_deferred: false,
+        failures: 0,
     }]);
     let (_, body, _, _) = record_detail::draw_event_detail(&turn, &detail, 0, Rect::ZERO, 0);
     let text = body

@@ -174,13 +174,16 @@ pub(in crate::trajectory) fn apply_turn_content(
         }
         SessionEvent::Reasoning { text } => builder.attach_reasoning(text, ev.ts),
         // A delegation's own tool call is represented by its Agent record;
-        // showing the tool as well would count the same work twice.
+        // showing the tool as well would draw the same work twice. It is still
+        // a call the model made, so it is counted like every other.
         SessionEvent::ToolCall {
             call_id,
             tool,
             input,
         } => {
-            if !spawned.contains(call_id) {
+            if spawned.contains(call_id) {
+                builder.count_delegation_call(ev.ts);
+            } else {
                 builder.begin_tool(call_id, tool, input, ev.ts);
             }
         }
@@ -203,30 +206,22 @@ pub(in crate::trajectory) fn apply_turn_content(
         } => builder.begin_agent(child_session_id, subagent_type, prompt_summary, ev.ts),
         SessionEvent::SubagentReturn { .. } => builder.apply_subagent_return(ev),
         SessionEvent::MemoryRecall { keys, bytes, .. } => {
-            builder.touch(ev.ts);
-            // The row names the recall and its count; the size and the keys
-            // themselves belong to the drill-down, where there is room for
-            // them.
-            let summary = if keys.is_empty() {
-                "Recall".to_string()
-            } else {
-                format!("Recall {} items", keys.len())
-            };
-            let record = builder.record(TrajectoryRecordKind::Memory, None, summary, ev.ts);
-            let index = builder.push(record);
-            // A log written before the size was recorded carries zero, which
-            // is an absent measurement rather than an empty recall.
-            if *bytes > 0 {
-                builder.set_input(index, format!("{} injected", fmt_bytes(*bytes)));
-            }
-            builder.set_output(index, keys.join("\n"));
+            push_memory_recall(builder, keys, *bytes, ev.ts)
         }
         SessionEvent::HookSignal {
             verdict,
             reason,
             hook_name,
+            tool_name,
             ..
-        } => apply_hook_signal(builder, verdict, reason, hook_name, ev.ts),
+        } => apply_hook_signal(
+            builder,
+            verdict,
+            reason,
+            hook_name,
+            tool_name.as_deref(),
+            ev.ts,
+        ),
         SessionEvent::TurnAborted { reason } => {
             builder.success = false;
             builder.set_step_active(false);
@@ -261,22 +256,44 @@ pub(in crate::trajectory) fn apply_turn_content(
     }
 }
 
+/// Append the record for a memory recall: the row names the recall and its
+/// count; the size and the keys themselves belong to the drill-down.
+fn push_memory_recall(builder: &mut TurnBuilder, keys: &[String], bytes: u32, ts: u64) {
+    builder.touch(ts);
+    let summary = if keys.is_empty() {
+        "Recall".to_string()
+    } else {
+        format!("Recall {} items", keys.len())
+    };
+    let record = builder.record(TrajectoryRecordKind::Memory, None, summary, ts);
+    let index = builder.push(record);
+    // A log written before the size was recorded carries zero, which is an
+    // absent measurement rather than an empty recall.
+    if bytes > 0 {
+        builder.set_input(index, format!("{} injected", fmt_bytes(bytes)));
+    }
+    builder.set_output(index, keys.join("\n"));
+}
+
 /// Fold a hook verdict into the turn.
 ///
-/// A bare Allow is derivable from absence and carries no signal. A Deny is a
-/// failure and is drawn as one. Every other verdict is a control-flow signal
-/// that did not fail — an observation, an injection, a request for the user —
-/// so it becomes a neutral hook record rather than a red error.
+/// A bare Allow is derivable from absence and carries no signal. A Deny that
+/// names a tool blocked that call, and the call's own row is drawn as
+/// stopped, so the verdict stays a neutral hook record carrying the reason
+/// rather than a second stopped row for the same block. A Deny on anything
+/// else stops the turn's work and is drawn as a stopped error row. Every
+/// other verdict is a control-flow signal that did not fail.
 fn apply_hook_signal(
     builder: &mut TurnBuilder,
     verdict: &HookVerdictKind,
     reason: &str,
     hook_name: &str,
+    tool_name: Option<&str>,
     ts: u64,
 ) {
-    let kind = match verdict {
-        HookVerdictKind::Allow => return,
-        HookVerdictKind::Deny => TrajectoryRecordKind::Error,
+    let kind = match (verdict, tool_name) {
+        (HookVerdictKind::Allow, _) => return,
+        (HookVerdictKind::Deny, None) => TrajectoryRecordKind::Error,
         _ => TrajectoryRecordKind::Hook,
     };
     let name = if hook_name.is_empty() {

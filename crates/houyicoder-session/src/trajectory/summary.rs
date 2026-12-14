@@ -17,7 +17,7 @@ use houyicoder_context::{PermissionVerdict, RunCompletionStatus, SessionEvent, S
 use houyicoder_protocol::frontend::run::ApprovalScope;
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_protocol::tool::{
-    failure_rule_input, retained_command, tool_result_failed, tool_result_not_run,
+    call_result_failed, failure_rule_input, retained_command, tool_result_not_run,
 };
 use serde_json::Value;
 
@@ -595,7 +595,7 @@ impl TrajectorySummaryState {
         // while it was pending, the user rejected it — is neither outcome, so
         // it stays outside both counts and a reader sees it as a call with no
         // result.
-        if tool_result_failed(output, tool, input) {
+        if call_result_failed(output, tool, input) {
             self.failures = self.failures.saturating_add(1);
         } else if !tool_result_not_run(output) {
             self.successes = self.successes.saturating_add(1);

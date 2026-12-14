@@ -13,7 +13,8 @@ use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_core::agent::multi_agent::aggregate_subagent_usage;
 use houyicoder_protocol::llm::{UsageProvenance, count_visible};
-use houyicoder_protocol::tool::{failure_rule_input, retained_command, tool_result_failed};
+use houyicoder_protocol::tool::{DELEGATION_TOOL, retained_command};
+use houyicoder_protocol::tool::{call_result_failed, delegation_failed, failure_rule_input};
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     RecapSpend, SessionTiming, SubagentUsage, TrajectoryRecord, TrajectoryRow, TrajectoryTurn,
@@ -99,14 +100,11 @@ pub(in crate::trajectory) fn note_call(calls: &mut CallIndex, ev: &SessionLogEnt
         input,
     } = &ev.event
     {
-        let command = (tool == "bash")
-            .then(|| {
-                input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .and_then(retained_command)
-            })
-            .flatten();
+        // The same reduction the session summary keeps, so both read one rule.
+        let command = input
+            .get("command")
+            .and_then(Value::as_str)
+            .and_then(retained_command);
         calls.insert(call_id.clone(), (tool.clone(), command));
     }
 }
@@ -141,9 +139,6 @@ pub(in crate::trajectory) fn note_spawned(
     }
 }
 
-/// The tool a model delegation is issued through.
-const DELEGATION_TOOL: &str = "agent";
-
 /// The tool calls that a delegation was spawned from, by call id.
 ///
 /// A model delegation is issued as a tool call, and the spawn records that call
@@ -176,7 +171,7 @@ pub(super) fn result_failed(output: &Value, call_id: &str, calls: &CallIndex) ->
         // the plain error-or-success case.
         None => ("", None),
     };
-    tool_result_failed(output, tool, &failure_rule_input(command))
+    call_result_failed(output, tool, &failure_rule_input(command))
 }
 
 /// The pane's copy of a delegated account. Both read paths build it here so a
@@ -646,15 +641,19 @@ fn accumulate_session(events: &[SessionLogEntry], acc: &mut AccTotals) {
             // header and the turn rows count one log alike.
             SessionEvent::SubagentReturn {
                 child_session_id,
+                status,
                 tool_calls,
                 tool_failures,
-                ledger_measured: true,
+                ledger_measured,
                 ..
             } => {
-                let (calls, failures) =
-                    child_count_baseline.record(child_session_id, *tool_calls, *tool_failures);
-                acc.tool_calls += calls;
-                acc.failures += failures;
+                if *ledger_measured {
+                    let (calls, failures) =
+                        child_count_baseline.record(child_session_id, *tool_calls, *tool_failures);
+                    acc.tool_calls += calls;
+                    acc.failures += failures;
+                }
+                acc.failures += usize::from(delegation_failed(status));
             }
             _ => {}
         }

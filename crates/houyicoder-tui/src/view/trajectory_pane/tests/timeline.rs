@@ -6,8 +6,9 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
+use crate::view::trajectory_pane::filter::TurnFacts;
 use crate::view::trajectory_pane::state::RecordFilter;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::Color;
 use std::slice::from_ref;
 
 /// The level 1 timeline as rendered: the ruler line, a row's text, and the
@@ -443,8 +444,15 @@ fn test_header_states_chain() {
     );
 }
 
+/// The overview line, found by the column that marks the selected row.
+fn find_overview<'a>(header: &'a [Line<'static>]) -> Option<&'a Line<'static>> {
+    header
+        .iter()
+        .find(|l| l.spans.iter().any(|s| s.style.bg == Some(Color::Cyan)))
+}
+
 #[test]
-fn test_short_turn_hides_heatmap() {
+fn test_short_turn_hides_overview() {
     let records = vec![
         record_of(TrajectoryRecordKind::Context, None),
         record_of(TrajectoryRecordKind::Tool, None),
@@ -455,20 +463,24 @@ fn test_short_turn_hides_heatmap() {
     let (header, _, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     let text = lines_text(&header);
-    assert!(!text.contains('▐'), "short turn omits heatmap: {text:?}");
+    assert!(
+        find_overview(&header).is_none(),
+        "short turn omits the overview"
+    );
     assert!(!text.contains("[all "), "short turn omits filter: {text:?}");
 }
 
 #[test]
-fn test_long_turn_renders_heatmap() {
+fn test_long_turn_renders_overview() {
     let mut records = Vec::new();
     for i in 0..80 {
         let mut r = record_of(TrajectoryRecordKind::Tool, None);
         r.ordinal = (i + 1) as u32;
         r.start_ms = (i as u64) * 50;
         r.duration_ms = 25;
-        if i == 17 {
+        if i == 17 || i == 70 {
             r.outcome = RecordOutcome::Failed;
+            r.failures = 1;
         }
         records.push(r);
     }
@@ -477,34 +489,58 @@ fn test_long_turn_renders_heatmap() {
     let detail = detail_of_all(records);
     let app = app();
     let (header, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 17, Rect::new(0, 0, 120, 20), &app);
+        detail::draw_turn_detail(&turn, &detail, 60, Rect::new(0, 0, 120, 20), &app);
     let text = lines_text(&header);
     assert!(text.contains("[all 80]"), "filter line present: {text:?}");
-    assert!(text.contains("fails 1"), "fail count shown: {text:?}");
-    assert!(text.contains(" / 80"), "viewport range shown: {text:?}");
-    let heat = header
-        .iter()
-        .find(|l| l.spans.iter().any(|s| s.content.contains('▐')))
-        .expect("heatmap line rendered");
+    assert!(text.contains("fails 2"), "fail count shown: {text:?}");
     assert!(
-        heat.spans
-            .iter()
-            .any(|s| s.content.as_ref() == "┃" && s.style.fg == Some(Color::Red)),
+        text.contains("61 / 80"),
+        "selected row position shown: {text:?}"
+    );
+    let heat = find_overview(&header).expect("overview rendered");
+    assert!(
+        heat.spans.iter().any(|s| s.style.fg == Some(Color::Red)),
         "sparse failure survives bucket aggregation as red"
     );
     assert_eq!(body.len(), 20 - header.len() - 2);
+    let selected: Vec<_> = body
+        .iter()
+        .filter(|l| {
+            l.spans
+                .iter()
+                .all(|s| s.style.bg == Some(Color::Indexed(238)))
+        })
+        .collect();
+    assert_eq!(
+        selected.len(),
+        1,
+        "exactly the selected row carries the selection background"
+    );
+    assert!(lines_text(from_ref(selected[0])).contains("tool 61"));
 
     app.ui.trajectory.set_record_filter(RecordFilter::Failed);
     let (f_head, f_body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     let f_text = lines_text(&f_head);
     assert!(
-        f_text.contains("[fails 1]"),
+        f_text.contains("[fails 2]"),
         "active filter bracketed: {f_text:?}"
+    );
+    assert!(
+        f_text.contains("1 / 2"),
+        "position within the filter: {f_text:?}"
+    );
+    let f_heat = find_overview(&f_head).expect("overview under a filter");
+    assert!(
+        f_heat
+            .spans
+            .iter()
+            .all(|s| s.style.bg != Some(Color::Indexed(236))),
+        "scattered filtered rows mark only the selection on the overview"
     );
     assert_eq!(
         f_body.len(),
-        1,
+        2,
         "the failed filter keeps only failing records"
     );
 }
@@ -557,7 +593,7 @@ fn test_four_digit_ordinal_aligns() {
 }
 
 #[test]
-fn test_narrow_hides_heatmap_bar() {
+fn test_narrow_hides_overview() {
     let records = (0..30)
         .map(|i| {
             let mut r = record_of(TrajectoryRecordKind::Tool, None);
@@ -570,8 +606,10 @@ fn test_narrow_hides_heatmap_bar() {
     let app = app();
     let (header, body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 39, 15), &app);
-    let text = lines_text(&header);
-    assert!(!text.contains('▐'), "heatmap hides below 40 cols: {text:?}");
+    assert!(
+        find_overview(&header).is_none(),
+        "overview hides below 40 cols"
+    );
     for row in &body {
         let s = lines_text(from_ref(row));
         assert!(
@@ -581,19 +619,61 @@ fn test_narrow_hides_heatmap_bar() {
     }
 }
 
+/// The overview marks the selected row's column inverted and the on-screen
+/// columns with a shared background, and keeps a single failure red.
 #[test]
-fn test_heatmap_underlines_visible_failure() {
+fn test_overview_marks_selection() {
     let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 50];
     records[1].outcome = RecordOutcome::Failed;
-    let heat = filter::heatmap_line(&records, &[1], 40).expect("heatmap");
-    let failure = heat
-        .spans
-        .iter()
-        .find(|span| span.style.fg == Some(Color::Red))
-        .expect("failure bucket");
+    records[1].failures = 1;
+    records[40].duration_ms = 90_000;
+    let facts = TurnFacts::of(&records);
+    let on_screen: Vec<usize> = (25..35).collect();
+    let heat = filter::overview_line(&records, &facts, &on_screen, Some(30), 40).expect("overview");
+    let cells = &heat.spans[1..];
+    assert_eq!(cells.len(), 36, "one column per bucket across the width");
+    let selected: Vec<usize> = (0..cells.len())
+        .filter(|&i| cells[i].style.bg == Some(Color::Cyan))
+        .collect();
+    assert_eq!(selected.len(), 1, "exactly one selected column");
     assert!(
-        failure.style.add_modifier.contains(Modifier::UNDERLINED),
-        "the bucket showing the only visible row is underlined"
+        cells
+            .iter()
+            .any(|c| c.style.bg == Some(Color::Indexed(236))),
+        "the on-screen columns share a background"
+    );
+    assert_eq!(cells[0].style.fg, Some(Color::Red), "the failure is red");
+    let peak = cells[40 * 36 / 50].content.clone();
+    let base = cells[10].content.clone();
+    assert_ne!(peak, base, "the 90s call stands out as a peak");
+}
+
+#[test]
+fn test_status_fails_match_row() {
+    let mut agent = record_of(TrajectoryRecordKind::Agent, Some("general-purpose"));
+    agent.failures = 20;
+    agent.outcome = RecordOutcome::Failed;
+    let mut tool = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    tool.failures = 1;
+    tool.outcome = RecordOutcome::Failed;
+    let mut blocked = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    blocked.outcome = RecordOutcome::Stopped;
+    let mut records = vec![record_of(TrajectoryRecordKind::Model, None); 20];
+    records.extend([agent, tool, blocked]);
+    let facts = TurnFacts::of(&records);
+    assert_eq!(
+        facts.failures, 21,
+        "the fails figure sums the rows' failures"
+    );
+    assert_eq!(facts.failed_rows, 2);
+    assert_eq!(facts.stopped_rows, 1);
+    let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 0, 23, 120);
+    let text = lines_text(from_ref(&bar));
+    assert!(text.contains("fails 21"), "{text:?}");
+    assert!(text.contains("stopped 1"), "{text:?}");
+    assert!(
+        !text.contains("slow"),
+        "instant rows are not slow: {text:?}"
     );
 }
 
@@ -601,20 +681,23 @@ fn test_heatmap_underlines_visible_failure() {
 fn test_narrow_filter_shows_range() {
     let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 2_925];
     records[17].outcome = RecordOutcome::Failed;
+    records[17].failures = 1;
     records[18].duration_ms = 45_000;
-    let bar = filter::filter_status_line(&records, RecordFilter::All, 1_419, 1_435, 2_925, 34);
+    let facts = TurnFacts::of(&records);
+    let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 1_419, 2_925, 34);
     let rendered = lines_text(from_ref(&bar));
     assert!(
         UnicodeWidthStr::width(rendered.as_str()) <= 34,
         "position must fit: {rendered:?}"
     );
-    assert!(rendered.contains("1,420–1,435 / 2,925"));
+    assert!(rendered.contains("1,420 / 2,925"), "{rendered:?}");
 }
 
 #[test]
-fn test_empty_viewport_reports_zero() {
+fn test_empty_filter_reports_zero() {
     let records = vec![record_of(TrajectoryRecordKind::Tool, None); 12];
-    let bar = filter::filter_status_line(&records, RecordFilter::All, 5, 5, 12, 6);
+    let facts = TurnFacts::of(&records);
+    let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 5, 0, 6);
     let rendered = lines_text(from_ref(&bar));
-    assert_eq!(rendered, "0 / 12");
+    assert_eq!(rendered, "0 / 0");
 }

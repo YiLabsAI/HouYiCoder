@@ -147,6 +147,7 @@ fn ev(
         model_switch_from: None,
         storage: None,
         body_deferred: false,
+        failures: usize::from(!ok),
     }
 }
 fn bg(kind: &str, summary: &str, ms: u64) -> TrajectoryBg {

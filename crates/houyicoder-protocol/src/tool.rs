@@ -26,8 +26,9 @@ mod user_shell;
 pub use ansi::strip_ansi;
 pub use bash_command::simple_command_word;
 pub use failure::{
-    bash_exit_succeeded, failure_rule_input, is_hook_refusal, retained_command, tool_result_failed,
-    tool_result_not_run, tool_result_refused,
+    DELEGATION_TOOL, bash_exit_succeeded, call_result_failed, delegation_failed,
+    failure_rule_input, is_hook_refusal, retained_command, tool_result_failed, tool_result_not_run,
+    tool_result_refused,
 };
 pub use user_shell::{is_user_shell_call_id, unique_model_call_id, user_shell_call_id};
 
