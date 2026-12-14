@@ -47,6 +47,24 @@ fn test_initialize_replies_acpx_caps() {
 }
 
 #[test]
+fn test_initialize_advertises_sessions() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let resp = block_on(adapter.handle(&req("initialize", 5)));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let session = &result["agentCapabilities"]["sessionCapabilities"];
+            for method in ["list", "delete", "close", "resume", "fork"] {
+                assert!(
+                    session.get(method).is_some(),
+                    "sessionCapabilities must advertise {method}: {session}"
+                );
+            }
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
 fn test_initialize_advertises_agent_info() {
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
     let resp = block_on(adapter.handle(&req("initialize", 5)));

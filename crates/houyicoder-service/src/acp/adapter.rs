@@ -22,8 +22,10 @@ use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpNotification, AcpRequest, A
 use houyicoder_protocol::acp_wire::{
     AgentCapabilities, AuthMethod, AuthMethodAgent, Implementation, InitializeRequest,
     InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest,
-    NewSessionResponse, PromptCapabilities, SessionConfigKind, SessionConfigOption,
-    SessionConfigSelectOption, SessionMode, SessionModeState,
+    NewSessionResponse, PromptCapabilities, SessionCapabilities, SessionCloseCapabilities,
+    SessionConfigKind, SessionConfigOption, SessionConfigSelectOption, SessionDeleteCapabilities,
+    SessionForkCapabilities, SessionListCapabilities, SessionMode, SessionModeState,
+    SessionResumeCapabilities,
 };
 use houyicoder_protocol::acpx::{AcpxCapabilities, TakeControlOutcome, TakeControlParams};
 use houyicoder_protocol::llm::EffortLevel;
@@ -347,6 +349,16 @@ impl AcpAdapter {
                 // context are not accepted; a stock client then withholds
                 // them, and one that sends them anyway gets a named error.
                 prompt_capabilities: PromptCapabilities::default(),
+                // The connection answers these lifecycle methods, so the
+                // handshake tells the client they exist before it asks.
+                session_capabilities: SessionCapabilities {
+                    list: Some(SessionListCapabilities::default()),
+                    delete: Some(SessionDeleteCapabilities::default()),
+                    close: Some(SessionCloseCapabilities::default()),
+                    resume: Some(SessionResumeCapabilities::default()),
+                    fork: Some(SessionForkCapabilities::default()),
+                    meta: None,
+                },
                 ..Default::default()
             },
             auth_methods,
