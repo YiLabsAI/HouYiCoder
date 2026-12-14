@@ -132,11 +132,12 @@ WHITELIST: dict[str, set[str]] = {
         "houyicoder-core",
         "houyicoder-api",
         "houyicoder-platform",
+        "houyicoder-import",
     },
     # The loader is a leaf: it only reads the context crate's event types +
     # writes a session dir. No runtime, no TUI, no server -- a standalone
     # ecosystem-compat tool.
-    "houyicoder-loader": {"houyicoder-context"},
+    "houyicoder-import": {"houyicoder-context"},
 }
 
 # Edges the M1 milestone was scoped to clear. Kept for the --scope m1 audit

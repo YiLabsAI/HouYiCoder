@@ -94,6 +94,21 @@ use houyicoder_tui::app::run_with_runner;
 use std::process::id;
 use tokio::runtime::Builder;
 
+fn run_ps() -> Result<(), Box<dyn Error>> {
+    let reaped = detach::cleanup_stale();
+    if reaped > 0 {
+        eprintln!("reaped {reaped} stale detached session(s)");
+    }
+    for s in detach::list_sessions() {
+        let mark = if s.live { "" } else { " (dead)" };
+        match s.pid {
+            Some(pid) => println!("{} {}{}", s.id, pid, mark),
+            None => println!("{}{}", s.id, mark),
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     // The Linux fence re-executes this binary to apply its ruleset before
     // replacing itself with the command. That must happen before any other
@@ -133,22 +148,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("houyi {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        CliCommand::Ps => {
-            // Reap crashed-session leftovers before listing so ps does not
-            // show dead sessions as live.
-            let reaped = detach::cleanup_stale();
-            if reaped > 0 {
-                eprintln!("reaped {reaped} stale detached session(s)");
-            }
-            for s in detach::list_sessions() {
-                let mark = if s.live { "" } else { " (dead)" };
-                match s.pid {
-                    Some(pid) => println!("{} {}{}", s.id, pid, mark),
-                    None => println!("{}{}", s.id, mark),
-                }
-            }
-            Ok(())
-        }
+        CliCommand::Import {
+            from,
+            transcript,
+            sessions_dir,
+        } => composition::run_import(transcript, sessions_dir, from),
+        CliCommand::Ps => run_ps(),
         CliCommand::Attach {
             endpoint,
             session,

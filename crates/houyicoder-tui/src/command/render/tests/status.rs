@@ -164,6 +164,23 @@ fn test_status_provenance_resumed_format() {
 }
 
 #[test]
+fn test_status_provenance_imported_format() {
+    let mut s = snap_with_descriptor("glm-5.1");
+    s.descriptor = s.descriptor.map(|mut m| {
+        m.provenance = SessionProvenance::Imported {
+            source_format: "claude-code".into(),
+            source_session_id: "sess-orig".into(),
+        };
+        m
+    });
+    let out = render_status(&s, &SessionId::new("sess-123"));
+    assert!(
+        out.contains("imported from claude-code sess-orig") && out.contains("Provenance:"),
+        "{out}"
+    );
+}
+
+#[test]
 fn test_status_unnamed_placeholder() {
     let mut s = snap_with_descriptor("glm-5.1");
     s.descriptor = s.descriptor.map(|mut m| {

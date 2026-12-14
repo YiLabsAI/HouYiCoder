@@ -1316,6 +1316,7 @@ dependencies = [
  "houyicoder-config",
  "houyicoder-context",
  "houyicoder-core",
+ "houyicoder-import",
  "houyicoder-memory",
  "houyicoder-permission",
  "houyicoder-platform",
@@ -1406,7 +1407,7 @@ name = "houyicoder-graph"
 version = "0.1.0"
 
 [[package]]
-name = "houyicoder-loader"
+name = "houyicoder-import"
 version = "0.1.0"
 dependencies = [
  "houyicoder-context",

@@ -211,7 +211,7 @@ pub struct SessionDescriptorSummary {
     pub provenance: SessionProvenance,
 }
 
-/// The provenance of a session, wire form. Fresh = minted new; ForkedFrom
+/// The provenance of a session, wire form. Fresh = created new; ForkedFrom
 /// = split off an existing session; ResumedFromExport = bootstrapped from
 /// an exported transcript file; SpawnedBy = a sub-agent a parent runner
 /// spawned.
@@ -225,6 +225,10 @@ pub enum SessionProvenance {
         from_seq: Option<u64>,
     },
     ResumedFromExport {
+        source_session_id: String,
+    },
+    Imported {
+        source_format: String,
         source_session_id: String,
     },
     SpawnedBy {

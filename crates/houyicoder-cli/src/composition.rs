@@ -18,6 +18,7 @@ use houyicoder_config::{AppPaths, config_home};
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_core::agent::Runner;
 use houyicoder_core::snapshot::file_transaction::FileTransaction;
+use houyicoder_import::import_transcript;
 use houyicoder_permission::{FileRuleStore, ModeGate};
 use houyicoder_protocol::frontend::SessionId as WireSessionId;
 use houyicoder_service::composition::BuildRunnerOptions;
@@ -457,5 +458,26 @@ pub(crate) fn needs_diagnostic_sink(cmd: &CliCommand) -> bool {
             | CliCommand::Cleanup { .. }
             | CliCommand::Mcp { .. }
             | CliCommand::Lsp { .. }
+            | CliCommand::Import { .. }
     )
+}
+
+/// Run the import subcommand: convert a foreign transcript into a session
+/// directory the runtime can resume.
+pub(crate) fn run_import(
+    transcript: String,
+    sessions_dir: Option<String>,
+    source_format: String,
+) -> Result<(), Box<dyn Error>> {
+    let sessions_root = match sessions_dir {
+        Some(dir) => PathBuf::from(dir),
+        None => session_log_root(),
+    };
+    let summary = import_transcript(&PathBuf::from(transcript), &sessions_root, &source_format)
+        .map_err(|e| -> Box<dyn Error> { format!("import: {e}").into() })?;
+    println!(
+        "imported {} events into session {}",
+        summary.events, summary.session_id
+    );
+    Ok(())
 }

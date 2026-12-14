@@ -91,7 +91,6 @@ _CONSOLE_OK: dict[str, int] = {
     # the terminal is back in normal mode; the transient "stopping" line is
     # the only output on a slow shutdown.
     "crates/houyicoder-cli/src/local_host.rs": 2,
-    "crates/houyicoder-loader/src/main.rs": 2,
     # The fence entrypoint is a re-exec of the main binary that the daemon
     # spawns with both pipes attached: its stdout carries the probe status
     # word and its stderr audit lines land in the captured command output,

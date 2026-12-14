@@ -1070,3 +1070,71 @@ fn test_refusal_caps_listing() {
     assert_eq!(lines[10], "and 3 more sessions, all unavailable");
     remove_dir_all(&root).ok();
 }
+
+/// The import subcommand parses --from, the transcript path, and an
+/// optional sessions directory.
+#[test]
+fn test_import_parses_args() {
+    let cmd = parse_args(vec![
+        "import".into(),
+        "--from".into(),
+        "claude-code".into(),
+        "transcript.jsonl".into(),
+    ])
+    .expect("must parse");
+    match cmd {
+        CliCommand::Import {
+            from,
+            transcript,
+            sessions_dir,
+        } => {
+            assert_eq!(from, "claude-code");
+            assert_eq!(transcript, "transcript.jsonl");
+            assert_eq!(sessions_dir, None);
+        }
+        _ => panic!("expected Import, got {cmd:?}"),
+    }
+}
+
+/// An unknown format lists the supported ones.
+#[test]
+fn test_import_rejects_unknown_format() {
+    let err = parse_args(vec![
+        "import".into(),
+        "--from".into(),
+        "unknown".into(),
+        "transcript.jsonl".into(),
+    ])
+    .unwrap_err();
+    assert!(
+        err.contains("supported formats: claude-code"),
+        "should list supported formats: {err}"
+    );
+}
+
+/// --from is required.
+#[test]
+fn test_import_requires_from_flag() {
+    let err = parse_args(vec!["import".into(), "transcript.jsonl".into()]).unwrap_err();
+    assert!(err.contains("--from is required"), "{err}");
+}
+
+/// The optional --sessions-dir flag round-trips through the parser.
+#[test]
+fn test_import_sessions_dir() {
+    let cmd = parse_args(vec![
+        "import".into(),
+        "--from".into(),
+        "claude-code".into(),
+        "transcript.jsonl".into(),
+        "--sessions-dir".into(),
+        "/tmp/sessions".into(),
+    ])
+    .expect("must parse");
+    match cmd {
+        CliCommand::Import { sessions_dir, .. } => {
+            assert_eq!(sessions_dir.as_deref(), Some("/tmp/sessions"));
+        }
+        _ => panic!("expected Import"),
+    }
+}

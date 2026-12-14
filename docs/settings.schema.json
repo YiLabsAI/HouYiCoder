@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://houyicoder.dev/settings.schema.json",
+  "title": "houyicoder settings",
+  "description": "The settings.json file that configures a session: model, provider endpoint, sandbox, runner budgets, and retention.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "model": {
+      "type": "object",
+      "description": "The model section: the active id, a global effort fallback, the speed preference, and the catalog the model pane lists.",
+      "additionalProperties": true,
+      "properties": {
+        "id": { "type": "string", "description": "The model id to send. Absent or blank resolves to the built-in default." },
+        "effort_level": { "enum": ["Low", "Medium", "High", "XHigh", "Max"], "description": "A global effort fallback for catalog entries without one." },
+        "speed_mode": { "enum": ["Standard", "Fast"], "description": "The global speed preference." },
+        "catalog": {
+          "type": "array",
+          "description": "The catalog the model pane lists. A configured catalog replaces the shipped default.",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": true,
+            "properties": {
+              "id": { "type": "string" },
+              "display_name": { "type": "string" },
+              "description": { "type": "string" },
+              "effort": { "enum": ["Low", "Medium", "High", "XHigh", "Max"] },
+              "effort_levels": { "type": "array", "items": { "enum": ["Low", "Medium", "High", "XHigh", "Max"] } },
+              "context_window": { "type": "integer", "minimum": 0 },
+              "max_output_tokens": { "type": "integer", "minimum": 0 },
+              "fast": { "type": "boolean" },
+              "cache_format": { "enum": ["AutoPrefix", "PositionalMarkers"] }
+            }
+          }
+        }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "description": "The provider endpoint. base_url is honored from project and local layers with a redirect notice.",
+      "additionalProperties": true,
+      "properties": {
+        "base_url": { "type": "string", "description": "The endpoint to send completions to." }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "description": "The sandbox configuration: shell selection and network posture.",
+      "additionalProperties": true,
+      "properties": {
+        "shell": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "mode": { "enum": ["auto", "git_bash", "cmd", "powershell", "powershell_7", "powershell_5_1"], "description": "Which shell a host runs commands with." },
+            "git_bash_path": { "type": "string", "description": "An absolute path to bash the search would not find." }
+          }
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "mode": { "enum": ["off", "open"], "description": "Egress posture. Defaults to open (gated per-command)." },
+            "allow_unix_sockets": { "type": "array", "items": { "type": "string" }, "description": "Unix socket paths to allow for local IPC." }
+          }
+        }
+      }
+    },
+    "max_turns": { "type": "integer", "minimum": 1, "description": "The per-user-turn tool-loop ceiling." },
+    "bash_foreground_budget_ms": { "type": "integer", "minimum": 0, "description": "How long a bash call may hold the foreground, in milliseconds. 0 disables the background move." },
+    "delegation_foreground_budget_ms": { "type": "integer", "minimum": 0, "description": "How long a foreground delegation may hold the parent turn, in milliseconds." },
+    "bash_max_background_tasks": { "type": "integer", "minimum": 1, "description": "Maximum concurrent background shell tasks per session." },
+    "auto_memory": { "type": "boolean", "description": "When false, the runner skips turn-entry recall injection and the background extractor." },
+    "auto_dream": { "type": "boolean", "description": "When false, the background consolidation dream never fires." },
+    "auto_expire": { "type": "boolean", "description": "When true, older memories in auto scope decay into archive after inactivity." },
+    "session_retention_days": { "type": "integer", "minimum": 0, "description": "Sessions older than this many days by last-active are pruned. 0 disables the TTL prune." },
+    "session_retention_count": { "type": "integer", "minimum": 0, "description": "Remove the oldest sessions past this count. 0 disables the count cap." },
+    "prune_confirm_threshold": { "type": "integer", "minimum": 1, "description": "A plan with this many entries or more is not auto-applied." },
+    "apiKeyHelper": { "type": "string", "description": "A shell command whose stdout is the API key. Honored from user settings only; a project file carrying one is ignored with a warning." },
+    "apiKeyHelperShell": { "type": "string", "description": "The interpreter for apiKeyHelper. Honored from user settings only." },
+    "keychain": { "type": "object", "description": "An operating-system keychain item. Honored from user settings only.", "properties": { "service": { "type": "string" }, "account": { "type": "string" } } }
+  }
+}

@@ -24,6 +24,13 @@ pub(crate) fn map_session_descriptor(
                     source_session_id: source_session_id.clone(),
                 }
             }
+            houyicoder_context::SessionProvenance::Imported {
+                source_format,
+                source_session_id,
+            } => SessionProvenance::Imported {
+                source_format: source_format.clone(),
+                source_session_id: source_session_id.clone(),
+            },
             houyicoder_context::SessionProvenance::SpawnedBy {
                 parent_session_id,
                 subagent_type,

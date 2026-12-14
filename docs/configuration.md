@@ -1,0 +1,85 @@
+# Configuration
+
+The settings file configures a session: the model, the provider endpoint,
+the sandbox, the runner budgets, and the retention policy.
+
+## File locations
+
+Settings are read from three layers, merged deepest-first so the later
+layer wins:
+
+1. **User** — `~/.houyicoder/settings.json` (or the directory
+   `HOUYICODER_CONFIG_HOME` points at). This is the file the `/model`
+   pane and the `/settings` command write to.
+2. **Project** — `<workspace>/.houyicoder/settings.json`. A team can pin
+   a base_url or a model here without touching the user's global file.
+3. **Local** — `<workspace>/.houyicoder/settings.local.json`. Overrides
+   the project layer for one checkout. This file is excluded from the
+   repository's status automatically.
+
+A `HOUYICODER_CONFIG_HOME` environment variable redirects the user layer
+to a directory of your choice, so a test or an alternate home does not
+touch the developer's real settings.
+
+## Secret source fields
+
+Three fields name where the API key comes from. Each one hands control
+of the key to whoever wrote it, so they are honored from the **user**
+settings only — a project or local file carrying one is ignored with a
+warning:
+
+| Field | Purpose |
+|-------|---------|
+| `apiKeyHelper` | A shell command whose stdout is the key. |
+| `apiKeyHelperShell` | The interpreter for `apiKeyHelper`. |
+| `keychain` | An OS keychain item: `{ "service": "...", "account": "..." }`. |
+
+When none of these is set, the environment is checked for
+`OPENAI_API_KEY`, `DASHSCOPE_API_KEY`, or `HOUYICODER_API_KEY`.
+
+## Environment variables
+
+| Variable | Purpose |
+|----------|---------|
+| `HOUYICODER_CONFIG_HOME` | Redirect the user settings directory. |
+| `HOUYICODER_PROJECT` | Override the workspace the sandbox pins to. |
+| `HOUYICODER_SESSIONS_DIR` | Override where session logs are stored. |
+| `OPENAI_API_KEY` | The API key (when no settings source is set). |
+| `DASHSCOPE_API_KEY` | The API key (DashScope endpoint). |
+| `HOUYICODER_API_KEY` | The API key (product-specific). |
+| `OPENAI_BASE_URL` | The provider endpoint. |
+| `DASHSCOPE_BASE_URL` | The provider endpoint (DashScope). |
+| `HOUYICODER_MAX_TURNS` | The per-user-turn tool-loop ceiling. |
+| `HOUYICODER_BASH_FOREGROUND_BUDGET_MS` | The bash foreground budget. |
+| `HOUYICODER_SANDBOX_HELPER` | Override the fence entrypoint path. |
+
+## Settings reference
+
+The full schema is in `settings.schema.json` beside this file. The
+top-level keys are:
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `model.id` | string | built-in default | The model id to send. |
+| `model.effort_level` | enum | — | A global effort fallback. |
+| `model.speed_mode` | enum | Standard | The global speed preference. |
+| `model.catalog` | array | shipped | The catalog the model pane lists. |
+| `provider.base_url` | string | built-in default | The provider endpoint. |
+| `sandbox.shell.mode` | enum | auto | Which shell runs commands. |
+| `sandbox.network.mode` | enum | open | Egress posture. |
+| `max_turns` | integer | — | The tool-loop ceiling. |
+| `bash_foreground_budget_ms` | integer | — | The bash foreground budget. |
+| `bash_max_background_tasks` | integer | — | Concurrent background tasks. |
+| `auto_memory` | boolean | true | Turn-entry recall injection. |
+| `auto_dream` | boolean | true | Background consolidation. |
+| `auto_expire` | boolean | false | Memory decay into archive. |
+| `session_retention_days` | integer | 180 | TTL prune by last-active. |
+| `session_retention_count` | integer | 1000 | Count cap for the store. |
+| `prune_confirm_threshold` | integer | 100 | Auto-apply threshold. |
+
+## Uninstall
+
+Remove `~/.houyicoder/` (or the directory `HOUYICODER_CONFIG_HOME` points
+at) to delete all user-level state: settings, sessions, memory,
+snapshots, and skill grants. The workspace's `.houyicoder/` directory
+holds project-level state and is excluded from the repository's status.

@@ -14,6 +14,7 @@ houyicoder-service = { path = "../houyicoder-service" }
 houyicoder-client = { path = "../houyicoder-client" }
 houyicoder-core = { path = "../houyicoder-core" }
 houyicoder-context = { path = "../houyicoder-context" }
+houyicoder-import = { path = "../houyicoder-import" }
 houyicoder-api = { path = "../houyicoder-api" }
 houyicoder-protocol = { path = "../houyicoder-protocol" }
 houyicoder-permission = { path = "../houyicoder-permission" }

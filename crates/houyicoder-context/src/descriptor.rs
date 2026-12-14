@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
 
-/// The provenance of a session: where it came from. Fresh = minted new;
+/// The provenance of a session: where it came from. Fresh = created new;
 /// ForkedFrom = --fork-session off an existing session; ResumedFromExport =
 /// a one-time bootstrap from an exported transcript file; SpawnedBy = a
 /// sub-agent a parent runner spawned. Recorded so /status can show the
@@ -30,6 +30,12 @@ pub enum SessionProvenance {
         from_seq: Option<u64>,
     },
     ResumedFromExport {
+        source_session_id: String,
+    },
+    /// A session imported from a foreign transcript format. Carries the
+    /// format name and the source's session id so the origin is traceable.
+    Imported {
+        source_format: String,
         source_session_id: String,
     },
     /// A sub-agent a parent runner spawned. Carries the parent's sid, the

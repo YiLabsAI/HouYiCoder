@@ -309,6 +309,10 @@ fn render_provenance(p: &WireSessionProvenance) -> String {
         WireSessionProvenance::ResumedFromExport { source_session_id } => {
             format!("resumed from export {source_session_id}")
         }
+        WireSessionProvenance::Imported {
+            source_format,
+            source_session_id,
+        } => format!("imported from {source_format} {source_session_id}"),
         WireSessionProvenance::SpawnedBy {
             parent_session_id,
             subagent_type,

@@ -83,3 +83,22 @@ fn test_resumed_provenance_carries_source() {
         other => panic!("wrong variant: {other:?}"),
     }
 }
+
+#[test]
+fn test_imported_provenance_carries_source() {
+    let p = ContextProvenance::Imported {
+        source_format: "claude-code".into(),
+        source_session_id: "sess-orig".into(),
+    };
+    let w = map_session_descriptor(&descriptor(None, p));
+    match w.provenance {
+        SessionProvenance::Imported {
+            source_format,
+            source_session_id,
+        } => {
+            assert_eq!(source_format, "claude-code");
+            assert_eq!(source_session_id, "sess-orig");
+        }
+        other => panic!("wrong variant: {other:?}"),
+    }
+}

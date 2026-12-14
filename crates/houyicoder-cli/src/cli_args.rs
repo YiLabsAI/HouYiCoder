@@ -62,6 +62,13 @@ pub(crate) enum CliCommand {
     Help,
     /// Print the version and exit.
     Version,
+    /// Import a foreign transcript into a session directory the runtime can
+    /// resume. --from names the source format; the transcript path follows.
+    Import {
+        from: String,
+        transcript: String,
+        sessions_dir: Option<String>,
+    },
     /// Review or apply the session prune plan. Default (dry-run) prints a
     /// summary; --verbose lists every entry; --apply executes after a typed
     /// confirmation (or --yes non-interactively). A CLI maintenance
@@ -488,6 +495,51 @@ fn parse_lsp_remove(args: Vec<String>) -> Result<CliCommand, String> {
     })
 }
 
+fn parse_import_args(rest: Vec<String>) -> Result<CliCommand, String> {
+    let mut from: Option<String> = None;
+    let mut sessions_dir: Option<String> = None;
+    let mut transcript: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        let arg = &rest[i];
+        if arg == "--from" {
+            i += 1;
+            from = Some(
+                rest.get(i)
+                    .ok_or("import: --from needs a format argument")?
+                    .clone(),
+            );
+        } else if arg == "--sessions-dir" {
+            i += 1;
+            sessions_dir = Some(
+                rest.get(i)
+                    .ok_or("import: --sessions-dir needs a directory argument")?
+                    .clone(),
+            );
+        } else if transcript.is_none() {
+            transcript = Some(arg.clone());
+        } else {
+            return Err(format!(
+                "import: unexpected argument: {arg} (use --from <format> <transcript> [--sessions-dir <dir>])"
+            ));
+        }
+        i += 1;
+    }
+    let from = from.ok_or("import: --from is required (supported formats: claude-code)")?;
+    if !houyicoder_import::SUPPORTED_FORMATS.contains(&from.as_str()) {
+        return Err(format!(
+            "import: unsupported format {from:?} (supported formats: {})",
+            houyicoder_import::SUPPORTED_FORMATS.join(", "),
+        ));
+    }
+    let transcript = transcript.ok_or("import: a transcript path is required")?;
+    Ok(CliCommand::Import {
+        from,
+        transcript,
+        sessions_dir,
+    })
+}
+
 pub(crate) fn parse_args(args: Vec<String>) -> Result<CliCommand, String> {
     let mut iter = args.into_iter();
     let first = iter.next();
@@ -555,6 +607,9 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<CliCommand, String> {
             yes,
         });
     }
+    if first.as_deref() == Some("import") {
+        return parse_import_args(iter.collect());
+    }
 
     let mut rest: Vec<String> = first.into_iter().collect();
     rest.extend(iter);
@@ -584,7 +639,8 @@ pub(crate) fn parse_args(args: Vec<String>) -> Result<CliCommand, String> {
 /// Usage help text printed to stderr on -h / --help.
 pub(crate) fn print_help() {
     eprintln!(
-        "houyi [--project <path>] [--model <id>] [--no-sandbox] [--acp | --detached | --serve <endpoint> | --resume <file|sid> | --continue]\n  --project <path>   sandbox workspace = <path>\n  --model <id>      run with this model id for the session (overrides settings.json; fresh sessions only — a resumed session restores its own model)\n  --no-sandbox      run without operating system sandbox fence\n  --acp             launch the ACP server over stdio instead of the TUI\n  --detached        run detached: bind the conventional per-user endpoint\n                    (prints session_id + pid to stderr); ps lists sessions.\n  --serve <endpoint>  run detached at a custom endpoint (ps uses the\n                    conventional dir, so prefer --detached for discoverability).\n  --resume <file>   resume from an exported transcript file (one-time bootstrap).\n  --resume <sid>   resume a session already on disk by its session id.\n  -c, --continue    resume the most-recently-active session (no sid needed).\n  --fork-session    with --resume/--continue: mint a new sid seeded from the\n                    source so the original is untouched (non-destructive branch).\n  -V, --version     print the version and exit\n  attach <session_id>            connect a TUI to a detached session
+        "houyi [--project <path>] [--model <id>] [--no-sandbox] [--acp | --detached | --serve <endpoint> | --resume <file|sid> | --continue]\n  --project <path>   sandbox workspace = <path>\n  --model <id>      run with this model id for the session (overrides settings.json; fresh sessions only — a resumed session restores its own model)\n  --no-sandbox      run without operating system sandbox fence\n  --acp             launch the ACP server over stdio instead of the TUI\n  --detached        run detached: bind the conventional per-user endpoint\n                    (prints session_id + pid to stderr); ps lists sessions.\n  --serve <endpoint>  run detached at a custom endpoint (ps uses the\n                    conventional dir, so prefer --detached for discoverability).\n  --resume <file>   resume from an exported transcript file (one-time bootstrap).\n  --resume <sid>   resume a session already on disk by its session id.\n  -c, --continue    resume the most-recently-active session (no sid needed).\n  --fork-session    with --resume/--continue: create a new sid seeded from the\n                    source so the original is untouched (non-destructive branch).\n  -V, --version     print the version and exit\n  import --from claude-code <transcript> [--sessions-dir <dir>]  convert a foreign transcript
+  attach <session_id>            connect a TUI to a detached session
   attach <endpoint> <session_id>  connect through an explicit endpoint\n  ps                             list detached session ids + pids (kill <pid> to stop)\n  cleanup [--apply] [--verbose] [--yes]
                    review (or --apply to execute) the prune plan; --verbose lists
                    every entry; --yes skips the prompt (non-interactive)\n  mcp list\n  mcp add <name> [--project] (--url <url> | -- <command> [args...])\n  mcp remove <name> [--project]\n  mcp doctor\n                   manage the external tool servers: list what the scopes\n                   resolve to, add or remove an entry, or probe the enabled\n                   ones with a real handshake\n  lsp list\n  lsp add <name> [--project] --ext <suffix>=<language> [--ext ...] -- <command> [args...]\n  lsp remove <name> [--project]\n  lsp doctor\n                   manage the language servers: list what the scopes resolve\n                   to, add or remove an entry, or launch the enabled ones\n                   with a real handshake"
