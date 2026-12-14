@@ -94,7 +94,7 @@ fn index_calls(events: &[SessionLogEntry]) -> CallIndex {
 
 /// Note a tool call in the index, so a later result can name the tool it
 /// answers and the input it was given.
-fn note_call(calls: &mut CallIndex, ev: &SessionLogEntry) {
+pub(in crate::trajectory) fn note_call(calls: &mut CallIndex, ev: &SessionLogEntry) {
     if let SessionEvent::ToolCall {
         call_id,
         tool,
@@ -110,7 +110,7 @@ fn note_call(calls: &mut CallIndex, ev: &SessionLogEntry) {
 /// A spawn claims the delegation call it was issued from, so the row that call
 /// opened is not also drawn as a plain tool call. The unclaimed stack carries
 /// across events: a spawn answers a call that may sit in an earlier one.
-fn note_spawned(
+pub(in crate::trajectory) fn note_spawned(
     spawned: &mut HashSet<String>,
     unclaimed: &mut Vec<String>,
     ev: &SessionLogEntry,

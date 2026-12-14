@@ -11,8 +11,10 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::handle;
 use crate::state::{App, Pane, TrajectoryDrill, TrajectoryTurnKey};
 use crate::test_harness::working_app;
+use crate::view::trajectory_pane::state::DetailLens;
 use crate::view::trajectory_pane::{
-    SessionTiming, TrajectoryDetailView, TrajectoryLog, TrajectoryView,
+    RecordOutcome, SessionTiming, TrajectoryDetailState, TrajectoryDetailView, TrajectoryLog,
+    TrajectoryRecord, TrajectoryRecordKind, TrajectoryRow, TrajectoryTurn, TrajectoryView,
 };
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -160,4 +162,149 @@ fn test_down_pages_newer() {
         1,
         "a Down at the last row with newer hidden reads toward the tail"
     );
+}
+
+struct DetailScriptLog {
+    key: TrajectoryTurnKey,
+    detail: TrajectoryDetailView,
+}
+
+impl TrajectoryLog for DetailScriptLog {
+    fn trajectory(&self) -> Arc<TrajectoryView> {
+        Arc::new(TrajectoryView {
+            rows: vec![TrajectoryRow::Turn(TrajectoryTurn {
+                n: 1,
+                key: self.key.clone(),
+                boundary_before: Vec::new(),
+                compactions: Vec::new(),
+                title: "ask".into(),
+                tokens_in: None,
+                tokens_out: None,
+                cache_read: None,
+                cache_write: None,
+                usage_provenance: Default::default(),
+                model_chain: Vec::new(),
+                models: Vec::new(),
+                efforts: Vec::new(),
+                reasoning_tokens: None,
+                reasoning_ms: None,
+                tool_count: self.detail.records.len(),
+                tool_fail: 0,
+                retries: 0,
+                duration_ms: 1000,
+                success: false,
+            })],
+            total_turns: 1,
+            ..TrajectoryView::default()
+        })
+    }
+    fn load_older(&self) {}
+    fn load_newer(&self) {}
+    fn load_earliest(&self) {}
+    fn return_to_tail(&self) {}
+    fn request_detail(&self, _drill: &TrajectoryDrill) {}
+    fn detail(&self, _key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
+        Arc::new(self.detail.clone())
+    }
+}
+
+fn sample_l1_app() -> App {
+    let key = TrajectoryTurnKey::from_opening_event("turn-1");
+    let mut records = Vec::new();
+    for i in 0..10 {
+        let failed = i == 3 || i == 7;
+        records.push(TrajectoryRecord {
+            kind: TrajectoryRecordKind::Tool,
+            name: Some("bash".into()),
+            ordinal: (i + 1) as u32,
+            summary: format!("cmd {i}"),
+            start_ms: (i as u64) * 100,
+            duration_ms: if i == 5 { 6_000 } else { 20 },
+            outcome: if failed {
+                RecordOutcome::Failed
+            } else {
+                RecordOutcome::Ok
+            },
+            thinking: None,
+            input: None,
+            output: None,
+            usage: None,
+            timing: None,
+            retries: 0,
+            model_switch_from: None,
+            storage: None,
+            body_deferred: false,
+        });
+    }
+    let mut app = working_app();
+    app.ui.navigation.pane = Pane::Trajectory;
+    app.ui.trajectory.set_level(1);
+    app.ui.trajectory.set_list_len(10);
+    app.ui.trajectory.set_drill(TrajectoryDrill {
+        key: key.clone(),
+        number: 1,
+        history_generation: 0,
+    });
+    let log = Arc::new(DetailScriptLog {
+        key,
+        detail: TrajectoryDetailView {
+            state: TrajectoryDetailState::Ready,
+            turn: None,
+            records,
+            truncated: false,
+        },
+    });
+    app.sessions.persistence.trajectory_log = Some(log);
+    app
+}
+
+#[test]
+fn test_lens_tab_keeps_anchor() {
+    let mut app = sample_l1_app();
+    app.ui.trajectory.set_cursor(2);
+    assert!(handle(&mut app, key(KeyCode::Tab)));
+    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::Fails);
+    assert_eq!(
+        app.ui.trajectory.cursor(),
+        0,
+        "anchors onto fail at index 3"
+    );
+    assert!(handle(&mut app, key(KeyCode::Down)));
+    assert_eq!(
+        app.ui.trajectory.cursor(),
+        1,
+        "moves to second fail at index 7"
+    );
+
+    assert!(handle(&mut app, key(KeyCode::BackTab)));
+    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::All);
+    assert_eq!(
+        app.ui.trajectory.cursor(),
+        7,
+        "returning to All keeps cursor on the second failure"
+    );
+
+    assert!(handle(&mut app, key(KeyCode::Tab)));
+    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::Fails);
+    assert!(handle(&mut app, key(KeyCode::Tab)));
+    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::Slow);
+    assert!(handle(&mut app, key(KeyCode::Tab)));
+    assert_eq!(app.ui.trajectory.detail_lens(), DetailLens::All);
+    assert_eq!(app.ui.trajectory.cursor(), 5, "anchors onto slow record 5");
+}
+
+#[test]
+fn test_left_right_jumps_failures() {
+    let mut app = sample_l1_app();
+    app.ui.trajectory.set_cursor(0);
+    assert!(handle(&mut app, key(KeyCode::Right)));
+    assert_eq!(app.ui.trajectory.cursor(), 3);
+    assert!(handle(&mut app, key(KeyCode::Right)));
+    assert_eq!(app.ui.trajectory.cursor(), 7);
+    assert!(handle(&mut app, key(KeyCode::Right)));
+    assert_eq!(app.ui.trajectory.cursor(), 7, "clamps at last failure");
+    assert!(handle(&mut app, key(KeyCode::Left)));
+    assert_eq!(app.ui.trajectory.cursor(), 3);
+    assert!(handle(&mut app, key(KeyCode::Left)));
+    assert_eq!(app.ui.trajectory.cursor(), 3, "clamps at first failure");
 }

@@ -35,6 +35,7 @@ use unicode_width::UnicodeWidthStr;
 
 mod axis;
 mod detail;
+mod lens;
 mod list;
 mod record_detail;
 mod sample;
@@ -44,7 +45,7 @@ pub(crate) use axis::ActiveAxis;
 #[cfg(test)]
 pub(crate) use axis::bar_width;
 pub(crate) use axis::positioned_bar;
-pub(crate) use axis::ruler_line;
+pub(crate) use axis::ruler_line_at;
 
 use sample::sample_trajectory;
 
@@ -102,6 +103,15 @@ pub trait TrajectoryLog: Send + Sync {
     /// Whether a background read has landed. True means redraw.
     fn poll_ready(&self) -> bool {
         false
+    }
+
+    /// Ask for one record's full body when a mega-turn's level-1 index deferred
+    /// heavy payloads. Default no-op for sources that already carry full records.
+    fn request_record(&self, _key: &TrajectoryTurnKey, _index: usize) {}
+
+    /// Read one lazily fetched record body, if ready.
+    fn record(&self, _key: &TrajectoryTurnKey, _index: usize) -> Option<Arc<TrajectoryRecord>> {
+        None
     }
 }
 
@@ -216,6 +226,72 @@ fn drilled_row(state: &TrajectoryPaneState, view: &TrajectoryView) -> Option<usi
         .position(|row| matches!(row, TrajectoryRow::Turn(turn) if turn.key == drill.key))?;
     state.set_turn_idx(index);
     Some(index)
+}
+
+/// Switch level-1 filter lenses while keeping the cursor anchored to the same
+/// underlying record in the turn.
+pub(crate) fn step_detail_lens(app: &App, forward: bool) {
+    let Some(drill) = app.ui.trajectory.drill() else {
+        return;
+    };
+    let detail = detail_for(app, Some(&drill));
+    if detail.records.is_empty() {
+        return;
+    }
+    let current = app.ui.trajectory.detail_lens();
+    let (next_lens, next_cursor) = lens::step_lens(
+        &detail.records,
+        current,
+        app.ui.trajectory.cursor(),
+        forward,
+    );
+    let next_len = lens::visible_indices(&detail.records, next_lens).len();
+    app.ui.trajectory.set_detail_lens(next_lens);
+    app.ui.trajectory.set_cursor(next_cursor);
+    app.ui.trajectory.set_list_len(next_len);
+}
+
+/// Jump to the previous or next failure (or milestone when no record failed)
+/// inside the active level-1 lens.
+pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
+    let Some(drill) = app.ui.trajectory.drill() else {
+        return;
+    };
+    let detail = detail_for(app, Some(&drill));
+    if detail.records.is_empty() {
+        return;
+    }
+    let current = app.ui.trajectory.detail_lens();
+    let next_cursor = lens::jump_anomaly(
+        &detail.records,
+        current,
+        app.ui.trajectory.cursor(),
+        forward,
+    );
+    app.ui.trajectory.set_cursor(next_cursor);
+}
+
+/// Resolve the original record index for the currently selected level-1 row
+/// and return it for level-2 hydration.
+pub(crate) fn resolve_detail_record(
+    state: &TrajectoryPaneState,
+    log: Option<&dyn TrajectoryLog>,
+) -> usize {
+    let Some(drill) = state.drill() else {
+        state.set_detail_record(None);
+        return state.cursor();
+    };
+    let detail = match log {
+        Some(log) => log.detail(&drill.key),
+        None => Arc::new(sample::sample_detail(&drill.key)),
+    };
+    let visible = lens::visible_indices(&detail.records, state.detail_lens());
+    let orig_idx = visible
+        .get(state.cursor())
+        .copied()
+        .unwrap_or_else(|| state.cursor());
+    state.set_detail_record(Some(orig_idx));
+    orig_idx
 }
 
 /// Record the turn the drill levels are about, by the key its row carries.
@@ -363,13 +439,26 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             _ => detail::draw_drill_gone(),
         },
         2 => match turn.as_ref() {
-            Some(turn) => record_detail::draw_event_detail(
-                turn,
-                &detail,
-                cursor,
-                area,
-                app.ui.trajectory.detail_offset(),
-            ),
+            Some(turn) => {
+                let orig_idx = app.ui.trajectory.detail_record().unwrap_or(cursor);
+                let fetched = drill.as_ref().and_then(|d| {
+                    let ev = detail.records.get(orig_idx)?;
+                    if !ev.body_deferred {
+                        return None;
+                    }
+                    let log = app.sessions.persistence.trajectory_log.as_ref()?;
+                    log.request_record(&d.key, orig_idx);
+                    log.record(&d.key, orig_idx)
+                });
+                record_detail::draw_event_detail_resolved(
+                    turn,
+                    &detail,
+                    orig_idx,
+                    fetched.as_deref(),
+                    area,
+                    app.ui.trajectory.detail_offset(),
+                )
+            }
             None => detail::draw_drill_gone(),
         },
         _ => list::draw_turn_list(&app.ui.trajectory, &traj, cursor, area),
@@ -377,7 +466,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.
     let active_len = match level {
-        1 => detail.records.len(),
+        1 => lens::visible_indices(&detail.records, app.ui.trajectory.detail_lens()).len(),
         0 => traj.rows.len(),
         _ => 0,
     };
@@ -459,11 +548,6 @@ fn tokens_or_dash(n: Option<usize>) -> String {
         None => "—".to_string(),
     }
 }
-/// The columns a level 1 timeline row spends before its bar: the selection
-/// prefix, the kind, a gap, and the name. The ruler above the rows starts its
-/// axis at this column, so the two are read as one scale.
-const TIMELINE_PREFIX_W: usize = 2 + TIMELINE_KIND_W + 1 + TIMELINE_NAME_W;
-
 /// The kind column inside the prefix: the kind and the call's ordinal, so
 /// a turn with fourteen model calls can be read step by step.
 const TIMELINE_KIND_W: usize = 9;
@@ -479,9 +563,6 @@ const TIMELINE_DUR_W: usize = 7;
 
 /// The width of the outcome glyph and the space before it.
 const TIMELINE_MARK_W: usize = 2;
-
-/// The columns after the bar: the gap, the duration, the gap, and the glyph.
-const TIMELINE_SUFFIX_W: usize = TIMELINE_GAP_W + TIMELINE_DUR_W + TIMELINE_GAP_W + TIMELINE_MARK_W;
 
 /// The summary column's floor, so a narrow terminal shrinks the bar first.
 const TIMELINE_SUMMARY_MIN_W: usize = 32;

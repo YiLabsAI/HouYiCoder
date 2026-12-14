@@ -4,18 +4,22 @@
 //! captured when the request is made, so the read finishes even if the window
 //! moves the turn out of the resident pages meanwhile.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use houyicoder_api::session::SessionLog;
 use houyicoder_context::{EventId, SessionId, SessionLogEntry};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
-    TrajectoryDetailState, TrajectoryDetailView, TrajectoryRow, TrajectoryTurn,
+    TrajectoryDetailState, TrajectoryDetailView, TrajectoryRecord, TrajectoryRow, TrajectoryTurn,
 };
 
 use super::super::turns::FoldMode;
 use super::super::view::fold_rows;
 use super::TrajectoryState;
+
+mod mega;
+use mega::{fetch_single_record, stream_mega_turn};
 
 use crate::session::history::{SessionHistory, is_user_input};
 use std::sync::mpsc::Receiver;
@@ -23,10 +27,16 @@ use std::sync::mpsc::TryRecvError;
 use std::sync::mpsc::channel;
 use std::thread::spawn;
 
-/// How much of a turn one detail read takes. A turn wider than this comes back
-/// with its beginning and says so, rather than showing part of a turn as the
-/// whole of it.
+/// How much of a turn one chunk reads before switching to streaming summary
+/// mode for mega-turns.
 const DETAIL_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Payload returned by a detail read worker: the level-1 view plus per-record
+/// byte spans when the turn exceeded one chunk and deferred heavy bodies.
+pub(super) struct DetailReadOutcome {
+    pub(super) view: TrajectoryDetailView,
+    pub(super) spans: Vec<(u64, u64)>,
+}
 
 /// One turn's records, read when the user drills into it.
 ///
@@ -53,6 +63,14 @@ pub(super) struct TrajectoryDetailRead {
     /// the reads are not working, and the pane says so rather than asking again
     /// forever.
     pub(super) read_failures: usize,
+    /// Per-record byte spans (open, close) for deferred mega-turn records.
+    pub(super) record_spans: Vec<(u64, u64)>,
+    /// Lazily fetched full records keyed by record index in the active turn.
+    pub(super) record_cache: HashMap<usize, Arc<TrajectoryRecord>>,
+    /// Single-record lazy read currently in flight for level 2.
+    pub(super) pending_record: Option<(usize, Receiver<Option<TrajectoryRecord>>)>,
+    /// Record index last requested so redraws do not re-spawn workers.
+    pub(super) requested_record: Option<usize>,
 }
 
 /// How many times a read that ended without an answer is asked for again before
@@ -62,7 +80,7 @@ const MAX_READ_RETRIES: usize = 2;
 
 /// A detail read in flight.
 pub(super) struct PendingDetailRead {
-    pub(super) rx: Receiver<TrajectoryDetailView>,
+    pub(super) rx: Receiver<DetailReadOutcome>,
 }
 
 /// One turn's events: from its opening event to the next turn's opening. The
@@ -97,31 +115,34 @@ pub(super) fn anchor_of(state: &TrajectoryState, key: &TrajectoryTurnKey) -> Opt
         .find_map(|page| page.turn_offsets.get(key).copied())
 }
 
-/// One turn's records, read from the bytes its key names.
-pub(super) fn read_detail(
+pub(super) fn read_detail_with_spans(
     history: &SessionHistory,
     offset: u64,
     drill: &TrajectoryDrill,
-) -> TrajectoryDetailView {
+) -> DetailReadOutcome {
     let window = history.window(offset, DETAIL_MAX_BYTES);
     let Some(first) = window.events.first() else {
         // No line at the anchor: the opening event is wider than one read can
         // hold, so the turn cannot be read at all. That is a failed read, not a
         // key that names nothing.
-        return failed_detail();
+        return DetailReadOutcome {
+            view: failed_detail(),
+            spans: Vec::new(),
+        };
     };
     // The bytes at the anchor must still be the event the key names: a log
     // rewritten under it would otherwise answer with another turn.
     if first.entry.id.to_string() != drill.key.as_str() {
-        return stale_detail();
+        return DetailReadOutcome {
+            view: stale_detail(),
+            spans: Vec::new(),
+        };
     }
     let (events, reached_end) = one_turn(window.events.iter().map(|event| &event.entry));
-    let truncated = !reached_end && window.next_offset < history.log_size();
-    // The detail reads one turn, so it has no baseline for a child resumed
-    // from an earlier turn: it counts that child's return as a first leg and
-    // shows the cumulative, while the transcript row counts the growth. Both
-    // detail paths fold this way, so they agree with each other; matching the
-    // row would need the turns before this one, which this read does not hold.
+    if !reached_end && window.next_offset < history.log_size() {
+        let (view, spans) = stream_mega_turn(history, offset, window, drill);
+        return DetailReadOutcome { view, spans };
+    }
     let (rows, records) = fold_rows(&events, drill.number, FoldMode::Records);
     let mut turn = first_turn_of(rows);
     if let Some(turn) = turn.as_mut() {
@@ -129,15 +150,18 @@ pub(super) fn read_detail(
         // number comes from the identity the drill carries.
         turn.n = drill.number;
     }
-    TrajectoryDetailView {
-        state: TrajectoryDetailState::Ready,
-        turn,
-        records: records
-            .into_iter()
-            .next()
-            .map(|(_, r)| r)
-            .unwrap_or_default(),
-        truncated,
+    DetailReadOutcome {
+        view: TrajectoryDetailView {
+            state: TrajectoryDetailState::Ready,
+            turn,
+            records: records
+                .into_iter()
+                .next()
+                .map(|(_, r)| r)
+                .unwrap_or_default(),
+            truncated: false,
+        },
+        spans: Vec::new(),
     }
 }
 
@@ -247,6 +271,10 @@ pub(super) fn request(
     // dropped here, so a draw while the new read is in flight cannot show it.
     state.view = None;
     state.pending = None;
+    state.record_spans.clear();
+    state.record_cache.clear();
+    state.pending_record = None;
+    state.requested_record = None;
     let Some(offset) = anchor else {
         // The window moved past the turn, so there are no bytes to read:
         // the key names a turn this window cannot resolve.
@@ -267,7 +295,7 @@ fn dispatch_read(
     let wake = wake.clone();
     let (tx, rx) = channel();
     spawn(move || {
-        drop(tx.send(read_detail(&history, offset, &drill)));
+        drop(tx.send(read_detail_with_spans(&history, offset, &drill)));
         if let Some(wake) = &wake {
             wake();
         }
@@ -316,19 +344,31 @@ fn poll_pending(
             .as_deref()
             .is_some_and(|view| view.state == TrajectoryDetailState::Stale);
         state.pending = None;
+        state.pending_record = None;
         state.view = Some(Arc::new(stale_detail()));
         return !was_stale;
     }
+    let mut record_landed = false;
+    if let Some((idx, ref rx)) = state.pending_record
+        && let Ok(fetched) = rx.try_recv()
+    {
+        if let Some(rec) = fetched {
+            state.record_cache.insert(idx, Arc::new(rec));
+        }
+        state.pending_record = None;
+        record_landed = true;
+    }
     let Some(pending) = state.pending.as_ref() else {
-        return false;
+        return record_landed;
     };
     match pending.rx.try_recv() {
-        Ok(view) => {
+        Ok(outcome) => {
             state.pending = None;
-            state.view = Some(Arc::new(view));
+            state.record_spans = outcome.spans;
+            state.view = Some(Arc::new(outcome.view));
             true
         }
-        Err(TryRecvError::Empty) => false,
+        Err(TryRecvError::Empty) => record_landed,
         Err(TryRecvError::Disconnected) => {
             // The worker died without sending. One dead worker is a transient,
             // so the read is asked for again from the anchor already captured;
@@ -346,6 +386,72 @@ fn poll_pending(
             true
         }
     }
+}
+
+/// Request lazy hydration of one deferred record in the currently drilled turn.
+pub(super) fn request_record(
+    detail: &Mutex<TrajectoryDetailRead>,
+    history: &Arc<SessionHistory>,
+    key: &TrajectoryTurnKey,
+    index: usize,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
+) {
+    let Ok(mut state) = detail.lock() else {
+        return;
+    };
+    if state.requested.as_ref() != Some(key)
+        || state.record_cache.contains_key(&index)
+        || state.requested_record == Some(index)
+    {
+        return;
+    }
+    let Some((open_off, close_off)) = state.record_spans.get(index).copied() else {
+        return;
+    };
+    let Some(summary) = state
+        .view
+        .as_deref()
+        .and_then(|v| v.records.get(index))
+        .cloned()
+    else {
+        return;
+    };
+    state.requested_record = Some(index);
+    let history = Arc::clone(history);
+    let wake = wake.clone();
+    let (tx, rx) = channel();
+    spawn(move || {
+        let rec = fetch_single_record(&history, open_off, close_off, &summary);
+        drop(tx.send(rec));
+        if let Some(wake) = &wake {
+            wake();
+        }
+    });
+    state.pending_record = Some((index, rx));
+}
+
+/// Read one lazily hydrated record body, if ready.
+pub(super) fn record(
+    detail: &Mutex<TrajectoryDetailRead>,
+    pages: &Mutex<TrajectoryState>,
+    history: &Arc<SessionHistory>,
+    key: &TrajectoryTurnKey,
+    index: usize,
+    wake: &Option<Arc<dyn Fn() + Send + Sync>>,
+) -> Option<Arc<TrajectoryRecord>> {
+    let Ok(mut state) = detail.lock() else {
+        return None;
+    };
+    if state.requested.as_ref() != Some(key) {
+        return None;
+    }
+    let resident_epoch = pages
+        .lock()
+        .ok()
+        .and_then(|pages| pages.window_watermark)
+        .and_then(|watermark| watermark.epoch);
+    poll_pending(&mut state, history, resident_epoch, wake);
+    state.record_cache.get(&index).cloned()
 }
 
 /// What is known about a turn's records: what the read has produced so far.

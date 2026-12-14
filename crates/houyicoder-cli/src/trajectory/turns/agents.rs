@@ -2,6 +2,7 @@
 //! child's spend folds into the turn it belongs to.
 
 use super::*;
+use houyicoder_tui::view::trajectory_pane::EventUsage;
 
 /// Child-side tool counts and span carried by a SubagentReturn event.
 pub(super) struct ChildReturnStats {
@@ -62,6 +63,7 @@ impl TurnBuilder {
             }
         };
         let end_ms = self.offset(ts);
+        self.note_span_end(index);
         let record = &mut self.records[index];
         if record.start_ms < end_ms {
             record.duration_ms = end_ms - record.start_ms;

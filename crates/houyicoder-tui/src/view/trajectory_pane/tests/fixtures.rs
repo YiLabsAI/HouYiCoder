@@ -53,6 +53,7 @@ pub(super) fn record_of(kind: TrajectoryRecordKind, output: Option<&str>) -> Tra
         retries: 0,
         model_switch_from: None,
         storage: None,
+        body_deferred: false,
     }
 }
 

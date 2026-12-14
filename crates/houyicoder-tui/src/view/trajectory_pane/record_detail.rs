@@ -13,10 +13,29 @@ use crate::redaction::redact;
 /// chosen a level up, so the keys here move the view over one record's whole
 /// body rather than a cursor: the full thinking text, tool input, and tool
 /// output, wrapped to the pane instead of cut off at its right edge.
+#[cfg(test)]
 pub(super) fn draw_event_detail(
+    turn: &TrajectoryTurn,
+    detail: &TrajectoryDetailView,
+    cursor: usize,
+    area: Rect,
+    offset: usize,
+) -> (
+    Vec<Line<'static>>,
+    Vec<Line<'static>>,
+    Vec<Line<'static>>,
+    BodyScroll,
+) {
+    draw_event_detail_resolved(turn, detail, cursor, None, area, offset)
+}
+
+/// Level 2 with an optional lazily fetched full record when the level-1 turn
+/// deferred heavy payloads.
+pub(super) fn draw_event_detail_resolved(
     _turn: &TrajectoryTurn,
     detail: &TrajectoryDetailView,
     cursor: usize,
+    fetched: Option<&TrajectoryRecord>,
     area: Rect,
     offset: usize,
 ) -> (
@@ -60,10 +79,20 @@ pub(super) fn draw_event_detail(
         TrajectoryDetailState::Ready => {}
     }
     let idx = cursor.min(detail.records.len().saturating_sub(1));
-    let ev = detail.records.get(idx).or_else(|| detail.records.first());
-    let Some(ev) = ev else {
+    let summary_ev = detail.records.get(idx).or_else(|| detail.records.first());
+    let Some(summary_ev) = summary_ev else {
         return (header, body, vec![], window);
     };
+    if summary_ev.body_deferred && fetched.is_none() {
+        body.push(line(vec![sp("  reading this record...", Color::DarkGray)]));
+        return (
+            header,
+            body,
+            vec![blank(), key_hint(&[("Esc", "back")])],
+            window,
+        );
+    }
+    let ev = fetched.unwrap_or(summary_ev);
     let mark = ev.outcome.glyph();
     let mc = outcome_color(ev.outcome);
     // The detail is where the raw identity is checked, so the model is named

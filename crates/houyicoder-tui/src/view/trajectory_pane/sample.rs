@@ -146,6 +146,7 @@ fn ev(
         retries: 0,
         model_switch_from: None,
         storage: None,
+        body_deferred: false,
     }
 }
 fn bg(kind: &str, summary: &str, ms: u64) -> TrajectoryBg {

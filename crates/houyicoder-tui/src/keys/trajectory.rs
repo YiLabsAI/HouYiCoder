@@ -10,6 +10,7 @@ use crate::state::TrajectoryPaneState;
 use crate::state::enums::Pane;
 use crate::view::trajectory_pane;
 use crate::view::trajectory_pane::TrajectoryLog;
+use crate::view::trajectory_pane::state::DetailLens;
 use crossterm::event::{KeyCode, KeyEvent};
 
 /// The lines a key moves the level-2 body, the step the sibling detail panes
@@ -213,46 +214,26 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             let log = app.sessions.persistence.trajectory_log.as_deref();
             trajectory_end(&mut app.ui.trajectory, log)
         }
-        KeyCode::Enter if app.ui.input.editor.is_empty() => {
-            let level = app.ui.trajectory.level();
-            if level == 0 && app.ui.trajectory.list_len() > 0 {
-                // Freeze the turn-list selection so the turn-detail and
-                // event-detail levels render THAT row, not the first turn.
-                // Works for both Turn and [bg] rows. Skip the drill when the
-                // row list is empty (a fresh session with no turns yet) —
-                // drilling into no rows rendered "no row data" at the
-                // turn-detail level, which read as a crash.
-                app.ui.trajectory.set_turn_idx(app.ui.trajectory.cursor());
-                // Record the turn the drill is about, so stepping back returns
-                // to it even if a page arrives under the row index meanwhile.
-                note_selected_turn(app);
-                // The drill's identity is the row's key: a row index names
-                // another turn once the window moves.
-                if let Some(log) = app.sessions.persistence.trajectory_log.as_ref() {
-                    trajectory_pane::note_drilled_row(&app.ui.trajectory, &log.trajectory());
-                    // Ask now: the source captures the bytes the turn starts at,
-                    // so the read survives the window moving past the turn
-                    // before the next draw.
-                    if let Some(drill) = app.ui.trajectory.drill() {
-                        log.request_detail(&drill);
-                    }
-                }
-                app.ui.trajectory.set_level(1);
-                app.ui.trajectory.set_cursor(0);
-            } else if level == 1 {
-                // [bg] rows have no event list to drill into — stay at L1.
-                if !app.ui.trajectory.at_bg() {
-                    // The offset belongs to the record the body is of, so the
-                    // level opens at the top of it: showing another record at
-                    // the offset the last one was left at would open it
-                    // mid-way through.
-                    app.ui.trajectory.reset_detail_offset();
-                    app.ui.trajectory.set_level(2);
-                    // Keep the cursor so L2 shows the event selected at L1.
-                }
-            }
+        KeyCode::Tab if app.ui.trajectory.level() == 1 => {
+            trajectory_pane::step_detail_lens(app, true);
             true
         }
+        KeyCode::BackTab if app.ui.trajectory.level() == 1 => {
+            trajectory_pane::step_detail_lens(app, false);
+            true
+        }
+        KeyCode::Left if app.ui.trajectory.level() == 1 => {
+            trajectory_pane::jump_detail_anomaly(app, false);
+            true
+        }
+        KeyCode::Right if app.ui.trajectory.level() == 1 => {
+            trajectory_pane::jump_detail_anomaly(app, true);
+            true
+        }
+        KeyCode::Enter if app.ui.input.editor.is_empty() => enter_trajectory(
+            &mut app.ui.trajectory,
+            app.sessions.persistence.trajectory_log.as_deref(),
+        ),
         // An ordinary character is not the pane's to keep: it closes the pane
         // and falls through to the input box. The shared pane policy would
         // otherwise drop it, and this pane's contract says a character key is
@@ -281,6 +262,8 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 // arrived during the drill still lands on the same turn.
                 1 => {
                     app.ui.trajectory.set_level(0);
+                    app.ui.trajectory.set_detail_lens(DetailLens::All);
+                    app.ui.trajectory.set_detail_record(None);
                     // The row index is only a fallback for a drill whose turn
                     // the window no longer holds. The selection the drill
                     // recorded is what the draw restores the cursor from, so
@@ -291,12 +274,48 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 }
                 // The record levels keep their cursor: the user was looking at
                 // one record, and stepping back shows the list it came from.
-                _ => app.ui.trajectory.set_level(level - 1),
+                _ => {
+                    app.ui.trajectory.set_detail_record(None);
+                    app.ui.trajectory.set_level(level - 1);
+                }
             }
             true
         }
         _ => false,
     }
+}
+
+fn enter_trajectory(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
+    let level = state.level();
+    if level == 0 && state.list_len() > 0 {
+        state.set_turn_idx(state.cursor());
+        note_turn(state, log);
+        if let Some(log) = log {
+            trajectory_pane::note_drilled_row(state, &log.trajectory());
+            if let Some(drill) = state.drill() {
+                log.request_detail(&drill);
+            }
+        }
+        state.set_detail_lens(DetailLens::All);
+        state.set_detail_record(None);
+        state.set_level(1);
+        state.set_cursor(0);
+    } else if level == 1 && !state.at_bg() {
+        let orig_idx = trajectory_pane::resolve_detail_record(state, log);
+        if let Some(log) = log
+            && let Some(drill) = state.drill()
+            && log
+                .detail(&drill.key)
+                .records
+                .get(orig_idx)
+                .is_some_and(|ev| ev.body_deferred)
+        {
+            log.request_record(&drill.key, orig_idx);
+        }
+        state.reset_detail_offset();
+        state.set_level(2);
+    }
+    true
 }
 
 #[cfg(test)]

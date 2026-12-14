@@ -40,6 +40,8 @@ pub struct TrajectoryDetailView {
     /// the whole of it.
     pub truncated: bool,
 }
+use super::lens::{heatmap_line, jump_target_label, lens_bar_line, visible_indices};
+use super::state::DetailLens;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
 
@@ -75,7 +77,6 @@ pub(super) fn draw_turn_detail(
     {
         {
             app.ui.trajectory.set_at_bg(false);
-            let clamped = cursor.min(detail.records.len().saturating_sub(1));
             let cache_str = format_turn_cache(turn);
             header.push(line(vec![
                 sp(
@@ -95,45 +96,46 @@ pub(super) fn draw_turn_detail(
             ]));
             push_turn_meta(&mut header, turn, area.width);
             header.push(blank());
-            // Layout, in display columns: the prefix, the bar, a gap, the
-            // duration, the summary, and the outcome glyph. The bar takes what
-            // is left after the fixed columns, so a narrow terminal shrinks
-            // the timeline rather than the numbers.
-            let bar_area = (area.width as usize)
-                .saturating_sub(TIMELINE_PREFIX_W + TIMELINE_SUFFIX_W + TIMELINE_SUMMARY_MIN_W)
-                .clamp(8, TIMELINE_BAR_MAX_W);
-            // No floor: on a narrow terminal the summary is what gives way, so
-            // the row still ends with the duration and the outcome glyph.
-            let summary_w = (area.width as usize)
-                .saturating_sub(TIMELINE_PREFIX_W + bar_area + TIMELINE_SUFFIX_W);
-            // A terminal too narrow to place a bar gets the row without it: a
-            // bar drawn into columns the terminal does not have is a bar the
-            // reader cannot use.
-            let compact = (area.width as usize) < TIMELINE_MIN_W;
-            // The axis the bars share: idle gaps collapse so a long wait does
-            // not squeeze the work into one column. The ruler labels this same
-            // axis, so a folded wait does not leave the scale saying one thing
-            // and the bars another.
-            let axis = ActiveAxis::new(&detail.records);
+
             let ready = matches!(detail.state, TrajectoryDetailState::Ready);
-            if !compact && ready {
-                // The scale is the axis the bars sit on; a turn whose records
-                // are not in hand yet (loading, failed) has no axis, so the
-                // wall time keeps the ruler from reading as a zero span.
-                let scale = if axis.total() > 0 {
-                    axis.total()
-                } else {
-                    turn.duration_ms
-                };
-                header.push(ruler_line(scale, bar_area));
-            }
+            let compact = (area.width as usize) < TIMELINE_MIN_W;
+            let (kind_w, dur_w) = timeline_column_widths(&detail.records);
+            let prefix_w = 2 + kind_w + 1 + TIMELINE_NAME_W;
+            let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W + TIMELINE_MARK_W;
+            let bar_area = (area.width as usize)
+                .saturating_sub(prefix_w + suffix_w + TIMELINE_SUMMARY_MIN_W)
+                .clamp(8, TIMELINE_BAR_MAX_W);
+            let summary_w = (area.width as usize).saturating_sub(prefix_w + bar_area + suffix_w);
+
+            let (show_nav, visible, clamped) = push_nav_and_ruler(
+                &mut header,
+                turn,
+                detail,
+                cursor,
+                area,
+                app,
+                ready,
+                compact,
+                prefix_w,
+                bar_area,
+            );
+            let axis = ActiveAxis::new(&detail.records);
             match detail.state {
                 TrajectoryDetailState::Ready => {
-                    for (i, ev) in detail.records.iter().enumerate() {
+                    for (row_idx, &orig_idx) in visible.iter().enumerate() {
+                        let ev = &detail.records[orig_idx];
                         body.push(if compact {
-                            compact_record_row(ev, i == clamped, area.width as usize)
+                            compact_record_row(ev, row_idx == clamped, area.width as usize, kind_w)
                         } else {
-                            record_row(ev, i == clamped, &axis, bar_area, summary_w)
+                            record_row(
+                                ev,
+                                row_idx == clamped,
+                                &axis,
+                                bar_area,
+                                summary_w,
+                                kind_w,
+                                dur_w,
+                            )
                         });
                     }
                 }
@@ -151,16 +153,33 @@ pub(super) fn draw_turn_detail(
             }
             if detail.truncated {
                 body.push(line(vec![sp(
-                    "  … this turn is longer than one read, showing its beginning",
+                    "  … this turn exceeded the scan limit, showing its beginning",
                     Color::Yellow,
                 )]));
             }
-            let footer = vec![
-                blank(),
-                key_hint(&[("Up/Down", "select"), ("Enter", "open"), ("Esc", "back")]),
-            ];
+            let footer = detail_footer(show_nav, &detail.records);
             (header, body, footer, BodyScroll::Cursor(clamped))
         }
+    }
+}
+
+fn detail_footer(show_nav: bool, records: &[TrajectoryRecord]) -> Vec<Line<'static>> {
+    if show_nav {
+        vec![
+            blank(),
+            key_hint(&[
+                ("Up/Down", "select"),
+                ("Left/Right", jump_target_label(records)),
+                ("Tab", "filter"),
+                ("Enter", "open"),
+                ("Esc", "back"),
+            ]),
+        ]
+    } else {
+        vec![
+            blank(),
+            key_hint(&[("Up/Down", "select"), ("Enter", "open"), ("Esc", "back")]),
+        ]
     }
 }
 
@@ -301,7 +320,101 @@ fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width:
 /// The selection, the duration, and the outcome stay: they are what a row is
 /// read for. The summary takes what is left, then the name gives way, and the
 /// kind last.
-fn compact_record_row(ev: &TrajectoryRecord, selected: bool, width: usize) -> Line<'static> {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "renders optional mega-turn navigation and timeline ruler into header"
+)]
+fn push_nav_and_ruler(
+    header: &mut Vec<Line<'static>>,
+    turn: &TrajectoryTurn,
+    detail: &TrajectoryDetailView,
+    cursor: usize,
+    area: Rect,
+    app: &App,
+    ready: bool,
+    compact: bool,
+    prefix_w: usize,
+    bar_area: usize,
+) -> (bool, Vec<usize>, usize) {
+    let footer_len = 2usize;
+    let ruler_rows = usize::from(!compact && ready);
+    let plain_room = (area.height as usize).saturating_sub(header.len() + ruler_rows + footer_len);
+    let show_nav = ready && !detail.records.is_empty() && detail.records.len() > plain_room;
+    let lens = if show_nav {
+        app.ui.trajectory.detail_lens()
+    } else {
+        app.ui.trajectory.set_detail_lens(DetailLens::All);
+        DetailLens::All
+    };
+    let visible = visible_indices(&detail.records, lens);
+    let clamped = cursor.min(visible.len().saturating_sub(1));
+    if show_nav {
+        let nav_rows = if area.width >= 40 { 2 } else { 1 };
+        let body_room = (area.height as usize)
+            .saturating_sub(header.len() + nav_rows + ruler_rows + footer_len)
+            .max(1);
+        let vis_start = BodyScroll::Cursor(clamped).resolve(visible.len(), body_room);
+        let vis_end = (vis_start + body_room).min(visible.len());
+        let vis_orig_start = visible.get(vis_start).copied().unwrap_or(0);
+        let vis_orig_end = visible
+            .get(vis_end.saturating_sub(1))
+            .copied()
+            .unwrap_or(vis_orig_start);
+        header.push(lens_bar_line(
+            &detail.records,
+            lens,
+            vis_start,
+            vis_end,
+            visible.len(),
+            area.width,
+        ));
+        if let Some(heat) = heatmap_line(&detail.records, vis_orig_start, vis_orig_end, area.width)
+        {
+            header.push(heat);
+        }
+    }
+    if !compact && ready {
+        let axis = ActiveAxis::new(&detail.records);
+        let scale = if axis.total() > 0 {
+            axis.total()
+        } else {
+            turn.duration_ms
+        };
+        header.push(ruler_line_at(scale, prefix_w, bar_area));
+    }
+    (show_nav, visible, clamped)
+}
+
+fn timeline_column_widths(records: &[TrajectoryRecord]) -> (usize, usize) {
+    let kind_w = records
+        .iter()
+        .map(|ev| UnicodeWidthStr::width(kind_label_raw(ev).as_str()))
+        .max()
+        .unwrap_or(TIMELINE_KIND_W)
+        .clamp(TIMELINE_KIND_W, 14);
+    let dur_w = records
+        .iter()
+        .map(|ev| UnicodeWidthStr::width(format_span_ms(ev.duration_ms).as_str()))
+        .max()
+        .unwrap_or(TIMELINE_DUR_W - 1)
+        .clamp(TIMELINE_DUR_W - 1, 10);
+    (kind_w, dur_w)
+}
+
+fn kind_label_raw(ev: &TrajectoryRecord) -> String {
+    if ev.ordinal > 0 {
+        format!("{} {}", ev.kind.label(), ev.ordinal)
+    } else {
+        ev.kind.label().to_string()
+    }
+}
+
+fn compact_record_row(
+    ev: &TrajectoryRecord,
+    selected: bool,
+    width: usize,
+    kind_w: usize,
+) -> Line<'static> {
     let bc = outcome_color(ev.outcome);
     let mark = ev.outcome.glyph();
     let duration = format_span_ms(ev.duration_ms);
@@ -324,9 +437,9 @@ fn compact_record_row(ev: &TrajectoryRecord, selected: bool, width: usize) -> Li
     };
     let mut left = width
         .saturating_sub(UnicodeWidthStr::width(prefix) + UnicodeWidthStr::width(tail.as_str()));
-    let kind = ev.kind.label();
-    let kind = if left > UnicodeWidthStr::width(kind) {
-        left -= UnicodeWidthStr::width(kind) + 1;
+    let kind = kind_cell(ev, kind_w);
+    let kind = if left > UnicodeWidthStr::width(kind.as_str()) {
+        left -= UnicodeWidthStr::width(kind.as_str()) + 1;
         format!("{kind} ")
     } else {
         String::new()
@@ -364,6 +477,8 @@ fn record_row(
     axis: &ActiveAxis,
     bar_area: usize,
     summary_w: usize,
+    kind_w: usize,
+    dur_w: usize,
 ) -> Line<'static> {
     let prefix = if selected { "▸ " } else { "  " };
     let bar = positioned_bar(ev.start_ms, ev.duration_ms, axis, bar_area);
@@ -380,12 +495,12 @@ fn record_row(
     } else {
         ev.outcome.glyph()
     };
-    let kind = kind_cell(ev);
+    let kind = kind_cell(ev, kind_w);
     let name = name_cell(ev);
     let summary = row_summary(ev, &name, summary_w);
     line(vec![
         sp(prefix, Color::Cyan),
-        sp(pad(&kind, TIMELINE_KIND_W), Color::DarkGray),
+        sp(pad(&kind, kind_w), Color::DarkGray),
         sp(" ", Color::DarkGray),
         // Padded by display columns, not characters: a wide glyph in the name
         // would otherwise shift the bar and everything after it.
@@ -403,9 +518,9 @@ fn record_row(
                 if instantaneous {
                     String::new()
                 } else {
-                    truncate_width(&format_span_ms(ev.duration_ms), TIMELINE_DUR_W - 1)
+                    truncate_width(&format_span_ms(ev.duration_ms), dur_w)
                 },
-                width = TIMELINE_DUR_W - 1
+                width = dur_w
             ),
             Color::Gray,
         ),
@@ -417,13 +532,8 @@ fn record_row(
 }
 
 /// The kind column: the kind and, for a call, its place in the turn.
-fn kind_cell(ev: &TrajectoryRecord) -> String {
-    let text = if ev.ordinal > 0 {
-        format!("{} {}", ev.kind.label(), ev.ordinal)
-    } else {
-        ev.kind.label().to_string()
-    };
-    truncate_width(&text, TIMELINE_KIND_W)
+fn kind_cell(ev: &TrajectoryRecord, kind_w: usize) -> String {
+    truncate_width(&kind_label_raw(ev), kind_w)
 }
 
 /// The name column: the model with its vendor prefix, or the tool's own name.

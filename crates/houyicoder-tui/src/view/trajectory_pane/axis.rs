@@ -143,11 +143,9 @@ pub(crate) fn positioned_bar(
     s
 }
 
-/// One ruler line above the event rows, oriented to the bar area: "0s" left,
-/// the axis end right, a dotted axis between. The end is the active span the
-/// bars are positioned on, not the turn's wall time. Orients the eye to the time
-/// scale so positioned bars read as a real timeline.
-pub(crate) fn ruler_line(total_ms: u64, width: usize) -> Line<'static> {
+/// One ruler line above the event rows, indented by prefix_w so dynamic kind
+/// widths keep the scale aligned with every bar below it.
+pub(crate) fn ruler_line_at(total_ms: u64, prefix_w: usize, width: usize) -> Line<'static> {
     let left = "0s".to_string();
     // The right label is truncated to what the axis can carry: a span wider
     // than the axis would push the ruler past the bar's columns, and a ruler
@@ -158,7 +156,7 @@ pub(crate) fn ruler_line(total_ms: u64, width: usize) -> Line<'static> {
     );
     // The axis spans exactly the bar's columns, so a bar's position on the
     // ruler is its position in the turn.
-    let mut s = " ".repeat(TIMELINE_PREFIX_W);
+    let mut s = " ".repeat(prefix_w);
     s.push_str(&left);
     let fill = width.saturating_sub(
         UnicodeWidthStr::width(left.as_str()) + UnicodeWidthStr::width(right.as_str()),

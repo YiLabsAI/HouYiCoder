@@ -69,6 +69,15 @@ pub struct TrajectorySelection {
     pub history_generation: u64,
 }
 
+/// Active filter lens inside level-1 turn detail.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DetailLens {
+    #[default]
+    All,
+    Fails,
+    Slow,
+}
+
 /// Where the trajectory pane is: which drill level, which row the cursor is
 /// on, and which session turn the selection names.
 #[derive(Default)]
@@ -116,6 +125,11 @@ pub struct TrajectoryPaneState {
     /// Whether the pane is following the tail. Set when it opens or lands on
     /// the newest turn, cleared when the reader moves to an older turn.
     follow_tail: Cell<bool>,
+    /// Active filter lens inside level-1 turn detail.
+    detail_lens: Cell<DetailLens>,
+    /// Original record index selected when drilling from level 1 into level 2,
+    /// so filtered views still open the right record in the full turn.
+    detail_record: Cell<Option<usize>>,
 }
 
 /// The widths one numeric column has shown on this pane. A floor rather than a
@@ -280,6 +294,26 @@ impl TrajectoryPaneState {
     pub(crate) fn reset_column_floors(&self) {
         self.floors_window.set(None);
         self.column_floors.set(ColumnFloors::default());
+    }
+
+    /// Active level-1 filter lens.
+    pub fn detail_lens(&self) -> DetailLens {
+        self.detail_lens.get()
+    }
+
+    /// Switch the active level-1 filter lens.
+    pub fn set_detail_lens(&self, lens: DetailLens) {
+        self.detail_lens.set(lens);
+    }
+
+    /// Original record index chosen for level-2 display.
+    pub fn detail_record(&self) -> Option<usize> {
+        self.detail_record.get()
+    }
+
+    /// Record the original record index chosen for level-2 display.
+    pub fn set_detail_record(&self, index: Option<usize>) {
+        self.detail_record.set(index);
     }
 
     /// The newest turn number this pane has drawn, with its history.

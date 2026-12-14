@@ -7,7 +7,9 @@ use houyicoder_api::session::ChildCountBaseline;
 use super::drain;
 use super::{PageRead, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
-use houyicoder_tui::view::trajectory_pane::{TrajectoryDetailView, TrajectoryLog, TrajectoryView};
+use houyicoder_tui::view::trajectory_pane::{
+    TrajectoryDetailView, TrajectoryLog, TrajectoryRecord, TrajectoryView,
+};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -42,6 +44,14 @@ impl TrajectoryLog for SessionLogTrajectory {
 
     fn poll_ready(&self) -> bool {
         SessionLogTrajectory::poll_ready(self)
+    }
+
+    fn request_record(&self, key: &TrajectoryTurnKey, index: usize) {
+        SessionLogTrajectory::request_record(self, key, index);
+    }
+
+    fn record(&self, key: &TrajectoryTurnKey, index: usize) -> Option<Arc<TrajectoryRecord>> {
+        SessionLogTrajectory::record(self, key, index)
     }
 }
 

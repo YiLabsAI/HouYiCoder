@@ -6,6 +6,8 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
+use crate::view::trajectory_pane::state::DetailLens;
+use ratatui::style::Color;
 use std::slice::from_ref;
 
 /// The level 1 timeline as rendered: the ruler line, a row's text, and the
@@ -439,4 +441,138 @@ fn test_header_states_chain() {
         text.contains("models: deepseek-v4-pro-0813 → deepseek-v4.1-flash"),
         "the chain: {text:?}"
     );
+}
+
+#[test]
+fn test_short_turn_hides_heatmap() {
+    let records = vec![
+        record_of(TrajectoryRecordKind::Context, None),
+        record_of(TrajectoryRecordKind::Tool, None),
+    ];
+    let turn = turn(1, "short");
+    let detail = detail_of_all(records);
+    let app = app();
+    let (header, _, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
+    let text = lines_text(&header);
+    assert!(!text.contains('▐'), "short turn omits heatmap: {text:?}");
+    assert!(!text.contains("[all "), "short turn omits lens: {text:?}");
+}
+
+#[test]
+fn test_long_turn_renders_heatmap() {
+    let mut records = Vec::new();
+    for i in 0..80 {
+        let mut r = record_of(TrajectoryRecordKind::Tool, None);
+        r.ordinal = (i + 1) as u32;
+        r.start_ms = (i as u64) * 50;
+        r.duration_ms = 25;
+        if i == 17 {
+            r.outcome = RecordOutcome::Failed;
+        }
+        records.push(r);
+    }
+    let mut turn = turn(1, "mega");
+    turn.duration_ms = 4000;
+    let detail = detail_of_all(records);
+    let app = app();
+    let (header, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 17, Rect::new(0, 0, 120, 20), &app);
+    let text = lines_text(&header);
+    assert!(text.contains("[all 80]"), "lens line present: {text:?}");
+    assert!(text.contains("fails 1"), "fail count shown: {text:?}");
+    assert!(text.contains(" / 80"), "viewport range shown: {text:?}");
+    let heat = header
+        .iter()
+        .find(|l| l.spans.iter().any(|s| s.content.contains('▐')))
+        .expect("heatmap line rendered");
+    assert!(
+        heat.spans
+            .iter()
+            .any(|s| s.content.as_ref() == "┃" && s.style.fg == Some(Color::Red)),
+        "sparse failure survives bucket aggregation as red"
+    );
+    assert_eq!(body.len(), 80);
+
+    app.ui.trajectory.set_detail_lens(DetailLens::Fails);
+    let (f_head, f_body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
+    let f_text = lines_text(&f_head);
+    assert!(
+        f_text.contains("[fails 1]"),
+        "active lens bracketed: {f_text:?}"
+    );
+    assert_eq!(f_body.len(), 1, "fails lens filters to failing records");
+}
+
+#[test]
+fn test_four_digit_ordinal_aligns() {
+    let mut m1 = record_of(TrajectoryRecordKind::Model, None);
+    m1.name = Some("deepseek-v4.1-flash".into());
+    m1.ordinal = 1;
+    m1.start_ms = 0;
+    m1.duration_ms = 100_000;
+    let mut m2 = record_of(TrajectoryRecordKind::Model, None);
+    m2.name = Some("deepseek-v4.1-flash".into());
+    m2.ordinal = 1398;
+    m2.start_ms = 0;
+    m2.duration_ms = 1_152_000;
+    let mut turn = turn(1, "wide ordinal");
+    turn.duration_ms = 1_200_000;
+    let detail = detail_of_all(vec![m1, m2]);
+    let app = app();
+    let (header, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let ruler = header
+        .iter()
+        .map(|l| lines_text(from_ref(l)))
+        .find(|l| l.matches('·').count() > 4)
+        .expect("ruler");
+    let rows: Vec<String> = body.iter().map(|l| lines_text(from_ref(l))).collect();
+    assert!(
+        rows[1].contains("model 1398"),
+        "full ordinal fits: {:?}",
+        rows[1]
+    );
+    assert!(
+        rows[1].contains("19m 12s"),
+        "long duration fits: {:?}",
+        rows[1]
+    );
+    assert_eq!(
+        bar_column(&rows[0]),
+        bar_column(&rows[1]),
+        "four-digit ordinal keeps bar columns aligned"
+    );
+    let zero = ruler.chars().take_while(|c| *c == ' ').count();
+    assert_eq!(
+        zero,
+        bar_column(&rows[0]),
+        "ruler aligns with dynamic kind width"
+    );
+}
+
+#[test]
+fn test_narrow_hides_heatmap_bar() {
+    let records = (0..30)
+        .map(|i| {
+            let mut r = record_of(TrajectoryRecordKind::Tool, None);
+            r.ordinal = i + 1;
+            r
+        })
+        .collect();
+    let turn = turn(1, "narrow");
+    let detail = detail_of_all(records);
+    let app = app();
+    let (header, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 39, 15), &app);
+    let text = lines_text(&header);
+    assert!(!text.contains('▐'), "heatmap hides below 40 cols: {text:?}");
+    for row in &body {
+        let s = lines_text(from_ref(row));
+        assert!(
+            UnicodeWidthStr::width(s.as_str()) <= 39,
+            "fits width: {s:?}"
+        );
+    }
 }

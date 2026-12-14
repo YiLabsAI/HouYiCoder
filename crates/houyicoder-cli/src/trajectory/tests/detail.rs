@@ -360,25 +360,39 @@ fn test_detail_stale_after_clear() {
     );
 }
 
-/// A turn wider than one detail read comes back with its beginning and says so,
-/// rather than showing part of a turn as the whole of it.
+/// A turn wider than one 1 MiB chunk streams completely in summary mode and
+/// hydrates individual records on demand for level 2 instead of truncating at
+/// the first megabyte.
 #[test]
-fn test_detail_truncated() {
+fn test_mega_turn_streams_whole() {
     let (store, reader, sid) = disk_reader(1);
     let rt = Runtime::new().expect("test runtime");
     for i in 0..4u64 {
+        let call_id = format!("c{i}");
         rt.block_on(store.append(SessionLogEntry {
             id: EventId::new(),
             session: sid,
-            ts: 1000 + i,
+            ts: 1000 + i * 2,
+            prev_hash: None,
+            event: SessionEvent::ToolCall {
+                call_id: call_id.clone(),
+                tool: "read".into(),
+                input: serde_json::json!({ "path": format!("f{i}.rs") }),
+            },
+        }))
+        .expect("append call");
+        rt.block_on(store.append(SessionLogEntry {
+            id: EventId::new(),
+            session: sid,
+            ts: 1001 + i * 2,
             prev_hash: None,
             event: SessionEvent::ToolResult {
-                call_id: "c1".into(),
-                output: serde_json::json!({ "text": "y".repeat(400 * 1024) }),
+                call_id,
+                output: serde_json::json!({ "text": format!("payload-{i}:{}", "y".repeat(400 * 1024)) }),
                 duration_ms: 5,
             },
         }))
-        .expect("append");
+        .expect("append result");
     }
     drop(pump(&reader));
 
@@ -395,8 +409,37 @@ fn test_detail_truncated() {
     let detail = pump_detail(&reader, &turn.key);
     assert_eq!(detail.state, TrajectoryDetailState::Ready);
     assert!(
-        detail.truncated,
-        "a turn wider than the read says so instead of showing part of itself"
+        !detail.truncated,
+        "mega-turn loads past 1 MiB without cutting"
+    );
+    assert_eq!(detail.records.len(), 5, "user input + 4 tool calls loaded");
+    assert!(
+        detail
+            .records
+            .iter()
+            .all(|r| r.body_deferred && r.output.is_none()),
+        "level-1 summary fold drops heavy bodies"
+    );
+
+    reader.request_record(&turn.key, 3);
+    let mut hydrated = None;
+    for _ in 0..200 {
+        reader.poll_ready();
+        if let Some(rec) = reader.record(&turn.key, 3) {
+            hydrated = Some(rec);
+            break;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    let hydrated = hydrated.expect("deferred record hydrated on demand");
+    assert!(!hydrated.body_deferred);
+    assert!(
+        hydrated
+            .output
+            .as_deref()
+            .is_some_and(|s| s.contains("payload-2:")),
+        "level-2 record hydration restores the full output: {:?}",
+        hydrated.output
     );
 }
 

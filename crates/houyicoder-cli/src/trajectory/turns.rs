@@ -8,19 +8,20 @@
 use std::collections::HashMap;
 
 use super::view::{bracket_text, preview};
-use houyicoder_api::session::{ChildCountBaseline, is_unmeasured_recovery_usage};
+use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_tui::result_body::extract_body;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
-    CompactedBoundary, EventTiming, EventUsage, RecordOutcome, StorageRead, TrajectoryRecord,
-    TrajectoryRecordKind, TrajectoryTurn, TurnBoundary,
+    CompactedBoundary, RecordOutcome, StorageRead, TrajectoryRecord, TrajectoryRecordKind,
+    TrajectoryTurn, TurnBoundary,
 };
 use std::mem::take;
 
 pub(super) mod agents;
 pub(super) mod dispatch;
+mod model;
 pub(super) mod storage;
 
 use storage::AssemblyFacts;
@@ -46,6 +47,13 @@ pub(super) enum FoldMode {
 pub(super) struct TurnBuilder {
     /// Whether this fold keeps the record bodies.
     mode: FoldMode,
+    /// When true in Summary mode, mark emitted records as body_deferred so
+    /// level 2 fetches their full payloads lazily on demand.
+    defer_bodies: bool,
+    /// Byte offset of the event currently being folded, paired with
+    /// record_spans so mega-turn level-2 drills seek directly to a record.
+    current_offset: Option<u64>,
+    record_spans: Vec<(u64, u64)>,
     /// The event that opened this turn, kept as the durable identity.
     key: Option<TrajectoryTurnKey>,
     records: Vec<TrajectoryRecord>,
@@ -118,6 +126,9 @@ impl TurnBuilder {
     ) -> Self {
         Self {
             mode,
+            defer_bodies: false,
+            current_offset: None,
+            record_spans: Vec::new(),
             key: None,
             records: Vec::new(),
             boundary_before: Vec::new(),
@@ -162,6 +173,30 @@ impl TurnBuilder {
         self.child_count_baseline.clone()
     }
 
+    pub(super) fn set_defer_bodies(&mut self, defer: bool) {
+        self.defer_bodies = defer;
+    }
+
+    pub(super) fn set_current_offset(&mut self, offset: Option<u64>) {
+        self.current_offset = offset;
+    }
+
+    pub(super) fn note_span_end(&mut self, index: usize) {
+        if let Some(off) = self.current_offset
+            && let Some(span) = self.record_spans.get_mut(index)
+        {
+            span.1 = off;
+        }
+    }
+
+    pub(super) fn take_record_spans(&mut self) -> Vec<(u64, u64)> {
+        take(&mut self.record_spans)
+    }
+
+    pub(super) fn records_len(&self) -> usize {
+        self.records.len()
+    }
+
     /// Open a turn on the event that opened it: the event is where the turn's
     /// identity comes from, so the two cannot disagree.
     fn reset(
@@ -175,6 +210,7 @@ impl TurnBuilder {
         ));
         let ts = opening.ts;
         self.records.clear();
+        self.record_spans.clear();
         self.boundary_before = boundaries;
         self.compactions.clear();
         self.user_input = user_input;
@@ -269,6 +305,8 @@ impl TurnBuilder {
     /// Append a record and return its index.
     fn push(&mut self, record: TrajectoryRecord) -> usize {
         self.records.push(record);
+        let off = self.current_offset.unwrap_or(0);
+        self.record_spans.push((off, off));
         self.records.len() - 1
     }
 
@@ -310,6 +348,7 @@ impl TurnBuilder {
             retries: 0,
             model_switch_from: None,
             storage: None,
+            body_deferred: self.defer_bodies,
         }
     }
 
@@ -332,174 +371,6 @@ impl TurnBuilder {
                 self.open_model_call(None, ts);
                 self.open_model.unwrap_or(0)
             }
-        }
-    }
-
-    /// Fold the assistant's reply and thinking into the open model call.
-    fn attach_assistant(&mut self, text: &str, thinking: &Option<String>, ts: u64) {
-        self.touch(ts);
-        let index = self.current_model_index(ts);
-        let record = &mut self.records[index];
-        if !text.is_empty() {
-            record.summary = preview(text);
-            if self.mode == FoldMode::Records {
-                record.output = Some(text.to_string());
-            }
-            // A reply means the call completed; without this a call that never
-            // recorded timing would stay pending forever.
-            record.outcome = RecordOutcome::Ok;
-        }
-        if let Some(t) = thinking
-            && !t.is_empty()
-        {
-            if self.mode == FoldMode::Records {
-                record.thinking = Some(t.clone());
-            }
-            if record.summary.is_empty() {
-                record.summary = preview(t);
-            }
-        }
-    }
-
-    /// Fold a streamed reasoning chunk into the open model call.
-    fn attach_reasoning(&mut self, text: &str, ts: u64) {
-        self.touch(ts);
-        let index = self.current_model_index(ts);
-        let record = &mut self.records[index];
-        match &mut record.thinking {
-            Some(existing) => existing.push_str(text),
-            None => {
-                if self.mode == FoldMode::Records {
-                    record.thinking = Some(text.to_string());
-                }
-            }
-        }
-        if record.summary.is_empty() {
-            record.summary = preview(text);
-        }
-    }
-
-    fn attach_timing(
-        &mut self,
-        total_ms: u64,
-        ttft_ms: Option<u64>,
-        decode_ms: Option<u64>,
-        reasoning_ms: Option<u64>,
-        response_ms: Option<u64>,
-        ts: u64,
-    ) {
-        self.touch(ts);
-        let index = self.current_model_index(ts);
-        // Each call states its own reasoning span or none; the turn's figure
-        // is the sum of the ones that did, so a call that reported nothing
-        // leaves the total a floor rather than zeroing it.
-        if let Some(ms) = reasoning_ms {
-            self.reasoning_ms = Some(self.reasoning_ms.unwrap_or(0) + ms);
-        }
-        self.records[index].outcome = RecordOutcome::Ok;
-        self.records[index].timing = Some(EventTiming {
-            total_ms,
-            ttft_ms,
-            decode_ms,
-            reasoning_ms,
-            response_ms,
-        });
-        // A model call's own span is the honest bar width for that row.
-        if self.records[index].duration_ms == 0 {
-            self.records[index].duration_ms = total_ms;
-        }
-    }
-
-    /// Sum one model call's usage into the turn and onto the call's own record.
-    fn apply_usage(&mut self, ev: &SessionEvent, ts: u64) {
-        let SessionEvent::TurnUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_input_tokens,
-            cache_write_input_tokens,
-            reasoning_tokens,
-            model: ev_model,
-            effort,
-            recovery,
-            input_reported,
-            cache_read_reported,
-            cache_write_reported,
-            compaction,
-            ..
-        } = ev
-        else {
-            return;
-        };
-        // A compaction pass spends the session's account, which the session
-        // totals fold; it is not this turn's call, so the turn keeps its own.
-        if *compaction {
-            return;
-        }
-        self.touch(ts);
-        let unmeasured_recovery = is_unmeasured_recovery_usage(ev);
-        let call_provenance = UsageProvenance {
-            input_reported: *input_reported,
-            cache_read_reported: *cache_read_reported,
-            cache_write_reported: *cache_write_reported,
-        };
-        if !unmeasured_recovery {
-            self.tokens_in = Some(self.tokens_in.unwrap_or(0) + *input_tokens);
-            self.tokens_out = Some(self.tokens_out.unwrap_or(0) + *output_tokens);
-            self.cache_read = Some(self.cache_read.unwrap_or(0) + *cache_read_input_tokens);
-            self.cache_write = Some(self.cache_write.unwrap_or(0) + *cache_write_input_tokens);
-            self.reasoning_tokens = Some(self.reasoning_tokens.unwrap_or(0) + *reasoning_tokens);
-            self.usage_provenance = self.usage_provenance.merge(call_provenance);
-        }
-        // The model this call ran on, compared with the one the turn used
-        // before it, so a switch inside one user turn is a stated fact on the
-        // call that switched rather than a silent change of the name column.
-        let prior_model = self.last_call_model.clone();
-        if !ev_model.is_empty() && !self.models.contains(ev_model) {
-            self.models.push(ev_model.clone());
-        }
-        if !ev_model.is_empty() && self.model_chain.last().is_none_or(|last| last != ev_model) {
-            self.model_chain.push(ev_model.clone());
-        }
-        if !ev_model.is_empty() {
-            self.last_call_model = Some(ev_model.clone());
-        }
-        if let Some(e) = effort
-            && !self.efforts.contains(e)
-        {
-            self.efforts.push(e.clone());
-        }
-        if *recovery {
-            self.retries += 1;
-        }
-
-        let index = self.current_model_index(ts);
-        let record = &mut self.records[index];
-        if record.name.is_none() && !ev_model.is_empty() {
-            record.name = Some(ev_model.clone());
-            if let Some(prior) = prior_model.filter(|prior| prior != ev_model) {
-                record.model_switch_from = Some(prior);
-            }
-        }
-        // A provider retry reuses this record, so its usage accumulates the
-        // same way the turn's does; overwriting would drop the retry's cost
-        // from the call that caused it. The record's own completeness folds
-        // the same way: no prior account means this call's answer decides.
-        if !unmeasured_recovery {
-            let (prior, record_provenance) = match record.usage {
-                Some(held) => (held, held.provenance.merge(call_provenance)),
-                None => (EventUsage::default(), call_provenance),
-            };
-            record.usage = Some(EventUsage {
-                input: Some(prior.input.unwrap_or(0) + *input_tokens),
-                output: Some(prior.output.unwrap_or(0) + *output_tokens),
-                cache_read: Some(prior.cache_read.unwrap_or(0) + *cache_read_input_tokens),
-                cache_write: Some(prior.cache_write.unwrap_or(0) + *cache_write_input_tokens),
-                reasoning: Some(prior.reasoning.unwrap_or(0) + *reasoning_tokens),
-                provenance: record_provenance,
-            });
-        }
-        if *recovery {
-            record.retries += 1;
         }
     }
 
@@ -568,6 +439,7 @@ impl TurnBuilder {
                 self.stream_blocks.insert(result_id, hash);
             }
         }
+        self.note_span_end(index);
     }
 
     /// Drop the record a delegation's trigger call opened.
@@ -576,6 +448,7 @@ impl TurnBuilder {
             return false;
         };
         self.records.remove(index);
+        self.record_spans.remove(index);
         self.tool_count = self.tool_count.saturating_sub(1);
         // The records after it move down, so the indices held for the calls
         // still open move with them.

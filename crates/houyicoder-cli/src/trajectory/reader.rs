@@ -14,7 +14,7 @@ use houyicoder_api::session::{ChildCountBaseline, SessionLog, TrajectoryHead};
 use houyicoder_context::{EventId, SessionId};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
-    TrajectoryDetailView, TrajectoryView, TrajectoryViewState,
+    TrajectoryDetailView, TrajectoryRecord, TrajectoryView, TrajectoryViewState,
 };
 
 use crate::session::history::{PAGE_MAX_BYTES, SessionHistory, TurnAnchor, TurnPage};
@@ -645,6 +645,25 @@ impl SessionLogTrajectory {
 
     pub(crate) fn detail(&self, key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
         detail::detail(&self.detail, &self.state, &self.history, key, &self.wake)
+    }
+
+    pub(crate) fn request_record(&self, key: &TrajectoryTurnKey, index: usize) {
+        detail::request_record(&self.detail, &self.history, key, index, &self.wake);
+    }
+
+    pub(crate) fn record(
+        &self,
+        key: &TrajectoryTurnKey,
+        index: usize,
+    ) -> Option<Arc<TrajectoryRecord>> {
+        detail::record(
+            &self.detail,
+            &self.state,
+            &self.history,
+            key,
+            index,
+            &self.wake,
+        )
     }
 
     /// Whether a background read has landed, applying it so the draw that
