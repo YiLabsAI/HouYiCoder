@@ -446,7 +446,7 @@ impl WorktreeController {
             .as_deref()
             .and_then(|b| worktree_session::rev_parse(&self.repo_root, &format!("refs/heads/{b}")));
         *self.original_main_ref.lock().expect("main ref lock") = main_ref;
-        // Narrow the fence to the worktree + .git allow-back. The guard
+        // Restrict the fence to the worktree + .git allow-back. The guard
         // restores on drop.
         let guard = match self
             .sandbox

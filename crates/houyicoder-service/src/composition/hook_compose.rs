@@ -334,8 +334,8 @@ impl ConfigHookReloader {
         let fingerprints = Self::read_fingerprints(cwd.as_deref());
         {
             let mut guard = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.as_ref().is_some_and(|(prev_cwd, prev_stamps)| {
-                prev_cwd == &cwd && prev_stamps == &fingerprints
+            if guard.as_ref().is_some_and(|(prev_cwd, prev_fingerprints)| {
+                prev_cwd == &cwd && prev_fingerprints == &fingerprints
             }) {
                 return;
             }
