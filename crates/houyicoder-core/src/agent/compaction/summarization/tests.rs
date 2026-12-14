@@ -431,3 +431,23 @@ async fn test_summarizer_rejects_dsml_markup() {
     );
     assert!(!outcome.text.contains("DSML"));
 }
+
+#[tokio::test]
+async fn test_summary_fallback_keeps_checkpoint() {
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::text("<tool_call>"));
+    let summarizer = LlmSummarizer::new(provider, "test".into());
+    let s = SessionId::new();
+    let events = vec![
+        ev(
+            s,
+            EventId::new(),
+            SessionEvent::Summary {
+                text: "Prior decision: do not change the storage schema.".into(),
+            },
+        ),
+        ev(s, EventId::new(), assistant("new work")),
+    ];
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(outcome.text.contains("do not change the storage schema"));
+    assert!(!outcome.text.contains("<tool_call>"));
+}

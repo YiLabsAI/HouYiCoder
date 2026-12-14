@@ -465,7 +465,9 @@ impl Summarizer for RecordingSummarizer {
         let texts: Vec<String> = events
             .iter()
             .filter_map(|e| match &e.event {
-                SessionEvent::UserInput { text } => Some(text.clone()),
+                SessionEvent::UserInput { text } | SessionEvent::Summary { text } => {
+                    Some(text.clone())
+                }
                 _ => None,
             })
             .collect();

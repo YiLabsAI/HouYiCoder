@@ -8,12 +8,11 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent::context::Tokenizer;
-use crate::agent::selection::apply_manifest;
 use houyicoder_async::PFut;
-use houyicoder_context::TurnGroup;
 use houyicoder_context::{
     CheckpointId, CheckpointManifest, Disposition, SessionEvent, SessionLogEntry,
 };
+use houyicoder_context::{EventId, TurnGroup};
 use houyicoder_protocol::llm::Usage;
 use std::any::Any;
 use std::collections::HashSet;
@@ -131,9 +130,17 @@ impl Summarizer for HeuristicSummarizer {
             .filter(|e| matches!(e.event, SessionEvent::AssistantMessage { .. }))
             .count();
         let count = events.len();
+        let prior = events.iter().find_map(|entry| match &entry.event {
+            SessionEvent::Summary { text } => Some(text.clone()),
+            _ => None,
+        });
         Box::pin(async move {
+            let note = format!("Earlier conversation context ({turns} turns, {count} events).");
             Ok(SummaryOutcome {
-                text: format!("Earlier conversation context ({turns} turns, {count} events)."),
+                text: match prior {
+                    Some(text) => format!("{text}\n\n{note}"),
+                    None => note,
+                },
                 spend: None,
             })
         })
@@ -227,7 +234,7 @@ pub async fn build_manifest_from(
                 summary_spend = outcome.spend;
                 Some(outcome.text)
             }
-            Err(SummarizeError::Empty) => None,
+            Err(SummarizeError::Empty) => prev.and_then(|prior| prior.summary.clone()),
             Err(SummarizeError::LlmFailed(_)) => {
                 // Preserve progress when provider summarization fails. A
                 // failed pass reports no usage, so no spend is recorded.
@@ -270,7 +277,21 @@ fn plan_dispositions(
 ) -> (Vec<Disposition>, Vec<SessionLogEntry>) {
     match prev {
         Some(prior) => {
-            let selected = apply_manifest(events, prior, None);
+            let summarized_ids: HashSet<_> = prior
+                .plan
+                .iter()
+                .filter(|group| group.disposition == Disposition::Summarized)
+                .flat_map(|group| group.event_ids.iter().copied())
+                .collect();
+            let selected: Vec<_> = events
+                .iter()
+                .filter(|entry| {
+                    !summarized_ids.contains(&entry.id)
+                        && !is_delta(&entry.event)
+                        && !matches!(entry.event, SessionEvent::Summary { .. })
+                })
+                .cloned()
+                .collect();
             let mut boundary = verbatim_boundary(&selected, policy.tail_turns);
             if policy.preserve_recent_tokens > 0 {
                 boundary = apply_token_ceiling(
@@ -280,7 +301,7 @@ fn plan_dispositions(
                     tokenizer,
                 );
             }
-            let verbatim_ids: HashSet<houyicoder_context::EventId> =
+            let verbatim_ids: HashSet<EventId> =
                 selected[boundary..].iter().map(|e| e.id).collect();
             let dispositions = events
                 .iter()
@@ -292,13 +313,25 @@ fn plan_dispositions(
                     }
                 })
                 .collect();
-            let folded = selected[..boundary]
+            let mut folded: Vec<_> = selected[..boundary]
                 .iter()
                 .filter(|e| {
                     !is_delta(&e.event) && !matches!(e.event, SessionEvent::SkillBody { .. })
                 })
                 .cloned()
                 .collect();
+            if let (Some(text), Some(first)) = (&prior.summary, folded.first()) {
+                folded.insert(
+                    0,
+                    SessionLogEntry {
+                        id: EventId::new(),
+                        session: first.session,
+                        ts: first.ts,
+                        prev_hash: None,
+                        event: SessionEvent::Summary { text: text.clone() },
+                    },
+                );
+            }
             (dispositions, folded)
         }
         None => {
@@ -343,9 +376,9 @@ fn group_into_turn_groups(
     dispositions: &[Disposition],
 ) -> Vec<TurnGroup> {
     let mut groups: Vec<TurnGroup> = Vec::new();
-    let mut current_ids: Vec<houyicoder_context::EventId> = Vec::new();
+    let mut current_ids: Vec<EventId> = Vec::new();
     let mut current_disp: Option<Disposition> = None;
-    let mut current_turn_id: Option<houyicoder_context::EventId> = None;
+    let mut current_turn_id: Option<EventId> = None;
 
     for (i, e) in events.iter().enumerate() {
         if is_delta(&e.event) {
