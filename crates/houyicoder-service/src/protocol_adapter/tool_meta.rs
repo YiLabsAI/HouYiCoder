@@ -4,6 +4,7 @@
 //! card, so a host shows the same name and jump target for both.
 
 use houyicoder_protocol::frontend::session_update::ToolCallLocation;
+use houyicoder_protocol::frontend::session_update::ToolCallStatus;
 use houyicoder_protocol::frontend::session_update::ToolKind;
 use serde_json::Value;
 
@@ -116,6 +117,25 @@ pub(crate) fn tool_locations(tool: &str, input: Option<&Value>) -> Vec<ToolCallL
     match target(input) {
         Some(path) if !path.is_empty() => vec![ToolCallLocation::new(path)],
         _ => Vec::new(),
+    }
+}
+
+/// The status a tool result carries for its card. A delegated child result can
+/// end unsuccessfully while the call itself returned Ok: its output carries an
+/// agentId and a status label, and a label other than a clean completion means
+/// the child did not finish cleanly, for example it timed out, was stopped from
+/// outside, or hit its turn cap. Mapping those to Completed would repaint a
+/// failed child card green the instant the parent records the tool result.
+pub(crate) fn delegated_status(output: &Value) -> ToolCallStatus {
+    let is_delegation = output.get("agentId").is_some();
+    if !is_delegation {
+        return ToolCallStatus::Completed;
+    }
+    match output.get("status").and_then(Value::as_str) {
+        // A background launch carries an empty status, not a failure: the
+        // child is still running and its terminal state arrives later.
+        Some("") | Some("completed") | None => ToolCallStatus::Completed,
+        Some(_) => ToolCallStatus::Failed,
     }
 }
 

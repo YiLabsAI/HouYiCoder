@@ -60,7 +60,7 @@ use houyicoder_protocol::frontend::trajectory::TrajectoryEntry;
 use houyicoder_protocol::frontend::trajectory::TrajectoryUsage;
 use houyicoder_protocol::llm::ProviderError;
 pub(crate) use session_descriptor::map_session_descriptor;
-pub(crate) use tool_meta::{tool_kind, tool_locations, tool_title};
+pub(crate) use tool_meta::{delegated_status, tool_kind, tool_locations, tool_title};
 
 /// Map the engine run result to the protocol message form. Outcome
 /// variants match the engine enum one-for-one except Interruption (a
@@ -514,8 +514,9 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
             duration_ms,
             diff,
         } => {
+            let status = delegated_status(output);
             let mut fields = ToolCallUpdateFields::new()
-                .status(ToolCallStatus::Completed)
+                .status(status)
                 .raw_output(output.clone());
             // A file change the tool carried rides the same update as a diff
             // content block, so an editor shows it inline and adds it to its

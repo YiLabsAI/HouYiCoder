@@ -392,6 +392,43 @@ fn test_tool_result_maps_update() {
     assert_eq!(upd.fields.raw_output, Some(Value::String("ok".into())));
 }
 
+/// A delegated child that ended unsuccessfully reports that in its result
+/// envelope, and the card must keep the failed state rather than be repainted
+/// Completed the moment the parent records the tool result. A clean child and
+/// a background launch stay Completed; a non-delegation result is Completed.
+#[test]
+fn test_delegated_status_maps_failure() {
+    let failed = SessionEvent::tool_result(
+        "agent-1",
+        serde_json::json!({"agentId": "c1", "status": "timed_out", "content": "x"}),
+    );
+    let SessionUpdate::ToolCallUpdate(upd) = map_session_update(&failed).unwrap() else {
+        panic!("a result is a tool-call update");
+    };
+    assert_eq!(upd.fields.status, Some(ToolCallStatus::Failed));
+
+    for status in ["completed", ""] {
+        let ok = SessionEvent::tool_result(
+            "agent-1",
+            serde_json::json!({"agentId": "c1", "status": status}),
+        );
+        let SessionUpdate::ToolCallUpdate(upd) = map_session_update(&ok).unwrap() else {
+            panic!("a result is a tool-call update");
+        };
+        assert_eq!(
+            upd.fields.status,
+            Some(ToolCallStatus::Completed),
+            "{status}"
+        );
+    }
+
+    let plain = SessionEvent::tool_result("shell-1", serde_json::json!({"status": "timed_out"}));
+    let SessionUpdate::ToolCallUpdate(upd) = map_session_update(&plain).unwrap() else {
+        panic!("a result is a tool-call update");
+    };
+    assert_eq!(upd.fields.status, Some(ToolCallStatus::Completed));
+}
+
 /// The recorded duration reaches a replaying client so its prompt row can show
 /// how long the command took. An untimed result carries none: zero records the
 /// absence of a measurement, not a call that took no time.
