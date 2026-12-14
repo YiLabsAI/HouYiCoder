@@ -1,5 +1,5 @@
 //! Tests for subagent trajectory drilling: the agents filter, nested child
-//! scope stack, breadcrumbs, failed-filter linking, and missing/empty fallbacks.
+//! drill stack, breadcrumbs, failed-filter linking, and missing/empty fallbacks.
 
 use std::collections::HashMap;
 use std::slice::from_ref;
@@ -19,15 +19,15 @@ fn key(code: KeyCode) -> KeyEvent {
 }
 
 #[derive(Clone)]
-struct ScopeFixture {
+struct LogFixture {
     view: TrajectoryView,
     details: HashMap<String, TrajectoryDetailView>,
     children: HashMap<String, Arc<dyn TrajectoryLog>>,
 }
 
-struct ScopeLog(ScopeFixture);
+struct FixtureLog(LogFixture);
 
-impl TrajectoryLog for ScopeLog {
+impl TrajectoryLog for FixtureLog {
     fn trajectory(&self) -> Arc<TrajectoryView> {
         Arc::new(self.0.view.clone())
     }
@@ -58,18 +58,18 @@ fn agent_record(summary: &str, child_id: &str, failures: usize) -> TrajectoryRec
     rec.duration_ms = 8_000;
     rec.child_delegation = Some(ChildDelegation {
         session_id: child_id.into(),
-        turn_hint: 1,
+        turn_number: 1,
     });
     rec
 }
 
-fn scoped_app() -> App {
+fn drill_app() -> App {
     let mut grandchild_tool = record_of(TrajectoryRecordKind::Tool, Some("read"));
     grandchild_tool.summary = "grandchild read target".into();
     grandchild_tool.output = Some("grandchild full body".into());
     let mut gt = turn(1, "grandchild task");
     gt.key = TrajectoryTurnKey::from_opening_event("gc-t1");
-    let grandchild_log: Arc<dyn TrajectoryLog> = Arc::new(ScopeLog(ScopeFixture {
+    let grandchild_log: Arc<dyn TrajectoryLog> = Arc::new(FixtureLog(LogFixture {
         view: view_of(vec![gt.clone()]),
         details: HashMap::from([(
             "gc-t1".into(),
@@ -97,7 +97,7 @@ fn scoped_app() -> App {
     }
     let mut ct = turn(1, "child task");
     ct.key = TrajectoryTurnKey::from_opening_event("c-t1");
-    let child_log: Arc<dyn TrajectoryLog> = Arc::new(ScopeLog(ScopeFixture {
+    let child_log: Arc<dyn TrajectoryLog> = Arc::new(FixtureLog(LogFixture {
         view: view_of(vec![ct.clone()]),
         details: HashMap::from([(
             "c-t1".into(),
@@ -122,7 +122,7 @@ fn scoped_app() -> App {
     root_records[5].output = Some("external summary body".into());
     let mut rt = turn(1, "root task");
     rt.key = TrajectoryTurnKey::from_opening_event("r-t1");
-    let root_log: Arc<dyn TrajectoryLog> = Arc::new(ScopeLog(ScopeFixture {
+    let root_log: Arc<dyn TrajectoryLog> = Arc::new(FixtureLog(LogFixture {
         view: view_of(vec![rt.clone()]),
         details: HashMap::from([(
             "r-t1".into(),
@@ -164,7 +164,7 @@ fn test_agents_filter_keeps_agents() {
 
 #[test]
 fn test_nested_child_drill_renders() {
-    let mut app = scoped_app();
+    let mut app = drill_app();
     let l0 = render_text(&app, 120, 28);
     assert!(l0.contains("root task"), "{l0}");
     handle_working(&mut app, key(KeyCode::Enter));
@@ -219,7 +219,7 @@ fn test_nested_child_drill_renders() {
 
 #[test]
 fn test_failed_filter_links_child() {
-    let mut app = scoped_app();
+    let mut app = drill_app();
     drop(render_text(&app, 120, 28));
     handle_working(&mut app, key(KeyCode::Enter));
     drop(render_text(&app, 120, 28));
@@ -236,7 +236,7 @@ fn test_failed_filter_links_child() {
 
 #[test]
 fn test_missing_child_opens_summary() {
-    let mut app = scoped_app();
+    let mut app = drill_app();
     drop(render_text(&app, 120, 28));
     handle_working(&mut app, key(KeyCode::Enter));
     drop(render_text(&app, 120, 28));
@@ -251,7 +251,7 @@ fn test_missing_child_opens_summary() {
 
 #[test]
 fn test_empty_child_shows_notice() {
-    let mut app = scoped_app();
+    let mut app = drill_app();
     for (view_state, expected) in [
         (TrajectoryViewState::Loading, "reading child session"),
         (TrajectoryViewState::Failed, "could not read child session"),
@@ -260,7 +260,7 @@ fn test_empty_child_shows_notice() {
             "this child session recorded no turns",
         ),
     ] {
-        let child: Arc<dyn TrajectoryLog> = Arc::new(ScopeLog(ScopeFixture {
+        let child: Arc<dyn TrajectoryLog> = Arc::new(FixtureLog(LogFixture {
             view: TrajectoryView {
                 state: view_state,
                 ..TrajectoryView::default()
@@ -270,11 +270,11 @@ fn test_empty_child_shows_notice() {
         }));
         app.ui
             .trajectory
-            .push_child_scope(child, "explore (empty)".into(), 1, false);
+            .open_child_session(child, "explore (empty)".into(), 1, false);
         let screen = render_text(&app, 100, 24);
         assert!(screen.contains(expected), "{screen}");
         assert!(screen.contains("explore (empty)"), "{screen}");
         handle_working(&mut app, key(KeyCode::Esc));
-        assert!(!app.ui.trajectory.in_child_scope());
+        assert!(!app.ui.trajectory.in_child_session());
     }
 }

@@ -1,8 +1,9 @@
-//! Scope stack for drilling from a delegated Agent row into that child
-//! session's own trajectory, at arbitrary nesting depth.
+//! The drill stack: opening a delegated agent row shows that child session's
+//! own timeline, and a child can open its own children the same way, to any
+//! depth.
 //!
-//! Each pushed frame holds the parent scope's log handle, active turn drill,
-//! cursor, and filter so pressing Esc restores the exact parent position.
+//! Each frame saves the parent session's reader, turn drill, cursor, and
+//! filter, so Esc returns to exactly the row the user left.
 
 use std::sync::Arc;
 
@@ -13,17 +14,18 @@ use ratatui::text::Line;
 
 use super::state::{RecordFilter, TrajectoryDrill, TrajectorySelection};
 use super::{
-    BodyScroll, TrajectoryLog, TrajectoryRow, TrajectoryView, TrajectoryViewState, blank, line, sp,
-    truncate_width,
+    BodyScroll, PaneSections, TrajectoryLog, TrajectoryRow, TrajectoryView, TrajectoryViewState,
+    blank, line, sp, truncate_width,
 };
 use crate::state::App;
 use crate::view::navigation::key_hint;
 
-/// Saved position of one parent trajectory scope while a child scope is open.
-pub(crate) struct TrajectoryScopeFrame {
-    /// Breadcrumb segment for this scope (main at depth 0, or the agent label).
+/// Where the parent session was when one of its children was opened.
+pub(crate) struct DrillFrame {
+    /// Breadcrumb segment for the parent: main for the root session, else the
+    /// agent label it was opened under.
     pub label: String,
-    /// Log reader for this scope; None means the pane's root log.
+    /// The parent's reader; None means the pane's root session reader.
     pub log: Option<Arc<dyn TrajectoryLog>>,
     /// Parent turn row index at the moment of drilling.
     pub turn_idx: usize,
@@ -39,14 +41,15 @@ pub(crate) struct TrajectoryScopeFrame {
     pub detail_record: Option<usize>,
 }
 
-/// Active child-scope stack and pending child-turn resolution state.
+/// The child sessions opened from the root, and the turn the newest one is
+/// waiting to show.
 #[derive(Default)]
-pub(crate) struct TrajectoryScopeState {
-    /// Parent scopes pushed when drilling into child sessions; empty at root.
-    pub stack: Vec<TrajectoryScopeFrame>,
+pub(crate) struct DrillStack {
+    /// One frame per opened child, root first; empty at the root session.
+    pub frames: Vec<DrillFrame>,
     /// Active child log reader when depth is greater than zero.
     pub active_log: Option<Arc<dyn TrajectoryLog>>,
-    /// Breadcrumb label of the active child scope when depth is greater than zero.
+    /// Breadcrumb label of the open child session, None at the root.
     pub active_label: Option<String>,
     /// One-based child turn number waiting for the child log's turn list to land.
     pub pending_child_turn: Option<usize>,
@@ -55,15 +58,15 @@ pub(crate) struct TrajectoryScopeState {
     pub prefer_failed_filter: bool,
 }
 
-impl TrajectoryScopeState {
-    /// Build breadcrumb labels from root to the active child scope. Empty at
-    /// root (depth zero).
+impl DrillStack {
+    /// Breadcrumb labels from the root session to the open child; empty at
+    /// the root.
     pub(crate) fn breadcrumbs(&self, active_turn: Option<usize>) -> Vec<String> {
         let Some(active) = self.active_label.as_ref() else {
             return Vec::new();
         };
-        let mut parts = Vec::with_capacity(self.stack.len() * 2 + 1);
-        for frame in &self.stack {
+        let mut parts = Vec::with_capacity(self.frames.len() * 2 + 1);
+        for frame in &self.frames {
             parts.push(frame.label.clone());
             if let Some(drill) = &frame.drill {
                 parts.push(format!("T{}", drill.number));
@@ -76,29 +79,29 @@ impl TrajectoryScopeState {
         parts
     }
 
-    /// Push a parent frame and switch into the child log scope.
+    /// Save the parent frame and switch to the child session reader.
     pub(crate) fn push(
         &mut self,
-        frame: TrajectoryScopeFrame,
+        frame: DrillFrame,
         child_log: Arc<dyn TrajectoryLog>,
         label: String,
-        turn_hint: usize,
+        turn_number: usize,
         prefer_failed: bool,
     ) {
-        self.stack.push(frame);
+        self.frames.push(frame);
         self.active_log = Some(child_log);
         self.active_label = Some(label);
-        self.pending_child_turn = Some(turn_hint.max(1));
+        self.pending_child_turn = Some(turn_number.max(1));
         self.prefer_failed_filter = prefer_failed;
     }
 
-    /// Pop back to the immediate parent scope, returning its saved state.
-    pub(crate) fn pop(&mut self) -> Option<TrajectoryScopeFrame> {
-        let frame = self.stack.pop()?;
+    /// Return to the parent session, handing back its saved frame.
+    pub(crate) fn pop(&mut self) -> Option<DrillFrame> {
+        let frame = self.frames.pop()?;
         self.pending_child_turn = None;
         self.prefer_failed_filter = false;
         self.active_log = frame.log.clone();
-        self.active_label = if self.stack.is_empty() {
+        self.active_label = if self.frames.is_empty() {
             None
         } else {
             Some(frame.label.clone())
@@ -106,9 +109,9 @@ impl TrajectoryScopeState {
         Some(frame)
     }
 
-    /// Clear all pushed scopes and return to the root session log.
+    /// Close every opened child and return to the root session reader.
     pub(crate) fn reset(&mut self) {
-        self.stack.clear();
+        self.frames.clear();
         self.active_log = None;
         self.active_label = None;
         self.pending_child_turn = None;
@@ -116,7 +119,7 @@ impl TrajectoryScopeState {
     }
 }
 
-/// Push the scope breadcrumb line at the top of a child session's header.
+/// Push the breadcrumb line at the top of a child session's header.
 pub(super) fn push_breadcrumbs(
     header: &mut Vec<Line<'static>>,
     app: &App,
@@ -134,14 +137,6 @@ pub(super) fn push_breadcrumbs(
         Color::DarkGray,
     )]));
 }
-
-/// Rendered sections and scroll state returned by one pane draw helper.
-pub(super) type PaneSections = (
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    BodyScroll,
-);
 
 /// Loading, failure, or empty state while resolving a drilled child session.
 pub(super) fn draw_child_status(
@@ -163,7 +158,7 @@ pub(super) fn draw_child_status(
 
 /// Resolve a pending child-session drill once the child log's turn list lands,
 /// returning a status frame while the child list is still loading or empty.
-pub(super) fn resolve_pending_child_scope(
+pub(super) fn resolve_child_turn(
     app: &App,
     area: Rect,
     active_log: Option<&Arc<dyn TrajectoryLog>>,

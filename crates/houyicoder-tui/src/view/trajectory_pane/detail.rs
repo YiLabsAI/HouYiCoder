@@ -40,10 +40,10 @@ pub struct TrajectoryDetailView {
     /// the whole of it.
     pub truncated: bool,
 }
+use super::drill_stack::push_breadcrumbs;
 use super::filter::{
     TurnFacts, filter_status_line, jump_target_label, overview_line, visible_indices,
 };
-use super::scope::push_breadcrumbs;
 use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;

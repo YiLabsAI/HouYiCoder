@@ -425,7 +425,12 @@ impl SessionLogTrajectory {
         let worker_cancel = Arc::clone(&cancel);
         let (tx, rx) = channel();
         spawn(move || {
-            let restored = if matches!(read, PageRead::Tail { .. })
+            // A session this process never loaded, such as a child opened
+            // from a parent's agent row, has an empty head: its watermark
+            // names no event, so no page could match it. The first tail read
+            // folds the session's log into the store and answers with the
+            // head that fold produced, which the page is then checked against.
+            let restored_head = if matches!(read, PageRead::Tail { .. })
                 && dispatched.last_id.is_none()
                 && history.byte_windows()
                 && history.log_size() > 0
@@ -481,7 +486,7 @@ impl SessionLogTrajectory {
                     history.head_turns(epoch, page_turns, PAGE_MAX_BYTES, &worker_cancel)
                 }
             };
-            if tx.send((page, restored)).is_err() {
+            if tx.send((page, restored_head)).is_err() {
                 // The reader was dropped while the page was being read, so
                 // there is nobody left to take it.
             }

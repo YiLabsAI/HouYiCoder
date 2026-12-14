@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use super::TrajectoryLog;
-use super::scope::{TrajectoryScopeFrame, TrajectoryScopeState};
+use super::drill_stack::{DrillFrame, DrillStack};
 
 /// A turn's identity in the durable log: the event that opened it.
 ///
@@ -142,8 +142,8 @@ pub struct TrajectoryPaneState {
     /// Original record index selected when drilling from level 1 into level 2,
     /// so filtered views still open the right record in the full turn.
     detail_record: Cell<Option<usize>>,
-    /// Nested subagent trajectory scopes pushed by drilling into Agent rows.
-    scope: RefCell<TrajectoryScopeState>,
+    /// Child sessions opened from agent rows, innermost last.
+    drill_stack: RefCell<DrillStack>,
 }
 
 /// The widths one numeric column has shown on this pane. A floor rather than a
@@ -350,62 +350,62 @@ impl TrajectoryPaneState {
         self.follow_tail.set(follow);
     }
 
-    /// Log reader for the active scope: the current child reader when drilled
+    /// Reader for the session on screen: the open child session when drilled
     /// into a subagent, otherwise the root log.
     pub(crate) fn active_log(
         &self,
         root: Option<&Arc<dyn TrajectoryLog>>,
     ) -> Option<Arc<dyn TrajectoryLog>> {
-        self.scope
+        self.drill_stack
             .borrow()
             .active_log
             .clone()
             .or_else(|| root.cloned())
     }
 
-    /// Whether the pane is currently drilled inside one or more child scopes.
-    pub(crate) fn in_child_scope(&self) -> bool {
-        !self.scope.borrow().stack.is_empty()
+    /// Whether the pane is showing a child session rather than the root.
+    pub(crate) fn in_child_session(&self) -> bool {
+        !self.drill_stack.borrow().frames.is_empty()
     }
 
-    /// Breadcrumb trail from root to the active child scope; empty at root.
+    /// Breadcrumb trail from the root session to the open child; empty at root.
     pub(crate) fn breadcrumbs(&self, active_turn: Option<usize>) -> Vec<String> {
-        self.scope.borrow().breadcrumbs(active_turn)
+        self.drill_stack.borrow().breadcrumbs(active_turn)
     }
 
     /// Child turn number waiting to resolve once the child log loads.
     pub(crate) fn pending_child_turn(&self) -> Option<usize> {
-        self.scope.borrow().pending_child_turn
+        self.drill_stack.borrow().pending_child_turn
     }
 
     /// Clear the pending child turn once its drill is installed.
     pub(crate) fn clear_pending_child_turn(&self) {
-        self.scope.borrow_mut().pending_child_turn = None;
+        self.drill_stack.borrow_mut().pending_child_turn = None;
     }
 
-    /// Consume whether the active child scope asked to open on the failed filter.
+    /// Consume whether the open child asked to start on the failed filter.
     pub(crate) fn take_prefer_failed_filter(&self) -> bool {
-        let mut scope = self.scope.borrow_mut();
-        let prefer = scope.prefer_failed_filter;
-        scope.prefer_failed_filter = false;
+        let mut stack = self.drill_stack.borrow_mut();
+        let prefer = stack.prefer_failed_filter;
+        stack.prefer_failed_filter = false;
         prefer
     }
 
-    /// Push the current parent scope and switch into a child session's log.
-    pub(crate) fn push_child_scope(
+    /// Save the current position and switch to a child session's reader.
+    pub(crate) fn open_child_session(
         &self,
         child_log: Arc<dyn TrajectoryLog>,
         child_label: String,
-        turn_hint: usize,
+        turn_number: usize,
         prefer_failed: bool,
     ) {
-        let mut scope = self.scope.borrow_mut();
-        let parent_log = scope.active_log.take();
-        let parent_label = scope
+        let mut stack = self.drill_stack.borrow_mut();
+        let parent_log = stack.active_log.take();
+        let parent_label = stack
             .active_label
             .clone()
             .unwrap_or_else(|| "main".to_string());
-        let frame = TrajectoryScopeFrame {
+        let frame = DrillFrame {
             label: parent_label,
             log: parent_log,
             turn_idx: self.turn_idx.get(),
@@ -415,7 +415,7 @@ impl TrajectoryPaneState {
             selection: self.selection.get(),
             detail_record: self.detail_record.get(),
         };
-        scope.push(frame, child_log, child_label, turn_hint, prefer_failed);
+        stack.push(frame, child_log, child_label, turn_number, prefer_failed);
         self.clear_drill();
         self.set_detail_record(None);
         self.set_record_filter(RecordFilter::All);
@@ -424,9 +424,9 @@ impl TrajectoryPaneState {
         self.reset_column_floors();
     }
 
-    /// Pop back to the parent scope and restore its cursor, drill, and filter.
-    pub(crate) fn pop_child_scope(&self) -> bool {
-        let Some(frame) = self.scope.borrow_mut().pop() else {
+    /// Return to the parent session with its cursor, drill, and filter.
+    pub(crate) fn close_child_session(&self) -> bool {
+        let Some(frame) = self.drill_stack.borrow_mut().pop() else {
             return false;
         };
         self.set_turn_idx(frame.turn_idx);
@@ -440,8 +440,8 @@ impl TrajectoryPaneState {
         true
     }
 
-    /// Clear all nested child scopes back to the root session.
-    pub(crate) fn reset_scope(&self) {
-        self.scope.borrow_mut().reset();
+    /// Close every opened child session and return to the root.
+    pub(crate) fn close_child_sessions(&self) {
+        self.drill_stack.borrow_mut().reset();
     }
 }

@@ -92,7 +92,7 @@ impl Summarizer for LlmSummarizer {
             let mut spend: Option<Usage> = None;
             let mut summaries: Vec<String> = Vec::with_capacity(batches.len());
             let mut has_llm_summary = false;
-            let mut last_reason = String::from("no batches summarized");
+            let mut fallback_reason = String::from("no batches summarized");
             let mut settings = ModelSettings::default();
             // Summarization runs with its own instructions and no shared prefix
             // with the turn loop, so lowering effort saves reasoning latency
@@ -107,7 +107,7 @@ impl Summarizer for LlmSummarizer {
                     .summarize_batch(&provider, &model, &instructions, &settings, &transcript)
                     .await
                 {
-                    BatchOutcome::Ok { text, usage } => {
+                    BatchOutcome::Summarized { text, usage } => {
                         merge_usage(&mut spend, &usage);
                         summaries.push(text);
                         has_llm_summary = true;
@@ -116,7 +116,7 @@ impl Summarizer for LlmSummarizer {
                         if let Some(usage) = usage {
                             merge_usage(&mut spend, &usage);
                         }
-                        last_reason = reason;
+                        fallback_reason = reason;
                         if let Ok(fallback) = HeuristicSummarizer.summarize(batch, None).await {
                             summaries.push(fallback.text);
                         }
@@ -124,10 +124,10 @@ impl Summarizer for LlmSummarizer {
                 }
             }
             if summaries.is_empty() {
-                return Err(SummarizeError::LlmFailed(last_reason));
+                return Err(SummarizeError::LlmFailed(fallback_reason));
             }
             if !has_llm_summary {
-                return self.fallback_text(events, spend, &last_reason).await;
+                return self.fallback_text(events, spend, &fallback_reason).await;
             }
             let text = if summaries.len() == 1 {
                 summaries
@@ -151,17 +151,18 @@ impl Summarizer for LlmSummarizer {
     }
 }
 
+/// What one summary batch produced.
 enum BatchOutcome {
-    Ok {
-        text: String,
-        usage: Usage,
-    },
+    /// The endpoint answered with a usable plain-text summary.
+    Summarized { text: String, usage: Usage },
+    /// The endpoint failed, or answered with nothing usable.
     Unusable {
         usage: Option<Usage>,
         reason: String,
     },
 }
 
+/// Add one batch's usage to the pass total, starting it on the first batch.
 fn merge_usage(total: &mut Option<Usage>, usage: &Usage) {
     *total = Some(match total.take() {
         Some(prev) => prev.saturating_add(usage),
@@ -170,6 +171,8 @@ fn merge_usage(total: &mut Option<Usage>, usage: &Usage) {
 }
 
 impl LlmSummarizer {
+    /// Ask the endpoint to summarize one rendered batch, rejecting a reply
+    /// that is empty or carries tool-call markup.
     async fn summarize_batch(
         &self,
         provider: &Arc<dyn ModelProvider>,
@@ -200,7 +203,7 @@ impl LlmSummarizer {
         match provider.complete(req).await {
             Ok(resp) => match extract_text(&resp) {
                 Some(text) if !text.is_empty() && !contains_tool_markup(&text) => {
-                    BatchOutcome::Ok {
+                    BatchOutcome::Summarized {
                         text,
                         usage: resp.usage,
                     }

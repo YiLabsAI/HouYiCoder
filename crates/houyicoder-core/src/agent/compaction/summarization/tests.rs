@@ -477,7 +477,7 @@ async fn test_summarizer_uses_low_effort() {
 }
 
 #[tokio::test]
-async fn test_partial_fallback_keeps_good() {
+async fn test_bad_batch_keeps_others() {
     let resp = |text: &str, input: u32| CompletionResponse {
         output: vec![OutputItem::Text { text: text.into() }],
         usage: Usage {

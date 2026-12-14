@@ -2,6 +2,8 @@
 //! Level 0: turn list — Up/Down select, PageUp/PageDown page the list and
 //! widen the window at either end, Enter expands, Esc closes.
 //! Level 1: turn detail — Up/Down select events, Enter shows detail, Esc back.
+//! Enter on a delegated agent row opens that child session's own level 1,
+//! and Esc there returns to the parent row.
 //! Level 2: event detail — Up/Down and PageUp/PageDown scroll the body, Esc
 //! back to level 1.
 
@@ -244,7 +246,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         // not intercepted. Closing first is what keeps that from typing into a
         // box the pane is covering.
         KeyCode::Char(_) => {
-            app.ui.trajectory.reset_scope();
+            app.ui.trajectory.close_child_sessions();
             app.ui.navigation.pane = Pane::Transcript;
             // Closing the pane must also leave the viewport that drew it: a
             // pane closed while Focus still owns the screen would send the
@@ -256,7 +258,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             let level = app.ui.trajectory.level();
             match level {
                 0 => {
-                    app.ui.trajectory.reset_scope();
+                    app.ui.trajectory.close_child_sessions();
                     app.ui.navigation.pane = Pane::Transcript;
                     app.fold_to_working();
                 }
@@ -267,7 +269,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 // selection is what the draw restores from, so a page that
                 // arrived during the drill still lands on the same turn.
                 1 => {
-                    if !app.ui.trajectory.pop_child_scope() {
+                    if !app.ui.trajectory.close_child_session() {
                         app.ui.trajectory.set_level(0);
                         app.ui.trajectory.set_record_filter(RecordFilter::All);
                         app.ui.trajectory.set_detail_record(None);
@@ -327,16 +329,15 @@ fn enter_trajectory(state: &mut TrajectoryPaneState, log: Option<&dyn Trajectory
                     let child_label = if summary.is_empty() {
                         agent.to_string()
                     } else {
-                        format!("{agent} ({summary})")
+                        format!("{agent} · {summary}")
                     };
                     let prefer_failed = state.record_filter() == RecordFilter::Failed;
-                    state.push_child_scope(
-                        child_log.clone(),
+                    state.open_child_session(
+                        child_log,
                         child_label,
-                        delegation.turn_hint,
+                        delegation.turn_number,
                         prefer_failed,
                     );
-                    drop(child_log.trajectory());
                     return true;
                 }
                 if record.body_deferred {

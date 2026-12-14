@@ -28,9 +28,9 @@ impl TurnBuilder {
         } else {
             preview(prompt_summary)
         };
-        let turn_hint = {
+        let turn_number = {
             let seen = self
-                .child_spawns_seen
+                .child_spawn_counts
                 .entry(child_session_id.to_string())
                 .or_insert(0);
             *seen += 1;
@@ -44,7 +44,7 @@ impl TurnBuilder {
         );
         record.child_delegation = Some(ChildDelegation {
             session_id: child_session_id.to_string(),
-            turn_hint,
+            turn_number,
         });
         let index = self.push(record);
         self.open_agents.insert(child_session_id.to_string(), index);
@@ -75,7 +75,7 @@ impl TurnBuilder {
                 );
                 record.child_delegation = Some(ChildDelegation {
                     session_id: child_session_id.to_string(),
-                    turn_hint: 1,
+                    turn_number: 1,
                 });
                 self.push(record)
             }

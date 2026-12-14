@@ -108,6 +108,8 @@ struct PendingPageRead {
     /// the page it returns is numbered from.
     total_turns: usize,
     read: PageRead,
+    /// The page, and for a read that loaded an unloaded session, the
+    /// watermark and turn total of the head that load produced.
     rx: Receiver<(TurnPage, Option<(DurableWatermark, usize)>)>,
     /// Set when the read is superseded, so a read with more to do than one
     /// page stops instead of finishing for nobody. A head read walks the log

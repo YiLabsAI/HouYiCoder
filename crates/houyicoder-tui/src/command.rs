@@ -176,7 +176,7 @@ impl App {
             }
             SlashCommand::Trajectory => {
                 self.ui.navigation.pane = Pane::Trajectory;
-                self.ui.trajectory.reset_scope();
+                self.ui.trajectory.close_child_sessions();
                 self.ui.trajectory.set_level(0);
                 self.ui.trajectory.set_turn_idx(0);
                 self.ui.trajectory.clear_drill();

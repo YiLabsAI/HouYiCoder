@@ -8,9 +8,9 @@ use super::list;
 use super::record_detail;
 
 mod columns;
+mod drill_stack;
 mod fixtures;
 mod formatting;
-mod scope;
 mod scroll;
 mod selection;
 mod storage;

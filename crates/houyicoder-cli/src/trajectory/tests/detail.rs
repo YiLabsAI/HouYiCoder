@@ -922,8 +922,8 @@ fn test_child_drill_reads_nested() {
         .child_delegation
         .as_ref()
         .expect("second delegation");
-    assert_eq!(d1.turn_hint, 1);
-    assert_eq!(d2.turn_hint, 2);
+    assert_eq!(d1.turn_number, 1);
+    assert_eq!(d2.turn_number, 2);
 
     assert!(
         reader

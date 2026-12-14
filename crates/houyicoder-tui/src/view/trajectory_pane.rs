@@ -11,7 +11,9 @@
 //! - Level 2: record detail — full data (long content folded)
 //!
 //! Keys: Up/Down move cursor at current level, Enter drills down,
-//! Esc goes back one level (or closes at level 0).
+//! Esc goes back one level (or closes at level 0). Enter on a delegated agent
+//! row opens the child session's own level 1 through the drill stack, to any
+//! depth.
 
 pub mod state;
 
@@ -37,10 +39,10 @@ mod axis;
 mod detail;
 mod filter;
 use filter::TurnFacts;
+mod drill_stack;
 mod list;
 mod record_detail;
 mod sample;
-mod scope;
 mod view;
 
 pub(crate) use axis::ActiveAxis;
@@ -361,6 +363,15 @@ fn detail_for(app: &App, drill: Option<&TrajectoryDrill>) -> Arc<TrajectoryDetai
     }
 }
 
+/// What a level builder hands the renderer: the header, the body, the footer,
+/// and how the body is positioned.
+pub(super) type PaneSections = (
+    Vec<Line<'static>>,
+    Vec<Line<'static>>,
+    Vec<Line<'static>>,
+    BodyScroll,
+);
+
 /// How a level's body is positioned in the pane.
 ///
 /// The list levels have a cursor and keep its row in view; the record level has
@@ -410,7 +421,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     let level = app.ui.trajectory.level();
     if level == 1
         && let Some((header, body, footer, window)) =
-            scope::resolve_pending_child_scope(app, area, active_log.as_ref(), &traj)
+            drill_stack::resolve_child_turn(app, area, active_log.as_ref(), &traj)
     {
         app.ui.trajectory.set_list_len(0);
         render_scrolled(f, area, header, body, footer, window);
@@ -421,7 +432,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     if level == 0 {
         follow_newest_turn(&app.ui.trajectory, &traj);
         restore_selected_cursor(&app.ui.trajectory, &traj);
-    } else if !app.ui.trajectory.in_child_scope() {
+    } else if !app.ui.trajectory.in_child_session() {
         // A drill is not following the tail. If a turn opened while the reader
         // is in an older turn's detail, returning to the list must not move
         // them when the next turn arrives. Record the newest turn either way.
@@ -525,7 +536,7 @@ fn draw_record_level(
     turn: Option<&TrajectoryTurn>,
     detail: &TrajectoryDetailView,
     cursor: usize,
-) -> scope::PaneSections {
+) -> PaneSections {
     let Some(turn) = turn else {
         return detail::draw_drill_gone();
     };

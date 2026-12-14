@@ -16,7 +16,7 @@ pub struct ChildDelegation {
     pub session_id: String,
     /// One-based turn number in the child session: 1 for the first spawn,
     /// incremented when the child is resumed in the same parent turn.
-    pub turn_hint: usize,
+    pub turn_number: usize,
 }
 
 #[derive(Clone, PartialEq, Debug)]
