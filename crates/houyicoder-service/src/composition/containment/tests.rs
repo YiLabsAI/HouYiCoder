@@ -551,7 +551,7 @@ fn test_corrupt_store_starts_bare() {
         .expect("corrupt the scope file after the grant was written");
     let canonical = dunce::canonicalize(&target).expect("canonicalize target");
 
-    let fences = build_session_fences(Some(root.to_string_lossy().into_owned()), Some(store));
+    let fences = build_session_fences(Some(root.to_string_lossy().into_owned()), Some(store), None);
 
     let session = fences
         .sandbox_session
@@ -575,7 +575,7 @@ fn test_corrupt_store_starts_bare() {
 #[test]
 fn test_gate_takes_session_shell() {
     let root = temp_root("houyi-fences-shell");
-    let fences = build_session_fences(Some(root.to_string_lossy().into_owned()), None);
+    let fences = build_session_fences(Some(root.to_string_lossy().into_owned()), None, None);
     let session = fences
         .sandbox_session
         .as_ref()

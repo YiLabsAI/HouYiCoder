@@ -6,6 +6,7 @@
 #![cfg(test)]
 
 mod card_notice;
+mod editor_fs;
 mod load;
 
 use std::sync::atomic::Ordering;
@@ -338,6 +339,17 @@ async fn recv_ask(rx: &mut mpsc::Receiver<String>) -> AcpRequest {
         let frame = recv(rx).await;
         if frame.contains("session/request_permission") {
             return serde_json::from_str(&frame).expect("ask parses");
+        }
+    }
+}
+
+/// Read frames until the client file-system reverse request arrives and return
+/// it typed, so the test can answer on the exact id the server minted.
+async fn recv_fs_request(rx: &mut mpsc::Receiver<String>, method: &str) -> AcpRequest {
+    loop {
+        let frame = recv(rx).await;
+        if frame.contains(method) {
+            return serde_json::from_str(&frame).expect("fs request parses");
         }
     }
 }

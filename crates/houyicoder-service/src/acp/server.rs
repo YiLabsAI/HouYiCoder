@@ -22,6 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::acp::adapter::AcpAdapter;
+use crate::acp::editor_fs::ClientFsRequest;
 use crate::acp::pump::AcpDuplexPump;
 use crate::acp::pump::InboundFrame;
 use crate::consent::{ConsentPolicy, DelegatedAskReceiver};
@@ -44,6 +45,11 @@ use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::llm::Usage;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+use tokio::sync::mpsc::Receiver;
+
+/// The receiving end of the client file-system bridge. The delegated sandbox
+/// posts file calls on the matching sender; the drive loop selects on this.
+pub type ClientFsReceiver = Receiver<ClientFsRequest>;
 
 /// The full ACP server. Owns the adapter (shared via Arc so the composition
 /// root and the IO bridge can hold the same one) plus the runner + session +
@@ -108,6 +114,11 @@ pub struct AcpServer {
     /// subscriptions those statuses arrive on. Present only when a bus exists,
     /// since a single-agent run spawns no child to report.
     subagent: Option<SubagentFeed>,
+    /// The client file-system bridge the session's sandbox holds. Present only
+    /// when the client declared read or write at initialize and a delegated
+    /// session was built; the drive loop selects on it and carries each file
+    /// call to the client.
+    client_fs_rx: Option<ClientFsReceiver>,
 }
 
 /// The turn result a cancel during a permission ask produces: the turn ended
@@ -148,6 +159,7 @@ impl AcpServer {
             cancel_requested: AtomicBool::new(false),
             client_acpx: false,
             subagent: None,
+            client_fs_rx: None,
         }
     }
 
@@ -157,6 +169,14 @@ impl AcpServer {
     pub fn with_bus(mut self, bus: Option<Arc<AgentBus>>) -> Self {
         self.subagent = bus.as_ref().map(SubagentFeed::subscribe);
         self.bus = bus;
+        self
+    }
+
+    /// Attach the client file-system bridge the delegated sandbox posts on. The
+    /// drive loop selects on the receiver and carries each file call to the
+    /// client. None leaves every file call on the wrapped session.
+    pub fn with_client_fs(mut self, rx: Option<ClientFsReceiver>) -> Self {
+        self.client_fs_rx = rx;
         self
     }
 
@@ -197,94 +217,6 @@ impl AcpServer {
     pub fn with_model_options(mut self, models: Vec<String>) -> Self {
         self.model_options = models;
         self
-    }
-
-    /// Run the connection: receive frames until the client closes. Each frame
-    /// arrives classified by the pump; session/prompt drives the runner
-    /// through handle_prompt, other requests delegate to the adapter and the
-    /// reply is written back, and a response to a reverse request routes to
-    /// its waiter. Returns Ok for a clean close, Err for a pump-level
-    /// failure.
-    pub async fn serve(mut self, pump: &mut AcpDuplexPump) -> Result<(), ProtocolError> {
-        let perm_owner = Arc::clone(&self.child_perm_rx);
-        loop {
-            // A child's permission ask can arrive while the host is idle
-            // between prompts, not only mid-run. Race the next inbound frame
-            // against the permission receiver so a child is never left
-            // waiting for the next prompt to start a drive loop.
-            let mut perm_slot = perm_owner.acquire(self.bus.as_ref());
-            let permission_fut = match perm_slot.receiver() {
-                Some(receiver) => Either::Left(receiver.recv()),
-                None => Either::Right(pending()),
-            };
-            tokio::select! {
-                biased;
-                frame = pump.next_frame() => {
-                    let Some(frame) = frame else {
-                        return Ok(());
-                    };
-                    match frame {
-                        InboundFrame::Request(req) => match req.method.as_str() {
-                            "session/prompt" => {
-                                if let Err(e) = self.handle_prompt(pump, &req).await {
-                                    self.send_protocol_error(pump, e.clone()).await.ok();
-                                    return Err(e);
-                                }
-                            }
-                            "session/set_mode" => self.handle_set_mode(pump, &req).await?,
-                            "session/set_config_option" => {
-                                self.handle_set_config_option(pump, &req).await?
-                            }
-                            "initialize" => {
-                                let resp = self.adapter.handle(&req).await;
-                                self.note_client_acpx(&req);
-                                self.send_response(pump, &resp).await?;
-                            }
-                            "session/load" => self.handle_load(pump, &req).await?,
-                            _ => {
-                                let resp = self.adapter.handle(&req).await;
-                                self.send_response(pump, &resp).await?;
-                            }
-                        },
-                        InboundFrame::Notification(notif) => {
-                            // An idle cancel has no drive loop to observe the
-                            // token, so abort here: the next run starts
-                            // un-cancelled, and a cancel that races a run's
-                            // start still reaches it.
-                            if notif.method == "session/cancel" {
-                                self.runner.abort();
-                            }
-                            self.adapter.handle_notification(&notif).await;
-                        }
-                        InboundFrame::Response(resp) => {
-                            if !pump.deliver_response(resp) {
-                                tracing::warn!("response matched no pending reverse request");
-                            }
-                        }
-                        InboundFrame::Unparseable(line) => {
-                            // JSON-RPC 2.0 answers a frame that is not valid
-                            // JSON-RPC with a parse error on the null id, so
-                            // the peer learns the frame was rejected rather
-                            // than waiting for a reply.
-                            tracing::warn!(bytes = line.len(), "inbound frame did not parse");
-                            let resp = AcpResponse::err(
-                                AcpRequestId::Null,
-                                AcpErrorCode::ParseError,
-                                "frame did not parse as a request, response, or notification",
-                            );
-                            self.send_response(pump, &resp).await?;
-                        }
-                    }
-                }
-                msg = permission_fut => {
-                    if let Ok(msg) = msg
-                        && let Err(e) = self.route_child_permission(pump, msg).await
-                    {
-                        tracing::warn!("child permission ask failed: {e}");
-                    }
-                }
-            }
-        }
     }
 
     /// Drive one session/prompt request through the runner. The run streams
@@ -480,6 +412,7 @@ impl AcpServer {
     {
         let mut events = self.events.take();
         let mut subagent = self.subagent.take();
+        let mut client_fs = self.client_fs_rx.take();
         let perm_owner = Arc::clone(&self.child_perm_rx);
         let mut perm_slot = perm_owner.acquire(self.bus.as_ref());
         // biased: poll the leg first so a ready outcome resolves before an
@@ -493,6 +426,10 @@ impl AcpServer {
             };
             let subagent_fut = match subagent.as_mut() {
                 Some(feed) => Either::Left(feed.next_update()),
+                None => Either::Right(pending()),
+            };
+            let client_fs_fut = match client_fs.as_mut() {
+                Some(rx) => Either::Left(rx.recv()),
                 None => Either::Right(pending()),
             };
             tokio::select! {
@@ -512,11 +449,20 @@ impl AcpServer {
                         None => subagent = None,
                     }
                 }
+                request = client_fs_fut => {
+                    match request {
+                        Some(request) => self.serve_client_fs(io, request).await?,
+                        // The bridge sender was dropped, so no file call can
+                        // arrive again this connection; drop the receiver.
+                        None => client_fs = None,
+                    }
+                }
                 frame = io.next_frame() => match frame {
                     Some(f) => {
                         if !self.route_turn_frame(io, &f).await? {
                             self.events = events;
                             self.subagent = subagent;
+                            self.client_fs_rx = client_fs;
                             return Err(ProtocolError::new(
                                 ErrorCategory::InvalidFrame,
                                 format!("unexpected frame mid-{phase}"),
@@ -528,6 +474,7 @@ impl AcpServer {
                         complete_on_disconnect(&mut leg, CLOSE_DRAIN_BUDGET, || self.runner.abort()).await;
                         self.events = events;
                         self.subagent = subagent;
+                        self.client_fs_rx = client_fs;
                         return Err(ProtocolError::new(
                             ErrorCategory::Unavailable,
                             format!("client closed mid-{phase}"),
@@ -549,6 +496,7 @@ impl AcpServer {
         self.drain_event_tail(io, &mut events).await?;
         self.events = events;
         self.subagent = subagent;
+        self.client_fs_rx = client_fs;
         Ok(outcome)
     }
 
@@ -643,10 +591,12 @@ impl AcpServer {
 }
 
 mod config;
+mod editor_fs_serve;
 mod load_session;
 mod permission;
 mod progress;
 mod prompt;
+mod serve;
 mod stream;
 mod subagent_stream;
 

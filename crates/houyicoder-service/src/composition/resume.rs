@@ -178,6 +178,10 @@ pub fn build_runner_for_resume_export(
         // so its caller enters the runtime around this call; the handle is
         // the process one when it does.
         Handle::try_current().ok(),
+        // A resumed session does not carry a client file-system bridge: the
+        // load path has no initialize handshake in scope, so file reads and
+        // writes stay on the sandbox.
+        None,
     );
     // Opening a session through resume is its own entry: the user is coming
     // back, so a summary of what they left is owed whether or not they look
@@ -220,6 +224,7 @@ pub fn build_runner_for_resume_sid(
     project: Option<String>,
     rule_store: Option<Arc<dyn RuleStore>>,
     resolved: ProviderResolution,
+    client_fs: Option<ClientFsBridge>,
 ) -> Result<ResumedRunner, ResumeError> {
     let log_path = session_dir(sessions_root, sid).join(LOG_FILE);
     if !log_path.exists() {
@@ -352,6 +357,11 @@ pub fn build_runner_for_resume_sid(
         // so its caller enters the runtime around this call; the handle is
         // the process one when it does.
         Handle::try_current().ok(),
+        // The load path carries the same client file-system bridge a new
+        // session does, so reads and writes delegated by a reloaded session
+        // still reach the editor's buffer for the connection's declared
+        // capabilities.
+        client_fs,
     );
     // Same entry as the export path: the session is being reopened after an
     // absence, which is what a resume recap describes.
@@ -466,6 +476,10 @@ pub fn build_runner_for_fork(
         // so its caller enters the runtime around this call; the handle is
         // the process one when it does.
         Handle::try_current().ok(),
+        // A resumed session does not carry a client file-system bridge: the
+        // load path has no initialize handshake in scope, so file reads and
+        // writes stay on the sandbox.
+        None,
     );
     Ok(ResumedRunner {
         assembled,

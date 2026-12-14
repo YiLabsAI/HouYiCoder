@@ -29,6 +29,7 @@ pub(crate) fn build_bundle_for_resume_sid(
             project,
             Some(rule_store),
             provider,
+            None,
         )
     })?;
     Ok(crate::assemble_bundle(

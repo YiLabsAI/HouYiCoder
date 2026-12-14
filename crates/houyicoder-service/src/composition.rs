@@ -41,6 +41,7 @@ mod model_selection;
 mod paths;
 mod session_host;
 mod session_servers;
+use crate::acp::editor_fs::ClientFsBridge;
 use crate::lsp::LspConnections;
 pub(crate) use containment::ContainmentAdapter;
 use containment::build_session_fences;
@@ -158,6 +159,12 @@ pub struct BuildRunnerOptions {
     /// fresh one. Used when reattaching to an opened session that has not yet
     /// materialized a durable log record.
     pub session: Option<SessionId>,
+    /// The client file-system bridge an ACP session holds when the client
+    /// declared a file capability at initialize. When present, the built
+    /// sandbox is wrapped so text reads and writes try the client first. None
+    /// on every non-ACP path, which leaves the sandbox as the bare platform
+    /// session.
+    pub client_fs: Option<ClientFsBridge>,
 }
 
 impl BuildRunnerOptions {
@@ -186,6 +193,7 @@ impl BuildRunnerOptions {
             model: None,
             runtime: None,
             session: None,
+            client_fs: None,
         }
     }
 }
@@ -241,6 +249,7 @@ pub fn build_runner(options: BuildRunnerOptions) -> AssembledRunner {
         descriptor_store,
         options.home,
         options.runtime,
+        options.client_fs,
     )
 }
 
@@ -273,6 +282,7 @@ pub(crate) fn assemble(
     descriptor_store: Arc<dyn SessionDescriptorStore>,
     home: Option<PathBuf>,
     runtime: Option<Handle>,
+    client_fs: Option<ClientFsBridge>,
 ) -> AssembledRunner {
     let model = model_selection.model;
     let ProviderResolution {
@@ -281,7 +291,7 @@ pub(crate) fn assemble(
         warnings: provider_cfg_warnings,
     } = resolved;
     let provider_for_extractor = Arc::clone(&provider);
-    let fences = build_session_fences(project, rule_store.clone());
+    let fences = build_session_fences(project, rule_store.clone(), client_fs);
     let config_root_agents = AppPaths::resolve().ok().map(|paths| paths.agents());
     let agent_registry = multi_agent::load_agent_registry(
         fences.workspace.as_deref(),

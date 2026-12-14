@@ -11,6 +11,7 @@ use super::paths::exclude_local_state;
 use super::resolve_project_workspace;
 use super::skill::managed_skills_root;
 use super::worktree::git_common_dir;
+use crate::acp::editor_fs::{ClientFsBridge, ClientFsSession};
 use crate::sandbox_policy::{SandboxWarnings, network_policy_from, shell_program_from};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SandboxSession, SideEffect};
 use houyicoder_permission::{DefaultModeGate, RuleStore, StoreError};
@@ -34,6 +35,7 @@ pub(super) struct SessionFences {
 pub(super) fn build_session_fences(
     project: Option<String>,
     rule_store: Option<Arc<dyn RuleStore>>,
+    client_fs: Option<ClientFsBridge>,
 ) -> SessionFences {
     let mut gate_builder = DefaultModeGate::new().with_trusted_hosts();
     if let Some(rule_store) = &rule_store {
@@ -81,8 +83,15 @@ pub(super) fn build_session_fences(
             tempdir_session()
         }
     };
-    let sandbox_session: Option<Arc<dyn SandboxSession>> =
-        sandbox.map(|s| Arc::new(s) as Arc<dyn SandboxSession>);
+    let sandbox_session: Option<Arc<dyn SandboxSession>> = sandbox.map(|s| {
+        let base: Arc<dyn SandboxSession> = Arc::new(s);
+        match &client_fs {
+            Some(bridge) => {
+                Arc::new(ClientFsSession::new(base, bridge.clone())) as Arc<dyn SandboxSession>
+            }
+            None => base,
+        }
+    });
     if let (Some(session), Some(store)) = (&sandbox_session, &rule_store)
         && let Err(error) = restore_directory_grants(session.as_ref(), store.as_ref())
     {

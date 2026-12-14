@@ -18,10 +18,12 @@ use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, session_dir};
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
+use houyicoder_protocol::acp_wire::InitializeRequest;
 use houyicoder_protocol::acp_wire::LoadSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
 use houyicoder_protocol::framing::encode;
 use houyicoder_service::acp::adapter::AcpAdapter;
+use houyicoder_service::acp::editor_fs::ClientFsBridge;
 use houyicoder_service::acp::pump::AcpDuplexPump;
 use houyicoder_service::acp::pump::InboundFrame;
 use houyicoder_service::acp::pump::spawn_pump;
@@ -76,6 +78,10 @@ pub(crate) fn run_acp_stdio(
         // once the request arrives rather than from the launch directory.
         let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
             .with_load_session(true);
+        // The editor's file capabilities are learned at initialize and applied
+        // when session/new builds the sandbox, so a delegated session routes
+        // text reads and writes to the client.
+        let mut fs_caps = ClientFsCaps::default();
         loop {
             let Some(frame) = pump.next_frame().await else {
                 pump.close().await;
@@ -99,18 +105,29 @@ pub(crate) fn run_acp_stdio(
                             continue;
                         }
                     };
-                    let parts = match build_acp_session(workspace, model_override.as_deref()) {
-                        Ok(parts) => parts,
-                        Err(e) => {
-                            let response = AcpResponse::err(
-                                request.id.clone(),
-                                AcpErrorCode::InternalError,
-                                format!("{e}"),
-                            );
-                            send_acp_frame(&mut pump, &response).await?;
-                            continue;
-                        }
+                    let (client_fs, fs_rx) = if fs_caps.any() {
+                        let (bridge, rx) = ClientFsBridge::channel(
+                            16,
+                            fs_caps.read_text_file,
+                            fs_caps.write_text_file,
+                        );
+                        (Some(bridge), Some(rx))
+                    } else {
+                        (None, None)
                     };
+                    let parts =
+                        match build_acp_session(workspace, model_override.as_deref(), client_fs) {
+                            Ok(parts) => parts,
+                            Err(e) => {
+                                let response = AcpResponse::err(
+                                    request.id.clone(),
+                                    AcpErrorCode::InternalError,
+                                    format!("{e}"),
+                                );
+                                send_acp_frame(&mut pump, &response).await?;
+                                continue;
+                            }
+                        };
                     // Answer session/new through the same binding the server
                     // will use, so the id and modes the client receives are
                     // the ones the running session drives.
@@ -125,7 +142,8 @@ pub(crate) fn run_acp_stdio(
                     )
                     .with_events(parts.events.subscribe())
                     .with_model_options(parts.model_options.clone())
-                    .with_bus(parts.bus.clone());
+                    .with_bus(parts.bus.clone())
+                    .with_client_fs(fs_rx);
                     drop(server.serve(&mut pump).await);
                     teardown(pump, parts).await;
                     return Ok(());
@@ -136,6 +154,7 @@ pub(crate) fn run_acp_stdio(
                         &request,
                         project.as_deref(),
                         model_override.as_deref(),
+                        fs_caps,
                     )
                     .await?
                     {
@@ -150,6 +169,9 @@ pub(crate) fn run_acp_stdio(
                     continue;
                 }
                 _ => {
+                    if request.method == "initialize" {
+                        fs_caps = ClientFsCaps::from_params(request.params.as_ref());
+                    }
                     let response = handshake.handle(&request).await;
                     send_acp_frame(&mut pump, &response).await?;
                     continue;
@@ -168,6 +190,7 @@ async fn handle_load_stdio(
     request: &AcpRequest,
     project: Option<&str>,
     model_override: Option<&str>,
+    fs_caps: ClientFsCaps,
 ) -> Result<bool, Box<dyn Error>> {
     let params: LoadSessionRequest = match request.params.as_ref() {
         Some(v) => match serde_json::from_value(v.clone()) {
@@ -224,6 +247,15 @@ async fn handle_load_stdio(
     let additional = params.additional_directories.clone();
     // Re-check for the log after taking the lock, so a closing peer that
     // flushed its first turn right before releasing is seen as durable.
+    // A reloaded session delegates file reads and writes exactly as a new one
+    // does, so it shares one bridge with the drive loop the server owns.
+    let (client_fs, fs_rx) = if fs_caps.any() {
+        let (bridge, rx) =
+            ClientFsBridge::channel(16, fs_caps.read_text_file, fs_caps.write_text_file);
+        (Some(bridge), Some(rx))
+    } else {
+        (None, None)
+    };
     let assembled = if dir.join(LOG_FILE).exists() {
         let project_opt = cwd.clone();
         match block_in_place(|| {
@@ -233,6 +265,7 @@ async fn handle_load_stdio(
                 project_opt,
                 Some(Arc::new(build_rule_store(None))),
                 resolve_provider(cwd.as_deref()),
+                client_fs,
             )
         }) {
             Ok(resumed) => resumed.assembled,
@@ -242,7 +275,7 @@ async fn handle_load_stdio(
             }
         }
     } else {
-        build_fresh_runner(Some(sid), cwd.clone(), model_override)
+        build_fresh_runner(Some(sid), cwd.clone(), model_override, client_fs)
     };
     let parts = finish_acp_session(assembled, lease, cwd, additional);
     let mut server = AcpServer::new(
@@ -253,7 +286,8 @@ async fn handle_load_stdio(
     )
     .with_events(parts.events.subscribe())
     .with_model_options(parts.model_options.clone())
-    .with_bus(parts.bus.clone());
+    .with_bus(parts.bus.clone())
+    .with_client_fs(fs_rx);
     // Replay history and reply to the load before the session starts
     // serving, so every session/update the client receives precedes the
     // reply it is waiting on. A replay failure tears the session down and
@@ -340,4 +374,35 @@ async fn send_acp_frame(
     let frame = encode(response)?;
     pump.send_frame(frame).await?;
     Ok(())
+}
+
+/// The editor's file capabilities, read from the initialize request. A capable
+/// client gets text reads of its unsaved buffer and text writes into its
+/// buffer; one that declares neither keeps every file call on the sandbox.
+#[derive(Default, Clone, Copy)]
+struct ClientFsCaps {
+    read_text_file: bool,
+    write_text_file: bool,
+}
+
+impl ClientFsCaps {
+    /// Decode the initialize params into the typed request and read its
+    /// filesystem capabilities. Absent or malformed params send every file
+    /// call to the sandbox.
+    fn from_params(params: Option<&serde_json::Value>) -> Self {
+        let Ok(request) =
+            serde_json::from_value::<InitializeRequest>(params.cloned().unwrap_or_default())
+        else {
+            return Self::default();
+        };
+        let fs = request.client_capabilities.fs;
+        Self {
+            read_text_file: fs.read_text_file,
+            write_text_file: fs.write_text_file,
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.read_text_file || self.write_text_file
+    }
 }

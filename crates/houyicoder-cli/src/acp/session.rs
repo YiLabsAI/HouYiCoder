@@ -21,6 +21,7 @@ use houyicoder_service::acp::adapter::SessionFacts;
 use houyicoder_service::acp::adapter::SessionView;
 use houyicoder_service::acp::adapter::session_config_options;
 use houyicoder_service::acp::adapter::session_modes;
+use houyicoder_service::acp::editor_fs::ClientFsBridge;
 use houyicoder_service::composition::AssembledRunner;
 use houyicoder_service::composition::background_tasks::BackgroundTasks;
 use houyicoder_service::composition::build_runner;
@@ -63,10 +64,12 @@ pub(crate) fn build_fresh_runner(
     session: Option<SessionId>,
     workspace: Option<String>,
     model_override: Option<&str>,
+    client_fs: Option<ClientFsBridge>,
 ) -> AssembledRunner {
     let provider = resolve_provider(workspace.as_deref());
     let mut options = production_runner(workspace, provider, model_override.map(str::to_string));
     options.session = session;
+    options.client_fs = client_fs;
     // This entry assembles inside its own runtime's block_on, so the tool
     // servers start on that runtime rather than on a second pool.
     options.runtime = Handle::try_current().ok();
@@ -78,8 +81,9 @@ pub(crate) fn build_fresh_runner(
 pub(crate) fn build_acp_session(
     workspace: Option<String>,
     model_override: Option<&str>,
+    client_fs: Option<ClientFsBridge>,
 ) -> Result<AcpSessionParts, Box<dyn Error>> {
-    let bundle = build_fresh_runner(None, workspace, model_override);
+    let bundle = build_fresh_runner(None, workspace, model_override, client_fs);
     let lease = SessionLock::acquire(&bundle.session.to_string(), &session_log_root())?;
     // A fresh session's binding moves the context onto the workspace the
     // client names when session/new runs, so finish installs the binding and

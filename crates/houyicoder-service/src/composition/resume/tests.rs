@@ -332,6 +332,7 @@ fn test_resume_sid_reopens_errors() {
         None,
         None,
         ProviderResolution::stub(),
+        None,
     )
     .expect("resume sid reopens");
     let runner = resumed.assembled.runner;
@@ -352,6 +353,7 @@ fn test_resume_sid_reopens_errors() {
         None,
         None,
         ProviderResolution::stub(),
+        None,
     )
     .err()
     .expect("missing sid errors");
@@ -399,6 +401,7 @@ fn test_resume_sid_proceeds_unverified() {
         None,
         None,
         ProviderResolution::stub(),
+        None,
     )
     .expect("resume proceeds despite unverified chain");
     let sid = resumed.assembled.session;
@@ -447,6 +450,7 @@ fn test_resume_sid_missing_descriptor() {
         None,
         None,
         ProviderResolution::stub(),
+        None,
     )
     .expect("resume succeeds without descriptor");
     let sid = resumed.assembled.session;
@@ -497,8 +501,15 @@ fn test_resume_records_log_start() {
     )
     .expect("session log");
 
-    super::build_runner_for_resume_sid(sid, &sessions, None, None, ProviderResolution::stub())
-        .expect("a session with a log resumes by id");
+    super::build_runner_for_resume_sid(
+        sid,
+        &sessions,
+        None,
+        None,
+        ProviderResolution::stub(),
+        None,
+    )
+    .expect("a session with a log resumes by id");
 
     let written = FileDescriptorStore::new(sessions.clone())
         .read_descriptor(sid)
@@ -540,8 +551,15 @@ fn test_resume_keeps_child_class() {
         "the fixture has no descriptor"
     );
 
-    super::build_runner_for_resume_sid(sid, &sessions, None, None, ProviderResolution::stub())
-        .expect("a child log resumes by id");
+    super::build_runner_for_resume_sid(
+        sid,
+        &sessions,
+        None,
+        None,
+        ProviderResolution::stub(),
+        None,
+    )
+    .expect("a child log resumes by id");
 
     let entry = scan_sessions(&sessions)
         .into_iter()
