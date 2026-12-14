@@ -18,6 +18,10 @@ name = "cache_hit_rate"
 path = "tests/cache_hit_rate.rs"
 
 [[test]]
+name = "workspace_exclude"
+path = "tests/workspace_exclude.rs"
+
+[[test]]
 name = "worktree_contract"
 path = "tests/worktree_contract.rs"
 

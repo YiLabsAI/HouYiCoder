@@ -4,6 +4,7 @@
 //! derivation (shared across linked worktrees so the auto-scope memory dir is
 //! the same regardless of which worktree is active).
 
+use std::fs::read_to_string;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -70,23 +71,61 @@ pub fn wire_worktree_controller(
     Some(controller)
 }
 
-/// The canonical .git common dir for a workspace: git rev-parse
-/// --git-common-dir, canonicalized to the plain Windows form (no verbatim
-/// prefix) so it is comparable with dunce-form workspace roots. For a linked
-/// worktree this resolves the .git gitfile indirection to the main repo's
-/// shared .git dir (where config, objects, refs live); for a main repo it is
-/// the repo's own .git. None when git is unavailable or the path cannot be
-/// canonicalized.
+/// The canonical .git common dir for a workspace, canonicalized to the plain
+/// Windows form (no verbatim prefix) so it is comparable with dunce-form
+/// workspace roots. For a linked worktree this resolves the .git gitfile
+/// indirection to the main repo's shared .git dir (where config, objects,
+/// refs live); for a main repo it is the repo's own .git.
+///
+/// The directory layout answers first, so a checkout costs no process; the
+/// git probe is the fallback for layouts this method cannot resolve (a
+/// GIT_DIR-style checkout, a bare repository). None when neither resolves.
 ///
 /// This is the path the worktree controller allow-backs into the narrow
 /// fence so a linked worktree can read the main repo's .git/config and the
 /// worktrees metadata dir. Passing the raw workspace .git here instead
 /// would, for a linked worktree, hand the fence the gitfile (a text
 /// pointer) rather than the common dir, so the allow-back would target a
-/// non-existent path and git log would fail. Host-side git probing (not a
-/// sandboxed tool run), so the spawn-chokepoint rule is allowed here.
-#[expect(clippy::disallowed_methods, reason = "infra spawn, not model-driven")]
+/// non-existent path and git log would fail.
 pub fn git_common_dir(ws: &Path) -> Option<PathBuf> {
+    git_common_dir_from_layout(ws).or_else(|| git_common_dir_from_command(ws))
+}
+
+/// The shared git directory read straight from the workspace's .git entry. A
+/// checkout keeps a .git directory; a linked worktree keeps a .git file
+/// naming a per-worktree directory whose commondir file points at the shared
+/// one. No process is started, so a caller that runs at session startup can
+/// use the answer without paying for a spawn. A linked worktree whose
+/// commondir file cannot be read answers None rather than mistaking the
+/// per-worktree metadata directory for the shared one.
+pub(super) fn git_common_dir_from_layout(ws: &Path) -> Option<PathBuf> {
+    let dot_git = ws.join(".git");
+    let (git_dir, is_gitfile) = if dot_git.is_dir() {
+        (dot_git, false)
+    } else {
+        let body = read_to_string(&dot_git).ok()?;
+        let target = body.trim().strip_prefix("gitdir:")?.trim();
+        if target.is_empty() {
+            return None;
+        }
+        (ws.join(target), true)
+    };
+    let common = match read_to_string(git_dir.join("commondir")) {
+        Ok(body) => git_dir.join(body.trim()),
+        Err(_) => {
+            // A gitfile without a readable commondir points at the
+            // per-worktree metadata directory, which is not the shared one.
+            if is_gitfile {
+                return None;
+            }
+            git_dir
+        }
+    };
+    dunce::canonicalize(&common).ok()
+}
+
+#[expect(clippy::disallowed_methods, reason = "infra spawn, not model-driven")]
+fn git_common_dir_from_command(ws: &Path) -> Option<PathBuf> {
     let out = Command::new("git")
         .arg("-C")
         .arg(ws)

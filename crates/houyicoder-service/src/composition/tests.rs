@@ -19,6 +19,7 @@ use houyicoder_protocol::frontend::FrontendEvent;
 use houyicoder_provider::FakeProvider;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
+use std::fs::read_to_string;
 use std::fs::remove_dir_all;
 use std::fs::write;
 use std::process::id;
@@ -402,4 +403,25 @@ fn test_build_runner_pins_session() {
     let assembled = super::build_runner(options);
     assert_eq!(assembled.session, pinned);
     drop(remove_dir_all(&home));
+}
+
+/// A session pinned to a repository work tree registers the local-state
+/// excludes through the same path resolution the sandbox uses.
+#[test]
+fn test_fences_exclude_local_state() {
+    let workspace = temp_dir().join(format!("houyi-fence-exclude-{}-{}", id(), line!()));
+    create_dir_all(workspace.join(".git")).unwrap();
+    let fences = build_session_fences(Some(workspace.to_string_lossy().into_owned()), None);
+    let body = read_to_string(workspace.join(".git").join("info").join("exclude"))
+        .expect("the exclude file is written for a workspace under version control");
+    for pattern in [
+        ".houyicoder/worktrees/",
+        ".houyicoder/memory/",
+        ".houyicoder/snapshots/",
+        ".houyicoder/*.local.json",
+    ] {
+        assert!(body.contains(pattern), "{pattern} missing from: {body}");
+    }
+    drop(fences);
+    drop(remove_dir_all(&workspace));
 }

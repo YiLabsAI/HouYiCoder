@@ -17,6 +17,10 @@ use std::io;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+#[cfg(windows)]
+use std::{ffi::OsString, path::Component};
+#[cfg(unix)]
+use std::{fs::metadata, os::unix::fs::MetadataExt};
 #[cfg(not(target_os = "windows"))]
 use std::{
     fs::{remove_file, rename},
@@ -367,4 +371,60 @@ pub fn write_no_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         write(path, bytes)
     }
+}
+
+/// Whether two paths live on the same filesystem. A missing path is measured
+/// through its nearest existing ancestor, so a directory that has not been
+/// created yet is judged by the volume it would be created on. An unresolvable path
+/// answers no, so the caller falls back to the location that is guaranteed to
+/// work.
+#[cfg(unix)]
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    match (volume_id(a), volume_id(b)) {
+        (Some(device_a), Some(device_b)) => device_a == device_b,
+        _ => false,
+    }
+}
+
+#[cfg(unix)]
+fn volume_id(path: &Path) -> Option<u64> {
+    let mut cursor = path;
+    loop {
+        if let Ok(data) = metadata(cursor) {
+            return Some(data.dev());
+        }
+        cursor = cursor.parent()?;
+    }
+}
+
+/// Whether two paths live on the same volume. Windows measures through the
+/// nearest existing ancestor and compares the volume prefix; drive letters are written in either case.
+#[cfg(windows)]
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    match (volume_prefix(a), volume_prefix(b)) {
+        (Some(volume_a), Some(volume_b)) => volume_a.eq_ignore_ascii_case(&volume_b),
+        _ => false,
+    }
+}
+
+/// The volume a path lives on, read from its nearest existing ancestor's
+/// drive letter or UNC share.
+#[cfg(windows)]
+fn volume_prefix(path: &Path) -> Option<OsString> {
+    let mut cursor = path;
+    loop {
+        if let Ok(canonical) = dunce::canonicalize(cursor) {
+            return canonical
+                .components()
+                .next()
+                .filter(|component| matches!(component, Component::Prefix(_)))
+                .map(|component| component.as_os_str().to_os_string());
+        }
+        cursor = cursor.parent()?;
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn same_volume(_a: &Path, _b: &Path) -> bool {
+    false
 }

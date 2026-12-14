@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::degrade_with_notice;
+use super::paths::exclude_local_state;
 use super::resolve_project_workspace;
 use super::skill::managed_skills_root;
 use super::worktree::git_common_dir;
@@ -42,6 +43,11 @@ pub(super) fn build_session_fences(
         network_policy_from(&houyicoder_config::load_sandbox_network());
     let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig::default()));
     let workspace = resolve_project_workspace(project);
+    if let Some(ws) = &workspace
+        && let Err(error) = exclude_local_state(ws)
+    {
+        tracing::warn!("could not add local state to the repository exclude file ({error})");
+    }
     let (shell, shell_warnings) = shell_program_from(
         &houyicoder_config::load_sandbox_shell(),
         workspace.as_deref(),
@@ -70,7 +76,7 @@ pub(super) fn build_session_fences(
         .or_else(tempdir_session),
         None => {
             tracing::warn!(
-                "no project root found (no Cargo.toml walking up from cwd, and HOUYICODER_PROJECT unset); sandboxing to an isolated tempdir -- the agent's bash will NOT see your repo. run from the repo root or pass --project <path>."
+                "the launch directory could not be used as a project workspace (it is the user home, a filesystem root, or its path cannot be resolved); sandboxing to an isolated tempdir -- the agent's bash will NOT see your files. run houyi from a project directory or pass --project <path>."
             );
             tempdir_session()
         }

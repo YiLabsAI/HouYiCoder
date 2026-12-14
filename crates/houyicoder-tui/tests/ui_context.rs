@@ -207,9 +207,8 @@ fn test_resume_reports_loaded_history() {
 #[ignore]
 fn test_context_renders_drilldown_rows() {
     let dir = fresh_temp_dir("ctx-drill");
-    // The composition root resolves the workspace by walking up from the
-    // process cwd to the nearest Cargo.toml, so without one here the workspace
-    // (and with it the skill scan) would land outside this temp dir.
+    // An explicit manifest marker keeps the fixture's workspace and skill scan
+    // at this temp dir rather than relying on the launch-directory fallback.
     fs::write(dir.join("Cargo.toml"), "[package]\nname = \"ctx-drill\"\n")
         .expect("seed the manifest");
     fs::write(
@@ -341,8 +340,8 @@ fn test_context_reports_measured_cost() {
 fn test_context_lifecycle_rows() {
     let dir = fresh_temp_dir("ctx-life");
     let home = fresh_temp_dir("ctx-life-home");
-    // The composition root walks up from the cwd to the nearest Cargo.toml for
-    // the workspace, so the project fixtures need one to be seen at all.
+    // An explicit manifest marker keeps the project fixtures' workspace at
+    // this temp dir rather than relying on the launch-directory fallback.
     fs::write(dir.join("Cargo.toml"), "[package]\nname = \"ctx-life\"\n")
         .expect("seed the manifest");
     fs::write(

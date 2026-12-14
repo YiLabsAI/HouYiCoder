@@ -93,7 +93,7 @@ fn test_snapshot_store_location() {
                 .map(|home| home.join(".houyicoder"))
         })
         .map(|config| config.join("snapshots"));
-    match home_store.filter(|store| same_filesystem(&dir, store)) {
+    match home_store.filter(|store| same_volume(&dir, store)) {
         Some(store) => {
             assert_eq!(
                 root,
@@ -175,18 +175,18 @@ fn test_walk_finds_workspace_root() {
         "[package]\nname = \"crate\"\n",
     )
     .unwrap();
-    let found = walk_to_workspace_root(&crate_dir);
+    let found = nearest_marked_root(&dunce::canonicalize(&crate_dir).unwrap(), None);
     assert_eq!(found, Some(dunce::canonicalize(&root).unwrap()));
     fs::remove_dir_all(&root).ok();
 }
 
 #[test]
 fn test_walk_none_outside_repo() {
-    // A parent chain with no manifest yields None: the walk must not fall back
-    // to the home directory.
+    // A parent chain with no marker yields None; the home filter is covered
+    // by test_home_git_ignored.
     let d = temp_dir("none");
     fs::create_dir_all(&d).unwrap();
-    let found = walk_to_workspace_root(&d);
+    let found = nearest_marked_root(&dunce::canonicalize(&d).unwrap(), None);
     assert_eq!(
         found, None,
         "walk from a no-manifest dir must return None, got {found:?}"
@@ -202,7 +202,7 @@ fn test_walk_finds_git_root() {
     let sub = root.join("a/b");
     fs::create_dir_all(root.join(".git")).unwrap();
     fs::create_dir_all(&sub).unwrap();
-    let found = walk_to_workspace_root(&sub);
+    let found = nearest_marked_root(&dunce::canonicalize(&sub).unwrap(), None);
     assert_eq!(found, Some(dunce::canonicalize(&root).unwrap()));
     fs::remove_dir_all(&root).ok();
 }
@@ -214,18 +214,64 @@ fn test_walk_finds_worktree_gitfile() {
     let sub = root.join("a");
     fs::create_dir_all(&sub).unwrap();
     fs::write(root.join(".git"), "gitdir: /elsewhere/.git/worktrees/x\n").unwrap();
-    let found = walk_to_workspace_root(&sub);
+    let found = nearest_marked_root(&dunce::canonicalize(&sub).unwrap(), None);
     assert_eq!(found, Some(dunce::canonicalize(&root).unwrap()));
     fs::remove_dir_all(&root).ok();
 }
 
-/// The home directory and the filesystem root are never a workspace.
+/// A directory with no repository or manifest marker is still the workspace:
+/// a session started in a plain, uninitialized project dir confines itself to
+/// that dir instead of an isolated tempdir.
+#[test]
+fn test_plain_dir_is_workspace() {
+    let dir = temp_dir("plain");
+    let home = temp_dir("plain-home");
+    let canonical = dunce::canonicalize(&dir).unwrap();
+    let found = workspace_containing(&dir, Some(&home));
+    assert_eq!(found, Some(canonical));
+    fs::remove_dir_all(&dir).ok();
+    fs::remove_dir_all(&home).ok();
+}
+
+/// An unknown home cannot be told apart from the launch directory, so a
+/// markerless launch stays with the isolated tempdir instead of widening the
+/// sandbox to whatever tree the process was started in.
+#[test]
+fn test_unknown_home_refuses() {
+    let dir = temp_dir("home-unknown");
+    assert_eq!(workspace_containing(&dir, None), None);
+    fs::remove_dir_all(&dir).ok();
+}
+
+/// A repository at the home directory does not capture a nearer project dir:
+/// dotfiles tracked at home must not make a session started below it treat
+/// the home directory as its workspace.
+#[test]
+fn test_home_git_ignored() {
+    let home = temp_dir("home-repo");
+    fs::create_dir_all(home.join(".git")).unwrap();
+    let project = home.join("scratch/demo");
+    fs::create_dir_all(&project).unwrap();
+    let canonical = dunce::canonicalize(&project).unwrap();
+    let found = workspace_containing(&project, Some(&home));
+    assert_eq!(
+        found,
+        Some(canonical),
+        "the launch dir stays the workspace, got {found:?}"
+    );
+    fs::remove_dir_all(&home).ok();
+}
+
+/// The predicate and the fallback both refuse the home directory and the
+/// filesystem root as a workspace, while a project below home stays valid.
 #[test]
 fn test_home_and_root_refused() {
     assert!(is_home_or_root(Path::new("/"), None));
-    let home = temp_dir("home");
+    let home = temp_dir("home-frontier");
     assert!(is_home_or_root(&home, Some(&home)));
     let project = home.join("project");
     assert!(!is_home_or_root(&project, Some(&home)));
-    drop(fs::remove_dir_all(&home));
+    assert_eq!(workspace_containing(&home, Some(&home)), None);
+    assert_eq!(workspace_containing(Path::new("/"), None), None);
+    fs::remove_dir_all(&home).ok();
 }

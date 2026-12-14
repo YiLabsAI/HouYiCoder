@@ -9,13 +9,10 @@
 
 use houyicoder_api::path::home_directory;
 use houyicoder_config::AppPaths;
+use houyicoder_platform::host::fs::same_volume;
 use std::env::current_dir;
 use std::env::var;
-#[cfg(unix)]
-use std::fs::metadata;
 use std::fs::read_to_string;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The workspace override decision: the first non-empty raw value wins and is
@@ -38,35 +35,50 @@ fn override_workspace(project: Option<&str>, env_value: Option<&str>) -> Option<
 /// lands in the repo (and can see + edit the code it is developing), never in
 /// the inherited home dir. Order: an explicit project override (set by the
 /// CLI --project flag), then HOUYICODER_PROJECT, then walk up from the
-/// current dir for a Cargo.toml workspace root. Returns None when no manifest
-/// is found and no override is set — the caller degrades to a tempdir session
-/// with a notice. The environment read is a thin shell around the pure
-/// decision above, which is where the testable logic lives.
+/// current dir for a repository or Cargo manifest, then the current dir
+/// itself. Returns None when the current dir cannot be resolved (for example,
+/// it was deleted), when the user home is unknown and no marker was found, or
+/// when the dir is the user home or a filesystem root — the caller degrades to
+/// a tempdir session with a notice. The environment read is a thin shell
+/// around the pure decision in workspace_containing, where the testable logic
+/// lives.
 pub fn resolve_project_workspace(project: Option<String>) -> Option<PathBuf> {
     const ENV_PROJECT: &str = houyicoder_config::ENV_HOUYICODER_PROJECT;
     if let Some(ws) = override_workspace(project.as_deref(), var(ENV_PROJECT).ok().as_deref()) {
         return Some(ws);
     }
     let start = current_dir().ok()?;
-    walk_to_workspace_root(&start)
+    workspace_containing(&start, home_directory().as_deref())
 }
 
-/// Walk up from start; return the nearest directory that marks a workspace,
-/// skipping the user home and the filesystem root.
+/// The workspace a session started at start belongs to: the nearest marked
+/// ancestor, else start itself unless it is the user home or a filesystem
+/// root, which a session must not widen to.
+fn workspace_containing(start: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let start = dunce::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+    if let Some(marked) = nearest_marked_root(&start, home) {
+        return Some(marked);
+    }
+    // An unknown home cannot be told apart from the launch directory, and
+    // accepting it would widen the sandbox to a whole home tree. Stay with
+    // the isolated tempdir, which is what a markerless launch did before.
+    let home = Some(home?);
+    (!is_home_or_root(&start, home)).then_some(start)
+}
+
+/// Walk up from a canonical start; return the nearest directory that marks a
+/// workspace, skipping the user home and the filesystem root.
 ///
 /// A Git repository (a .git directory or a linked worktree .git file) is the
 /// strongest marker, then a Cargo workspace manifest ([workspace] in
-/// Cargo.toml), then any Cargo.toml, then None so the caller falls back to the
-/// current directory. The home and root are skipped per candidate, so a nearer
-/// project still resolves when an outer ancestor is the user home.
-pub fn walk_to_workspace_root(start: &Path) -> Option<PathBuf> {
+/// Cargo.toml), then any Cargo.toml, then None. The home and root are
+/// skipped per candidate, so a nearer project still resolves when an outer
+/// ancestor is the user home.
+fn nearest_marked_root(start: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let mut git_root: Option<PathBuf> = None;
     let mut workspace_root: Option<PathBuf> = None;
     let mut any_root: Option<PathBuf> = None;
-    let home = home_directory();
-    let mut dir: Option<PathBuf> = dunce::canonicalize(start)
-        .ok()
-        .or_else(|| Some(start.into()));
+    let mut dir: Option<PathBuf> = Some(start.to_path_buf());
     while let Some(d) = dir {
         let git = d.join(".git");
         if git_root.is_none() && (git.is_dir() || git.is_file()) {
@@ -88,7 +100,7 @@ pub fn walk_to_workspace_root(start: &Path) -> Option<PathBuf> {
     [git_root, workspace_root, any_root]
         .into_iter()
         .flatten()
-        .find(|candidate| !is_home_or_root(candidate, home.as_deref()))
+        .find(|candidate| !is_home_or_root(candidate, home))
 }
 
 /// Whether a path is the user home or the filesystem root, which a session
@@ -105,9 +117,11 @@ fn is_home_or_root(path: &Path, home: Option<&Path>) -> bool {
     path == home
 }
 
-/// The fallback when no manifest qualified: the canonicalized current dir, so
-/// a non-project dir's sessions match across symlinked paths (macOS /tmp vs
-/// /private/tmp), not just the manifest case.
+/// The fallback for a launch dir that resolved to no workspace because it is
+/// the user home or a filesystem root: the canonicalized current dir, so a
+/// session's recorded cwd matches across symlinked paths (macOS /tmp vs
+/// /private/tmp). A cwd that cannot be resolved has no directory to
+/// canonicalize and yields None here.
 fn cwd_fallback() -> Option<PathBuf> {
     current_dir()
         .ok()
@@ -115,8 +129,9 @@ fn cwd_fallback() -> Option<PathBuf> {
 }
 
 /// The canonical workspace path a session's descriptor cwd should record + the
-/// value --continue converges on. resolve_project_workspace when a manifest
-/// is found (already canonicalized), else the canonicalized current dir.
+/// value --continue converges on. resolve_project_workspace when it resolves
+/// a workspace, else the canonicalized current dir for the home and root
+/// cases. A cwd that cannot be resolved yields an empty value.
 pub fn workspace_cwd(project: Option<String>) -> String {
     resolve_project_workspace(project)
         .or_else(cwd_fallback)
@@ -151,40 +166,11 @@ pub fn snapshot_store_root_with_home(workspace: &Path, home: Option<&Path>) -> P
         })
         .or_else(|| home_directory().map(|home| home.join(".houyicoder")))
         .map(|cfg| cfg.join("snapshots"))
-        .filter(|dir| same_filesystem(workspace, dir));
+        .filter(|dir| same_volume(workspace, dir));
     match home_store {
         Some(dir) => dir.join(workspace_slug(workspace)),
         None => workspace.join(".houyicoder").join("snapshots"),
     }
-}
-
-/// Whether two paths live on the same filesystem. A missing path is measured
-/// through its nearest existing ancestor, so a store directory that has not
-/// been created yet is judged by the volume it would land on. An unresolvable
-/// path answers no, so the caller falls back to the location that is
-/// guaranteed to work.
-#[cfg(unix)]
-fn same_filesystem(a: &Path, b: &Path) -> bool {
-    match (filesystem_of(a), filesystem_of(b)) {
-        (Some(dev_a), Some(dev_b)) => dev_a == dev_b,
-        _ => false,
-    }
-}
-
-#[cfg(unix)]
-fn filesystem_of(path: &Path) -> Option<u64> {
-    let mut cursor = path;
-    loop {
-        if let Ok(meta) = metadata(cursor) {
-            return Some(meta.dev());
-        }
-        cursor = cursor.parent()?;
-    }
-}
-
-#[cfg(not(unix))]
-fn same_filesystem(_a: &Path, _b: &Path) -> bool {
-    false
 }
 
 /// A filesystem-safe, stable directory name for one workspace: its own name
@@ -240,6 +226,10 @@ pub fn session_log_root() -> PathBuf {
         },
     }
 }
+
+mod workspace_exclude;
+
+pub use workspace_exclude::exclude_local_state;
 
 #[cfg(test)]
 mod tests;

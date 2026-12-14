@@ -47,11 +47,6 @@ fn test_pane_lists_worktrees() {
         "at least one worktree row with a branch bracket should render:\n{}",
         s.output()
     );
-    assert!(
-        !s.output().contains("no project root"),
-        "running in a git repo, the no-root fallback must not fire:\n{}",
-        s.output()
-    );
     drop(s);
 }
 

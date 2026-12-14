@@ -101,7 +101,7 @@ use houyicoder_core::agent::build_hook_fire;
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
 use houyicoder_core::agent::multi_agent::registry::AgentRegistry;
 pub use paths::{
-    resolve_project_workspace, session_log_root, walk_to_workspace_root, workspace_cwd,
+    exclude_local_state, resolve_project_workspace, session_log_root, workspace_cwd,
 };
 
 /// Give up on a capability, and say so, returning the absence as None.

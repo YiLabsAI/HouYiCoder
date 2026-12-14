@@ -1,11 +1,16 @@
 //! The lexical guard, the temp name, and the retry schedule, over the inputs
 //! the transaction sees.
 
+#[cfg(unix)]
+use std::path::Path;
 use std::time::Duration;
 
 #[cfg(not(target_os = "windows"))]
 use std::{env::temp_dir, fs, process::id};
+#[cfg(windows)]
+use std::{env::temp_dir, process::id};
 
+use super::same_volume;
 use super::{
     FileIdentity, LexicalRejection, backoff_schedule, reject, temp_name_for, translate_posix_drive,
 };
@@ -334,4 +339,22 @@ fn test_failed_replace_cleans_temp() {
         .collect();
     assert!(leftover.is_empty(), "no temp file is left on failure");
     fs::remove_dir_all(&dir).ok();
+}
+
+/// A directory and a not-yet-created child share the volume of the nearest
+/// ancestor that exists.
+#[cfg(windows)]
+#[test]
+fn test_volume_through_missing_child() {
+    let dir = temp_dir().join(format!("houyi-volume-{}", id()));
+    let nested = dir.join("a").join("b");
+    assert!(same_volume(&dir, &nested));
+}
+
+/// A path with no existing ancestor anywhere above it is judged as a
+/// different volume, so the caller keeps its guaranteed location.
+#[cfg(unix)]
+#[test]
+fn test_volume_without_ancestor() {
+    assert!(!same_volume(Path::new(""), Path::new("")));
 }
