@@ -188,12 +188,12 @@ impl LocalFileBackend {
         let path = self.block_path(hash);
         let mut file = File::open(&path).map_err(open_error)?;
         let meta = file.metadata().map_err(|_| ContextError::Io)?;
-        let stamp = BlockStamp {
+        let fingerprint = BlockFingerprint {
             len: meta.len(),
             modified: meta.modified().ok(),
         };
-        self.verify_block(hash, &mut file, stamp)?;
-        let total = stamp.len;
+        self.verify_block(hash, &mut file, fingerprint)?;
+        let total = fingerprint.len;
         let start = offset.min(total);
         let wanted = usize::try_from(total - start)
             .unwrap_or(usize::MAX)
@@ -219,9 +219,9 @@ impl LocalFileBackend {
         &self,
         hash: &BlockHash,
         file: &mut File,
-        stamp: BlockStamp,
+        fingerprint: BlockFingerprint,
     ) -> Result<(), ContextError> {
-        if self.remembered_block(hash, &stamp) {
+        if self.remembered_block(hash, &fingerprint) {
             return Ok(());
         }
         file.seek(SeekFrom::Start(0))
@@ -233,21 +233,21 @@ impl LocalFileBackend {
                 hash.0, actual.0
             )));
         }
-        self.remember_block(hash, stamp);
+        self.remember_block(hash, fingerprint);
         Ok(())
     }
 
     /// Whether this process already confirmed the block under this identity.
-    fn remembered_block(&self, hash: &BlockHash, stamp: &BlockStamp) -> bool {
+    fn remembered_block(&self, hash: &BlockHash, fingerprint: &BlockFingerprint) -> bool {
         let verified = self
             .verified_blocks
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        verified.get(hash) == Some(stamp)
+        verified.get(hash) == Some(fingerprint)
     }
 
     /// Record a block identity this process has confirmed.
-    fn remember_block(&self, hash: &BlockHash, stamp: BlockStamp) {
+    fn remember_block(&self, hash: &BlockHash, fingerprint: BlockFingerprint) {
         let mut verified = self
             .verified_blocks
             .lock()
@@ -257,7 +257,7 @@ impl LocalFileBackend {
         if verified.len() >= VERIFIED_BLOCKS_REMEMBERED {
             verified.clear();
         }
-        verified.insert(hash.clone(), stamp);
+        verified.insert(hash.clone(), fingerprint);
     }
 }
 
@@ -270,7 +270,7 @@ const VERIFIED_BLOCKS_REMEMBERED: usize = 4096;
 /// by atomic rename, so a rewrite publishes a new file with a new time, and a
 /// new size when the content differs in length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct BlockStamp {
+pub(super) struct BlockFingerprint {
     /// Stored length.
     len: u64,
     /// Last modification time, absent when the platform does not report one.

@@ -268,7 +268,7 @@ fn collect_configured_specs(
     all_specs
 }
 
-type FileStamp = (PathBuf, Option<(SystemTime, u64)>);
+type FileFingerprint = (PathBuf, Option<(SystemTime, u64)>);
 
 /// Tracks the active working directory and settings file timestamps so
 /// configured hooks reload on the spot when entering a worktree or laying down
@@ -278,7 +278,7 @@ pub(super) struct ConfigHookReloader {
     launcher: Arc<dyn ProcessLauncher>,
     fallback_cwd: Option<PathBuf>,
     runner_cwd: Mutex<Option<Arc<RwLock<PathBuf>>>>,
-    snapshot: Mutex<Option<(Option<PathBuf>, Vec<FileStamp>)>>,
+    snapshot: Mutex<Option<(Option<PathBuf>, Vec<FileFingerprint>)>>,
 }
 
 impl ConfigHookReloader {
@@ -314,7 +314,7 @@ impl ConfigHookReloader {
         self.fallback_cwd.clone()
     }
 
-    fn read_stamps(workspace: Option<&Path>) -> Vec<FileStamp> {
+    fn read_stamps(workspace: Option<&Path>) -> Vec<FileFingerprint> {
         candidate_settings_files(workspace)
             .into_iter()
             .map(|path| {

@@ -13,7 +13,7 @@ use super::super::cleanup::clear_pending;
 use super::super::cleanup::lookup_pending;
 use super::super::cleanup::remove_tree;
 use super::super::cleanup::write_pending;
-use super::super::identify::TargetStamp;
+use super::super::identify::TargetFingerprint;
 use super::super::identify::WorktreeRole;
 use super::super::identify::WorktreeTarget;
 use super::super::identify::listed_in_git;
@@ -130,7 +130,7 @@ fn remove_clean_foreign(repo_root: &Path, target: &WorktreeTarget) -> Result<(),
     }
     let lease = WorktreeLease::acquire_for(&repo_root, target)?;
     let removed = (|| {
-        let stamp = TargetStamp::read(target.path())?;
+        let fingerprint = TargetFingerprint::read(target.path())?;
         let changes = read_changes(target.path())?;
         if !changes.is_clean() {
             return Err(WorktreeError::Dirty {
@@ -160,12 +160,12 @@ fn remove_clean_foreign(repo_root: &Path, target: &WorktreeTarget) -> Result<(),
         run_git(&repo_root, &["worktree", "remove", &path_text])?;
         match target.path().try_exists() {
             Ok(false) => Ok(()),
-            Ok(true) => {
-                remove_tree(target.path(), stamp).map_err(|reason| WorktreeError::CleanupPending {
+            Ok(true) => remove_tree(target.path(), fingerprint).map_err(|reason| {
+                WorktreeError::CleanupPending {
                     path: target.path().to_path_buf(),
                     reason,
-                })
-            }
+                }
+            }),
             Err(error) => Err(WorktreeError::CleanupPending {
                 path: target.path().to_path_buf(),
                 reason: format!(
@@ -258,7 +258,7 @@ fn remove_foreign_verified(
     // The numbers naming the directory are read before the checks and compared
     // again right before the walk deletes, so a directory replaced in between
     // is reported rather than deleted.
-    let stamp = TargetStamp::read(path)?;
+    let fingerprint = TargetFingerprint::read(path)?;
     // The confirmed preview is compared here, at the last point before Git is
     // asked, so a tree that moved since the preview is reported as changed
     // instead of being removed.
@@ -269,8 +269,8 @@ fn remove_foreign_verified(
             slug: target.name(),
         });
     }
-    if let Some(stamp) = stamp
-        && let Err(reason) = stamp.verify(path)
+    if let Some(fingerprint) = fingerprint
+        && let Err(reason) = fingerprint.verify(path)
     {
         return Err(WorktreeError::Identity {
             path: path.to_path_buf(),
@@ -285,10 +285,12 @@ fn remove_foreign_verified(
     // that fails names the directory and leaves it whole.
     match path.try_exists() {
         Ok(false) => Ok(()),
-        Ok(true) => remove_tree(path, stamp).map_err(|reason| WorktreeError::CleanupPending {
-            path: path.to_path_buf(),
-            reason,
-        }),
+        Ok(true) => {
+            remove_tree(path, fingerprint).map_err(|reason| WorktreeError::CleanupPending {
+                path: path.to_path_buf(),
+                reason,
+            })
+        }
         Err(error) => Err(WorktreeError::CleanupPending {
             path: path.to_path_buf(),
             reason: format!(
@@ -419,7 +421,7 @@ fn remove_verified(
     // after them, and compared again right before Git is asked. Read after,
     // they would only describe whatever sits there by then, which is the one
     // thing the checks did not agree to.
-    let stamp = TargetStamp::read(&worktree_path_for(repo_root, slug))?;
+    let fingerprint = TargetFingerprint::read(&worktree_path_for(repo_root, slug))?;
     let identity = resolve_identity(repo_root, slug, record.branch())?;
     // Removal already refuses a locked tree through Git's own caution. Saying
     // so here names the reason instead of leaving a Git message about a
@@ -434,8 +436,8 @@ fn remove_verified(
     let path_text = path.to_string_lossy().into_owned();
     let mut args: Vec<&str> = force.remove_args();
     args.push(&path_text);
-    if let Some(stamp) = stamp
-        && let Err(reason) = stamp.verify(&path)
+    if let Some(fingerprint) = fingerprint
+        && let Err(reason) = fingerprint.verify(&path)
     {
         return Err(WorktreeError::Identity { path, reason });
     }
@@ -461,7 +463,7 @@ fn remove_verified(
     // is one no later attempt knows how to finish.
     write_pending(
         repo_root,
-        &PendingCleanup::new(slug, &path, stamp, force.intent()),
+        &PendingCleanup::new(slug, &path, fingerprint, force.intent()),
     )?;
     run_git(repo_root, &args)?;
     // A stat error is not the directory being gone: the branch is deleted and
@@ -475,7 +477,7 @@ fn remove_verified(
             // finishes it now. The walk compares the numbers read at the start
             // again before it deletes anything, so a directory replaced in
             // between is reported rather than deleted.
-            if let Err(reason) = remove_tree(&path, stamp) {
+            if let Err(reason) = remove_tree(&path, fingerprint) {
                 return Err(WorktreeError::CleanupPending { path, reason });
             }
         }
@@ -576,7 +578,7 @@ fn finish_pending(
             ),
         });
     }
-    if let Err(reason) = remove_tree(&resolved, pending.stamp()) {
+    if let Err(reason) = remove_tree(&resolved, pending.fingerprint()) {
         return Err(WorktreeError::CleanupPending {
             path: resolved,
             reason,

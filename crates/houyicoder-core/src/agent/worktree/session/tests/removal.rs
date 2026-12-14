@@ -18,7 +18,7 @@ use super::make_repo;
 use crate::agent::worktree::cleanup::{
     PendingCleanup, RemovalIntent, lookup_pending, write_pending,
 };
-use crate::agent::worktree::identify::TargetStamp;
+use crate::agent::worktree::identify::TargetFingerprint;
 use crate::agent::worktree::identify::resolve_target;
 use crate::agent::worktree::preview::preview_remove_worktree;
 use crate::agent::worktree::preview::preview_target;
@@ -38,7 +38,7 @@ fn leftover(tag: &str, slug: &str) -> (PathBuf, PathBuf) {
     write_managed_worktree(&repo, &ManagedWorktree::new(slug, None)).expect("creation record");
     run_git(&repo, &["branch", &worktree_branch_name(slug)]).expect("branch");
     let resolved = dunce::canonicalize(&path).expect("resolve the leftover");
-    let stamp = TargetStamp::read(&resolved).expect("read the stamp");
+    let stamp = TargetFingerprint::read(&resolved).expect("read the stamp");
     write_pending(
         &repo,
         &PendingCleanup::new(slug, &resolved, stamp, RemovalIntent::Conservative),

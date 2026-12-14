@@ -32,7 +32,7 @@ use tokio::sync::oneshot::{Sender, channel};
 use tokio::task::JoinHandle;
 
 use super::bus_announce::{announce_spawn, close_child_inbox};
-use super::drive::{ParentContact, drive_child_to_terminal};
+use super::drive::{ParentApprovalChannel, drive_child_to_terminal};
 use super::fire_subagent_start;
 use super::provenance::record_provenance;
 use super::{ChildReservation, ChildWatch, MultiAgentRuntime, RunningChildren};
@@ -89,7 +89,7 @@ use request::{ChildRunSpec, build_spawn_request, map_registry_err, map_spawn_err
 /// is still the ceiling's ending, because the bus already committed to timed
 /// out; the panic is noted in the summary rather than replacing the cause that
 /// provoked it.
-fn reconcile_cut_ending(
+fn reconcile_cut_outcome(
     cut: Option<CutReason>,
     panicked: bool,
     child_str: &str,
@@ -147,7 +147,7 @@ pub(super) async fn finalize_child(
         child_sid,
         task,
         cancel_token,
-        ParentContact {
+        ParentApprovalChannel {
             bus: bus.clone(),
             pending_permissions: Arc::clone(&runtime.pending_permissions),
         },
@@ -177,7 +177,7 @@ pub(super) async fn finalize_child(
         handle.runner.wrap_up_event_id(),
         &child_tail,
     );
-    let (status, summary) = reconcile_cut_ending(
+    let (status, summary) = reconcile_cut_outcome(
         recorded.clone(),
         panicked,
         &child_str,

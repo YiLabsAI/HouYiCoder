@@ -553,7 +553,7 @@ impl Runner {
                             acc.record(billed);
                         }
                     }
-                    if let Some(ended) = self.silent_ending(called.silent, turn, &usage) {
+                    if let Some(ended) = self.silent_outcome(called.silent, turn, &usage) {
                         return Ok(ended);
                     }
                     let response = match called.response {
@@ -620,7 +620,7 @@ impl Runner {
     /// needs saying. It stops before the epilogue a spoken reply pays for: no
     /// unfinished-work nudge, no answer check, and no memory pass over a turn
     /// that changed nothing. None when the call was not silent.
-    fn silent_ending(&self, silent: bool, turn: u32, usage: &Usage) -> Option<RunResult> {
+    fn silent_outcome(&self, silent: bool, turn: u32, usage: &Usage) -> Option<RunResult> {
         if !silent {
             return None;
         }

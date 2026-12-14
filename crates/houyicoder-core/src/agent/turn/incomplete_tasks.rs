@@ -17,7 +17,7 @@ mod tests;
 /// user input before allowing the turn to end.
 pub(crate) const MAX_TODO_CONTINUATIONS: usize = 3;
 
-const NUDGE_PREFIX: &str = "Note: Your task list still has ";
+const HINT_PREFIX: &str = "Note: Your task list still has ";
 
 /// Check whether a final output should be intercepted because incomplete tasks
 /// remain on the active checklist.
@@ -53,7 +53,7 @@ pub(crate) fn check_incomplete_tasks(events: &[SessionLogEntry]) -> Option<Strin
         String::new()
     };
     Some(format!(
-        "{NUDGE_PREFIX}{} incomplete item(s): {preview}{more}. \
+        "{HINT_PREFIX}{} incomplete item(s): {preview}{more}. \
          Do not stop for a mid-task status report or ask whether to continue — \
          proceed directly with the next pending item using your tools. If all \
          requested work is genuinely finished or blocked on a required user \
@@ -68,7 +68,7 @@ fn nudges_since_progress(turn_events: &[SessionLogEntry]) -> usize {
     let mut count = 0;
     for entry in turn_events.iter().rev() {
         match &entry.event {
-            SessionEvent::MetaUser { text } if text.starts_with(NUDGE_PREFIX) => {
+            SessionEvent::MetaUser { text } if text.starts_with(HINT_PREFIX) => {
                 count += 1;
             }
             SessionEvent::UserInput { .. }

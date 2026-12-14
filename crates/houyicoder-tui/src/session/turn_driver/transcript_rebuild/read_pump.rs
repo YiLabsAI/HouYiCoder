@@ -20,7 +20,7 @@ use crate::app::wake::ui_wake;
 use crate::composition::shared_runtime;
 use crate::session::turn_driver::history_read::{LookbackFrom, OVERLAP_FRONT_ROWS, ReadJob};
 use crate::transcript::history_state::{
-    HistoryReadOutcome, HistoryReadPoll, HistoryStamp, PendingHistoryRead,
+    HistoryFingerprint, HistoryReadOutcome, HistoryReadPoll, PendingHistoryRead,
 };
 use crate::transcript::row_id::RowId;
 use crate::transcript::scroll::RowRelease;
@@ -112,7 +112,7 @@ impl App {
         // slot for the length of the walk: an invalidation before that point
         // stops the worker but cannot take the slot back from it.
         let history_reads = &mut self.sessions.current.history_reads;
-        let stamp = HistoryStamp::new(dispatch_front, dispatch_disk_front, lookback);
+        let stamp = HistoryFingerprint::new(dispatch_front, dispatch_disk_front, lookback);
         let lease = history_reads.dispatch(stamp, rx);
         shared_runtime().spawn_blocking(move || {
             job.run_and_send(tx, lease.stop());

@@ -195,7 +195,7 @@ impl EventHandler<RunLifecycleEvent> for ChildStatusPublisher {
                             timed_out_summary(reason, &self.child.agent_id, &partial),
                         )
                     }
-                    None => (reported_ending(status), summary),
+                    None => (reported_outcome(status), summary),
                 };
                 let message = BusMessage::Completed {
                     child,
@@ -230,7 +230,7 @@ pub fn timed_out_summary(reason: &CutReason, child_id: &str, partial: &str) -> S
 }
 
 /// The ending readers are told a child reached, from the engine's outcome.
-fn reported_ending(status: RunCompletionStatus) -> CompletionStatus {
+fn reported_outcome(status: RunCompletionStatus) -> CompletionStatus {
     match status {
         RunCompletionStatus::Completed | RunCompletionStatus::HandedOff => {
             CompletionStatus::Completed

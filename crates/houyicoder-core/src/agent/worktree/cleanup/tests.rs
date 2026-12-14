@@ -93,15 +93,15 @@ fn test_remove_tree_refuses_replaced() {
     let base = scratch("replaced");
     let tree = base.join("tree");
     fs::create_dir_all(tree.join("nested")).expect("nested dir");
-    let stamp = TargetStamp::read(&tree)
-        .expect("read the stamp")
+    let fingerprint = TargetFingerprint::read(&tree)
+        .expect("read the fingerprint")
         .expect("the tree is there");
     fs::rename(&tree, base.join("moved")).expect("move the directory away");
     fs::create_dir_all(&tree).expect("a new directory in its place");
     fs::write(tree.join("keep.txt"), "keep").expect("a file in the replacement");
 
     assert!(
-        remove_tree(&tree, Some(stamp)).is_err(),
+        remove_tree(&tree, Some(fingerprint)).is_err(),
         "the replacement is refused"
     );
     assert!(
@@ -196,7 +196,7 @@ fn test_old_record_stays_conservative() {
     fs::create_dir_all(path.parent().expect("state dir")).expect("state dir");
     fs::write(
         &path,
-        r#"{"schema":1,"slug":"legacy","path":"/left","stamp":null}"#,
+        r#"{"schema":1,"slug":"legacy","path":"/left","fingerprint":null}"#,
     )
     .expect("write a record from an earlier version");
 

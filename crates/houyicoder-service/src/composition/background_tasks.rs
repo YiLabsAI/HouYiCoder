@@ -110,7 +110,7 @@ enum Ending {
 /// stored output address it published. The list, the message to the model,
 /// and the notification read one report rather than each rebuilding the
 /// same fields from the ending.
-struct EndingReport {
+struct CommandReport {
     status: BackgroundTaskStatus,
     exit_code: Option<i32>,
     error: Option<String>,
@@ -119,7 +119,7 @@ struct EndingReport {
     capture: Option<Value>,
 }
 
-impl EndingReport {
+impl CommandReport {
     fn of(command: &str, ending: Ending) -> Self {
         match ending {
             Ending::Killed => Self {
@@ -489,7 +489,7 @@ async fn finish_run(
         completion = completion => Ending::Completed(completion),
         _ = cancel.cancelled() => Ending::Killed,
     };
-    let report = EndingReport::of(&command, outcome);
+    let report = CommandReport::of(&command, outcome);
     let status = report.status.clone();
     let killed = status == BackgroundTaskStatus::Killed;
     let exit_code = report.exit_code;
@@ -598,7 +598,7 @@ fn prune_finished(table: &mut TaskTable) {
 fn notification_text(
     id: BackgroundTaskId,
     command: &str,
-    report: &EndingReport,
+    report: &CommandReport,
     tail: &[String],
 ) -> String {
     let mut text = format!(

@@ -77,7 +77,7 @@ pub struct LocalFileBackend {
     /// block against its address means hashing it whole, which a windowed read
     /// cannot afford per page; this remembers the check so later windows of
     /// the same unchanged file skip it.
-    verified_blocks: Mutex<HashMap<BlockHash, blocks::BlockStamp>>,
+    verified_blocks: Mutex<HashMap<BlockHash, blocks::BlockFingerprint>>,
 }
 
 impl LocalFileBackend {

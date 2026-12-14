@@ -2,7 +2,7 @@ use super::*;
 use crate::records::TranscriptLine;
 use crate::row_id::RowId;
 use crate::state::history_read::HistoryReadPoll;
-use crate::state::history_read::{HistoryReads, HistoryStamp};
+use crate::state::history_read::{HistoryFingerprint, HistoryReads};
 use crate::state::transcript::DiskFront;
 use crate::transcript::snapshot::ScanProgress;
 use crate::transcript::snapshot::{NoTranscriptSnapshot, ReadError, SnapshotLoad, WindowLoad};
@@ -273,7 +273,7 @@ fn test_invalidate_stops_walk() {
     let lease = reads
         .lock()
         .expect("the owner is not poisoned")
-        .dispatch(HistoryStamp::new(0, DiskFront::Unloaded, None), rx);
+        .dispatch(HistoryFingerprint::new(0, DiskFront::Unloaded, None), rx);
 
     let job = ReadJob::Tail {
         source: snapshot,
@@ -302,7 +302,7 @@ fn test_walk_reaches_start() {
     let lease = reads
         .lock()
         .expect("the owner is not poisoned")
-        .dispatch(HistoryStamp::new(0, DiskFront::Unloaded, None), rx);
+        .dispatch(HistoryFingerprint::new(0, DiskFront::Unloaded, None), rx);
 
     let job = ReadJob::Tail {
         source: snapshot,
@@ -676,7 +676,7 @@ fn injected_read(
     let lease = reads
         .lock()
         .expect("the owner is not poisoned")
-        .dispatch(HistoryStamp::new(0, DiskFront::Unloaded, None), rx);
+        .dispatch(HistoryFingerprint::new(0, DiskFront::Unloaded, None), rx);
     job(source).run_and_send(tx, lease.stop());
     // The send already happened; the poll finds it ready.
     let pending = reads
@@ -876,7 +876,7 @@ fn test_lookback_reports_budget() {
     let snapshot: Arc<dyn TranscriptSnapshot> = source.clone();
     let (tx, rx) = mpsc::channel::<HistoryReadOutcome>();
     let lease = reads.lock().expect("the owner is not poisoned").dispatch(
-        HistoryStamp::new(0, DiskFront::Unloaded, Some(RowId::from("e9"))),
+        HistoryFingerprint::new(0, DiskFront::Unloaded, Some(RowId::from("e9"))),
         rx,
     );
     let job = ReadJob::Lookback {
@@ -915,7 +915,7 @@ fn test_lookback_stops_when_invalidated() {
     let snapshot: Arc<dyn TranscriptSnapshot> = source.clone();
     let (_tx, rx) = mpsc::channel::<HistoryReadOutcome>();
     let lease = reads.lock().expect("the owner is not poisoned").dispatch(
-        HistoryStamp::new(0, DiskFront::Unloaded, Some(RowId::from("e9"))),
+        HistoryFingerprint::new(0, DiskFront::Unloaded, Some(RowId::from("e9"))),
         rx,
     );
     let job = ReadJob::Lookback {

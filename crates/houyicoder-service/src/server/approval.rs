@@ -55,7 +55,7 @@ impl Server {
         delegation: Option<DelegationSource>,
     ) -> Result<EngineApprovalDecision, ProtocolError> {
         let planned = self.consent().plan_ask(approval, delegation);
-        let ask_id = self.mint_req_id();
+        let ask_id = self.next_request_id();
         let ask = ServerRequestEnvelope::new(
             ask_id,
             ServerRequestPayload::Permission(build_approval_request(

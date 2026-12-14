@@ -114,7 +114,7 @@ impl ConsolidationLock {
         if let Some(parent) = self.path.parent() {
             drop(create_dir_all(parent));
         }
-        let prior_stamp = self.last_consolidated_at();
+        let prior_fingerprint = self.last_consolidated_at();
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -124,7 +124,7 @@ impl ConsolidationLock {
         file.try_lock().ok()?;
         Some(ConsolidationGuard {
             file,
-            prior_stamp,
+            prior_fingerprint,
             stamped: false,
         })
     }
@@ -142,7 +142,7 @@ pub(crate) struct ConsolidationGuard {
     /// refused on some platforms.
     file: File,
     /// The last-success stamp before the claim.
-    prior_stamp: u64,
+    prior_fingerprint: u64,
     /// Whether this claim completed a full dream and stamped its success.
     stamped: bool,
 }
@@ -151,7 +151,7 @@ impl ConsolidationGuard {
     /// Stamp a completed full consolidation so the interval gate measures
     /// from the last success.
     pub(crate) fn record_consolidation(&mut self) {
-        match self.stamp() {
+        match self.fingerprint() {
             Ok(()) => self.stamped = true,
             Err(e) => {
                 let msg = format!("consolidation stamp failed: {e}");
@@ -160,7 +160,7 @@ impl ConsolidationGuard {
         }
     }
 
-    fn stamp(&self) -> io::Result<()> {
+    fn fingerprint(&self) -> io::Result<()> {
         self.file.set_len(0)?;
         let mut file = &self.file;
         file.write_all(id().to_string().as_bytes())?;
@@ -171,8 +171,8 @@ impl ConsolidationGuard {
 impl Drop for ConsolidationGuard {
     fn drop(&mut self) {
         if !self.stamped {
-            let times =
-                FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(self.prior_stamp));
+            let times = FileTimes::new()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(self.prior_fingerprint));
             if let Err(e) = self.file.set_times(times) {
                 let msg = format!("consolidation stamp restore failed: {e}");
                 tracing::warn!("{msg}");

@@ -11,7 +11,7 @@ use crate::row_id::RowId;
 use crate::rows::snapshot::SnapshotRows;
 use crate::state::Pane;
 use crate::state::Screen;
-use crate::state::history_read::{HistoryReadOutcome, HistoryStamp};
+use crate::state::history_read::{HistoryFingerprint, HistoryReadOutcome};
 use crate::state::transcript::DiskFront;
 use crate::test_harness::{render_text, test_handoff};
 use crate::todo_view::{TodoStatus, TodoView};
@@ -138,7 +138,7 @@ fn test_switch_drops_pending_read() {
         .sessions
         .current
         .history_reads
-        .dispatch(HistoryStamp::new(0, DiskFront::Unloaded, None), rx);
+        .dispatch(HistoryFingerprint::new(0, DiskFront::Unloaded, None), rx);
     assert_eq!(app.sessions.current.history_reads.running(), 1);
 
     app.switch_session(test_handoff().0);

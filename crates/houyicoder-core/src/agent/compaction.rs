@@ -143,7 +143,7 @@ impl Runner {
     /// Turn-start self-heal: a Turn-level suppress (a transient failure last
     /// turn) clears so auto-compact retries this turn. Sticky survives
     /// (it clears only on a context-budget change).
-    pub(crate) fn heal_turn_start_suppression(&self) {
+    pub(crate) fn repair_turn_start_suppression(&self) {
         if self.compaction_suppression().clears_at_turn_start() {
             self.set_compaction_suppression(CompactionSuppression::None);
         }

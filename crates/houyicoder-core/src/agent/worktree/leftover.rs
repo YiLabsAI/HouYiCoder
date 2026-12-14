@@ -11,7 +11,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::cleanup::remove_tree;
-use super::identify::TargetStamp;
+use super::identify::TargetFingerprint;
 use super::identify::listed_in_git;
 use super::session::WorktreeError;
 use super::session::canonicalize;
@@ -64,7 +64,7 @@ pub fn remove_leftover(
             ),
         });
     }
-    let stamp = TargetStamp::read(&resolved)?;
+    let stamp = TargetFingerprint::read(&resolved)?;
     remove_tree(&resolved, stamp).map_err(|reason| WorktreeError::State {
         path: resolved.clone(),
         reason,

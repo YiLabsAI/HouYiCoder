@@ -46,19 +46,19 @@ fn test_publisher_sends_child_status() {
 #[test]
 fn test_completion_maps_run_outcome() {
     assert_eq!(
-        reported_ending(RunCompletionStatus::HandedOff),
+        reported_outcome(RunCompletionStatus::HandedOff),
         CompletionStatus::Completed
     );
     assert_eq!(
-        reported_ending(RunCompletionStatus::Interrupted),
+        reported_outcome(RunCompletionStatus::Interrupted),
         CompletionStatus::Killed
     );
     assert_eq!(
-        reported_ending(RunCompletionStatus::VerificationFailed),
+        reported_outcome(RunCompletionStatus::VerificationFailed),
         CompletionStatus::Failed
     );
     assert_eq!(
-        reported_ending(RunCompletionStatus::TurnLimitReached),
+        reported_outcome(RunCompletionStatus::TurnLimitReached),
         CompletionStatus::TurnLimit
     );
 }

@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde::Serialize;
 
-use super::identify::TargetStamp;
+use super::identify::TargetFingerprint;
 use super::record::pending_dir_checked;
 use super::record::pending_dir_ready;
 use super::record::pending_path;
@@ -72,7 +72,7 @@ pub(super) struct PendingCleanup {
     /// The numbers the directory had then, so a later attempt deletes only the
     /// directory this record was written for. None when there was no directory
     /// to read them from, which leaves nothing for a later attempt to prove.
-    stamp: Option<TargetStamp>,
+    fingerprint: Option<TargetFingerprint>,
     /// What the removal was allowed to do. A record written before this was
     /// kept finishes conservatively.
     #[serde(default)]
@@ -84,14 +84,14 @@ impl PendingCleanup {
     pub(super) fn new(
         slug: &str,
         path: &Path,
-        stamp: Option<TargetStamp>,
+        fingerprint: Option<TargetFingerprint>,
         intent: RemovalIntent,
     ) -> Self {
         Self {
             schema: CLEANUP_SCHEMA,
             slug: slug.to_string(),
             path: path.to_path_buf(),
-            stamp,
+            fingerprint,
             intent,
         }
     }
@@ -112,8 +112,8 @@ impl PendingCleanup {
     }
 
     /// The numbers the directory had when the record was written.
-    pub(super) fn stamp(&self) -> Option<TargetStamp> {
-        self.stamp
+    pub(super) fn fingerprint(&self) -> Option<TargetFingerprint> {
+        self.fingerprint
     }
 }
 
@@ -212,19 +212,22 @@ pub(super) fn clear_pending(repo_root: &Path, slug: &str) {
 /// the listing is followed, and a mount sharing the root's file system reports
 /// the same file system number as the root. Both need a walk that holds each
 /// directory open and descends relative to that handle, which this call does
-/// not do; the stamp and the lease bound who can reach the window at all.
+/// not do; the fingerprint and the lease bound who can reach the window at all.
 ///
-/// The stamp the caller read before its own checks is compared here, at the
+/// The fingerprint the caller read before its own checks is compared here, at the
 /// step that deletes, so a directory replaced in between is refused rather than
 /// deleted.
-pub(super) fn remove_tree(root: &Path, stamp: Option<TargetStamp>) -> Result<(), String> {
+pub(super) fn remove_tree(
+    root: &Path,
+    fingerprint: Option<TargetFingerprint>,
+) -> Result<(), String> {
     let meta =
         symlink_metadata(root).map_err(|e| format!("{} could not be read: {e}", root.display()))?;
     if !is_plain_dir(&meta) {
         return Err(format!("{} is not a directory", root.display()));
     }
-    if let Some(stamp) = stamp {
-        stamp.verify(root)?;
+    if let Some(fingerprint) = fingerprint {
+        fingerprint.verify(root)?;
     }
     let device = device_of(&meta);
     let mut pending: Vec<PathBuf> = vec![root.to_path_buf()];

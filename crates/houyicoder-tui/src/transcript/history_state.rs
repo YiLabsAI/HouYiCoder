@@ -40,7 +40,7 @@ pub(crate) enum HistoryReadOutcome {
 /// The transcript coordinates a landed read is re-checked against, in addition
 /// to the generation it was stamped with.
 #[derive(Debug)]
-pub(crate) struct HistoryStamp {
+pub(crate) struct HistoryFingerprint {
     /// The resident front at dispatch. A drain that moves it before the result
     /// lands makes the result stale.
     pub dispatch_front: usize,
@@ -55,7 +55,7 @@ pub(crate) struct HistoryStamp {
     pub lookback: Option<RowId>,
 }
 
-impl HistoryStamp {
+impl HistoryFingerprint {
     /// Stamp a dispatch with the coordinates the apply side compares against.
     pub(crate) fn new(
         dispatch_front: usize,
@@ -71,13 +71,13 @@ impl HistoryStamp {
 }
 
 /// The read on file for this transcript history.
-pub(crate) type PendingHistoryRead = PendingRead<HistoryStamp, HistoryReadOutcome>;
+pub(crate) type PendingHistoryRead = PendingRead<HistoryFingerprint, HistoryReadOutcome>;
 
 /// What a poll of that read sees.
 pub(crate) type HistoryReadPoll = ReadPoll<HistoryReadOutcome>;
 
 /// The older-row reads of one transcript history.
-pub(crate) type HistoryReads = ReadLifecycle<HistoryStamp, HistoryReadOutcome>;
+pub(crate) type HistoryReads = ReadLifecycle<HistoryFingerprint, HistoryReadOutcome>;
 
 #[cfg(test)]
 mod tests;

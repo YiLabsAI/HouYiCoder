@@ -56,7 +56,7 @@ pub(super) fn memory_provider_for(
     let auto_root = config_root.join("projects").join(&slug).join("memory");
     let provider = MarkdownMemoryProvider::new_multi(vec![user_root, project_root, auto_root])
         .with_auto_expire(toggles.auto_expire);
-    heal_memory_index(&provider);
+    repair_memory_index(&provider);
     provider
 }
 
@@ -160,7 +160,7 @@ fn build_dream_runner(
 }
 
 /// Repair a stale derived index without preventing startup.
-pub(super) fn heal_memory_index(provider: &MarkdownMemoryProvider) {
+pub(super) fn repair_memory_index(provider: &MarkdownMemoryProvider) {
     if let Err(e) = MemoryProvider::rebuild_if_stale(provider) {
         tracing::warn!("memory self-heal failed: {e}");
     }

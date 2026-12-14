@@ -121,7 +121,7 @@ fn test_model_switch_clears_sticky() {
 fn test_heal_clears_turn_level() {
     let r = runner();
     r.set_compaction_suppression(CompactionSuppression::Turn);
-    r.heal_turn_start_suppression();
+    r.repair_turn_start_suppression();
     assert_eq!(
         r.compaction_suppression(),
         CompactionSuppression::None,
@@ -129,7 +129,7 @@ fn test_heal_clears_turn_level() {
     );
 
     r.set_compaction_suppression(CompactionSuppression::Sticky);
-    r.heal_turn_start_suppression();
+    r.repair_turn_start_suppression();
     assert_eq!(
         r.compaction_suppression(),
         CompactionSuppression::Sticky,

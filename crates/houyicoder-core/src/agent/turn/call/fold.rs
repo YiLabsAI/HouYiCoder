@@ -105,12 +105,12 @@ impl Runner {
     /// scratch and hit the cap again. When the cut was reasoning only, the
     /// nudge asks it to converge instead, trimming the internal reasoning and
     /// putting the conclusion or the next call out directly.
-    pub(super) async fn append_resume_nudge(
+    pub(super) async fn append_resume_hint(
         &self,
         session: SessionId,
         reasoning_only: bool,
     ) -> Result<(), RunError> {
-        let text = resume_nudge_text(reasoning_only);
+        let text = resume_hint_text(reasoning_only);
         self.store
             .append(new_event(
                 session,
@@ -127,11 +127,11 @@ impl Runner {
 /// or, when the cut spent its whole budget on reasoning with no visible body,
 /// a prompt to converge instead. The old reasoning is not carried back, so
 /// rethinking it would only hit the cap again.
-pub(super) fn resume_nudge_text(reasoning_only: bool) -> &'static str {
+pub(super) fn resume_hint_text(reasoning_only: bool) -> &'static str {
     const NUDGE: &str = "Output token limit hit. Resume directly — no apology, no recap of what you were doing. Pick up mid-thought if that is where the cut happened. Break remaining work into smaller pieces.";
-    const REASONING_NUDGE: &str = "The last reply spent its whole output budget on internal reasoning and produced no visible answer; that reasoning was not kept, so rethinking it from scratch would only hit the cap again. Cut the internal reasoning short and output the conclusion, the next tool call, or a concise summary, working in smaller pieces.";
+    const REASONING_HINT: &str = "The last reply spent its whole output budget on internal reasoning and produced no visible answer; that reasoning was not kept, so rethinking it from scratch would only hit the cap again. Cut the internal reasoning short and output the conclusion, the next tool call, or a concise summary, working in smaller pieces.";
     if reasoning_only {
-        REASONING_NUDGE
+        REASONING_HINT
     } else {
         NUDGE
     }

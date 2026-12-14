@@ -22,7 +22,7 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 /// The parent-side routing a child uses to reach the approval flow: the bus
 /// that carries the ask, and the park that survives a client disconnect so a
 /// reconnecting serve loop can re-emit the card.
-pub(super) struct ParentContact {
+pub(super) struct ParentApprovalChannel {
     pub bus: Option<Arc<AgentBus>>,
     pub pending_permissions: Arc<Mutex<Vec<PendingChildPermission>>>,
 }
@@ -35,7 +35,7 @@ pub(super) async fn drive_child_to_terminal(
     session: SessionId,
     task: String,
     cancel: CancellationToken,
-    contact: ParentContact,
+    contact: ParentApprovalChannel,
     child_id: &str,
     agent_type: &str,
 ) -> Result<RunResult, RunError> {

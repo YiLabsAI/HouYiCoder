@@ -26,7 +26,7 @@ use std::sync::atomic::Ordering;
 impl AcpServer {
     /// Mint a fresh reverse-request id for a mid-turn permission ask. Distinct
     /// from any event seq so the two correlation axes never collide.
-    pub(super) fn mint_req_id(&mut self) -> i64 {
+    pub(super) fn next_request_id(&mut self) -> i64 {
         let id = self.next_req_id as i64;
         self.next_req_id += 1;
         id
@@ -44,7 +44,7 @@ impl AcpServer {
         let mut decisions = Vec::with_capacity(approvals.len());
         for approval in approvals {
             let planned = self.consent().plan_ask(&approval, delegation.clone());
-            let ask_id = self.mint_req_id();
+            let ask_id = self.next_request_id();
             let session_str = self.session.to_string();
             let params = approval_to_acp_permission(
                 &approval,

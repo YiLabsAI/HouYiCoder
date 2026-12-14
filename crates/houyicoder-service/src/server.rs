@@ -307,7 +307,7 @@ impl Server {
     }
 
     /// Mint a fresh reverse-request id for a mid-turn server-to-client ask.
-    fn mint_req_id(&mut self) -> RequestId {
+    fn next_request_id(&mut self) -> RequestId {
         let id = RequestId(self.next_req_id);
         self.next_req_id += 1;
         id

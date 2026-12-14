@@ -156,7 +156,7 @@ impl Runner {
 
         // The durable start marker keeps its boundary even on a failed call.
         obs_wire::start_turn(&self.observability);
-        self.heal_turn_start_suppression();
+        self.repair_turn_start_suppression();
         self.append_turn_started(session).await?;
 
         let mut overflow_retries = 0u32;
@@ -630,7 +630,7 @@ impl Runner {
                 // not delta count, tells whether reasoning was actually spent.
                 let reasoning_only = state.assistant_text.is_empty()
                     && state.reasoning.iter().any(|chunk| !chunk.is_empty());
-                self.append_resume_nudge(session, reasoning_only).await?;
+                self.append_resume_hint(session, reasoning_only).await?;
                 continue 'outer;
             }
             note_exhausted_truncation(&mut state);

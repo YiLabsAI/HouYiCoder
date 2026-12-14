@@ -249,7 +249,7 @@ fn test_stamp_read_refuses_file() {
     let file = repo.join("plain.txt");
     write(&file, "keep").expect("write file");
 
-    let error = TargetStamp::read(&file.join("child")).expect_err("the path cannot be read");
+    let error = TargetFingerprint::read(&file.join("child")).expect_err("the path cannot be read");
 
     assert!(
         matches!(error, WorktreeError::State { .. }),
@@ -257,7 +257,7 @@ fn test_stamp_read_refuses_file() {
     );
     // A file that resolves on its own is refused on the same terms: the stamp
     // answers for a directory, and a path that is not one has no numbers.
-    let direct = TargetStamp::read(&file).expect_err("a file is not a directory");
+    let direct = TargetFingerprint::read(&file).expect_err("a file is not a directory");
     assert!(
         matches!(direct, WorktreeError::State { .. }),
         "expected State, got {direct:?}"
@@ -296,12 +296,12 @@ fn test_stamp_when_dir_gone() {
     let repo = temp_repo("stamp-gone");
     let path = repo.join("target");
     create_dir_all(&path).expect("target dir");
-    let stamp = TargetStamp::read(&path)
+    let stamp = TargetFingerprint::read(&path)
         .expect("read the stamp")
         .expect("the directory is there");
     drop(remove_dir_all(&path));
     assert!(
-        TargetStamp::read(&path)
+        TargetFingerprint::read(&path)
             .expect("read a missing path")
             .is_none(),
         "a missing directory has no numbers"
@@ -319,7 +319,7 @@ fn test_stamp_detects_replacement() {
     let repo = temp_repo("stamp-replaced");
     let path = repo.join("target");
     create_dir_all(&path).expect("target dir");
-    let stamp = TargetStamp::read(&path)
+    let stamp = TargetFingerprint::read(&path)
         .expect("read the stamp")
         .expect("the directory is there");
     rename(&path, repo.join("moved")).expect("move the directory away");

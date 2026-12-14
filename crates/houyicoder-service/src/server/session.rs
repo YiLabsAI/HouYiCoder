@@ -201,7 +201,7 @@ async fn reemit_and_settle_ask(
         ask_perm.input.clone(),
         ask_perm.reason.clone(),
     );
-    let ask_id = server.mint_req_id();
+    let ask_id = server.next_request_id();
     let ask = ServerRequestEnvelope::new(
         ask_id,
         ServerRequestPayload::Permission(build_approval_request(

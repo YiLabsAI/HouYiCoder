@@ -57,7 +57,7 @@ pub(super) fn egress_tier(
     if is_plain_push(req, ctx, containment) {
         return RiskTier::Glance;
     }
-    if subcommand_has_glance_rule(req, ctx, containment) {
+    if has_countdown_ask_rule(req, ctx, containment) {
         return RiskTier::Glance;
     }
     if egress_sends_work(content) || !reads_network(content) {
@@ -187,7 +187,7 @@ pub(super) fn remembered_network_subcommand(
 /// winner. Requiring it to be glance means a later override that raises the
 /// subcommand to confirm is already reflected, so an earlier glance rule never
 /// softens it.
-fn subcommand_has_glance_rule(
+fn has_countdown_ask_rule(
     req: &ToolRequest<'_>,
     ctx: &GateCtx<'_>,
     containment: Option<&dyn Containment>,

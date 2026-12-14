@@ -1,7 +1,7 @@
 //! Tests for this module.
 
 use super::super::worktree;
-use super::{build_memory_runtime, heal_memory_index, memory_config_root, memory_provider_for};
+use super::{build_memory_runtime, memory_config_root, memory_provider_for, repair_memory_index};
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::session::SessionLog;
@@ -46,7 +46,7 @@ fn test_heal_rebuilds_stale_root() {
         !root.join("MEMORY.md").exists(),
         "precondition: no index yet"
     );
-    heal_memory_index(&provider);
+    repair_memory_index(&provider);
     assert!(
         root.join("MEMORY.md").exists(),
         "index rebuilt by self-heal"
@@ -58,7 +58,7 @@ fn test_heal_rebuilds_stale_root() {
 fn test_heal_noop_empty_root() {
     let root = temp_root();
     let provider = MarkdownMemoryProvider::new(root.clone());
-    heal_memory_index(&provider);
+    repair_memory_index(&provider);
     assert!(
         !root.join("MEMORY.md").exists(),
         "no index written for an empty root"
@@ -169,7 +169,7 @@ fn test_heal_logs_write_failure() {
     set_permissions(&root, Permissions::from_mode(0o555)).expect("set read-only");
     let provider = MarkdownMemoryProvider::new(root.clone());
     // Must not panic; the failure is logged, not propagated.
-    heal_memory_index(&provider);
+    repair_memory_index(&provider);
     // Restore so cleanup can remove the dir.
     set_permissions(&root, Permissions::from_mode(0o755)).ok();
     drop(remove_dir_all(&root));

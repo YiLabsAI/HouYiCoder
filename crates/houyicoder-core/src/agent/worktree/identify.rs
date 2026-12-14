@@ -382,12 +382,12 @@ pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
 /// and a check passes; on that platform the record and identity checks around
 /// it are the ones that stand.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-pub(super) struct TargetStamp {
+pub(super) struct TargetFingerprint {
     device: u64,
     inode: u64,
 }
 
-impl TargetStamp {
+impl TargetFingerprint {
     /// The numbers the file system gives a directory, or None when there is no
     /// directory at the path to take them from. A path the file system cannot
     /// resolve for any other reason — on Windows a path that descends from a

@@ -34,7 +34,7 @@ impl Server {
         io: &mut FrameCarrier,
     ) -> Result<TrustState, ProtocolError> {
         // Clone the path + settings path into owned locals so no shared
-        // borrow of self spans the mint_req_id call.
+        // borrow of self spans the next_request_id call.
         let project_path = match self.project_path.as_deref() {
             Some(p) => p.to_path_buf(),
             None => return Ok(TrustState::Trusted),
@@ -49,7 +49,7 @@ impl Server {
         if state != TrustState::Untrusted {
             return Ok(state);
         }
-        let ask_id = self.mint_req_id();
+        let ask_id = self.next_request_id();
         let prompt = ServerRequestEnvelope::new(
             ask_id,
             ServerRequestPayload::TrustPrompt(TrustPrompt {
