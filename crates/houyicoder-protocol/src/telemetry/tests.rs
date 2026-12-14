@@ -52,7 +52,7 @@ fn test_traceparent_rejects_non_hex() {
 }
 
 #[test]
-fn test_traceparent_rejects_reserved_version() {
+fn test_traceparent_rejects_version() {
     assert_eq!(
         TraceParent::parse("ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"),
         Err(TraceParentError::ReservedVersion)
@@ -133,4 +133,16 @@ fn test_context_meta_roundtrip() {
     let mut meta = Map::new();
     context.insert_into(&mut meta);
     assert_eq!(W3cTraceContext::from_meta(Some(&meta)), Some(context));
+}
+
+#[test]
+fn test_seed_child_shares_trace() {
+    let parent = TraceParent::parse(VALID).expect("valid");
+    let child = parent.child_from_seed(42).expect("non-zero span");
+    assert_eq!(child.trace_id(), parent.trace_id());
+    assert_ne!(child.parent_id(), parent.parent_id());
+    let again = parent.child_from_seed(42).expect("non-zero span");
+    assert_eq!(child.parent_id(), again.parent_id());
+    let other = parent.child_from_seed(7).expect("non-zero span");
+    assert_ne!(child.parent_id(), other.parent_id());
 }

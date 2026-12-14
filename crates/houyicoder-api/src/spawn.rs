@@ -8,6 +8,7 @@ use houyicoder_async::PFut;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::frontend::permission::AskReason;
 use houyicoder_protocol::llm::Usage;
+use houyicoder_protocol::telemetry::TraceParent;
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -66,6 +67,10 @@ pub struct SpawnArgs {
     /// policy. A delegation that never returns otherwise holds the parent's
     /// turn open with no way to reclaim it.
     pub timeout_secs: Option<u64>,
+    /// The trace the parent turn is bound to, carried so an external child's
+    /// outbound requests derive a child span under the same trace id. None on
+    /// an untraced turn.
+    pub trace: Option<TraceParent>,
 }
 
 impl SpawnArgs {
@@ -83,6 +88,7 @@ impl SpawnArgs {
             run_in_background: false,
             resume: None,
             timeout_secs: None,
+            trace: None,
         }
     }
 }

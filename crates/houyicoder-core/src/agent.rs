@@ -82,6 +82,7 @@ use houyicoder_context::{EventId, SessionDescriptorStore, SessionId};
 use houyicoder_protocol::frontend::model::{ModelChoice, SpeedMode};
 use houyicoder_protocol::llm::CompletionResponse;
 use houyicoder_protocol::llm::Usage;
+use houyicoder_protocol::telemetry::TraceParent;
 use houyicoder_resilience::resource_breaker::ResourceBreaker;
 
 use status::SharedUsage;
@@ -173,6 +174,11 @@ pub struct Runner {
     /// Shared observability log (thin aggregator: tool stats / cost / per-turn
     /// delta); tracks the usage field's shared-mutex shape.
     observability: obs_wire::SharedObservability,
+    /// The W3C trace the running turn is bound to, set by the host before a
+    /// traced turn and cleared when it ends. A tool dispatch reads it to build
+    /// its ToolCtx, so a southbound request derives a child span under the
+    /// same trace id. Guarded by a std Mutex, held only for the set/read.
+    turn_trace: Mutex<Option<TraceParent>>,
     /// The active run's cancellation token, set by run()/resume() and dropped
     /// when the run returns. abort() cancels it so the in-flight stream loop
     /// flushes partial text + reconciles orphan tool results. Guarded by a

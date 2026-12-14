@@ -78,6 +78,7 @@ impl Runner {
             usage: Arc::new(Mutex::new(UsageAccumulator::default())),
             run_budget: None,
             observability,
+            turn_trace: Mutex::new(None),
             cancel: Mutex::new(None),
             aborted: AtomicBool::new(false),
             paused: AtomicBool::new(false),

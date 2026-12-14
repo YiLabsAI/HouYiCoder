@@ -1,11 +1,14 @@
-//! W3C Trace Context propagated on the ACP boundary.
+//! W3C Trace Context propagated across an agent's outbound boundaries.
 //!
 //! A client and agent that both understand the traceparent header can tie the
 //! frames of one turn to one distributed trace. The value travels in the
-//! _meta bag so a peer that ignores it drops a field rather than a method.
+//! _meta bag so a peer that ignores it drops a field rather than a method, and
+//! the same carrier rides both the ACP and the MCP request shapes.
 
+use std::collections::hash_map::DefaultHasher;
 use std::error::Error;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use serde_json::Map;
 use serde_json::Value;
@@ -143,6 +146,14 @@ impl TraceParent {
     pub fn child_with(&self, span_id: [u8; 8]) -> Option<Self> {
         Self::new(self.version, self.trace_id, span_id, self.flags)
     }
+
+    /// Derive a child header whose span id is a deterministic function of the
+    /// seed, so two southbound requests seeded by their own request ids carry
+    /// distinct spans under the one trace id. A seed that hashes to all zeros
+    /// is nudged to a valid id rather than dropped.
+    pub fn child_from_seed(&self, seed: u64) -> Option<Self> {
+        self.child_with(span_from_seed(seed))
+    }
 }
 
 /// The full inbound trace context: the validated traceparent plus the two
@@ -213,6 +224,12 @@ impl W3cTraceContext {
         })
     }
 
+    /// Derive a child context whose span id is a deterministic function of the
+    /// seed, with the companions carried forward.
+    pub fn child_from_seed(&self, seed: u64) -> Option<Self> {
+        self.child_with(span_from_seed(seed))
+    }
+
     /// Write the whole context into a _meta bag under the three header keys.
     pub fn insert_into(&self, meta: &mut Map<String, Value>) {
         self.trace_parent.insert_into(meta);
@@ -265,6 +282,20 @@ fn encode_hex(bytes: &[u8]) -> String {
         out.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap_or('0'));
     }
     out
+}
+
+/// Expand a seed into a non-zero 64-bit span id. A zero id is invalid on the
+/// wire, so a seed that hashes to zero is nudged to one.
+fn span_from_seed(seed: u64) -> [u8; 8] {
+    let mut hasher = DefaultHasher::new();
+    seed.hash(&mut hasher);
+    let word = hasher.finish().to_be_bytes();
+    if word.iter().all(|b| *b == 0) {
+        let mut nudged = word;
+        nudged[7] = 1;
+        return nudged;
+    }
+    word
 }
 
 #[cfg(test)]

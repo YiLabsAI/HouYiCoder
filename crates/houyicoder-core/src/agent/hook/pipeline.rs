@@ -530,6 +530,9 @@ impl Runner {
         if let Some(hf) = build_hook_fire(self) {
             ctx = ctx.with_hook_fire(hf);
         }
+        if let Some(trace) = self.turn_trace() {
+            ctx = ctx.with_trace(trace);
+        }
         ctx
     }
 

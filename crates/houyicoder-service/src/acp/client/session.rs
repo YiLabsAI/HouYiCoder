@@ -29,6 +29,8 @@ use houyicoder_protocol::acp_wire::{
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::run::{ContentBlock, StopReason};
+use houyicoder_protocol::telemetry::{TRACEPARENT_KEY, TraceParent};
+use serde_json::Map;
 use serde_json::Value;
 use tokio::time::{sleep, timeout};
 
@@ -37,6 +39,32 @@ use super::transcript::TranscriptFold;
 use crate::acp::pump::{AcpDuplexPump, InboundFrame, spawn_pump};
 
 const CANCEL_GRACE: Duration = Duration::from_millis(500);
+/// The params field the trace context rides in on an ACP request.
+const META_KEY: &str = "_meta";
+
+/// Attach a child traceparent to an outbound request, under the same trace id
+/// the parent turn was bound to. An untraced session, or a params bag that is
+/// not an object, leaves the request as is.
+fn attach_trace(trace: Option<TraceParent>, id: i64, params: &mut Value) {
+    let Some(parent) = trace else {
+        return;
+    };
+    let Some(object) = params.as_object_mut() else {
+        return;
+    };
+    let Some(child) = parent.child_from_seed(id as u64) else {
+        return;
+    };
+    let meta = object
+        .entry(META_KEY.to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if let Some(meta) = meta.as_object_mut() {
+        meta.insert(
+            TRACEPARENT_KEY.to_string(),
+            Value::String(child.to_string()),
+        );
+    }
+}
 
 /// The wire stop reason as the words a reader of the summary expects.
 fn stop_reason_label(reason: StopReason) -> &'static str {
@@ -122,6 +150,10 @@ pub struct AcpChildSession {
     cancel_grace: Duration,
     /// How long shutdown waits for the child to exit after its stdin closes.
     shutdown_grace: Duration,
+    /// The parent turn's trace, when the spawn ran under one. Each outbound
+    /// request derives a child span under the same trace id so the child's
+    /// work ties to the parent's trace rather than starting its own.
+    trace: Option<TraceParent>,
 }
 
 impl AcpChildSession {
@@ -171,6 +203,7 @@ impl AcpChildSession {
             next_req_id: 1,
             cancel_grace: CANCEL_GRACE,
             shutdown_grace: SHUTDOWN_GRACE,
+            trace: None,
         })
     }
 
@@ -180,6 +213,13 @@ impl AcpChildSession {
     pub fn with_graces(mut self, cancel: Duration, shutdown: Duration) -> Self {
         self.cancel_grace = cancel;
         self.shutdown_grace = shutdown;
+        self
+    }
+
+    /// Carry the parent turn's trace into every outbound request this child
+    /// makes. None leaves the child's traffic untraced.
+    pub fn with_trace(mut self, trace: Option<TraceParent>) -> Self {
+        self.trace = trace;
         self
     }
 
@@ -533,7 +573,9 @@ impl AcpChildSession {
         method: &str,
         params: &Value,
     ) -> Result<(), ProtocolError> {
-        let req = AcpRequest::new(id, method, params.clone());
+        let mut params = params.clone();
+        attach_trace(self.trace, id, &mut params);
+        let req = AcpRequest::new(id, method, params);
         let frame = encode(&req)?;
         self.pump.send_frame(frame).await
     }
@@ -654,6 +696,7 @@ impl AcpChildSession {
             next_req_id: 1,
             cancel_grace: CANCEL_GRACE,
             shutdown_grace: SHUTDOWN_GRACE,
+            trace: None,
         }
     }
 }

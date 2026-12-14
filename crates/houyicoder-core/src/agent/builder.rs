@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_context::SessionId;
+use houyicoder_protocol::telemetry::TraceParent;
 use houyicoder_resilience::resource_breaker::ResourceBreaker;
 
 use crate::agent::SkillHookRegistrar;
@@ -120,6 +121,20 @@ impl Runner {
     pub fn with_run_budget(mut self, limit: u64) -> Self {
         self.run_budget = Some(limit);
         self
+    }
+
+    /// Bind the trace the next turn runs under, or clear it with None. A host
+    /// that starts a turn from a traced request sets it before driving the run
+    /// and clears it after, so only traced work derives a child span.
+    pub fn set_turn_trace(&self, trace: Option<TraceParent>) {
+        if let Ok(mut slot) = self.turn_trace.lock() {
+            *slot = trace;
+        }
+    }
+
+    /// The trace the running turn is bound to, if the host set one.
+    pub fn turn_trace(&self) -> Option<TraceParent> {
+        self.turn_trace.lock().ok().and_then(|slot| *slot)
     }
 
     /// Install all event-domain handlers before the runner is shared.

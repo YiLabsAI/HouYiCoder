@@ -347,6 +347,7 @@ impl Tool for SendMessageTool {
             );
             args.resume = Some(to.clone());
             args.run_in_background = true;
+            args.trace = ctx.trace;
             let outcome = handle
                 .spawn(&ctx, args)
                 .await

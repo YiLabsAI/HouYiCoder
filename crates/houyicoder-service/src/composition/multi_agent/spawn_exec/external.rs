@@ -123,12 +123,11 @@ async fn drive_in_workspace(
 ) -> Result<SpawnOutcome, SpawnFailure> {
     let launcher = this.launcher.clone();
     let host_env: Vec<(String, String)> = env::vars().collect();
-    let mut session =
-        AcpChildSession::connect(&launcher, spec, workspace, &host_env).map_err(|e| {
-            SpawnFailure::ExternalFailed {
-                reason: e.to_string(),
-            }
-        })?;
+    let mut session = AcpChildSession::connect(&launcher, spec, workspace, &host_env)
+        .map_err(|e| SpawnFailure::ExternalFailed {
+            reason: e.to_string(),
+        })?
+        .with_trace(args.trace);
     let child_sid =
         session
             .handshake(spec, workspace)

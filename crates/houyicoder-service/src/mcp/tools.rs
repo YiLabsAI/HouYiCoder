@@ -26,9 +26,11 @@ use houyicoder_protocol::block_ref::HINT_KEY;
 use houyicoder_protocol::block_ref::PREVIEW_KEY;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::ToolDef;
+use houyicoder_protocol::telemetry::{TRACEPARENT_KEY, TraceParent};
 use rmcp::RoleClient;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, ContentBlock, Tool as DeclaredTool, ToolAnnotations,
+    CallToolRequestParams, CallToolResult, ContentBlock, RequestMetaObject, Tool as DeclaredTool,
+    ToolAnnotations,
 };
 use rmcp::service::Peer;
 use serde_json::Map;
@@ -139,12 +141,35 @@ pub(crate) fn exceeds_inline(rendered: &str, budget: usize) -> bool {
 /// A stable four-character suffix, so two names sharing a long prefix stay
 /// distinct after truncation.
 fn short_hash(text: &str) -> String {
+    format!("{:04x}", span_seed(text) as u16)
+}
+
+/// A stable spread of a name to a 64-bit seed, used to derive a per-request
+/// trace span from a request id under one fixed mixing scheme.
+fn span_seed(text: &str) -> u64 {
     let mut hash: u64 = 1469598103934665603;
     for byte in text.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(1099511628211);
     }
-    format!("{:04x}", hash as u16)
+    hash
+}
+
+/// Attach a child traceparent to an outbound tool call, under the same trace
+/// id the parent turn was bound to. An untraced turn leaves the call as is.
+fn attach_trace(trace: Option<TraceParent>, request_id: &str, params: &mut CallToolRequestParams) {
+    let Some(parent) = trace else {
+        return;
+    };
+    let Some(child) = parent.child_from_seed(span_seed(request_id)) else {
+        return;
+    };
+    let mut meta = RequestMetaObject::new();
+    meta.0.0.insert(
+        TRACEPARENT_KEY.to_string(),
+        Value::String(child.to_string()),
+    );
+    params.meta = Some(meta);
 }
 
 /// One server tool, ready for the registry.
@@ -295,6 +320,7 @@ impl Tool for McpTool {
             if let Some(arguments) = arguments {
                 params = params.with_arguments(arguments);
             }
+            attach_trace(ctx.trace, &ctx.call_id, &mut params);
             let result = timeout(self.call_timeout, self.peer.call_tool(params))
                 .await
                 .map_err(|_| {

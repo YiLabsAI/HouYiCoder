@@ -18,7 +18,9 @@ use houyicoder_protocol::llm::ToolDef;
 use houyicoder_protocol::mcp::{McpConfigScope, McpTransportConfig, ScopedMcpServerConfig};
 use houyicoder_session::SessionStore;
 use rmcp::RoleClient;
-use rmcp::model::{CallToolResult, ContentBlock, Tool as DeclaredTool, ToolAnnotations};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ContentBlock, Tool as DeclaredTool, ToolAnnotations,
+};
 use rmcp::service::RunningService;
 use serde_json::{Map, Value, json};
 use tokio::io::duplex;
@@ -542,4 +544,30 @@ async fn test_source_task_ends() {
         1,
         "the subscription task ends when the manager stops"
     );
+}
+
+const TRACE_PARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+#[test]
+fn test_attach_trace_sets_meta() {
+    let parent = TraceParent::parse(TRACE_PARENT).expect("valid");
+    let mut params = CallToolRequestParams::new("srv");
+    attach_trace(Some(parent), "call-1", &mut params);
+    let meta = params.meta.as_ref().expect("meta is set");
+    let raw = meta
+        .0
+        .0
+        .get("traceparent")
+        .and_then(Value::as_str)
+        .expect("a traceparent is present");
+    let child = TraceParent::parse(raw).expect("the child parses");
+    assert_eq!(child.trace_id(), parent.trace_id());
+    assert_ne!(child.parent_id(), parent.parent_id());
+}
+
+#[test]
+fn test_attach_trace_no_trace() {
+    let mut params = CallToolRequestParams::new("srv");
+    attach_trace(None, "call-1", &mut params);
+    assert!(params.meta.is_none());
 }

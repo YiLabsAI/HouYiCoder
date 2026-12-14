@@ -173,6 +173,7 @@ impl Tool for DelegationTool {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
             args.timeout_secs = delegation_ceiling(&input);
+            args.trace = ctx.trace;
             let Some(handle) = ctx.spawn_handle.as_ref() else {
                 return Err(ToolError::Failed(
                     "agent: no spawn port wired on this dispatch".into(),

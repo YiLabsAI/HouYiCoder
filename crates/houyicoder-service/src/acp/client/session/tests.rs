@@ -20,6 +20,8 @@ use houyicoder_api::session::SessionLog;
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::{DefaultModeGate, ModeGate, PermissionMode};
 use houyicoder_session::SessionStore;
+use serde_json::Value;
+use serde_json::json;
 use tokio::sync::mpsc;
 
 /// The grace window these tests allow: long enough for a channel round trip,
@@ -743,4 +745,32 @@ async fn test_shutdown_kills_unresponsive_child() {
         started.elapsed() < Duration::from_secs(5),
         "shutdown returns once the grace passes"
     );
+}
+
+const VALID_TRACE: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+#[test]
+fn test_attach_trace_adds_child() {
+    let parent = TraceParent::parse(VALID_TRACE).expect("valid");
+    let mut params = json!({ "sessionId": "abc" });
+    attach_trace(Some(parent), 5, &mut params);
+    let raw = params
+        .get("_meta")
+        .and_then(|meta| meta.get("traceparent"))
+        .and_then(|value| value.as_str())
+        .expect("a child traceparent is attached");
+    let child = TraceParent::parse(raw).expect("the child parses");
+    assert_eq!(child.trace_id(), parent.trace_id());
+    assert_ne!(child.parent_id(), parent.parent_id());
+}
+
+#[test]
+fn test_attach_trace_absent() {
+    let mut params = json!({ "sessionId": "abc" });
+    attach_trace(None, 5, &mut params);
+    assert!(params.get("_meta").is_none());
+    let mut null = Value::Null;
+    let parent = TraceParent::parse(VALID_TRACE).expect("valid");
+    attach_trace(Some(parent), 5, &mut null);
+    assert!(null.is_null());
 }

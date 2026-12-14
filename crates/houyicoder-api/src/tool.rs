@@ -10,6 +10,7 @@ use houyicoder_async::{CancellationToken, PFut};
 use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::frontend::permission::{AskReason, AskSource};
+use houyicoder_protocol::telemetry::TraceParent;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -81,6 +82,11 @@ pub struct ToolCtx {
     /// it for one capture per dispatch, so the bytes above the context bound
     /// survive somewhere a reader can reach them.
     pub result_capture: Option<Arc<dyn ResultCaptureSource>>,
+    /// The W3C trace the running turn is bound to, when the host started the
+    /// turn from a traced request. A tool that makes a southbound request (an
+    /// external child, a remote tool server) derives its own child span from
+    /// this so the whole chain shares one trace id. None on an untraced turn.
+    pub trace: Option<TraceParent>,
 }
 
 impl ToolCtx {
@@ -101,6 +107,7 @@ impl ToolCtx {
             denied_agents: Arc::new(HashSet::new()),
             hook_fire: None,
             result_capture: None,
+            trace: None,
         }
     }
 
@@ -164,6 +171,13 @@ impl ToolCtx {
     /// can keep the bytes its result was bounded from.
     pub fn with_result_capture(mut self, source: Arc<dyn ResultCaptureSource>) -> Self {
         self.result_capture = Some(source);
+        self
+    }
+
+    /// Attach the turn's trace so a southbound request the tool makes derives
+    /// a child span under the same trace id.
+    pub fn with_trace(mut self, trace: TraceParent) -> Self {
+        self.trace = Some(trace);
         self
     }
 }
