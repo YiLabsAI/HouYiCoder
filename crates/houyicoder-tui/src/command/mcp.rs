@@ -17,7 +17,7 @@ impl App {
     /// Ask for a fresh status list while a row the host reported is still
     /// settling (starting, reconnecting). The pane's rows refresh only on a
     /// reply, and a handshake or relaunch finishes later with nothing
-    /// pushing it back, so the loop calls this until the rows settle or the
+    /// pushing it back, so the loop calls this until the rows complete or the
     /// action's asking budget runs out. True when a query was sent, so the
     /// caller redraws.
     pub(crate) fn tick_mcp_refresh(&mut self, now: Instant) -> bool {

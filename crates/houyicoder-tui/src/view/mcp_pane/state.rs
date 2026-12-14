@@ -62,7 +62,7 @@ impl DerefMut for McpPaneState {
 }
 
 impl McpPaneState {
-    /// Replace the rows from a host reply and settle the pending action.
+    /// Replace the rows from a host reply and complete the pending action.
     pub(crate) fn apply_status(
         &mut self,
         request: RequestId,
@@ -78,7 +78,7 @@ impl McpPaneState {
 
     /// Mark a reconnect as pending. Its reply is answered before the fresh
     /// handshake runs, so the pane asks again once even if the reply reads
-    /// settled, which is what makes the new connection observable.
+    /// completed, which is what makes the new connection observable.
     pub(crate) fn mark_pending_reconnect(&mut self, request: RequestId) {
         self.machine.mark_pending_action(request, None, true);
     }

@@ -39,7 +39,7 @@ fn test_status_bar_shows_shell() {
         stopping.contains("shell stopping"),
         "a pending stop reads as one: {stopping}"
     );
-    assert!(app.sessions.current.shell.settle(RequestId(1)));
+    assert!(app.sessions.current.shell.complete(RequestId(1)));
     let cleared = render_text(&app, 100, 24);
     assert!(
         !cleared.contains("shell running") && !cleared.contains("shell stopping"),

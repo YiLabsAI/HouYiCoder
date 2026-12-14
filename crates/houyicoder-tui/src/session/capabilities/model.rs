@@ -27,7 +27,7 @@ pub(crate) struct PendingCommit {
 /// The session's model capability: the host's answer to the last query
 /// (catalog rows, live selection, applied model, Default target, global
 /// effort fallback) and the commit in flight. A switch resets it by
-/// construction, so a reply for the old session's commit can never settle
+/// construction, so a reply for the old session's commit can never complete
 /// against the new one.
 #[derive(Debug, Default)]
 pub(crate) struct ModelCapability {

@@ -1430,7 +1430,7 @@ async fn test_refused_send_settles_request() {
         } if *request == RequestId(1) => Some(message.clone()),
         _ => None,
     });
-    let message = refusal.expect("the refused request is settled as an error");
+    let message = refusal.expect("the refused request is completed as an error");
     assert!(
         message.contains(&framing::MAX_MESSAGE_BYTES.to_string()),
         "the refusal names the bound that tripped: {message}"

@@ -109,8 +109,8 @@ impl GlyphSet {
     }
 
     /// The marker a toggle shows while its change is running. The pane
-    /// colours it apart from a settled state, and the mark itself differs
-    /// from both settled marks so a test can tell the states apart.
+    /// colours it apart from a completed state, and the mark itself differs
+    /// from both completed marks so a test can tell the states apart.
     #[must_use]
     pub fn toggle_pending(&self) -> &'static str {
         match self {

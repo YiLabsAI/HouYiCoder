@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::settle_on_disconnect;
+use super::complete_on_disconnect;
 
 /// Work that is already ready settles without aborting: the first poll
 /// resolves it, so the cancel never fires and the budget does not run.
@@ -13,7 +13,7 @@ async fn test_settle_ready_skips_abort() {
     let flag = aborted.clone();
     let work = ready(42);
     tokio::pin!(work);
-    settle_on_disconnect(&mut work, Duration::from_millis(50), move || {
+    complete_on_disconnect(&mut work, Duration::from_millis(50), move || {
         flag.store(true, Ordering::SeqCst)
     })
     .await;
@@ -31,7 +31,7 @@ async fn test_settle_pending_aborts() {
     let flag = aborted.clone();
     let work = pending::<()>();
     tokio::pin!(work);
-    settle_on_disconnect(&mut work, Duration::from_millis(50), move || {
+    complete_on_disconnect(&mut work, Duration::from_millis(50), move || {
         flag.store(true, Ordering::SeqCst)
     })
     .await;

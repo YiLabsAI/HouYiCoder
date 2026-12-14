@@ -304,7 +304,7 @@ impl Tool for McpTool {
                     ))
                 })?
                 .map_err(|error| ToolError::Failed(error.to_string()))?;
-            self.settle(ctx, result).await
+            self.complete(ctx, result).await
         })
     }
 
@@ -320,7 +320,7 @@ impl Tool for McpTool {
 impl McpTool {
     /// Turn one call result into the payload the model reads, externalizing
     /// it when it exceeds the inline bound.
-    async fn settle(&self, ctx: ToolCtx, result: CallToolResult) -> Result<Value, ToolError> {
+    async fn complete(&self, ctx: ToolCtx, result: CallToolResult) -> Result<Value, ToolError> {
         let text = text_of(&result);
         if result.is_error == Some(true) {
             let detail = if text.is_empty() {

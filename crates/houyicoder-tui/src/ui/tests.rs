@@ -56,10 +56,10 @@ fn test_failed_backend_keeps_published() {
     let drawn = terminal.draw(|f| {
         view::draw(f, &app);
     });
-    let settled = app.ui.settle_frame(published, drawn);
+    let completed = app.ui.complete_frame(published, drawn);
 
     assert!(
-        settled.is_err(),
+        completed.is_err(),
         "a failed terminal write must reach the caller"
     );
     assert_eq!(
@@ -84,11 +84,11 @@ fn test_failed_draw_keeps_published() {
     );
     app.ui.frame.layout.transcript_rect.set(drawn_rect());
 
-    let settled: io::Result<()> = app
+    let completed: io::Result<()> = app
         .ui
-        .settle_frame(published, Err(Error::other("draw failed")));
+        .complete_frame(published, Err(Error::other("draw failed")));
 
-    assert!(settled.is_err(), "the draw error still propagates");
+    assert!(completed.is_err(), "the draw error still propagates");
     assert_eq!(
         app.ui.frame.layout.transcript_rect.get(),
         published_rect(),
@@ -109,7 +109,7 @@ fn test_successful_draw_publishes() {
     app.ui.frame.feedback.transcript_width.set(120);
 
     app.ui
-        .settle_frame(published, Ok(()))
+        .complete_frame(published, Ok(()))
         .expect("the draw succeeded");
 
     assert_eq!(

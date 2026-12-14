@@ -19,7 +19,7 @@ impl App {
     /// settling (starting, indexing). The pane's rows refresh only on a
     /// reply, and a handshake or an indexing pass finishes later with
     /// nothing pushing it back, so the loop calls this until the rows
-    /// settle or the action's asking budget runs out. True when a query was
+    /// complete or the action's asking budget runs out. True when a query was
     /// sent, so the caller redraws.
     pub(crate) fn tick_lsp_refresh(&mut self, now: Instant) -> bool {
         if self.ui.navigation.pane != Pane::Lsp {

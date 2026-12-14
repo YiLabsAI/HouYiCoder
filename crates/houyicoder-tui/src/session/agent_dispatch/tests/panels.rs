@@ -505,7 +505,7 @@ fn test_permission_dirs_unchanged() {
 
 /// A confirmation page waiting on a request the dead transport can never
 /// answer must let go of it. While the request is out the page ignores every
-/// key and offers no button, so a request that is never settled leaves the
+/// key and offers no button, so a request that is never completed leaves the
 /// user with no way off the page at all.
 #[test]
 fn test_loss_settles_worktree_removal() {
@@ -654,7 +654,7 @@ fn test_mcp_error_settles_pending() {
             message: "gated stays off until its workspace is trusted".into(),
         },
     });
-    assert!(app.ui.mcp_pane.pending.is_none(), "the wait settled");
+    assert!(app.ui.mcp_pane.pending.is_none(), "the wait completed");
     assert!(
         app.sessions
             .current

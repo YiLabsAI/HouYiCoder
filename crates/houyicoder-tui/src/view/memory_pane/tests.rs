@@ -616,7 +616,7 @@ fn test_forget_pending_blocks_repeat() {
 
 /// A connection loss sweeps every in-flight pane mark: no reply can ever
 /// land for them, so a sticky pending mark would refuse its switch forever.
-/// A settled open detail is not pending and survives the sweep.
+/// A completed open detail is not pending and survives the sweep.
 #[test]
 fn test_connection_loss_clears_pending() {
     let mut app = working();
@@ -626,11 +626,13 @@ fn test_connection_loss_clears_pending() {
         .capabilities
         .memory
         .begin_toggle(RequestId(1), MemoryToggleWhich::Auto);
-    app.ui.memory.request_detail(RequestId(2), "settled".into());
+    app.ui
+        .memory
+        .request_detail(RequestId(2), "completed".into());
     app.ui.memory.apply_detail(
         RequestId(2),
         Some(MemoryDetail {
-            key: "settled".into(),
+            key: "completed".into(),
             content: "body".into(),
             source: "feedback".into(),
             description: "body".into(),
@@ -652,7 +654,7 @@ fn test_connection_loss_clears_pending() {
     );
     assert!(
         app.ui.memory.detail().is_some(),
-        "an open detail is settled state and survives"
+        "an open detail is completed state and survives"
     );
     assert!(
         !render(&app).contains('◍'),

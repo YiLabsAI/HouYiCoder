@@ -245,7 +245,7 @@ fn test_trajectory_read_settles() {
     // The body says the session has no turns: a blank area under the header
     // reads as a list that failed to load rather than as a session with
     // nothing in it yet. Read off the screen rather than the byte stream: the
-    // settle rewrites the loading line, so the renderer emits only the cells
+    // complete rewrites the loading line, so the renderer emits only the cells
     // that changed and the phrase never arrives as one run of bytes.
     assert!(
         s.wait_for_screen("no turns recorded yet", t),
@@ -254,7 +254,7 @@ fn test_trajectory_read_settles() {
         s.output_plain()
     );
     // The buffer holds every frame written so far, so the loading line from
-    // the first frames is cleared before the settled screen is read.
+    // the first frames is cleared before the completed screen is read.
     s.clear_output();
     sleep(Duration::from_millis(400));
     let plain = s.output_plain();
@@ -310,7 +310,7 @@ fn test_trajectory_older_keeps_rows() {
         s.output()
     );
     // Up at the top of the loaded window asks for older turns. With none to
-    // read, the pane must settle rather than stay on the older-loading line.
+    // read, the pane must complete rather than stay on the older-loading line.
     s.clear_output();
     s.send_key(&Key::Up);
     sleep(Duration::from_millis(600));

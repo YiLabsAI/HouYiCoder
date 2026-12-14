@@ -482,9 +482,9 @@ fn test_rename_preserves_prompt() {
             .run(session, "fix the login test".to_string())
             .await
             .expect("the turn runs");
-        // The prompt write runs detached from the turn; settle here so the
+        // The prompt write runs detached from the turn; complete here so the
         // rename below is ordered after it rather than racing it.
-        runner.settle_prompt_writes().await;
+        runner.flush_prompt_writes().await;
         let rename = RequestId(1);
         client
             .send_request(

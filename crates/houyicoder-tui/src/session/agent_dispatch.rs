@@ -74,7 +74,7 @@ impl App {
                     self.refresh_query(|req_id| ClientCommand::MemoryToggleStateQuery { req_id });
                 }
                 ConnectionEvent::Lost { cause, not_sent } => {
-                    // The driver is gone: settle the active run and sweep
+                    // The driver is gone: complete the active run and sweep
                     // pending pane marks. In-flight mutations share one
                     // generic loss line because their server state is unknown.
                     self.apply_connection_loss(cause, not_sent);
@@ -305,7 +305,7 @@ impl App {
             // keeps a stale Ack from settling a newer command. Other
             // fire-and-forget requests leave nothing here to apply.
             ServerResponse::Ack => {
-                self.sessions.current.shell.settle(request);
+                self.sessions.current.shell.complete(request);
             }
             ServerResponse::Status { snapshot } => {
                 // Cache the snapshot for the status bar + /status pane. NOTE:
@@ -427,7 +427,7 @@ impl App {
     fn apply_response_error(&mut self, request: RequestId, message: String) {
         if self.active_run_req_id().is_some_and(|r| r == request) {
             self.handle_run_completion(Err(message));
-        } else if self.sessions.current.shell.settle(request) {
+        } else if self.sessions.current.shell.complete(request) {
             // The command was refused before it ran or its record could not
             // be kept, so the host names the cause and nothing was executed.
             // The message describes itself; the row repeats it unchanged.
@@ -454,10 +454,10 @@ impl App {
             // The pending mark clears and the header keeps the old
             // value — nothing was applied.
             self.system_line(Self::memory_failure_line(action, &message));
-        } else if self.settle_sandbox_failure(request, &message) {
+        } else if self.complete_sandbox_failure(request, &message) {
             // The sandbox pane shows the host's reason where the read or the
             // restore was asked for, so the retry stays one key away.
-        } else if self.settle_worktree_failure(request, &message) {
+        } else if self.complete_worktree_failure(request, &message) {
             // The worktree panel shows the host's reason where the action was
             // taken, so the retry stays one key away.
         } else {

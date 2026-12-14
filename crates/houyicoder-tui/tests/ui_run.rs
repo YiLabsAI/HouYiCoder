@@ -22,7 +22,7 @@ const RUN_DELAY_MS: u64 = 3000;
 const QUEUED_RUN_DELAY_MS: u64 = 400;
 
 /// The queued message's text, distinctive enough that finding it on the
-/// settled screen means the drain carried this text into the next turn.
+/// completed screen means the drain carried this text into the next turn.
 const QUEUED_TOKEN: &str = "zzqueued";
 
 /// Esc on an in-flight run that has streamed no real content aborts it,
@@ -95,7 +95,7 @@ fn test_queue_strip_while_busy() {
 /// finishes: no keypress promotes it and the queued text becomes the next
 /// turn. The journey also renders no interruption notice — the user stopped
 /// nothing. The notice is a render-layer row with its own lifecycle, so the
-/// absence check reads the whole byte stream rather than the settled screen:
+/// absence check reads the whole byte stream rather than the completed screen:
 /// a row that flashes and vanishes is what a screen-only check misses.
 #[test]
 #[ignore]

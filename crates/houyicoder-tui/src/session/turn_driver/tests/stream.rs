@@ -46,7 +46,7 @@ fn test_reasoning_streams_and_persists() {
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(got, "run should settle");
+    assert!(got, "run should complete");
     // The durable Reasoning event lands as a first-class Thinking line.
     assert!(
         app.sessions
@@ -93,16 +93,16 @@ fn test_run_row_from_record() {
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
     app.spawn_run("go".into());
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..200 {
         app.poll_agent();
         if !app.agent_busy() {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(settled, "run should settle within the poll window");
+    assert!(completed, "run should complete within the poll window");
     let row = app
         .sessions
         .current
@@ -148,16 +148,16 @@ fn test_streamed_tail_survives_done() {
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
     app.spawn_run("hi".into());
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..200 {
         app.poll_agent();
         if !app.agent_busy() {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(settled, "run should settle within the poll window");
+    assert!(completed, "run should complete within the poll window");
     // The authoritative AssistantMessage frame must drive one Agent line whose
     // text is the full streamed reply. Concatenate every Agent line so a split
     // across lines (e.g. a length-recovery continuation) still passes.

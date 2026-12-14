@@ -183,13 +183,13 @@ fn drained_app() -> App {
     app.rebuild_transcript();
     // The pass that drained the frames still renders their rows. A second
     // rebuild derives the view from the resident window alone, and the tests
-    // read that settled view.
+    // read that completed view.
     app.rebuild_transcript();
-    let settled = app.transcript().len();
+    let completed = app.transcript().len();
     app.rebuild_transcript();
     assert_eq!(
         app.transcript().len(),
-        settled,
+        completed,
         "the view settles after the drain"
     );
     assert!(

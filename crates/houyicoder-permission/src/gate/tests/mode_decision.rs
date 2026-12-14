@@ -448,7 +448,7 @@ fn test_auto_asks_signal() {
     }
 }
 
-/// A broad allow rule does not settle the signal question: the check runs in
+/// A broad allow rule does not complete the signal question: the check runs in
 /// the detection stage, before any rule is consulted, exactly as the
 /// destructive check does. Otherwise a single allow on the shell tool would
 /// let an Auto-mode kill reach any process on the host.

@@ -87,7 +87,7 @@ fn test_token_estimate_counts_stream() {
             text: "x".repeat(500),
         }));
     }
-    // The meter lerps toward the estimate, so a few draws settle it.
+    // The meter lerps toward the estimate, so a few draws complete it.
     let mut out = String::new();
     for _ in 0..40 {
         out = render_text(&app, 200, 12);

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 /// Why a shell check did not run: the file edit it followed had not completed
 /// when the check was due, so running it would have read source that was not
-/// written yet. The edit may be settled as a failure or still await a
+/// written yet. The edit may be completed as a failure or still await a
 /// decision; the model resends the check once it lands.
 pub(crate) const SKIPPED_AFTER_EDIT: &str = "skipped: the file edit before it had not completed";
 

@@ -58,7 +58,7 @@ impl ShellRunState {
 
     /// Clear the state when the reply answers this request. Returns whether it
     /// did, so a reply for an older command cannot clear a newer one.
-    pub(crate) fn settle(&mut self, request: RequestId) -> bool {
+    pub(crate) fn complete(&mut self, request: RequestId) -> bool {
         if self.request_id() != Some(request) {
             return false;
         }
@@ -66,7 +66,7 @@ impl ShellRunState {
         true
     }
 
-    /// Any state → Idle. The reply that would have settled the command can no
+    /// Any state → Idle. The reply that would have completed the command can no
     /// longer arrive, so the caller reports the loss itself.
     pub(crate) fn finish(&mut self) {
         *self = Self::Idle;

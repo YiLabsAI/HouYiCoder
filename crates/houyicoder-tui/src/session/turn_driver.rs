@@ -241,7 +241,7 @@ impl App {
                     // ConnectionLost message will arrive. The shared loss
                     // settlement runs the full cleanup only on the first
                     // observation; a later Closed (after an announced death
-                    // already settled the loss) changes nothing and stays
+                    // already completed the loss) changes nothing and stays
                     // quiet — poll_agent reflects that by not re-marking
                     // dirty.
                     // The loss raises its own notice lines on rows derived

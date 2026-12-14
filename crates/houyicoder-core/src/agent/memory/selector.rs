@@ -218,7 +218,7 @@ impl RecallTelemetry {
             selected = ?self.selected_keys,
             fallback = ?self.fallback,
             bytes = self.injected_bytes,
-            "memory recall settled"
+            "memory recall completed"
         );
     }
 }

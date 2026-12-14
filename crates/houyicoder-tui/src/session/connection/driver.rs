@@ -78,7 +78,7 @@ impl Outbound {
 
     /// Whether this outbound answers a request the peer made, rather than one
     /// this process issued. A refused peer request has no requester here to
-    /// settle, so the two take different paths.
+    /// complete, so the two take different paths.
     fn answers_peer_request(&self) -> bool {
         matches!(self, Outbound::Reverse { .. })
     }
@@ -143,7 +143,7 @@ async fn drive_connection(
     let mut unknown_reports = UnknownReportBudget::new();
     loop {
         while let Some(out) = outbound.pop_front() {
-            // Read what a refusal can settle before the payload moves into
+            // Read what a refusal can complete before the payload moves into
             // the send below.
             let out_req = out.req_id();
             let answers_peer = out.answers_peer_request();

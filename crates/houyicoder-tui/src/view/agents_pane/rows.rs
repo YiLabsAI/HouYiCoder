@@ -51,7 +51,7 @@ impl AgentRow<'_> {
 /// returned is dropped from the live list: it belongs to COMPLETED, and
 /// listing it in both would let one delegation answer two Enter presses.
 ///
-/// The two sources settle independently, so neither one alone decides that a
+/// The two sources complete independently, so neither one alone decides that a
 /// child returned. A child's returned delegation lands with the transcript,
 /// while the fleet's own completion mark arrives on a status frame of its own;
 /// between the two, the live list still holds a child that the returned list

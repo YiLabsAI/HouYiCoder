@@ -266,7 +266,7 @@ fn answers(events: &[SessionLogEntry]) -> HashMap<String, Value> {
 
 /// Run the first runner to its pause on the edit and drop it. The returned
 /// answers are what the log holds before the second runner opens it: the edit
-/// unanswered, and the check already settled as skipped.
+/// unanswered, and the check already completed as skipped.
 async fn parked_on_disk(tag: &str) -> (TempRoot, SessionId, HashMap<String, Value>) {
     let root = TempRoot::new(tag);
     let edit = Arc::new(ParkingEdit::new());

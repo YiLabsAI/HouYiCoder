@@ -176,7 +176,7 @@ pub(crate) fn render_summary(
         };
     }
     // Active groups lead with the dim tool marker while running; completed
-    // groups indent by two spaces without a marker so settled summaries stay
+    // groups indent by two spaces without a marker so completed summaries stay
     // subordinate to primary reply and tool rows while keeping column 2
     // aligned.
     let lead = if active {

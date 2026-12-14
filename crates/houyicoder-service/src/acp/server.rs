@@ -25,7 +25,7 @@ use crate::acp::adapter::AcpAdapter;
 use crate::acp::pump::AcpDuplexPump;
 use crate::acp::pump::InboundFrame;
 use crate::consent::{ConsentPolicy, DelegatedAskReceiver};
-use crate::lifecycle::{CLOSE_SETTLE_BUDGET, settle_on_disconnect};
+use crate::lifecycle::{CLOSE_DRAIN_BUDGET, complete_on_disconnect};
 use crate::protocol_adapter::{map_run_error, map_run_result};
 use crate::turn_events::TurnEventSubscriber;
 use futures::future::Either;
@@ -496,7 +496,7 @@ impl AcpServer {
                         }
                     }
                     None => {
-                        settle_on_disconnect(&mut leg, CLOSE_SETTLE_BUDGET, || self.runner.abort()).await;
+                        complete_on_disconnect(&mut leg, CLOSE_DRAIN_BUDGET, || self.runner.abort()).await;
                         self.events = events;
                         return Err(ProtocolError::new(
                             ErrorCategory::Unavailable,

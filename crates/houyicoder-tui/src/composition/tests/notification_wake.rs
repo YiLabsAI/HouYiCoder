@@ -77,7 +77,7 @@ fn test_wake_restarts_window() {
     assert_eq!(
         app.ui.notification_wake.pending_at_window,
         Some(2),
-        "the window restarts on the settled figure"
+        "the window restarts on the completed figure"
     );
     assert!(
         !app.sessions.current.run.is_active(),

@@ -292,7 +292,7 @@ impl Runner {
             .chain(unknown_edits)
             .collect();
         // A call awaiting a verdict has written nothing yet, and its outcome
-        // is not settled: a check behind it waits. The two batches that read
+        // is not completed: a check behind it waits. The two batches that read
         // this disagree on purpose. The exec batch is dispatched now and
         // cannot wait, so its waiting checks are answered as skipped and the
         // model resends them once the edit lands. The approval batch can
@@ -314,9 +314,9 @@ impl Runner {
         // against the source the failed edit left behind.
         did_not_run.extend(withhold::failed_edits(&results, &call_names));
         let outcomes = withhold::outcomes(&emitted_calls, &did_not_run, &awaiting);
-        let settled = withhold::check_actions(&emitted_calls, &outcomes);
+        let completed = withhold::check_actions(&emitted_calls, &outcomes);
         let withheld_approvals =
-            withhold::take_withheld(&mut approvals, &settled.skip, |request| {
+            withhold::take_withheld(&mut approvals, &completed.skip, |request| {
                 request.call_id.as_str()
             });
         // A withheld call never ran, but its call id still gets an answer: an

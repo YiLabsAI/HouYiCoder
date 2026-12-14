@@ -849,7 +849,7 @@ fn test_cancel_yields_no_choice() {
     };
     assert!(
         acp_permission_response_to_decision(resp, &planned).is_none(),
-        "nobody answered the card, so no choice is settled"
+        "nobody answered the card, so no choice is completed"
     );
 }
 

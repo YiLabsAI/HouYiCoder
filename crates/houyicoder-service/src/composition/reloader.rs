@@ -161,7 +161,7 @@ fn run_loop(
         while let Some(action) = scheduler.poll(now) {
             match action {
                 Action::CheckStability(paths) => {
-                    let Some(stable) = files_settled(&paths, &shutdown_rx) else {
+                    let Some(stable) = files_stable(&paths, &shutdown_rx) else {
                         return;
                     };
                     scheduler.confirm_stable(now, stable);
@@ -207,7 +207,7 @@ fn is_skills_dir(path: &Path) -> bool {
 }
 
 /// Wait until pending files stabilize or shutdown begins.
-fn files_settled(paths: &[PathBuf], shutdown_rx: &Receiver<()>) -> Option<bool> {
+fn files_stable(paths: &[PathBuf], shutdown_rx: &Receiver<()>) -> Option<bool> {
     let mut last: Vec<Option<u64>> = paths.iter().map(|p| file_size(p.as_path())).collect();
     let poll = Duration::from_millis(500);
     let window = Duration::from_secs(1);

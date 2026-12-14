@@ -452,7 +452,7 @@ async fn test_error_result_surfaces() {
     );
     let result = CallToolResult::error(vec![ContentBlock::text("boom")]);
     let err = tool
-        .settle(ToolCtx::new("c1"), result)
+        .complete(ToolCtx::new("c1"), result)
         .await
         .expect_err("an error result is not a payload");
     assert!(err.to_string().contains("boom"), "{err}");
@@ -474,7 +474,7 @@ async fn test_structured_result_passes() {
     );
     let structured = json!({"rows": 2});
     let out = tool
-        .settle(
+        .complete(
             ToolCtx::new("c1"),
             CallToolResult::structured(structured.clone()),
         )
@@ -482,7 +482,7 @@ async fn test_structured_result_passes() {
         .expect("a structured result needs no spill");
     assert_eq!(out, structured);
     let empty = tool
-        .settle(ToolCtx::new("c1"), CallToolResult::success(Vec::new()))
+        .complete(ToolCtx::new("c1"), CallToolResult::success(Vec::new()))
         .await
         .expect("an empty result is still a result");
     assert_eq!(empty, Value::String(String::new()));

@@ -561,7 +561,7 @@ impl SessionLogTrajectory {
         // to fill a viewport, chain-read older pages until it does. The cap
         // stops a pathological session whose every turn is one page from
         // chaining reads the user never asked for. This runs before the
-        // cached-view return so a settled frame still grows the window.
+        // cached-view return so a completed frame still grows the window.
         let total_turns = head.summary.total_turns;
         if state.pending.is_none()
             && state.follow_tail

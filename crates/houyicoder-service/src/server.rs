@@ -209,8 +209,8 @@ impl Server {
 
     /// Set the client-disconnect policy: true settles the active turn (local
     /// TUI, ACP exit), false abandons it (serve detach keeps the session).
-    pub fn with_settle_on_close(mut self, settle: bool) -> Self {
-        self.close = if settle {
+    pub fn with_complete_on_close(mut self, complete: bool) -> Self {
+        self.close = if complete {
             OnClose::Settle
         } else {
             OnClose::Abandon

@@ -187,7 +187,7 @@ async fn await_reemit_verdict(
 }
 
 /// Re-emit one pending permission ask, await the client's verdict, and audit it.
-async fn reemit_and_settle_ask(
+async fn reemit_and_resolve_ask(
     server: &mut Server,
     io: &mut FrameCarrier,
     ask_perm: &PendingPermission,
@@ -232,8 +232,8 @@ async fn reemit_and_settle_ask(
     // A re-emitted card settles through the same router as the first card, so
     // an answer whose grant could not be installed comes back as a refusal of
     // that one call instead of dropping the connection.
-    let settled = server
-        .settle_answer(
+    let completed = server
+        .resolve_answer(
             &engine_approval,
             &decision,
             reason.as_ref(),
@@ -241,7 +241,7 @@ async fn reemit_and_settle_ask(
             ask_perm.tool == ENTITLEMENT_TOOL,
         )
         .await?;
-    Ok((settled, cancelled))
+    Ok((completed, cancelled))
 }
 
 /// Re-emit a parked PendingTurn a reattaching connection finds in the host
@@ -271,7 +271,7 @@ pub(crate) async fn resume_pending(
             .expect("parked turn present");
         while !turn.remaining.is_empty() {
             let ask_perm = turn.remaining.remove(0);
-            let (decision, cancelled) = reemit_and_settle_ask(server, io, &ask_perm).await?;
+            let (decision, cancelled) = reemit_and_resolve_ask(server, io, &ask_perm).await?;
             host.store()
                 .advance_pending(server.session, decision.clone());
             turn.decided.push(decision);

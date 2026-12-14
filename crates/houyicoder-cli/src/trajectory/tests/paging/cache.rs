@@ -216,7 +216,7 @@ fn test_clear_cache_invalidated() {
     assert_eq!(
         view.state,
         TrajectoryViewState::Ready,
-        "the reader settled after the clear"
+        "the reader completed after the clear"
     );
     let titles = turn_titles(&view);
     assert!(
@@ -521,7 +521,7 @@ fn test_truncation_drops_cached_pages() {
     assert_eq!(
         view.state,
         TrajectoryViewState::Loading,
-        "the truncated window re-reads rather than staying settled"
+        "the truncated window re-reads rather than staying completed"
     );
     // Home on the truncated log: the resident pages describe bytes the log no
     // longer holds, so the window they would leave on screen must be dropped

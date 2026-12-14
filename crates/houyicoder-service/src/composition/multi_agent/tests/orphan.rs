@@ -215,7 +215,7 @@ async fn test_orphan_answers_model_call() {
 }
 
 /// A host that stopped between a live child's return and the model's result
-/// leaves a settled boundary whose call has no answer. The return says how the
+/// leaves a completed boundary whose call has no answer. The return says how the
 /// child ended and what it said, so the pass answers the call with that instead
 /// of letting the generic interrupted result report an ending nobody observed.
 #[tokio::test]
@@ -268,7 +268,7 @@ async fn test_orphan_answers_returned_call() {
         store
             .append(entry(parent_sid, event))
             .await
-            .expect("seed the settled boundary");
+            .expect("seed the completed boundary");
     }
 
     runtime.reconcile_orphans(parent_sid).await;
@@ -304,7 +304,7 @@ async fn test_orphan_answers_returned_call() {
         .iter()
         .filter(|e| matches!(e.event, SessionEvent::SubagentReturn { .. }))
         .count();
-    assert_eq!(returns, 1, "a settled boundary is not written again");
+    assert_eq!(returns, 1, "a completed boundary is not written again");
 }
 
 /// A boundary another writer holds is not written around, and the pass does
@@ -628,7 +628,7 @@ async fn test_orphan_survives_restart() {
 
 /// A resumed delegation writes a second spawn after its first return. The
 /// second spawn is the one a crash can orphan, so it gets its own return
-/// rather than being settled by the earlier one.
+/// rather than being completed by the earlier one.
 #[tokio::test]
 async fn test_resume_writes_second_return() {
     let (runtime, store, parent_sid) = runtime_with(

@@ -147,9 +147,9 @@ impl App {
     }
 
     /// Settle a worktree request the host refused. Only the request the pane
-    /// is waiting on is settled; an answer to an older one leaves the pane as
+    /// is waiting on is completed; an answer to an older one leaves the pane as
     /// it is and is reported as unhandled.
-    pub(crate) fn settle_worktree_failure(&mut self, request: RequestId, message: &str) -> bool {
+    pub(crate) fn complete_worktree_failure(&mut self, request: RequestId, message: &str) -> bool {
         let mut entered = false;
         {
             let mut draft = self.ui.worktree_pane.draft.borrow_mut();

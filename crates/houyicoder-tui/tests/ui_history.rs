@@ -23,7 +23,7 @@ const JOURNEY_FIXTURE_BYTES: u64 = 4 * 1024 * 1024;
 const EVICTION_BUDGET_BYTES: usize = 64 * 1024;
 
 /// How far above the tail the park journey moves, a few screens back: past the
-/// settle marker, still inside the loaded rows.
+/// complete marker, still inside the loaded rows.
 const PARK_PRESSES: usize = 6;
 
 /// How long a press has to show its effect: long enough that a scheduler shared
@@ -106,14 +106,14 @@ fn press_page_up(session: &mut PtySession) -> Option<String> {
     let before = view_line(&session.screen().contents());
     session.send_key(&Key::PageUp);
     let deadline = Instant::now() + PRESS_WINDOW;
-    let mut settled: Option<String> = None;
+    let mut completed: Option<String> = None;
     while Instant::now() < deadline {
         let now = session.screen().contents();
         let landed = view_line(&now).is_some_and(|line| Some(line) != before);
-        if landed && settled.as_deref() == Some(now.as_str()) {
+        if landed && completed.as_deref() == Some(now.as_str()) {
             return Some(now);
         }
-        settled = landed.then_some(now);
+        completed = landed.then_some(now);
         sleep(Duration::from_millis(2));
     }
     None
@@ -150,7 +150,7 @@ fn test_park_survives_resize() {
          so the view did not leave the rows it started on:\n{}",
         session.output()
     );
-    let parked = parked.expect("a press that moved the view left the frame it settled on");
+    let parked = parked.expect("a press that moved the view left the frame it completed on");
     let parked_top = top_row(&parked).to_string();
     let parked_line = view_line(&parked).expect("the status row answers once parked");
     let parked_total = view_total(&parked).expect("and carries the row total");
@@ -218,7 +218,7 @@ struct WalkOutcome {
 /// Press up a fixed number of times, reporting what the walk reached.
 ///
 /// Every reading belongs to one frame, since a press reports the frame it
-/// settled on. A press whose landing row the window no longer holds reads as
+/// completed on. A press whose landing row the window no longer holds reads as
 /// no movement until the read of the log lands, so the walk asks again instead
 /// of calling the view's place lost; a view that stops moving twice in a row
 /// has no rows left above it, and the walk ends there rather than waiting out
@@ -326,7 +326,7 @@ fn test_smaller_budget_drains_front() {
     assert_eq!(
         evicted_outcome.deepest_line,
         1,
-        "the reader reaches the oldest row its window kept, {} rows above the tail it settled \
+        "the reader reaches the oldest row its window kept, {} rows above the tail it completed \
          on; \
          the deepest line was {} of {} behind {:?}\n{}",
         evicted_outcome.first_total.saturating_sub(1),

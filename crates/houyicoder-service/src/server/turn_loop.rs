@@ -11,7 +11,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use crate::lifecycle::{CLOSE_SETTLE_BUDGET, settle_on_disconnect};
+use crate::lifecycle::{CLOSE_DRAIN_BUDGET, complete_on_disconnect};
 use futures::future::Either;
 use futures::future::pending;
 use houyicoder_core::agent::multi_agent::bus_types::BusMessage;
@@ -76,7 +76,7 @@ impl Server {
                     Ok(Some(f)) => self.dispatch_during_run_frame(io, &f).await,
                     Ok(None) => {
                         if on_close == OnClose::Settle {
-                            self.settle_on_close(&mut work).await;
+                            self.complete_on_close(&mut work).await;
                         }
                         return Err(ProtocolError::new(
                             ErrorCategory::Unavailable,
@@ -88,7 +88,7 @@ impl Server {
                     // clean close does, so the work keeps the same handling.
                     Err(e) => {
                         if on_close == OnClose::Settle {
-                            self.settle_on_close(&mut work).await;
+                            self.complete_on_close(&mut work).await;
                         }
                         return Err(e);
                     }
@@ -119,11 +119,11 @@ impl Server {
     /// shell command records the same not-run result it would have recorded
     /// while the client was live. The wait is bounded: a tool that ignores
     /// the cancel must not hold the connection teardown open.
-    async fn settle_on_close<F>(&self, work: &mut Pin<&mut F>)
+    async fn complete_on_close<F>(&self, work: &mut Pin<&mut F>)
     where
         F: Future,
         F::Output: Debug,
     {
-        settle_on_disconnect(work, CLOSE_SETTLE_BUDGET, || self.runner.abort()).await;
+        complete_on_disconnect(work, CLOSE_DRAIN_BUDGET, || self.runner.abort()).await;
     }
 }

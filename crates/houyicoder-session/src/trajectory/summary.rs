@@ -199,7 +199,7 @@ fn turn_bucket(outcome: Option<RunCompletionStatus>) -> TurnBucket {
     }
 }
 
-/// The settled tally of turns by bucket.
+/// The completed tally of turns by bucket.
 #[derive(Clone, Copy, Default)]
 struct TurnCounts {
     completed: usize,

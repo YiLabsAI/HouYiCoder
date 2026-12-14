@@ -36,7 +36,7 @@ impl App {
 
     /// The mutable form of active_scroll, for the page and line scroll
     /// commands. Callers must not run parent-only side effects
-    /// (snapshot_scroll_away, settle_on_tail) off this when a child is on
+    /// (snapshot_scroll_away, complete_on_tail) off this when a child is on
     /// view; the scroll commands below branch those by surface instead.
     pub(crate) fn active_scroll_mut(&mut self) -> &mut TranscriptScroll {
         match &mut self.ui.teammate_view {
@@ -225,9 +225,9 @@ impl App {
     /// until the older read that brings the row back lands and this runs again.
     ///
     /// The caller must have built the rows of the on-view scroll (a draw does;
-    /// a rebuild reaches the whole-vec form through settle_whole_scroll), so
+    /// a rebuild reaches the whole-vec form through complete_whole_scroll), so
     /// the anchor is resolved against the list it belongs to.
-    pub(crate) fn settle_scroll(&self) {
+    pub(crate) fn complete_scroll(&self) {
         // The published row is a cell, so settling from the read-only draw
         // does not need the mutable accessor the steps use.
         let Some(anchor) = self.active_scroll().anchor().cloned() else {
@@ -254,7 +254,7 @@ impl App {
     /// its own transcript and the byte window its loaded range, so resolving
     /// the parent's anchor then would read the wrong list. The parent settles
     /// at its next draw instead, which re-resolves by identity.
-    pub(crate) fn settle_whole_scroll(&self) {
+    pub(crate) fn complete_whole_scroll(&self) {
         if self.ui.teammate_view.is_some() || self.window_browsing() {
             return;
         }
@@ -264,7 +264,7 @@ impl App {
         // The pass invalidated the rows on file, so build the current ones
         // before resolving against them.
         self.ensure_scroll_rows();
-        self.settle_scroll();
+        self.complete_scroll();
     }
 
     /// The screen row this anchor stands on among the rows now resident, or
@@ -365,7 +365,7 @@ impl App {
             if viewing_child {
                 self.clear_child_unseen();
             } else {
-                self.settle_on_tail();
+                self.complete_on_tail();
             }
         }
         let after = self.active_scroll().top_offset();
@@ -385,7 +385,7 @@ impl App {
         if viewing_child {
             self.clear_child_unseen();
         } else {
-            self.settle_on_tail();
+            self.complete_on_tail();
         }
     }
 
@@ -414,7 +414,7 @@ impl App {
     pub(crate) fn release_parked_row(&mut self, verdict: RowRelease) -> bool {
         let released = self.whole_scroll().anchor().is_some();
         self.whole_scroll_mut().follow_tail();
-        self.settle_on_tail();
+        self.complete_on_tail();
         if released {
             let notice = match verdict {
                 RowRelease::HistoryReplaced => {
@@ -492,7 +492,7 @@ impl App {
     /// otherwise a bare trim suffices. The version bump fires only when the
     /// trim dropped rows, so a no-op return to the tail leaves the render
     /// cache intact.
-    fn settle_on_tail(&mut self) {
+    fn complete_on_tail(&mut self) {
         self.ui.transcript_view.unseen_since = None;
         // Release the window only at the tail: off it a parked row keeps the
         // history it stands in. A release that advances the visible front
@@ -688,7 +688,7 @@ impl App {
             if viewing_child {
                 self.clear_child_unseen();
             } else {
-                self.settle_on_tail();
+                self.complete_on_tail();
             }
         }
         let after = self.active_scroll().top_offset();

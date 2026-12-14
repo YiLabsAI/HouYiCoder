@@ -69,7 +69,7 @@ pub(crate) fn render_text(app: &App, w: u16, h: u16) -> String {
 }
 
 /// Render through the production frame handoff: stage the frame aside, draw
-/// into the fresh one, then settle it, exactly as the terminal writer does per
+/// into the fresh one, then complete it, exactly as the terminal writer does per
 /// frame. A test that must prove behavior holds when the layout is cleared
 /// between frames renders this way rather than with render_text, which draws
 /// into the live frame.
@@ -83,7 +83,7 @@ pub(crate) fn render_text_staged(app: &mut App, w: u16, h: u16) -> String {
             apply_selection_overlay(f, app);
         })
         .map_err(Error::other);
-    app.ui.settle_frame(published, drawn).expect("draw");
+    app.ui.complete_frame(published, drawn).expect("draw");
     dump_buffer(term.backend().buffer())
 }
 

@@ -242,7 +242,7 @@ enum WalkEnd {
     /// view, and reading from the later row hands them back.
     Exhausted,
     /// The walk stopped before the log's start, its budget spent or the read
-    /// stopped. The row is not settled either way, and what the walk read is
+    /// stopped. The row is not completed either way, and what the walk read is
     /// a prefix of an answer about a log it never finished.
     Stopped,
 }
@@ -268,7 +268,7 @@ enum WalkEnd {
 /// The tries widen which row the walk may begin at, not how far it travels.
 ///
 /// None when no row of the view's front begins the older rows the log holds,
-/// and when a walk stopped before it could settle that.
+/// and when a walk stopped before it could complete that.
 fn read_log_tail(
     source: &dyn TranscriptSnapshot,
     front: &[FrontRow],
@@ -281,7 +281,7 @@ fn read_log_tail(
             WalkEnd::Absent => continue,
             // The two ends that are not a place to begin at: the log holds no
             // row older than one of them, and from the other the walk never
-            // settled. Neither leaves a later row of the front a better one.
+            // completed. Neither leaves a later row of the front a better one.
             WalkEnd::Exhausted | WalkEnd::Stopped => return Ok(None),
         }
     }

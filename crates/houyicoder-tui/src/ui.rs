@@ -261,7 +261,7 @@ impl Ui {
     }
 
     /// Take the last published frame aside so the draw writes into a fresh
-    /// one. The caller hands the returned value back to settle_frame once the
+    /// one. The caller hands the returned value back to complete_frame once the
     /// draw reports its outcome. The caches the draw reuses live on the
     /// renderer, so staging a frame does not drop them.
     pub(crate) fn stage_frame(&mut self) -> PreparedFrame {
@@ -271,7 +271,7 @@ impl Ui {
     /// Publish the frame the draw just wrote, or put the last published one
     /// back when the draw failed. Either way the Ui holds a frame a reader
     /// may act on: a failed draw never leaves a half-written one in place.
-    pub(crate) fn settle_frame<T>(
+    pub(crate) fn complete_frame<T>(
         &mut self,
         published: PreparedFrame,
         drawn: io::Result<T>,

@@ -41,7 +41,7 @@ use std::thread::sleep;
 const RESIDENT_BUDGET_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The fixture size for the page-up baseline. The baseline run scaled this
-/// down from 64 MiB because a replay that size did not settle within 300 s;
+/// down from 64 MiB because a replay that size did not complete within 300 s;
 /// the descent shape needs a log past the 8 MiB resident boundary, which 16
 /// MiB gives with roughly thirty read windows and both cold and warm
 /// episodes. The size is held here rather than raised so the episodes stay
@@ -719,7 +719,7 @@ struct PgupRun<'a> {
     settle_time: Duration,
     rss_at_settle: Option<u64>,
     rss_at_end: Option<u64>,
-    /// Status row count right after settle: the size of the resident view
+    /// Status row count right after complete: the size of the resident view
     /// the descent starts from.
     total_at_settle: Option<u64>,
     /// Status row count at the end of the descent: the resident view plus
@@ -954,7 +954,7 @@ impl PgupRun<'_> {
     }
 }
 
-/// Baseline for the page-up history read: settle time, stall episodes split
+/// Baseline for the page-up history read: complete time, stall episodes split
 /// by cold and warm against the resident boundary, per-press change latency,
 /// and resident set before and after the descent.
 #[test]
@@ -997,7 +997,7 @@ fn test_pgup_baseline() {
     run.check_path_gates(&last_screen);
 }
 
-/// Resident set after settle for several log sizes. The ratios and the slope
+/// Resident set after complete for several log sizes. The ratios and the slope
 /// are reported, not asserted: what the process retains across a resume is
 /// expected to grow with the log at the current commit, and recording how it
 /// grows is the point. What is asserted is that every run settles and reports
@@ -1057,7 +1057,7 @@ fn test_idle_rss_scaling() {
 /// measuring an empty session.
 ///
 /// Recorded, not asserted: the time to the first frame, the time to the tail of
-/// the loaded history, the resident set at settle, and the page-up latency
+/// the loaded history, the resident set at complete, and the page-up latency
 /// against rows outside the resident budget. A history read on demand is
 /// expected to pay a bounded first screen whatever the log size; the resident
 /// set says how much of that log the process is still holding.
@@ -1077,12 +1077,12 @@ fn test_resume_converted_transcript() {
     let Some(log) = converted_log(&root) else {
         panic!("no session log under {}", root.display());
     };
-    // The newest message text is the settle point: it is on screen only once
+    // The newest message text is the complete point: it is on screen only once
     // the replay has reached the end of the loaded history, which is what
     // separates a loaded history from one still arriving. It is the newest
     // non-empty text because the wait below searches for it, and every screen
     // contains an empty one. The log may end on a tool row after this message,
-    // so the settle time is a floor under the last row's arrival.
+    // so the complete time is a floor under the last row's arrival.
     let newest = log
         .newest_text
         .as_deref()
@@ -1112,7 +1112,7 @@ fn test_resume_converted_transcript() {
     let settle_ms = started.elapsed().as_secs_f64() * 1000.0;
     let rss_kb = session.child_pid().and_then(sample_rss_kb);
     println!(
-        "painted at {paint_ms:.0} ms, settled over {} events at {settle_ms:.0} ms, rss {}",
+        "painted at {paint_ms:.0} ms, completed over {} events at {settle_ms:.0} ms, rss {}",
         log.event_count,
         opt_text(rss_kb)
     );
@@ -1195,7 +1195,7 @@ fn test_resume_converted_transcript() {
     );
 }
 
-/// One settled run's resident set, kept beside the log it settled over so a
+/// One completed run's resident set, kept beside the log it completed over so a
 /// step between two runs can be expressed per byte of log and per event.
 struct RssPoint {
     log_bytes: u64,
@@ -1241,7 +1241,7 @@ struct ConvertedLog {
 /// A root holding several sessions stops the run: the numbers are filed under
 /// this root, and measuring an arbitrary one of its sessions would file them
 /// against the wrong log. The log is read once for its extent and its newest
-/// row: the row is the settle latch, and a second pass over hundreds of
+/// row: the row is the complete latch, and a second pass over hundreds of
 /// megabytes to find it would be paid on every run.
 fn converted_log(root: &Path) -> Option<ConvertedLog> {
     let carrying: Vec<PathBuf> = sid_dirs(root)
@@ -1264,9 +1264,9 @@ fn converted_log(root: &Path) -> Option<ConvertedLog> {
             continue;
         };
         let event = &entry["event"];
-        // An empty message text is no latch: the settle wait searches for this
+        // An empty message text is no latch: the complete wait searches for this
         // snippet, and every screen contains the empty string, so a log whose
-        // last message is empty would settle on the first poll.
+        // last message is empty would complete on the first poll.
         if matches!(
             event["type"].as_str(),
             Some("UserInput" | "AssistantMessage")

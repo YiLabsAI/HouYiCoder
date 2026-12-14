@@ -47,8 +47,8 @@ impl App {
         // confirmation pages ignore every key while one is out. Settling them
         // is what returns the keys: without it the page has no button, no key,
         // and no answer coming, so the only way out is abandoning the session.
-        self.settle_pending_worktree_removal();
-        self.settle_pending_restore();
+        self.complete_pending_worktree_removal();
+        self.complete_pending_restore();
         // A direct shell command cannot answer a dead transport either. Its
         // end is reported here rather than waiting on a reply that will never
         // arrive, so the status bar stops advertising a command that is gone.
@@ -73,7 +73,7 @@ impl App {
             // A pending trust verdict can never reach a dead transport. Clear
             // it locally (no fake decline), report the project and cause, and
             // release the exit keys the card was swallowing. Other prompts
-            // return to the field so a later settle still owns them.
+            // return to the field so a later complete still owns them.
             let trust_path = match self.sessions.current.prompt.as_ref() {
                 Some(PendingPrompt::Trust { prompt: tp, .. }) => Some(tp.project_path.clone()),
                 _ => None,
@@ -94,7 +94,7 @@ impl App {
 
     /// Release a worktree page that is waiting on the host for an answer the
     /// dead transport can never carry.
-    fn settle_pending_worktree_removal(&mut self) {
+    fn complete_pending_worktree_removal(&mut self) {
         let mut draft = self.ui.worktree_pane.draft.borrow_mut();
         draft.finish_removal();
         draft.finish_preview();
@@ -102,7 +102,7 @@ impl App {
     }
 
     /// The same release for the sandbox page's restore confirmation.
-    fn settle_pending_restore(&mut self) {
+    fn complete_pending_restore(&mut self) {
         self.ui.sandbox_pane.end_restore();
     }
 }

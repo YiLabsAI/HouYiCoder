@@ -1,5 +1,5 @@
 //! The interaction core the management panes share: the list cursor and
-//! detail level, the pending-reply accounting, the settle-poll cadence, and
+//! detail level, the pending-reply accounting, the complete-poll cadence, and
 //! the detail scroll clamp. A pane supplies its row type, the predicate that
 //! says a row is still settling, and the receipt its actions hand back, so
 //! the sibling panes keep one grammar instead of drifting copies.
@@ -13,7 +13,7 @@ use houyicoder_protocol::envelope::RequestId;
 /// How often a pane asks again while a row the host reported is still
 /// settling. A reply reflects the host's state at the instant it was read,
 /// and a handshake or a relaunch finishes later with nothing pushing it
-/// back, so the pane polls until the rows settle.
+/// back, so the pane polls until the rows complete.
 pub(crate) const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
 /// How many follow-up asks one action may spend before the pane stops
@@ -23,7 +23,7 @@ pub(crate) const REFRESH_BUDGET: u16 = 60;
 
 /// What a pane waits on one reply for: the request it must match, the
 /// receipt its action hands back, and whether the reply cannot be final
-/// even when every row reads settled.
+/// even when every row reads completed.
 #[derive(Debug, Clone)]
 pub(crate) struct Pending<Receipt> {
     pub request: RequestId,
@@ -84,9 +84,9 @@ impl<Row, Receipt: Clone> PaneMachine<Row, Receipt> {
         if self.pending.as_ref().is_none_or(|p| p.request != request) {
             return None;
         }
-        let settled = self.pending.take();
-        let receipt = settled.as_ref().and_then(|p| p.receipt.clone());
-        let expect_settle = settled.is_some_and(|p| p.expect_settle);
+        let completed = self.pending.take();
+        let receipt = completed.as_ref().and_then(|p| p.receipt.clone());
+        let expect_settle = completed.is_some_and(|p| p.expect_settle);
         self.rows = rows;
         if self.cursor >= self.rows.len() {
             self.cursor = self.rows.len().saturating_sub(1);
@@ -105,7 +105,7 @@ impl<Row, Receipt: Clone> PaneMachine<Row, Receipt> {
     }
 
     /// Mark an action as pending. expect_settle makes the pane ask again
-    /// even when the reply reads settled, because some replies are sent
+    /// even when the reply reads completed, because some replies are sent
     /// before the work they start has finished.
     pub(crate) fn mark_pending_action(
         &mut self,
@@ -137,7 +137,7 @@ impl<Row, Receipt: Clone> PaneMachine<Row, Receipt> {
     }
 
     /// Whether a settling follow-up ask is still armed. The event loop reads
-    /// this to keep its wake cadence; a settled pane arms nothing.
+    /// this to keep its wake cadence; a completed pane arms nothing.
     pub(crate) fn refresh_armed(&self) -> bool {
         self.refresh_at.is_some() && self.refresh_left > 0
     }

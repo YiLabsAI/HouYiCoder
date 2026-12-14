@@ -140,10 +140,10 @@ fn test_one_at_a_time() {
     });
 
     // Wait for the run to finish (model emits the final text).
-    let settled = pump_until(&mut app, 200, |a| {
+    let completed = pump_until(&mut app, 200, |a| {
         !a.agent_busy() && !a.reverse_request_in_flight()
     });
-    assert!(settled, "run should settle after second decision");
+    assert!(completed, "run should complete after second decision");
     assert!(app.sessions.current.transcript.iter().any(|l| matches!(
         l,
         TranscriptLine::Agent(s) if s == "both handled"
@@ -350,8 +350,8 @@ fn test_status_snapshot_accumulates_live() {
     let p = Arc::new(FakeProvider::new(vec![resp]));
     let mut app = app_with_provider(p, ToolRegistry::new());
     app.spawn_run("go".into());
-    let settled = pump_until(&mut app, 200, |a| !a.agent_busy());
-    assert!(settled, "run should settle");
+    let completed = pump_until(&mut app, 200, |a| !a.agent_busy());
+    assert!(completed, "run should complete");
     // The TUI holds no engine handle, so the tally arrives over the wire: pump
     // the periodic status poll until the driver routes it back.
     pump_until(&mut app, 200, |a| {
@@ -451,8 +451,8 @@ fn test_esc_aborts_busy_run() {
     handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     // The cancel token fired; the drive loop returns Interrupted. Poll until
     // the Done message arrives and busy clears.
-    let settled = pump_until(&mut app, 200, |a| !a.agent_busy());
-    assert!(settled, "aborted run should settle via Interrupted");
+    let completed = pump_until(&mut app, 200, |a| !a.agent_busy());
+    assert!(completed, "aborted run should complete via Interrupted");
     assert!(
         !app.sessions
             .current
@@ -489,17 +489,17 @@ fn test_esc_abort_restores_input() {
     );
     // The token is installed on a worker thread, so re-fire abort each tick
     // until the Done message arrives.
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..300 {
         app.abort_run();
         app.poll_agent();
         if !app.agent_busy() {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(settled, "aborted run should settle via Interrupted");
+    assert!(completed, "aborted run should complete via Interrupted");
     // The input box is restored to the original text, cursor at the end.
     assert_eq!(
         app.ui.input.editor.value(),
@@ -535,8 +535,8 @@ fn test_context_grid_after_run() {
     app.push_transcript_line(TranscriptLine::ContextGrid(composition::context_view()));
     // Spawn "hi" and wait for Done.
     app.spawn_run("hi".into());
-    let settled = pump_until(&mut app, 200, |a| !a.agent_busy());
-    assert!(settled, "run should settle");
+    let completed = pump_until(&mut app, 200, |a| !a.agent_busy());
+    assert!(completed, "run should complete");
     // Assert correct ORDER: User(/context), ContextGrid, User(hi), Agent.
     let ctx_user = app
         .sessions
@@ -840,8 +840,8 @@ fn test_finish_copies_start() {
 }
 
 // A connection loss after a clean Done pushes its notice but does not
-// re-settle the finished run: last_run_final stays true and the run id
-// stays cleared, so the loss is a notice rather than a second settle.
+// re-complete the finished run: last_run_final stays true and the run id
+// stays cleared, so the loss is a notice rather than a second complete.
 #[test]
 fn test_final_run_survives_loss() {
     let mut app = composition::app();
@@ -864,18 +864,18 @@ fn test_final_run_survives_loss() {
     });
     assert!(
         app.sessions.current.last_run_final,
-        "the Done settled as final"
+        "the Done completed as final"
     );
     let before = app.sessions.current.transcript.len();
     app.apply_connection_loss("connect failed: no server".into(), Vec::new());
     assert!(
         app.sessions.current.last_run_final,
-        "a later loss does not un-final the settled run"
+        "a later loss does not un-final the completed run"
     );
     assert_eq!(
         app.active_run_req_id(),
         None,
-        "the loss finds no run to settle"
+        "the loss finds no run to complete"
     );
     assert!(
         app.sessions.current.transcript.len() > before,
@@ -1094,14 +1094,18 @@ fn test_loss_during_waiting_settles() {
     app.apply_connection_loss("connect failed: no server".into(), Vec::new());
     assert!(!app.agent_busy(), "the loss settles the waiting run");
     assert!(!app.cancelling(), "nothing is left to cancel");
-    assert_eq!(app.active_run_req_id(), None, "the run id clears on settle");
+    assert_eq!(
+        app.active_run_req_id(),
+        None,
+        "the run id clears on complete"
+    );
     assert!(
         app.sessions.current.prompt.is_none(),
-        "the approval prompt clears on settle"
+        "the approval prompt clears on complete"
     );
     assert!(
         !app.sessions.current.last_run_final,
-        "an error settle is not final"
+        "an error complete is not final"
     );
 }
 
@@ -1118,11 +1122,15 @@ fn test_loss_during_cancelling_settles() {
     assert!(app.cancelling(), "the run is cancelling before the loss");
     app.apply_connection_loss("connect failed: no server".into(), Vec::new());
     assert!(!app.agent_busy(), "the loss settles the cancelling run");
-    assert!(!app.cancelling(), "cancelling clears on settle");
-    assert_eq!(app.active_run_req_id(), None, "the run id clears on settle");
+    assert!(!app.cancelling(), "cancelling clears on complete");
+    assert_eq!(
+        app.active_run_req_id(),
+        None,
+        "the run id clears on complete"
+    );
     assert!(
         app.sessions.current.prompt.is_none(),
-        "the approval prompt clears on settle"
+        "the approval prompt clears on complete"
     );
 }
 

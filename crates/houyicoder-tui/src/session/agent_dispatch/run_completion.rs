@@ -10,7 +10,7 @@ use crate::turn_driver::should_preserve_interrupted_turn;
 
 impl super::App {
     /// Finalize a run. The error side is a display string, not the protocol
-    /// error type: three sources settle a run (a server-classified run
+    /// error type: three sources complete a run (a server-classified run
     /// failure, a per-request error routed to the active run, and driver
     /// death), and all the presentation needs is the message.
     pub(crate) fn handle_run_completion(&mut self, result: Result<RunResult, String>) {
@@ -18,7 +18,7 @@ impl super::App {
             !p.live_assistant_text.is_empty() || !p.live_reasoning_text.is_empty()
         });
         // Take the ActiveRun out by value. The transition to Idle is the
-        // effect the settle needs, and the run's wall start is read here
+        // effect the complete needs, and the run's wall start is read here
         // before the ActiveRun drops. Dropping it releases the streaming
         // progress, so the preview and tool-runtime state need no manual
         // clear here.

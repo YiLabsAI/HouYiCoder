@@ -156,16 +156,16 @@ fn test_option3_no_duplicate_result() {
         auto: false,
     });
 
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..200 {
         app.poll_agent();
         if !app.agent_busy() && !app.reverse_request_in_flight() {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(settled, "resume should settle");
+    assert!(completed, "resume should complete");
     assert!(boom.ran(), "the tool must run after always-allow");
 
     // Exactly ONE result row (a Tool line with name == "result").

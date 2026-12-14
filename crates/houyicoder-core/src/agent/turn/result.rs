@@ -63,7 +63,7 @@ impl RunOutcome {
     /// reader.
     ///
     /// A paused run classifies as interrupted: a pause reaches a caller that
-    /// settles it as an end, and that caller's settled end was a cancellation.
+    /// settles it as an end, and that caller's completed end was a cancellation.
     pub fn completion_status(&self) -> RunCompletionStatus {
         match self {
             Self::FinalOutput(_) => RunCompletionStatus::Completed,

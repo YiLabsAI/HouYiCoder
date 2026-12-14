@@ -14,9 +14,9 @@ use tokio::time::timeout;
 
 /// The budget a disconnected host waits for a cancelled turn's active tool
 /// to append its paired result before giving up. It must stay under the
-/// host shutdown budget so the settle finishes before the reaper aborts
+/// host shutdown budget so the complete finishes before the reaper aborts
 /// the serve task that owns it; a stuck backend does not pin the host.
-pub(crate) const CLOSE_SETTLE_BUDGET: Duration = Duration::from_millis(500);
+pub(crate) const CLOSE_DRAIN_BUDGET: Duration = Duration::from_millis(500);
 
 /// Settle one in-flight future when the client left. The first poll is where
 /// the operation installs the cancel handle it watches, so it must happen
@@ -29,7 +29,7 @@ pub(crate) const CLOSE_SETTLE_BUDGET: Duration = Duration::from_millis(500);
 /// tool call that already wrote its ToolCall appends the paired ToolResult
 /// the session log expects, instead of leaving an orphan that breaks the next
 /// resume. The abort is a closure so the caller owns how the runner cancels.
-pub(crate) async fn settle_on_disconnect<F, A>(work: &mut Pin<&mut F>, budget: Duration, abort: A)
+pub(crate) async fn complete_on_disconnect<F, A>(work: &mut Pin<&mut F>, budget: Duration, abort: A)
 where
     F: Future,
     F::Output: Debug,
@@ -46,7 +46,7 @@ where
         }
         Err(_) => tracing::warn!(
             budget_secs = budget.as_secs(),
-            "cancelled work did not stop within the settle budget"
+            "cancelled work did not stop within the complete budget"
         ),
     }
 }

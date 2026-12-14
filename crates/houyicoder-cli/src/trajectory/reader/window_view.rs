@@ -32,7 +32,7 @@ impl SessionLogTrajectory {
         load: TrajectoryViewState,
     ) -> Arc<TrajectoryView> {
         if state.pages.is_empty() {
-            // Cached like any other state: a settled empty session would
+            // Cached like any other state: a completed empty session would
             // otherwise build a fresh view on every frame.
             let view = self.head_view(head, load, state.history_generation);
             state.view = Some(Arc::clone(&view));

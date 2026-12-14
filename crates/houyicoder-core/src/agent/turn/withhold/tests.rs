@@ -47,7 +47,7 @@ fn ids(ids: &[&str]) -> HashSet<String> {
 }
 
 /// What one response's checks must do when the listed calls did not run.
-fn settled(pairs: &[(&str, &str)], did_not_run: &[&str]) -> Withheld {
+fn completed(pairs: &[(&str, &str)], did_not_run: &[&str]) -> Withheld {
     let calls = emitted(pairs);
     let outcomes = outcomes(&calls, &ids(did_not_run), &HashSet::new());
     check_actions(&calls, &outcomes)
@@ -60,7 +60,7 @@ fn settled(pairs: &[(&str, &str)], did_not_run: &[&str]) -> Withheld {
 #[test]
 fn test_skipped_edit_withholds_shell() {
     for name in ["edit", "write", "multiedit", "patch", "str_replace"] {
-        let withheld = settled(&[("e1", name), ("b1", "bash")], &["e1"]);
+        let withheld = completed(&[("e1", name), ("b1", "bash")], &["e1"]);
 
         assert_eq!(withheld.skip, ids(&["b1"]), "{name}");
     }
@@ -72,7 +72,7 @@ fn test_skipped_edit_withholds_shell() {
 #[test]
 fn test_edit_name_any_case() {
     for name in ["Edit", "WRITE", "MultiEdit"] {
-        let withheld = settled(&[("e1", name), ("b1", "bash")], &["e1"]);
+        let withheld = completed(&[("e1", name), ("b1", "bash")], &["e1"]);
 
         assert_eq!(withheld.skip, ids(&["b1"]), "{name}");
     }
@@ -83,7 +83,7 @@ fn test_edit_name_any_case() {
 #[test]
 fn test_withheld_check_keeps_answer() {
     let mut exec = vec![named_plan("e1", "edit"), named_plan("b1", "bash")];
-    let withheld = settled(&[("e1", "edit"), ("b1", "bash")], &["e1"]);
+    let withheld = completed(&[("e1", "edit"), ("b1", "bash")], &["e1"]);
 
     let answers = take_withheld(&mut exec, &withheld.skip, |plan| plan.id.as_str());
 
@@ -101,7 +101,7 @@ fn test_withheld_check_keeps_answer() {
 /// read must not take the rest of the turn's work with it.
 #[test]
 fn test_skipped_read_keeps_shell() {
-    let withheld = settled(&[("r1", "read"), ("b1", "bash")], &["r1"]);
+    let withheld = completed(&[("r1", "read"), ("b1", "bash")], &["r1"]);
 
     assert!(
         withheld.skip.is_empty(),
@@ -113,7 +113,7 @@ fn test_skipped_read_keeps_shell() {
 /// it, so it still runs.
 #[test]
 fn test_early_shell_kept() {
-    let withheld = settled(&[("b1", "bash"), ("e1", "edit")], &["e1"]);
+    let withheld = completed(&[("b1", "bash"), ("e1", "edit")], &["e1"]);
 
     assert!(withheld.skip.is_empty(), "the earlier command still runs");
 }
@@ -122,7 +122,7 @@ fn test_early_shell_kept() {
 /// still run in the same turn.
 #[test]
 fn test_completed_edit_keeps_shell() {
-    let withheld = settled(&[("e1", "edit"), ("b1", "bash")], &[]);
+    let withheld = completed(&[("e1", "edit"), ("b1", "bash")], &[]);
 
     assert!(
         withheld.skip.is_empty(),
@@ -134,7 +134,7 @@ fn test_completed_edit_keeps_shell() {
 /// dependency is the emission position, not the immediate predecessor.
 #[test]
 fn test_later_check_withholds_shell() {
-    let withheld = settled(&[("e1", "edit"), ("r1", "read"), ("b1", "bash")], &["e1"]);
+    let withheld = completed(&[("e1", "edit"), ("r1", "read"), ("b1", "bash")], &["e1"]);
 
     assert_eq!(withheld.skip, ids(&["b1"]));
 }
@@ -164,7 +164,7 @@ fn test_any_missed_edit_withholds() {
     let pairs = [("e1", "edit"), ("e2", "edit"), ("b1", "bash")];
 
     for missed in ["e1", "e2"] {
-        let withheld = settled(&pairs, &[missed]);
+        let withheld = completed(&pairs, &[missed]);
 
         assert_eq!(withheld.skip, ids(&["b1"]), "{missed}");
     }
@@ -175,7 +175,7 @@ fn test_any_missed_edit_withholds() {
 /// running counts as missed, a plain failure counts as missed, and a value the
 /// tool returned counts as completed. The marker-only case stands for a
 /// record written by a host that gives no error text, which the marker alone
-/// must settle.
+/// must complete.
 #[test]
 fn test_recorded_outcome_classifies() {
     let missed = [

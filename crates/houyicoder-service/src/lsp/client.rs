@@ -288,7 +288,7 @@ async fn write_loop(mut writer: DuplexStream, mut out_rx: mpsc::Receiver<Vec<u8>
 }
 
 /// The reader task: dispatch each frame, answer server requests, track
-/// progress, forward notifications, and settle every waiter on the way out.
+/// progress, forward notifications, and complete every waiter on the way out.
 async fn read_loop(
     mut reader: DuplexStream,
     outbound: mpsc::Sender<Vec<u8>>,
@@ -334,13 +334,13 @@ fn dispatch(
                 params: value.get("params").cloned().unwrap_or(Value::Null),
             }));
         }
-        (None, Some(id)) => settle_response(state, id, value),
+        (None, Some(id)) => complete_response(state, id, value),
         (None, None) => {}
     }
 }
 
 /// Complete the waiter one response addresses.
-fn settle_response(state: &ClientState, id: &Value, value: &Value) {
+fn complete_response(state: &ClientState, id: &Value, value: &Value) {
     let Some(id) = id.as_u64() else {
         return;
     };

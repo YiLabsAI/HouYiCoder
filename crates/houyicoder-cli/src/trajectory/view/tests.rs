@@ -63,7 +63,7 @@ fn spawn_event(summary: &str) -> SessionEvent {
 fn test_release_history_drops_buffers() {
     let events = tool_turn_events();
     let mut acc = PageAccumulator::from_events(&events, 1, FoldMode::Summary);
-    // Close the open turn the way a settled page does, so its records land
+    // Close the open turn the way a completed page does, so its records land
     // in the accumulator the release will drop.
     drop(acc.finish());
     assert!(!acc.calls.is_empty(), "the fold indexed a tool call");

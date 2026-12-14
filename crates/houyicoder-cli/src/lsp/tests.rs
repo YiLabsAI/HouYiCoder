@@ -361,7 +361,8 @@ fn test_lsp_doctor_lines() {
         diagnostic_count: 1,
         recent_stderr: Vec::new(),
     };
-    let line = settled_line(&status, Duration::from_millis(120)).expect("a running server reports");
+    let line =
+        completed_line(&status, Duration::from_millis(120)).expect("a running server reports");
     assert!(line.contains("running after 120 ms"), "{line}");
     assert!(line.contains("2 documents"), "{line}");
     assert!(
@@ -373,7 +374,7 @@ fn test_lsp_doctor_lines() {
         error: "the binary is missing".into(),
     };
     status.recent_stderr = vec!["spawn: not found".into()];
-    let line = settled_line(&status, Duration::from_secs(2)).expect("a failed server reports");
+    let line = completed_line(&status, Duration::from_secs(2)).expect("a failed server reports");
     assert!(line.contains("failed: the binary is missing"), "{line}");
     assert!(line.contains("spawn: not found"), "{line}");
     assert!(line.contains("fix: check the command"), "{line}");
@@ -382,8 +383,8 @@ fn test_lsp_doctor_lines() {
         message: Some("crates".into()),
     };
     assert!(
-        settled_line(&status, Duration::from_secs(1)).is_none(),
-        "an indexing server has not settled"
+        completed_line(&status, Duration::from_secs(1)).is_none(),
+        "an indexing server has not completed"
     );
 }
 

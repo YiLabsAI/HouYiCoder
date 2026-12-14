@@ -158,7 +158,7 @@ impl Display for RecoveryError {
 impl FileTransaction {
     /// Every write the session recorded, with the state its target is in.
     ///
-    /// A write that landed without its committed record is settled here: its
+    /// A write that landed without its committed record is completed here: its
     /// committed record is published from what is on disk, so the next reader
     /// does not have to derive it again.
     ///
@@ -240,7 +240,7 @@ impl FileTransaction {
                     error,
                 })?;
         // The same lock the write path takes, held across the read and the
-        // settle: a write landing in between would otherwise be recorded
+        // complete: a write landing in between would otherwise be recorded
         // against metadata that belongs to a different write.
         let lock = self.target_lock(&target);
         let _held = lock.lock().await;
@@ -251,7 +251,7 @@ impl FileTransaction {
             .classify(&prepared, committed.as_ref(), &target)
             .await?;
         if state == WriteState::Applied && !has_commit {
-            written_ms = Some(self.settle(dir, &prepared, &target)?);
+            written_ms = Some(self.complete(dir, &prepared, &target)?);
             has_commit = true;
         }
         let after = committed
@@ -393,7 +393,7 @@ impl FileTransaction {
 
     /// Publish the committed record of a write that landed, using what is on
     /// disk now. Returns when the record states the write ran.
-    fn settle(
+    fn complete(
         &self,
         dir: &Path,
         prepared: &PreparedRecord,

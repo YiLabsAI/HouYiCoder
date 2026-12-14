@@ -94,8 +94,8 @@ impl AcpServer {
             // fence could not take; they reach the client and the log, never a
             // silent gap between what the card promised and what the session
             // holds.
-            let settled = self.consent().settle_answer(&planned, choice).await?;
-            for notice in &settled.notices {
+            let completed = self.consent().resolve_answer(&planned, choice).await?;
+            for notice in &completed.notices {
                 self.push_notice(
                     io,
                     &UserNoticeEvent {
@@ -104,7 +104,7 @@ impl AcpServer {
                 )
                 .await?;
             }
-            decisions.push(parse_approval_decision(settled.wire_decision));
+            decisions.push(parse_approval_decision(completed.wire_decision));
         }
         Ok(Some(decisions))
     }

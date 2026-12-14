@@ -45,9 +45,9 @@ use tokio::time::timeout;
 /// this bound is what turns that defect into a failure rather than a hang.
 const REPLY_BUDGET: Duration = Duration::from_secs(5);
 
-/// How long a command may take to settle once the client disconnects. The
+/// How long a command may take to complete once the client disconnects. The
 /// cancel reaches a command that has installed its handle at once, so a
-/// settle that reaches the fallback bound has lost the race the settle
+/// complete that reaches the fallback bound has lost the race the complete
 /// exists to close.
 const PROMPT_SETTLE_BUDGET: Duration = Duration::from_secs(2);
 
@@ -481,7 +481,7 @@ async fn test_cancel_stops_running_command() {
 /// unanswered: the host cancels the command the way an Escape key press does
 /// and records the result before it lets the connection go, so the log the
 /// next connection replays holds a complete pair. The serving task ending is
-/// the proof the record landed, because the settle completes before it.
+/// the proof the record landed, because the complete completes before it.
 #[tokio::test]
 async fn test_disconnect_settles_command() {
     let (started_tx, started_rx) = oneshot::channel();
@@ -510,11 +510,11 @@ async fn test_disconnect_settles_command() {
 }
 
 /// A client that leaves before its command was polled at all still gets an
-/// answered call. The settle drives the work to the point where it installs
+/// answered call. The complete drives the work to the point where it installs
 /// its cancel handle before it aborts, so the command records the interrupted
 /// result rather than starting with the connection already gone. The wait
 /// loop picks among its ready branches in random order, so the scenario runs
-/// until every ordering has had its chance: a settle that only works when the
+/// until every ordering has had its chance: a complete that only works when the
 /// work happened to be polled first fails here at the fallback bound.
 #[tokio::test]
 async fn test_early_disconnect_settles() {

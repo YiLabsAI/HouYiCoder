@@ -182,7 +182,7 @@ fn test_block_temp_names_differ() {
 /// Eight writers fill the same block at once while a reader polls it. Every
 /// read either misses or returns the whole block, because each writer fills
 /// its own temp file and the rename publishes a finished one. The final read
-/// covers the settled state.
+/// covers the completed state.
 #[test]
 fn test_concurrent_put_same_block() {
     let root = temp_root();

@@ -1320,7 +1320,7 @@ async fn test_unsaved_rule_keeps_session() {
         containment_note: None,
     };
     server
-        .settle_answer(&approval, &decision, Some(&reason), &[], false)
+        .resolve_answer(&approval, &decision, Some(&reason), &[], false)
         .await
         .expect("the approval still holds for this session");
     assert!(
@@ -1401,7 +1401,7 @@ async fn test_saved_rule_no_notice() {
         containment_note: None,
     };
     server
-        .settle_answer(&approval, &decision, Some(&reason), &[], false)
+        .resolve_answer(&approval, &decision, Some(&reason), &[], false)
         .await
         .expect("the saved rule is installed");
     assert!(
@@ -1681,7 +1681,7 @@ fn test_card_fence_reads_axes() {
 /// terminal sends the approval with the automatic marker set. The audit trail
 /// must record that marker, so a reader of the durable record knows no person
 /// acted. This drives the production reverse-response path, not the legacy
-/// settle entry, so the message-to-audit threading is what the test holds.
+/// complete entry, so the message-to-audit threading is what the test holds.
 #[tokio::test]
 async fn test_countdown_verdict_marks_auto() {
     let mut server = ask_wait_server();
@@ -1789,12 +1789,12 @@ async fn test_uninstallable_grant_keeps_session() {
     };
     let grants = server.approval_directory_grants("write", &approval.input);
 
-    let settled = server
-        .settle_answer(&approval, &decision, Some(&reason), &grants, false)
+    let completed = server
+        .resolve_answer(&approval, &decision, Some(&reason), &grants, false)
         .await
         .expect("a failed install is answered, not fatal");
     assert!(
-        !settled.approved,
+        !completed.approved,
         "the grant did not install, so the call is refused"
     );
 

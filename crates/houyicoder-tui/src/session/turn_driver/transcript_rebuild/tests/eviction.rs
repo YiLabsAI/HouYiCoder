@@ -232,7 +232,7 @@ fn test_evicts_under_byte_budget() {
 
 /// No block names a frame below the resident front, and no rendered row
 /// derives from one: the frames the drain reclaims belong to turns the window
-/// has moved past, so the settled view holds only what the resident window
+/// has moved past, so the completed view holds only what the resident window
 /// covers.
 #[test]
 fn test_eviction_stops_at_front() {
@@ -273,7 +273,7 @@ fn test_eviction_stops_at_front() {
         !app.transcript()
             .iter()
             .any(|l| matches!(l, TranscriptLine::User(t) if t == "turn 3")),
-        "the settled view derives no row from a drained frame"
+        "the completed view derives no row from a drained frame"
     );
 }
 

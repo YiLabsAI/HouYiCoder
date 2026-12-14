@@ -135,7 +135,7 @@ fn percentile(sorted: &[u128], pct: usize) -> u128 {
 }
 
 /// Times the deterministic rank stage, the dominant cost of the fast path.
-/// The synchronous settle adds the verdict read and up to five body reads,
+/// The synchronous complete adds the verdict read and up to five body reads,
 /// which stay inside the same budget.
 #[test]
 #[ignore]

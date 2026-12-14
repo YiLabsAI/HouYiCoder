@@ -183,7 +183,7 @@ impl App {
         }
         self.sessions.current.capabilities.model.catalog.applied = result.applied.clone();
         self.sessions.current.capabilities.model.catalog.selected = result.selected.clone();
-        // Only the settled commit reseeds; a stale reply must not wipe a
+        // Only the completed commit reseeds; a stale reply must not wipe a
         // draft the user is mid-edit on.
         if settles || !self.ui.model.dirty {
             self.reseed_model_draft();

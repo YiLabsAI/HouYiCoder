@@ -38,7 +38,7 @@ fn ranked(provider: &impl MemoryProvider, query: &str) -> Vec<MemoryRankHit> {
 }
 
 /// The selector's verdict, mirrored here so the report can say how many
-/// lexical pairs settle without a model call. Kept in step by contract.
+/// lexical pairs complete without a model call. Kept in step by contract.
 fn verdict_of(rows: &[MemoryRankHit]) -> &'static str {
     if rows.is_empty() {
         return "none";
@@ -138,7 +138,7 @@ fn test_weak_pairs_in_window() {
         assert_ne!(
             verdict_of(&rows),
             "confident",
-            "a negative query must not settle without the semantic stage: {:?}",
+            "a negative query must not complete without the semantic stage: {:?}",
             pair.query
         );
     }

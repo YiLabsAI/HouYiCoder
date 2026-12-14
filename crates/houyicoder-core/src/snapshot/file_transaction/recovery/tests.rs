@@ -118,7 +118,7 @@ async fn test_recover_settles_landed() {
     assert!(found.committed, "the recovery published the commit");
     assert!(
         found.written_ms.is_some(),
-        "the settled write states when it ran"
+        "the completed write states when it ran"
     );
     let committed = record(&scratch.sessions, COMMITTED_FILE);
     assert_eq!(committed["target"], "a.txt");

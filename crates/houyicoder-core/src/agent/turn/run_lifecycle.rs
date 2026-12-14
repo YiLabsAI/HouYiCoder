@@ -215,7 +215,7 @@ impl Runner {
                     .await;
                 if let Err(e) = appended {
                     let failed: Result<RunResult, RunError> = Err(e.into());
-                    self.settle_turn(session, None, &failed).await;
+                    self.complete_turn(session, None, &failed).await;
                     return failed;
                 }
             }
@@ -226,23 +226,23 @@ impl Runner {
                     turns: 0,
                     usage: Usage::default(),
                 });
-                self.settle_turn(session, None, &result).await;
+                self.complete_turn(session, None, &result).await;
                 return result;
             }
         }
         if let Err(e) = self.memory.recall(session, Some(&token)).await {
             let failed: Result<RunResult, RunError> = Err(e);
-            self.settle_turn(session, None, &failed).await;
+            self.complete_turn(session, None, &failed).await;
             return failed;
         }
         if let Err(e) = self.inject_skill_listing_and_body(session).await {
             let failed: Result<RunResult, RunError> = Err(e);
-            self.settle_turn(session, None, &failed).await;
+            self.complete_turn(session, None, &failed).await;
             return failed;
         }
         let started = Instant::now();
         let result = self.drive_loop(session, 0, Usage::identity(), &token).await;
-        self.settle_turn(session, Some(started), &result).await;
+        self.complete_turn(session, Some(started), &result).await;
         self.emit_run_result(&result);
         if let Ok(_) = result
             && let Some(memory) = self.memory.provider()
@@ -280,7 +280,7 @@ impl Runner {
         self.reset_user_turn();
         let started = Instant::now();
         let result = self.drive_loop(session, 0, Usage::identity(), &token).await;
-        self.settle_turn(session, Some(started), &result).await;
+        self.complete_turn(session, Some(started), &result).await;
         result
     }
 
@@ -314,7 +314,7 @@ impl Runner {
         self.drain_turn_boundary(session).await?;
         let started = Instant::now();
         let result = self.drive_loop(session, 0, Usage::identity(), &token).await;
-        self.settle_turn(session, Some(started), &result).await;
+        self.complete_turn(session, Some(started), &result).await;
         self.emit_run_result(&result);
         result
     }
@@ -340,13 +340,13 @@ impl Runner {
             Ok(aborted) => aborted,
             Err(e) => {
                 let failed: Result<RunResult, RunError> = Err(e);
-                self.settle_turn(session, None, &failed).await;
+                self.complete_turn(session, None, &failed).await;
                 return failed;
             }
         };
         if let Some(r) = aborted {
             let result = Ok(r);
-            self.settle_turn(session, None, &result).await;
+            self.complete_turn(session, None, &result).await;
             self.emit_run_result(&result);
             self.finalize_input_buffer(&result);
             return result;
@@ -358,7 +358,7 @@ impl Runner {
             Ok(remaining) => remaining,
             Err(e) => {
                 let failed: Result<RunResult, RunError> = Err(e);
-                self.settle_turn(session, Some(started), &failed).await;
+                self.complete_turn(session, Some(started), &failed).await;
                 return failed;
             }
         };
@@ -369,13 +369,13 @@ impl Runner {
                 turns: self.user_turn(),
                 usage: Usage::default(),
             });
-            self.settle_turn(session, Some(started), &result).await;
+            self.complete_turn(session, Some(started), &result).await;
             return result;
         }
         let result = self
             .drive_loop(session, self.user_turn(), Usage::identity(), &token)
             .await;
-        self.settle_turn(session, Some(started), &result).await;
+        self.complete_turn(session, Some(started), &result).await;
         self.emit_run_result(&result);
         result
     }
@@ -385,7 +385,7 @@ impl Runner {
     /// pause, so a returning leg never leaves a change for a later turn to
     /// surface. A pause records no completion, because the turn it leaves
     /// open is not over.
-    pub(crate) async fn settle_turn(
+    pub(crate) async fn complete_turn(
         &self,
         session: SessionId,
         leg: Option<Instant>,

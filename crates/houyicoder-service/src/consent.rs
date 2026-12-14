@@ -114,11 +114,11 @@ impl ConsentPolicy {
     /// the session. A denial keeps nothing; an entitlement names its own
     /// grant in the engine's apply path. An install that cannot take the
     /// directory it needs refuses this one call and reports the reason.
-    pub(crate) async fn settle_answer(
+    pub(crate) async fn resolve_answer(
         &self,
         planned: &PlannedAsk,
         choice: RawConsentChoice,
-    ) -> Result<SettledConsent, ProtocolError> {
+    ) -> Result<CompletedConsent, ProtocolError> {
         let chosen = if !choice.approved {
             ApprovalScope::Once
         } else if planned.is_entitlement {
@@ -159,7 +159,7 @@ impl ConsentPolicy {
                         "The approved call did not run because the directory it needs could not be added: {}",
                         grant_failure_detail(&error)
                     ));
-                    return Ok(SettledConsent {
+                    return Ok(CompletedConsent {
                         wire_decision: refused,
                         committed_lifetime: ApprovalScope::Once,
                         notices,
@@ -171,7 +171,7 @@ impl ConsentPolicy {
         };
         self.record_verdict(planned, &wire_decision, committed)
             .await;
-        Ok(SettledConsent {
+        Ok(CompletedConsent {
             wire_decision,
             committed_lifetime: committed,
             notices,
@@ -281,9 +281,9 @@ pub(crate) struct RawConsentChoice {
     pub(crate) auto: bool,
 }
 
-/// The settled outcome: the wire decision to resume with, the lifetime the
+/// The completed outcome: the wire decision to resume with, the lifetime the
 /// install committed, and notices the host must show the user.
-pub(crate) struct SettledConsent {
+pub(crate) struct CompletedConsent {
     pub(crate) wire_decision: ApprovalDecision,
     pub(crate) committed_lifetime: ApprovalScope,
     pub(crate) notices: Vec<String>,

@@ -445,12 +445,12 @@ async fn test_orphan_notice_written_once() {
     );
     let dead = SessionId::new();
     let dead_id = dead.to_string();
-    // A settled boundary already has its return in the log; the notice the
+    // A completed boundary already has its return in the log; the notice the
     // first pass writes is judged against that newest ending.
     store
         .append(return_event(parent_sid, &dead))
         .await
-        .expect("seed the settled return");
+        .expect("seed the completed return");
     let notice = "Subagent explore (abc) interrupted: half\nresumable via abc";
     let found = OrphanedChild {
         child_session_id: &dead_id,

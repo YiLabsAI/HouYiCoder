@@ -31,7 +31,7 @@ pub(crate) const WAKE_BUDGET_COOLDOWN: Duration = Duration::from_secs(60);
 pub(crate) struct NotificationWake {
     /// The count the current debounce window opened on. None while no window
     /// runs. A count that changes mid-window restarts the window, so the wake
-    /// always consumes the settled figure rather than a snapshot the next
+    /// always consumes the completed figure rather than a snapshot the next
     /// event invalidates.
     pub(crate) pending_at_window: Option<u32>,
     /// When the current debounce window started.

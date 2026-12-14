@@ -440,7 +440,7 @@ impl LspConnections {
             .await
     }
 
-    /// Wait briefly for a server that reports indexing to settle. True means
+    /// Wait briefly for a server that reports indexing to complete. True means
     /// it is still indexing when the budget runs out; the caller marks its
     /// answer as possibly partial.
     pub async fn wait_indexing_briefly(&self, name: &str, budget: Duration) -> bool {
@@ -590,7 +590,7 @@ impl LspConnections {
             method,
             elapsed_ms = started.elapsed().as_millis() as u64,
             answered = outcome.is_ok(),
-            "the language server request settled"
+            "the language server request completed"
         );
         outcome
             .map_err(|_| "the language server did not answer inside its budget".to_string())?

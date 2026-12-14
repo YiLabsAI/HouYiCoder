@@ -72,7 +72,7 @@ pub(crate) fn discover(
             });
     }
     let standard = standard_locations();
-    let settle = |searched: &[PathBuf], search: SearchOutcome| {
+    let complete = |searched: &[PathBuf], search: SearchOutcome| {
         let candidates = Candidates {
             configured,
             standard: &standard,
@@ -84,15 +84,15 @@ pub(crate) fn discover(
         report(&selection);
         selection
     };
-    let first = settle(&[], SearchOutcome::Ran);
+    let first = complete(&[], SearchOutcome::Ran);
     if matches!(first.program, Some(ShellProgram::GitBash(_))) {
         return first;
     }
     if working.is_none() {
-        return settle(&[], SearchOutcome::Unavailable);
+        return complete(&[], SearchOutcome::Unavailable);
     }
     let (searched, search) = search_path(&roots);
-    settle(&searched, search)
+    complete(&searched, search)
 }
 
 fn missing(_: &Path) -> bool {

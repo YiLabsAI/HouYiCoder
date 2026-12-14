@@ -41,14 +41,14 @@ pub enum Shell {
 ///
 /// The variants without a path name a program the host resolves: the POSIX
 /// shell is standard, and the command interpreter lives where the host keeps
-/// it. Git Bash and PowerShell carry the absolute path the search settled on.
+/// it. Git Bash and PowerShell carry the absolute path the search completed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellProgram {
     /// A POSIX shell.
     Posix,
     /// The Windows command interpreter.
     Cmd,
-    /// Git Bash at the absolute path the search settled on.
+    /// Git Bash at the absolute path the search completed on.
     GitBash(PathBuf),
     /// PowerShell at the resolved path, in one of its editions.
     PowerShell {
@@ -155,7 +155,7 @@ pub enum HelperShell {
     PowerShell,
 }
 
-/// The program a host settled on, and the notice a developer reads when the
+/// The program a host completed on, and the notice a developer reads when the
 /// choice is not the default.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShellSelection {

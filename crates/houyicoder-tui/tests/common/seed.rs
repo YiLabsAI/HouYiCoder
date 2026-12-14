@@ -354,9 +354,9 @@ pub struct LargeFixture {
     pub sid: String,
     pub log_bytes: u64,
     pub event_count: usize,
-    /// Markers in oldest-first order; the settle marker is not included.
+    /// Markers in oldest-first order; the complete marker is not included.
     pub markers: Vec<FixtureMarker>,
-    /// The unique token on the log's last event: the resume-replay settle
+    /// The unique token on the log's last event: the resume-replay complete
     /// latch (visible only after the whole trajectory reached the view).
     pub settle_marker: String,
 }
@@ -480,7 +480,7 @@ impl FixtureWriter {
 /// turns of TurnStarted + UserInput + Reasoning + ToolCall + ToolResult +
 /// AssistantMessage with production-shaped payloads (the average event lands
 /// near the 3.6 KB the history reader's window budget assumes), a unique
-/// marker event every MARKER_STEP_BYTES of depth, and a settle marker on the
+/// marker event every MARKER_STEP_BYTES of depth, and a complete marker on the
 /// last event. The log is written directly as JSONL in one buffered pass —
 /// the append-per-event path fsyncs each line, which a 64 MiB fixture
 /// should not pay. The read path is lenient (prev_hash None matches the

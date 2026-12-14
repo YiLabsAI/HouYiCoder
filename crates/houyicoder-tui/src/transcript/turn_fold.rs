@@ -334,7 +334,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
     }
 
     /// Build the fold over a window of the log. renders decides whether the
-    /// fold holds the reasoning its frames carry, and it is settled before the
+    /// fold holds the reasoning its frames carry, and it is completed before the
     /// read-back below: the text that read-back gathers belongs to the turn's
     /// summary, so a fold that builds rows holds it and a fold of the facts
     /// alone counts it instead.
@@ -368,7 +368,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
         for at in 0..to {
             let frame = self.log[at].as_ref();
             self.note(at, frame);
-            self.settle_call(frame);
+            self.complete_call(frame);
         }
     }
 
@@ -399,7 +399,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
             if moves_turn_end(frame) {
                 self.state.moved_to(self.names.name_at(from + offset));
             }
-            self.settle_call(frame);
+            self.complete_call(frame);
             self.gather(frame);
         }
     }
@@ -410,7 +410,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
     /// frame and frees the room the calls folded after it need. Both ways the
     /// name stays while a window can still render a result whose call's own
     /// frames are out of view.
-    fn settle_call(&mut self, frame: &TranscriptFrame) {
+    fn complete_call(&mut self, frame: &TranscriptFrame) {
         if let TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(upd)) = frame
             && upd.fields.raw_output.is_some()
         {

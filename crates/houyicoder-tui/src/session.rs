@@ -72,7 +72,7 @@ pub(crate) struct Session {
     /// that started it rather than on a detached shell field.
     pub(crate) run: RunState,
     /// The direct shell command running outside that lifecycle: one at a time,
-    /// settled by its own reply, and stopped by the same Esc key.
+    /// completed by its own reply, and stopped by the same Esc key.
     pub(crate) shell: ShellRunState,
     /// The session's cumulative run tally: when its first run started and
     /// the tokens and steps accrued across completed runs.

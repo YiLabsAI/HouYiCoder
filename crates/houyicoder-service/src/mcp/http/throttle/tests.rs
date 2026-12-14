@@ -81,15 +81,15 @@ fn test_settle_counts_and_resets() {
     };
     let s = Arc::new(Mutex::new(ThrottleState::default()));
 
-    settle_locked(&s, &p, Instant::now(), false);
+    complete_locked(&s, &p, Instant::now(), false);
     assert_eq!(s.lock().unwrap().rapid_deaths, 1);
     assert!(s.lock().unwrap().warned);
 
-    settle_locked(&s, &p, Instant::now(), false);
+    complete_locked(&s, &p, Instant::now(), false);
     assert_eq!(s.lock().unwrap().rapid_deaths, 2);
     assert!(s.lock().unwrap().warned);
 
-    settle_locked(&s, &p, Instant::now(), true);
+    complete_locked(&s, &p, Instant::now(), true);
     assert_eq!(s.lock().unwrap().rapid_deaths, 0);
     assert!(!s.lock().unwrap().warned);
 }
@@ -105,7 +105,7 @@ fn test_slow_empty_resets() {
     };
     let s = Arc::new(Mutex::new(state(5, true)));
     let long_ago = Instant::now() - Duration::from_secs(10);
-    settle_locked(&s, &p, long_ago, false);
+    complete_locked(&s, &p, long_ago, false);
     assert_eq!(s.lock().unwrap().rapid_deaths, 0);
     assert!(!s.lock().unwrap().warned);
 }

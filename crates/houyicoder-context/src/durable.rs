@@ -139,7 +139,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
 
 /// Make a completed rename durable by flushing the directory that holds it.
 /// Windows cannot open a directory for flushing this way; there the rename is
-/// left to the file system to settle.
+/// left to the file system to complete.
 #[cfg(unix)]
 fn sync_dir(parent: &Path) -> Result<(), IoError> {
     File::open(parent).and_then(|dir| dir.sync_all())

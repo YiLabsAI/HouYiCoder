@@ -583,7 +583,7 @@ fn test_commit_identity() {
     assert_eq!(remaining.id, new.id);
 }
 
-/// A run can settle before the UI dispatches its preceding commit event. Run
+/// A run can complete before the UI dispatches its preceding commit event. Run
 /// completion parks the mirror, but the stable commit still clears that item
 /// so it cannot be recalled and submitted a second time.
 #[test]

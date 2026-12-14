@@ -293,14 +293,14 @@ async fn test_transient_error_retries() {
             vec![json!({"jsonrpc": "2.0", "id": id,
                 "error": {"code": -32801, "message": "content modified"}})]
         } else {
-            vec![json!({"jsonrpc": "2.0", "id": id, "result": "settled"})]
+            vec![json!({"jsonrpc": "2.0", "id": id, "result": "completed"})]
         }
     });
     let answer = client
         .request("textDocument/hover", json!({}))
         .await
         .expect("settles");
-    assert_eq!(answer, "settled");
+    assert_eq!(answer, "completed");
     assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
 

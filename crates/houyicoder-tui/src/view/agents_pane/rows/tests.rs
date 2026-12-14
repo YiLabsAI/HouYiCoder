@@ -88,7 +88,7 @@ fn test_completed_child_leaves_running() {
 
 /// A child whose returned delegation has already landed is listed once, even
 /// while the fleet's own completion mark is still on its way: the two sources
-/// settle independently, so the live list must read the returned one to know
+/// complete independently, so the live list must read the returned one to know
 /// the child is done.
 #[test]
 fn test_returned_child_listed_once() {

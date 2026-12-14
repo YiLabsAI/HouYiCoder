@@ -89,7 +89,7 @@ struct DelegationRecord {
     /// started it.
     call_id: Option<String>,
     /// Whether the newest return is one a reconciliation pass wrote. A
-    /// boundary settled that way may still owe the model its record, because
+    /// boundary completed that way may still owe the model its record, because
     /// the pass that closed it can stop before writing that record.
     orphaned: bool,
     /// The newest return's status word.
@@ -122,7 +122,7 @@ struct ParentLog {
 ///
 /// Spawns and returns are matched in event order over the whole log: a
 /// resumed delegation writes a second spawn after the first return, so an id
-/// with any return is not settled. The call sets cover the model's current
+/// with any return is not completed. The call sets cover the model's current
 /// epoch only, because an answer placed outside it never reaches the model.
 /// Whether the model holds a child's ending follows the same rule the notice
 /// writers use, so a notice written before a resumed spawn does not count for
@@ -201,7 +201,7 @@ fn fold(log: &[SessionLogEntry]) -> ParentLog {
 ///
 /// An open boundary always owes its return, and its answer follows when the
 /// call is still unanswered in view; a launch that already answered its call
-/// gets the notice instead. A boundary a live ending settled owes the model's
+/// gets the notice instead. A boundary a live ending completed owes the model's
 /// result when the host stopped between that return and the result, or the
 /// completion notice when the child ran in the background and the host
 /// stopped before the parent's next boundary drained that notice. A boundary
@@ -393,7 +393,7 @@ fn is_live(children: &Arc<Mutex<HashMap<String, ChildEntry>>>, child: &str) -> b
 enum CloseOutcome {
     /// This pass wrote the boundary or the record it owed.
     Closed,
-    /// A live ending settled the boundary first and owns the model's record.
+    /// A live ending completed the boundary first and owns the model's record.
     Settled,
     /// The child is running and owns its own ending. This pass releases the
     /// claim it took, and the entry reports the boundary unresolved, because
@@ -410,7 +410,7 @@ enum CloseOutcome {
 /// Close one boundary the parent log records, including the record the model
 /// reads about it.
 ///
-/// A boundary that is already settled needs only the model's record, and its
+/// A boundary that is already completed needs only the model's record, and its
 /// append is conditional, so two passes may retry it at once. The return for
 /// an open boundary is written once, by the writer that claims it.
 async fn close_boundary(
@@ -438,7 +438,7 @@ async fn close_boundary(
     } else {
         None
     };
-    // The id is validated for both paths: a settled boundary writes only the
+    // The id is validated for both paths: a completed boundary writes only the
     // notice, and its text shortens this id.
     let Some(child_sid) = SessionId::from_display_string(child) else {
         tracing::warn!(%child, "orphan reconciliation skipped an unparseable child id");
@@ -460,7 +460,7 @@ async fn close_boundary(
             }
         }
     } else {
-        // A settled boundary needs no return, so its text and figures would be
+        // A completed boundary needs no return, so its text and figures would be
         // read only to be dropped; the notice reads the summary the return
         // already carries.
         (None, None, None)

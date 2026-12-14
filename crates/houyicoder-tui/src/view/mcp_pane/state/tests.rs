@@ -90,7 +90,7 @@ fn test_fail_pending_keeps_rows() {
     assert_eq!(pane.rows.len(), 3, "the rows stand");
     assert!(
         !pane.fail_pending(RequestId(4)),
-        "a second settle is not the pane's"
+        "a second complete is not the pane's"
     );
 }
 
@@ -221,11 +221,14 @@ fn test_settling_poll_arms() {
         RequestId(2),
         vec![row("alpha", McpConnectionState::Connected, false)],
     );
-    assert!(!pane.refresh_armed(), "a settled row disarms the follow-up");
+    assert!(
+        !pane.refresh_armed(),
+        "a completed row disarms the follow-up"
+    );
 }
 
 /// A reconnect's reply is answered before the fresh handshake runs, so the
-/// pane asks once more even though the reply reads settled; only that
+/// pane asks once more even though the reply reads completed; only that
 /// follow-up can show the new connection's contents.
 #[test]
 fn test_reconnect_expects_settle() {
@@ -237,7 +240,7 @@ fn test_reconnect_expects_settle() {
     );
     assert!(
         pane.refresh_armed(),
-        "a reconnect arms one follow-up despite a settled reply"
+        "a reconnect arms one follow-up despite a completed reply"
     );
 }
 

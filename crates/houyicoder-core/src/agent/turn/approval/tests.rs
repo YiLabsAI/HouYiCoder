@@ -439,7 +439,7 @@ async fn test_approved_check_waits() {
     assert_eq!(remaining.len(), 2, "both calls await a later verdict");
     assert!(
         !logged_skip(&runner, session).await,
-        "nothing is answered before the edit is settled"
+        "nothing is answered before the edit is completed"
     );
 }
 
@@ -483,7 +483,7 @@ async fn test_recorded_failure_skips_check() {
         .expect("decisions");
 
     assert!(remaining.is_empty(), "the check is answered");
-    assert_eq!(edit.attempts(), 0, "the settled edit is not run again");
+    assert_eq!(edit.attempts(), 0, "the completed edit is not run again");
     assert!(shell.ran().is_empty(), "the check did not run");
     assert!(logged_skip(&runner, session).await, "the check is answered");
 }
@@ -559,7 +559,7 @@ async fn test_rejected_edit_skips_check() {
     assert!(logged_skip(&runner, session).await, "the check is answered");
 }
 
-/// The check rule is settled per response. An edit that failed in an earlier
+/// The check rule is completed per response. An edit that failed in an earlier
 /// response wrote a source the model has since seen; a check the model sends
 /// in a later response is testing that state, so it runs. Reading the earlier
 /// failure as an anchor would answer a command the model meant to run.

@@ -178,7 +178,7 @@ async fn test_child_records_prompt() {
         .run(handle.session, "find the auth module".to_string())
         .await
         .expect("the child turn runs");
-    handle.runner.settle_prompt_writes().await;
+    handle.runner.flush_prompt_writes().await;
     let descriptor = descriptors
         .read_descriptor(handle.session)
         .expect("the child descriptor exists");

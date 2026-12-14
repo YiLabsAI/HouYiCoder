@@ -225,7 +225,7 @@ fn test_unmatched_removal_answer_recorded() {
     assert_eq!(
         app.ui.worktree_pane.draft.borrow().request(),
         Some(RequestId(5)),
-        "an answer to another request does not settle this removal"
+        "an answer to another request does not complete this removal"
     );
 }
 
@@ -283,10 +283,10 @@ fn test_pending_removal_names_cause() {
 #[test]
 fn test_refusal_settles_removal() {
     let mut app = removing(RequestId(5));
-    assert!(app.settle_worktree_failure(RequestId(5), "the tree is locked"));
+    assert!(app.complete_worktree_failure(RequestId(5), "the tree is locked"));
     let out = render(&app);
     assert!(out.contains("removal refused: the tree is locked"), "{out}");
-    assert!(!app.settle_worktree_failure(RequestId(6), "another request"));
+    assert!(!app.complete_worktree_failure(RequestId(6), "another request"));
 }
 
 /// A refusal for the preview the pane is waiting on stops the read and says
@@ -294,7 +294,7 @@ fn test_refusal_settles_removal() {
 #[test]
 fn test_refusal_settles_preview() {
     let mut app = waiting_on(RequestId(7), WorktreeLevel::Confirm);
-    assert!(app.settle_worktree_failure(RequestId(7), "no git repository here"));
+    assert!(app.complete_worktree_failure(RequestId(7), "no git repository here"));
     let out = render(&app);
     assert!(
         out.contains("cannot read the worktree: no git repository here"),
@@ -307,7 +307,7 @@ fn test_refusal_settles_preview() {
 #[test]
 fn test_detail_shows_refusal() {
     let mut app = waiting_on(RequestId(7), WorktreeLevel::Detail);
-    assert!(app.settle_worktree_failure(RequestId(7), "no git repository here"));
+    assert!(app.complete_worktree_failure(RequestId(7), "no git repository here"));
     let out = render(&app);
     assert!(
         out.contains("cannot read the worktree: no git repository here"),
@@ -321,7 +321,7 @@ fn test_detail_shows_refusal() {
 #[test]
 fn test_refusal_reaches_transcript() {
     let mut app = entering(RequestId(4));
-    assert!(app.settle_worktree_failure(RequestId(4), "already in a worktree session"));
+    assert!(app.complete_worktree_failure(RequestId(4), "already in a worktree session"));
     assert!(recorded(
         &app,
         "worktree: cannot enter: already in a worktree session"

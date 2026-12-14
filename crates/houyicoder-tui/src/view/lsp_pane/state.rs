@@ -62,7 +62,7 @@ impl DerefMut for LspPaneState {
 }
 
 impl LspPaneState {
-    /// Replace the rows from a host reply and settle the pending action.
+    /// Replace the rows from a host reply and complete the pending action.
     pub(crate) fn apply_status(
         &mut self,
         request: RequestId,
@@ -77,7 +77,7 @@ impl LspPaneState {
     }
 
     /// Mark a restart as pending. Its reply is answered before the relaunch
-    /// runs, so the pane asks again once even if the reply reads settled,
+    /// runs, so the pane asks again once even if the reply reads completed,
     /// which is what makes the new connection observable.
     pub(crate) fn mark_pending_restart(&mut self, request: RequestId) {
         self.machine.mark_pending_action(request, None, true);

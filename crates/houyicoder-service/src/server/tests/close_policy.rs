@@ -41,7 +41,7 @@ fn test_default_close_policy() {
 #[test]
 fn test_local_close_policy() {
     assert_eq!(
-        server().with_settle_on_close(true).close_policy(),
+        server().with_complete_on_close(true).close_policy(),
         OnClose::Settle
     );
 }
@@ -50,7 +50,7 @@ fn test_local_close_policy() {
 #[test]
 fn test_settle_flag_false() {
     assert_eq!(
-        server().with_settle_on_close(false).close_policy(),
+        server().with_complete_on_close(false).close_policy(),
         OnClose::Abandon
     );
 }

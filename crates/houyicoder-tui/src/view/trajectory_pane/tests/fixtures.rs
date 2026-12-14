@@ -57,7 +57,7 @@ pub(super) fn record_of(kind: TrajectoryRecordKind, output: Option<&str>) -> Tra
     }
 }
 
-/// A settled view over the given rows, with nothing else measured.
+/// A completed view over the given rows, with nothing else measured.
 pub(super) fn view(rows: Vec<TrajectoryRow>) -> TrajectoryView {
     TrajectoryView {
         state: TrajectoryViewState::Ready,
@@ -83,7 +83,7 @@ pub(super) fn view(rows: Vec<TrajectoryRow>) -> TrajectoryView {
     }
 }
 
-/// A settled view over the given turns, each as its own row.
+/// A completed view over the given turns, each as its own row.
 pub(super) fn view_of(turns: Vec<TrajectoryTurn>) -> TrajectoryView {
     view(turns.into_iter().map(TrajectoryRow::Turn).collect())
 }

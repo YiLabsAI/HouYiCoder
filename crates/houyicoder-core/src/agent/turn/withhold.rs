@@ -146,7 +146,7 @@ pub(crate) fn check_actions<T>(
 
 /// What each emitted call leaves behind for the checks sent after it: a call
 /// that is waiting for a verdict has not written anything yet, and every
-/// other call is either done or settled as not done.
+/// other call is either done or completed as not done.
 pub(crate) fn outcomes<T>(
     emitted_calls: &[(String, String, T)],
     did_not_run: &HashSet<String>,
@@ -168,7 +168,7 @@ pub(crate) fn outcomes<T>(
 }
 
 /// The ids of the calls that ran a file edit and failed. Their outcome is
-/// settled only after execution, so the checks sent after them are withheld
+/// completed only after execution, so the checks sent after them are withheld
 /// then.
 pub(crate) fn failed_edits(
     results: &[(String, Value)],

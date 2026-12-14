@@ -382,7 +382,7 @@ impl Runner {
     /// Neither the turn nor the append waits for them, so a caller that reads
     /// the descriptor right after appending, with no later ordering of its
     /// own, waits here first.
-    pub async fn settle_prompt_writes(&self) {
+    pub async fn flush_prompt_writes(&self) {
         if let Some(recorder) = self.prompt_recorder.as_ref() {
             recorder.wait().await;
         }

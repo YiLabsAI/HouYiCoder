@@ -144,7 +144,7 @@ impl App {
         self.sessions.current.refresh_agents();
         let len = pane_rows(self).len();
         self.ui.agents_pane.clamp_cursor(len);
-        // The pane's cursor is settled by the open as much as by an arrow, and
+        // The pane's cursor is completed by the open as much as by an arrow, and
         // a cursor standing on a running child names the child the footer strip
         // should show. Only a strip with no choice of its own is seeded: a
         // selection the user made in the strip is theirs to keep until an arrow

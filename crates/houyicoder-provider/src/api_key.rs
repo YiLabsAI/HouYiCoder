@@ -192,7 +192,7 @@ fn run_helper(
         }
     };
     // The capture path resolves its wait future before handing the child back,
-    // so this is already settled; the fence above is what bounded it.
+    // so this is already completed; the fence above is what bounded it.
     let exit = match block_on(child.wait()) {
         Ok(exit) => exit,
         Err(e) => {

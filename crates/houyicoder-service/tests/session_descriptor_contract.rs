@@ -36,7 +36,7 @@ async fn test_run_records_prompt() {
         .expect("the turn runs");
     // The prompt write runs detached from the turn, so the read below waits
     // for it instead of racing it.
-    bundle.runner.settle_prompt_writes().await;
+    bundle.runner.flush_prompt_writes().await;
 
     let store = FileDescriptorStore::new(root.clone());
     let descriptor = store

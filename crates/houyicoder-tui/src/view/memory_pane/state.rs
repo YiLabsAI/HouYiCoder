@@ -203,7 +203,7 @@ impl MemoryPaneState {
         }
     }
 
-    /// Drop a detail still loading; an open detail is settled state, not a
+    /// Drop a detail still loading; an open detail is completed state, not a
     /// pending one, and survives. The Ui-side half of the connection-death
     /// cleanup, sweeping the pane beside the capability's pending mutations.
     pub(crate) fn drop_loading_detail(&mut self) {

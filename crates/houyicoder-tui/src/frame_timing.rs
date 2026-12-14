@@ -421,7 +421,7 @@ fn test_frame_timing_benchmark() {
     // Large diff: a history of large diffs of real Rust code, tool groups open
     // so each change section colours. One record scrolls a line at a time so
     // new diff rows enter the viewport and the lazy highlight runs; the other
-    // is a settled screen streamed upon while scrolled back, the talking case.
+    // is a completed screen streamed upon while scrolled back, the talking case.
     let diff_lines = large_diff_lines(DIFF_ROWS);
     let mut app = default_app();
     app.ui.navigation.screen = Screen::Working;

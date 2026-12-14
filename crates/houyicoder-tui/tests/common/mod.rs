@@ -650,9 +650,9 @@ impl LaunchDirs {
 /// + any PTY scheduling latency).
 pub const RENDER_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// How long a replay of a seeded log may take to settle. A healthy run settles
+/// How long a replay of a seeded log may take to complete. A healthy run settles
 /// in well under a second at the sizes the small fixtures use; the budget is
-/// wide because the large ones differ by orders of magnitude, and a settled
+/// wide because the large ones differ by orders of magnitude, and a completed
 /// screen is reached far earlier in every case.
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -673,13 +673,13 @@ pub fn sample_rss_kb(pid: u32) -> Option<u64> {
 }
 
 /// Launch over a seeded log and wait for the replay to finish. Returns the
-/// session and the launch-to-settle duration.
+/// session and the launch-to-complete duration.
 pub fn launch_and_settle(dir: &Path, fixture: &LargeFixture) -> (PtySession, Duration) {
     launch_and_settle_with(dir, fixture, &[])
 }
 
 /// Launch over a seeded log with extra environment for the child, and wait for
-/// the replay to finish. Returns the session and the launch-to-settle
+/// the replay to finish. Returns the session and the launch-to-complete
 /// duration.
 pub fn launch_and_settle_with(
     dir: &Path,
@@ -696,10 +696,10 @@ pub fn launch_and_settle_with(
         dir.to_path_buf(),
         env,
     );
-    let settled = session.wait_for_screen(&fixture.settle_marker, SETTLE_TIMEOUT);
+    let completed = session.wait_for_screen(&fixture.settle_marker, SETTLE_TIMEOUT);
     assert!(
-        settled,
-        "replay of {} bytes did not settle within {:?}:\n{}",
+        completed,
+        "replay of {} bytes did not complete within {:?}:\n{}",
         fixture.log_bytes,
         SETTLE_TIMEOUT,
         session.output()

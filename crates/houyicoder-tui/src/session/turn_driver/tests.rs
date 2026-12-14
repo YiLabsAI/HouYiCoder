@@ -303,16 +303,16 @@ fn test_approve_yes_executes_tool() {
         auto: false,
     });
 
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..200 {
         app.poll_agent();
         if !app.agent_busy() && !app.reverse_request_in_flight() {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(settled, "resume should settle after approval");
+    assert!(completed, "resume should complete after approval");
 
     // Hard assertions on terminal side effects, not dispatch shape.
     assert!(
@@ -361,16 +361,16 @@ fn test_reject_does_not_execute() {
         auto: false,
     });
 
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..200 {
         app.poll_agent();
         if !app.agent_busy() && !app.reverse_request_in_flight() {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(10));
     }
-    assert!(settled, "resume should settle after reject");
+    assert!(completed, "resume should complete after reject");
     assert!(!boom.ran(), "the tool MUST NOT run after a human reject");
     let rejected = app.sessions.current.transcript.iter().any(|l| match l {
         TranscriptLine::Tool { body, .. } => body.contains("rejected by user"),
@@ -1289,7 +1289,7 @@ fn test_startup_batch_hands_back() {
 }
 
 /// Drain a startup run of user frames at the given batch bound, reporting the
-/// rows the run settled on, how many times the transcript was re-derived while
+/// rows the run completed on, how many times the transcript was re-derived while
 /// they arrived, and whether a trust ask queued behind them still raised.
 fn drain_at_bound(texts: &[&str], bound: usize) -> (Vec<String>, u64, bool) {
     let (tx, rx) = mpsc::channel::<SessionMessage>();
@@ -1371,7 +1371,7 @@ fn acpx_frame(method: AcpxMethod, params: serde_json::Value) -> TranscriptFrame 
 /// opening a turn of its own and close the running turn early, rendering a
 /// premature summary for a turn that is still running. The poll extends past
 /// the cap while the batch ends on a user message, so one batch applies the
-/// settled order and the running turn stays open until its record arrives.
+/// completed order and the running turn stays open until its record arrives.
 /// The run must be active for the test to judge anything: an idle fold
 /// closes the log's trailing turn at the window end by design, which derives
 /// a row from the open turn whether or not the mark made the batch. The

@@ -664,7 +664,7 @@ fn test_detail_draw_reads_nothing() {
     assert_eq!(
         (reads_before, bytes_before),
         (reads_after, bytes_after),
-        "a settled detail is served from the cache, not read again"
+        "a completed detail is served from the cache, not read again"
     );
 }
 

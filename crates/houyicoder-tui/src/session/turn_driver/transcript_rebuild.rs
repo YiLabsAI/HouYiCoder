@@ -119,7 +119,7 @@ impl App {
         // entering or leaving this pass moved the row the viewport stands on,
         // and the anchor names that row rather than a number the pass would
         // have to patch up by how many rows it added or released.
-        self.settle_whole_scroll();
+        self.complete_whole_scroll();
     }
 
     /// The identity of the frame at an absolute log position: the identity the

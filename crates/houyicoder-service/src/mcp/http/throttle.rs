@@ -103,7 +103,7 @@ impl<C: StreamableHttpClient + Sync> ThrottledHttpClient<C> {
             state: Arc::clone(&self.state),
             policy: self.policy.clone(),
             opened: Instant::now(),
-            settled: false,
+            completed: false,
             delivered: false,
         })
     }
@@ -236,7 +236,7 @@ struct TrackedStream {
     state: Arc<Mutex<ThrottleState>>,
     policy: ThrottlePolicy,
     opened: Instant,
-    settled: bool,
+    completed: bool,
     delivered: bool,
 }
 
@@ -251,9 +251,9 @@ impl Stream for TrackedStream {
         if matches!(polled, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
             let opened = self.opened;
             let delivered = self.delivered;
-            if !self.settled {
-                self.settled = true;
-                settle_locked(&self.state, &self.policy, opened, delivered);
+            if !self.completed {
+                self.completed = true;
+                complete_locked(&self.state, &self.policy, opened, delivered);
             }
         }
         polled
@@ -262,8 +262,8 @@ impl Stream for TrackedStream {
 
 impl Drop for TrackedStream {
     fn drop(&mut self) {
-        if !self.settled {
-            settle_locked(&self.state, &self.policy, self.opened, self.delivered);
+        if !self.completed {
+            complete_locked(&self.state, &self.policy, self.opened, self.delivered);
         }
     }
 }
@@ -285,12 +285,12 @@ fn delay_for(state: &ThrottleState, policy: &ThrottlePolicy) -> Option<Duration>
     }
 }
 
-/// The settle rules, shared by the ending stream and the dropped one.
+/// The complete rules, shared by the ending stream and the dropped one.
 /// A stream that delivered an event is a healthy answer: it resets the
 /// storm regardless of how long it lived. An empty stream that also
 /// closed inside the threshold increments the death counter; anything
 /// else resets.
-fn settle_locked(
+fn complete_locked(
     state: &Arc<Mutex<ThrottleState>>,
     policy: &ThrottlePolicy,
     opened: Instant,

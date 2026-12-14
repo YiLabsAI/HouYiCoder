@@ -242,7 +242,7 @@ fn doctor(
         manager.start_all(servers).await;
         // The doctor is an explicit ask to launch, so each server starts now
         // rather than on its first routed query. The launches run
-        // concurrently, and the probe's clock starts after they settle: a
+        // concurrently, and the probe's clock starts after they complete: a
         // slow handshake during the launch phase is not the wait the deadline
         // is meant to bound. A launch failure is reported by the poll below,
         // with the server's stderr and the advice, so it is not printed here.
@@ -265,7 +265,7 @@ fn doctor(
                 if reported.contains(&status.name) {
                     continue;
                 }
-                if let Some(line) = settled_line(&status, started.elapsed()) {
+                if let Some(line) = completed_line(&status, started.elapsed()) {
                     println!("{line}");
                     reported.insert(status.name.clone());
                 }
@@ -289,10 +289,10 @@ fn doctor(
     Ok(())
 }
 
-/// One settled server's report line, or None while it is still starting or
+/// One completed server's report line, or None while it is still starting or
 /// indexing. A running server reports its timing and its counts; a failed
 /// one reports its reason, the stderr tail, and the advice that fits.
-fn settled_line(status: &LspServerStatusView, elapsed: Duration) -> Option<String> {
+fn completed_line(status: &LspServerStatusView, elapsed: Duration) -> Option<String> {
     // The poll loop observes the state, so this is the time to the report,
     // carrying up to one poll interval of jitter, not the handshake's own
     // duration.

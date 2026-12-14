@@ -367,7 +367,7 @@ async fn test_settle_closes_blocked_tool() {
         },
     ));
     let server =
-        Server::new(runner, session, Arc::new(DefaultModeGate::new())).with_settle_on_close(true);
+        Server::new(runner, session, Arc::new(DefaultModeGate::new())).with_complete_on_close(true);
 
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
     let (mut client_tx, server_rx) = mpsc::channel::<String>(256);

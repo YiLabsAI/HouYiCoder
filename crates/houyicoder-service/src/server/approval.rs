@@ -47,7 +47,7 @@ impl Server {
     }
 
     /// Drive one approval request to a human answer: send the ask frame the
-    /// policy planned, read the matching answer, settle, and return.
+    /// policy planned, read the matching answer, complete, and return.
     pub(super) async fn handle_approval(
         &mut self,
         io: &mut FrameCarrier,
@@ -94,20 +94,20 @@ impl Server {
             updated_input: decision.updated_input.clone(),
             auto: decision.auto,
         };
-        let settled = self.consent().settle_answer(&planned, choice).await?;
-        for notice in &settled.notices {
+        let completed = self.consent().resolve_answer(&planned, choice).await?;
+        for notice in &completed.notices {
             self.notify_user(notice.clone());
         }
         if let Some(host) = &self.host {
             host.store()
-                .advance_pending(self.session, settled.wire_decision.clone());
+                .advance_pending(self.session, completed.wire_decision.clone());
         }
-        Ok(parse_approval_decision(settled.wire_decision))
+        Ok(parse_approval_decision(completed.wire_decision))
     }
 
     /// Settle one answered ask against a policy plan and present the install
     /// notices. Preserves the legacy entry the approval test suite drives.
-    pub(super) async fn settle_answer(
+    pub(super) async fn resolve_answer(
         &self,
         approval: &EngineApprovalRequest,
         decision: &ApprovalDecision,
@@ -135,11 +135,11 @@ impl Server {
             updated_input: decision.updated_input.clone(),
             auto: decision.auto,
         };
-        let settled = policy.settle_answer(&planned, choice).await?;
-        for notice in &settled.notices {
+        let completed = policy.resolve_answer(&planned, choice).await?;
+        for notice in &completed.notices {
             self.notify_user(notice.clone());
         }
-        Ok(settled.wire_decision)
+        Ok(completed.wire_decision)
     }
 
     pub(crate) fn card_fence(&self) -> CardFence {

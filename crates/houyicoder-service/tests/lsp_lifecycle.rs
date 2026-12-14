@@ -95,7 +95,7 @@ async fn test_lazy_start_and_versions() {
     assert_eq!(
         counters.spawns.load(Ordering::SeqCst),
         0,
-        "no process at settle"
+        "no process at complete"
     );
     let statuses = manager.statuses().await;
     assert_eq!(statuses[0].state, LspServerState::Idle);

@@ -291,7 +291,7 @@ impl App {
         }
     }
 
-    /// Enqueue an auto-refresh query and settle its result without writing a
+    /// Enqueue an auto-refresh query and complete its result without writing a
     /// transcript line. The driver's ConnectionLost event is the single
     /// visible connection-failure notice; a second line here would race with
     /// it. NotConnected means no session exists and there is nothing to

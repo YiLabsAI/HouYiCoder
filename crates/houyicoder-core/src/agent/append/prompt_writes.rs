@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::Notify;
 
-/// Counts the prompt writes in progress so a reader can wait for a settled
+/// Counts the prompt writes in progress so a reader can wait for a completed
 /// descriptor instead of guessing how long a write takes.
 #[derive(Default)]
 pub(crate) struct PendingPromptWrites {

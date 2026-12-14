@@ -71,7 +71,7 @@ impl App {
         }
         self.trim_live_transcript();
         self.bump_transcript_version();
-        self.settle_whole_scroll();
+        self.complete_whole_scroll();
         Ok(())
     }
 }

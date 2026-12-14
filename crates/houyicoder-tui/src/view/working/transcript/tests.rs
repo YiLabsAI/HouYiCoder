@@ -130,7 +130,7 @@ fn test_hint_single_line() {
     let out = render_text(&app, 32, 12);
     assert!(
         out.contains("  Ran 1 shell command"),
-        "settled fold group indents two spaces without a leading marker:\n{out}"
+        "completed fold group indents two spaces without a leading marker:\n{out}"
     );
     let rows = app.ui.frame.layout.last_all_rows.borrow();
     let hint = rows
@@ -226,7 +226,7 @@ fn test_primary_markers_share_shape() {
     assert_eq!(
         fold_cell.symbol(),
         " ",
-        "settled fold summary must not draw a gray marker in col 0"
+        "completed fold summary must not draw a gray marker in col 0"
     );
     assert_eq!(tool_cell.symbol(), dot);
     assert_eq!(tool_cell.style().fg, Some(SUCCESS_GREEN));
@@ -1067,7 +1067,7 @@ fn test_repeat_draw_shares_segments() {
 
 /// The snapshot is built every frame from the cache shared segments, so it
 /// survives the production frame handoff that clears the layout between
-/// frames. Rendering through stage_frame and settle_frame, as the terminal
+/// frames. Rendering through stage_frame and complete_frame, as the terminal
 /// writer does, still leaves the same stitched rows available to the next
 /// frame selection and copy reads.
 #[test]

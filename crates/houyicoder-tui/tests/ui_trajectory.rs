@@ -553,7 +553,7 @@ fn test_history_loads_without_keys() {
     let sid = "44444444-4444-4444-4444-444444444444";
     // Sixteen mebibytes leaves the log far past the resident byte budget, so
     // the descent reaches the top of the loaded rows with older rows still
-    // only on disk. Replay time scales with the fixture, so the settle timeout
+    // only on disk. Replay time scales with the fixture, so the complete timeout
     // holds headroom for the debug-profile binary.
     let fixture =
         seed_large_session_on_disk(&sessions_dir, sid, "unfreeze-model", 16 * 1024 * 1024);
@@ -565,12 +565,12 @@ fn test_history_loads_without_keys() {
         &["--resume".to_string(), sid.to_string()],
         sessions_dir.clone(),
     );
-    // The replay ends on the tail that carries the settle marker, so reading
-    // the screen is the settle signal: polling the accumulated output would
+    // The replay ends on the tail that carries the complete marker, so reading
+    // the screen is the complete signal: polling the accumulated output would
     // copy a multi-megabyte buffer on every pass of a replay this size.
     assert!(
         s.wait_for_screen(&fixture.settle_marker, Duration::from_secs(1500)),
-        "replay of {} bytes did not settle:\n{}",
+        "replay of {} bytes did not complete:\n{}",
         fixture.log_bytes,
         s.output()
     );
@@ -751,7 +751,7 @@ fn test_trajectory_switch_visible_narrow() {
     );
     // A session switch clears the panes, so a command typed before it lands
     // opens into the outgoing session and is lost. The replayed transcript is
-    // the marker that the switch has settled.
+    // the marker that the switch has completed.
     assert!(
         s.wait_for_screen("second reply", RENDER_TIMEOUT),
         "the resumed transcript should replay before the pane opens:\n{}",

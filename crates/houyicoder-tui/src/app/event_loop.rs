@@ -97,7 +97,7 @@ where
             .map_err(Error::other);
         // A failed draw puts the last published frame back before the error
         // unwinds to the terminal guard, so nothing reads a half-written one.
-        app.ui.settle_frame(published, drawn)?;
+        app.ui.complete_frame(published, drawn)?;
         // A canvas that reported no cells published no frame and has no
         // cursor to move; the draw call is the single size read, so a probe
         // the terminal cannot answer fails the frame there rather than here.

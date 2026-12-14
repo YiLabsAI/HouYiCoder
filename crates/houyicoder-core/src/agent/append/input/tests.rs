@@ -89,7 +89,7 @@ async fn test_user_input_records_prompt() {
         .unwrap();
     // The descriptor write outlives the append, so reading without settling
     // would race it.
-    runner.settle_prompt_writes().await;
+    runner.flush_prompt_writes().await;
 
     let descriptor = descriptors.read_descriptor(session).unwrap();
     assert_eq!(
@@ -122,7 +122,7 @@ async fn test_greeting_records_no_prompt() {
         .append_user_input(session, "hi".to_string())
         .await
         .unwrap();
-    runner.settle_prompt_writes().await;
+    runner.flush_prompt_writes().await;
 
     let descriptor = descriptors.read_descriptor(session).unwrap();
     assert!(descriptor.first_prompt.is_none());
@@ -143,7 +143,7 @@ async fn test_mid_turn_records_last() {
         .append_mid_turn_input(session, "also keep the old name".to_string(), Some(1))
         .await
         .unwrap();
-    runner.settle_prompt_writes().await;
+    runner.flush_prompt_writes().await;
 
     let descriptor = descriptors.read_descriptor(session).unwrap();
     assert_eq!(
@@ -169,7 +169,7 @@ async fn test_agent_message_skips_prompt() {
         .append_mid_turn_input(session, "child finished: tests pass".to_string(), None)
         .await
         .unwrap();
-    runner.settle_prompt_writes().await;
+    runner.flush_prompt_writes().await;
 
     let descriptor = descriptors.read_descriptor(session).unwrap();
     assert_eq!(
@@ -194,7 +194,7 @@ async fn test_input_without_descriptor_logs() {
         .append_user_input(session, "fix the login test".to_string())
         .await
         .expect("a missing descriptor does not fail the append");
-    runner.settle_prompt_writes().await;
+    runner.flush_prompt_writes().await;
 
     assert!(descriptors.read_descriptor(session).is_none());
     let events = runner.store.replay(session).await.unwrap();
@@ -232,7 +232,7 @@ async fn test_unknown_coverage_skips_first() {
         .append_user_input(session, "a later task".to_string())
         .await
         .unwrap();
-    runner.settle_prompt_writes().await;
+    runner.flush_prompt_writes().await;
 
     let descriptor = descriptors.read_descriptor(session).unwrap();
     assert!(

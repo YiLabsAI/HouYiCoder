@@ -112,7 +112,7 @@ pub(super) fn draw_transcript(f: &mut Frame, area: Rect, app: &App) {
     // resize re-wraps the rows, so the row an anchor stands on is only known
     // here, after the wrap: without this the viewport would hold a row number
     // taken at the old width.
-    app.settle_scroll();
+    app.complete_scroll();
     let top = app.active_scroll().top_offset();
 
     // One traversal over (slots ++ live) slices the six arrays by the same

@@ -378,7 +378,7 @@ pub(crate) fn start_local_server(
             .with_recap(recap)
             .with_bus(server_bus)
             .with_background_tasks(background_tasks)
-            .with_settle_on_close(true);
+            .with_complete_on_close(true);
     let mut server = apply_server_options(
         server,
         sandbox_session,

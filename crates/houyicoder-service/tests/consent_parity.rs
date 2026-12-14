@@ -1094,7 +1094,7 @@ async fn test_acp_disconnect_settles_turn() {
         .await
         .expect("run entered the tool");
     drop(client_tx);
-    // The settle guard gets its own budget, so the join waits longer than the
+    // The complete guard gets its own budget, so the join waits longer than the
     // turn's five-second close budget before calling it stuck.
     let _served = timeout(WAIT + Duration::from_secs(6), handle)
         .await
@@ -1117,7 +1117,7 @@ async fn test_acp_disconnect_settles_turn() {
     assert!(call, "the tool call was recorded: {entries:?}");
     assert!(
         result,
-        "the settle wrote the paired tool result: {entries:?}"
+        "the complete wrote the paired tool result: {entries:?}"
     );
     drop(release_tx);
 }

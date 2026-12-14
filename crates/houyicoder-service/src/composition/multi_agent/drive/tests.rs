@@ -12,7 +12,7 @@ fn empty_pending() -> Arc<Mutex<Vec<PendingChildPermission>>> {
 }
 
 /// The park is cleared after the response: a reconnecting serve loop never
-/// re-emits a settled ask.
+/// re-emits a completed ask.
 #[tokio::test]
 async fn test_route_approvals_clears_park() {
     let bus = Arc::new(AgentBus::new());

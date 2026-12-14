@@ -779,7 +779,7 @@ fn test_disk_turn_numbers_continue() {
     assert_eq!(first, 51, "the page starts at the session's 51st turn");
 }
 
-/// A settled window costs nothing to draw: the pane draws every frame, so a
+/// A completed window costs nothing to draw: the pane draws every frame, so a
 /// frame that re-read the log or re-folded the page would put both on the
 /// draw path.
 #[test]
@@ -797,7 +797,7 @@ fn test_draw_reads_nothing() {
         assert_eq!(next.state, TrajectoryViewState::Ready);
         assert!(
             Arc::ptr_eq(&previous, &next),
-            "a settled window is served from the cache, not rebuilt"
+            "a completed window is served from the cache, not rebuilt"
         );
         previous = next;
     }
@@ -873,7 +873,7 @@ fn test_clear_drops_old_epoch() {
     // Whatever the pump observes, the cleared epoch's turns must never appear,
     // and the new epoch's page must actually land: a pane that stayed on
     // loading would satisfy "never shows the old turns" while showing nothing.
-    let mut settled = false;
+    let mut completed = false;
     for _ in 0..200 {
         let view = reader.trajectory();
         let prompts: Vec<String> = view
@@ -889,13 +889,13 @@ fn test_clear_drops_old_epoch() {
             "a cleared epoch's turns are never shown: {prompts:?}"
         );
         if view.state == TrajectoryViewState::Ready {
-            settled = true;
+            completed = true;
             break;
         }
         sleep(Duration::from_millis(5));
     }
     assert!(
-        settled,
+        completed,
         "the new epoch's page lands rather than loading forever"
     );
 }
@@ -1224,7 +1224,7 @@ pub(super) fn pump_settled(reader: &SessionLogTrajectory) -> Arc<TrajectoryView>
         }
         sleep(Duration::from_millis(5));
     }
-    panic!("the reader never settled");
+    panic!("the reader never completed");
 }
 
 /// A clear starts a new history whose turn numbers begin again, so the view

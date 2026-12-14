@@ -199,7 +199,7 @@ fn test_clear_pending_stops_reads() {
     );
     assert!(
         !pane.apply_detail(RequestId(9), record(4, BackgroundTaskStatus::Running)),
-        "the settled read no longer matches a reply"
+        "the completed read no longer matches a reply"
     );
 }
 

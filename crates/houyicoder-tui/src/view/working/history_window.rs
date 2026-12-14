@@ -71,7 +71,7 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
         app.window_end(),
         area.width,
     )));
-    app.settle_scroll();
+    app.complete_scroll();
     let top = app.window_scroll().top_offset();
     // One traversal slices the rows and the metadata by the same bounds, so
     // the visible window cannot give a row its neighbour's keys.

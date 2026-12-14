@@ -46,7 +46,7 @@ impl Runner {
             // be written the turn ends here, and settling keeps the frontend
             // fold boundary even though the log is refusing writes.
             let failed: Result<RunResult, RunError> = Err(e.into());
-            self.settle_turn(session, None, &failed).await;
+            self.complete_turn(session, None, &failed).await;
             return failed;
         }
         // A recovery attempt is a fresh turn: reset the max_turns budget so a
@@ -58,7 +58,7 @@ impl Runner {
         // its record and its primary saves noticed, or the frontend has no
         // marker closing the regenerated turn and its summary row would fold
         // into the next turn's.
-        self.settle_turn(session, Some(started), &result).await;
+        self.complete_turn(session, Some(started), &result).await;
         result
     }
 }

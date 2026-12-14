@@ -187,7 +187,7 @@ impl State {
     /// deadline is anchored to when the session became unfocused and idle, so
     /// shortening or lengthening the window mid-absence shifts the deadline
     /// against that anchor rather than resetting elapsed idle time to zero.
-    fn settle(&mut self, now: Instant) {
+    fn complete(&mut self, now: Instant) {
         if !self.all_unfocused() {
             self.unfocused_since = None;
             self.away_taken = false;
@@ -289,7 +289,7 @@ impl RecapSession {
             state.cancel(Entry::Resume);
             return;
         }
-        state.settle(now);
+        state.complete(now);
     }
 
     /// Register an attached client. It starts out with unknown focus, so it
@@ -319,7 +319,7 @@ impl RecapSession {
             }
             return;
         }
-        state.settle(now);
+        state.complete(now);
     }
 
     /// Record one client's focus report. Recorded whatever the switch says:
@@ -335,7 +335,7 @@ impl RecapSession {
             Focus::Unfocused
         };
         state.clients.insert(client, focus);
-        state.settle(now);
+        state.complete(now);
     }
 
     /// A turn started: nothing may be generated across it, and a resume recap
@@ -356,7 +356,7 @@ impl RecapSession {
     pub fn turn_finished(&self, now: Instant) {
         let mut state = self.lock();
         state.running_turns = state.running_turns.saturating_sub(1);
-        state.settle(now);
+        state.complete(now);
     }
 
     /// The session was opened through the resume path and nothing summarized

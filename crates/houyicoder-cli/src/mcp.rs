@@ -206,7 +206,7 @@ fn doctor(settings: &Path, workspace: &Path, env_raw: Option<&str>) -> Result<()
                 if reported.contains(&status.name) {
                     continue;
                 }
-                if let Some(line) = settled_line(&manager, &status, started).await {
+                if let Some(line) = completed_line(&manager, &status, started).await {
                     println!("{line}");
                     reported.insert(status.name.clone());
                 }
@@ -227,11 +227,11 @@ fn doctor(settings: &Path, workspace: &Path, env_raw: Option<&str>) -> Result<()
     Ok(())
 }
 
-/// One settled server's report line, or None while it is still pending. A
+/// One completed server's report line, or None while it is still pending. A
 /// connected server reports its timing, the roots negotiation the handshake
 /// completed, and its counts; a failed one reports its reason and the
 /// diagnostics it wrote, with the advice that fits each class of failure.
-async fn settled_line(
+async fn completed_line(
     manager: &McpConnections,
     status: &McpServerStatusView,
     started: Instant,

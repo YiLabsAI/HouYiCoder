@@ -45,9 +45,9 @@ fn test_cancel_idle_ignored() {
 fn test_settle_requires_matching_request() {
     let mut shell = ShellRunState::default();
     shell.begin(request(5));
-    assert!(!shell.settle(request(4)), "a stale reply settles nothing");
+    assert!(!shell.complete(request(4)), "a stale reply settles nothing");
     assert!(shell.is_active(), "the running command survives");
-    assert!(shell.settle(request(5)), "its own reply settles it");
+    assert!(shell.complete(request(5)), "its own reply settles it");
     assert!(!shell.is_active());
 }
 
@@ -56,6 +56,6 @@ fn test_settle_after_cancel_clears() {
     let mut shell = ShellRunState::default();
     shell.begin(request(9));
     shell.begin_cancel();
-    assert!(shell.settle(request(9)));
+    assert!(shell.complete(request(9)));
     assert!(!shell.is_active(), "the interrupted command stops running");
 }

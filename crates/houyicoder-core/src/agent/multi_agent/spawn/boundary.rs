@@ -300,7 +300,7 @@ pub struct OrphanedChild<'a> {
 pub enum BoundaryOutcome {
     /// The pass wrote everything the boundary owed.
     Closed,
-    /// A live ending settled the boundary first and owns the model's record.
+    /// A live ending completed the boundary first and owns the model's record.
     Settled,
 }
 
@@ -323,7 +323,7 @@ pub async fn record_orphaned_child(
 ) -> Result<BoundaryOutcome, SpawnError> {
     if found.boundary_open {
         let usage = found.usage.clone().unwrap_or_default();
-        let written = settle_open_return(
+        let written = complete_open_return(
             store,
             parent_sid,
             &ReturnRecord {
@@ -541,10 +541,10 @@ async fn write_return(
 /// whether it was written.
 ///
 /// This runs once per restart over the few boundaries a crash left open, so it
-/// can afford to re-read the parent log under the append lock and settle the
+/// can afford to re-read the parent log under the append lock and complete the
 /// boundary against it: a live ending that landed between the scan's read and
 /// this write keeps the boundary, and the scan writes nothing it does not own.
-async fn settle_open_return(
+async fn complete_open_return(
     store: &dyn SessionLog,
     parent_sid: SessionId,
     record: &ReturnRecord<'_>,
@@ -565,7 +565,7 @@ async fn settle_open_return(
     if written.is_none() {
         tracing::debug!(
             child = %record.child_session_id,
-            "the boundary was settled before the orphan return landed"
+            "the boundary was completed before the orphan return landed"
         );
     }
     Ok(written.is_some())
@@ -602,7 +602,7 @@ fn return_event(parent_sid: SessionId, record: &ReturnRecord<'_>) -> SessionLogE
     )
 }
 
-/// Whether this child still has a spawn that no return has settled, counted in
+/// Whether this child still has a spawn that no return has completed, counted in
 /// event order: a resumed delegation writes a second spawn after the first
 /// return, so a return alone does not close a later spawn.
 fn has_open_spawn(log: &[SessionLogEntry], child: &str) -> bool {

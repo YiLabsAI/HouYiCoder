@@ -1,5 +1,5 @@
 //! The shared pane core's transitions: the reply that settles a pending
-//! action, the settle-poll cadence and its budget, the cursor and level
+//! action, the complete-poll cadence and its budget, the cursor and level
 //! grammar, and the scroll clamp. Each sibling pane's own tests cover its
 //! row predicates and receipt wording on top of these.
 
@@ -55,13 +55,13 @@ fn test_apply_status_settles() {
 }
 
 /// An action whose reply is sent before its work finishes asks again even
-/// though every row reads settled.
+/// though every row reads completed.
 #[test]
 fn test_expect_settle_arms() {
     let mut pane = machine();
     pane.mark_pending_action(RequestId(9), None, true);
-    let settled = vec![Row { settling: false }];
-    pane.apply_status(RequestId(9), settled, |row| row.settling);
+    let completed = vec![Row { settling: false }];
+    pane.apply_status(RequestId(9), completed, |row| row.settling);
     assert!(pane.refresh_armed());
 }
 
@@ -97,7 +97,7 @@ fn test_fail_pending_keeps_rows() {
     assert_eq!(pane.rows.len(), 3);
     assert!(
         !pane.fail_pending(RequestId(4)),
-        "a second settle is not the pane's"
+        "a second complete is not the pane's"
     );
 }
 

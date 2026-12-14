@@ -70,7 +70,7 @@ impl SkillsPaneState {
 
     /// Settle every body request the connection can no longer answer: no
     /// reply is coming, so the detail keeps its header and shows the body
-    /// unavailable rather than loading forever. An open detail is settled
+    /// unavailable rather than loading forever. An open detail is completed
     /// state and survives.
     pub(crate) fn clear_pending(&mut self) {
         let Some(SkillDetail::Loading { name, .. }) = self.detail.as_ref() else {

@@ -82,7 +82,7 @@ fn test_hotreload_picks_new_skill() {
     // A new skills directory reloads without waiting on write stability, so
     // the tree is staged complete and renamed in, and the reload sees every
     // file at once. Creating the directory then the file inside it would land
-    // on the debounced path and pay its settle window instead.
+    // on the debounced path and pay its complete window instead.
     let staged = repo.join("stage-skills").join("newskill");
     fs::create_dir_all(&staged).expect("stage newskill");
     fs::write(

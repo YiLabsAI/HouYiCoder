@@ -533,7 +533,7 @@ fn test_model_result_stashes_effort() {
 
 /// A reply the pane is not awaiting still moves the session: the host applied
 /// it, and the transcript must report that rather than swallow it. But it
-/// must not settle the commit the pane is holding — that one's own reply
+/// must not complete the commit the pane is holding — that one's own reply
 /// decides it.
 #[test]
 fn test_unmatched_result_still_applies() {

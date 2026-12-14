@@ -75,7 +75,7 @@ fn test_failed_send_settles_detail() {
     }
 }
 
-/// A reply for a superseded request must not settle the current detail:
+/// A reply for a superseded request must not complete the current detail:
 /// the later request is still pending.
 #[test]
 fn test_stale_failure_keeps_loading() {
@@ -89,7 +89,7 @@ fn test_stale_failure_keeps_loading() {
 }
 
 /// A connection loss settles a loading detail but leaves an open one
-/// alone: open is settled state, and the header stays useful.
+/// alone: open is completed state, and the header stays useful.
 #[test]
 fn test_loss_settles_loading_only() {
     let mut state = SkillsPaneState::default();

@@ -86,10 +86,10 @@ impl App {
     }
 
     /// Settle a sandbox request the host refused. Only a request the pane waits
-    /// on is settled; an answer to an older one leaves the pane as it is and is
+    /// on is completed; an answer to an older one leaves the pane as it is and is
     /// reported as unhandled. A refused restore also reaches the transcript,
     /// since leaving the confirmation would otherwise drop the reason.
-    pub(crate) fn settle_sandbox_failure(&mut self, request: RequestId, message: &str) -> bool {
+    pub(crate) fn complete_sandbox_failure(&mut self, request: RequestId, message: &str) -> bool {
         let pane = &self.ui.sandbox_pane;
         if pane.restore_request() == Some(request) {
             let sentence = format!("restore refused: {message}");

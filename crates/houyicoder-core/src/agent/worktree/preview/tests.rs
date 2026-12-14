@@ -243,13 +243,13 @@ fn test_history_moves_token() {
         &ManagedWorktree::new("steady", Some("alias-base".to_string())),
     )
     .expect("record against the alias base");
-    let settled = preview_remove_worktree(&repo, "steady").expect("preview");
+    let completed = preview_remove_worktree(&repo, "steady").expect("preview");
     assert!(
-        matches!(settled.merge, MergeState::Merged { .. }),
+        matches!(completed.merge, MergeState::Merged { .. }),
         "{:?}",
-        settled.merge
+        completed.merge
     );
-    assert_eq!(settled.unmerged_commits, Some(0));
+    assert_eq!(completed.unmerged_commits, Some(0));
 
     // The tree moves up to a commit the base already holds, so the head moves
     // and neither the merge answer nor the count does.
@@ -261,7 +261,7 @@ fn test_history_moves_token() {
         moved.merge
     );
     assert_eq!(moved.unmerged_commits, Some(0));
-    assert_ne!(moved.token, settled.token, "a moved head moves the token");
+    assert_ne!(moved.token, completed.token, "a moved head moves the token");
 
     // Two commits on top, then the base moves up to the first of them: the
     // branch is still unmerged against the same base, with one fewer commit
@@ -366,14 +366,18 @@ fn test_change_classes_move_token() {
     write(path.join("tracked.txt"), "one\n").expect("write the tracked file");
     git(&path, &["add", ".gitignore", "tracked.txt"]);
     git(&path, &["commit", "-m", "seed", "-q"]);
-    let settled = preview_remove_worktree(&repo, "classes").expect("preview");
-    assert_eq!(settled.changes.tracked_dirty, 0, "{:?}", settled.changes);
+    let completed = preview_remove_worktree(&repo, "classes").expect("preview");
+    assert_eq!(
+        completed.changes.tracked_dirty, 0,
+        "{:?}",
+        completed.changes
+    );
 
     write(path.join("tracked.txt"), "two\n").expect("edit the tracked file");
     let tracked = preview_remove_worktree(&repo, "classes").expect("preview after the edit");
     assert_eq!(tracked.changes.tracked_dirty, 1);
     assert_ne!(
-        tracked.token, settled.token,
+        tracked.token, completed.token,
         "a tracked edit moves the token"
     );
 

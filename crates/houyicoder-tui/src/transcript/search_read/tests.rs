@@ -442,11 +442,11 @@ fn test_closed_view_drops_read() {
         "the budget is free again, and the earlier request is not what is answered"
     );
 
-    let settled = reads.epoch();
+    let completed = reads.epoch();
     reads.forget_closed_view();
     assert_eq!(
         reads.epoch(),
-        settled,
+        completed,
         "a closed view with nothing to drop leaves the generation alone"
     );
 }

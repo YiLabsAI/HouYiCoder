@@ -18,7 +18,7 @@ use crate::agent::{ApprovalDecision, ApprovalRequest, RunError, Runner};
 use crate::observability::tool_failure_reason;
 use std::collections::HashMap;
 
-/// One call of a model response whose release is being settled: a call that
+/// One call of a model response whose release is being completed: a call that
 /// still awaits a verdict, or an earlier call of the same response with what
 /// the log already records about it.
 struct BatchCall {
@@ -28,7 +28,7 @@ struct BatchCall {
 }
 
 /// What releasing parked calls left behind, folded into the session tallies
-/// once every response is settled.
+/// once every response is completed.
 #[derive(Default)]
 struct BatchSettlement {
     results: Vec<(String, Value)>,
@@ -53,23 +53,23 @@ impl Runner {
         token: &CancellationToken,
     ) -> Result<Vec<ApprovalRequest>, RunError> {
         let mut remaining = Vec::new();
-        let mut settled = BatchSettlement::default();
+        let mut completed = BatchSettlement::default();
         for batch in self.pending_state(session).await? {
             let still_pending = self
-                .settle_batch(session, batch, decisions, token, &mut settled)
+                .complete_batch(session, batch, decisions, token, &mut completed)
                 .await?;
             remaining.extend(still_pending);
         }
-        // Folded once, after every response is settled, so a call released
+        // Folded once, after every response is completed, so a call released
         // here counts like one the live turn dispatched.
-        self.fold_tool_outcomes(&settled.results, &settled.call_names);
-        let failures: Vec<FailureSignal> = settled
+        self.fold_tool_outcomes(&completed.results, &completed.call_names);
+        let failures: Vec<FailureSignal> = completed
             .results
             .iter()
             .filter_map(|(call_id, output)| {
                 tool_failure_reason(output)?;
-                let tool = settled.call_names.get(call_id)?;
-                let input = settled
+                let tool = completed.call_names.get(call_id)?;
+                let input = completed
                     .call_inputs
                     .get(call_id)
                     .cloned()
@@ -91,13 +91,13 @@ impl Runner {
 
     /// Settle one response's parked calls against the decisions, returning
     /// the requests that still await one.
-    async fn settle_batch(
+    async fn complete_batch(
         &self,
         session: SessionId,
         batch: Vec<BatchCall>,
         decisions: &[ApprovalDecision],
         token: &CancellationToken,
-        settled: &mut BatchSettlement,
+        completed: &mut BatchSettlement,
     ) -> Result<Vec<ApprovalRequest>, RunError> {
         let mut remaining = Vec::new();
         // The same check rule the live turn applies, seeded from the log: the
@@ -111,13 +111,13 @@ impl Runner {
                 checks.observe(&call.tool, call.outcome);
                 continue;
             };
-            settled
+            completed
                 .call_names
                 .insert(req.call_id.clone(), req.tool_name.clone());
-            settled
+            completed
                 .call_inputs
                 .insert(req.call_id.clone(), req.input.clone());
-            if settled.stopped {
+            if completed.stopped {
                 // The stop landed while an approved call was running: the
                 // calls behind it do not start. Each is recorded interrupted
                 // so the session stays lossless and a later resume cannot run
@@ -125,7 +125,7 @@ impl Runner {
                 let output = self
                     .record_interrupted(session, &req.call_id, &req.tool_name, &req.input)
                     .await?;
-                settled.results.push((req.call_id, output));
+                completed.results.push((req.call_id, output));
                 continue;
             }
             match checks.action(&req.tool_name) {
@@ -135,7 +135,7 @@ impl Runner {
                     let output = self
                         .answer_skipped(session, &req.call_id, &req.tool_name)
                         .await?;
-                    settled.results.push((req.call_id, output));
+                    completed.results.push((req.call_id, output));
                     continue;
                 }
                 CheckAction::Wait => {
@@ -182,8 +182,8 @@ impl Runner {
                         .execute_approved_call(session, req.call_id.as_str(), &tool, input, token)
                         .await?;
                     checks.observe(&req.tool_name, withhold::recorded_outcome(&output));
-                    settled.results.push((req.call_id.clone(), output));
-                    settled.stopped = token.is_cancelled();
+                    completed.results.push((req.call_id.clone(), output));
+                    completed.stopped = token.is_cancelled();
                 } else {
                     checks.observe(&req.tool_name, EditOutcome::Missed);
                     let output = FallbackToolOutcome::UnknownTool {
@@ -199,7 +199,7 @@ impl Runner {
                         0,
                     )
                     .await?;
-                    settled.results.push((req.call_id, output));
+                    completed.results.push((req.call_id, output));
                 }
             } else {
                 // A declined edit did not run either, so its checks stay
@@ -214,7 +214,7 @@ impl Runner {
                     0,
                 )
                 .await?;
-                settled.results.push((req.call_id, output));
+                completed.results.push((req.call_id, output));
             }
         }
         Ok(remaining)
@@ -288,7 +288,7 @@ impl Runner {
     ///
     /// A response's calls are the ToolCalls between its AssistantMessage and
     /// the next one. The batches stay separate because the check rule is
-    /// settled per response: an edit in an earlier response says nothing
+    /// completed per response: an edit in an earlier response says nothing
     /// about the source a later response's check reads.
     async fn pending_state(&self, session: SessionId) -> Result<Vec<Vec<BatchCall>>, RunError> {
         let events = self.store.replay(session).await?;

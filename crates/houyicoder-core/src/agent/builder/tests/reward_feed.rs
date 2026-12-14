@@ -91,7 +91,7 @@ fn with_memory(store: Arc<SessionStore>, runner: Runner) -> Runner {
 }
 
 /// The paused-run shape over a memory runtime, so a seeded test can install a
-/// recorder for the turn's terminal to settle.
+/// recorder for the turn's terminal to complete.
 fn guarded_memory_runner(store: Arc<SessionStore>) -> Runner {
     let runner = guarded_runner(Arc::clone(&store));
     with_memory(store, runner)
@@ -344,7 +344,7 @@ async fn test_aborted_resume_drains_recorder() {
     let session = SessionId::new();
     // The guarded call pauses the run on its approval ask, and that pause
     // drained already. The save seeded here stands in for one a released call
-    // would have landed, so the abort has something to settle.
+    // would have landed, so the abort has something to complete.
     let _paused = approvals_of(runner.run(session, "hi".into()).await.expect("run").outcome);
     recorder.record("paused-save", MemoryOperation::Created, MemoryScope::Auto);
     runner.abort();
@@ -360,7 +360,7 @@ async fn test_aborted_resume_drains_recorder() {
 
 /// The abort short-circuit reconciles the call the pause left unanswered, and
 /// a log that refuses that write fails the resume before it drives a leg. The
-/// turn ends there all the same, so the recorder is settled as it would be on
+/// turn ends there all the same, so the recorder is completed as it would be on
 /// a clean abort. The seed stands in for a change a released call would have
 /// landed, since no shipped path leaves one at this exit.
 #[tokio::test]

@@ -887,7 +887,7 @@ fn test_enqueue_failure_line() {
 /// When the driver is gone, user commands each surface their own
 /// connection-lost line, while auto refreshes stay silent: the
 /// ConnectionLost event is the single visible notice. Every enqueue
-/// failure is settled at its call site (#68).
+/// failure is completed at its call site (#68).
 #[test]
 fn test_closed_commands_report_loss() {
     let mut app = dead_session_app();
@@ -975,7 +975,7 @@ fn test_auto_refresh_silent() {
     assert_eq!(
         last_system(&app),
         "agent error: connect failed: no server",
-        "the settled loss writes the run-completion error line"
+        "the completed loss writes the run-completion error line"
     );
     let after_loss = app.sessions.current.transcript.len();
     assert!(matches!(
@@ -983,20 +983,20 @@ fn test_auto_refresh_silent() {
         ConnectionStatus::Lost(ref cause) if !cause.contains("driver stopped")
     ));
     // Later auto refreshes write nothing (enqueue returns Closed, the notice
-    // was already settled by the death).
+    // was already completed by the death).
     app.run_command(SlashCommand::Agents);
     app.run_command(SlashCommand::Model);
     assert_eq!(
         app.sessions.current.transcript.len(),
         after_loss,
-        "auto refreshes after the settled loss write no second line"
+        "auto refreshes after the completed loss write no second line"
     );
     // The closed channel (a repeat observation) also stays quiet.
     app.poll_agent();
     assert_eq!(
         app.sessions.current.transcript.len(),
         after_loss,
-        "a closed channel after the settled loss stays quiet"
+        "a closed channel after the completed loss stays quiet"
     );
 }
 
@@ -1287,9 +1287,9 @@ fn test_closed_settles_loss() {
     // The driver sent the death and returned, but the runtime may not have
     // dropped the task's agent_tx yet — poll with a real deadline until the
     // channel closes, so a slow instrumented run does not race the drop.
-    let settle = Instant::now() + Duration::from_secs(5);
+    let complete = Instant::now() + Duration::from_secs(5);
     let mut first_changed = false;
-    while Instant::now() < settle {
+    while Instant::now() < complete {
         if app.poll_agent() {
             first_changed = true;
             break;
@@ -1320,7 +1320,7 @@ fn test_closed_settles_loss() {
     assert_eq!(
         app.sessions.current.transcript.len(),
         after_loss,
-        "a repeat closed observation does not settle again"
+        "a repeat closed observation does not complete again"
     );
 }
 
