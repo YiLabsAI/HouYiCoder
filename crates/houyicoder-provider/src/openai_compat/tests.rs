@@ -1483,8 +1483,31 @@ fn test_reasoning_content_wire_field() {
         ],
         vec![],
     );
-    let body = build_request_body(&r);
-    let msgs = body["messages"].as_array().unwrap();
-    assert_eq!(msgs[2]["reasoning_content"], json!("step 1 proof"));
-    assert!(msgs[4].get("reasoning_content").is_none());
+    for model in ["deepseek-v4.1-flash", "qwen3.7-max", "kimi-k2.6", "glm-5.2"] {
+        let body = build_request_body(&CompletionRequest {
+            model: model.into(),
+            ..r.clone()
+        });
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs[2]["reasoning_content"],
+            json!("step 1 proof"),
+            "{model}"
+        );
+        assert!(msgs[4].get("reasoning_content").is_none(), "{model}");
+    }
+    for model in ["gpt-5", "o3-mini", "test-model"] {
+        let body = build_request_body(&CompletionRequest {
+            model: model.into(),
+            ..r.clone()
+        });
+        assert!(
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|msg| msg.get("reasoning_content").is_none()),
+            "an endpoint without the field never receives it: {model}"
+        );
+    }
 }

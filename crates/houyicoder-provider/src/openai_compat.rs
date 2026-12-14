@@ -466,8 +466,19 @@ fn clamp_thinking_budget(budget: u32, max_output_tokens: Option<u32>) -> u32 {
     }
 }
 
+/// Whether the endpoint for a model id accepts prior reasoning on an
+/// assistant message as reasoning_content. Only families whose chat API
+/// documents the field receive it; any other endpoint gets the plain message
+/// shape, so a strict server never sees a field it may reject.
+pub(crate) fn echoes_reasoning(model: &str) -> bool {
+    let m = model.to_lowercase();
+    ["deepseek", "qwen", "kimi", "glm"]
+        .iter()
+        .any(|family| m.contains(family))
+}
+
 /// Convert input items to OpenAI chat message JSON values.
-fn map_input_item(item: &InputItem) -> Value {
+fn map_input_item(item: &InputItem, reasoning_echo: bool) -> Value {
     match item {
         InputItem::User { content } => json!({"role": "user", "content": content}),
         InputItem::Assistant {
@@ -476,7 +487,10 @@ fn map_input_item(item: &InputItem) -> Value {
             tool_calls,
         } => {
             let mut msg = json!({"role": "assistant", "content": content});
-            if let Some(thinking) = reasoning.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(thinking) = reasoning
+                .as_deref()
+                .filter(|s| reasoning_echo && !s.is_empty())
+            {
                 msg["reasoning_content"] = json!(thinking);
             }
             if !tool_calls.is_empty() {
@@ -522,7 +536,12 @@ fn build_request_body(req: &CompletionRequest) -> Value {
     let marked = req.cache_format == PromptCacheFormat::PositionalMarkers
         && marks(BreakpointKind::SystemStaticPrefix);
     messages.push(system_message(&req.instructions, marked));
-    messages.extend(req.input.iter().map(map_input_item));
+    let reasoning_echo = echoes_reasoning(&req.model);
+    messages.extend(
+        req.input
+            .iter()
+            .map(|item| map_input_item(item, reasoning_echo)),
+    );
     let mut body = json!({"model": req.model, "messages": messages, "stream": false});
     if !req.tools.is_empty() {
         let tools: Vec<Value> = req
