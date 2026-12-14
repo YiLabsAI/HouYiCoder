@@ -152,6 +152,10 @@ path = "tests/acp_child_delegation.rs"
 harness = false
 
 [[test]]
+name = "acp_ide_matrix"
+path = "tests/acp_ide_matrix.rs"
+
+[[test]]
 name = "mcp_lifecycle"
 path = "tests/mcp_lifecycle.rs"
 
