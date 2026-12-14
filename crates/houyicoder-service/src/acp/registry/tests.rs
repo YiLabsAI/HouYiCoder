@@ -49,7 +49,7 @@ fn runner() -> Arc<Runner> {
     ))
 }
 
-fn server_for(session: SessionId) -> AcpServer {
+fn server_with_session(session: SessionId) -> AcpServer {
     let adapter = Arc::new(AcpAdapter::new(
         AcpxCapabilities::default(),
         1,
@@ -126,7 +126,7 @@ async fn wait_for_result(rx: &mut mpsc::Receiver<String>, id: i64) -> Vec<String
 async fn test_registry_routes_by_session() {
     let a = SessionId::new();
     let b = SessionId::new();
-    let (handle, tx, mut rx) = spawn_registry(vec![server_for(a), server_for(b)]);
+    let (handle, tx, mut rx) = spawn_registry(vec![server_with_session(a), server_with_session(b)]);
 
     send(&tx, &prompt_request(a, 1)).await;
     let a_frames = wait_for_result(&mut rx, 1).await;
@@ -164,7 +164,7 @@ async fn test_registry_routes_by_session() {
 async fn test_unknown_session_rejected() {
     let a = SessionId::new();
     let stranger = SessionId::new();
-    let (handle, tx, mut rx) = spawn_registry(vec![server_for(a)]);
+    let (handle, tx, mut rx) = spawn_registry(vec![server_with_session(a)]);
 
     send(&tx, &prompt_request(stranger, 7)).await;
     let frames = wait_for_result(&mut rx, 7).await;
@@ -183,7 +183,7 @@ async fn test_unknown_session_rejected() {
 #[tokio::test]
 async fn test_unnamed_request_rejected() {
     let a = SessionId::new();
-    let (handle, tx, mut rx) = spawn_registry(vec![server_for(a)]);
+    let (handle, tx, mut rx) = spawn_registry(vec![server_with_session(a)]);
 
     let req = AcpRequest::new(
         9,
@@ -210,7 +210,7 @@ async fn test_registry_tracks_membership() {
     let stranger = SessionId::new();
     let mut registry = SessionRegistry::new();
     assert!(registry.is_empty(), "a new registry hosts no session");
-    registry.register(server_for(a));
+    registry.register(server_with_session(a));
     assert_eq!(registry.len(), 1, "one session registered");
     assert!(registry.contains(a), "the registered session is found");
     assert!(
@@ -370,7 +370,7 @@ async fn test_registry_serves_child_ask() {
 #[tokio::test]
 async fn test_registry_accepts_stray_response() {
     let a = SessionId::new();
-    let (handle, tx, _rx) = spawn_registry(vec![server_for(a)]);
+    let (handle, tx, _rx) = spawn_registry(vec![server_with_session(a)]);
     let resp: Value = json!({ "jsonrpc": "2.0", "id": 42, "result": {} });
     let mut line = serde_json::to_string(&resp).expect("encode");
     line.push('\n');
@@ -386,7 +386,7 @@ async fn test_registry_accepts_stray_response() {
 #[tokio::test]
 async fn test_registry_rejects_unparsable() {
     let a = SessionId::new();
-    let (handle, tx, mut rx) = spawn_registry(vec![server_for(a)]);
+    let (handle, tx, mut rx) = spawn_registry(vec![server_with_session(a)]);
     tx.send("{ this is not json\n".to_string())
         .await
         .expect("send");

@@ -282,7 +282,7 @@ async fn test_forwards_other_operations() {
     );
     assert!(
         session
-            .narrow_to_worktree(Path::new("/wt"), Path::new("/wt/.git"))
+            .restrict_to_worktree(Path::new("/wt"), Path::new("/wt/.git"))
             .is_err(),
         "narrow forwards the inner refusal"
     );

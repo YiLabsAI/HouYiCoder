@@ -65,7 +65,6 @@ use houyicoder_api::session::SessionLog;
 use houyicoder_api::trust::TrustState;
 use houyicoder_config::{
     AppPaths, ConfigWarning, ENV_HOUYICODER_MCP_SERVERS, ModelSelection, RunnerSettings,
-    user_home_dir,
 };
 use houyicoder_context::ContextBackend;
 use houyicoder_context::SessionDescriptorStore;
@@ -170,38 +169,6 @@ pub struct BuildRunnerOptions {
     /// Tool servers the connected client named at session/new, merged over the
     /// configured scopes by name before start. Empty on every non-ACP path.
     pub client_mcp: Vec<ScopedMcpServerConfig>,
-}
-
-impl BuildRunnerOptions {
-    /// Both stores on disk at the sid-keyed root when production persistence is opted in.
-    pub fn disk(project: Option<String>, rule_store: Option<Arc<dyn RuleStore>>) -> Self {
-        let mut opts = Self::disk_at(session_log_root(), project, rule_store);
-        // Resolve the user home so user-level agents and memory roots load.
-        opts.home = user_home_dir();
-        opts
-    }
-
-    /// The same preset at an explicit root, for a test isolating its session dir.
-    pub fn disk_at(
-        root: PathBuf,
-        project: Option<String>,
-        rule_store: Option<Arc<dyn RuleStore>>,
-    ) -> Self {
-        Self {
-            project,
-            rule_store,
-            backend: Some(Box::new(LocalFileBackend::new(root.clone()))),
-            descriptor_store: Some(Arc::new(FileDescriptorStore::new(root))),
-            provider: None,
-            no_sandbox: false,
-            home: None,
-            model: None,
-            runtime: None,
-            session: None,
-            client_fs: None,
-            client_mcp: Vec::new(),
-        }
-    }
 }
 
 /// Build the Runner plus the handles the host needs to render host-side

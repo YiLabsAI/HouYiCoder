@@ -215,12 +215,12 @@ impl SandboxSession for ClientFsSession {
         self.inner.resolve_write(path)
     }
 
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         worktree: &Path,
         git_common_dir: &Path,
     ) -> Result<WorktreeFenceGuard, SandboxError> {
-        self.inner.narrow_to_worktree(worktree, git_common_dir)
+        self.inner.restrict_to_worktree(worktree, git_common_dir)
     }
 
     fn active_exec_count(&self) -> usize {

@@ -29,7 +29,7 @@ impl AcpServer {
             // while the host is idle between prompts. Race both against the
             // next inbound frame so neither waits for the next prompt to start
             // a drive loop.
-            let mut perm_lease = perm_owner.lease(self.bus.as_ref());
+            let mut perm_lease = perm_owner.acquire(self.bus.as_ref());
             let permission_fut = match perm_lease.receiver() {
                 Some(receiver) => Either::Left(receiver.recv()),
                 None => Either::Right(pending()),

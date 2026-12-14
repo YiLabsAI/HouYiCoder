@@ -49,7 +49,7 @@ impl AcpServer {
         loop {
             let owner = Arc::clone(&self.child_perm_rx);
             let bus = self.bus.clone();
-            let mut lease = owner.lease(bus.as_ref());
+            let mut lease = owner.acquire(bus.as_ref());
             let wake = {
                 let permission_fut = match lease.receiver() {
                     Some(receiver) => Either::Left(receiver.recv()),

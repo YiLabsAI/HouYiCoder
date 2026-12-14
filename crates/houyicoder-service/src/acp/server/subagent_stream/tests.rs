@@ -24,7 +24,7 @@ fn progress(child: ChildDescriptor, turn: u32, tokens: u64) -> BusMessage {
     }
 }
 
-fn body_of(update: &SessionUpdate) -> String {
+fn update_text(update: &SessionUpdate) -> String {
     let SessionUpdate::ToolCallUpdate(update) = update else {
         panic!("expected a tool-call update");
     };
@@ -41,7 +41,7 @@ fn update_body(update: &ToolCallUpdate) -> String {
     text.clone()
 }
 
-fn status_of(update: &SessionUpdate) -> ToolCallStatus {
+fn update_status(update: &SessionUpdate) -> ToolCallStatus {
     let SessionUpdate::ToolCallUpdate(update) = update else {
         panic!("expected a tool-call update");
     };
@@ -53,12 +53,12 @@ fn test_progress_renders_role_title() {
     let mut stream = SubagentStream::new();
     let msg = progress(child("s1", "explore", "find the cache", "call_a"), 1, 120);
     let update = stream.render(msg, Instant::now()).expect("renders");
-    let body = body_of(&update);
+    let body = update_text(&update);
     assert!(body.contains("Agent (explore): find the cache"), "{body}");
     assert!(body.contains("turn 1"), "{body}");
     assert!(body.contains("1 tools"), "{body}");
     assert!(body.contains("120 tokens"), "{body}");
-    assert_eq!(status_of(&update), ToolCallStatus::InProgress);
+    assert_eq!(update_status(&update), ToolCallStatus::InProgress);
 }
 
 #[test]
@@ -100,8 +100,8 @@ fn test_completion_bypasses_throttle() {
     let update = stream
         .render(done, base + Duration::from_millis(1))
         .expect("completion passes immediately");
-    assert_eq!(status_of(&update), ToolCallStatus::Completed);
-    let body = body_of(&update);
+    assert_eq!(update_status(&update), ToolCallStatus::Completed);
+    let body = update_text(&update);
     assert!(body.contains("completed"), "{body}");
     assert!(body.contains("found three files"), "{body}");
 }
@@ -117,8 +117,12 @@ fn test_failed_child_status_failed() {
         summary: "compiler error".to_string(),
     };
     let update = stream.render(done, Instant::now()).expect("renders");
-    assert_eq!(status_of(&update), ToolCallStatus::Failed);
-    assert!(body_of(&update).contains("failed"), "{}", body_of(&update));
+    assert_eq!(update_status(&update), ToolCallStatus::Failed);
+    assert!(
+        update_text(&update).contains("failed"),
+        "{}",
+        update_text(&update)
+    );
 }
 
 #[test]
@@ -132,8 +136,12 @@ fn test_stopped_child_status_failed() {
         summary: String::new(),
     };
     let update = stream.render(done, Instant::now()).expect("renders");
-    assert_eq!(status_of(&update), ToolCallStatus::Failed);
-    assert!(body_of(&update).contains("stopped"), "{}", body_of(&update));
+    assert_eq!(update_status(&update), ToolCallStatus::Failed);
+    assert!(
+        update_text(&update).contains("stopped"),
+        "{}",
+        update_text(&update)
+    );
 }
 
 #[test]
@@ -198,7 +206,7 @@ async fn test_feed_drives_two_children() {
         .await
         .expect("a status arrives")
         .expect("renders");
-    let seen = [body_of(&first), body_of(&second)].join(" ");
+    let seen = [update_text(&first), update_text(&second)].join(" ");
     assert!(seen.contains("Agent (explore): job a"), "{seen}");
     assert!(seen.contains("Agent (review): job b"), "{seen}");
     // The first child finishes, and its completion always passes the throttle.
@@ -215,8 +223,8 @@ async fn test_feed_drives_two_children() {
         .await
         .expect("completion arrives")
         .expect("renders");
-    assert_eq!(status_of(&done), ToolCallStatus::Completed);
-    assert!(body_of(&done).contains("a done"));
+    assert_eq!(update_status(&done), ToolCallStatus::Completed);
+    assert!(update_text(&done).contains("a done"));
 }
 
 #[tokio::test]
@@ -239,7 +247,7 @@ async fn test_late_progress_skipped() {
         .await
         .expect("completion arrives")
         .expect("renders");
-    assert_eq!(status_of(&done), ToolCallStatus::Completed);
+    assert_eq!(update_status(&done), ToolCallStatus::Completed);
     // A progress for the same call arrives after. It must be skipped, so the
     // next update is the other child's, not a revert of call_a.
     MessageBus::publish(
@@ -263,7 +271,7 @@ async fn test_late_progress_skipped() {
         update.tool_call_id.0, "call_b",
         "the late progress on the finished call is dropped"
     );
-    assert_eq!(status_of(&next), ToolCallStatus::InProgress);
+    assert_eq!(update_status(&next), ToolCallStatus::InProgress);
 }
 
 #[test]
@@ -274,7 +282,7 @@ fn test_empty_description_title() {
         SubagentStatus::from_progress(&child("s1", "explore", "", "call_a"), 1, 5, 0, None)
             .expect("renders");
     let update = described.to_update();
-    let body = body_of(&update);
+    let body = update_text(&update);
     assert!(body.contains("Agent (explore)"), "{body}");
     assert!(!body.contains("):"), "no empty job clause, {body}");
 }
@@ -300,7 +308,7 @@ async fn test_ignored_messages_and_reset() {
         .await
         .expect("a status arrives")
         .expect("renders");
-    assert_eq!(status_of(&first), ToolCallStatus::InProgress);
+    assert_eq!(update_status(&first), ToolCallStatus::InProgress);
     // A second progress within the window is throttled away.
     MessageBus::publish(
         bus.as_ref(),
@@ -324,5 +332,5 @@ async fn test_ignored_messages_and_reset() {
         .await
         .expect("renders after reset")
         .expect("renders");
-    assert_eq!(status_of(&after), ToolCallStatus::InProgress);
+    assert_eq!(update_status(&after), ToolCallStatus::InProgress);
 }

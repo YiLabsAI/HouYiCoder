@@ -163,7 +163,7 @@ fn test_tool_update_carries_metadata() {
 }
 
 #[test]
-fn test_diff_content_wire_shape() {
+fn test_diff_content_serializes() {
     // A file change renders as an inline diff: the tag says diff, the paths
     // and texts are camelCase, and a new file omits the old text.
     let content = ToolCallContent::Diff {

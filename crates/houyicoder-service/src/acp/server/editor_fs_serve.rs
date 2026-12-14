@@ -78,7 +78,7 @@ impl AcpServer {
         path: &str,
         max_bytes: usize,
     ) -> Result<Option<Vec<u8>>, ProtocolError> {
-        let req_id = self.mint_req_id();
+        let req_id = self.next_request_id();
         let params = ReadTextFileRequest::new(self.session.to_string(), path);
         let params_value = serde_json::to_value(&params)
             .map_err(|e| ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false))?;
@@ -118,7 +118,7 @@ impl AcpServer {
     /// refusal or a dropped connection is not an error to report here — the
     /// client simply did not record its buffer copy.
     async fn request_client_write(&mut self, io: &mut AcpDuplexPump, path: &str, text: &str) {
-        let req_id = self.mint_req_id();
+        let req_id = self.next_request_id();
         let params = WriteTextFileRequest::new(self.session.to_string(), path, text);
         let Ok(params_value) = serde_json::to_value(&params) else {
             return;

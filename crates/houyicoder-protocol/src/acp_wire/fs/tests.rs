@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn test_read_request_wire_shape() {
+fn test_read_request_serializes() {
     let req = ReadTextFileRequest::new("s1", "/abs/a.rs")
         .line(10)
         .limit(20);
@@ -35,7 +35,7 @@ fn test_read_response_carries_content() {
 }
 
 #[test]
-fn test_write_request_wire_shape() {
+fn test_write_request_serializes() {
     let req = WriteTextFileRequest::new("s1", "/abs/a.rs", "body");
     let j = serde_json::to_string(&req).expect("serialize");
     assert!(j.contains(r#""sessionId":"s1""#), "{j}");

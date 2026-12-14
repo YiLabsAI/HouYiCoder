@@ -451,7 +451,8 @@ fn test_workspace_sets_model() {
 fn test_fences_exclude_local_state() {
     let workspace = temp_dir().join(format!("houyi-fence-exclude-{}-{}", id(), line!()));
     create_dir_all(workspace.join(".git")).unwrap();
-    let fences = super::build_session_fences(Some(workspace.to_string_lossy().into_owned()), None);
+    let fences =
+        super::build_session_fences(Some(workspace.to_string_lossy().into_owned()), None, None);
     let body = read_to_string(workspace.join(".git").join("info").join("exclude"))
         .expect("the exclude file is written for a workspace under Git");
     for pattern in [
