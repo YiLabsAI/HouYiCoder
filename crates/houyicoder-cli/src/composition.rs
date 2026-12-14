@@ -11,14 +11,16 @@ use std::sync::mpsc::channel;
 
 use tokio::runtime::Runtime;
 
+use crate::cli_args::CliCommand;
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_client::{Client, InProcTransport};
-use houyicoder_config::{AppPaths, config_home, resolve_model};
+use houyicoder_config::{AppPaths, config_home};
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_core::agent::Runner;
 use houyicoder_core::snapshot::file_transaction::FileTransaction;
 use houyicoder_permission::{FileRuleStore, ModeGate};
 use houyicoder_protocol::frontend::SessionId as WireSessionId;
+use houyicoder_service::composition::BuildRunnerOptions;
 use houyicoder_service::composition::host_lifecycle::HostLifecycle;
 use houyicoder_service::composition::{
     AssembledRunner, ProviderFacts, ProviderResolution, build_runner,
@@ -72,19 +74,16 @@ pub(crate) fn build_bundle(
     model_override: Option<String>,
     provider: ProviderResolution,
 ) -> AssembledSession {
-    let mut options = crate::production_runner(project, provider);
+    let mut options = crate::production_runner(project, provider, model_override);
     // Assembly runs on this plain thread, before the process runtime would
     // otherwise be used, so the tool servers get its handle here.
     options.runtime = Some(shared_runtime().handle().clone());
     let bundle = build_runner(options);
-    // --model overrides the settings-seeded active model for a fresh session
-    // (resolution chain: --model flag > settings.json > DEFAULT). A resumed
-    // session restores its own model from the descriptor (higher priority), so
-    // --model is fresh-only (parse_args rejects --model + --resume).
-    if let Some(m) = &model_override {
-        bundle.runner.set_model(m.clone());
-    }
-    let model = model_override.unwrap_or_else(resolve_model);
+    // Every model-dependent component (the session seed, the summarizer, the
+    // memory extractor, the reranker, the dream and recap runners) reads the
+    // model from the same resolved selection during assembly, so the status
+    // view reports the model the session actually runs on.
+    let model = bundle.runner.active_model();
     assemble_bundle(bundle, model, false)
 }
 
@@ -432,3 +431,31 @@ pub(crate) fn install_panic_hook() {
 
 #[cfg(test)]
 mod tests;
+
+/// The runner wiring every binary entry shares: the disk persistence
+/// preset plus the default permission rule store. One site so a future
+/// entry cannot drift onto a different store configuration by accident.
+pub(crate) fn production_runner(
+    project: Option<String>,
+    provider: ProviderResolution,
+    model: Option<String>,
+) -> BuildRunnerOptions {
+    let store = build_rule_store(project.as_deref());
+    let mut options = BuildRunnerOptions::disk(project, Some(Arc::new(store)));
+    options.provider = Some(provider);
+    options.model = model;
+    options
+}
+
+/// Whether a command runs a session and needs the diagnostic sink.
+pub(crate) fn needs_diagnostic_sink(cmd: &CliCommand) -> bool {
+    !matches!(
+        cmd,
+        CliCommand::Help
+            | CliCommand::Version
+            | CliCommand::Ps
+            | CliCommand::Cleanup { .. }
+            | CliCommand::Mcp { .. }
+            | CliCommand::Lsp { .. }
+    )
+}

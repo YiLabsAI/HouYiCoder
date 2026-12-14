@@ -92,11 +92,11 @@ _CONSOLE_OK: dict[str, int] = {
     # the only output on a slow shutdown.
     "crates/houyicoder-cli/src/local_host.rs": 2,
     "crates/houyicoder-loader/src/main.rs": 2,
-    # The fence binary is a separate process the daemon spawns with both
-    # pipes attached: its stdout carries the probe status word and its
-    # stderr audit lines land in the captured command output, never on
-    # the user's terminal.
-    "crates/houyicoder-sandbox/src/bin/houyi-fence.rs": 12,
+    # The fence entrypoint is a re-exec of the main binary that the daemon
+    # spawns with both pipes attached: its stdout carries the probe status
+    # word and its stderr audit lines land in the captured command output,
+    # never on the user's terminal.
+    "crates/houyicoder-sandbox/src/fence_entrypoint.rs": 8,
     # The frame-timing bench prints its summary for --nocapture; it runs on
     # a TestBackend from make benchmark, never on the live terminal.
     "crates/houyicoder-tui/src/frame_timing.rs": 2,

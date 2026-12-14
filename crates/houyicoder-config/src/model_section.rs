@@ -10,6 +10,8 @@ use crate::ConfigWarning;
 use crate::json_type_name;
 use crate::served_models::cached_ids;
 use crate::served_models::exists_in;
+use crate::settings_merge::merge_json;
+use crate::settings_merge::read_settings_value;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -115,29 +117,62 @@ fn default_section_with_catalog() -> ModelSection {
 /// toggles loader already uses: a single bad value must not silently reset
 /// every other setting.
 pub fn load_model_section_from(path: &Path) -> (ModelSection, Vec<ConfigWarning>) {
-    let text = match read_to_string(path) {
-        Ok(t) => t,
-        Err(_) => return (default_section_with_catalog(), Vec::new()),
-    };
-    let value: Value = match serde_json::from_str(&text) {
-        Ok(v) => v,
-        Err(_) => {
-            return (
+    let (section, _configured, warnings) = load_model_section_with_source(path);
+    (section, warnings)
+}
+
+/// The same load, also reporting whether the catalog rows were written by
+/// the user rather than filled from the shipped default. A caller that may
+/// replace the rows with a provider's served list needs the distinction;
+/// every other caller wants only the section.
+pub fn load_model_section_with_source(path: &Path) -> (ModelSection, bool, Vec<ConfigWarning>) {
+    match read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(value) => section_from_value(value.get("model")),
+            Err(_) => (
                 default_section_with_catalog(),
+                false,
                 vec![ConfigWarning {
                     field: "<file>".into(),
                     reason: "settings.json is not valid JSON — using defaults".into(),
                 }],
-            );
-        }
-    };
-    let model_value = match value.get("model") {
-        None | Some(Value::Null) => {
-            return (default_section_with_catalog(), Vec::new());
-        }
+            ),
+        },
+        Err(_) => (default_section_with_catalog(), false, Vec::new()),
+    }
+}
+
+/// The merged load with the user layer read from an explicit file:
+/// from the given file, so a test isolates without env mutation.
+pub fn load_model_section_merged_from(
+    user_settings: &Path,
+    workspace: Option<&Path>,
+) -> (ModelSection, bool, Vec<ConfigWarning>) {
+    let mut merged = read_settings_value(user_settings);
+    if let Some(ws) = workspace {
+        merged = merge_json(
+            merged,
+            read_settings_value(&ws.join(".houyicoder").join("settings.json")),
+        );
+        merged = merge_json(
+            merged,
+            read_settings_value(&ws.join(".houyicoder").join("settings.local.json")),
+        );
+    }
+    section_from_value(merged.get("model"))
+}
+
+/// Extract one model section from a parsed model value. Each field is
+/// recovered independently so one malformed value (a typo'd effort level, a
+/// non-numeric context window) degrades only that field; the rest of the
+/// section — especially the catalog — stays usable.
+fn section_from_value(model_value: Option<&Value>) -> (ModelSection, bool, Vec<ConfigWarning>) {
+    let model_value = match model_value {
+        None | Some(Value::Null) => return (default_section_with_catalog(), false, Vec::new()),
         Some(v) if !v.is_object() => {
             return (
                 default_section_with_catalog(),
+                false,
                 vec![ConfigWarning {
                     field: "model".into(),
                     reason: format!(
@@ -158,6 +193,7 @@ pub fn load_model_section_from(path: &Path) -> (ModelSection, Vec<ConfigWarning>
         &mut warnings,
     );
     let catalog = extract_catalog(model_value, &mut warnings);
+    let configured = !catalog.is_empty();
     let speed_mode =
         extract_field::<SpeedMode>(model_value, "speed_mode", "model.speed_mode", &mut warnings);
     let mut section = ModelSection {
@@ -166,10 +202,10 @@ pub fn load_model_section_from(path: &Path) -> (ModelSection, Vec<ConfigWarning>
         speed_mode,
         catalog,
     };
-    // Fallback to the shipped default catalog when the user has not
-    // configured one — the /model pane is usable out-of-the-box. A null
-    // catalog, an empty array, or a missing catalog field all fall back.
-    // A user-configured catalog (even one entry) replaces the default.
+    // Fallback to the shipped default catalog when no layer configured one —
+    // the /model pane is usable out-of-the-box. A null catalog, an empty
+    // array, or a missing catalog field all fall back. A configured catalog
+    // (even one entry) replaces the default.
     if section.catalog.is_empty() {
         section.catalog = DEFAULT_CATALOG
             .iter()
@@ -181,7 +217,7 @@ pub fn load_model_section_from(path: &Path) -> (ModelSection, Vec<ConfigWarning>
             .collect();
     }
     warnings.extend(validate_catalog(&mut section, &cached_ids()));
-    (section, warnings)
+    (section, configured, warnings)
 }
 
 /// Pull a field out of a parsed value, deserializing it as T. Missing or

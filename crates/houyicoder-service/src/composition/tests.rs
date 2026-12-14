@@ -405,15 +405,55 @@ fn test_build_runner_pins_session() {
     drop(remove_dir_all(&home));
 }
 
-/// A session pinned to a repository work tree registers the local-state
-/// excludes through the same path resolution the sandbox uses.
+/// The --model option seeds the active model, so every component the
+/// assembly builds from the selection runs on the model the user named.
+#[test]
+fn test_model_option_seeds_runner() {
+    let home = temp_dir().join(format!("houyi-model-opt-{}-{}", id(), line!()));
+    create_dir_all(&home).unwrap();
+    let options = BuildRunnerOptions {
+        model: Some("gpt-4.1".into()),
+        home: Some(home.clone()),
+        ..Default::default()
+    };
+    let assembled = super::build_runner(options);
+    assert_eq!(assembled.runner.active_model(), "gpt-4.1");
+    drop(remove_dir_all(&home));
+}
+
+/// A workspace settings file pins the model even with no user-level model
+/// id, so a repository can name the model its sessions run on.
+#[test]
+fn test_workspace_sets_model() {
+    let root = temp_dir().join(format!("houyi-model-repo-{}-{}", id(), line!()));
+    let home = root.join("home");
+    let workspace = root.join("ws");
+    create_dir_all(workspace.join(".houyicoder")).unwrap();
+    create_dir_all(&home).unwrap();
+    write(
+        workspace.join(".houyicoder").join("settings.json"),
+        r#"{"model":{"id":"repo-model"}}"#,
+    )
+    .unwrap();
+    let options = BuildRunnerOptions {
+        project: Some(workspace.to_string_lossy().into_owned()),
+        home: Some(home),
+        ..Default::default()
+    };
+    let assembled = super::build_runner(options);
+    assert_eq!(assembled.runner.active_model(), "repo-model");
+    drop(remove_dir_all(&root));
+}
+
+/// A session pinned to a Git work tree registers the local-state excludes
+/// through the same path resolution the sandbox uses.
 #[test]
 fn test_fences_exclude_local_state() {
     let workspace = temp_dir().join(format!("houyi-fence-exclude-{}-{}", id(), line!()));
     create_dir_all(workspace.join(".git")).unwrap();
-    let fences = build_session_fences(Some(workspace.to_string_lossy().into_owned()), None);
+    let fences = super::build_session_fences(Some(workspace.to_string_lossy().into_owned()), None);
     let body = read_to_string(workspace.join(".git").join("info").join("exclude"))
-        .expect("the exclude file is written for a workspace under version control");
+        .expect("the exclude file is written for a workspace under Git");
     for pattern in [
         ".houyicoder/worktrees/",
         ".houyicoder/memory/",

@@ -36,7 +36,10 @@ pub use settings_store::{SettingsWriteError, update_settings, update_shared_sett
 pub mod model_section;
 use houyicoder_protocol::frontend::model::ModelChoice;
 pub use houyicoder_protocol::llm::EffortLevel;
-pub use model_section::{ModelEntry, ModelSection, load_model_section_from};
+pub use model_section::{
+    ModelEntry, ModelSection, load_model_section_from, load_model_section_merged_from,
+    load_model_section_with_source,
+};
 pub mod served_models;
 pub use served_models::{ServedModels, cache_path, cached_ids, load_ids_at, served_model_exists};
 mod api_key;
@@ -292,15 +295,7 @@ pub fn resolve_model_from(path: &Path) -> String {
 /// Explicit, and the fallback is Default, never a coincidental match.
 pub fn resolve_model_selection_from(path: &Path) -> ModelSelection {
     let (section, _warnings) = load_model_section_from(path);
-    match section
-        .id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(id) => ModelSelection::explicit(id.to_string()),
-        None => ModelSelection::default_choice(DEFAULT_MODEL.to_string()),
-    }
+    ModelSelection::from_section(&section)
 }
 
 /// A resolved model plus the intent that produced it.
@@ -322,6 +317,20 @@ impl ModelSelection {
         Self {
             choice: ModelChoice::Default,
             model,
+        }
+    }
+
+    /// The selection a loaded section expresses: a non-blank id is an
+    /// explicit pick, and no id is the built-in default.
+    pub fn from_section(section: &ModelSection) -> Self {
+        match section
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        {
+            Some(id) => Self::explicit(id.to_string()),
+            None => Self::default_choice(DEFAULT_MODEL.to_string()),
         }
     }
 }

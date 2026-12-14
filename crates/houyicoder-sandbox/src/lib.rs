@@ -4,7 +4,7 @@
 //! - macOS Seatbelt via sandbox-exec: a real kernel-level fence (deny
 //!   default, allow workspace + system binaries, deny egress by default).
 //! - Linux Landlock: a per-spawn path fence applied by a sibling binary the
-//!   session spawns for every command; hosts where the fence binary or the
+//!   session spawns for every command; hosts where the fence entrypoint or the
 //!   kernel fence is unavailable degrade to an audited resolver-only
 //!   boundary. The binary must be installed beside the daemon;
 //!   HOUYICODER_SANDBOX_HELPER overrides discovery, and a missing one
@@ -43,8 +43,12 @@ pub use mac::command_shell;
 pub mod deny_log;
 
 mod shell_selection;
+pub use fence_entrypoint::SANDBOX_ENTRYPOINT;
+#[cfg(not(test))]
+pub use fence_entrypoint::run_linux_sandbox_entrypoint;
 pub use shell_selection::{ShellPreference, ShellProgram, ShellSelection, select_shell};
 
+mod fence_entrypoint;
 mod output_capture;
 mod runtime_dirs;
 mod timeout;

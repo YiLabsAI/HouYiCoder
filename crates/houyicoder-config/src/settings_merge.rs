@@ -157,6 +157,17 @@ pub fn load_provider_settings_from(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .unwrap_or_else(|| crate::DEFAULT_MODEL.to_string());
+    // A custom endpoint with no model configured would send the built-in
+    // default id to a provider that does not serve it. Say so at startup
+    // rather than let the first request fail with a not-found.
+    if base_url != crate::DEFAULT_BASE_URL && model == crate::DEFAULT_MODEL {
+        warnings.push(crate::ConfigWarning {
+            field: "model.id".into(),
+            reason: format!(
+                "this endpoint ({base_url}) is not the default provider, and no model id is configured for it — set model.id in settings or pass --model"
+            ),
+        });
+    }
     (
         crate::ProviderSettings {
             base_url,

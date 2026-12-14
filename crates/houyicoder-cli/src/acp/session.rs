@@ -65,16 +65,12 @@ pub(crate) fn build_fresh_runner(
     model_override: Option<&str>,
 ) -> AssembledRunner {
     let provider = resolve_provider(workspace.as_deref());
-    let mut options = production_runner(workspace, provider);
+    let mut options = production_runner(workspace, provider, model_override.map(str::to_string));
     options.session = session;
     // This entry assembles inside its own runtime's block_on, so the tool
     // servers start on that runtime rather than on a second pool.
     options.runtime = Handle::try_current().ok();
-    let bundle = build_runner(options);
-    if let Some(model) = model_override {
-        bundle.runner.set_model(model.to_string());
-    }
-    bundle
+    build_runner(options)
 }
 
 /// Build the runner for a fresh session at the named workspace. The session

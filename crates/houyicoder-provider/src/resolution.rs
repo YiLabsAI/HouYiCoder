@@ -11,12 +11,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use houyicoder_api::provider::ModelProvider;
+use houyicoder_config::AppPaths;
 use houyicoder_config::settings_merge::load_provider_settings;
 use houyicoder_config::{
-    ConfigWarning, DEFAULT_MODEL, ENV_HOUYICODER_TEST_STUB_RESPONSE_SCRIPT, api_key_env_with_name,
+    ConfigWarning, ENV_HOUYICODER_TEST_STUB_RESPONSE_SCRIPT, api_key_env_with_name,
     resolve_base_url,
 };
 use houyicoder_platform::host::net::ProxyConfigCache;
+use houyicoder_platform::host::secrets::is_system_secret_store_supported;
 
 use crate::FakeProvider;
 use crate::OpenAiCompatibleProvider;
@@ -137,10 +139,20 @@ pub fn resolve(workspace: Option<&Path>) -> ProviderResolution {
             ProxyConfigCache::global(),
         )),
         None => {
+            let settings_dir = AppPaths::resolve()
+                .map(|paths| paths.root().display().to_string())
+                .unwrap_or_else(|_| "~/.houyicoder".to_string());
+            let keychain_note = if is_system_secret_store_supported() {
+                "system secret store, "
+            } else {
+                ""
+            };
+            let model = &settings.model;
             let reply = format!(
-                "stub mode: no api key resolved, model {DEFAULT_MODEL} not called. \
-                 set keychain (macOS) or apiKeyHelper in settings.json \
-                 (~/.houyicoder/), or export DASHSCOPE_API_KEY in the shell."
+                "stub mode: no api key resolved, model {model} not called. \
+                 set {keychain_note}apiKeyHelper in settings.json ({settings_dir}), \
+                 or export OPENAI_API_KEY, DASHSCOPE_API_KEY, or HOUYICODER_API_KEY \
+                 in the shell."
             );
             // The warnings ride along on the stub path too: a skipped
             // project helper is most relevant exactly when no key resolved.

@@ -261,3 +261,37 @@ fn test_user_base_url_silent() {
     );
     drop(remove_dir_all(&dir));
 }
+
+/// A custom endpoint with no model id warns, because the built-in default is
+/// unlikely to be served there; configuring a model clears it.
+#[test]
+fn test_custom_endpoint_warns() {
+    let dir = temp_dir().join(format!("merge-endpoint-{}", id()));
+    drop(remove_dir_all(&dir));
+    create_dir_all(&dir).unwrap();
+    let user = dir.join("settings.json");
+    write(
+        &user,
+        r#"{"provider":{"base_url":"https://gateway.example/v1"}}"#,
+    )
+    .unwrap();
+    let (settings, warnings) = load_provider_settings_from(&user, None);
+    assert_eq!(settings.model, crate::DEFAULT_MODEL);
+    assert!(
+        warnings.iter().any(|warning| warning.field == "model.id"),
+        "a custom endpoint with no model must warn: {warnings:?}"
+    );
+
+    write(
+        &user,
+        r#"{"provider":{"base_url":"https://gateway.example/v1"},"model":{"id":"gpt-4.1"}}"#,
+    )
+    .unwrap();
+    let (settings, warnings) = load_provider_settings_from(&user, None);
+    assert_eq!(settings.model, "gpt-4.1");
+    assert!(
+        !warnings.iter().any(|warning| warning.field == "model.id"),
+        "a configured model must not warn: {warnings:?}"
+    );
+    drop(remove_dir_all(&dir));
+}

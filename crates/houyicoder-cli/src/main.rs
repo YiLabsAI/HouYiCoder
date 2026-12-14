@@ -15,11 +15,11 @@
 //!                      processes is a later cut.
 //!
 //! Without --project, the runner resolves the workspace by walking up from
-//! the process cwd to the nearest workspace manifest, so launching from
-//! anywhere inside a repo still pins to its root. If no manifest is found
-//! the sandbox falls back to an isolated tempdir + a stderr warning (never
-//! silently uses the home dir as the workspace — that left the agent unable
-//! to see the repo).
+//! the process cwd to the nearest repository or manifest, and uses the cwd
+//! itself when nothing marks it. The user home, a filesystem root, or an
+//! unreadable launch directory degrade to an isolated tempdir (never
+//! silently using the home dir as the workspace — that left the agent
+//! unable to see the user's files).
 
 use std::env;
 use std::error::Error;
@@ -55,7 +55,8 @@ mod trajectory;
 
 pub(crate) use cli_args::{CliCommand, parse_args, print_help};
 pub(crate) use composition::{
-    AssembledSession, assemble_bundle, build_bundle, build_bundle_for_resume, build_rule_store,
+    AssembledSession, assemble_bundle, build_bundle, build_bundle_for_resume,
+    needs_diagnostic_sink, production_runner,
 };
 use houyicoder_config::AppPaths;
 pub(crate) use local_host::{HostLease, HostLeaseScope, HostLeaseSlot, LeaseScopeGuard};
@@ -75,7 +76,7 @@ use houyicoder_platform::ipc;
 use houyicoder_platform::ipc::LocalListener;
 use houyicoder_protocol::framing::MAX_MESSAGE_BYTES;
 use houyicoder_service::CancellationToken;
-use houyicoder_service::composition::BuildRunnerOptions;
+use houyicoder_service::SANDBOX_ENTRYPOINT;
 use houyicoder_service::composition::ProviderResolution;
 use houyicoder_service::composition::SessionHost;
 use houyicoder_service::composition::build_runner;
@@ -87,25 +88,19 @@ use houyicoder_service::composition::workspace_cwd;
 use houyicoder_service::diagnostics::install;
 use houyicoder_service::lifecycle::SessionLeaseStore;
 use houyicoder_service::local_ipc;
+use houyicoder_service::run_linux_sandbox_entrypoint;
 use houyicoder_service::server::EventSequencer;
 use houyicoder_tui::app::run_with_runner;
 use std::process::id;
 use tokio::runtime::Builder;
 
-/// Whether a command runs a session and needs the diagnostic sink.
-fn needs_diagnostic_sink(cmd: &CliCommand) -> bool {
-    !matches!(
-        cmd,
-        CliCommand::Help
-            | CliCommand::Version
-            | CliCommand::Ps
-            | CliCommand::Cleanup { .. }
-            | CliCommand::Mcp { .. }
-            | CliCommand::Lsp { .. }
-    )
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
+    // The Linux fence re-executes this binary to apply its ruleset before
+    // replacing itself with the command. That must happen before any other
+    // setup: the process becomes the fenced command, not a daemon.
+    if env::args().nth(1).as_deref() == Some(SANDBOX_ENTRYPOINT) {
+        run_linux_sandbox_entrypoint(env::args().skip(2));
+    }
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = match parse_args(args) {
         Ok(cmd) => cmd,
@@ -353,16 +348,6 @@ fn build_lease_for_existing_sid_at(
     Ok((bundle, startup, lease))
 }
 
-/// The runner wiring every binary entry shares: the disk persistence
-/// preset plus the default permission rule store. One site so a future
-/// entry cannot drift onto a different store configuration by accident.
-fn production_runner(project: Option<String>, provider: ProviderResolution) -> BuildRunnerOptions {
-    let store = build_rule_store(project.as_deref());
-    let mut options = BuildRunnerOptions::disk(project, Some(Arc::new(store)));
-    options.provider = Some(provider);
-    options
-}
-
 /// The detached-session entry. Builds the runner through the composition
 /// root, registers it under a fresh session in a SessionHost, and binds a
 /// local endpoint. With a custom endpoint, binds there; with None, binds at
@@ -381,12 +366,9 @@ fn run_detached_host(
     // The host's own runtime exists before assembly so the external tool
     // servers start on it rather than on a second pool built for them.
     let runtime = Builder::new_multi_thread().enable_all().build()?;
-    let mut options = production_runner(project, provider);
+    let mut options = production_runner(project, provider, model_override);
     options.runtime = Some(runtime.handle().clone());
     let mut bundle = build_runner(options);
-    if let Some(m) = &model_override {
-        bundle.runner.set_model(m.clone());
-    }
     // A serving host holds the session lock for its whole lifetime.
     let lease = SessionLock::acquire(&bundle.session.to_string(), &session_log_root())?;
     if let Some(store) = bundle.runner.descriptor_store() {

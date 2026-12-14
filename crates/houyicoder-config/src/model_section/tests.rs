@@ -1,6 +1,8 @@
 //! Tests for this module.
 
 use super::*;
+use std::fs::create_dir_all;
+use std::fs::remove_dir_all;
 
 fn entry(id: &str) -> ModelEntry {
     ModelEntry {
@@ -434,4 +436,40 @@ fn test_validate_catalog_substring_match() {
         w.iter().all(|x| !x.reason.contains("qwen3.7-max")),
         "substring match => no warning: {w:?}"
     );
+}
+
+/// A workspace layer overrides the user layer's model id, and a catalog
+/// written in either layer counts as configured.
+#[test]
+fn test_merged_section_reads_workspace() {
+    let root = temp_dir().join(format!("model-merge-{}", id()));
+    drop(remove_dir_all(&root));
+    let user = root.join("settings.json");
+    let workspace = root.join("workspace");
+    create_dir_all(workspace.join(".houyicoder")).unwrap();
+    write(&user, r#"{"model":{"id":"user-model"}}"#).unwrap();
+    write(
+        workspace.join(".houyicoder").join("settings.json"),
+        r#"{"model":{"id":"repo-model","catalog":[{"id":"repo-model"}]}}"#,
+    )
+    .unwrap();
+
+    let (section, configured, warnings) = load_model_section_merged_from(&user, Some(&workspace));
+    assert_eq!(section.id.as_deref(), Some("repo-model"));
+    assert!(
+        configured,
+        "a catalog written in a layer counts as configured"
+    );
+    assert!(
+        warnings.is_empty(),
+        "no warning for a valid layer: {warnings:?}"
+    );
+
+    let (user_only, configured, _) = load_model_section_merged_from(&user, None);
+    assert_eq!(user_only.id.as_deref(), Some("user-model"));
+    assert!(
+        !configured,
+        "the shipped fallback catalog is not configured"
+    );
+    drop(remove_dir_all(&root));
 }

@@ -1,12 +1,14 @@
-//! Linux sandbox session: a per-spawn Landlock fence via a sibling binary.
+//! Linux sandbox session: a per-spawn Landlock fence through the main
+//! binary's sandbox entrypoint.
 //!
-//! Each exec spawns the fence binary beside the daemon, passes the live
-//! grant set in argv, and the binary applies a Landlock ruleset to itself
-//! before exec-ing the command shell: the fence covers the spawned tree
-//! only, never the daemon. Construction probes the fence binary for FenceStatus;
-//! unfenced, exec runs directly with an audit line and the path resolver
-//! remains the boundary.
+//! Each exec re-executes the daemon's own binary with the sandbox marker,
+//! passes the live grant set in argv, and the fence applies a Landlock
+//! ruleset to itself before exec-ing the command shell: the fence covers the
+//! spawned tree only, never the daemon. Construction probes the same
+//! entrypoint for FenceStatus; unfenced, exec runs directly with an audit
+//! line and the path resolver remains the boundary.
 
+use crate::SANDBOX_ENTRYPOINT;
 use crate::output_capture::{CapturedOutput, DRAIN_GRACE, capture, pipe_streams};
 use crate::runtime_dirs::RuntimeDirs;
 use crate::shell_selection::ShellProgram;
@@ -37,9 +39,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::timeout;
-
-/// File name of the fence binary, located beside the daemon executable.
-const FENCE_BIN: &str = "houyi-fence";
 
 /// A Linux sandbox session. The workspace is the user's project dir (Guarded
 /// mode) or a temp dir this session owns; Drop removes only an owned one.
@@ -88,8 +87,8 @@ impl LinuxLandlockSession {
     /// Create a session rooted at the user's project dir. The dir is
     /// canonicalized through dunce so symlinks do not trip the path
     /// resolver. The user's directory is never removed on Drop. Construction
-    /// probes the fence binary once; the status answers fence_status and decides
-    /// whether exec routes through the fence binary or runs with an audit line.
+    /// probes the fence entrypoint once; the status answers fence_status and decides
+    /// whether exec routes through the fence entrypoint or runs with an audit line.
     pub fn new_in_cwd(cwd: &Path) -> Result<Self, SandboxError> {
         let workspace = dunce::canonicalize(cwd)
             .map_err(|e| SandboxError::Io(format!("cwd canonicalize: {e}")))?;
@@ -158,23 +157,16 @@ impl LinuxLandlockSession {
         self
     }
 
-    /// Locate the fence binary: an explicit environment override wins, then
-    /// the directory of the running executable, then one level up (build and
-    /// test layouts place the daemon in a deps directory below the fence binary).
-    fn fence_path() -> Option<PathBuf> {
+    /// The program and the arguments that select the fence entrypoint. An
+    /// explicit environment override wins (a packager may ship a separate
+    /// helper); otherwise the running binary re-enters its own sandbox
+    /// entrypoint, so the product ships one executable per platform.
+    fn fence_program() -> Option<(PathBuf, Vec<OsString>)> {
         if let Some(path) = var_os("HOUYICODER_SANDBOX_HELPER") {
-            return Some(PathBuf::from(path));
+            return Some((PathBuf::from(path), Vec::new()));
         }
-        let deps = current_exe().ok()?.parent()?.to_path_buf();
-        let sibling = deps.join(FENCE_BIN);
-        if sibling.is_file() {
-            return Some(sibling);
-        }
-        let upper = deps.parent()?.join(FENCE_BIN);
-        if upper.is_file() {
-            return Some(upper);
-        }
-        None
+        let executable = current_exe().ok()?;
+        Some((executable, vec![OsString::from(SANDBOX_ENTRYPOINT)]))
     }
 
     fn resolve_path(&self, path: &str, include_read_only: bool) -> Result<PathBuf, SandboxError> {
@@ -202,7 +194,7 @@ impl LinuxLandlockSession {
         )))
     }
 
-    /// The fence binary argv for one command: the workspace and the session
+    /// The fence entrypoint argv for one command: the workspace and the session
     /// scratch dir as write grants, every runtime write grant, every read-only
     /// grant, then the command after the separator. Split out of exec_inner so
     /// the argv shape is testable without a spawn: this list IS the kernel
@@ -228,11 +220,11 @@ impl LinuxLandlockSession {
         argv
     }
 
-    /// Run one command. Fenced, the fence binary is spawned with the live grant
+    /// Run one command. Fenced, the fence entrypoint is spawned with the live grant
     /// set in argv; unfenced, the shell is spawned directly after an audit
     /// line. Both paths share the cwd, the pipes, the scratch TMPDIR, the
     /// process group, kill_on_drop and the wall timeout. The cpu, address
-    /// space and process count budgets are not passed to the fence binary: their
+    /// space and process count budgets are not passed to the fence entrypoint: their
     /// per-spawn rlimit semantics are per user, not per tree, so the wall
     /// timeout plus the group kill below are the resource fence here.
     #[expect(clippy::disallowed_methods, reason = "infra spawn, not model-driven")]
@@ -244,13 +236,14 @@ impl LinuxLandlockSession {
     ) -> Result<ExecResult, SandboxError> {
         let wall = Duration::from_millis(config.wall_timeout_ms);
         let fence = if matches!(self.fence, FenceStatus::Enforced) {
-            Self::fence_path()
+            Self::fence_program()
         } else {
             None
         };
         let mut cmd = match fence {
-            Some(fence) => {
-                let mut cmd = tokio::process::Command::new(fence);
+            Some((program, prefix)) => {
+                let mut cmd = tokio::process::Command::new(program);
+                cmd.args(prefix);
                 cmd.args(self.fence_argv(&command));
                 cmd
             }
@@ -350,10 +343,10 @@ impl Drop for LinuxLandlockSession {
     }
 }
 
-/// Map the fence binary probe's answer word onto the fence status. Split out of
-/// probe_fence so every branch of the fence binary protocol is testable without a
-/// Linux host or a spawned fence_bin: the word set is the contract between the
-/// daemon and the fence binary binary, and an unrecognized word must land in
+/// Map the fence entrypoint probe's answer word onto the fence status. Split out of
+/// probe_fence so every branch of the fence entrypoint protocol is testable without a
+/// Linux host or a spawned fence_entrypoint: the word set is the contract between the
+/// daemon and the fence entrypoint binary, and an unrecognized word must land in
 /// Failed with the reason, never be mistaken for a working fence.
 #[cfg(feature = "enforce")]
 fn fence_from_probe(word: &str) -> FenceStatus {
@@ -383,18 +376,21 @@ fn fence_from_probe(word: &str) -> FenceStatus {
     }
 }
 
-/// Ask the fence binary whether it can enforce on this kernel. The answer maps one
-/// to one onto FenceStatus; a missing fence_bin, a refused spawn or a non-zero
+/// Ask the fence entrypoint whether it can enforce on this kernel. The answer maps one
+/// to one onto FenceStatus; a missing fence_entrypoint, a refused spawn or a non-zero
 /// exit all land in Failed so the composition root surfaces the gap instead
 /// of silently degrading.
 #[cfg(feature = "enforce")]
 fn probe_fence(workspace: &Path) -> FenceStatus {
-    let Some(fence_bin) = LinuxLandlockSession::fence_path() else {
-        tracing::warn!("sandbox audit: fence binary not found beside the daemon; running unfenced");
-        return FenceStatus::Failed("fence binary not found".into());
+    let Some((program, prefix)) = LinuxLandlockSession::fence_program() else {
+        tracing::warn!(
+            "sandbox audit: fence entrypoint not found beside the daemon; running unfenced"
+        );
+        return FenceStatus::Failed("fence entrypoint not found".into());
     };
     #[expect(clippy::disallowed_methods, reason = "infra spawn, not model-driven")]
-    let probe = std::process::Command::new(&fence_bin)
+    let probe = std::process::Command::new(&program)
+        .args(prefix)
         .arg("--probe")
         .arg("--write")
         .arg(workspace)
@@ -405,11 +401,15 @@ fn probe_fence(workspace: &Path) -> FenceStatus {
         }
         Ok(output) => {
             let reason = format!("probe exited with {}", output.status);
-            tracing::warn!("sandbox audit: fence binary probe failed: {reason}; running unfenced");
+            tracing::warn!(
+                "sandbox audit: fence entrypoint probe failed: {reason}; running unfenced"
+            );
             FenceStatus::Failed(reason)
         }
         Err(e) => {
-            tracing::warn!("sandbox audit: fence binary probe spawn failed: {e}; running unfenced");
+            tracing::warn!(
+                "sandbox audit: fence entrypoint probe spawn failed: {e}; running unfenced"
+            );
             FenceStatus::Failed(format!("probe spawn: {e}"))
         }
     }
@@ -508,7 +508,7 @@ impl SandboxSession for LinuxLandlockSession {
 
 /// Map fence state and grant lists onto the coverage answer. Split out of
 /// the trait impl so the mapping is testable without a live fence: the roots
-/// a Fenced answer certifies must equal the grant set the next fence_bin spawn
+/// a Fenced answer certifies must equal the grant set the next fence_entrypoint spawn
 /// receives in argv. The session scratch dir is granted too but is not a
 /// user-authorized root, so it is not listed.
 fn coverage_for(fence: &FenceStatus, workspace: &Path, dirs: &RuntimeDirs) -> Coverage {
@@ -525,7 +525,7 @@ fn coverage_for(fence: &FenceStatus, workspace: &Path, dirs: &RuntimeDirs) -> Co
 
 impl Containment for LinuxLandlockSession {
     /// Fenced, the writable roots are the workspace plus every runtime write
-    /// grant; the next fence_bin spawn receives these plus the session scratch
+    /// grant; the next fence_entrypoint spawn receives these plus the session scratch
     /// dir, so the certified set is never wider than the kernel grant set.
     /// Unfenced, the gate keeps asking for consent because the resolver is
     /// the only boundary. The answer certifies path containment only: this

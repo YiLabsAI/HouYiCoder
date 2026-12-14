@@ -35,12 +35,13 @@ mod worktree;
 use recap::build_recap;
 pub(crate) use recap::recap_settings;
 
+mod assembled;
 mod containment;
+mod model_selection;
 mod paths;
 mod session_host;
 mod session_servers;
 use crate::lsp::LspConnections;
-use crate::mcp;
 pub(crate) use containment::ContainmentAdapter;
 use containment::build_session_fences;
 pub(crate) use session_host::RunnerHandleClone;
@@ -62,7 +63,7 @@ use houyicoder_api::session::SessionLog;
 use houyicoder_api::trust::TrustState;
 use houyicoder_config::{
     AppPaths, ConfigWarning, ENV_HOUYICODER_MCP_SERVERS, ModelSelection, RunnerSettings,
-    load_model_section_from, resolve_model_selection_from, settings_path, user_home_dir,
+    user_home_dir,
 };
 use houyicoder_context::ContextBackend;
 use houyicoder_context::SessionDescriptorStore;
@@ -83,7 +84,9 @@ use houyicoder_core::snapshot::{SnapshotStore, UndoStack};
 use houyicoder_memory::{
     FileDescriptorStore, InMemoryBackend, InMemoryDescriptorStore, LocalFileBackend,
 };
-use houyicoder_permission::{DefaultModeGate, GuardedTool, ModeGate, RuleStore};
+#[cfg(test)]
+use houyicoder_permission::DefaultModeGate;
+use houyicoder_permission::{GuardedTool, ModeGate, RuleStore};
 use houyicoder_protocol::frontend::model::SpeedMode;
 use houyicoder_session::SessionStore;
 
@@ -92,7 +95,7 @@ pub use houyicoder_provider::{ProviderFacts, ProviderResolution};
 use std::sync::Mutex;
 use std::sync::RwLock;
 
-use crate::server::recap::RecapSession;
+pub use assembled::{AssembledRunner, ResumedRunner};
 use background_tasks::BackgroundTasks;
 use built_in_tools::BuiltInToolProvider;
 use hook_compose::SkillRuntime;
@@ -100,9 +103,7 @@ use houyicoder_core::agent::WorktreeController;
 use houyicoder_core::agent::build_hook_fire;
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
 use houyicoder_core::agent::multi_agent::registry::AgentRegistry;
-pub use paths::{
-    exclude_local_state, resolve_project_workspace, session_log_root, workspace_cwd,
-};
+pub use paths::{exclude_local_state, resolve_project_workspace, session_log_root, workspace_cwd};
 
 /// Give up on a capability, and say so, returning the absence as None.
 /// Every degradation point routes through one function so the decision and the
@@ -128,62 +129,6 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
-/// The runner plus the handles the host needs to render host-side state
-/// without dispatching a tool call. Returned by build_runner and assemble;
-/// the resume variants return ResumedRunner (this plus the restored model).
-///
-/// Deliberately not non-exhaustive, unlike the option structs: this is what
-/// the root builds, so no caller constructs one, and the marker would only
-/// stop a consumer from taking the whole value it was just handed.
-pub struct AssembledRunner {
-    pub runner: Runner,
-    pub session: SessionId,
-    pub gate: Arc<DefaultModeGate>,
-    pub sandbox_session: Option<Arc<dyn SandboxSession>>,
-    /// The write journal the file tools record through. Carried here so the
-    /// server lists the same writes those tools made; None when the store
-    /// keeps no root on disk.
-    pub file_transaction: Option<Arc<FileTransaction>>,
-    pub append_notify: Arc<Notify>,
-    pub worktree_controller: Option<Arc<WorktreeController>>,
-    /// The shared multi-agent bus; threaded to where the server is assembled so
-    /// the fleet status relay can subscribe and emit agent status wire frames.
-    pub bus: Option<Arc<AgentBus>>,
-    /// What the provider was built from. Carried on the assembled runner rather
-    /// than threaded separately: the resolution happens inside this root, and a
-    /// caller that had to re-derive the facts would be a second source for the
-    /// endpoint the status view reports.
-    pub provider_facts: ProviderFacts,
-    /// The session's recap state: when an idle session may be summarized and
-    /// the request it makes. One instance per session so it outlives every
-    /// connection; a session assembled without the feature enabled still
-    /// carries it, inert.
-    pub recap: Arc<RecapSession>,
-    /// The registry the shell tool passes a command to when it outlives the
-    /// foreground budget. Carried here so the server's assembly can attach the
-    /// event stream and the runner once both exist, and so the server can
-    /// answer the tasks requests from the same instance.
-    pub background_tasks: Arc<BackgroundTasks>,
-    /// The external tool servers this session started, when it started any.
-    /// Held so a caller that owns the session's lifetime can end them.
-    pub mcp: Option<mcp::McpRuntime>,
-    /// The language servers this session configured, when any routable one
-    /// exists. Registering starts nothing; the manager launches on first use
-    /// and is held so a caller that owns the session's lifetime can end it.
-    pub lsp: Option<Arc<LspConnections>>,
-}
-
-/// An assembled runner plus the model restored from a resumed session's
-/// descriptor. The fresh path (build_runner) does not return a model — the
-/// caller resolves it from the config layer; the resume path must return
-/// the model the session was using, which may differ from the current
-/// config default.
-#[non_exhaustive]
-pub struct ResumedRunner {
-    pub assembled: AssembledRunner,
-    pub model: String,
-}
-
 /// Options for build_runner: None on a store field selects the in-memory
 /// default; persistence is opt-in, named at every production entry.
 #[non_exhaustive]
@@ -202,6 +147,9 @@ pub struct BuildRunnerOptions {
     /// discovery, the skill grant file, and the snapshot store. None reads
     /// the environment; a test passes its own directory.
     pub home: Option<PathBuf>,
+    /// The model the session runs on when the caller names one (the --model
+    /// flag). None reads the merged settings layers for the workspace.
+    pub model: Option<String>,
     /// The runtime the external tool servers' supervisors run on. Assembly
     /// usually happens on a plain thread, so no ambient handle exists; a
     /// caller that leaves this None gets no servers and a diagnostic.
@@ -235,6 +183,7 @@ impl BuildRunnerOptions {
             provider: None,
             no_sandbox: false,
             home: None,
+            model: None,
             runtime: None,
             session: None,
         }
@@ -258,7 +207,12 @@ pub fn build_runner(options: BuildRunnerOptions) -> AssembledRunner {
         .backend
         .unwrap_or_else(|| Box::new(InMemoryBackend::new()));
     let session = options.session.unwrap_or_default();
-    let model_selection = resolve_model_selection_from(&settings_path());
+    let workspace = resolve_project_workspace(options.project.clone());
+    let model_selection = model_selection::resolve_selection(
+        workspace.as_deref(),
+        options.home.as_deref(),
+        options.model.as_deref(),
+    );
     let model = model_selection.model.clone();
     let descriptor_store = options
         .descriptor_store
@@ -393,7 +347,8 @@ pub(crate) fn assemble(
     // parent runs with: its own heuristic summary would be a different, worse
     // answer than the parent's for the same policy. Both sides hold the same
     // Arcs rather than two equal instances.
-    let (section, effort_warnings) = load_model_section_from(&settings_path());
+    let (section, _catalog_configured, effort_warnings) =
+        model_selection::merged_section(fences.workspace.as_deref(), home.as_deref());
     let summarizer: Arc<dyn Summarizer> = Arc::new(LlmSummarizer::new(
         Arc::clone(&provider_for_extractor),
         model.clone(),

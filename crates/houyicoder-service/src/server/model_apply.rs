@@ -4,7 +4,8 @@
 //! resolve the Default sentinel, swap model/effort/speed together, persist,
 //! and report what the session will actually send.
 
-use houyicoder_config::ModelSection;
+use houyicoder_config::served_models::cached_ids;
+use houyicoder_config::{DEFAULT_BASE_URL, ModelSection, load_model_section_with_source};
 use houyicoder_core::agent::{InferenceConfig, Runner};
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::model::{
@@ -192,19 +193,32 @@ impl Server {
         // A server with no settings backend builds the catalog from the
         // default section in memory. A server that owns a settings file reads
         // it on the blocking pool so the read never stalls a worker.
+        let endpoint_custom = self
+            .provider_facts
+            .as_ref()
+            .is_some_and(|facts| facts.base_url != DEFAULT_BASE_URL);
         let catalog = match self.settings_path.clone() {
             Some(settings_path) => {
                 let runner = self.runner.clone();
                 spawn_blocking(move || {
-                    let (section, _warnings) =
-                        houyicoder_config::load_model_section_from(&settings_path);
-                    Self::catalog_from_section(&runner, section)
+                    let (section, configured, _warnings) =
+                        load_model_section_with_source(&settings_path);
+                    Self::catalog_from_section(
+                        &runner,
+                        section,
+                        configured,
+                        endpoint_custom,
+                        &cached_ids(),
+                    )
                 })
                 .await
             }
             None => Ok(Self::catalog_from_section(
                 &self.runner,
                 ModelSection::default(),
+                false,
+                endpoint_custom,
+                &cached_ids(),
             )),
         };
         catalog.map_err(|e| {
@@ -221,7 +235,13 @@ impl Server {
     /// Settings never supply the selection: expressing what the session runs
     /// against the Default sentinel keeps the pane honest after a resume,
     /// when the descriptor model and the settings id can differ.
-    fn catalog_from_section(runner: &Runner, section: ModelSection) -> ModelCatalog {
+    fn catalog_from_section(
+        runner: &Runner,
+        section: ModelSection,
+        catalog_configured: bool,
+        endpoint_custom: bool,
+        served: &[String],
+    ) -> ModelCatalog {
         let applied_id = runner.active_model();
         let default_id = houyicoder_config::resolve_default_model();
         // The selection intent is stored state, not derived from id equality:
@@ -238,6 +258,22 @@ impl Server {
                 effort: entry.effort,
             })
             .collect();
+        // The shipped catalog names one provider's models. On a different
+        // endpoint with no configured catalog, the list the provider itself
+        // reported is the honest set of choices; an empty cache leaves the
+        // pane's configure-a-catalog state rather than guessing.
+        if uses_served_catalog(catalog_configured, endpoint_custom, served) {
+            entries = served
+                .iter()
+                .map(|id| ModelCatalogEntry {
+                    capabilities: runner.display_capabilities(id),
+                    id: id.clone(),
+                    display_name: None,
+                    description: None,
+                    effort: None,
+                })
+                .collect();
+        }
         // A session model that is not a catalog row - a --model flag, or a
         // resumed descriptor - still needs a row to sit on, or the pane has no
         // place to show the check and the cursor. Appending keeps the written
@@ -269,3 +305,13 @@ impl Server {
         }
     }
 }
+
+/// Whether the pane should list the provider's served models instead of the
+/// shipped catalog: only when the endpoint is not the default one, the user
+/// configured no catalog, and the provider reported at least one model.
+fn uses_served_catalog(catalog_configured: bool, endpoint_custom: bool, served: &[String]) -> bool {
+    !catalog_configured && endpoint_custom && !served.is_empty()
+}
+
+#[cfg(test)]
+mod tests;

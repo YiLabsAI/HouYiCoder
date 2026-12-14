@@ -97,6 +97,13 @@ fn read_platform_secret(_service: &str, _account: &str) -> SecretRead {
     SecretRead::UnsupportedPlatform
 }
 
+/// Whether this host has a system secret store. A caller that names the
+/// store in operator-facing text asks here rather than repeating the
+/// platform list above the platform layer.
+pub fn is_system_secret_store_supported() -> bool {
+    cfg!(any(target_os = "macos", target_os = "windows"))
+}
+
 /// Read the secret the system store holds for this service and account.
 ///
 /// Each store declares its own encoding; the caller states neither, because
