@@ -59,6 +59,7 @@ impl Runner {
     /// Compare cache_read against the expected shared prefix min(prev_input,
     /// current_input) and return the attributed cause when a break occurred.
     pub(super) fn detect_cache_break(&self, usage: &Usage) -> Option<&'static str> {
+        let payload_folded = self.cached_prefix.take_payload_folded_turn();
         if !usage.provenance.input_reported || !usage.provenance.cache_read_reported {
             return None;
         }
@@ -75,7 +76,7 @@ impl Runner {
             let shortfall = expected.saturating_sub(current_read);
             let threshold = CACHE_BREAK_MIN_TOKENS.max(expected / CACHE_BREAK_PCT_DIVISOR);
             if shortfall > threshold {
-                let attributed = self.cache_break_cause();
+                let attributed = self.cache_break_cause_with(payload_folded);
                 if prev.prev_cache_read == Some(0)
                     && current_read == 0
                     && attributed == Some("unknown")
@@ -94,14 +95,7 @@ impl Runner {
         cause
     }
 
-    /// Name what broke the cached prefix.
-    ///
-    /// Ordered from the most specific cause to the least: a boundary the user
-    /// chose, a model switch, then a change in one half or section of the
-    /// prefix, then the idle gap that let the provider's cache expire. Only
-    /// when none of those applies is the cause genuinely unknown, and saying so
-    /// is honest rather than a guess.
-    pub(super) fn cache_break_cause(&self) -> Option<&'static str> {
+    fn cache_break_cause_with(&self, payload_folded: bool) -> Option<&'static str> {
         if self.cache_compact_flag.load(Ordering::Relaxed) {
             return Some("compact");
         }
@@ -128,6 +122,9 @@ impl Runner {
             if now_millis().saturating_sub(previous_at) >= CACHE_TTL_MS {
                 return Some("ttl-expired");
             }
+            if payload_folded {
+                return Some("payload-fold");
+            }
             return Some("unknown");
         }
         if self.cached_prefix.retention_demoted() {
@@ -139,6 +136,9 @@ impl Runner {
         let seeded = self.cached_prefix.last_completion_ts();
         if seeded > 0 && now_millis().saturating_sub(seeded) >= CACHE_TTL_MS {
             return Some("ttl-expired");
+        }
+        if payload_folded {
+            return Some("payload-fold");
         }
         Some("unknown")
     }

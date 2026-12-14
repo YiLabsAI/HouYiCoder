@@ -318,3 +318,63 @@ async fn test_prompt_section_causes() {
         ]
     );
 }
+
+#[tokio::test]
+async fn test_payload_fold_break_attributed() {
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runner = test_runner(store.clone());
+    let session = SessionId::new();
+
+    runner
+        .append_turn_usage(session, "m", &reported_usage(120_000, 118_000), false, None)
+        .await
+        .unwrap();
+
+    runner.cached_prefix().hold_payload_fold("result:c0");
+    runner
+        .append_turn_usage(session, "m", &reported_usage(105_000, 48_000), false, None)
+        .await
+        .unwrap();
+
+    // Populate cache_prev_prefix via build_for_turn so the in-process branch runs too.
+    runner.context_builder.build_for_turn(
+        &[],
+        None,
+        None,
+        &AssemblyInput {
+            tool_defs: &[],
+            active_rules: None,
+            memory_index: None,
+            announced_skills: &[],
+            discovered_skills: &[],
+            mcp_instructions: None,
+        },
+        false,
+    );
+    runner
+        .append_turn_usage(session, "m", &reported_usage(120_000, 118_000), false, None)
+        .await
+        .unwrap();
+
+    runner.cached_prefix().hold_payload_fold("result:c1");
+    runner
+        .append_turn_usage(session, "m", &reported_usage(95_000, 42_000), false, None)
+        .await
+        .unwrap();
+
+    // Flag is single-turn: a later unexplained shortfall still reports unknown.
+    runner
+        .append_turn_usage(session, "m", &reported_usage(96_000, 10_000), false, None)
+        .await
+        .unwrap();
+
+    let events = store.replay(session).await.expect("replay");
+    assert_eq!(
+        break_causes(&events),
+        vec![
+            "payload-fold".to_string(),
+            "payload-fold".to_string(),
+            "unknown".to_string(),
+        ]
+    );
+}

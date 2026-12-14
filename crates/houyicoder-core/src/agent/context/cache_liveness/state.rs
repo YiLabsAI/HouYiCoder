@@ -83,6 +83,9 @@ struct CacheState {
     /// The change above was a retention demotion, not a supersession or a
     /// block re-entering the window. Reported as its own break cause.
     retention_demoted: bool,
+    /// Inline payloads were folded on the current turn before the request ran,
+    /// so a cache shortfall not caused by TTL or system change attributes here.
+    payload_folded_turn: bool,
     /// A fold batch is due: the cache collapsed or the transcript was
     /// replaced, so a rewrite of the inline payloads costs nothing extra.
     fold_pending: bool,
@@ -100,6 +103,7 @@ impl CacheState {
             dirty: false,
             prefix_changed: false,
             retention_demoted: false,
+            payload_folded_turn: false,
             fold_pending: false,
         }
     }
@@ -239,6 +243,7 @@ impl CachedPrefixState {
             state.dirty = false;
             state.prefix_changed = false;
             state.retention_demoted = false;
+            state.payload_folded_turn = false;
             state.fold_pending = true;
         }
     }
@@ -259,6 +264,7 @@ impl CachedPrefixState {
             state.dirty = false;
             state.prefix_changed = false;
             state.retention_demoted = false;
+            state.payload_folded_turn = false;
         }
     }
 
@@ -285,7 +291,16 @@ impl CachedPrefixState {
         if let Ok(mut state) = self.state.lock() {
             state.folded_payloads.insert(key.to_string());
             state.prefix_changed = true;
+            state.payload_folded_turn = true;
         }
+    }
+
+    /// Consume whether a payload fold batch ran on the current turn.
+    pub(crate) fn take_payload_folded_turn(&self) -> bool {
+        self.state
+            .lock()
+            .map(|mut state| take(&mut state.payload_folded_turn))
+            .unwrap_or(false)
     }
 
     /// Start one turn assembly and return whether the prefix is live for it.

@@ -19,6 +19,7 @@ wordlist to drift. Test-name limits are shared via rules/naming.py.
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -320,35 +321,78 @@ def _bash_rs_heredocs(command):
 # file transaction ledger that undo reads, and the structured diff, so the
 # write is refused rather than inspected: the body of a python heredoc is not
 # a .rs file this gate can parse as one.
-_SCRIPT_EDITORS = re.compile(r"(?:^|[;&|]\s*|&&\s*|\|\|\s*|\$\(\s*)(python3?|perl|sed)\s")
+def _shell_segments(command: str):
+    """Split a shell line into unquoted simple-command word lists, keeping
+    heredoc bodies attached to the command that opened them."""
+    lines = command.splitlines()
+    segments = []
+    i = 0
+    heredoc_re = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        body = []
+        for _, delim in heredoc_re.findall(line):
+            while i < len(lines):
+                body_line = lines[i]
+                i += 1
+                if body_line.strip() == delim:
+                    break
+                body.append(body_line)
+        try:
+            tokens = list(shlex.shlex(line, posix=True, punctuation_chars=True))
+        except ValueError:
+            tokens = line.split()
+        line_segs = [[]]
+        for token in tokens:
+            if token and all(ch in ";&|()\n" for ch in token):
+                if line_segs[-1]:
+                    line_segs.append([])
+            else:
+                line_segs[-1].append(token)
+        line_segs = [seg for seg in line_segs if seg]
+        if body and line_segs:
+            line_segs[-1].extend(body)
+        segments.extend(line_segs)
+    return segments
+
+
+def _segment_is_scripted_edit(words) -> bool:
+    """True when one simple command invokes python/perl/sed in a write mode."""
+    cmd = os.path.basename(words[0]) if words else ""
+    if cmd not in ("python", "python3", "perl", "sed"):
+        return False
+    joined = " ".join(words[1:])
+    if cmd in ("python", "python3"):
+        return "write_text" in joined or re.search(r"open\s*\([^)]*['\"][wa]", joined) is not None
+    return any(
+        w == "-i" or (w.startswith("-") and not w.startswith("--") and "i" in w[1:])
+        or w.startswith("--in-place")
+        for w in words[1:]
+    )
 
 
 def _script_edit_targets(command):
     """Return the workspace .rs paths a scripted edit would rewrite.
 
-    Recognizes the three shapes that write a file from a shell command:
-    python with a write-mode open or a write_text call, sed with an in-place
-    flag, and perl with an in-place flag. A path under the temp directory is
-    left alone: scratch fixtures are not workspace source, and a test that
-    writes one is not editing the tree.
+    Inspects each unquoted shell command segment so quoted patterns inside
+    grep or rg searches never trigger a false positive. A path under the temp
+    directory is left alone: scratch fixtures are not workspace source.
     """
     if not command:
         return []
-    if not _SCRIPT_EDITORS.search(command):
-        return []
-    writes = (
-        "write_text" in command
-        or re.search(r"open\s*\([^)]*['\"][wa]", command) is not None
-        or re.search(r"\bsed\s+[^;|&]*-i", command) is not None
-        or re.search(r"\bperl\s+[^;|&]*-i", command) is not None
-    )
-    if not writes:
+    segments = _shell_segments(command)
+    if not any(_segment_is_scripted_edit(seg) for seg in segments):
         return []
     targets = []
-    for token in re.findall(r"[\w./~$-]*\.rs\b", command):
-        if _is_scratch_path(token):
+    for seg in segments:
+        if not _segment_is_scripted_edit(seg):
             continue
-        targets.append(token)
+        seg_text = " ".join(seg)
+        for token in re.findall(r"[\w./~$-]*\.rs\b", seg_text):
+            if _is_scratch_path(token):
+                continue
+            targets.append(token)
     return targets
 
 

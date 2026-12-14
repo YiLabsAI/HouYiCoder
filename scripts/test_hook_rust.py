@@ -289,6 +289,8 @@ def main() -> int:
     allowed_shapes = {
         "python read only": "python3 -c \"print(open('crates/a.rs').read())\"",
         "sed read only": "sed -n 1,5p crates/a.rs",
+        "grep quoted sed pattern": "grep -rn '\"sed\\|sed ' crates/a.rs | grep -i allow",
+        "grep sed with -iv": "grep -rn 'sed ' crates/a.rs | grep -iv 'in-place\\|sed -i'",
         "python writing a non-rust file": "python3 -c \"open('notes.md','w').write('x')\"",
         "python writing under the temp dir": f"python3 -c \"open('{os.environ.get('TMPDIR','/tmp')}/a.rs','w').write('x')\"",
         "cargo test": "cargo test --lib",
