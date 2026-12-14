@@ -79,6 +79,20 @@
     "prune_confirm_threshold": { "type": "integer", "minimum": 1, "description": "A plan with this many entries or more is not auto-applied." },
     "apiKeyHelper": { "type": "string", "description": "A shell command whose stdout is the API key. Honored from user settings only; a project file carrying one is ignored with a warning." },
     "apiKeyHelperShell": { "type": "string", "description": "The interpreter for apiKeyHelper. Honored from user settings only." },
-    "keychain": { "type": "object", "description": "An operating-system keychain item. Honored from user settings only.", "properties": { "service": { "type": "string" }, "account": { "type": "string" } } }
+    "keychain": { "type": "object", "description": "An operating-system keychain item. Honored from user settings only.", "properties": { "service": { "type": "string" }, "account": { "type": "string" } } },
+    "mcpServers": { "type": "object", "description": "External MCP server definitions, keyed by scope (user, project, local). Each value is an object whose keys are server names." },
+    "lspServers": { "type": "object", "description": "External LSP server definitions, keyed by scope. Each value is an object whose keys are server names." },
+    "hooks": { "type": "object", "description": "Command hooks grouped by event. Each value is an array of hook definitions." },
+    "trusted_projects": { "type": "object", "description": "A map of canonical project paths to trusted status, so the workspace-trust prompt does not re-ask." },
+    "auto_approve_delay_secs": { "type": "integer", "minimum": 0, "description": "How long the approval countdown waits before auto-approving, in seconds." },
+    "recap": {
+      "type": "object",
+      "description": "Recap settings: whether the host may summarize an idle session, which model to use, and how long to wait.",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "Whether the host may generate a recap." },
+        "model": { "type": "string", "description": "The model id the recap request names." },
+        "idle_trigger_secs": { "type": "integer", "minimum": 0, "description": "How long the session must be idle before a recap is considered." }
+      }
+    }
   }
 }

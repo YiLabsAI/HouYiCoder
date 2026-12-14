@@ -12,15 +12,18 @@ use houyicoder_session::SessionStore;
 use std::sync::Arc;
 
 /// The shipped catalog names one provider's models. A configured catalog
-/// always wins, and an empty served list leaves the pane's configure-a-model
-/// state rather than an empty replacement.
+/// always wins, and a custom endpoint with no catalog replaces the shipped
+/// list regardless of whether the served cache is populated.
 #[test]
 fn test_served_catalog_gate() {
     let served = vec!["gpt-4.1".to_string()];
     assert!(uses_served_catalog(false, true, &served));
     assert!(!uses_served_catalog(true, true, &served));
     assert!(!uses_served_catalog(false, false, &served));
-    assert!(!uses_served_catalog(false, true, &[]));
+    assert!(
+        uses_served_catalog(false, true, &[]),
+        "an uncached custom endpoint must still drop the shipped catalog"
+    );
 }
 
 fn stub_runner() -> Runner {

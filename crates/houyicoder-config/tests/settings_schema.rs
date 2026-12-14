@@ -41,6 +41,12 @@ fn test_schema_covers_config_keys() {
         "apiKeyHelper",
         "apiKeyHelperShell",
         "keychain",
+        "mcpServers",
+        "lspServers",
+        "hooks",
+        "trusted_projects",
+        "auto_approve_delay_secs",
+        "recap",
     ];
 
     for key in expected {

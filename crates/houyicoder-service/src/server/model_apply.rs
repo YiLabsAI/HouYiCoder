@@ -307,10 +307,16 @@ impl Server {
 }
 
 /// Whether the pane should list the provider's served models instead of the
-/// shipped catalog: only when the endpoint is not the default one, the user
-/// configured no catalog, and the provider reported at least one model.
-fn uses_served_catalog(catalog_configured: bool, endpoint_custom: bool, served: &[String]) -> bool {
-    !catalog_configured && endpoint_custom && !served.is_empty()
+/// shipped catalog: when the endpoint is not the default one and the user
+/// configured no catalog. An empty served list replaces the shipped catalog
+/// with nothing, so the pane shows its configure-a-catalog state rather than
+/// guessing models the endpoint does not serve.
+fn uses_served_catalog(
+    catalog_configured: bool,
+    endpoint_custom: bool,
+    _served: &[String],
+) -> bool {
+    !catalog_configured && endpoint_custom
 }
 
 #[cfg(test)]
