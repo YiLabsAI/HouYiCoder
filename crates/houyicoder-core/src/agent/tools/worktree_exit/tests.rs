@@ -270,3 +270,68 @@ async fn test_enter_adopts_linked_worktree() {
         .expect("exit keep");
     drop(remove_dir_all(&repo));
 }
+
+/// An adoption that names a branch or base the tree does not have is refused
+/// before the session moves: the cwd stays where it was and no session is
+/// installed. A matching branch and an ancestor base adopt the tree.
+#[tokio::test]
+async fn test_enter_refuses_wrong_branch() {
+    let repo = make_repo(98);
+    let (controller, _store, cwd_handle) = test_controller(&repo, 0);
+    let before = cwd_handle.read().unwrap().clone();
+    let linked = repo.join(".worktrees").join("checked");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test scaffolding creating a linked git worktree"
+    )]
+    let out = Command::new("git")
+        .args(["worktree", "add", "-b", "feat/checked"])
+        .arg(&linked)
+        .current_dir(&repo)
+        .output()
+        .expect("git worktree add");
+    assert!(out.status.success(), "{:?}", out);
+
+    let tool = EnterWorktreeTool::new(controller.clone());
+    for (input, reason) in [
+        (
+            json!({"path": ".worktrees/checked", "branch": "feat/other"}),
+            "requested branch",
+        ),
+        (
+            json!({"path": ".worktrees/checked", "base": "no-such-ref"}),
+            "does not resolve",
+        ),
+        (
+            json!({"path": ".worktrees/checked", "base": "--output=x"}),
+            "is not a ref",
+        ),
+        (json!({"branch": "feat/checked"}), "only when adopting"),
+        (
+            json!({"path": ".worktrees/checked", "name": "x"}),
+            "not both",
+        ),
+    ] {
+        let err = tool
+            .execute(ToolCtx::new("call"), input)
+            .await
+            .expect_err("a mismatched adoption is refused");
+        assert!(err.to_string().contains(reason), "{reason}: {err}");
+        assert!(!controller.current(), "no session after a refusal");
+        assert_eq!(*cwd_handle.read().unwrap(), before, "cwd unchanged");
+    }
+
+    let entered = tool
+        .execute(
+            ToolCtx::new("call"),
+            json!({"path": ".worktrees/checked", "branch": "feat/checked", "base": "HEAD"}),
+        )
+        .await
+        .expect("a matching branch and ancestor base adopt the tree");
+    assert_eq!(entered["worktree_branch"], "feat/checked");
+    controller
+        .exit(ExitAction::Keep, false)
+        .await
+        .expect("exit keep");
+    drop(remove_dir_all(&repo));
+}

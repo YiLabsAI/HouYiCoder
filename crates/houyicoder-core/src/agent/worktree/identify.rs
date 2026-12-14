@@ -23,6 +23,7 @@ use super::session::canonicalize;
 use super::session::flatten_slug;
 use super::session::managed_slug_for_path;
 use super::session::run_git;
+use super::session::run_git_code;
 use super::session::run_git_raw;
 use super::session::worktree_path_for;
 use super::session::worktrees_dir;
@@ -466,3 +467,48 @@ fn stamp_of(_meta: &Metadata) -> (u64, u64) {
 
 #[cfg(test)]
 mod tests;
+
+/// The branch and base a caller requires of a worktree it adopts.
+///
+/// Both are optional. A requested branch must be the branch the worktree has
+/// checked out; a requested base must be an ancestor of the worktree's checked
+/// out commit. Either mismatch refuses the enter instead of switching the
+/// session into a tree that is not the one the caller asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeExpectation {
+    /// The branch the worktree must have checked out.
+    pub branch: Option<String>,
+    /// A commit or ref the worktree's checked out commit must descend from.
+    pub base: Option<String>,
+}
+
+impl WorktreeExpectation {
+    /// Refuse a target whose branch or ancestry differs from what was asked.
+    pub fn check(&self, repo_root: &Path, target: &WorktreeTarget) -> Result<(), WorktreeError> {
+        let refuse = |reason: String| WorktreeError::Identity {
+            path: target.path().to_path_buf(),
+            reason,
+        };
+        if let Some(branch) = &self.branch
+            && *branch != target.identity.branch
+        {
+            return Err(refuse(format!(
+                "checked out on {} rather than the requested branch {branch}",
+                target.identity.branch
+            )));
+        }
+        if let Some(base) = &self.base {
+            // A leading dash would be read by git as an option, not a ref.
+            if base.is_empty() || base.starts_with('-') {
+                return Err(refuse(format!("base {base:?} is not a ref")));
+            }
+            let head = target.identity.head.as_str();
+            match run_git_code(repo_root, &["merge-base", "--is-ancestor", base, head]) {
+                Some(0) => {}
+                Some(1) => return Err(refuse(format!("{head} does not descend from {base}"))),
+                _ => return Err(refuse(format!("base {base} does not resolve to a commit"))),
+            }
+        }
+        Ok(())
+    }
+}

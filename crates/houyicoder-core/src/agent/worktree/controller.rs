@@ -37,6 +37,7 @@ use houyicoder_context::{
     EventId, HookEventKind, HookFirePayload, SessionEvent, SessionId, SessionLogEntry,
 };
 
+pub use crate::agent::worktree::identify::WorktreeExpectation;
 use crate::agent::worktree::identify::WorktreeRole;
 use crate::agent::worktree::identify::WorktreeTarget;
 use crate::agent::worktree::identify::directory_name;
@@ -310,8 +311,12 @@ impl WorktreeController {
 
     /// Enter an existing worktree at path, narrowing the sandbox fence and
     /// switching the session cwd into it.
-    pub async fn enter_at(&self, path: &Path) -> Result<EnterResult, WorktreeError> {
-        let prepared = self.enter_at_prepared(path)?;
+    pub async fn enter_at(
+        &self,
+        path: &Path,
+        expect: &WorktreeExpectation,
+    ) -> Result<EnterResult, WorktreeError> {
+        let prepared = self.enter_at_expecting(path, expect)?;
         self.finish_enter(prepared).await
     }
 
@@ -323,6 +328,18 @@ impl WorktreeController {
     /// works in the directory Git lists, takes a lease on it, and leaves its
     /// branch alone when the session ends.
     pub fn enter_at_prepared(&self, path: &Path) -> Result<PreparedEnter, WorktreeError> {
+        self.enter_at_expecting(path, &WorktreeExpectation::default())
+    }
+
+    /// Enter the worktree a directory names after checking the branch and base
+    /// the caller requires. The checks run under the enter lock and before the
+    /// session, cwd, or sandbox fence changes, so a mismatch leaves all three
+    /// as they were.
+    pub fn enter_at_expecting(
+        &self,
+        path: &Path,
+        expect: &WorktreeExpectation,
+    ) -> Result<PreparedEnter, WorktreeError> {
         let resolved_input = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -330,6 +347,7 @@ impl WorktreeController {
         };
         let target = resolve_target(&self.repo_root, &resolved_input)?;
         let _entering = self.enter_lock.lock().expect("enter lock");
+        expect.check(&self.repo_root, &target)?;
         match &target.role {
             WorktreeRole::Linked { slug: Some(slug) } => self.enter_checked(Some(slug.clone())),
             WorktreeRole::MainCheckout => Err(WorktreeError::MainCheckout {
