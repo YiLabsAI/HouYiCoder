@@ -23,6 +23,7 @@ use houyicoder_protocol::acp_wire::LoadSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
 use houyicoder_protocol::framing::encode;
 use houyicoder_service::acp::adapter::AcpAdapter;
+use houyicoder_service::acp::adapter::SessionCatalog;
 use houyicoder_service::acp::editor_fs::ClientFsBridge;
 use houyicoder_service::acp::pump::AcpDuplexPump;
 use houyicoder_service::acp::pump::InboundFrame;
@@ -71,8 +72,16 @@ pub(super) async fn serve(
     model_override: Option<String>,
 ) -> Result<(), Box<dyn Error>> {
     let mut pump = pump;
+    // The connection-level store a client lists, deletes, and retitles the
+    // sessions of a workspace through. These methods name no session this
+    // connection drives, so they are answered here rather than routed to a
+    // session server. Without a durable sessions root the catalog is still
+    // built; a missing descriptor simply reports no stored session.
+    let sessions_root = session_log_root();
+    let catalog = Arc::new(SessionCatalog::from_root(sessions_root));
     let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
-        .with_load_session(true);
+        .with_load_session(true)
+        .with_catalog(catalog);
     let mut fs_caps = ClientFsCaps::default();
     let mut registry = SessionRegistry::new();
     let mut live: HashMap<SessionId, AcpSessionParts> = HashMap::new();
@@ -137,10 +146,18 @@ pub(super) async fn serve(
                 send_acp_frame(&mut pump, &response).await?;
             }
             NextEvent::Frame(InboundFrame::Request(req))
-                if req.method == "_acpx/session/takeControl" =>
+                if matches!(
+                    req.method.as_str(),
+                    "_acpx/session/takeControl"
+                        | "session/list"
+                        | "session/delete"
+                        | "session/set_title"
+                        | "authenticate"
+                        | "logout"
+                ) =>
             {
-                // A connection-level method carries no session id, so it is
-                // answered by the handshake adapter rather than routed.
+                // A connection-level method carries no session id, so the
+                // handshake adapter answers it rather than a session route.
                 let response = handshake.handle(&req).await;
                 send_acp_frame(&mut pump, &response).await?;
             }

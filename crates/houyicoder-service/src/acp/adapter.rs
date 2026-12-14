@@ -35,6 +35,9 @@ use crate::lifecycle::{PendingPermission, PendingTurn};
 use serde_json::Map;
 use std::sync::Arc;
 
+mod session_admin;
+pub use session_admin::SessionCatalog;
+
 /// Binds a session/new request to the runner that will drive it. Returns the
 /// session id the client must use in later prompts, which is the id of the
 /// runner session the composition root started or reused rather than a fresh
@@ -206,6 +209,10 @@ pub struct AcpAdapter {
     /// which the stdio entry sets because it rebuilds a runner from disk on
     /// session/load.
     load_session: Option<bool>,
+    /// The store a request lists, deletes, or retitles sessions in. None keeps
+    /// those methods reporting no store wired, which serves a build with no
+    /// durable session root such as a test or the standalone example.
+    catalog: Option<Arc<SessionCatalog>>,
 }
 
 impl AcpAdapter {
@@ -219,6 +226,7 @@ impl AcpAdapter {
             session_binding: None,
             session_facts: None,
             load_session: None,
+            catalog: None,
         }
     }
 
@@ -246,6 +254,13 @@ impl AcpAdapter {
         self
     }
 
+    /// Attach the store the lifecycle methods act on, so a client can list,
+    /// delete, and retitle the sessions of a workspace through this connection.
+    pub fn with_catalog(mut self, catalog: Arc<SessionCatalog>) -> Self {
+        self.catalog = Some(catalog);
+        self
+    }
+
     /// The session view the facts closure currently reports, if one is
     /// attached. The ACP server reads it to build the session/load response
     /// after replaying history, so the modes and config options it sends match
@@ -264,6 +279,11 @@ impl AcpAdapter {
             "initialize" => Box::pin(async move { self.handle_initialize(req) }),
             "session/new" => Box::pin(async move { self.handle_new_session(req) }),
             "session/load" => Box::pin(async move { self.handle_load_session(req).await }),
+            "session/list" => Box::pin(async move { self.handle_list_sessions(req) }),
+            "session/delete" => Box::pin(async move { self.handle_delete_session(req) }),
+            "session/set_title" => Box::pin(async move { self.handle_set_title(req) }),
+            "authenticate" => Box::pin(async move { self.handle_authenticate(req) }),
+            "logout" => Box::pin(async move { self.handle_logout(req) }),
             "_acpx/session/takeControl" => {
                 Box::pin(async move { self.handle_take_control(req).await })
             }

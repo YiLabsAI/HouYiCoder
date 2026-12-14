@@ -522,3 +522,336 @@ fn test_load_reports_view() {
     assert!(s.contains(r#""currentModeId":"manual""#), "{s}");
     assert!(s.contains(r#""id":"model""#), "{s}");
 }
+
+// Session administration: list, delete, retitle, and the auth handshake act on
+// a descriptor store and a sessions root the catalog supplies.
+
+use crate::lifecycle::SessionLeaseStore;
+use houyicoder_context::session_class::{LOG_FILE, session_dir};
+use houyicoder_context::{
+    NameSource, SessionDescriptor, SessionDescriptorStore, SessionProvenance,
+};
+use houyicoder_memory::FileDescriptorStore;
+use houyicoder_protocol::acp_wire::ListSessionsResponse;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A fresh directory under the process temp dir, unique per call so parallel
+/// tests never share a store.
+fn unique_root(tag: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut path = env::temp_dir();
+    path.push(format!(
+        "hc-sessadmin-{tag}-{}-{}",
+        process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    path
+}
+
+/// A user-session descriptor, the provenance that classifies as the user's own
+/// rather than a spawned child.
+fn user_descriptor(cwd: &str, name: Option<&str>) -> SessionDescriptor {
+    SessionDescriptor {
+        name: name.map(str::to_string),
+        name_source: if name.is_some() {
+            NameSource::User
+        } else {
+            NameSource::Auto
+        },
+        cwd: cwd.to_string(),
+        model: "test-model".to_string(),
+        provenance: SessionProvenance::Fresh,
+        version: "0.0.0".to_string(),
+        created_at: 1,
+        child_session_ids: Vec::new(),
+        first_prompt: None,
+        last_prompt: None,
+        prompt_coverage: Default::default(),
+    }
+}
+
+/// Write one stored session: its descriptor plus the log that makes the store
+/// classify it as the user's own.
+fn write_session(root: &Path, sid: SessionId, cwd: &str, name: Option<&str>) {
+    let store = FileDescriptorStore::new(root.to_path_buf());
+    store
+        .write_descriptor(sid, &user_descriptor(cwd, name))
+        .expect("write descriptor");
+    let dir = session_dir(root, sid);
+    fs::write(dir.join(LOG_FILE), b"").expect("write log");
+}
+
+fn catalog_adapter(root: &Path) -> AcpAdapter {
+    let catalog = Arc::new(SessionCatalog::from_root(root.to_path_buf()));
+    AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new()).with_catalog(catalog)
+}
+
+fn request(method: &str, id: i64, params: serde_json::Value) -> AcpRequest {
+    AcpRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        id: AcpRequestId::Number(id),
+        method: method.into(),
+        params: Some(params),
+    }
+}
+
+fn ok_result(resp: AcpResponse) -> serde_json::Value {
+    match resp {
+        AcpResponse::Result { result, .. } => result,
+        AcpResponse::Error { error, .. } => panic!("expected ok, got error: {error:?}"),
+    }
+}
+
+#[test]
+fn test_list_filters_by_workspace() {
+    let root = unique_root("list");
+    let a1 = SessionId::new();
+    let a2 = SessionId::new();
+    let b1 = SessionId::new();
+    write_session(&root, a1, "/ws/a", Some("Alpha"));
+    write_session(&root, a2, "/ws/a", None);
+    write_session(&root, b1, "/ws/b", None);
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "session/list",
+        1,
+        serde_json::json!({ "cwd": "/ws/a" }),
+    )));
+    let parsed: ListSessionsResponse =
+        serde_json::from_value(ok_result(resp)).expect("decode list response");
+    assert_eq!(parsed.sessions.len(), 2, "only the workspace's sessions");
+    assert!(parsed.sessions.iter().all(|s| s.cwd == "/ws/a"));
+    assert!(
+        parsed
+            .sessions
+            .iter()
+            .any(|s| s.title.as_deref() == Some("Alpha")),
+        "a titled session keeps its title"
+    );
+    assert!(
+        parsed.next_cursor.is_none(),
+        "a short page exhausts the store"
+    );
+}
+
+#[test]
+fn test_delete_removes_session_dir() {
+    let root = unique_root("delete");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let dir = session_dir(&root, sid);
+    assert!(dir.is_dir());
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "session/delete",
+        1,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    ok_result(resp);
+    assert!(!dir.exists(), "the session directory is gone");
+    let store = FileDescriptorStore::new(root.to_path_buf());
+    assert!(
+        store.read_descriptor(sid).is_none(),
+        "the descriptor is gone"
+    );
+}
+
+#[test]
+fn test_set_title_marks_user() {
+    let root = unique_root("title");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "session/set_title",
+        1,
+        serde_json::json!({ "sessionId": sid.to_string(), "title": "  Renamed  " }),
+    )));
+    ok_result(resp);
+    let store = FileDescriptorStore::new(root.to_path_buf());
+    let descriptor = store.read_descriptor(sid).expect("descriptor present");
+    assert_eq!(
+        descriptor.name.as_deref(),
+        Some("Renamed"),
+        "title is trimmed"
+    );
+    assert_eq!(descriptor.name_source, NameSource::User);
+
+    // An empty title clears back to the derived name.
+    let resp = block_on(adapter.handle(&request(
+        "session/set_title",
+        2,
+        serde_json::json!({ "sessionId": sid.to_string(), "title": "" }),
+    )));
+    ok_result(resp);
+    let descriptor = store.read_descriptor(sid).expect("descriptor present");
+    assert!(descriptor.name.is_none(), "empty clears the name");
+    assert_eq!(descriptor.name_source, NameSource::Auto);
+}
+
+#[test]
+fn test_authenticate_rejects_unknown_method() {
+    let root = unique_root("auth");
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "authenticate",
+        1,
+        serde_json::json!({ "methodId": "provider-key" }),
+    )));
+    ok_result(resp);
+
+    let resp = block_on(adapter.handle(&request(
+        "authenticate",
+        2,
+        serde_json::json!({ "methodId": "nope" }),
+    )));
+    assert!(
+        matches!(resp, AcpResponse::Error { .. }),
+        "an unknown method is rejected"
+    );
+}
+
+#[test]
+fn test_logout_succeeds() {
+    let root = unique_root("logout");
+    let adapter = catalog_adapter(&root);
+    let resp = block_on(adapter.handle(&request("logout", 1, serde_json::json!({}))));
+    ok_result(resp);
+}
+
+#[test]
+fn test_list_without_catalog_errors() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let resp = block_on(adapter.handle(&request("session/list", 1, serde_json::json!({}))));
+    assert!(
+        matches!(resp, AcpResponse::Error { .. }),
+        "no catalog means no store wired"
+    );
+}
+
+fn err_code(resp: AcpResponse) -> AcpErrorCode {
+    match resp {
+        AcpResponse::Error { error, .. } => error.code,
+        AcpResponse::Result { .. } => panic!("expected error, got a result"),
+    }
+}
+
+#[test]
+fn test_list_rejects_bad_cursor() {
+    let root = unique_root("badcursor");
+    write_session(&root, SessionId::new(), "/ws/a", None);
+    let adapter = catalog_adapter(&root);
+    let resp = block_on(adapter.handle(&request(
+        "session/list",
+        1,
+        serde_json::json!({ "cursor": "not-a-cursor" }),
+    )));
+    assert_eq!(err_code(resp), AcpErrorCode::InvalidParams);
+}
+
+#[test]
+fn test_list_returns_all_cwds() {
+    let root = unique_root("allcwd");
+    write_session(&root, SessionId::new(), "/ws/a", None);
+    write_session(&root, SessionId::new(), "/ws/b", None);
+    let adapter = catalog_adapter(&root);
+    let resp = block_on(adapter.handle(&request("session/list", 1, serde_json::json!({}))));
+    let result = ok_result(resp);
+    let sessions = result["sessions"].as_array().expect("sessions array");
+    assert_eq!(sessions.len(), 2, "no cwd filter lists every workspace");
+}
+
+#[test]
+fn test_list_pages_past_limit() {
+    let root = unique_root("paging");
+    for _ in 0..50 {
+        write_session(&root, SessionId::new(), "/ws/p", None);
+    }
+    let adapter = catalog_adapter(&root);
+    let first = ok_result(block_on(adapter.handle(&request(
+        "session/list",
+        1,
+        serde_json::json!({}),
+    ))));
+    assert_eq!(first["sessions"].as_array().unwrap().len(), 50);
+    let cursor = first["nextCursor"]
+        .as_str()
+        .expect("full page yields cursor");
+    let second = ok_result(block_on(adapter.handle(&request(
+        "session/list",
+        2,
+        serde_json::json!({ "cursor": cursor }),
+    ))));
+    assert!(
+        second["nextCursor"].is_null(),
+        "the page below the cursor is empty"
+    );
+}
+
+#[test]
+fn test_delete_rejects_bad_id() {
+    let root = unique_root("baddel");
+    let adapter = catalog_adapter(&root);
+    let resp = block_on(adapter.handle(&request(
+        "session/delete",
+        1,
+        serde_json::json!({ "sessionId": "not-a-session-id" }),
+    )));
+    assert_eq!(err_code(resp), AcpErrorCode::InvalidParams);
+}
+
+#[test]
+fn test_retitle_rejects_bad_id() {
+    let root = unique_root("badtit");
+    let adapter = catalog_adapter(&root);
+    let resp = block_on(adapter.handle(&request(
+        "session/set_title",
+        1,
+        serde_json::json!({ "sessionId": "not-a-session-id", "title": "x" }),
+    )));
+    assert_eq!(err_code(resp), AcpErrorCode::InvalidParams);
+}
+
+#[test]
+fn test_retitle_unknown_errors() {
+    let root = unique_root("nosit");
+    let adapter = catalog_adapter(&root);
+    let resp = block_on(adapter.handle(&request(
+        "session/set_title",
+        1,
+        serde_json::json!({ "sessionId": SessionId::new().to_string(), "title": "x" }),
+    )));
+    assert_eq!(err_code(resp), AcpErrorCode::ResourceNotFound);
+}
+
+#[test]
+fn test_bad_params_rejected() {
+    let root = unique_root("badparams");
+    let adapter = catalog_adapter(&root);
+    let cases = [
+        ("session/list", serde_json::json!({ "cwd": 123 })),
+        ("session/delete", serde_json::json!({ "sessionId": 123 })),
+        (
+            "session/set_title",
+            serde_json::json!({ "sessionId": 123, "title": "x" }),
+        ),
+        ("authenticate", serde_json::json!({ "methodId": 123 })),
+        ("logout", serde_json::json!({ "_meta": 123 })),
+    ];
+    for (method, params) in cases {
+        let resp = block_on(adapter.handle(&request(method, 1, params)));
+        assert_eq!(
+            err_code(resp),
+            AcpErrorCode::InvalidParams,
+            "{method} with undecodable params"
+        );
+    }
+}
