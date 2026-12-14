@@ -6,7 +6,7 @@ use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_async::PStream;
 use houyicoder_context::{EventId, SessionId};
-use houyicoder_protocol::llm::{ProviderError, Usage};
+use houyicoder_protocol::llm::{EffortLevel, ProviderError, Usage};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -450,4 +450,68 @@ async fn test_summary_fallback_keeps_checkpoint() {
     let outcome = summarizer.summarize(&events, None).await.unwrap();
     assert!(outcome.text.contains("do not change the storage schema"));
     assert!(!outcome.text.contains("<tool_call>"));
+}
+
+#[tokio::test]
+async fn test_summarizer_uses_low_effort() {
+    let s = SessionId::new();
+    let events = vec![
+        ev(s, EventId::new(), user("fold me")),
+        ev(s, EventId::new(), assistant("done")),
+    ];
+
+    let qwen_provider = Arc::new(CaptureProvider::text("qwen summary"));
+    let qwen = LlmSummarizer::new(qwen_provider.clone(), "qwen3.7-max".into());
+    qwen.summarize(&events, None).await.unwrap();
+    {
+        let qwen_seen = qwen_provider.seen.lock().expect("seen");
+        assert_eq!(qwen_seen[0].settings.enable_thinking, Some(false));
+        assert_eq!(qwen_seen[0].settings.thinking_budget, None);
+    }
+
+    let ds_provider = Arc::new(CaptureProvider::text("deepseek summary"));
+    let ds = LlmSummarizer::new(ds_provider.clone(), "deepseek-v4.1-flash-1017".into());
+    ds.summarize(&events, None).await.unwrap();
+    let ds_seen = ds_provider.seen.lock().expect("seen");
+    assert_eq!(ds_seen[0].settings.reasoning_effort, Some(EffortLevel::Low));
+}
+
+#[tokio::test]
+async fn test_partial_fallback_keeps_good() {
+    let resp = |text: &str, input: u32| CompletionResponse {
+        output: vec![OutputItem::Text { text: text.into() }],
+        usage: Usage {
+            input_tokens: input,
+            output_tokens: 4,
+            ..Usage::default()
+        },
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![
+        resp("kept summary one", 12),
+        resp("<｜DSML｜ calls>", 9),
+    ]));
+    let mut summarizer = LlmSummarizer::new(provider, "test".into());
+    summarizer.batch_token_limit = 1;
+    let s = SessionId::new();
+    let events = vec![
+        ev(s, EventId::new(), user("do the task")),
+        ev(s, EventId::new(), assistant("step 1")),
+        ev(s, EventId::new(), assistant("step 2")),
+    ];
+    let outcome = summarizer.summarize(&events, None).await.unwrap();
+    assert!(
+        outcome.text.contains("kept summary one"),
+        "{}",
+        outcome.text
+    );
+    assert!(
+        outcome.text.contains("Earlier conversation context"),
+        "{}",
+        outcome.text
+    );
+    assert!(!outcome.text.contains("DSML"), "{}", outcome.text);
+    let spend = outcome.spend.expect("spend preserved across fallback");
+    assert_eq!(spend.usage.input_tokens, 30);
 }
