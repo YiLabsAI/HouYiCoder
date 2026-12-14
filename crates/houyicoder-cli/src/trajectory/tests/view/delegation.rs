@@ -313,3 +313,35 @@ fn test_counts_agree_across_levels() {
     );
     drop(remove_dir_all(root));
 }
+
+/// An agent row states one child call in the singular, as the turn list
+/// does, and keeps the plural for any other count.
+#[test]
+fn test_agent_call_count_singular() {
+    let summary_of = |calls: u32, failures: u32| {
+        let events = vec![
+            ev(10, SessionEvent::UserInput { text: "go".into() }),
+            ev(
+                20,
+                SessionEvent::SubagentSpawn {
+                    child_session_id: "child".into(),
+                    subagent_type: "worker".into(),
+                    prompt_summary: "check".into(),
+                    isolation: String::new(),
+                    policy: String::new(),
+                    trigger_source: String::new(),
+                    run_in_background: false,
+                },
+            ),
+            return_with(30, "child", "completed", calls, failures),
+        ];
+        records_of(&events, 1)
+            .into_iter()
+            .find(|r| r.kind == TrajectoryRecordKind::Agent)
+            .map(|r| r.summary)
+            .expect("the agent row")
+    };
+    assert_eq!(summary_of(1, 0), "check (1 call)");
+    assert_eq!(summary_of(1, 1), "check (1 call · 1 failed)");
+    assert_eq!(summary_of(2, 0), "check (2 calls)");
+}

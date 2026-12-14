@@ -94,9 +94,14 @@ impl TurnBuilder {
         let failures = stats.failures as usize + usize::from(run_failed);
         match (stats.calls, failures) {
             (0, 0) => {}
-            (calls, 0) => record.summary = format!("{} ({calls} calls)", record.summary),
             (calls, fails) => {
-                record.summary = format!("{} ({calls} calls · {fails} failed)", record.summary);
+                // The turn list reads one call in the singular, so the agent row
+                // that carries the same count does too.
+                let unit = if calls == 1 { "call" } else { "calls" };
+                record.summary = match fails {
+                    0 => format!("{} ({calls} {unit})", record.summary),
+                    _ => format!("{} ({calls} {unit} · {fails} failed)", record.summary),
+                };
             }
         }
         record.failures = failures;
