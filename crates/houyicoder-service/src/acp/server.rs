@@ -48,6 +48,8 @@ use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::llm::Usage;
 use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicI64;
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc::Receiver;
 
@@ -55,11 +57,62 @@ use tokio::sync::mpsc::Receiver;
 /// posts file calls on the matching sender; the drive loop selects on this.
 pub type ClientFsReceiver = Receiver<ClientFsRequest>;
 
+/// Facts that belong to the whole ACP connection rather than one session on
+/// it. A reverse-request id must be unique across every session that shares
+/// one pump, so a response routes to the session that asked; one counter for
+/// the connection mints them. The live-session count lets a session decide
+/// whether a frame that names no session is unambiguous: a bare cancel or
+/// steer belongs to the only session when one is live, and to none when
+/// several are, the same rule the idle dispatcher applies. A single-session
+/// server keeps its own scope with one live session, so its bare-frame
+/// contract is unchanged.
+pub struct ConnectionScope {
+    next_req_id: AtomicI64,
+    live_sessions: AtomicUsize,
+}
+
+impl ConnectionScope {
+    /// The scope of a connection that hosts exactly one session: every bare
+    /// frame targets it, and reverse ids start at zero. This is what a server
+    /// built outside a registry owns.
+    fn sole() -> Arc<Self> {
+        Arc::new(Self {
+            next_req_id: AtomicI64::new(0),
+            live_sessions: AtomicUsize::new(1),
+        })
+    }
+
+    /// The scope of a fresh multi-session connection, before any session is
+    /// registered.
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            next_req_id: AtomicI64::new(0),
+            live_sessions: AtomicUsize::new(0),
+        })
+    }
+
+    /// Allocate the next connection-wide reverse-request id.
+    fn next_request_id(&self) -> i64 {
+        self.next_req_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Record one more live session on the connection.
+    pub(crate) fn join(&self) {
+        self.live_sessions.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// True when this connection hosts at most one session, so a frame that
+    /// names none can only mean it.
+    fn is_sole(&self) -> bool {
+        self.live_sessions.load(Ordering::Relaxed) <= 1
+    }
+}
+
 /// The full ACP server. Owns the adapter (shared via Arc so the composition
 /// root and the IO bridge can hold the same one) plus the runner + session +
-/// the reverse-request id counter + the pushed-event cursor. serve runs the
-/// frame loop: a request drives the runner (session/prompt) or delegates to
-/// the adapter, a notification reaps state and aborts the runner
+/// the connection-wide reverse-request scope + the pushed-event cursor. serve
+/// runs the frame loop: a request drives the runner (session/prompt) or
+/// delegates to the adapter, a notification reaps state and aborts the runner
 /// (session/cancel), a response wakes the reverse-request waiter, and an
 /// unparseable line is answered with a parse error unless a run is active,
 /// where it fails closed.
@@ -68,7 +121,10 @@ pub struct AcpServer {
     runner: Arc<Runner>,
     gate: Arc<dyn ModeGate>,
     session: SessionId,
-    next_req_id: u64,
+    /// The connection-wide scope: the shared reverse-request id counter and
+    /// live-session count. A server built outside a registry owns a sole scope;
+    /// a registry hands every server on one pump the same shared one.
+    scope: Arc<ConnectionScope>,
     /// The multi-agent bus a child's permission ask arrives on, and the
     /// connection-scoped receiver that consumes it. None on the single-agent
     /// path: no bus means no child can publish, so no ask arrives.
@@ -155,7 +211,7 @@ impl AcpServer {
             runner,
             gate,
             session,
-            next_req_id: 0,
+            scope: ConnectionScope::sole(),
             bus: None,
             child_perm_rx: Arc::new(DelegatedAskReceiver::default()),
             pushed_through: TrajectoryPosition::start(),
@@ -171,6 +227,19 @@ impl AcpServer {
             subagent: None,
             client_fs_rx: None,
         }
+    }
+
+    /// The session id this server drives. A connection-level registry routes a
+    /// frame to the server whose session the frame names.
+    pub(crate) fn session(&self) -> SessionId {
+        self.session
+    }
+
+    /// Take the connection-wide scope a registry shares with every server on
+    /// its pump. Until this is called the server owns a sole scope, so a server
+    /// built and driven on its own keeps the single-session bare-frame contract.
+    pub(crate) fn adopt_scope(&mut self, scope: Arc<ConnectionScope>) {
+        self.scope = scope;
     }
 
     /// Wire the shared multi-agent bus so a child's permission ask reaches the
@@ -495,16 +564,7 @@ impl AcpServer {
                 }
                 frame = io.next_frame() => match frame {
                     Some(f) => {
-                        if !self.route_turn_frame(io, &f).await? {
-                            self.events = events;
-                            self.subagent = subagent;
-                            self.client_fs_rx = client_fs;
-                            return Err(ProtocolError::new(
-                                ErrorCategory::InvalidFrame,
-                                format!("unexpected frame mid-{phase}"),
-                                false,
-                            ));
-                        }
+                        self.route_turn_frame(io, &f).await?;
                     }
                     None => {
                         complete_on_disconnect(&mut leg, CLOSE_DRAIN_BUDGET, || self.runner.abort()).await;
@@ -534,76 +594,6 @@ impl AcpServer {
         self.subagent = subagent;
         self.client_fs_rx = client_fs;
         Ok(outcome)
-    }
-
-    /// Inspect one inbound frame read mid-run (or mid-resume) for a
-    /// session/cancel notification, a mid-run mode or model switch, or a
-    /// prompt that arrives while a turn is live. Returns true when the frame
-    /// was handled (the drive loop continues); false when it is a protocol
-    /// violation the caller must fail on.
-    async fn route_turn_frame(
-        &mut self,
-        io: &mut AcpDuplexPump,
-        frame: &InboundFrame,
-    ) -> Result<bool, ProtocolError> {
-        match frame {
-            // A cancel for this connection's session ends the live turn. One
-            // naming another session is a legal frame this connection does not
-            // own, so the runner is left running and the shared store is not
-            // told to cancel a session this connection does not serve.
-            InboundFrame::Notification(notif) if notif.method == "session/cancel" => {
-                if self.session_cancel_targets_self(notif) {
-                    self.runner.abort();
-                    self.adapter.handle_notification(notif).await;
-                    self.cancel_requested.store(true, Ordering::Relaxed);
-                }
-                Ok(true)
-            }
-            // A protocol-level cancel naming the running prompt ends the turn
-            // the way a session/cancel does. A cancel for any other id is not
-            // this turn's: the live run is left untouched.
-            InboundFrame::Notification(notif) if self.cancel_request_targets_prompt(notif) => {
-                self.runner.abort();
-                self.cancel_requested.store(true, Ordering::Relaxed);
-                Ok(true)
-            }
-            // A cancel aimed at some other request is still a legal frame the
-            // client may send mid-turn; recognise and ignore it rather than
-            // treating the connection as out of protocol.
-            InboundFrame::Notification(notif) if notif.method == "$/cancel_request" => Ok(true),
-            // Steering while a turn is live: the client sends new user text
-            // that must join the run at its next turn boundary rather than
-            // start a parallel run. Enqueue it so the engine drains it as a
-            // mid-turn input the way the host's own queue does.
-            InboundFrame::Notification(notif) if notif.method == "session/inject" => {
-                self.enqueue_steering(notif);
-                Ok(true)
-            }
-            InboundFrame::Request(req) => match req.method.as_str() {
-                "session/set_mode" => {
-                    self.handle_set_mode(io, req).await?;
-                    Ok(true)
-                }
-                "session/set_config_option" => {
-                    self.handle_set_config_option(io, req).await?;
-                    Ok(true)
-                }
-                "session/prompt" => {
-                    self.send_response(
-                        io,
-                        &AcpResponse::err(
-                            req.id.clone(),
-                            AcpErrorCode::InvalidRequest,
-                            "a turn is already running",
-                        ),
-                    )
-                    .await?;
-                    Ok(true)
-                }
-                _ => Ok(false),
-            },
-            _ => Ok(false),
-        }
     }
 
     /// Record whether the client negotiated _meta.acpx in its initialize
@@ -655,6 +645,7 @@ impl AcpServer {
 mod commands;
 mod config;
 mod editor_fs_serve;
+mod idle;
 mod load_session;
 mod mid_turn;
 mod permission;
@@ -668,6 +659,8 @@ use progress::ToolProgressThrottle;
 use prompt::prompt_text;
 use stream::next_turn_event;
 use subagent_stream::SubagentFeed;
+
+pub use idle::IdleEvent;
 
 #[cfg(test)]
 mod tests;

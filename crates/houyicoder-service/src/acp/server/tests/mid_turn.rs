@@ -1,0 +1,113 @@
+//! A second session opened, and a cross-session steer issued, while a turn is
+//! live on another session. The turn owns the pump, so the connection must
+//! answer the newcomer busy and ignore a steer for a session it is not
+//! running, rather than ending the connection or contaminating the live run.
+
+use super::*;
+use crate::acp::server::ConnectionScope;
+
+/// A client opening a second session while a turn runs names a request the
+/// live turn cannot serve, since the turn owns the pump. It is answered busy
+/// and the connection survives; the running turn still completes. This is the
+/// multi-session case: a naive fail-closed would end the whole connection and
+/// lose every session on it.
+#[tokio::test]
+async fn test_new_during_run_busy() {
+    let session = SessionId::new();
+    let (runner, entered, release_tx) = blocking_runner();
+    let (handle, tx, mut rx) = spawn_server(runner, session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+    send(
+        &tx,
+        &AcpRequest::new(7, "session/new", json!({ "cwd": "/tmp" })),
+    )
+    .await;
+    let error = recv_acp_error(&mut rx).await;
+    assert_eq!(
+        error.message,
+        "a turn is already running; retry after it completes"
+    );
+
+    // The turn is untouched: releasing the tool lets it finish end to end.
+    drop(release_tx);
+    let result = recv_prompt_result(&mut rx, 1).await;
+    assert_eq!(result["stopReason"].as_str(), Some("end_turn"));
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// The session-target predicate gates both mid-turn steering and cancel: a
+/// notification or request naming another live session is not this server's,
+/// while a bare one or one naming this session is. This is the guard that
+/// keeps one session's steer or mode change off another session's run.
+#[tokio::test]
+async fn test_session_target_predicate() {
+    let session = SessionId::new();
+    let other = SessionId::new();
+    let adapter = Arc::new(AcpAdapter::new(
+        AcpxCapabilities::default(),
+        1,
+        SessionLeaseStore::new(),
+    ));
+    let (runner, _entered, _release) = blocking_runner();
+    let srv = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
+
+    let self_notif = AcpNotification::new(
+        "session/inject",
+        json!({ "sessionId": session.to_string() }),
+    );
+    let bare_notif = AcpNotification::new("session/inject", json!({}));
+    let other_notif =
+        AcpNotification::new("session/inject", json!({ "sessionId": other.to_string() }));
+    assert!(srv.notification_targets_self(&self_notif));
+    assert!(srv.notification_targets_self(&bare_notif));
+    assert!(!srv.notification_targets_self(&other_notif));
+
+    let self_req = AcpRequest::new(
+        1,
+        "session/set_mode",
+        json!({ "sessionId": session.to_string() }),
+    );
+    let bare_req = AcpRequest::new(2, "session/set_mode", json!({}));
+    let other_req = AcpRequest::new(
+        3,
+        "session/set_mode",
+        json!({ "sessionId": other.to_string() }),
+    );
+    assert!(srv.request_targets_self(&self_req));
+    assert!(srv.request_targets_self(&bare_req));
+    assert!(!srv.request_targets_self(&other_req));
+}
+
+/// A bare frame is unambiguous only while one session is live. Once a second
+/// session joins the connection, a frame naming no session must not be taken
+/// as this server's, or a bare cancel from a sibling would abort this run.
+#[tokio::test]
+async fn test_bare_frame_two_sessions() {
+    let session = SessionId::new();
+    let adapter = Arc::new(AcpAdapter::new(
+        AcpxCapabilities::default(),
+        1,
+        SessionLeaseStore::new(),
+    ));
+    let (runner, _entered, _release) = blocking_runner();
+    let mut srv = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
+    let bare_cancel = AcpNotification::new("session/cancel", json!({}));
+
+    // A server driven alone (a sole scope) treats the bare frame as its own,
+    // which is the single-session contract a plain client relies on.
+    assert!(srv.notification_targets_self(&bare_cancel));
+
+    // Two sessions now share the connection: the same bare frame no longer
+    // names this server, so a steer or cancel is not misapplied here.
+    let shared = ConnectionScope::new();
+    shared.join();
+    shared.join();
+    srv.adopt_scope(shared);
+    assert!(!srv.notification_targets_self(&bare_cancel));
+}

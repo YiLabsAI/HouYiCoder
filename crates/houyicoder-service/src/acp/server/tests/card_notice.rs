@@ -52,8 +52,8 @@ async fn test_prompt_rejected_during_turn() {
     let rejected = recv(&mut rx).await;
     assert!(rejected.contains(r#""id":2"#), "{rejected}");
     assert!(
-        rejected.contains(r#""code":-32600"#),
-        "InvalidRequest code: {rejected}"
+        rejected.contains(r#""code":-32001"#),
+        "retryable busy code: {rejected}"
     );
     assert!(rejected.contains("a turn is already running"), "{rejected}");
 

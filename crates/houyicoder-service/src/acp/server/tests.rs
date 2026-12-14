@@ -9,6 +9,7 @@ mod card_notice;
 mod commands;
 mod editor_fs;
 mod load;
+mod mid_turn;
 mod observability;
 mod prompt;
 
@@ -760,12 +761,12 @@ async fn test_client_closed_during_run() {
     drop(release_tx);
 }
 
-/// Any non-cancel frame arriving while the run is active is a protocol
-/// violation: the serve loop fails closed, and the client reads the exact
-/// ACP error response — Display carries the message only, no category
-/// prefix.
+/// A request the turn does not recognise that arrives while the run is active
+/// is a legal, well-formed frame: it answers MethodNotFound and the connection
+/// stays up, the running turn unaffected. Failing the connection here would
+/// lose every session sharing it.
 #[tokio::test]
-async fn test_unexpected_frame_during_run() {
+async fn test_unknown_method_during_run() {
     let session = SessionId::new();
     let (runner, entered, release_tx) = blocking_runner();
     let (handle, tx, mut rx) = spawn_server(runner, session);
@@ -775,16 +776,16 @@ async fn test_unexpected_frame_during_run() {
         .await
         .expect("run entered the blocking tool");
     send(&tx, &AcpRequest::new(5, "bogus", json!({}))).await;
-    let err = handle
-        .await
-        .expect("join")
-        .expect_err("a request frame during a run fails closed");
-    assert_eq!(err.category, ErrorCategory::InvalidFrame);
-    assert_eq!(err.message, "unexpected frame mid-run");
-
     let error = recv_acp_error(&mut rx).await;
-    assert_eq!(error.message, "unexpected frame mid-run");
+    assert_eq!(error.code, AcpErrorCode::MethodNotFound);
+
+    // The turn is untouched: releasing the tool lets it finish end to end.
     drop(release_tx);
+    let result = recv_prompt_result(&mut rx, 1).await;
+    assert_eq!(result["stopReason"].as_str(), Some("end_turn"));
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
 }
 
 /// A session/cancel notification while the run is active routes to the abort
@@ -1775,31 +1776,29 @@ async fn test_idle_frames_answered() {
     handle.await.expect("join").expect("clean close");
 }
 
-/// A request that arrives while a permission card is up is a protocol
-/// violation: the card cannot be answered by a new request, so the serve
-/// loop fails closed instead of guessing.
+/// A well-formed request that arrives while a permission card is up is
+/// answered on its own id and the card stays pending: the connection may host
+/// another session whose frames must not end the ask, so a stray request is
+/// routed rather than failing the whole connection closed.
 #[tokio::test]
-async fn test_ask_request_fails_closed() {
+async fn test_stray_request_answered() {
     let session = SessionId::new();
     let (handle, tx, mut rx) = spawn_server(guarded_runner(), session);
 
     send(&tx, &prompt_request(session, 1)).await;
-    let _ask = recv_ask(&mut rx).await;
-    send(
-        &tx,
-        &AcpRequest::new(9, "initialize", serde_json::json!({})),
-    )
-    .await;
-    let err = handle
-        .await
-        .expect("join")
-        .expect_err("a request during the ask fails closed");
-    assert_eq!(err.category, ErrorCategory::InvalidFrame);
-    assert!(
-        err.message.contains("permission ask is pending"),
-        "the violation is named: {}",
-        err.message
-    );
+    let ask = recv_ask(&mut rx).await;
+    send(&tx, &AcpRequest::new(9, "bogus", json!({}))).await;
+    let error = recv_acp_error(&mut rx).await;
+    assert_eq!(error.code, AcpErrorCode::MethodNotFound);
+
+    // The card survived the stray frame: answering it still ends the turn.
+    send(&tx, &allow_once(ask.id.clone())).await;
+    let result = recv_prompt_result(&mut rx, 1).await;
+    let resp: PromptResponse = serde_json::from_value(result).expect("typed prompt response");
+    assert_eq!(resp.stop_reason, StopReason::EndTurn);
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
 }
 
 /// An ask the client abandons is still a card on the durable trail: the
@@ -1828,11 +1827,11 @@ async fn test_abandoned_ask_counts_card() {
     assert_eq!(approvals.denied, 0, "abandoning a card is not a refusal");
 }
 
-/// A non-cancel frame arriving while the resume is active is the same
-/// protocol violation as during the run: the serve loop fails closed and the
-/// client reads the exact ACP error response.
+/// An unknown method arriving while the resume is active is a legal frame: it
+/// answers MethodNotFound and the connection stays up, the resumed turn
+/// unaffected.
 #[tokio::test]
-async fn test_unexpected_frame_during_resume() {
+async fn test_unknown_method_during_resume() {
     let session = SessionId::new();
     let (runner, entered, release_tx) = guarded_blocking_runner();
     let (handle, tx, mut rx) = spawn_server(runner, session);
@@ -1840,22 +1839,22 @@ async fn test_unexpected_frame_during_resume() {
     send(&tx, &prompt_request(session, 6)).await;
     let ask = recv_ask(&mut rx).await;
     send(&tx, &allow_once(ask.id.clone())).await;
-    // Effect latch: the resumed run is live inside the tool, so the bogus
+    // Effect latch: the resumed run is live inside the tool, so the unknown
     // frame arrives while the resume select is still reading.
     timeout(Duration::from_secs(5), entered.notified())
         .await
         .expect("resumed run entered the blocking tool");
     send(&tx, &AcpRequest::new(9, "bogus", json!({}))).await;
-    let err = handle
-        .await
-        .expect("join")
-        .expect_err("a request frame during a resume fails closed");
-    assert_eq!(err.category, ErrorCategory::InvalidFrame);
-    assert_eq!(err.message, "unexpected frame mid-resume");
-
     let error = recv_acp_error(&mut rx).await;
-    assert_eq!(error.message, "unexpected frame mid-resume");
+    assert_eq!(error.code, AcpErrorCode::MethodNotFound);
+
+    // The resumed turn is untouched and finishes.
     drop(release_tx);
+    let result = recv_prompt_result(&mut rx, 6).await;
+    assert_eq!(result["stopReason"].as_str(), Some("end_turn"));
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
 }
 
 /// A client that closes after answering the ask, while the resume is still

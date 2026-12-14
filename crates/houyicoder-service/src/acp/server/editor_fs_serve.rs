@@ -171,7 +171,7 @@ impl AcpServer {
                     }
                     Some(InboundFrame::Notification(notif))
                         if notif.method == "session/cancel"
-                            && self.session_cancel_targets_self(&notif) =>
+                            && self.notification_targets_self(&notif) =>
                     {
                         self.runner.abort();
                         self.adapter.handle_notification(&notif).await;
@@ -189,13 +189,7 @@ impl AcpServer {
                         self.send_response(io, &resp).await?;
                     }
                     Some(other) => {
-                        if !self.route_turn_frame(io, &other).await? {
-                            return Err(ProtocolError::new(
-                                ErrorCategory::InvalidFrame,
-                                "unexpected frame while a file call is pending",
-                                false,
-                            ));
-                        }
+                        self.route_turn_frame(io, &other).await?;
                     }
                     None => {
                         return Err(ProtocolError::new(

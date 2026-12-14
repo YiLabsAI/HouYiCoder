@@ -46,7 +46,7 @@ impl AcpServer {
                     };
                     // Hand the receiver back so a turn handler (prompt, load)
                     // that starts a drive loop owns it; re-take it after so the
-                    // idle arm keeps serving between prompts.
+                    // idle branch keeps serving between prompts.
                     self.client_fs_rx = client_fs.take();
                     self.route_idle_frame(pump, frame).await?;
                     client_fs = self.client_fs_rx.take();
@@ -69,7 +69,9 @@ impl AcpServer {
     }
 
     /// Dispatch one inbound frame read while the host is idle between prompts.
-    async fn route_idle_frame(
+    /// Public within the crate so a connection-level registry can route a frame
+    /// to the session it names and drive that session's turn.
+    pub(crate) async fn route_idle_frame(
         &mut self,
         pump: &mut AcpDuplexPump,
         frame: InboundFrame,
@@ -111,7 +113,7 @@ impl AcpServer {
                     // on. Reaching the adapter would cancel the other session's
                     // store record while its runner keeps running, so drop it
                     // here without touching this runner or the shared store.
-                    if self.session_cancel_targets_self(&notif) {
+                    if self.notification_targets_self(&notif) {
                         self.runner.abort();
                         self.adapter.handle_notification(&notif).await;
                     }

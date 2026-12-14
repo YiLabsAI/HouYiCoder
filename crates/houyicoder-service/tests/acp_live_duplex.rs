@@ -261,7 +261,9 @@ fn test_acp_large_prompt_cancel() {
 }
 
 /// A prompt carrying an image block is rejected with a typed InvalidParams
-/// rather than dropped silently.
+/// rather than dropped silently. The session also announces its command list
+/// when it opens, so the reply is read by id and the announcement, which may
+/// arrive between the handshake reply and this one, is confirmed too.
 fn test_acp_rejects_image_block() {
     let (mut child, mut stdin, mut stdout) = spawn_server(&[]);
     let (sid, _) = handshake(&mut stdin, &mut stdout);
@@ -274,9 +276,24 @@ fn test_acp_rejects_image_block() {
             "prompt": [{"type": "image", "data": "eA==", "mimeType": "image/png"}],
         },
     });
-    let reply = send_and_recv(&mut stdin, &mut stdout, &prompt.to_string());
+    stdin.write_all(prompt.to_string().as_bytes()).unwrap();
+    stdin.write_all(b"\n").unwrap();
+    stdin.flush().unwrap();
+    let reply;
+    let mut saw_commands = false;
+    loop {
+        let line = recv(&mut stdout);
+        if line.contains("available_commands_update") {
+            saw_commands = true;
+        }
+        if line.contains(r#""id":6"#) {
+            reply = line;
+            break;
+        }
+    }
     assert!(reply.contains(r#""code":-32602"#), "{reply}");
     assert!(reply.contains("image content is not supported"), "{reply}");
+    assert!(saw_commands, "the session announced its command list");
 
     drop(stdin);
     drop(child.wait());

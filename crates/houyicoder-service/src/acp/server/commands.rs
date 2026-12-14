@@ -37,7 +37,7 @@ impl AcpServer {
     /// Push the current command roster as a session/update the client reads to
     /// fill its palette. Sent when a session is established, so the palette
     /// reflects what the host can run right now.
-    pub(super) async fn push_available_commands(
+    pub async fn push_available_commands(
         &mut self,
         io: &mut AcpDuplexPump,
     ) -> Result<(), ProtocolError> {

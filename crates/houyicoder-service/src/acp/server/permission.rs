@@ -24,12 +24,13 @@ use houyicoder_protocol::frontend::run::DelegationSource;
 use std::sync::atomic::Ordering;
 
 impl AcpServer {
-    /// Allocate a fresh reverse-request id for a mid-turn permission ask. Distinct
-    /// from any event seq so the two correlation axes never collide.
+    /// Allocate a fresh reverse-request id for a mid-turn permission ask. The
+    /// id comes from the connection-wide counter so it is unique across every
+    /// session sharing the pump, letting a response route to the session that
+    /// asked. Distinct from any event seq so the two correlation axes never
+    /// collide.
     pub(super) fn next_request_id(&mut self) -> i64 {
-        let id = self.next_req_id as i64;
-        self.next_req_id += 1;
-        id
+        self.scope.next_request_id()
     }
 
     /// Send one permission card per pending ask and collect the verdicts.
@@ -146,7 +147,7 @@ impl AcpServer {
                     }
                     Some(InboundFrame::Notification(notif))
                         if notif.method == "session/cancel"
-                            && self.session_cancel_targets_self(&notif) =>
+                            && self.notification_targets_self(&notif) =>
                     {
                         self.runner.abort();
                         self.adapter.handle_notification(&notif).await;
@@ -176,13 +177,7 @@ impl AcpServer {
                         self.send_response(io, &resp).await?;
                     }
                     Some(other) => {
-                        if !self.route_turn_frame(io, &other).await? {
-                            return Err(ProtocolError::new(
-                                ErrorCategory::InvalidFrame,
-                                "unexpected frame while a permission ask is pending",
-                                false,
-                            ));
-                        }
+                        self.route_turn_frame(io, &other).await?;
                     }
                     None => {
                         return Err(ProtocolError::new(
