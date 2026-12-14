@@ -14,6 +14,10 @@ use crate::ids::{CheckpointId, EventId, PrevHash, SessionId};
 mod cas;
 pub use cas::{CachedModelView, CachedRead, ReadActor, ReadOutcome, ViewForm};
 
+/// The whole-file change a write-style tool carried, beside its output.
+mod diff;
+pub use diff::ToolDiff;
+
 /// One record in the append-only session log. The wire type stored by a
 /// ContextBackend. Replay walks entries in append order; the tool_use/
 /// tool_result pair invariant (a ToolResult links back to its ToolCall via
@@ -42,52 +46,13 @@ pub struct CachedBlockDecision {
     pub decision: String,
 }
 
-/// What started a recap attempt. The two entries differ in what cancels them:
-/// the window gaining focus back cancels the away entry, while the resume
-/// entry is entered by that same focus, so it runs through it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum RecapSource {
-    Away,
-    Resume,
-    /// A source this build does not know (written by a newer version), so a
-    /// newer log still reads instead of failing the line.
-    #[serde(other)]
-    Unknown,
-}
-
-/// What one recap request cost, as its endpoint reported it. Every figure is
-/// optional because an endpoint may omit usage; an absent one is unknown, not
-/// a zero-cost call.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecapUsage {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_read_input_tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_write_input_tokens: Option<u64>,
-    /// Wall time of the whole request, unknown when the host recorded none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub duration_ms: Option<u64>,
-}
+/// The recap records a log carries: what started a recap and what it cost.
+mod recap;
+pub use recap::{RecapSource, RecapUsage};
 
 /// The reasons a notification was injected into a session's context.
 mod notification;
 pub use notification::NotificationTopic;
-
-/// The full-text change a file-write tool produced: the path, the text before
-/// the change, and the text after. A new file has no old text. Kept beside the
-/// tool output so a client that shows a diff reads the whole file here while
-/// the model's tool result keeps only the bounded summary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ToolDiff {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_text: Option<String>,
-    pub new_text: String,
-}
 
 /// Default for a measured ledger: a return written before the flag existed
 /// carried the figures its writer measured, so an absent flag reads as
@@ -249,11 +214,8 @@ pub enum SessionEvent {
         /// deserialize to 0. Zero when the host did not time the call.
         #[serde(default)]
         duration_ms: u64,
-        /// The file change a write-style tool produced, when the tool carried
-        /// one. Held here rather than inside output so the full old and new
-        /// text reaches a client that renders a diff without entering the
-        /// model's tool result, which reads only output. Absent for a non-file
-        /// call and for old logs.
+        /// The file change a write-style tool produced, when it carried one.
+        /// Absent for a non-file call and for old logs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<ToolDiff>,
     },
