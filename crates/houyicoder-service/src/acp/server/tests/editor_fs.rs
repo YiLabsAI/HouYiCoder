@@ -182,3 +182,45 @@ async fn test_bridge_read_oversized() {
     drop(tx);
     handle.await.expect("join").expect("clean close");
 }
+
+/// A session/cancel naming this session while a client file call is pending
+/// ends the wait: the caller falls back instead of hanging for a reply that
+/// will not come.
+#[tokio::test]
+async fn test_bridge_cancel_ends_wait() {
+    let session = SessionId::new();
+    let (runner, entered, release_tx) = blocking_runner();
+    let FsHarness {
+        handle,
+        to_server: tx,
+        from_server: mut rx,
+        bridge,
+    } = spawn_server_with_fs(runner, session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+
+    let reader = tokio::spawn(async move { bridge.read_text(Path::new("/ws/a.rs"), 1024).await });
+    let _request = recv_fs_request(&mut rx, FS_READ_TEXT_FILE).await;
+
+    let cancel = AcpNotification::new(
+        "session/cancel",
+        json!({ "sessionId": session.to_string() }),
+    );
+    send(&tx, &cancel).await;
+
+    let bytes = timeout(Duration::from_secs(5), reader)
+        .await
+        .expect("a cancelled file wait does not hang")
+        .expect("reader task");
+    assert!(
+        bytes.is_none(),
+        "a cancelled file wait falls back to the disk"
+    );
+
+    drop(release_tx);
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}

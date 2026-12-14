@@ -12,7 +12,9 @@
 //! per pending ask, reads one response back, appends the verdict audit, resumes,
 //! and loops. Only a final outcome replies to the original session/prompt id.
 //! A session/cancel notification aborts the runner whether it arrives during
-//! the run, while a permission card is pending, or between turns. A
+//! the run, while a permission card is pending, or between turns, as long as
+//! it names this session. One naming another session is left to that session
+//! and never aborts this run. A
 //! protocol-level $/cancel_request notification naming the running prompt does
 //! the same; one naming any other id is recognised and ignored.
 
@@ -545,10 +547,16 @@ impl AcpServer {
         frame: &InboundFrame,
     ) -> Result<bool, ProtocolError> {
         match frame {
+            // A cancel for this connection's session ends the live turn. One
+            // naming another session is a legal frame this connection does not
+            // own, so the runner is left running and the shared store is not
+            // told to cancel a session this connection does not serve.
             InboundFrame::Notification(notif) if notif.method == "session/cancel" => {
-                self.runner.abort();
-                self.adapter.handle_notification(notif).await;
-                self.cancel_requested.store(true, Ordering::Relaxed);
+                if self.session_cancel_targets_self(notif) {
+                    self.runner.abort();
+                    self.adapter.handle_notification(notif).await;
+                    self.cancel_requested.store(true, Ordering::Relaxed);
+                }
                 Ok(true)
             }
             // A protocol-level cancel naming the running prompt ends the turn

@@ -145,7 +145,8 @@ impl AcpServer {
                         }
                     }
                     Some(InboundFrame::Notification(notif))
-                        if notif.method == "session/cancel" =>
+                        if notif.method == "session/cancel"
+                            && self.session_cancel_targets_self(&notif) =>
                     {
                         self.runner.abort();
                         self.adapter.handle_notification(&notif).await;

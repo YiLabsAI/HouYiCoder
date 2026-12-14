@@ -4,11 +4,29 @@
 //! notification against the session's own running state.
 
 use super::AcpServer;
+use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::{AcpNotification, AcpRequestId};
 use houyicoder_protocol::frontend::QueuedInput;
 use serde_json::Value;
 
 impl AcpServer {
+    /// True when a session/cancel notification targets this connection's
+    /// session. A cancel carrying no session id is a bare cancel from a client
+    /// that drives one session, so it targets this one. A cancel naming
+    /// another session is that session's to handle, not this one's: acting on
+    /// it would abort a run the client meant to keep.
+    pub(super) fn session_cancel_targets_self(&self, notif: &AcpNotification) -> bool {
+        match notif
+            .params
+            .as_ref()
+            .and_then(|params| params.get("sessionId"))
+            .and_then(Value::as_str)
+        {
+            None => true,
+            Some(id) => SessionId::from_display_string(id) == Some(self.session),
+        }
+    }
+
     /// True when a $/cancel_request notification names the prompt running on
     /// this session. A missing or unmatchable id, or an id belonging to a
     /// finished prompt or to a reverse request this server sent, targets

@@ -60,16 +60,11 @@ impl AcpDuplexPump {
 
     /// Send one outbound frame as a complete NDJSON line. The writer owns
     /// the byte stream, so this only queues; the flush happens there the
-    /// moment the frame arrives. The frame carries exactly one terminator:
-    /// a caller may pass one that already ends with a line break.
+    /// moment the frame arrives. The frame ends with a line break: a caller
+    /// may pass one that already ends with one.
     pub async fn send_frame(&mut self, frame: String) -> Result<(), ProtocolError> {
-        let line = if frame.ends_with('\n') {
-            frame
-        } else {
-            format!("{frame}\n")
-        };
         self.outbound_tx
-            .send(line)
+            .send(encode_line(frame))
             .await
             .map_err(|_| ProtocolError::new(ErrorCategory::Unavailable, "client closed", false))
     }
@@ -185,11 +180,7 @@ where
     let writer_thread = spawn(move || {
         let mut writer = writer;
         while let Some(frame) = outbound_rx.blocking_recv() {
-            let line = if frame.ends_with('\n') {
-                frame
-            } else {
-                format!("{frame}\n")
-            };
+            let line = encode_line(frame);
             if let Err(e) = writer.write_all(line.as_bytes()) {
                 tracing::warn!(error = %e, "outbound write failed");
                 break;
@@ -233,6 +224,16 @@ pub fn from_line_channels(
         outbound_tx: outbound,
         pending_rpcs: HashMap::new(),
         writer: None,
+    }
+}
+
+/// Ensure a frame ends with a line break: a caller may pass one that already
+/// ends with a newline, and a frame with none gets one appended.
+fn encode_line(frame: String) -> String {
+    if frame.ends_with('\n') {
+        frame
+    } else {
+        format!("{frame}\n")
     }
 }
 

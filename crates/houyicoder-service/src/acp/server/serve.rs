@@ -107,13 +107,22 @@ impl AcpServer {
                 // abort here: the next run starts un-cancelled, and a cancel
                 // that races a run's start still reaches it.
                 if notif.method == "session/cancel" {
-                    self.runner.abort();
-                } else if notif.method == "session/inject" {
+                    // A cancel naming another session is that session's to act
+                    // on. Reaching the adapter would cancel the other session's
+                    // store record while its runner keeps running, so drop it
+                    // here without touching this runner or the shared store.
+                    if self.session_cancel_targets_self(&notif) {
+                        self.runner.abort();
+                        self.adapter.handle_notification(&notif).await;
+                    }
+                } else {
                     // A steering input queued between turns: the next prompt
                     // drains it as a mid-turn input before its first turn ends.
-                    self.enqueue_steering(&notif);
+                    if notif.method == "session/inject" {
+                        self.enqueue_steering(&notif);
+                    }
+                    self.adapter.handle_notification(&notif).await;
                 }
-                self.adapter.handle_notification(&notif).await;
             }
             InboundFrame::Response(resp) => {
                 if !pump.deliver_response(resp) {

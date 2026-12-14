@@ -1753,6 +1753,16 @@ async fn test_idle_frames_answered() {
         &AcpNotification::new("session/cancel", json!({"sessionId": session.to_string()})),
     )
     .await;
+    // An idle steering inject takes the non-cancel branch: it is enqueued for
+    // the next prompt and routed to the adapter, exercising that path idle.
+    send(
+        &tx,
+        &AcpNotification::new(
+            "session/inject",
+            json!({ "sessionId": session.to_string(), "text": "queued between turns" }),
+        ),
+    )
+    .await;
     send(
         &tx,
         &AcpRequest::new(9, "initialize", serde_json::json!({})),

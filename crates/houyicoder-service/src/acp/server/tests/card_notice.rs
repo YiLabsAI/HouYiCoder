@@ -413,6 +413,82 @@ async fn test_cancel_foreign_keeps_turn() {
     handle.await.expect("join").expect("clean close");
 }
 
+/// A session/cancel naming another session leaves this session's live turn
+/// running: the cancel is that session's to act on, so only a later cancel for
+/// this session ends the turn.
+#[tokio::test]
+async fn test_foreign_cancel_keeps_turn() {
+    let session = SessionId::new();
+    let (runner, entered, _release_tx) = blocking_runner();
+    let (handle, tx, mut rx) = spawn_server(runner, session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+    let _echo = recv(&mut rx).await;
+
+    let other = AcpNotification::new(
+        "session/cancel",
+        json!({ "sessionId": SessionId::new().to_string() }),
+    );
+    send(&tx, &other).await;
+    assert!(
+        timeout(Duration::from_millis(100), recv_prompt_result(&mut rx, 1))
+            .await
+            .is_err(),
+        "a cancel for another session leaves this turn running"
+    );
+
+    let mine = AcpNotification::new(
+        "session/cancel",
+        json!({ "sessionId": session.to_string() }),
+    );
+    send(&tx, &mine).await;
+    let result = timeout(Duration::from_secs(5), recv_prompt_result(&mut rx, 1))
+        .await
+        .expect("this session's cancel ends the turn");
+    let resp: PromptResponse = serde_json::from_value(result).expect("typed prompt response");
+    assert_eq!(resp.stop_reason, StopReason::Cancelled);
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A session/cancel naming another session while a permission card is up does
+/// not decide or end this session's turn: the card stays, so the allow the
+/// client then sends runs the tool to a normal end.
+#[tokio::test]
+async fn test_foreign_cancel_keeps_card() {
+    let session = SessionId::new();
+    let (handle, tx, mut rx) = spawn_server(guarded_runner(), session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    let ask = recv_ask(&mut rx).await;
+
+    let other = AcpNotification::new(
+        "session/cancel",
+        json!({ "sessionId": SessionId::new().to_string() }),
+    );
+    send(&tx, &other).await;
+    assert!(
+        timeout(Duration::from_millis(100), recv_prompt_result(&mut rx, 1))
+            .await
+            .is_err(),
+        "a cancel for another session leaves the card waiting"
+    );
+
+    send(&tx, &allow_once(ask.id.clone())).await;
+    let result = timeout(Duration::from_secs(5), recv_prompt_result(&mut rx, 1))
+        .await
+        .expect("the allow runs the turn to its end");
+    let resp: PromptResponse = serde_json::from_value(result).expect("typed prompt response");
+    assert_eq!(resp.stop_reason, StopReason::EndTurn);
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
 /// A $/cancel_request naming an id other than the running prompt leaves the
 /// live turn untouched: a permission card that is up stays up, so the verdict
 /// the client then sends still decides the run normally.
