@@ -103,7 +103,7 @@ impl NetworkPolicy {
 pub type FenceRestore = Box<dyn FnOnce() -> Result<(), String> + Send + Sync>;
 
 /// A guard that restores the sandbox fence to its pre-narrow state. Returned
-/// by SandboxSession::narrow_to_worktree; Drop runs the restore best-effort
+/// by SandboxSession::restrict_to_worktree; Drop runs the restore best-effort
 /// (logs on failure, never panics — AGENTS.md no-panics). For an explicit
 /// restore with a real error, call restore() before dropping.
 ///
@@ -672,7 +672,7 @@ pub trait SandboxSession: Send + Sync {
     /// keeping the write deny (blocks credential-helper insertion). Returns a
     /// guard whose Drop restores the pre-narrow fence. Backends without a
     /// runtime-mutable fence return Unsupported.
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         _worktree: &Path,
         _git_common_dir: &Path,

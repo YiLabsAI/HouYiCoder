@@ -22,7 +22,7 @@ use std::sync::atomic::AtomicU64;
 use std::thread;
 
 /// A stub sandbox whose narrow returns a no-op restore guard. The
-/// controller only calls narrow_to_worktree + active_exec_count; the other
+/// controller only calls restrict_to_worktree + active_exec_count; the other
 /// trait methods are stubbed to satisfy the trait object.
 struct StubSandbox {
     narrows: AtomicU64,
@@ -58,7 +58,7 @@ impl SandboxSession for StubSandbox {
     fn workspace_root(&self) -> Arc<Path> {
         Arc::from(PathBuf::from("/"))
     }
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         _worktree: &Path,
         _git_common_dir: &Path,

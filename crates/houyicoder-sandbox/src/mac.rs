@@ -66,7 +66,7 @@ pub struct MacSeatbeltSession {
     allow_app_launch: Arc<Mutex<bool>>,
     /// When a worktree session narrows the fence, this holds the worktree path
     /// that current_profile + exec use as the workspace + cwd (None = the
-    /// original workspace, the default guarded mode). Set by narrow_to_worktree,
+    /// original workspace, the default guarded mode). Set by restrict_to_worktree,
     /// cleared by the guard restore. Arc-shared so the restore closure (in the
     /// api-crate guard) can revert through a clone.
     narrow_workspace: Arc<Mutex<Option<PathBuf>>>,

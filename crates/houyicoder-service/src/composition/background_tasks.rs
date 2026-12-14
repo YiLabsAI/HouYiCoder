@@ -4,7 +4,7 @@
 //! registry assigns its number, keeps its latest state for the tasks list and
 //! the detail view, and owns the one cancellation token that ends it. When the
 //! command ends the registry publishes a final snapshot for the frontend and
-//! reports the ending to the model through the runner's notification queue,
+//! reports the outcome to the model through the runner's notification queue,
 //! which delivers it at the next turn boundary.
 
 use std::sync::{Arc, Mutex, Weak};
@@ -39,7 +39,7 @@ use admission::{judge_launch, normalize_command};
 const RETAINED_FINISHED: usize = 50;
 
 /// Characters kept from the command's first line, so a long one-line command
-/// does not push its own ending out of the row that shows it.
+/// does not push its own outcome out of the row that shows it.
 const COMMAND_LINE_CHARS: usize = 200;
 
 /// The largest command the detail view holds. A command longer than this is
@@ -99,9 +99,9 @@ struct Inner {
     changed: Notify,
 }
 
-/// One command's ending: the completion the run produced, or the
+/// One command's outcome: the completion the run produced, or the
 /// cancellation that stopped it before it produced one.
-enum Ending {
+enum CommandOutcome {
     Completed(CommandCompletion),
     Killed,
 }
@@ -109,7 +109,7 @@ enum Ending {
 /// What a finished command reports: how it ended, what it printed, and the
 /// stored output address it published. The list, the message to the model,
 /// and the notification read one report rather than each rebuilding the
-/// same fields from the ending.
+/// same fields from the outcome.
 struct CommandReport {
     status: BackgroundTaskStatus,
     exit_code: Option<i32>,
@@ -120,9 +120,9 @@ struct CommandReport {
 }
 
 impl CommandReport {
-    fn of(command: &str, ending: Ending) -> Self {
-        match ending {
-            Ending::Killed => Self {
+    fn of(command: &str, outcome: CommandOutcome) -> Self {
+        match outcome {
+            CommandOutcome::Killed => Self {
                 status: BackgroundTaskStatus::Killed,
                 exit_code: None,
                 error: None,
@@ -130,7 +130,7 @@ impl CommandReport {
                 stderr: String::new(),
                 capture: None,
             },
-            Ending::Completed(completion) => Self {
+            CommandOutcome::Completed(completion) => Self {
                 status: completion_status(command, &completion),
                 exit_code: completion.exit_code,
                 error: completion.error,
@@ -203,7 +203,7 @@ impl BackgroundTasks {
     /// Both arrive after the tool provider was built: the sequencer is
     /// created with the server, and the runner only becomes shareable once
     /// its Arc exists. A session without a frontend passes no sequencer; a
-    /// task's ending then reaches the model through the runner alone.
+    /// task's outcome then reaches the model through the runner alone.
     pub fn attach(&self, sequencer: Option<EventSequencer>, runner: &Arc<Runner>) {
         *self.sequencer.lock().expect("sequencer slot") = sequencer;
         *self.runner.lock().expect("runner slot") = Arc::downgrade(runner);
@@ -486,8 +486,8 @@ async fn finish_run(
 ) {
     let outcome = tokio::select! {
         biased;
-        completion = completion => Ending::Completed(completion),
-        _ = cancel.cancelled() => Ending::Killed,
+        completion = completion => CommandOutcome::Completed(completion),
+        _ = cancel.cancelled() => CommandOutcome::Killed,
     };
     let report = CommandReport::of(&command, outcome);
     let status = report.status.clone();
@@ -523,13 +523,13 @@ async fn finish_run(
         sequencer.enqueue_reliable(FrontendEvent::BackgroundTaskChanged { task });
     }
     let Some(runner) = runner.upgrade() else {
-        // The session that would read the ending is gone, so the notification
+        // The session that would read the outcome is gone, so the notification
         // has no reader; the diagnostic log is the only place left to name it.
         tracing::debug!(task = id.0, "background task ended after its session");
         return;
     };
     // A stopped command was stopped on purpose, from the tasks pane or by the
-    // model's own stop call, so its ending is not news worth a turn of its
+    // model's own stop call, so its outcome is not news worth a turn of its
     // own. It still reaches the model with whatever turn comes next.
     if killed {
         runner.enqueue_passive_notification(
@@ -677,7 +677,7 @@ fn first_line(command: &str) -> String {
 
 /// The whole command for the detail view, bounded on a character boundary.
 /// Newlines are kept so a multi-line command reads line for line; only a
-/// command past the detail cap is clipped, ending in an ellipsis so the cut
+/// command past the detail cap is clipped, outcome in an ellipsis so the cut
 /// is visible rather than silent.
 fn bounded_command(command: &str) -> String {
     if command.chars().count() <= DETAIL_COMMAND_CHARS {

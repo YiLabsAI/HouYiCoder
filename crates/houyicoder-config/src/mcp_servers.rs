@@ -268,7 +268,7 @@ pub fn upsert_user_server(
 ) -> Result<(), SettingsWriteError> {
     let body = transport_body(transport);
     update_settings(path, |value| insert_server_entry(value, name, &body), 8)?;
-    verify_landed(path, name, transport)
+    verify_applied(path, name, transport)
 }
 
 /// Upsert one server into the workspace's project file. The entry is
@@ -287,7 +287,7 @@ pub fn upsert_project_server(
     let body = transport_body(transport);
     let path = workspace.join(PROJECT_FILE);
     update_shared_settings(&path, |value| insert_server_entry(value, name, &body), 8)?;
-    verify_landed(&path, name, transport)
+    verify_applied(&path, name, transport)
 }
 
 /// Remove one server from the workspace's project file. An entry the file
@@ -317,7 +317,7 @@ fn insert_server_entry(value: &mut Value, name: &str, body: &Value) {
 /// the transport that was written. A non-object root or a map that would
 /// not take the entry reads back nothing, and the caller told the user the
 /// entry was added.
-fn verify_landed(
+fn verify_applied(
     path: &Path,
     name: &str,
     transport: &McpTransportConfig,

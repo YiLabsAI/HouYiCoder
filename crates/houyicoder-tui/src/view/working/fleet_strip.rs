@@ -178,7 +178,7 @@ fn build_row<'a>(
         "  "
     };
     let (glyph, style) = match entry.outcome {
-        Some(outcome) => (ending_glyph(outcome), ending_style(outcome)),
+        Some(outcome) => (outcome_glyph(outcome), outcome_style(outcome)),
         None => ("◯ ", Style::default().fg(Color::Cyan)),
     };
     // Both figures say what they count. A bare "tok" beside a tool count left
@@ -254,7 +254,7 @@ fn build_row<'a>(
 /// stopped by its caller's clock, and a plain dot for an ending this build
 /// cannot name. The tick is not drawn for an unnamed ending, because a tick
 /// claims the work completed and nobody observed that.
-fn ending_glyph(outcome: SubagentOutcome) -> &'static str {
+fn outcome_glyph(outcome: SubagentOutcome) -> &'static str {
     let rich = detect_glyph_set() == GlyphSet::Rich;
     match outcome {
         SubagentOutcome::Finished | SubagentOutcome::TurnLimit | SubagentOutcome::Budget => {
@@ -299,7 +299,7 @@ fn ending_glyph(outcome: SubagentOutcome) -> &'static str {
 /// than borrowing a verdict nobody observed. The teammate banner draws the
 /// same ending through this function, so one child cannot be a plain ending in
 /// the footer and a colored success in the view that names it.
-pub(crate) fn ending_style(outcome: SubagentOutcome) -> Style {
+pub(crate) fn outcome_style(outcome: SubagentOutcome) -> Style {
     let color = match outcome {
         SubagentOutcome::Failed => ERROR_RED,
         SubagentOutcome::Interrupted | SubagentOutcome::TimedOut => Color::Yellow,

@@ -134,7 +134,7 @@ async fn test_worktree_fence_round_trip() {
     let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
     assert_eq!(s.active_exec_count(), 0, "no active exec at rest");
     let guard = s
-        .narrow_to_worktree(&wt, &repo.join(".git"))
+        .restrict_to_worktree(&wt, &repo.join(".git"))
         .expect("the fence moves to the worktree");
     assert_eq!(
         s.workspace_root().as_ref(),

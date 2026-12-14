@@ -31,7 +31,7 @@ use super::BlockingStartHook;
 
 /// A sandbox whose narrow returns a no-op restore guard. The worktree
 /// controller only exercises exec_with_config, workspace_root, and
-/// narrow_to_worktree on this path; the remaining methods fall back to the
+/// restrict_to_worktree on this path; the remaining methods fall back to the
 /// trait defaults.
 struct StubSandbox;
 
@@ -54,7 +54,7 @@ impl SandboxSession for StubSandbox {
         Arc::from(PathBuf::from("/"))
     }
 
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         _worktree: &Path,
         _git_common_dir: &Path,

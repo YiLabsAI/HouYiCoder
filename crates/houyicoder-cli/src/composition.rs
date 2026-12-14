@@ -218,7 +218,7 @@ pub(crate) fn assemble_bundle(
 /// task waits on the host's cancel token and then stops every supervisor, so
 /// a session switch never leaves the previous session's servers and their
 /// child processes running.
-fn arm_mcp_shutdown(host: &mut HostLifecycle, mcp: Option<McpRuntime>) {
+fn schedule_mcp_shutdown(host: &mut HostLifecycle, mcp: Option<McpRuntime>) {
     if let Some(mcp) = mcp {
         let manager = Arc::clone(&mcp.manager);
         let stop = host.cancel_token();
@@ -232,7 +232,7 @@ fn arm_mcp_shutdown(host: &mut HostLifecycle, mcp: Option<McpRuntime>) {
 /// End the session's language servers with the host that owns it: a
 /// shutdown that lands waits out each server's bounded stop, so no
 /// language server child outlives the session.
-fn arm_lsp_shutdown(host: &mut HostLifecycle, lsp: Option<Arc<LspConnections>>) {
+fn schedule_lsp_shutdown(host: &mut HostLifecycle, lsp: Option<Arc<LspConnections>>) {
     if let Some(manager) = lsp {
         let stop = host.cancel_token();
         host.track(shared_runtime().spawn(async move {
@@ -320,8 +320,8 @@ pub(crate) fn start_local_server(
     let backfill_log = runner.store();
     let backfill_store = descriptor_store.clone();
     let mut host = HostLifecycle::new();
-    arm_mcp_shutdown(&mut host, mcp);
-    arm_lsp_shutdown(&mut host, lsp.clone());
+    schedule_mcp_shutdown(&mut host, mcp);
+    schedule_lsp_shutdown(&mut host, lsp.clone());
     let (c2s_tx, c2s_rx) = futures::channel::mpsc::channel(16);
     let (s2c_tx, s2c_rx) = futures::channel::mpsc::channel(16);
     let event_sequencer = EventSequencer::new();

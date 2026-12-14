@@ -105,7 +105,7 @@ impl SandboxSession for RecordingFence {
     fn workspace_root(&self) -> Arc<Path> {
         Arc::from(PathBuf::from("/"))
     }
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         _worktree: &Path,
         _git_common_dir: &Path,

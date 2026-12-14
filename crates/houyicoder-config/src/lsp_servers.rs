@@ -274,7 +274,7 @@ pub fn upsert_user_lsp_server(
     server: &ScopedLspServerConfig,
 ) -> Result<(), SettingsWriteError> {
     update_settings(path, |value| insert_settings_entry(value, server), 8)?;
-    verify_landed(path, server, false)
+    verify_applied(path, server, false)
 }
 
 /// Upsert one server into the workspace's project file at the shared file
@@ -285,7 +285,7 @@ pub fn upsert_project_lsp_server(
 ) -> Result<(), SettingsWriteError> {
     let path = workspace.join(PROJECT_FILE);
     update_shared_settings(&path, |value| insert_root_entry(value, server), 8)?;
-    verify_landed(&path, server, true)
+    verify_applied(&path, server, true)
 }
 
 /// Remove one server from the user settings file.
@@ -391,7 +391,7 @@ fn remove_settings_named(value: &mut Value, name: &str) {
 
 /// Confirm one upsert landed: the file reads back the named server with the
 /// same command. root selects which file shape the read uses.
-fn verify_landed(
+fn verify_applied(
     path: &Path,
     server: &ScopedLspServerConfig,
     root: bool,

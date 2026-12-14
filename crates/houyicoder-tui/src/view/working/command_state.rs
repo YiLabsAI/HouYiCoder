@@ -87,12 +87,12 @@ pub(crate) fn ended_body(app: &App, line: &TranscriptLine) -> Option<String> {
     if !task.status.is_terminal() {
         return None;
     }
-    Some(ending_text(task))
+    Some(outcome_text(task))
 }
 
 /// How one ended task reads as a row: the ending, the run time it took, and
 /// the exit status when the host reported one.
-fn ending_text(task: &BackgroundTaskSnapshot) -> String {
+fn outcome_text(task: &BackgroundTaskSnapshot) -> String {
     let span = summary_span_label(task.elapsed_ms);
     let exit = task
         .exit_code

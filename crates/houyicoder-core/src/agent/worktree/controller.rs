@@ -448,7 +448,10 @@ impl WorktreeController {
         *self.original_main_ref.lock().expect("main ref lock") = main_ref;
         // Narrow the fence to the worktree + .git allow-back. The guard
         // restores on drop.
-        let guard = match self.sandbox.narrow_to_worktree(&path, &self.git_common_dir) {
+        let guard = match self
+            .sandbox
+            .restrict_to_worktree(&path, &self.git_common_dir)
+        {
             Ok(guard) => guard,
             Err(error) => {
                 // The lease guarded an enter that stopped here, so its file
@@ -456,7 +459,7 @@ impl WorktreeController {
                 // nobody is in.
                 lease.discard();
                 return Err(WorktreeError::Git {
-                    stderr: format!("narrow_to_worktree: {error}"),
+                    stderr: format!("restrict_to_worktree: {error}"),
                 });
             }
         };

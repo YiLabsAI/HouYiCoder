@@ -203,12 +203,12 @@ impl SandboxSession for MacSeatbeltSession {
         self.exec_count.load(Ordering::SeqCst) as usize
     }
 
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         worktree: &Path,
         git_common_dir: &Path,
     ) -> Result<WorktreeFenceGuard, SandboxError> {
-        worktree::narrow_to_worktree(self, worktree, git_common_dir)
+        worktree::restrict_to_worktree(self, worktree, git_common_dir)
     }
 
     fn add_working_dir(&self, path: &str) -> Result<(), SandboxError> {

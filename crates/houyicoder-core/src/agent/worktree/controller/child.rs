@@ -166,9 +166,9 @@ impl WorktreeController {
         }
         let guard = self
             .sandbox
-            .narrow_to_worktree(&created.worktree_path, &self.git_common_dir)
+            .restrict_to_worktree(&created.worktree_path, &self.git_common_dir)
             .map_err(|e| WorktreeError::Git {
-                stderr: format!("narrow_to_worktree: {e}"),
+                stderr: format!("restrict_to_worktree: {e}"),
             })?;
         self.fire_worktree_event(HookEventKind::WorktreeCreate, created.worktree_path.clone())
             .await;

@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 
 use super::MacSeatbeltSession;
 
-pub(super) fn narrow_to_worktree(
+pub(super) fn restrict_to_worktree(
     session: &MacSeatbeltSession,
     worktree: &Path,
     git_common_dir: &Path,

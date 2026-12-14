@@ -17,7 +17,7 @@ use ratatui::{
 use crate::state::App;
 use crate::transcript::records::SubagentOutcome;
 use crate::view::badge_color;
-use crate::view::working::fleet_strip::ending_style;
+use crate::view::working::fleet_strip::outcome_style;
 
 /// Draw the teammate-view banner. No-op when no teammate is in view. The
 /// banner is two lines: the title "Esc to return · Ctrl+X to kill" with
@@ -58,7 +58,7 @@ pub fn draw_banner(f: &mut Frame, app: &App, area: Rect) {
     let hint_style = if running {
         Style::default().add_modifier(Modifier::DIM)
     } else {
-        ending_style(ending).add_modifier(Modifier::BOLD)
+        outcome_style(ending).add_modifier(Modifier::BOLD)
     };
     let title = Line::from(vec![
         Span::raw("Viewing "),

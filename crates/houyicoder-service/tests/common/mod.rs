@@ -121,7 +121,7 @@ pub async fn send_frame(tx: &mut mpsc::Sender<String>, msg: &impl serde::Seriali
 }
 
 /// A sandbox whose fence always succeeds. The worktree controller only calls
-/// narrow_to_worktree and active_exec_count; the rest exist so the trait is
+/// restrict_to_worktree and active_exec_count; the rest exist so the trait is
 /// satisfied.
 pub struct StubSandbox;
 
@@ -154,7 +154,7 @@ impl SandboxSession for StubSandbox {
     fn workspace_root(&self) -> Arc<Path> {
         Arc::from(PathBuf::from("/"))
     }
-    fn narrow_to_worktree(
+    fn restrict_to_worktree(
         &self,
         _worktree: &Path,
         _git_common_dir: &Path,

@@ -70,7 +70,7 @@ async fn test_narrow_worktree_reads_main() {
 
     let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
     let guard = s
-        .narrow_to_worktree(&wt, &repo.join(".git"))
+        .restrict_to_worktree(&wt, &repo.join(".git"))
         .expect("narrow");
     let main_readme = repo.join("README.md").canonicalize().expect("canonical");
     let main_str = main_readme.to_string_lossy();
@@ -127,7 +127,7 @@ async fn test_worktree_refuses_main_write() {
     );
     let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
     let guard = s
-        .narrow_to_worktree(&wt, &repo.join(".git"))
+        .restrict_to_worktree(&wt, &repo.join(".git"))
         .expect("narrow");
 
     // Write to the main-tree file by absolute path: outside the worktree's
@@ -206,7 +206,7 @@ fn test_narrow_admits_linked_tree() {
 
     let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
     let guard = s
-        .narrow_to_worktree(&wt, &repo.join(".git"))
+        .restrict_to_worktree(&wt, &repo.join(".git"))
         .expect("a linked worktree outside the checkout must be admitted");
     guard.restore().expect("restore");
     let _cleanup = remove_dir_all(&parent);
@@ -239,7 +239,7 @@ fn test_narrow_refuses_outside_dir() {
 
     let s = MacSeatbeltSession::new_in_cwd(&repo).expect("session");
     let error = s
-        .narrow_to_worktree(&outside, &repo.join(".git"))
+        .restrict_to_worktree(&outside, &repo.join(".git"))
         .err()
         .expect("an unrelated outside directory must be refused");
     assert!(
