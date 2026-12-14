@@ -14,7 +14,7 @@ use std::os::unix::fs::symlink;
 use std::process::Command;
 use std::process::id;
 
-/// Never default_paths: that would write the developer's real home.
+/// Never the home-derived default store: that would write the developer's real home.
 fn temp_store(root: &Path) -> Arc<dyn RuleStore> {
     Arc::new(FileRuleStore::new(
         root.join("user.json"),

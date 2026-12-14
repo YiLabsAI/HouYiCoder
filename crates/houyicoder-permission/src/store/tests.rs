@@ -1027,7 +1027,7 @@ fn test_supplied_user_path_used() {
     let dir = tempdir();
     let ws = dir.join("proj");
     let user = dir.join("cfg").join("permissions.json");
-    let store = FileRuleStore::for_project_with_user(Some(&ws.to_string_lossy()), user.clone());
+    let store = FileRuleStore::for_project(Some(&ws.to_string_lossy()), Some(user.clone()));
     assert_eq!(store.path_for(Scope::User), user);
     assert_eq!(
         store.path_for(Scope::Project),
@@ -1058,13 +1058,13 @@ fn test_for_workspace_anchors_local() {
             .path_for(Scope::Local)
             .ends_with("permissions.local.json")
     );
-    let from_project = FileRuleStore::for_project(Some(&ws.to_string_lossy()));
+    let from_project = FileRuleStore::for_project(Some(&ws.to_string_lossy()), None);
     assert_eq!(
         from_project.path_for(Scope::Local),
         ws.join(".houyicoder").join("permissions.local.json")
     );
     assert!(
-        FileRuleStore::for_project(None)
+        FileRuleStore::for_project(None, None)
             .path_for(Scope::Local)
             .ends_with("permissions.local.json")
     );

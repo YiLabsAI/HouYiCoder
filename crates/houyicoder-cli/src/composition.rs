@@ -92,10 +92,7 @@ pub(crate) fn build_bundle(
 /// config root, so a relocated config home redirects permissions too. Falls
 /// back to the home-derived default when no root resolves.
 pub(crate) fn build_rule_store(project: Option<&str>) -> FileRuleStore {
-    match AppPaths::resolve() {
-        Ok(paths) => FileRuleStore::for_project_with_user(project, paths.permissions()),
-        Err(_) => FileRuleStore::for_project(project),
-    }
+    FileRuleStore::for_project(project, AppPaths::resolve().ok().map(|p| p.permissions()))
 }
 
 /// Resume a session from an exported transcript file (--resume <file> when
