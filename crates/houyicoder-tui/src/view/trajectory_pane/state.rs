@@ -78,9 +78,8 @@ pub enum RecordFilter {
     /// Rows that carry a failure: a failed tool call, or a delegation whose
     /// run or child calls failed.
     Failed,
-    /// Calls that did not run: refused by a hook or the user, or cut off when
-    /// the turn ended.
-    Stopped,
+    /// Calls and work a policy hook blocked before they ran.
+    Blocked,
     /// Rows at or above the turn's slow threshold.
     Slow,
 }

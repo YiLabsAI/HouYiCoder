@@ -645,3 +645,44 @@ fn test_split_compactions_stay_apart() {
         "a step between the compactions keeps each its own line"
     );
 }
+
+/// A compaction pass takes the time between the last logged event and its
+/// boundary, and its row carries that span, so a slow compaction shows on the
+/// timeline and among the slow rows instead of reading as an instant.
+#[test]
+fn test_compaction_row_spans_pass() {
+    let events = vec![
+        ev(1_000, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            2_000,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            71_000,
+            SessionEvent::CompactionBoundary {
+                checkpoint: CheckpointId::new(),
+                pre_tokens: 402_285,
+                post_tokens: 8_902,
+            },
+        ),
+        ev(
+            71_000,
+            SessionEvent::Summary {
+                text: "folded".into(),
+            },
+        ),
+    ];
+    let records = records_of(&events, 1);
+    let compaction = records
+        .iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .expect("a compaction row");
+    assert_eq!(compaction.duration_ms, 69_000, "the pass took 69s");
+    assert_eq!(
+        compaction.start_ms, 1_000,
+        "it started when the step opened"
+    );
+}

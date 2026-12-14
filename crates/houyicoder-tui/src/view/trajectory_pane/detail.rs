@@ -47,6 +47,21 @@ use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
 
+/// The colour of a row's summary: an issue row reads in its outcome's colour,
+/// the same colour as the filter label that counts it, so the label and the
+/// rows it selects match at a glance.
+fn summary_color(outcome: RecordOutcome) -> Color {
+    match outcome {
+        RecordOutcome::Failed | RecordOutcome::Blocked | RecordOutcome::Refused => {
+            outcome_color(outcome)
+        }
+        RecordOutcome::Ok
+        | RecordOutcome::Pending
+        | RecordOutcome::Unknown
+        | RecordOutcome::Stopped => Color::White,
+    }
+}
+
 /// The colour a record's outcome is drawn in.
 pub(super) fn outcome_color(outcome: RecordOutcome) -> Color {
     match outcome {
@@ -54,7 +69,8 @@ pub(super) fn outcome_color(outcome: RecordOutcome) -> Color {
         RecordOutcome::Failed => Color::Red,
         RecordOutcome::Pending => Color::DarkGray,
         RecordOutcome::Unknown => Color::DarkGray,
-        RecordOutcome::Stopped => Color::Yellow,
+        RecordOutcome::Blocked | RecordOutcome::Refused => Color::Yellow,
+        RecordOutcome::Stopped => Color::DarkGray,
     }
 }
 
@@ -476,7 +492,7 @@ fn compact_record_row(
         sp(prefix, Color::Cyan),
         sp(kind, Color::DarkGray),
         sp(name, Color::Cyan),
-        sp(truncate_width(&summary, left), Color::White),
+        sp(truncate_width(&summary, left), summary_color(ev.outcome)),
         sp(tail, bc),
     ])
 }
@@ -535,7 +551,7 @@ fn record_row(
             Color::Gray,
         ),
         sp(" ", Color::DarkGray),
-        sp(summary, Color::White),
+        sp(summary, summary_color(ev.outcome)),
         sp(" ", Color::DarkGray),
         sp(mark, bc),
     ])

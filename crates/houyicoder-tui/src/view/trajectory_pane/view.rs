@@ -437,8 +437,14 @@ pub enum RecordOutcome {
     /// not in progress, just unknowable. Distinct from Pending so a past read
     /// does not borrow the in-progress glyph.
     Unknown,
-    /// Did not run: a hook or the user refused the call, or the turn ended
-    /// before it. Not a failed execution, so it is not counted as one.
+    /// A policy hook blocked the call or the work before it ran. Not a failed
+    /// execution, so it is not counted as one; the transcript chip reads
+    /// blocked for the same call.
+    Blocked,
+    /// The user declined the call on its approval card.
+    Refused,
+    /// The call never ran for another reason, such as the turn ending first,
+    /// or the turn itself was stopped.
     Stopped,
 }
 
@@ -451,7 +457,8 @@ impl RecordOutcome {
             Self::Failed => set.gate_blocked(),
             Self::Pending => "-",
             Self::Unknown => "?",
-            Self::Stopped => set.warning_marker(),
+            Self::Blocked | Self::Refused => set.warning_marker(),
+            Self::Stopped => "-",
         }
     }
 }

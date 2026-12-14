@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use houyicoder_context::{HookVerdictKind, SessionEvent, SessionLogEntry};
+use houyicoder_context::{HookEventKind, HookVerdictKind, SessionEvent, SessionLogEntry};
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, TrajectoryRecord, TrajectoryRecordKind, TrajectoryTurn,
@@ -209,19 +209,23 @@ pub(in crate::trajectory) fn apply_turn_content(
             push_memory_recall(builder, keys, *bytes, ev.ts)
         }
         SessionEvent::HookSignal {
-            verdict,
-            reason,
+            event: HookEventKind::PreToolUse,
+            verdict: HookVerdictKind::Deny,
             hook_name,
-            tool_name,
+            tool_name: Some(_),
             ..
-        } => apply_hook_signal(
-            builder,
+        } => {
+            // The call's own result row says it was blocked and why; the
+            // hook that blocked it joins that row rather than adding one.
+            builder.touch(ev.ts);
+            builder.pending_block = Some(hook_name.clone());
+        }
+        SessionEvent::HookSignal {
             verdict,
             reason,
             hook_name,
-            tool_name.as_deref(),
-            ev.ts,
-        ),
+            ..
+        } => apply_hook_signal(builder, verdict, reason, hook_name, ev.ts),
         SessionEvent::TurnAborted { reason } => {
             builder.success = false;
             builder.set_step_active(false);
@@ -277,23 +281,22 @@ fn push_memory_recall(builder: &mut TurnBuilder, keys: &[String], bytes: u32, ts
 
 /// Fold a hook verdict into the turn.
 ///
-/// A bare Allow is derivable from absence and carries no signal. A Deny that
-/// names a tool blocked that call, and the call's own row is drawn as
-/// stopped, so the verdict stays a neutral hook record carrying the reason
-/// rather than a second stopped row for the same block. A Deny on anything
-/// else stops the turn's work and is drawn as a stopped error row. Every
-/// other verdict is a control-flow signal that did not fail.
+/// A bare Allow is derivable from absence and carries no signal. A Deny
+/// blocks work and is drawn as a blocked error row; a Deny before a tool call
+/// is folded into that call's row instead, before this is reached. Every
+/// other verdict is a control-flow signal that did not fail, an observation,
+/// an injection, or a request for the user, so it becomes a neutral hook
+/// record.
 fn apply_hook_signal(
     builder: &mut TurnBuilder,
     verdict: &HookVerdictKind,
     reason: &str,
     hook_name: &str,
-    tool_name: Option<&str>,
     ts: u64,
 ) {
-    let kind = match (verdict, tool_name) {
-        (HookVerdictKind::Allow, _) => return,
-        (HookVerdictKind::Deny, None) => TrajectoryRecordKind::Error,
+    let kind = match verdict {
+        HookVerdictKind::Allow => return,
+        HookVerdictKind::Deny => TrajectoryRecordKind::Error,
         _ => TrajectoryRecordKind::Hook,
     };
     let name = if hook_name.is_empty() {

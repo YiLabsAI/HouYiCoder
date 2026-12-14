@@ -2,7 +2,7 @@
 //! that exceed a single viewport.
 //!
 //! Every count shown here is derived from the same per-row facts the turn row
-//! sums: a row's failures, whether it was stopped, and its duration against
+//! sums: a row's failures, whether a hook blocked it, and its duration against
 //! the turn's slow threshold. The fails figure on a turn row and the fails
 //! filter of its detail are therefore one number.
 
@@ -36,8 +36,8 @@ pub(crate) struct TurnFacts {
     pub failures: usize,
     /// Rows that carry at least one failure.
     pub failed_rows: usize,
-    /// Rows that did not run.
-    pub stopped_rows: usize,
+    /// Rows a policy hook blocked.
+    pub blocked_rows: usize,
     /// Rows at or above the slow threshold.
     pub slow_rows: usize,
 }
@@ -50,21 +50,21 @@ impl TurnFacts {
             slow_ms,
             failures: 0,
             failed_rows: 0,
-            stopped_rows: 0,
+            blocked_rows: 0,
             slow_rows: 0,
         };
         for record in records {
             facts.failures += record.failures;
             facts.failed_rows += usize::from(record.failures > 0);
-            facts.stopped_rows += usize::from(record.outcome == RecordOutcome::Stopped);
+            facts.blocked_rows += usize::from(record.outcome == RecordOutcome::Blocked);
             facts.slow_rows += usize::from(is_slow(record, slow_ms));
         }
         facts
     }
 
-    /// Whether any row is worth an issue jump: a failure or a stopped call.
+    /// Whether any row is worth an issue jump: a failure or a blocked call.
     fn has_issues(&self) -> bool {
-        self.failed_rows > 0 || self.stopped_rows > 0
+        self.failed_rows > 0 || self.blocked_rows > 0
     }
 }
 
@@ -73,14 +73,14 @@ fn matches(record: &TrajectoryRecord, filter: RecordFilter, facts: &TurnFacts) -
     match filter {
         RecordFilter::All => true,
         RecordFilter::Failed => record.failures > 0,
-        RecordFilter::Stopped => record.outcome == RecordOutcome::Stopped,
+        RecordFilter::Blocked => record.outcome == RecordOutcome::Blocked,
         RecordFilter::Slow => is_slow(record, facts.slow_ms),
     }
 }
 
 /// Whether a row is an issue a Left/Right jump stops at.
 fn is_issue(record: &TrajectoryRecord) -> bool {
-    record.failures > 0 || record.outcome == RecordOutcome::Stopped
+    record.failures > 0 || record.outcome == RecordOutcome::Blocked
 }
 
 fn is_slow(record: &TrajectoryRecord, slow_ms: u64) -> bool {
@@ -133,8 +133,8 @@ fn available_filters(facts: &TurnFacts) -> Vec<RecordFilter> {
     if facts.failed_rows > 0 {
         out.push(RecordFilter::Failed);
     }
-    if facts.stopped_rows > 0 {
-        out.push(RecordFilter::Stopped);
+    if facts.blocked_rows > 0 {
+        out.push(RecordFilter::Blocked);
     }
     if facts.slow_rows > 0 {
         out.push(RecordFilter::Slow);
@@ -222,7 +222,7 @@ pub(crate) fn jump_anomaly(
 }
 
 /// The filter labels on the left and the selected row's position on the
-/// right, e.g. "  [all 3,032] · fails 60 · stopped 23 · slow 128   45 / 3,032".
+/// right, e.g. "  [all 3,032] · fails 60 · blocked 23 · slow 145   45 / 3,032".
 ///
 /// The fails label counts failures, the figure the turn row states; the
 /// position counts rows in the active filter, so it moves by one per Up/Down.
@@ -246,10 +246,10 @@ pub(crate) fn filter_status_line(
             Color::Red,
         ));
     }
-    if facts.stopped_rows > 0 {
+    if facts.blocked_rows > 0 {
         labels.push((
-            RecordFilter::Stopped,
-            format!("stopped {}", format_count(facts.stopped_rows)),
+            RecordFilter::Blocked,
+            format!("blocked {}", format_count(facts.blocked_rows)),
             Color::Yellow,
         ));
     }
@@ -297,7 +297,7 @@ pub(crate) fn filter_status_line(
         let active_label = match active {
             RecordFilter::All => "[all]",
             RecordFilter::Failed => "[fails]",
-            RecordFilter::Stopped => "[stopped]",
+            RecordFilter::Blocked => "[blocked]",
             RecordFilter::Slow => "[slow]",
         };
         let label_w = UnicodeWidthStr::width(active_label);
@@ -320,7 +320,7 @@ pub(crate) fn filter_status_line(
 struct Bucket {
     longest_ms: u64,
     failed: bool,
-    stopped: bool,
+    blocked: bool,
     compacted: bool,
     slow: bool,
     in_view: bool,
@@ -331,9 +331,10 @@ struct Bucket {
 ///
 /// Each column folds a run of rows. Its height is the longest row in the run
 /// on a square-root scale, so the expensive calls stand out as peaks; its colour is the
-/// most urgent fact in the run (a failure, then a stopped call, then a
-/// compaction, then a slow row), so one failure among many rows is never
-/// averaged away. The columns whose rows are on screen share a background, and
+/// most telling fact in the run (a compaction, then a failure, then a blocked
+/// call, then a slow row), so a fact that is rare in the turn is never
+/// averaged away; a turn compacts a few times, so its boundaries outrank the
+/// failures around them. The columns whose rows are on screen share a background, and
 /// the column holding the selected row is drawn inverted, so a jump shows on
 /// the overview as well as in the list.
 pub(crate) fn overview_line(
@@ -355,7 +356,7 @@ pub(crate) fn overview_line(
         let b = &mut buckets[bucket_of(index)];
         b.longest_ms = b.longest_ms.max(record.duration_ms);
         b.failed |= record.failures > 0;
-        b.stopped |= record.outcome == RecordOutcome::Stopped;
+        b.blocked |= record.outcome == RecordOutcome::Blocked;
         b.compacted |= record.kind == TrajectoryRecordKind::Compaction;
         b.slow |= is_slow(record, facts.slow_ms);
     }
@@ -382,12 +383,12 @@ pub(crate) fn overview_line(
             0
         }
         .clamp(1, 8);
-        let fg = if bucket.failed {
-            Color::Red
-        } else if bucket.stopped {
-            Color::Yellow
-        } else if bucket.compacted {
+        let fg = if bucket.compacted {
             Color::Magenta
+        } else if bucket.failed {
+            Color::Red
+        } else if bucket.blocked {
+            Color::Yellow
         } else if bucket.slow {
             Color::White
         } else {

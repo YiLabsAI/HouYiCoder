@@ -620,13 +620,17 @@ fn test_narrow_hides_overview() {
 }
 
 /// The overview marks the selected row's column inverted and the on-screen
-/// columns with a shared background, and keeps a single failure red.
+/// columns with a shared background, keeps a compaction visible beside a
+/// failure, and keeps a single failure red.
 #[test]
 fn test_overview_marks_selection() {
     let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 50];
     records[1].outcome = RecordOutcome::Failed;
     records[1].failures = 1;
     records[40].duration_ms = 90_000;
+    records[0].kind = TrajectoryRecordKind::Compaction;
+    records[20].outcome = RecordOutcome::Failed;
+    records[20].failures = 1;
     let facts = TurnFacts::of(&records);
     let on_screen: Vec<usize> = (25..35).collect();
     let heat = filter::overview_line(&records, &facts, &on_screen, Some(30), 40).expect("overview");
@@ -642,7 +646,16 @@ fn test_overview_marks_selection() {
             .any(|c| c.style.bg == Some(Color::Indexed(236))),
         "the on-screen columns share a background"
     );
-    assert_eq!(cells[0].style.fg, Some(Color::Red), "the failure is red");
+    assert_eq!(
+        cells[0].style.fg,
+        Some(Color::Magenta),
+        "a compaction outranks the failure beside it"
+    );
+    assert_eq!(
+        cells[20 * 36 / 50].style.fg,
+        Some(Color::Red),
+        "a failure is red"
+    );
     let peak = cells[40 * 36 / 50].content.clone();
     let base = cells[10].content.clone();
     assert_ne!(peak, base, "the 90s call stands out as a peak");
@@ -657,7 +670,7 @@ fn test_status_fails_match_row() {
     tool.failures = 1;
     tool.outcome = RecordOutcome::Failed;
     let mut blocked = record_of(TrajectoryRecordKind::Tool, Some("bash"));
-    blocked.outcome = RecordOutcome::Stopped;
+    blocked.outcome = RecordOutcome::Blocked;
     let mut records = vec![record_of(TrajectoryRecordKind::Model, None); 20];
     records.extend([agent, tool, blocked]);
     let facts = TurnFacts::of(&records);
@@ -666,11 +679,11 @@ fn test_status_fails_match_row() {
         "the fails figure sums the rows' failures"
     );
     assert_eq!(facts.failed_rows, 2);
-    assert_eq!(facts.stopped_rows, 1);
+    assert_eq!(facts.blocked_rows, 1);
     let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 0, 23, 120);
     let text = lines_text(from_ref(&bar));
     assert!(text.contains("fails 21"), "{text:?}");
-    assert!(text.contains("stopped 1"), "{text:?}");
+    assert!(text.contains("blocked 1"), "{text:?}");
     assert!(
         !text.contains("slow"),
         "instant rows are not slow: {text:?}"
@@ -700,4 +713,84 @@ fn test_empty_filter_reports_zero() {
     let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 5, 0, 6);
     let rendered = lines_text(from_ref(&bar));
     assert_eq!(rendered, "0 / 0");
+}
+
+/// A hook-blocked row reads like the label that counts it: the blocked label
+/// and the row's summary share yellow, the filter keeps exactly those rows,
+/// a declined call is yellow too but not counted, and a call cut off by the
+/// turn's end stays plain.
+#[test]
+fn test_blocked_rows_match_label() {
+    let mut records = vec![record_of(TrajectoryRecordKind::Tool, Some("bash")); 60];
+    for (i, r) in records.iter_mut().enumerate() {
+        r.summary = format!("row {i}");
+    }
+    records[5].outcome = RecordOutcome::Blocked;
+    records[30].outcome = RecordOutcome::Blocked;
+    records[10].outcome = RecordOutcome::Refused;
+    records[12].outcome = RecordOutcome::Stopped;
+    records[20].outcome = RecordOutcome::Failed;
+    records[20].failures = 1;
+    let facts = TurnFacts::of(&records);
+    assert_eq!(facts.blocked_rows, 2);
+    let (first, _) = filter::cycle_filter(&records, RecordFilter::All, 0, true);
+    let (second, cursor) = filter::cycle_filter(&records, first, 0, true);
+    assert_eq!(
+        (first, second),
+        (RecordFilter::Failed, RecordFilter::Blocked)
+    );
+    assert_eq!(
+        filter::visible_indices(&records, second, &facts),
+        vec![5, 30]
+    );
+    assert_eq!(
+        cursor, 1,
+        "anchored on the first blocked row after the failure"
+    );
+
+    let mut turn = turn(1, "blocked");
+    turn.duration_ms = 1_000;
+    let detail = detail_of_all(records);
+    let app = app();
+    let (header, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 12, Rect::new(0, 0, 120, 40), &app);
+    let label = header
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .find(|s| s.content.contains("blocked 2"))
+        .expect("the blocked label");
+    assert_eq!(label.style.fg, Some(Color::Yellow));
+    let row_span = |row: &str| {
+        body.iter()
+            .flat_map(|l| l.spans.iter())
+            .find(|s| s.content.trim() == row)
+            .map(|s| s.style.fg)
+    };
+    assert_eq!(
+        row_span("row 5"),
+        Some(Some(Color::Yellow)),
+        "blocked reads yellow"
+    );
+    assert_eq!(
+        row_span("row 10"),
+        Some(Some(Color::Yellow)),
+        "declined reads yellow"
+    );
+    assert_eq!(
+        row_span("row 20"),
+        Some(Some(Color::Red)),
+        "failed reads red"
+    );
+    assert_eq!(
+        row_span("row 12"),
+        Some(Some(Color::White)),
+        "cut off stays plain"
+    );
+    let set = detect_glyph_set();
+    assert_eq!(RecordOutcome::Blocked.glyph(), set.warning_marker());
+    assert_eq!(RecordOutcome::Stopped.glyph(), "-");
+
+    let narrow =
+        filter::filter_status_line(&detail.records, &facts, RecordFilter::Blocked, 0, 2, 20);
+    assert!(lines_text(from_ref(&narrow)).starts_with("[blocked]"));
 }

@@ -11,8 +11,6 @@ use super::view::{bracket_text, preview};
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
-use houyicoder_protocol::tool::tool_result_not_run;
-use houyicoder_tui::result_body::extract_body;
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, RecordOutcome, StorageRead, TrajectoryRecord, TrajectoryRecordKind,
@@ -24,6 +22,7 @@ pub(super) mod agents;
 pub(super) mod dispatch;
 mod model;
 pub(super) mod storage;
+mod tools;
 
 use storage::AssemblyFacts;
 
@@ -107,6 +106,9 @@ pub(super) struct TurnBuilder {
     open_model: Option<usize>,
     /// A compaction awaiting its Summary record, paired with whether it ran in-step.
     pub(super) pending_compaction: Option<(CompactedBoundary, bool)>,
+    /// The hook that just denied a tool call before it ran, carried to that
+    /// call's row so one blocked call is one row naming who blocked it.
+    pub(super) pending_block: Option<String>,
     /// Tool calls awaiting their result, keyed by call id.
     open_tools: HashMap<String, usize>,
     /// Delegations awaiting their return, keyed by child session id.
@@ -170,6 +172,7 @@ impl TurnBuilder {
             success: true,
             open_model: None,
             pending_compaction: None,
+            pending_block: None,
             open_tools: HashMap::new(),
             open_agents: HashMap::new(),
             block_forms: HashMap::new(),
@@ -250,6 +253,7 @@ impl TurnBuilder {
         self.success = true;
         self.open_model = None;
         self.pending_compaction = None;
+        self.pending_block = None;
         self.open_tools.clear();
         self.open_agents.clear();
         self.block_forms.clear();
@@ -335,8 +339,8 @@ impl TurnBuilder {
         ts: u64,
     ) -> TrajectoryRecord {
         // Context, memory, and compaction rows are facts that already
-        // happened; an error row marks a call a hook blocked or a turn that
-        // was stopped, which is not a failed execution. A tool, agent, or model
+        // happened; an error row marks a turn that was stopped, or, through
+        // the hook path, work a hook blocked. Neither is a failed execution. A tool, agent, or model
         // call is only pending until its completion lands.
         let outcome = match kind {
             TrajectoryRecordKind::Error => RecordOutcome::Stopped,
@@ -393,129 +397,6 @@ impl TurnBuilder {
         }
     }
 
-    /// Open a tool record. The matching result completes this same record, so
-    /// one tool call is one row from call to result.
-    fn begin_tool(&mut self, call_id: &str, tool: &str, input: &serde_json::Value, ts: u64) {
-        self.touch(ts);
-        self.tool_count += 1;
-        let ordinal = self.tool_count;
-        let index = self.push(self.record(
-            TrajectoryRecordKind::Tool,
-            Some(tool.to_string()),
-            format!("{tool}({})", preview(&input.to_string())),
-            ts,
-        ));
-        self.records[index].ordinal = ordinal as u32;
-        if self.mode == FoldMode::Records {
-            self.records[index].input = Some(input.to_string());
-        }
-        self.open_tools.insert(call_id.to_string(), index);
-    }
-
-    fn finish_tool(
-        &mut self,
-        call_id: &str,
-        output: &serde_json::Value,
-        duration_ms: u64,
-        failed: bool,
-        ts: u64,
-    ) {
-        self.touch(ts);
-        // Format the tool output the same way the transcript does — a failed
-        // command shows its exit code and stderr, an edit shows its diff
-        // summary. One rendering path for tool results, not two that drift.
-        let body = extract_body(&output.to_string());
-        let index = match self.open_tools.remove(call_id) {
-            Some(index) => index,
-            // A result whose call sits outside the loaded window: show the
-            // result on its own row rather than dropping it silently.
-            None => {
-                self.tool_count += 1;
-                self.push(self.record(TrajectoryRecordKind::Tool, None, preview(&body), ts))
-            }
-        };
-        let record = &mut self.records[index];
-        record.summary = preview(&body);
-        if self.mode == FoldMode::Records {
-            record.output = Some(body);
-        }
-        record.duration_ms = duration_ms;
-        // A call the runner answered without running it, because a hook or the
-        // user refused it or the turn ended first, neither failed nor
-        // succeeded: it was stopped.
-        record.outcome = if failed {
-            RecordOutcome::Failed
-        } else if tool_result_not_run(output) {
-            RecordOutcome::Stopped
-        } else {
-            RecordOutcome::Ok
-        };
-        if failed {
-            self.tool_fail += 1;
-            record.failures = 1;
-        }
-        // What the store kept of this result travels with the row even though
-        // the bounded text reads as the whole answer, and the block each
-        // stream lives in is what a later read names.
-        if let Some(stored) = storage::of_result(call_id, output) {
-            self.records[index].storage = Some(stored.fact);
-            self.stored_results.push((index, call_id.to_string()));
-            for (result_id, hash) in stored.streams {
-                self.stream_blocks.insert(result_id, hash);
-            }
-        }
-        self.note_span_end(index);
-    }
-
-    /// Drop the record a delegation's trigger call opened.
-    /// Count a delegation's tool call, whose row is its Agent record.
-    pub(super) fn count_delegation_call(&mut self, ts: u64) {
-        self.touch(ts);
-        self.tool_count += 1;
-    }
-
-    pub(super) fn drop_tool(&mut self, call_id: &str) -> bool {
-        let Some(index) = self.open_tools.remove(call_id) else {
-            return false;
-        };
-        self.records.remove(index);
-        if !self.record_spans.is_empty() {
-            self.record_spans.remove(index);
-        }
-        // The delegation's Agent record stands for this call, so the call
-        // stays counted: the session header counts every call the model made.
-        // The records after it move down, so the indices held for the calls
-        // still open move with them.
-        for other in self.open_tools.values_mut() {
-            if *other > index {
-                *other -= 1;
-            }
-        }
-        for other in self.open_agents.values_mut() {
-            if *other > index {
-                *other -= 1;
-            }
-        }
-        self.stored_results.retain(|(other, _)| *other != index);
-        for (other, _) in &mut self.stored_results {
-            if *other > index {
-                *other -= 1;
-            }
-        }
-        self.stored_reads.retain(|(other, _)| *other != index);
-        for (other, _) in &mut self.stored_reads {
-            if *other > index {
-                *other -= 1;
-            }
-        }
-        if let Some(open) = self.open_model.as_mut()
-            && *open > index
-        {
-            *open -= 1;
-        }
-        true
-    }
-
     /// Set a record's input, when this fold keeps the record bodies.
     pub(super) fn set_input(&mut self, index: usize, text: String) {
         if self.mode == FoldMode::Records {
@@ -542,6 +423,9 @@ impl TurnBuilder {
     ) {
         self.touch(ts);
         let mut record = self.record(kind, name, summary, ts);
+        if kind == TrajectoryRecordKind::Error {
+            record.outcome = RecordOutcome::Blocked;
+        }
         if self.mode == FoldMode::Records {
             record.output = Some(full.to_string());
         }
@@ -572,6 +456,9 @@ impl TurnBuilder {
     /// drill body, while only an in-step fold is numbered among the turn's folds
     /// so the timeline agrees with the row's compact count.
     pub(super) fn push_compaction_record(&mut self, text: &str, ts: u64) {
+        // The pass runs between the last logged event and its boundary, and
+        // nothing else is logged while it runs, so that gap is its duration.
+        let started = self.last_ts;
         self.touch(ts);
         let pending = self.pending_compaction.take();
         let bracket = pending
@@ -589,6 +476,10 @@ impl TurnBuilder {
         if pending.as_ref().is_some_and(|(_, in_step)| *in_step) {
             self.compaction_count += 1;
             record.ordinal = self.compaction_count;
+        }
+        if pending.is_some() && self.first_ts.is_some_and(|first| first <= started) {
+            record.start_ms = self.offset(started);
+            record.duration_ms = ts.saturating_sub(started);
         }
         if self.mode == FoldMode::Records {
             record.output = Some(match (&pending, &bracket) {

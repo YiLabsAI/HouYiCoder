@@ -85,9 +85,12 @@ impl TurnBuilder {
         record.failures = failures;
         self.tool_count = self.tool_count.saturating_add(stats.calls as usize);
         self.tool_fail = self.tool_fail.saturating_add(failures);
+        // The mark states how the run ended; failures inside a run that
+        // completed are counted and named in the summary, not drawn as a
+        // failed run.
         record.outcome = match status {
             "" => RecordOutcome::Pending,
-            _ if run_failed || stats.failures > 0 => RecordOutcome::Failed,
+            _ if run_failed => RecordOutcome::Failed,
             _ => RecordOutcome::Ok,
         };
         // A child's usage also accumulates into the turn's own tokens, so the

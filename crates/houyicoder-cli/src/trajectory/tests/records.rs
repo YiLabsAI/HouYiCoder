@@ -462,8 +462,8 @@ fn test_hook_verdict_neutral() {
     assert_eq!(denied.kind, TrajectoryRecordKind::Error);
     assert_eq!(
         denied.outcome,
-        RecordOutcome::Stopped,
-        "a denial stops work; it is not a failed execution"
+        RecordOutcome::Blocked,
+        "a denial blocks work; it is not a failed execution"
     );
     assert_eq!(denied.failures, 0);
 }

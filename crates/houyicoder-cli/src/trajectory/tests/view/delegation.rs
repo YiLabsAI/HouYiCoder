@@ -5,6 +5,7 @@
 use super::super::paging::{disk_reader_at, pump};
 use super::*;
 use futures::executor::block_on;
+use houyicoder_context::{HookEventKind, HookVerdictKind};
 use std::fs::remove_dir_all;
 
 /// One measured child return carrying the given cumulative totals.
@@ -121,12 +122,11 @@ fn test_per_turn_child_delta() {
     );
 }
 
-/// The session header, the turn row, and the turn's detail state one count of
-/// calls and one count of failures. The delegation's own call counts once, its
-/// failed run counts once on top of the child's failures, its launch result is
-/// not counted again, and a call a hook refused is stopped rather than failed.
-#[test]
-fn test_counts_agree_across_levels() {
+/// One turn holding a failed call, a hook-blocked call, a declined call, a
+/// call the turn's end cut off, a delegation whose run timed out after five
+/// child calls, two of them failed, and one that completed after three child
+/// calls, one of them failed.
+fn mixed_turn_events() -> Vec<SessionLogEntry> {
     let call = |ts, id: &str, tool: &str| {
         ev(
             ts,
@@ -147,7 +147,7 @@ fn test_counts_agree_across_levels() {
             },
         )
     };
-    let events = vec![
+    vec![
         ev(10, SessionEvent::UserInput { text: "go".into() }),
         call(20, "c1", "bash"),
         result(
@@ -156,11 +156,38 @@ fn test_counts_agree_across_levels() {
             serde_json::json!({"error": "exit 1", "exit_code": 1}),
         ),
         call(40, "c2", "bash"),
+        ev(
+            45,
+            SessionEvent::HookSignal {
+                event: HookEventKind::PreToolUse,
+                verdict: HookVerdictKind::Deny,
+                error: None,
+                reason: "use the edit tool".into(),
+                hook_name: "PreToolUse:edit-guard".into(),
+                tool_name: Some("bash".into()),
+                triggered_event: None,
+                turn: None,
+                call_in_turn: None,
+            },
+        ),
         result(
             50,
             "c2",
             serde_json::json!({"error": "blocked by hook", "not_run": true,
                 "refused": {"by": "hook", "verdict": "deny"}}),
+        ),
+        call(52, "c4", "bash"),
+        result(
+            54,
+            "c4",
+            serde_json::json!({"error": "declined", "not_run": true,
+                "refused": {"by": "user", "verdict": "deny"}}),
+        ),
+        call(56, "c5", "bash"),
+        result(
+            58,
+            "c5",
+            serde_json::json!({"error": "turn ended", "not_run": true}),
         ),
         call(60, "c3", "agent"),
         ev(
@@ -177,7 +204,30 @@ fn test_counts_agree_across_levels() {
         ),
         result(80, "c3", serde_json::json!({"error": "launch report"})),
         return_with(90, "child", "timed_out", 5, 2),
-    ];
+        call(100, "c6", "agent"),
+        ev(
+            110,
+            SessionEvent::SubagentSpawn {
+                child_session_id: "helper".into(),
+                subagent_type: "worker".into(),
+                prompt_summary: "check".into(),
+                isolation: String::new(),
+                policy: String::new(),
+                trigger_source: "model:c6".into(),
+                run_in_background: false,
+            },
+        ),
+        return_with(120, "helper", "completed", 3, 1),
+    ]
+}
+
+/// The session header, the turn row, and the turn's detail state one count of
+/// calls and one count of failures. The delegation's own call counts once, its
+/// failed run counts once on top of the child's failures, its launch result is
+/// not counted again, and a call a hook refused is blocked rather than failed.
+#[test]
+fn test_counts_agree_across_levels() {
+    let events = mixed_turn_events();
     let view = build_view(&events, "test", 0);
     let turn = match &view.rows[0] {
         TrajectoryRow::Turn(t) => t.clone(),
@@ -185,13 +235,13 @@ fn test_counts_agree_across_levels() {
     };
     assert_eq!(
         turn.tool_count,
-        3 + 5,
-        "three calls of the turn and five of the child"
+        6 + 5 + 3,
+        "six calls of the turn and eight of its children"
     );
     assert_eq!(
         turn.tool_fail,
-        1 + 2 + 1,
-        "a failed call, two child failures, a failed run"
+        1 + 2 + 1 + 1,
+        "a failed call, three child failures, a failed run"
     );
     assert_eq!(
         view.tool_calls, turn.tool_count,
@@ -204,12 +254,45 @@ fn test_counts_agree_across_levels() {
     let records = records_of(&events, 1);
     let failures: usize = records.iter().map(|r| r.failures).sum();
     assert_eq!(failures, turn.tool_fail, "the detail sums to the row");
-    let stopped: Vec<_> = records
+    let blocked: Vec<_> = records
         .iter()
-        .filter(|r| r.outcome == RecordOutcome::Stopped)
+        .filter(|r| r.outcome == RecordOutcome::Blocked)
         .collect();
-    assert_eq!(stopped.len(), 1, "the refused call is stopped");
-    assert_eq!(stopped[0].failures, 0, "and is not a failure");
+    assert_eq!(blocked.len(), 1, "the call the hook refused is blocked");
+    assert_eq!(blocked[0].failures, 0, "and is not a failure");
+    let outcome_of = |summary: &str| {
+        records
+            .iter()
+            .find(|r| r.summary.contains(summary))
+            .map(|r| r.outcome)
+    };
+    assert_eq!(outcome_of("declined"), Some(RecordOutcome::Refused));
+    assert!(
+        blocked[0]
+            .output
+            .as_deref()
+            .is_some_and(|o| o.starts_with("blocked by PreToolUse:edit-guard")),
+        "the blocked row names the hook: {:?}",
+        blocked[0].output
+    );
+    assert!(
+        records.iter().all(|r| !matches!(
+            r.kind,
+            TrajectoryRecordKind::Hook | TrajectoryRecordKind::Error
+        )),
+        "one blocked call is one row"
+    );
+    let helper = records
+        .iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Agent && r.summary.starts_with("check"))
+        .expect("the completed delegation");
+    assert_eq!(
+        helper.outcome,
+        RecordOutcome::Ok,
+        "a completed run is not drawn failed"
+    );
+    assert_eq!(helper.failures, 1, "its child failure is still counted");
+    assert_eq!(outcome_of("turn ended"), Some(RecordOutcome::Stopped));
 
     // The paged header reads the session summary rather than the resident
     // fold, and states the same two figures.
