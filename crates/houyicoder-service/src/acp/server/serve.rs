@@ -108,6 +108,10 @@ impl AcpServer {
                 // that races a run's start still reaches it.
                 if notif.method == "session/cancel" {
                     self.runner.abort();
+                } else if notif.method == "session/inject" {
+                    // A steering input queued between turns: the next prompt
+                    // drains it as a mid-turn input before its first turn ends.
+                    self.enqueue_steering(&notif);
                 }
                 self.adapter.handle_notification(&notif).await;
             }

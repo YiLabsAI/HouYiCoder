@@ -12,7 +12,9 @@
 //! per pending ask, reads one response back, appends the verdict audit, resumes,
 //! and loops. Only a final outcome replies to the original session/prompt id.
 //! A session/cancel notification aborts the runner whether it arrives during
-//! the run, while a permission card is pending, or between turns.
+//! the run, while a permission card is pending, or between turns. A
+//! protocol-level $/cancel_request notification naming the running prompt does
+//! the same; one naming any other id is recognised and ignored.
 
 use std::collections::HashSet;
 use std::future::{Future, pending};
@@ -106,6 +108,11 @@ pub struct AcpServer {
     /// only fires when the run is paused on an ask, so an idle cancel is a
     /// no-op on the flag.)
     cancel_requested: AtomicBool,
+    /// The request id of the prompt running on this session, if any. A
+    /// protocol-level $/cancel_request names its target; matching this id keeps
+    /// a cancel aimed at a finished or unrelated request from aborting the live
+    /// turn. None while the connection is idle.
+    active_prompt: Option<AcpRequestId>,
     /// True when the client negotiated _meta.acpx at initialize, so notices
     /// and other extension notifications ride the acpx channel beside the
     /// standard session/update stream.
@@ -157,6 +164,7 @@ impl AcpServer {
             completed_calls: HashSet::new(),
             model_options: Vec::new(),
             cancel_requested: AtomicBool::new(false),
+            active_prompt: None,
             client_acpx: false,
             subagent: None,
             client_fs_rx: None,
@@ -219,13 +227,27 @@ impl AcpServer {
         self
     }
 
+    /// Run one session/prompt with the active-prompt marker set for its whole
+    /// duration, so a protocol-level $/cancel_request naming this prompt is
+    /// recognised while it runs. The marker clears on every exit path.
+    async fn handle_prompt(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        req: &AcpRequest,
+    ) -> Result<(), ProtocolError> {
+        self.active_prompt = Some(req.id.clone());
+        let result = self.run_prompt(io, req).await;
+        self.active_prompt = None;
+        result
+    }
+
     /// Drive one session/prompt request through the runner. The run streams
     /// its turn events as session/update notifications; on Interruption the
     /// server sends a session/request_permission reverse request per pending
     /// ask, reads the response, appends the verdict audit, and resumes. Only a
     /// final outcome replies to the original request id with a PromptResponse.
     #[expect(clippy::too_many_lines, reason = "long by design, kept whole")]
-    async fn handle_prompt(
+    async fn run_prompt(
         &mut self,
         io: &mut AcpDuplexPump,
         req: &AcpRequest,
@@ -529,6 +551,26 @@ impl AcpServer {
                 self.cancel_requested.store(true, Ordering::Relaxed);
                 Ok(true)
             }
+            // A protocol-level cancel naming the running prompt ends the turn
+            // the way a session/cancel does. A cancel for any other id is not
+            // this turn's: the live run is left untouched.
+            InboundFrame::Notification(notif) if self.cancel_request_targets_prompt(notif) => {
+                self.runner.abort();
+                self.cancel_requested.store(true, Ordering::Relaxed);
+                Ok(true)
+            }
+            // A cancel aimed at some other request is still a legal frame the
+            // client may send mid-turn; recognise and ignore it rather than
+            // treating the connection as out of protocol.
+            InboundFrame::Notification(notif) if notif.method == "$/cancel_request" => Ok(true),
+            // Steering while a turn is live: the client sends new user text
+            // that must join the run at its next turn boundary rather than
+            // start a parallel run. Enqueue it so the engine drains it as a
+            // mid-turn input the way the host's own queue does.
+            InboundFrame::Notification(notif) if notif.method == "session/inject" => {
+                self.enqueue_steering(notif);
+                Ok(true)
+            }
             InboundFrame::Request(req) => match req.method.as_str() {
                 "session/set_mode" => {
                     self.handle_set_mode(io, req).await?;
@@ -606,6 +648,7 @@ mod commands;
 mod config;
 mod editor_fs_serve;
 mod load_session;
+mod mid_turn;
 mod permission;
 mod progress;
 mod prompt;

@@ -153,6 +153,18 @@ impl AcpServer {
                         io.forget_response(ask_id);
                         return Ok(None);
                     }
+                    // A protocol-level cancel naming the running prompt ends the
+                    // turn the way a session/cancel does, so the card never
+                    // outlives the cancel. A cancel for another id is left to
+                    // the general frame route.
+                    Some(InboundFrame::Notification(notif))
+                        if self.cancel_request_targets_prompt(&notif) =>
+                    {
+                        self.runner.abort();
+                        self.cancel_requested.store(true, Ordering::Relaxed);
+                        io.forget_response(ask_id);
+                        return Ok(None);
+                    }
                     Some(InboundFrame::Unparseable(line)) => {
                         tracing::warn!(bytes = line.len(), "inbound frame did not parse");
                         let resp = AcpResponse::err(

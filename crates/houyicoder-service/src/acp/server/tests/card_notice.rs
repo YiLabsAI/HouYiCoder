@@ -281,3 +281,187 @@ async fn test_set_mode_during_permission() {
     drop(tx);
     handle.await.expect("join").expect("clean close");
 }
+
+/// User text injected with session/inject while a turn is live steers the
+/// run: it is enqueued and drained at the next turn boundary, so it reaches
+/// the model as a mid-turn input rather than starting a parallel run.
+#[tokio::test]
+async fn test_inject_steers_running_turn() {
+    let session = SessionId::new();
+    let events = TurnEvents::new();
+    let (runner, entered, release) = blocking_runner_live(&events);
+    let stream = events.subscribe();
+    let (handle, tx, mut rx) = spawn_server_events(runner, session, Some(stream), None);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+    let echo = recv(&mut rx).await;
+    assert!(echo.contains("user_message_chunk"), "prompt echo: {echo}");
+
+    // Enqueue steering text while the tool holds the run, then release the
+    // tool. The engine drains the queue at the turn boundary before the next
+    // model call and appends the text as a mid-turn input the stream reports.
+    let inject = AcpNotification::new(
+        "session/inject",
+        json!({ "sessionId": session.to_string(), "text": "also cover tests" }),
+    );
+    send(&tx, &inject).await;
+    // A following request that is answered proves the inject frame ahead of it
+    // was already read and enqueued, so the release below cannot outrun it.
+    let fence = AcpRequest::new(
+        9,
+        "session/set_mode",
+        json!({ "sessionId": session.to_string(), "modeId": "manual" }),
+    );
+    send(&tx, &fence).await;
+    let mut fenced = false;
+    while !fenced {
+        let line = recv(&mut rx).await;
+        if line.contains(r#""id":9"#) {
+            fenced = true;
+        }
+    }
+    let _ = release.send(());
+
+    let mut saw_steer = false;
+    loop {
+        let frame = recv(&mut rx).await;
+        if frame.contains("user_message_chunk") && frame.contains("also cover tests") {
+            saw_steer = true;
+        }
+        if frame.contains(r#""id":1"#) && frame.contains("stopReason") {
+            break;
+        }
+    }
+    assert!(saw_steer, "the injected text reached the transcript");
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A protocol-level cancel notification aborts the live run and carries no
+/// reply of its own; the prompt the run was serving settles on the cancelled
+/// stop reason.
+#[tokio::test]
+async fn test_cancel_request_aborts_turn() {
+    let session = SessionId::new();
+    let (runner, entered, _release_tx) = blocking_runner();
+    let (handle, tx, mut rx) = spawn_server(runner, session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+    let _echo = recv(&mut rx).await;
+
+    let cancel = AcpNotification::new("$/cancel_request", json!({ "requestId": 1 }));
+    send(&tx, &cancel).await;
+
+    // A $/cancel_request carries no reply of its own; the observable proof is
+    // that the prompt the run was serving now settles cancelled even though the
+    // blocking tool was never released.
+    let stop = loop {
+        let frame = recv(&mut rx).await;
+        if frame.contains(r#""id":1"#) && frame.contains("stopReason") {
+            let v: Value = serde_json::from_str(&frame).expect("json");
+            break v["result"]["stopReason"].as_str().map(str::to_string);
+        }
+    };
+    assert_eq!(
+        stop.as_deref(),
+        Some("cancelled"),
+        "the run settled cancelled"
+    );
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A $/cancel_request naming a foreign id during a plain running turn does not
+/// settle it: no prompt result arrives, and only a later cancel naming the real
+/// prompt id ends the turn.
+#[tokio::test]
+async fn test_cancel_foreign_keeps_turn() {
+    let session = SessionId::new();
+    let (runner, entered, _release_tx) = blocking_runner();
+    let (handle, tx, mut rx) = spawn_server(runner, session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+    let _echo = recv(&mut rx).await;
+
+    let foreign = AcpNotification::new("$/cancel_request", json!({ "requestId": 999 }));
+    send(&tx, &foreign).await;
+    assert!(
+        timeout(Duration::from_millis(100), recv_prompt_result(&mut rx, 1))
+            .await
+            .is_err(),
+        "a foreign-id cancel leaves the turn running"
+    );
+
+    let real = AcpNotification::new("$/cancel_request", json!({ "requestId": 1 }));
+    send(&tx, &real).await;
+    let result = recv_prompt_result(&mut rx, 1).await;
+    let resp: PromptResponse = serde_json::from_value(result).expect("typed prompt response");
+    assert_eq!(resp.stop_reason, StopReason::Cancelled);
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A $/cancel_request naming an id other than the running prompt leaves the
+/// live turn untouched: a permission card that is up stays up, so the verdict
+/// the client then sends still decides the run normally.
+#[tokio::test]
+async fn test_cancel_foreign_id_ignored() {
+    let session = SessionId::new();
+    let (handle, tx, mut rx) = spawn_server(guarded_runner(), session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    let ask = recv_ask(&mut rx).await;
+
+    let cancel = AcpNotification::new("$/cancel_request", json!({ "requestId": 999 }));
+    send(&tx, &cancel).await;
+    send(&tx, &allow_once(ask.id.clone())).await;
+
+    let result = recv_prompt_result(&mut rx, 1).await;
+    let resp: PromptResponse = serde_json::from_value(result).expect("typed prompt response");
+    assert_eq!(
+        resp.stop_reason,
+        StopReason::EndTurn,
+        "a cancel for another id does not end this turn"
+    );
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A $/cancel_request arriving while a permission card is up ends the turn
+/// cancelled and lets the card keep no verdict, the way a session/cancel does.
+#[tokio::test]
+async fn test_cancel_request_during_permission() {
+    let session = SessionId::new();
+    let runner = guarded_runner();
+    let inspector = runner.clone();
+    let (handle, tx, mut rx) = spawn_server(runner, session);
+
+    send(&tx, &prompt_request(session, 7)).await;
+    let _ask = recv_ask(&mut rx).await;
+    let cancel = AcpNotification::new("$/cancel_request", json!({ "requestId": 7 }));
+    send(&tx, &cancel).await;
+
+    let result = recv_prompt_result(&mut rx, 7).await;
+    let resp: PromptResponse = serde_json::from_value(result).expect("typed prompt response");
+    assert_eq!(resp.stop_reason, StopReason::Cancelled);
+
+    let approvals = inspector.store().trajectory_head(session).summary.approvals;
+    assert_eq!(approvals.cards, 1, "the card reached the client");
+    assert_eq!(approvals.unknown_outcome, 1, "and took no verdict");
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
