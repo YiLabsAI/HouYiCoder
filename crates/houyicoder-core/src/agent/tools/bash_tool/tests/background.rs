@@ -480,4 +480,8 @@ async fn test_active_spin_wait_refused() {
         !is_wait_spin_command("echo ok > out.txt"),
         "redirection writes are not spin waits"
     );
+    assert!(!is_wait_spin_command("sleep 2 && cargo test --lib"));
+    assert!(!is_wait_spin_command(
+        "for i in 1 2; do sleep 5; cargo test; done"
+    ));
 }

@@ -11,8 +11,10 @@ use houyicoder_api::spawn::{
 use houyicoder_async::PFut;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::frontend::tasks::{BackgroundTaskId, BackgroundTaskStatus};
+use std::future::pending;
 use std::sync::Arc;
 use std::sync::Mutex;
+use tokio::time::timeout;
 
 /// A spawn handle serving canned fleet answers and recording what the tools
 /// asked it to do, so the tests assert the tool's dispatch, not the runtime.
@@ -113,14 +115,16 @@ fn test_task_list_reports_fleet() {
 
 /// The output tool forwards the view's window and flags whether more text
 /// remains.
-#[test]
-fn test_task_output_reports_window() {
+#[tokio::test]
+async fn test_task_output_reports_window() {
     let (ctx, fleet) = fleet_ctx();
-    let out = pollster::block_on(TaskOutputTool.execute(
-        ctx,
-        json!({"task_id": fleet.child_id.clone(), "offset": 0, "limit": 4}),
-    ))
-    .unwrap();
+    let out = TaskOutputTool
+        .execute(
+            ctx,
+            json!({"task_id": fleet.child_id.clone(), "offset": 0, "limit": 4}),
+        )
+        .await
+        .unwrap();
     assert_eq!(out["status"], "completed");
     assert_eq!(out["output"], "answer");
     assert_eq!(out["total_chars"], 6);
@@ -648,4 +652,72 @@ fn test_stop_rejects_bad_id() {
         matches!(err, ToolError::InvalidInput(_)),
         "an id that is not a session is refused before the fleet stop: {err:?}"
     );
+}
+
+/// A fleet whose output read never answers, standing in for a child log read
+/// stalled on a slow backend.
+struct StalledFleet;
+
+impl SpawnHandle for StalledFleet {
+    fn spawn(
+        &self,
+        _ctx: &ToolCtx,
+        _args: SpawnArgs,
+    ) -> PFut<'_, Result<SpawnOutcome, SpawnFailure>> {
+        Box::pin(async { Err(SpawnFailure::Recursive) })
+    }
+    fn send_to_child_inbox(&self, _child_id: &str, _text: String) -> Result<(), String> {
+        Err("stalled".into())
+    }
+    fn child_output(
+        &self,
+        _parent: SessionId,
+        _child_id: &str,
+        _offset: usize,
+        _limit: usize,
+    ) -> PFut<'_, Result<ChildOutputView, String>> {
+        Box::pin(pending())
+    }
+}
+
+/// A blocking read honours its deadline and the turn's cancellation even while
+/// the child log read itself has not answered.
+#[tokio::test]
+async fn test_child_wait_honours_deadline() {
+    let child = SessionId::new().to_string();
+    let ctx = ToolCtx::new("c1")
+        .with_session(SessionId::new())
+        .with_spawn_handle(Arc::new(StalledFleet));
+    let started = Instant::now();
+    let err = TaskOutputTool
+        .execute(
+            ctx.clone(),
+            json!({"task_id": child, "block": true, "timeout_ms": 50}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("did not finish within 50 ms"),
+        "{err}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+
+    let cancel = CancellationToken::new();
+    let mut ctx = ctx;
+    ctx.cancel = Some(cancel.clone());
+    let read = tokio::spawn(TaskOutputTool.execute(
+        ctx,
+        json!({"task_id": child, "block": true, "timeout_ms": 600_000}),
+    ));
+    cancel.cancel();
+    let err = timeout(Duration::from_secs(2), read)
+        .await
+        .expect("cancellation ends the wait")
+        .expect("task joins")
+        .unwrap_err();
+    assert!(err.to_string().contains("interrupted"), "{err}");
 }

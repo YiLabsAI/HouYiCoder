@@ -159,19 +159,33 @@ impl MultiAgentRuntime {
             .replay(sid)
             .await
             .map_err(|e| format!("the child log could not be read: {e}"))?;
-        let mut parts = Vec::new();
+        // The window is cut while the messages are walked, so a long child
+        // transcript is never joined into one string to return a few
+        // thousand characters of it.
+        let mut total_chars = 0usize;
+        let mut text = String::new();
+        let window_end = offset.saturating_add(limit);
+        let separator = "\n\n";
         for entry in &child_log {
-            if let SessionEvent::AssistantMessage { text, .. } = &entry.event
-                && !text.trim().is_empty()
-            {
-                parts.push(text.clone());
+            let SessionEvent::AssistantMessage { text: part, .. } = &entry.event else {
+                continue;
+            };
+            if part.trim().is_empty() {
+                continue;
+            }
+            let pieces = [if total_chars == 0 { "" } else { separator }, part.as_str()];
+            for piece in pieces {
+                let len = piece.chars().count();
+                let (from, to) = (total_chars, total_chars + len);
+                if to > offset && from < window_end {
+                    let skip = offset.saturating_sub(from);
+                    let take = window_end.min(to) - from.max(offset);
+                    text.extend(piece.chars().skip(skip).take(take));
+                }
+                total_chars = to;
             }
         }
-        let full = parts.join("\n\n");
-        let total_chars = full.chars().count();
         let start = offset.min(total_chars);
-        let end = start.saturating_add(limit).min(total_chars);
-        let text: String = full.chars().skip(start).take(end - start).collect();
         Ok(ChildOutputView {
             child_session_id: child_id.to_string(),
             status,

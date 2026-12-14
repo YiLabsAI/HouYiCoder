@@ -488,26 +488,32 @@ fn is_wait_spin_command(command: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    let words: Vec<&str> = trimmed.split_whitespace().collect();
-    if matches!(words.first().copied(), Some("for" | "while")) && words.contains(&"sleep") {
-        return true;
-    }
-    if trimmed.contains('>') || trimmed.contains('|') {
+    if trimmed.contains(['>', '<', '|', '$', '`', '\\', '\'', '"', '(', ')']) {
         return false;
     }
-    if starts_with_long_sleep(&words) {
-        return true;
-    }
-    trimmed
+    let segments: Vec<Vec<&str>> = trimmed
         .split([';', '\n'])
         .flat_map(|s| s.split("&&"))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .all(|part| {
-            let ws: Vec<&str> = part.split_whitespace().collect();
-            matches!(ws.first().copied(), Some("true" | ":" | "echo" | "printf"))
-                || starts_with_long_sleep(&ws)
-        })
+        .map(|part| part.split_whitespace().collect())
+        .filter(|words: &Vec<_>| !words.is_empty())
+        .collect();
+    match segments.as_slice() {
+        [] => false,
+        [header, body, end]
+            if matches!(header.first().copied(), Some("for" | "while")) && end == &["done"] =>
+        {
+            matches!(body.split_first(), Some((&"do", wait)) if is_long_sleep(wait))
+        }
+        [wait, read] if is_long_sleep(wait) && trimmed.contains("&&") => {
+            matches!(read.as_slice(), ["tail", lines, path] if
+                lines.strip_prefix('-').is_some_and(|n| n.parse::<usize>().is_ok())
+                    && path.bytes().all(|c| c.is_ascii_alphanumeric() || b"./_-".contains(&c)))
+        }
+        _ => segments.iter().all(|words| {
+            matches!(words.as_slice(), ["true" | ":" | "echo"] | ["echo", "."])
+                || is_long_sleep(words)
+        }),
+    }
 }
 
 fn strip_leading_cd(mut cmd: &str) -> &str {
@@ -519,15 +525,8 @@ fn strip_leading_cd(mut cmd: &str) -> &str {
     cmd
 }
 
-fn starts_with_long_sleep(words: &[&str]) -> bool {
-    if words.first().copied() != Some("sleep") {
-        return false;
-    }
-    let Some(arg) = words.get(1) else {
-        return false;
-    };
-    let num = arg.trim_end_matches(';');
-    num.parse::<f64>().is_ok_and(|secs| secs >= 2.0)
+fn is_long_sleep(words: &[&str]) -> bool {
+    matches!(words, ["sleep", arg] if arg.parse::<f64>().is_ok_and(|secs| secs >= 2.0 && secs.is_finite()))
 }
 
 /// Wait for a command to end, to be cancelled, or to reach the foreground

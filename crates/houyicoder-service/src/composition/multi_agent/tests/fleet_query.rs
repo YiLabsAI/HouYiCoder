@@ -223,3 +223,50 @@ async fn test_fleet_rejects_non_session() {
     assert!(err.contains("is not a session id"), "{err}");
     assert!(err.contains("background bash"), "{err}");
 }
+
+/// Windows over several messages read exactly what slicing the joined
+/// transcript would: the separators count, a blank message adds nothing, and
+/// a multibyte character is never split.
+#[tokio::test]
+async fn test_fleet_output_windows_messages() {
+    let (runtime, store, parent_sid) = runtime_with_text_child("answer one");
+    let ctx = ToolCtx::new("c1").with_session(parent_sid);
+    let outcome = runtime
+        .spawn(
+            &ctx,
+            SpawnArgs::new("explore", "find the auth module", "find auth"),
+        )
+        .await
+        .expect("spawn");
+    let child = outcome.child_session_id.clone();
+    let child_sid = SessionId::from_display_string(&child).expect("child id");
+    for text in ["  ", "β two", "three"] {
+        store
+            .append(SessionLogEntry {
+                id: EventId::new(),
+                session: child_sid,
+                ts: 0,
+                prev_hash: None,
+                event: SessionEvent::AssistantMessage {
+                    text: text.into(),
+                    thinking: None,
+                },
+            })
+            .await
+            .expect("append");
+    }
+    let full = "answer one\n\nβ two\n\nthree";
+    let total = full.chars().count();
+    for offset in 0..=total + 1 {
+        for limit in [0, 1, 3, 12, 100] {
+            let view = runtime
+                .fleet_output(parent_sid, &child, offset, limit)
+                .await
+                .expect("read");
+            let expected: String = full.chars().skip(offset).take(limit).collect();
+            assert_eq!(view.text, expected, "offset {offset} limit {limit}");
+            assert_eq!(view.total_chars, total);
+            assert_eq!(view.offset, offset.min(total));
+        }
+    }
+}

@@ -8,14 +8,14 @@
 use houyicoder_api::background::{BackgroundOutputWait, BackgroundTaskStopOutcome};
 use houyicoder_api::spawn::SpawnArgs;
 use houyicoder_api::tool::{Tool, ToolCtx};
-use houyicoder_async::PFut;
+use houyicoder_async::{CancellationToken, PFut};
 use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio::select;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout_at};
 
 /// List every child the session delegates to, running and finished.
 pub struct TaskListTool;
@@ -196,25 +196,27 @@ impl Tool for TaskOutputTool {
             let offset = input.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(8_000) as usize;
             let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+            let mut backoff = CHILD_POLL_MIN;
             let view = loop {
-                let current = handle
-                    .child_output(parent, &task_id, offset, limit)
-                    .await
+                let read = handle.child_output(parent, &task_id, offset, limit);
+                let current = until_deadline(ctx.cancel.as_ref(), deadline, read)
+                    .await?
+                    .ok_or_else(|| {
+                        ToolError::Failed(format!(
+                            "task_output: reading {task_id} did not finish within {timeout_ms} ms"
+                        ))
+                    })?
                     .map_err(ToolError::Failed)?;
                 if !block || current.status != "running" || Instant::now() >= deadline {
                     break current;
                 }
-                if let Some(cancel) = ctx.cancel.as_ref() {
-                    select! {
-                        biased;
-                        _ = cancel.cancelled() => {
-                            return Err(ToolError::Failed("task_output: interrupted".into()));
-                        }
-                        _ = sleep(Duration::from_millis(100)) => {}
-                    }
-                } else {
-                    sleep(Duration::from_millis(100)).await;
+                if until_deadline(ctx.cancel.as_ref(), deadline, sleep(backoff))
+                    .await?
+                    .is_none()
+                {
+                    break current;
                 }
+                backoff = (backoff * 2).min(CHILD_POLL_MAX);
             };
             let more = view.offset + view.text.chars().count() < view.total_chars;
             Ok(json!({
@@ -225,9 +227,37 @@ impl Tool for TaskOutputTool {
                 "total_chars": view.total_chars,
                 "offset": view.offset,
                 "more": more,
+                "timed_out": block && view.status == "running",
             }))
         })
     }
+}
+
+/// First and last pause between reads of a running child's output while a
+/// blocking task_output waits for it to finish.
+const CHILD_POLL_MIN: Duration = Duration::from_millis(100);
+const CHILD_POLL_MAX: Duration = Duration::from_secs(1);
+
+/// Run a future until it finishes, the deadline passes, or the turn is
+/// cancelled. A passed deadline is None; a cancellation is an error the model
+/// reads as an interruption.
+async fn until_deadline<F: Future>(
+    cancel: Option<&CancellationToken>,
+    deadline: Instant,
+    work: F,
+) -> Result<Option<F::Output>, ToolError> {
+    let bounded = timeout_at(deadline.into(), work);
+    let finished = match cancel {
+        Some(cancel) => select! {
+            biased;
+            _ = cancel.cancelled() => {
+                return Err(ToolError::Failed("task_output: interrupted".into()));
+            }
+            res = bounded => res,
+        },
+        None => bounded.await,
+    };
+    Ok(finished.ok())
 }
 
 /// Steer a running child with a mid-flight message, or resume a finished
