@@ -35,7 +35,7 @@ use houyicoder_context::SessionId;
 use houyicoder_core::agent::RunError;
 use houyicoder_core::agent::RunResult;
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
-use houyicoder_core::agent::{ApprovalDecision, RunOutcome, Runner};
+use houyicoder_core::agent::{ApprovalDecision, RunOutcome, Runner, Tokenizer};
 use houyicoder_permission::ModeGate;
 use houyicoder_protocol::acp_wire::{
     AcpErrorCode, AcpRequest, AcpRequestId, AcpResponse, PromptRequest, PromptResponse,
@@ -287,11 +287,14 @@ impl AcpServer {
         }
         self.stream_lossy = false;
         self.completed_calls.clear();
-        // The engine run takes plain text today. A non-text block is not silently
-        // dropped: the agent declared promptCapabilities.image false at
-        // initialize, so a client that sends one is told which block it must
-        // not send, and an empty prompt is not fed to the runner.
-        let text = match prompt_text(params.prompt) {
+        // The engine run takes plain text plus, for a text resource link, the
+        // file expanded inline under the sandbox and untrusted framing. A block
+        // the agent cannot turn into input is not silently dropped: the client
+        // is told which block it must not send, and an empty prompt is not fed
+        // to the runner.
+        let sandbox = self.runner.sandbox_session();
+        let tokenizer = Tokenizer::new();
+        let text = match prompt_text(params.prompt, sandbox.as_deref(), &tokenizer).await {
             Ok(text) => text,
             Err(msg) => {
                 return self
@@ -302,6 +305,14 @@ impl AcpServer {
                     .await;
             }
         };
+        // A bare /compact is a host native command, not a model turn: run the
+        // compaction pipeline, push the durable boundary and summary it appends
+        // as session/update, refresh the usage meter, and end the turn without
+        // calling the model. Any other text, including a slash the host does not
+        // own, runs as a normal prompt.
+        if text.trim() == "/compact" {
+            return self.handle_compact(io, &req.id, &text).await;
+        }
         // The client's own message goes out before the run starts. Its durable
         // record is only readable once the run has appended it, so echoing it
         // here is what keeps the conversation in the order the user typed it;
@@ -591,6 +602,7 @@ impl AcpServer {
     }
 }
 
+mod commands;
 mod config;
 mod editor_fs_serve;
 mod load_session;

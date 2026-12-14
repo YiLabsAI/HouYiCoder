@@ -6,9 +6,11 @@
 #![cfg(test)]
 
 mod card_notice;
+mod commands;
 mod editor_fs;
 mod load;
 mod observability;
+mod prompt;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -921,10 +923,11 @@ async fn test_image_block_rejected() {
     handle.await.expect("join").expect("clean close");
 }
 
-/// A resource_link attachment (an IDE @file) is rejected with a named error
-/// instead of failing opaquely at deserialization.
+/// A resource link the server cannot expand (here, the runner has no sandbox
+/// to read through) fails the prompt with InvalidParams rather than being
+/// silently dropped, so the client learns the attachment never reached the run.
 #[tokio::test]
-async fn test_resource_link_rejected() {
+async fn test_link_without_sandbox_fails() {
     let session = SessionId::new();
     let (handle, tx, mut rx) = spawn_server(guarded_runner(), session);
     let prompt = json!({
@@ -935,7 +938,7 @@ async fn test_resource_link_rejected() {
     let reply = recv(&mut rx).await;
     assert!(reply.contains(r#""code":-32602"#), "{reply}");
     assert!(
-        reply.contains("resource_link attachments are not supported"),
+        reply.contains("no sandbox to read the attachment"),
         "{reply}"
     );
     drop(tx);

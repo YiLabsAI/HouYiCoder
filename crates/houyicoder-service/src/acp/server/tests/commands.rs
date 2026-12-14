@@ -1,0 +1,118 @@
+//! The command palette a client reads: the native compaction command plus the
+//! user-invocable skills, and the bare /compact prompt that runs compaction
+//! instead of a model turn.
+
+use super::super::commands::skill_commands;
+use super::*;
+use houyicoder_api::skill::{SkillDescriptor, SkillError, SkillRegistry, SkillSnapshot};
+
+/// A registry exposing a fixed snapshot list and nothing else. The three
+/// required methods answer empty so the roster test exercises only the
+/// user-invocable filter and the argument-hint mapping.
+struct StubRegistry(Vec<SkillSnapshot>);
+
+impl SkillRegistry for StubRegistry {
+    fn list_model_invocable(&self) -> Vec<SkillDescriptor> {
+        Vec::new()
+    }
+    fn find(&self, _name: &str) -> Option<SkillDescriptor> {
+        None
+    }
+    fn prepare_body(
+        &self,
+        _name: &str,
+        _args: Option<&str>,
+        _session_id: Option<&str>,
+    ) -> Result<String, SkillError> {
+        Err(SkillError::NotFound("stub".into()))
+    }
+    fn list_with_origin(&self) -> Vec<SkillSnapshot> {
+        self.0.clone()
+    }
+}
+
+fn snapshot(name: &str, user_invocable: bool, hint: Option<&str>) -> SkillSnapshot {
+    SkillSnapshot {
+        descriptor: SkillDescriptor {
+            name: name.into(),
+            description: format!("run {name}"),
+            when_to_use: None,
+            argument_hint: hint.map(Into::into),
+            disable_model_invocation: false,
+            user_invocable,
+            body_token_estimate: 10,
+            allowed_tools: Vec::new(),
+            allowed_mach_services: Vec::new(),
+            allow_app_launch: false,
+        },
+        origin: "user".into(),
+        usage: Default::default(),
+    }
+}
+
+#[test]
+fn test_skill_commands_filter() {
+    let registry = StubRegistry(vec![
+        snapshot("review", true, Some("<path>")),
+        snapshot("internal", false, None),
+    ]);
+    let commands = skill_commands(&registry);
+    assert_eq!(
+        commands.len(),
+        1,
+        "only the user-invocable skill is offered"
+    );
+    assert_eq!(commands[0].name, "review");
+    assert_eq!(commands[0].input.as_ref().unwrap().hint, "<path>");
+}
+
+#[tokio::test]
+async fn test_new_session_advertises_compact() {
+    let session = SessionId::new();
+    let (handle, tx, mut rx) = spawn_server(
+        runner_with(FakeProvider::text("ok"), ToolRegistry::new()),
+        session,
+    );
+    let req = AcpRequest::new(1, "session/new", json!({ "cwd": "/ws", "mcpServers": [] }));
+    send(&tx, &req).await;
+    // The session/new response, then the command roster notification.
+    let _resp = recv(&mut rx).await;
+    let roster = recv(&mut rx).await;
+    assert!(
+        roster.contains(r#""sessionUpdate":"available_commands_update""#),
+        "{roster}"
+    );
+    assert!(roster.contains(r#""name":"compact""#), "{roster}");
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+#[tokio::test]
+async fn test_bare_compact_ends_turn() {
+    let session = SessionId::new();
+    let (handle, tx, mut rx) = spawn_server(
+        runner_with(FakeProvider::text("model ran"), ToolRegistry::new()),
+        session,
+    );
+    send(
+        &tx,
+        &AcpRequest::new(1, "session/prompt", prompt_params(session, "/compact")),
+    )
+    .await;
+    // The echoed user message and the durable records compaction appends come
+    // first; the prompt result with EndTurn is the last frame. A model run would
+    // stream its reply as an agent_message_chunk, so its absence is what proves
+    // the host command did not turn into a model turn.
+    let mut saw_model_text = false;
+    let mut reply = recv(&mut rx).await;
+    while !reply.contains(r#""stopReason""#) {
+        if reply.contains("agent_message_chunk") {
+            saw_model_text = true;
+        }
+        reply = recv(&mut rx).await;
+    }
+    assert!(!saw_model_text, "compaction must not call the model");
+    assert!(reply.contains(r#""stopReason":"end_turn""#), "{reply}");
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}

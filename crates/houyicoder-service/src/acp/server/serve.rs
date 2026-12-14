@@ -90,6 +90,13 @@ impl AcpServer {
                     self.send_response(pump, &resp).await?;
                 }
                 "session/load" => self.handle_load(pump, &req).await?,
+                "session/new" => {
+                    let resp = self.adapter.handle(&req).await;
+                    self.send_response(pump, &resp).await?;
+                    // A fresh session fills the client's command palette with
+                    // what the host can run now: compaction plus live skills.
+                    self.push_available_commands(pump).await?;
+                }
                 _ => {
                     let resp = self.adapter.handle(&req).await;
                     self.send_response(pump, &resp).await?;
