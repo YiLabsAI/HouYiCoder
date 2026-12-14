@@ -13,7 +13,7 @@ use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{SessionEvent, SessionLogEntry};
 use houyicoder_core::agent::multi_agent::aggregate_subagent_usage;
 use houyicoder_protocol::llm::{UsageProvenance, count_visible};
-use houyicoder_protocol::tool::tool_result_failed;
+use houyicoder_protocol::tool::{failure_rule_input, retained_command, tool_result_failed};
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::trajectory_pane::{
     RecapSpend, SessionTiming, SubagentUsage, TrajectoryRecord, TrajectoryRow, TrajectoryTurn,
@@ -25,11 +25,9 @@ use turns::TurnBuilder;
 use turns::dispatch::apply_turn_boundary;
 use turns::dispatch::apply_turn_content;
 
-/// Which tool a call id invoked, and with what input, so a later ToolResult
-/// can be judged against the call that produced it. Borrowed from the event
-/// slice rather than owned: a write call carries the whole file body, and
-/// the index exists only during view assembly.
-pub(super) type CallIndex = HashMap<String, (String, Value)>;
+/// Minimal tool input needed to distinguish semantic shell exits from errors.
+/// Do not retain write bodies or other unrelated tool input in this index.
+pub(super) type CallIndex = HashMap<String, (String, Option<String>)>;
 
 mod page_fold;
 
@@ -101,7 +99,15 @@ pub(in crate::trajectory) fn note_call(calls: &mut CallIndex, ev: &SessionLogEnt
         input,
     } = &ev.event
     {
-        calls.insert(call_id.clone(), (tool.clone(), input.clone()));
+        let command = (tool == "bash")
+            .then(|| {
+                input
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .and_then(retained_command)
+            })
+            .flatten();
+        calls.insert(call_id.clone(), (tool.clone(), command));
     }
 }
 
@@ -163,15 +169,14 @@ const DELEGATION_TOOL: &str = "agent";
 /// which every command failed. The shared rule also carries the semantic-exit
 /// exception, so grep finding no matches stays a success in both places.
 pub(super) fn result_failed(output: &Value, call_id: &str, calls: &CallIndex) -> bool {
-    let null = Value::Null;
-    let (tool, input) = match calls.get(call_id) {
-        Some((t, i)) => (t.as_str(), i),
+    let (tool, command) = match calls.get(call_id) {
+        Some((tool, command)) => (tool.as_str(), command.as_deref()),
         // No matching call (a result whose call frame is outside this log
         // slice): judge on the output alone, which the shared rule reads as
         // the plain error-or-success case.
-        None => ("", &null),
+        None => ("", None),
     };
-    tool_result_failed(output, tool, input)
+    tool_result_failed(output, tool, &failure_rule_input(command))
 }
 
 /// The pane's copy of a delegated account. Both read paths build it here so a

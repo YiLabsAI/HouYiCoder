@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::view::{bracket_text, preview};
 use houyicoder_api::session::ChildCountBaseline;
-use houyicoder_context::{SessionEvent, SessionLogEntry};
+use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_tui::result_body::extract_body;
 use houyicoder_tui::state::TrajectoryTurnKey;
@@ -25,6 +25,18 @@ mod model;
 pub(super) mod storage;
 
 use storage::AssemblyFacts;
+
+#[derive(Clone, Copy)]
+pub(super) struct RecordAnchor {
+    pub(super) offset: u64,
+    pub(super) id: EventId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct RecordSpan {
+    pub(super) open: RecordAnchor,
+    pub(super) close: RecordAnchor,
+}
 
 /// What a fold keeps of each record.
 ///
@@ -52,8 +64,8 @@ pub(super) struct TurnBuilder {
     defer_bodies: bool,
     /// Byte offset of the event currently being folded, paired with
     /// record_spans so mega-turn level-2 drills seek directly to a record.
-    current_offset: Option<u64>,
-    record_spans: Vec<(u64, u64)>,
+    current_anchor: Option<RecordAnchor>,
+    record_spans: Vec<RecordSpan>,
     /// The event that opened this turn, kept as the durable identity.
     key: Option<TrajectoryTurnKey>,
     records: Vec<TrajectoryRecord>,
@@ -127,7 +139,7 @@ impl TurnBuilder {
         Self {
             mode,
             defer_bodies: false,
-            current_offset: None,
+            current_anchor: None,
             record_spans: Vec::new(),
             key: None,
             records: Vec::new(),
@@ -177,19 +189,19 @@ impl TurnBuilder {
         self.defer_bodies = defer;
     }
 
-    pub(super) fn set_current_offset(&mut self, offset: Option<u64>) {
-        self.current_offset = offset;
+    pub(super) fn set_current_anchor(&mut self, anchor: RecordAnchor) {
+        self.current_anchor = Some(anchor);
     }
 
     pub(super) fn note_span_end(&mut self, index: usize) {
-        if let Some(off) = self.current_offset
+        if let Some(anchor) = self.current_anchor
             && let Some(span) = self.record_spans.get_mut(index)
         {
-            span.1 = off;
+            span.close = anchor;
         }
     }
 
-    pub(super) fn take_record_spans(&mut self) -> Vec<(u64, u64)> {
+    pub(super) fn take_record_spans(&mut self) -> Vec<RecordSpan> {
         take(&mut self.record_spans)
     }
 
@@ -305,8 +317,12 @@ impl TurnBuilder {
     /// Append a record and return its index.
     fn push(&mut self, record: TrajectoryRecord) -> usize {
         self.records.push(record);
-        let off = self.current_offset.unwrap_or(0);
-        self.record_spans.push((off, off));
+        if let Some(anchor) = self.current_anchor {
+            self.record_spans.push(RecordSpan {
+                open: anchor,
+                close: anchor,
+            });
+        }
         self.records.len() - 1
     }
 
@@ -448,7 +464,9 @@ impl TurnBuilder {
             return false;
         };
         self.records.remove(index);
-        self.record_spans.remove(index);
+        if !self.record_spans.is_empty() {
+            self.record_spans.remove(index);
+        }
         self.tool_count = self.tool_count.saturating_sub(1);
         // The records after it move down, so the indices held for the calls
         // still open move with them.

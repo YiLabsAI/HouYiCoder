@@ -7,7 +7,7 @@ use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
 use crate::view::trajectory_pane::state::DetailLens;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 use std::slice::from_ref;
 
 /// The level 1 timeline as rendered: the ruler line, a row's text, and the
@@ -492,7 +492,7 @@ fn test_long_turn_renders_heatmap() {
             .any(|s| s.content.as_ref() == "┃" && s.style.fg == Some(Color::Red)),
         "sparse failure survives bucket aggregation as red"
     );
-    assert_eq!(body.len(), 80);
+    assert_eq!(body.len(), 20 - header.len() - 2);
 
     app.ui.trajectory.set_detail_lens(DetailLens::Fails);
     let (f_head, f_body, _, _) =
@@ -575,4 +575,42 @@ fn test_narrow_hides_heatmap_bar() {
             "fits width: {s:?}"
         );
     }
+}
+
+#[test]
+fn test_heatmap_underlines_visible_failure() {
+    let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 50];
+    records[1].outcome = RecordOutcome::Failed;
+    let heat = lens::heatmap_line(&records, &[1], 40).expect("heatmap");
+    let failure = heat
+        .spans
+        .iter()
+        .find(|span| span.style.fg == Some(Color::Red))
+        .expect("failure bucket");
+    assert!(
+        failure.style.add_modifier.contains(Modifier::UNDERLINED),
+        "the bucket showing the only visible row is underlined"
+    );
+}
+
+#[test]
+fn test_narrow_filter_shows_range() {
+    let mut records = vec![record_of(TrajectoryRecordKind::Tool, None); 2_925];
+    records[17].outcome = RecordOutcome::Failed;
+    records[18].duration_ms = 45_000;
+    let bar = lens::lens_bar_line(&records, DetailLens::All, 1_419, 1_435, 2_925, 34);
+    let rendered = lines_text(from_ref(&bar));
+    assert!(
+        UnicodeWidthStr::width(rendered.as_str()) <= 34,
+        "position must fit: {rendered:?}"
+    );
+    assert!(rendered.contains("1,420–1,435 / 2,925"));
+}
+
+#[test]
+fn test_empty_viewport_reports_zero() {
+    let records = vec![record_of(TrajectoryRecordKind::Tool, None); 12];
+    let bar = lens::lens_bar_line(&records, DetailLens::All, 5, 5, 12, 6);
+    let rendered = lines_text(from_ref(&bar));
+    assert_eq!(rendered, "0 / 12");
 }

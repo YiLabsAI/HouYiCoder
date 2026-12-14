@@ -14,11 +14,11 @@ use houyicoder_memory::{LocalFileBackend, SyncPolicy};
 use houyicoder_session::SessionStore;
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
-    TrajectoryDetailState, TrajectoryDetailView, TrajectoryLog as _, TrajectoryRow, TrajectoryTurn,
+    RecordBodyRead, TrajectoryDetailState, TrajectoryDetailView, TrajectoryLog as _,
+    TrajectoryRecordKind, TrajectoryRow, TrajectoryTurn,
 };
 use std::env::temp_dir;
-use std::fs::create_dir_all;
-use std::fs::write;
+use std::fs::{create_dir_all, read_to_string, write};
 use std::pin::Pin;
 use std::process::id;
 use std::sync::Arc;
@@ -365,12 +365,18 @@ fn test_detail_stale_after_clear() {
 /// the first megabyte.
 #[test]
 fn test_mega_turn_streams_whole() {
-    let (store, reader, sid) = disk_reader(1);
+    let (store, reader, sid, _, root) = disk_reader_at(1);
     let rt = Runtime::new().expect("test runtime");
+    let call_ids = [
+        EventId::new(),
+        EventId::new(),
+        EventId::new(),
+        EventId::new(),
+    ];
     for i in 0..4u64 {
         let call_id = format!("c{i}");
         rt.block_on(store.append(SessionLogEntry {
-            id: EventId::new(),
+            id: call_ids[i as usize],
             session: sid,
             ts: 1000 + i * 2,
             prev_hash: None,
@@ -425,7 +431,7 @@ fn test_mega_turn_streams_whole() {
     let mut hydrated = None;
     for _ in 0..200 {
         reader.poll_ready();
-        if let Some(rec) = reader.record(&turn.key, 3) {
+        if let RecordBodyRead::Ready(rec) = reader.record(&turn.key, 3) {
             hydrated = Some(rec);
             break;
         }
@@ -440,6 +446,104 @@ fn test_mega_turn_streams_whole() {
             .is_some_and(|s| s.contains("payload-2:")),
         "level-2 record hydration restores the full output: {:?}",
         hydrated.output
+    );
+
+    // Keep the turn's opening id and all byte offsets, but replace the
+    // opening event id for a different row with the same tool name.
+    let path = root.join(sid.to_string()).join("log.jsonl");
+    let log = read_to_string(&path).expect("read log");
+    let changed = log.replace(&call_ids[1].to_string(), &EventId::new().to_string());
+    assert_ne!(log, changed);
+    assert_eq!(log.len(), changed.len());
+    write(path, changed).expect("rewrite one record anchor");
+    reader.request_record(&turn.key, 2);
+    let missing = (0..200).any(|_| {
+        sleep(Duration::from_millis(10));
+        match reader.record(&turn.key, 2) {
+            RecordBodyRead::Pending => false,
+            RecordBodyRead::Unavailable => true,
+            RecordBodyRead::Ready(_) => panic!("changed anchor returned another record"),
+        }
+    });
+    assert!(missing, "the read must settle as unavailable");
+}
+
+#[test]
+fn test_deferred_model_keeps_reply() {
+    let (store, reader, sid) = disk_reader(1);
+    let rt = Runtime::new().expect("test runtime");
+    for (index, event) in [
+        SessionEvent::TurnStarted {
+            turn: 1,
+            call_in_turn: 0,
+        },
+        SessionEvent::Reasoning {
+            text: "a".repeat(400 * 1024),
+        },
+        SessionEvent::Reasoning {
+            text: "b".repeat(400 * 1024),
+        },
+        SessionEvent::AssistantMessage {
+            text: "the middle contains the reply".into(),
+            thinking: Some("c".repeat(300 * 1024)),
+        },
+        SessionEvent::ModelStepTiming {
+            turn: 1,
+            step: 0,
+            total_ms: 9_000,
+            ttft_ms: None,
+            decode_ms: None,
+            reasoning_ms: None,
+            response_ms: None,
+            prepare_ms: None,
+            headers_ms: None,
+            request_bytes: None,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rt.block_on(store.append(SessionLogEntry {
+            id: EventId::new(),
+            session: sid,
+            ts: 1000 + index as u64,
+            prev_hash: None,
+            event,
+        }))
+        .expect("append");
+    }
+    let view = pump(&reader);
+    let turn = view
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TrajectoryRow::Turn(turn) => Some(turn),
+            _ => None,
+        })
+        .expect("a turn row");
+    reader.request_detail(&drill_of(turn));
+    let detail = pump_detail(&reader, &turn.key);
+    let (index, record) = detail
+        .records
+        .iter()
+        .enumerate()
+        .find(|(_, record)| record.kind == TrajectoryRecordKind::Model)
+        .expect("a model call");
+    assert!(record.body_deferred);
+    reader.request_record(&turn.key, index);
+    let resolved = (0..200)
+        .find_map(|_| {
+            sleep(Duration::from_millis(10));
+            match reader.record(&turn.key, index) {
+                RecordBodyRead::Pending => None,
+                RecordBodyRead::Ready(record) => Some(record),
+                RecordBodyRead::Unavailable => panic!("the record body must be readable"),
+            }
+        })
+        .expect("deferred model record");
+    assert_eq!(
+        resolved.output.as_deref(),
+        Some("the middle contains the reply")
     );
 }
 

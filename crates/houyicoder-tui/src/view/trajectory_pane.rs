@@ -59,6 +59,18 @@ pub use view::{
     TrajectoryTurn, TrajectoryView, TrajectoryViewState, TurnBoundary, short_address,
 };
 
+/// State of an on-demand read of a trajectory record body.
+#[derive(Clone, Default)]
+pub enum RecordBodyRead {
+    /// The body read has not finished.
+    #[default]
+    Pending,
+    /// No complete body can be read from this history.
+    Unavailable,
+    /// The body was read from its durable record.
+    Ready(Arc<TrajectoryRecord>),
+}
+
 /// The trajectory-data seam the render path calls. Matches the disk-search
 /// pattern: the TUI owns the contract + the plain-data view; the
 /// composition root injects an impl that holds the session id + reads the
@@ -110,8 +122,8 @@ pub trait TrajectoryLog: Send + Sync {
     fn request_record(&self, _key: &TrajectoryTurnKey, _index: usize) {}
 
     /// Read one lazily fetched record body, if ready.
-    fn record(&self, _key: &TrajectoryTurnKey, _index: usize) -> Option<Arc<TrajectoryRecord>> {
-        None
+    fn record(&self, _key: &TrajectoryTurnKey, _index: usize) -> RecordBodyRead {
+        RecordBodyRead::Unavailable
     }
 }
 
@@ -448,13 +460,13 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
                     }
                     let log = app.sessions.persistence.trajectory_log.as_ref()?;
                     log.request_record(&d.key, orig_idx);
-                    log.record(&d.key, orig_idx)
+                    Some(log.record(&d.key, orig_idx))
                 });
                 record_detail::draw_event_detail_resolved(
                     turn,
                     &detail,
                     orig_idx,
-                    fetched.as_deref(),
+                    fetched.unwrap_or(RecordBodyRead::Unavailable),
                     area,
                     app.ui.trajectory.detail_offset(),
                 )

@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 use super::state::DetailLens;
-use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp};
+use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp, truncate_width};
 
 /// Minimum duration (in milliseconds) before a record qualifies for the slow
 /// lens, paired with the turn's p95 duration so fast turns stay uncluttered.
@@ -230,6 +230,8 @@ pub(crate) fn lens_bar_line(
 
     let range_text = if view_len == 0 {
         "0 / 0".to_string()
+    } else if vis_end <= vis_start {
+        format!("0 / {}", format_count(view_len))
     } else {
         format!(
             "{}–{} / {}",
@@ -239,6 +241,23 @@ pub(crate) fn lens_bar_line(
         )
     };
     let right_w = UnicodeWidthStr::width(range_text.as_str());
+    if left_w + right_w + 1 > width as usize {
+        let active_label = match active {
+            DetailLens::All => "[all]",
+            DetailLens::Fails => "[fails]",
+            DetailLens::Slow => "[slow]",
+        };
+        let width = width as usize;
+        let label_w = UnicodeWidthStr::width(active_label);
+        if label_w + right_w < width {
+            return Line::from(vec![
+                sp(active_label, Color::Cyan),
+                sp(" ".repeat(width - label_w - right_w), Color::DarkGray),
+                sp(range_text, Color::Gray),
+            ]);
+        }
+        return Line::from(sp(truncate_width(&range_text, width), Color::Gray));
+    }
     let pad_w = (width as usize).saturating_sub(left_w + right_w + 1);
     if pad_w > 0 {
         spans.push(sp(" ".repeat(pad_w), Color::DarkGray));
@@ -254,36 +273,28 @@ pub(crate) fn lens_bar_line(
 /// never diluted, and overlays the visible viewport span in cyan.
 pub(crate) fn heatmap_line(
     records: &[TrajectoryRecord],
-    vis_orig_start: usize,
-    vis_orig_end: usize,
+    visible: &[usize],
     width: u16,
 ) -> Option<Line<'static>> {
     if width < 40 || records.is_empty() {
         return None;
     }
-    let buckets = (width as usize).saturating_sub(4).clamp(16, 96);
     let n = records.len();
-    let bucket_for = |orig_idx: usize| -> usize { ((orig_idx * buckets) / n).min(buckets - 1) };
-    let vb_start = bucket_for(vis_orig_start.min(n - 1));
-    let vb_end = bucket_for(vis_orig_end.min(n - 1)).max(vb_start);
+    let buckets = (width as usize - 4).min(96).min(n);
+    let bucket_for = |idx: usize| idx * buckets / n;
 
-    let mut bucket_dur = Vec::with_capacity(buckets);
-    let mut bucket_has_fail = Vec::with_capacity(buckets);
-    let mut bucket_has_compact = Vec::with_capacity(buckets);
-    let mut bucket_has_agent = Vec::with_capacity(buckets);
-    for b in 0..buckets {
-        let lo = (b * n) / buckets;
-        let hi = (((b + 1) * n) / buckets).max(lo + 1).min(n);
-        let slice = &records[lo..hi];
-        let max_d = slice.iter().map(|r| r.duration_ms).max().unwrap_or(0);
-        bucket_dur.push(max_d);
-        bucket_has_fail.push(slice.iter().any(|r| r.outcome == RecordOutcome::Failed));
-        bucket_has_compact.push(
-            slice
-                .iter()
-                .any(|r| r.kind == TrajectoryRecordKind::Compaction),
-        );
-        bucket_has_agent.push(slice.iter().any(|r| r.kind == TrajectoryRecordKind::Agent));
+    let mut bucket_dur = vec![0u64; buckets];
+    let mut bucket_has_fail = vec![false; buckets];
+    let mut bucket_has_compact = vec![false; buckets];
+    let mut bucket_in_view = vec![false; buckets];
+    for (index, record) in records.iter().enumerate() {
+        let b = bucket_for(index);
+        bucket_dur[b] = bucket_dur[b].saturating_add(record.duration_ms);
+        bucket_has_fail[b] |= record.outcome == RecordOutcome::Failed;
+        bucket_has_compact[b] |= record.kind == TrajectoryRecordKind::Compaction;
+    }
+    for index in visible.iter().copied().filter(|&index| index < n) {
+        bucket_in_view[bucket_for(index)] = true;
     }
 
     let mut sorted_durs = bucket_dur.clone();
@@ -294,7 +305,7 @@ pub(crate) fn heatmap_line(
 
     let mut spans = vec![sp("  ▐", Color::DarkGray)];
     for b in 0..buckets {
-        let in_view = b >= vb_start && b <= vb_end;
+        let in_view = bucket_in_view[b];
         let (ch, mut style) = if bucket_has_fail[b] {
             ('┃', Style::default().fg(Color::Red))
         } else if bucket_has_compact[b] {
@@ -306,7 +317,7 @@ pub(crate) fn heatmap_line(
                     .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD),
             )
-        } else if bucket_has_agent[b] || bucket_dur[b] >= hot_floor {
+        } else if bucket_dur[b] >= hot_floor {
             ('▓', Style::default().fg(Color::Green))
         } else if bucket_dur[b] >= mid_floor {
             ('▒', Style::default().fg(Color::Gray))

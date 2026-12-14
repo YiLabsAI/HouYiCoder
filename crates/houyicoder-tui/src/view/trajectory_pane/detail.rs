@@ -107,7 +107,13 @@ pub(super) fn draw_turn_detail(
                 .clamp(8, TIMELINE_BAR_MAX_W);
             let summary_w = (area.width as usize).saturating_sub(prefix_w + bar_area + suffix_w);
 
-            let (show_nav, visible, clamped) = push_nav_and_ruler(
+            if detail.truncated {
+                header.push(line(vec![sp(
+                    truncate_width("  … some records could not be loaded", area.width as usize),
+                    Color::Yellow,
+                )]));
+            }
+            let (show_nav, visible, clamped, viewport) = push_nav_and_ruler(
                 &mut header,
                 turn,
                 detail,
@@ -122,7 +128,8 @@ pub(super) fn draw_turn_detail(
             let axis = ActiveAxis::new(&detail.records);
             match detail.state {
                 TrajectoryDetailState::Ready => {
-                    for (row_idx, &orig_idx) in visible.iter().enumerate() {
+                    for row_idx in viewport {
+                        let orig_idx = visible[row_idx];
                         let ev = &detail.records[orig_idx];
                         body.push(if compact {
                             compact_record_row(ev, row_idx == clamped, area.width as usize, kind_w)
@@ -151,14 +158,8 @@ pub(super) fn draw_turn_detail(
                 // that is not this session's to show.
                 TrajectoryDetailState::Stale => return draw_drill_gone(),
             }
-            if detail.truncated {
-                body.push(line(vec![sp(
-                    "  … this turn exceeded the scan limit, showing its beginning",
-                    Color::Yellow,
-                )]));
-            }
             let footer = detail_footer(show_nav, &detail.records);
-            (header, body, footer, BodyScroll::Cursor(clamped))
+            (header, body, footer, BodyScroll::Offset(0))
         }
     }
 }
@@ -335,7 +336,7 @@ fn push_nav_and_ruler(
     compact: bool,
     prefix_w: usize,
     bar_area: usize,
-) -> (bool, Vec<usize>, usize) {
+) -> (bool, Vec<usize>, usize, std::ops::Range<usize>) {
     let footer_len = 2usize;
     let ruler_rows = usize::from(!compact && ready);
     let plain_room = (area.height as usize).saturating_sub(header.len() + ruler_rows + footer_len);
@@ -348,18 +349,14 @@ fn push_nav_and_ruler(
     };
     let visible = visible_indices(&detail.records, lens);
     let clamped = cursor.min(visible.len().saturating_sub(1));
+    let mut viewport = 0..visible.len();
     if show_nav {
         let nav_rows = if area.width >= 40 { 2 } else { 1 };
         let body_room = (area.height as usize)
-            .saturating_sub(header.len() + nav_rows + ruler_rows + footer_len)
-            .max(1);
+            .saturating_sub(header.len() + nav_rows + ruler_rows + footer_len);
         let vis_start = BodyScroll::Cursor(clamped).resolve(visible.len(), body_room);
         let vis_end = (vis_start + body_room).min(visible.len());
-        let vis_orig_start = visible.get(vis_start).copied().unwrap_or(0);
-        let vis_orig_end = visible
-            .get(vis_end.saturating_sub(1))
-            .copied()
-            .unwrap_or(vis_orig_start);
+        viewport = vis_start..vis_end;
         header.push(lens_bar_line(
             &detail.records,
             lens,
@@ -368,7 +365,7 @@ fn push_nav_and_ruler(
             visible.len(),
             area.width,
         ));
-        if let Some(heat) = heatmap_line(&detail.records, vis_orig_start, vis_orig_end, area.width)
+        if let Some(heat) = heatmap_line(&detail.records, &visible[vis_start..vis_end], area.width)
         {
             header.push(heat);
         }
@@ -382,7 +379,7 @@ fn push_nav_and_ruler(
         };
         header.push(ruler_line_at(scale, prefix_w, bar_area));
     }
-    (show_nav, visible, clamped)
+    (show_nav, visible, clamped, viewport)
 }
 
 fn timeline_column_widths(records: &[TrajectoryRecord]) -> (usize, usize) {

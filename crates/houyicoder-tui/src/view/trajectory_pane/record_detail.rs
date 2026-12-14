@@ -26,7 +26,14 @@ pub(super) fn draw_event_detail(
     Vec<Line<'static>>,
     BodyScroll,
 ) {
-    draw_event_detail_resolved(turn, detail, cursor, None, area, offset)
+    draw_event_detail_resolved(
+        turn,
+        detail,
+        cursor,
+        RecordBodyRead::Unavailable,
+        area,
+        offset,
+    )
 }
 
 /// Level 2 with an optional lazily fetched full record when the level-1 turn
@@ -35,7 +42,7 @@ pub(super) fn draw_event_detail_resolved(
     _turn: &TrajectoryTurn,
     detail: &TrajectoryDetailView,
     cursor: usize,
-    fetched: Option<&TrajectoryRecord>,
+    fetched: RecordBodyRead,
     area: Rect,
     offset: usize,
 ) -> (
@@ -49,50 +56,27 @@ pub(super) fn draw_event_detail_resolved(
     // to the top.
     let window = BodyScroll::Offset(offset);
     let mut header = Vec::new();
-    let mut body = Vec::new();
     match detail.state {
         TrajectoryDetailState::Loading => {
-            body.push(line(vec![sp(
-                "  reading this turn's records...",
-                Color::DarkGray,
-            )]));
-            return (
-                header,
-                body,
-                vec![blank(), key_hint(&[("Esc", "back")])],
-                window,
-            );
+            return record_read_status("  reading this turn's records...", Color::DarkGray, window);
         }
         TrajectoryDetailState::Failed => {
-            body.push(line(vec![sp(
-                "  could not read this turn's records",
-                Color::Red,
-            )]));
-            return (
-                header,
-                body,
-                vec![blank(), key_hint(&[("Esc", "back")])],
-                window,
-            );
+            return record_read_status("  could not read this turn's records", Color::Red, window);
         }
         TrajectoryDetailState::Stale => return draw_drill_gone(),
         TrajectoryDetailState::Ready => {}
     }
     let idx = cursor.min(detail.records.len().saturating_sub(1));
-    let summary_ev = detail.records.get(idx).or_else(|| detail.records.first());
-    let Some(summary_ev) = summary_ev else {
-        return (header, body, vec![], window);
+    let Some(summary_ev) = detail.records.get(idx) else {
+        return (header, vec![], vec![], window);
     };
-    if summary_ev.body_deferred && fetched.is_none() {
-        body.push(line(vec![sp("  reading this record...", Color::DarkGray)]));
-        return (
-            header,
-            body,
-            vec![blank(), key_hint(&[("Esc", "back")])],
-            window,
-        );
+    if summary_ev.body_deferred && matches!(fetched, RecordBodyRead::Pending) {
+        return record_read_status("  reading this record...", Color::DarkGray, window);
     }
-    let ev = fetched.unwrap_or(summary_ev);
+    let ev = match &fetched {
+        RecordBodyRead::Ready(record) => record,
+        _ => summary_ev,
+    };
     let mark = ev.outcome.glyph();
     let mc = outcome_color(ev.outcome);
     // The detail is where the raw identity is checked, so the model is named
@@ -143,6 +127,12 @@ pub(super) fn draw_event_detail_resolved(
         ev_head.push(sp(format!(" · model call {n} of {total}"), Color::DarkGray));
     }
     header.push(line(ev_head));
+    if summary_ev.body_deferred && matches!(fetched, RecordBodyRead::Unavailable) {
+        header.push(line(vec![sp(
+            "  full record body unavailable",
+            Color::Yellow,
+        )]));
+    }
     // The four stages stay fixed above the body: they answer at a glance which
     // of capture, save, model view, and read lost the output, and a reader
     // scrolling the output must not have to come back for them.
@@ -153,6 +143,24 @@ pub(super) fn draw_event_detail_resolved(
     let body = event_body(ev, area.width);
     let footer = vec![blank(), key_hint(&[("Up/Down", "scroll"), ("Esc", "back")])];
     (header, body, footer, window)
+}
+
+fn record_read_status(
+    message: &'static str,
+    color: Color,
+    window: BodyScroll,
+) -> (
+    Vec<Line<'static>>,
+    Vec<Line<'static>>,
+    Vec<Line<'static>>,
+    BodyScroll,
+) {
+    (
+        vec![],
+        vec![line(vec![sp(message, color)])],
+        vec![blank(), key_hint(&[("Esc", "back")])],
+        window,
+    )
 }
 
 /// The body of one record: what it acted on, what it measured, and the prose it

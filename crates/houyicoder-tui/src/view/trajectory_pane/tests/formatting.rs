@@ -342,3 +342,33 @@ fn test_detail_span_matches_row() {
         assert!(l2.contains(reading), "and the record body agrees: {l2}");
     }
 }
+
+#[test]
+fn test_record_read_shows_status() {
+    let turn = turn(1, "inspect failure");
+    let area = Rect::new(0, 0, 100, 20);
+    let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    record.body_deferred = true;
+    record.outcome = RecordOutcome::Failed;
+    let mut detail = detail_of(record.clone());
+    let render = |detail: &TrajectoryDetailView, state| {
+        let (header, body, footer, _) =
+            record_detail::draw_event_detail_resolved(&turn, detail, 0, state, area, 0);
+        assert!(lines_text(&footer).contains("Esc"));
+        format!("{}\n{}", lines_text(&header), lines_text(&body))
+    };
+    assert!(render(&detail, RecordBodyRead::Pending).contains("reading this record"));
+    let missing = render(&detail, RecordBodyRead::Unavailable);
+    assert!(missing.contains("full record body unavailable"));
+    assert!(missing.contains("Record 1 of 1"));
+    assert!(!missing.contains("reading this record"));
+
+    record.output = Some("command failed with exit code 7".into());
+    let ready = render(&detail, RecordBodyRead::Ready(Arc::new(record)));
+    assert!(ready.contains("command failed with exit code 7"));
+    assert!(!ready.contains("unavailable"));
+    detail.state = TrajectoryDetailState::Loading;
+    assert!(render(&detail, RecordBodyRead::Pending).contains("reading this turn"));
+    detail.state = TrajectoryDetailState::Failed;
+    assert!(render(&detail, RecordBodyRead::Unavailable).contains("could not read this turn"));
+}

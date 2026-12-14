@@ -8,7 +8,7 @@ use super::drain;
 use super::{PageRead, SessionLogTrajectory, TRAJECTORY_PAGE_TURNS};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
-    TrajectoryDetailView, TrajectoryLog, TrajectoryRecord, TrajectoryView,
+    RecordBodyRead, TrajectoryDetailView, TrajectoryLog, TrajectoryView,
 };
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -50,7 +50,7 @@ impl TrajectoryLog for SessionLogTrajectory {
         SessionLogTrajectory::request_record(self, key, index);
     }
 
-    fn record(&self, key: &TrajectoryTurnKey, index: usize) -> Option<Arc<TrajectoryRecord>> {
+    fn record(&self, key: &TrajectoryTurnKey, index: usize) -> RecordBodyRead {
         SessionLogTrajectory::record(self, key, index)
     }
 }

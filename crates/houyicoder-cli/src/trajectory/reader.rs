@@ -14,7 +14,7 @@ use houyicoder_api::session::{ChildCountBaseline, SessionLog, TrajectoryHead};
 use houyicoder_context::{EventId, SessionId};
 use houyicoder_tui::state::{TrajectoryDrill, TrajectoryTurnKey};
 use houyicoder_tui::view::trajectory_pane::{
-    TrajectoryDetailView, TrajectoryRecord, TrajectoryView, TrajectoryViewState,
+    RecordBodyRead, TrajectoryDetailView, TrajectoryView, TrajectoryViewState,
 };
 
 use crate::session::history::{PAGE_MAX_BYTES, SessionHistory, TurnAnchor, TurnPage};
@@ -651,11 +651,7 @@ impl SessionLogTrajectory {
         detail::request_record(&self.detail, &self.history, key, index, &self.wake);
     }
 
-    pub(crate) fn record(
-        &self,
-        key: &TrajectoryTurnKey,
-        index: usize,
-    ) -> Option<Arc<TrajectoryRecord>> {
+    pub(crate) fn record(&self, key: &TrajectoryTurnKey, index: usize) -> RecordBodyRead {
         detail::record(
             &self.detail,
             &self.state,
