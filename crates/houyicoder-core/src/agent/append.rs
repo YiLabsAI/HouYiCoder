@@ -36,7 +36,7 @@ use serde_json::Value;
 
 use super::compaction::CompactionOutcome;
 use super::hook::CompactTrigger;
-use super::hook::{HookEvent, wire::HookOutcome};
+use super::hook::{HookEvent, codec::HookOutcome};
 use super::manifest::SummarizerSpend;
 use super::{CompletionResponse, RunError, RunOutcome, RunResult, Runner};
 use std::env::var;

@@ -36,6 +36,7 @@
 //!   manual confirmation and never auto-approve, ensuring that autonomous runs
 //!   cannot silently subvert system fences.
 
+mod codec;
 mod compound;
 mod consent;
 mod decision;
@@ -52,7 +53,6 @@ mod safety;
 mod shell;
 mod side_effect;
 mod store;
-mod wire;
 
 #[cfg(test)]
 mod tests;

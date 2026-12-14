@@ -4,8 +4,8 @@
 
 use houyicoder_context::SessionId;
 
+use super::codec::verdict_on_hook_error;
 use super::event::{HookEvent, HookPayload};
-use super::wire::verdict_on_hook_error;
 
 // HookContext — immutable evaluation context.
 

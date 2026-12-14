@@ -1,20 +1,20 @@
 //! The wire conversions: every domain value round-trips through its
 //! protocol spelling, and an unknown variant is the forward-compat fallback.
 
-use houyicoder_protocol::frontend::permission as wire;
+use houyicoder_protocol::frontend::permission as codec;
 
 use super::*;
 use crate::decision::{FenceProof, RiskTier};
+use codec::AllowReason as WireAllowReason;
+use codec::AskReason as WireAskReason;
+use codec::AskSource as WireAskSource;
+use codec::DenyReason as WireDenyReason;
+use codec::DenySource as WireDenySource;
+use codec::PermissionEffect as WirePermissionEffect;
+use codec::RiskTier as WireRiskTier;
 use houyicoder_api::sandbox::Coverage;
 use houyicoder_api::sandbox::SideEffect;
 use std::path::PathBuf;
-use wire::AllowReason as WireAllowReason;
-use wire::AskReason as WireAskReason;
-use wire::AskSource as WireAskSource;
-use wire::DenyReason as WireDenyReason;
-use wire::DenySource as WireDenySource;
-use wire::PermissionEffect as WirePermissionEffect;
-use wire::RiskTier as WireRiskTier;
 
 /// Each engine tier maps to its own wire variant, so a wrong or missing arm in
 /// the conversion cannot ship green.
@@ -39,7 +39,7 @@ fn test_ask_source_round_trips() {
     ] {
         let w = WireAskSource::from(&s);
         let json = serde_json::to_string(&w).expect("serialize");
-        let back: wire::AskSource = serde_json::from_str(&json).expect("deserialize");
+        let back: codec::AskSource = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(back, w, "wire ask source round-trips for {s:?}");
     }
 }
@@ -59,7 +59,7 @@ fn test_ask_reason_round_trips() {
     assert_eq!(w.detail, "rm needs confirmation");
     // The wire form round-trips through serde losslessly.
     let json = serde_json::to_string(&w).expect("serialize");
-    let back: wire::AskReason = serde_json::from_str(&json).expect("deserialize");
+    let back: codec::AskReason = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(back, w);
 }
 

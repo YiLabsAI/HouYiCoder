@@ -169,18 +169,18 @@ fn finished_mark_style(outcome: SubagentOutcome) -> Style {
 /// wide characters takes two columns each, and counting characters would
 /// hand the row a line twice its width.
 fn fit_finished(child: &SubagentFinished, width: u16) -> (Option<String>, String) {
-    let ending = child.ending();
+    let outcome_text = child.outcome_text();
     let duration = child.duration_text().unwrap_or_default();
     let tools = child.tools_text();
     let budget =
         (width as usize).saturating_sub(UnicodeWidthStr::width(finished_prefix().as_str()));
     let suffix = [
-        format!("{ending}{duration}{tools}"),
-        format!("{ending}{duration}"),
+        format!("{outcome_text}{duration}{tools}"),
+        format!("{outcome_text}{duration}"),
     ]
     .into_iter()
     .find(|candidate| UnicodeWidthStr::width(candidate.as_str()) <= budget)
-    .unwrap_or_else(|| ending.clone());
+    .unwrap_or_else(|| outcome_text.clone());
     let room = budget.saturating_sub(UnicodeWidthStr::width(suffix.as_str()));
     if room > 0 {
         return (Some(truncate_width(&child.name(), room)), suffix);

@@ -8,6 +8,7 @@
 
 #![allow(dead_code)] // stub hook types and reserved traits pending owner-crate wiring; locally unused
 
+pub(crate) mod codec;
 pub(crate) mod command;
 mod event;
 pub(crate) mod filter;
@@ -16,7 +17,6 @@ pub(crate) mod metadata;
 pub(crate) mod pipeline;
 pub(crate) mod registry;
 mod verdict;
-pub(crate) mod wire;
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,10 +28,10 @@ use std::time::Instant;
 
 use houyicoder_api::trust::TrustState;
 
+pub use codec::HookOutcome;
 pub use event::{CompactTrigger, HookEvent, HookPayload, SessionEndReason, ToolResult};
 pub(crate) use registry::HookRegistry;
 pub use verdict::{CombinedVerdict, HookContext, HookError, HookVerdict, combine_verdicts};
-pub use wire::HookOutcome;
 
 /// Capability token scoping what host functions a hook guest may call.
 /// Deny-by-default at the ABI boundary: a guest sees only declared

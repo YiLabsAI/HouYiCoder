@@ -8,7 +8,7 @@ use houyicoder_context::{HookVerdictKind, SessionEvent, SessionId};
 use super::new_event;
 use crate::agent::hook::{
     HookEvent, HookVerdict,
-    wire::{
+    codec::{
         HookOutcome, verdict_on_hook_error, wire_error_kind, wire_error_reason, wire_event_kind,
         wire_verdict_kind,
     },

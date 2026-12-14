@@ -7,11 +7,11 @@
 use crate::decision::{
     AllowReason, AskReason, AskSource, DenyReason, DenySource, Outcome, RiskTier,
 };
-use houyicoder_protocol::frontend::permission as wire;
-use wire::AskSource as WireAskSource;
-use wire::DenySource as WireDenySource;
+use codec::AskSource as WireAskSource;
+use codec::DenySource as WireDenySource;
+use houyicoder_protocol::frontend::permission as codec;
 
-impl From<RiskTier> for wire::RiskTier {
+impl From<RiskTier> for codec::RiskTier {
     fn from(t: RiskTier) -> Self {
         match t {
             RiskTier::Silent => Self::Silent,
@@ -21,7 +21,7 @@ impl From<RiskTier> for wire::RiskTier {
     }
 }
 
-impl From<&AskSource> for wire::AskSource {
+impl From<&AskSource> for codec::AskSource {
     fn from(s: &AskSource) -> Self {
         match s {
             AskSource::UserRule => Self::UserRule,
@@ -32,7 +32,7 @@ impl From<&AskSource> for wire::AskSource {
     }
 }
 
-impl From<&DenySource> for wire::DenySource {
+impl From<&DenySource> for codec::DenySource {
     fn from(s: &DenySource) -> Self {
         match s {
             DenySource::UserRule => Self::UserRule,
@@ -42,7 +42,7 @@ impl From<&DenySource> for wire::DenySource {
     }
 }
 
-impl From<&AskReason> for wire::AskReason {
+impl From<&AskReason> for codec::AskReason {
     fn from(r: &AskReason) -> Self {
         Self {
             source: WireAskSource::from(&r.source),
@@ -54,7 +54,7 @@ impl From<&AskReason> for wire::AskReason {
     }
 }
 
-impl From<&DenyReason> for wire::DenyReason {
+impl From<&DenyReason> for codec::DenyReason {
     fn from(r: &DenyReason) -> Self {
         Self {
             source: WireDenySource::from(&r.source),
@@ -67,7 +67,7 @@ impl From<&DenyReason> for wire::DenyReason {
 /// Flatten the engine allow reason to the wire form. The containment variant
 /// carries a proof token the wire cannot represent, so it flattens to the
 /// Containment label with no payload. The conversion is one-way.
-impl From<&AllowReason> for wire::AllowReason {
+impl From<&AllowReason> for codec::AllowReason {
     fn from(r: &AllowReason) -> Self {
         match r {
             AllowReason::UserRule => Self::UserRule,
@@ -81,7 +81,7 @@ impl From<&AllowReason> for wire::AllowReason {
 /// The wire outcome of a decision, for the verdict-log entry. The engine
 /// Outcome is already the right shape; this is a thin re-export so the service
 /// boundary does not name the engine type when it only needs the label.
-impl From<Outcome> for wire::PermissionEffect {
+impl From<Outcome> for codec::PermissionEffect {
     fn from(o: Outcome) -> Self {
         match o {
             Outcome::Allow => Self::Allow,

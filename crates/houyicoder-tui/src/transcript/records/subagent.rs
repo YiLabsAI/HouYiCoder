@@ -122,7 +122,7 @@ impl SubagentFinished {
     /// It leads the segments after the name because it is the one segment a
     /// row that cannot hold the whole line keeps: a name cut short still says
     /// which delegation ended, while a clipped ending says nothing.
-    pub(crate) fn ending(&self) -> String {
+    pub(crate) fn outcome_text(&self) -> String {
         format!("\" {}", self.outcome.label())
     }
 
@@ -151,7 +151,7 @@ impl SubagentFinished {
             "{} Agent \"{}{}",
             detect_glyph_set().tool_marker(),
             self.name(),
-            self.ending()
+            self.outcome_text()
         );
         if let Some(duration) = self.duration_text() {
             text.push_str(&duration);
