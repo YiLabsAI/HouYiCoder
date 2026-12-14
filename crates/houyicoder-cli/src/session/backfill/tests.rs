@@ -25,6 +25,8 @@ use std::process::id;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+use std::thread::sleep;
+use std::time::Duration;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -616,6 +618,7 @@ async fn test_pass_skips_foreign_lock() {
         "the pass wrote nothing into the held record"
     );
     drop(held);
+    wait_released(&root, sid);
     let second = run_pass(
         &root,
         &test_store(root.clone()),
@@ -729,6 +732,27 @@ fn hold_outside_registry(root: &Path, sid: SessionId) -> File {
         Ok(()) => file,
         Err(error) => panic!("take the lock: {error}"),
     }
+}
+
+/// Wait until the lock file can be taken again after the holder dropped it.
+///
+/// A file lock belongs to the open file, and a process another test in this
+/// binary forks at that moment holds a copy of the descriptor until its exec
+/// closes it. The lock therefore outlives the drop for a short window under a
+/// parallel run, and a pass inside that window correctly sees it as held.
+fn wait_released(root: &Path, sid: SessionId) {
+    let path = session_dir(root, sid).join(LOCK_FILE);
+    for _ in 0..500 {
+        let free = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .is_ok_and(|file| file.try_lock().is_ok());
+        if free {
+            return;
+        }
+        sleep(Duration::from_millis(10));
+    }
+    panic!("the released lock was never free");
 }
 
 /// A log whose next window read asks the pass to stop, so a cancellation
