@@ -46,6 +46,20 @@ impl SessionCatalog {
             store: Arc::new(store),
         }
     }
+
+    /// Delete a session the client opened but never prompted, so closing an
+    /// empty session leaves nothing behind. A session with a first prompt or
+    /// any child session keeps its stored history.
+    pub fn reclaim_if_unprompted(&self, sid: SessionId) {
+        let Some(descriptor) = self.store.read_descriptor(sid) else {
+            return;
+        };
+        if descriptor.first_prompt.is_some() || !descriptor.child_session_ids.is_empty() {
+            return;
+        }
+        self.store.delete_descriptor(sid);
+        fs::remove_dir_all(session_dir(&self.sessions_root, sid)).ok();
+    }
 }
 
 impl AcpAdapter {

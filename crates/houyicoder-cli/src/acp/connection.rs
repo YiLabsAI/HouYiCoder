@@ -18,6 +18,7 @@ use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, session_dir};
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
+use houyicoder_protocol::acp_wire::CloseSessionRequest;
 use houyicoder_protocol::acp_wire::InitializeRequest;
 use houyicoder_protocol::acp_wire::LoadSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
@@ -81,7 +82,7 @@ pub(super) async fn serve(
     let catalog = Arc::new(SessionCatalog::from_root(sessions_root));
     let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
         .with_load_session(true)
-        .with_catalog(catalog);
+        .with_catalog(Arc::clone(&catalog));
     let mut fs_caps = ClientFsCaps::default();
     let mut registry = SessionRegistry::new();
     let mut live: HashMap<SessionId, AcpSessionParts> = HashMap::new();
@@ -161,6 +162,10 @@ pub(super) async fn serve(
                 let response = handshake.handle(&req).await;
                 send_acp_frame(&mut pump, &response).await?;
             }
+            NextEvent::Frame(InboundFrame::Request(req)) if req.method == "session/close" => {
+                close_named_session(&mut pump, &mut registry, &mut live, catalog.as_ref(), &req)
+                    .await?;
+            }
             NextEvent::Frame(frame) => {
                 if let Err(e) = registry.route_frame(&mut pump, frame).await {
                     fatal = Some(Box::new(e));
@@ -169,7 +174,17 @@ pub(super) async fn serve(
             }
         }
     }
-    for (_, parts) in live.drain() {
+    finish_connection(pump, live, fatal).await
+}
+
+/// Drain every live session and close the transport, then report the first
+/// fatal error the loop recorded. Split out so the loop body stays small.
+async fn finish_connection(
+    pump: AcpDuplexPump,
+    live: HashMap<SessionId, AcpSessionParts>,
+    fatal: Option<Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
+    for (_, parts) in live {
         shutdown_parts(parts).await;
     }
     pump.close().await;
@@ -177,6 +192,69 @@ pub(super) async fn serve(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Close a live session: drop its server and accumulated parts, then reclaim a
+/// session the client never prompted so nothing is left on disk. A close that
+/// names a session this connection does not host is refused, not ignored.
+async fn close_named_session(
+    pump: &mut AcpDuplexPump,
+    registry: &mut SessionRegistry,
+    live: &mut HashMap<SessionId, AcpSessionParts>,
+    catalog: &SessionCatalog,
+    request: &AcpRequest,
+) -> Result<(), Box<dyn Error>> {
+    let params: CloseSessionRequest = match request.params.as_ref() {
+        Some(value) => match serde_json::from_value(value.clone()) {
+            Ok(params) => params,
+            Err(_) => {
+                reply_err(
+                    pump,
+                    request,
+                    AcpErrorCode::InvalidParams,
+                    "bad params".into(),
+                )
+                .await?;
+                return Ok(());
+            }
+        },
+        None => {
+            reply_err(
+                pump,
+                request,
+                AcpErrorCode::InvalidParams,
+                "missing params".into(),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let Some(sid) = SessionId::from_display_string(&params.session_id) else {
+        reply_err(
+            pump,
+            request,
+            AcpErrorCode::InvalidParams,
+            "bad session id".into(),
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(parts) = live.remove(&sid) else {
+        reply_err(
+            pump,
+            request,
+            AcpErrorCode::ResourceNotFound,
+            format!("no live session {sid}"),
+        )
+        .await?;
+        return Ok(());
+    };
+    registry.close(sid);
+    shutdown_parts(parts).await;
+    catalog.reclaim_if_unprompted(sid);
+    let response = AcpResponse::ok(request.id.clone(), serde_json::json!({}));
+    send_acp_frame(pump, &response).await?;
+    Ok(())
 }
 
 /// Build and reply to one session/new, registering nothing yet. Returns the

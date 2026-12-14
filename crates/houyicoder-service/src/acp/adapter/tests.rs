@@ -4,6 +4,7 @@ use super::*;
 use crate::lifecycle::LifecycleState;
 use futures::executor::block_on;
 use houyicoder_api::provider::ModelProvider;
+use houyicoder_context::PromptRecord;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_memory::InMemoryBackend;
@@ -854,4 +855,43 @@ fn test_bad_params_rejected() {
             "{method} with undecodable params"
         );
     }
+}
+
+fn write_prompted(root: &Path, sid: SessionId) {
+    let mut descriptor = user_descriptor("/ws/a", None);
+    descriptor.first_prompt = Some(PromptRecord {
+        text: "ship it".into(),
+        event_id: EventId::new(),
+    });
+    let store = FileDescriptorStore::new(root.to_path_buf());
+    store
+        .write_descriptor(sid, &descriptor)
+        .expect("write descriptor");
+    fs::write(session_dir(root, sid).join(LOG_FILE), b"").expect("write log");
+}
+
+#[test]
+fn test_reclaim_unprompted_removes() {
+    let root = unique_root("reclaim");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let catalog = SessionCatalog::from_root(root.clone());
+    catalog.reclaim_if_unprompted(sid);
+    assert!(
+        !session_dir(&root, sid).exists(),
+        "an unprompted session leaves nothing behind"
+    );
+}
+
+#[test]
+fn test_reclaim_prompted_keeps() {
+    let root = unique_root("keep");
+    let sid = SessionId::new();
+    write_prompted(&root, sid);
+    let catalog = SessionCatalog::from_root(root.clone());
+    catalog.reclaim_if_unprompted(sid);
+    assert!(
+        session_dir(&root, sid).exists(),
+        "a prompted session keeps its history"
+    );
 }
