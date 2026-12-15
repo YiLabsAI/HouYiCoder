@@ -188,7 +188,7 @@ impl SessionRegistry {
             }
             frame => match named {
                 Some(id) => self.drive(pump, id, frame).await,
-                None => match self.sole_session(&frame) {
+                None => match self.single_session(&frame) {
                     Some(id) => self.drive(pump, id, frame).await,
                     None => self.reject_unnamed(pump, frame).await,
                 },
@@ -201,7 +201,7 @@ impl SessionRegistry {
     /// session/inject, or steering notification, the way the single-session
     /// serve loop accepted it. With two sessions live the target is ambiguous,
     /// so those frames are left unnamed rather than guessed.
-    fn sole_session(&self, frame: &InboundFrame) -> Option<SessionId> {
+    fn single_session(&self, frame: &InboundFrame) -> Option<SessionId> {
         let InboundFrame::Notification(notif) = frame else {
             return None;
         };

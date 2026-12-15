@@ -445,7 +445,7 @@ fn test_bare_steer_needs_single() {
             json!({ "text": "steer between turns" }),
         ));
         assert_eq!(
-            registry.sole_session(&frame),
+            registry.single_session(&frame),
             Some(a),
             "{method} with one live session resolves to it"
         );
@@ -457,7 +457,7 @@ fn test_bare_steer_needs_single() {
         json!({ "text": "steer between turns" }),
     ));
     assert_eq!(
-        registry.sole_session(&frame),
+        registry.single_session(&frame),
         None,
         "two live sessions make a bare steer ambiguous"
     );
