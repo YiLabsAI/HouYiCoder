@@ -3,6 +3,7 @@
 //! via ConfigWarning so one malformed entry does not reset the section.
 
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
+use houyicoder_protocol::config_dir;
 use houyicoder_protocol::frontend::model::SpeedMode;
 use houyicoder_protocol::llm::EffortLevel;
 
@@ -152,11 +153,11 @@ pub fn load_model_section_merged_from(
     if let Some(ws) = workspace {
         merged = merge_json(
             merged,
-            read_settings_value(&ws.join(".houyicoder").join("settings.json")),
+            read_settings_value(&config_dir::config_dir_under(ws).join("settings.json")),
         );
         merged = merge_json(
             merged,
-            read_settings_value(&ws.join(".houyicoder").join("settings.local.json")),
+            read_settings_value(&config_dir::config_dir_under(ws).join("settings.local.json")),
         );
     }
     section_from_value(merged.get("model"))

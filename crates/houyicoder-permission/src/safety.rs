@@ -9,7 +9,8 @@
 
 use serde_json::Value;
 
-use houyicoder_api::sandbox::protected_path_hits;
+use houyicoder_api::sandbox::AuthorityRoots;
+use houyicoder_api::sandbox::protected_path_hits_in;
 use houyicoder_api::shell::heredoc::strip_quoted_heredoc_bodies;
 use houyicoder_api::shell::interpreter::{is_interpreter_name, without_read_only_code};
 use houyicoder_api::tool::is_shell_tool;
@@ -28,6 +29,17 @@ use crate::shell::canonical_scan;
 /// captured output do not escalate and a worktree checked out under it keeps
 /// working.
 pub fn safety_check(tool_name: &str, input: Option<&Value>) -> Option<Effect> {
+    safety_check_in(tool_name, input, None)
+}
+
+/// The same check with the authority roots a configuration-directory mention
+/// must land under. A caller that has a fence passes its roots so a scratch
+/// fixture named like the directory is not a control path.
+pub fn safety_check_in(
+    tool_name: &str,
+    input: Option<&Value>,
+    roots: Option<&AuthorityRoots>,
+) -> Option<Effect> {
     let content = input_content(tool_name, input);
     if content.is_empty() {
         return None;
@@ -42,7 +54,7 @@ pub fn safety_check(tool_name: &str, input: Option<&Value>) -> Option<Effect> {
     } else {
         content
     };
-    let hits = protected_path_hits(&content);
+    let hits = protected_path_hits_in(&content, roots);
     if hits.control || hits.startup {
         return Some(Effect::Ask);
     }
@@ -232,7 +244,15 @@ pub(crate) fn verified_inline_body(segment: &str) -> bool {
 /// to the file it actually names, and to the segments of a shell command the
 /// caller has already classified for reading.
 pub(crate) fn marker_hit(content: &str) -> bool {
-    protected_path_hits(content).any()
+    protected_path_hits_in(content, None).any()
+}
+
+/// The resolved-target variant: the version-control directory, the startup
+/// files, and the skill and snapshot directories escalate anywhere; a
+/// configuration-directory control file escalates only under an authority
+/// root.
+pub(crate) fn marker_hit_in(content: &str, roots: &AuthorityRoots) -> bool {
+    protected_path_hits_in(content, Some(roots)).any()
 }
 
 #[cfg(test)]

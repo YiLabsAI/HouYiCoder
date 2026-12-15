@@ -1,6 +1,7 @@
 //! Tests for the model selection helper.
 
 use super::*;
+use houyicoder_protocol::config_dir::config_dir_under;
 use houyicoder_protocol::frontend::model::ModelChoice;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
@@ -22,10 +23,10 @@ fn test_named_model_wins() {
     let root = temp_root("named");
     let home = root.join("home");
     let workspace = root.join("ws");
-    create_dir_all(workspace.join(".houyicoder")).unwrap();
+    create_dir_all(config_dir_under(&workspace)).unwrap();
     create_dir_all(&home).unwrap();
     write(
-        workspace.join(".houyicoder").join("settings.json"),
+        config_dir_under(&workspace).join("settings.json"),
         r#"{"model":{"id":"repo-model"}}"#,
     )
     .unwrap();
@@ -45,10 +46,10 @@ fn test_workspace_layer_selects() {
     let root = temp_root("repo");
     let home = root.join("home");
     let workspace = root.join("ws");
-    create_dir_all(workspace.join(".houyicoder")).unwrap();
+    create_dir_all(config_dir_under(&workspace)).unwrap();
     create_dir_all(&home).unwrap();
     write(
-        workspace.join(".houyicoder").join("settings.json"),
+        config_dir_under(&workspace).join("settings.json"),
         r#"{"model":{"id":"repo-model"}}"#,
     )
     .unwrap();

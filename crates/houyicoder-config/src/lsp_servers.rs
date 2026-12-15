@@ -13,6 +13,7 @@ use std::fs::read_to_string;
 use std::path::Path;
 use std::path::PathBuf;
 
+use houyicoder_protocol::config_dir;
 use houyicoder_protocol::lsp::{LspConfigScope, ScopedLspServerConfig};
 use serde_json::Value;
 
@@ -55,7 +56,7 @@ pub fn frontend_config_dir(home: Option<&Path>) -> Option<PathBuf> {
 /// home's tree, which is what the tests isolate against.
 pub fn plugin_dir(home: Option<&Path>) -> PathBuf {
     match home {
-        Some(home) => home.join(".houyicoder").join("plugins"),
+        Some(home) => config_dir::config_dir_under(home).join("plugins"),
         None => crate::config_home().join("plugins"),
     }
 }

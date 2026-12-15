@@ -339,9 +339,12 @@ pub use boundary::{
 };
 mod credentials;
 pub use credentials::{CREDENTIAL_DIRS, CREDENTIAL_FILES, names_credential_path};
+mod authority;
+pub use authority::{AuthorityRoots, config_home_from_env, managed_root};
 mod protected;
 pub use protected::{
-    ProtectedPathHits, fence_covers_all_hits, fence_denied_path, protected_path_hits,
+    ProtectedPathHits, fence_covers_all_hits, fence_denied_path, fence_denied_path_in,
+    protected_path_hits, protected_path_hits_in,
 };
 use std::fs::create_dir_all;
 use std::fs::read;

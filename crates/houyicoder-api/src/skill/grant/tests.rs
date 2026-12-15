@@ -4,6 +4,7 @@ use crate::skill::ProjectIdentity;
 use crate::skill::SkillFamily;
 use crate::skill::SkillProvenance;
 use crate::skill::SkillSource;
+use houyicoder_protocol::config_dir::config_dir_under;
 use std::env;
 use std::sync::atomic::AtomicU32;
 
@@ -75,7 +76,7 @@ fn test_grant_path_refuses_rel() {
     let home = env::temp_dir().join("grant-home");
     assert_eq!(
         grant_path(Some(home.clone())).expect("absolute home accepted"),
-        home.join(".houyicoder").join("skill-grants.json")
+        config_dir_under(&home).join("skill-grants.json")
     );
 }
 

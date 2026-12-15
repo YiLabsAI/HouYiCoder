@@ -4,6 +4,8 @@
 //! can pin the cap and a malformed file never bricks the runner. Future
 //! runner-level knobs land here.
 
+use houyicoder_protocol::config_dir;
+
 use crate::settings_merge::{merge_json, read_settings_value};
 use crate::{ConfigWarning, settings_path};
 use serde_json::Value;
@@ -89,8 +91,8 @@ pub fn load_runner_settings_from(
 ) -> (RunnerSettings, Vec<ConfigWarning>) {
     let mut settings = read_settings_value(user);
     if let Some(ws) = workspace {
-        let project = ws.join(".houyicoder").join("settings.json");
-        let local = ws.join(".houyicoder").join("settings.local.json");
+        let project = config_dir::config_dir_under(ws).join("settings.json");
+        let local = config_dir::config_dir_under(ws).join("settings.local.json");
         settings = merge_json(settings, read_settings_value(&project));
         settings = merge_json(settings, read_settings_value(&local));
     }

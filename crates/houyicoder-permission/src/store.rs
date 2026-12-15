@@ -46,6 +46,7 @@ use serde::{Deserialize, Serialize};
 use crate::rule::Rule;
 use envelope::{CURRENT_VERSION, PermissionsFile, decode_envelope, unreadable_error};
 use houyicoder_api::path::{expand_home, home_directory, normalize_host_path};
+use houyicoder_protocol::config_dir;
 
 /// The persistence scopes, ordered by ascending authority breadth. User is
 /// the broadest (one home file shared across projects); Local is the
@@ -304,7 +305,8 @@ impl FileRuleStore {
     /// known, User is left unbound rather than pointed at the current
     /// directory, so global user rules and project rules never alias one file.
     pub fn for_workspace(workspace: &Path) -> Self {
-        let user = home_directory().map(|home| home.join(".houyicoder").join("permissions.json"));
+        let user = home_directory()
+            .map(|home| config_dir::config_dir_under(&home).join("permissions.json"));
         Self::anchored(user, workspace)
     }
 
@@ -316,7 +318,7 @@ impl FileRuleStore {
         } else {
             workspace.to_path_buf()
         };
-        let dir = base.join(".houyicoder");
+        let dir = config_dir::config_dir_under(&base);
         let mut paths = HashMap::new();
         if let Some(user) = user {
             paths.insert(Scope::User, user);

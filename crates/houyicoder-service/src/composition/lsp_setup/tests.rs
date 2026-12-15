@@ -7,12 +7,14 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::id;
 
+use houyicoder_protocol::config_dir::config_dir_under;
+
 use super::*;
 
 fn scratch(tag: &str) -> PathBuf {
     let root = temp_dir().join(format!("houyi-lsp-wire-{tag}-{}", id()));
     drop(fs::remove_dir_all(&root));
-    fs::create_dir_all(root.join("home/.houyicoder")).expect("home");
+    fs::create_dir_all(config_dir_under(&root.join("home"))).expect("home");
     fs::create_dir_all(root.join("work")).expect("work");
     root
 }
@@ -87,9 +89,9 @@ fn test_wiring_plugin_dirs() {
     let root = scratch("dirs");
     let home = root.join("home");
     let work = root.join("work");
-    fs::create_dir_all(home.join(".houyicoder/plugins/demo")).expect("plugin dir");
+    fs::create_dir_all(config_dir_under(&home).join("plugins/demo")).expect("plugin dir");
     fs::write(
-        home.join(".houyicoder/plugins/demo/.lsp.json"),
+        config_dir_under(&home).join("plugins/demo/.lsp.json"),
         r#"{"rust": {"command": "demo", "extensionToLanguage": {".rs": "rust"}}}"#,
     )
     .expect("plugin config");
@@ -112,7 +114,7 @@ fn test_wiring_production_dirs() {
     let root = scratch("prod-dirs");
     assert_eq!(
         plugin_dir(Some(&root)),
-        root.join(".houyicoder").join("plugins")
+        config_dir_under(&root).join("plugins")
     );
     if var_os(houyicoder_config::FRONTEND_CONFIG_DIR_ENV).is_none() {
         if var_os(houyicoder_config::ENV_HOUYICODER_CONFIG_HOME).is_some() {

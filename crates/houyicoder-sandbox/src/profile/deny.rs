@@ -1,9 +1,8 @@
 //! Seatbelt rules for credentials, executable configuration, and the files that
 //! decide what the agent is allowed to do.
 
-use houyicoder_api::sandbox::{CREDENTIAL_DIRS, CREDENTIAL_FILES, normalize_tool_path};
-use std::env::var;
-use std::path::Path;
+use houyicoder_api::sandbox::{AuthorityRoots, CREDENTIAL_DIRS, CREDENTIAL_FILES};
+use std::path::PathBuf;
 
 use super::sbpl_string;
 
@@ -13,33 +12,46 @@ use super::sbpl_string;
 const MANDATORY_DENY_WRITE_ONLY_FILES: &[&str] =
     &[".gitconfig", ".git/config", ".gitmodules", ".ripgreprc"];
 
-/// Permission stores, denied for writing anywhere. Writing one authorizes later
-/// operations without the user's consent.
-///
-/// The profile emits this deny after the rule that makes the session scratch
-/// directory writable, so it wins there: a local store can live in that
-/// directory and must stay closed.
-const MANDATORY_DENY_PERMISSION_STORES: &[&str] = &[
-    ".houyicoder/permissions.json",
-    ".houyicoder/permissions.local.json",
-    ".houyicoder/skill-grants.json",
-    "houyicoder-permissions/permissions.json",
-];
+/// Permission stores are denied for writing at the authority roots only:
+/// writing one authorizes later operations without the user's consent. The
+/// roots are the real user configuration root, the workspace, and every
+/// additional directory, so a scratch fixture that merely carries the
+/// directory name is ordinary data rather than a store. The deny lands after
+/// the rule that makes the session scratch writable, so a store under a
+/// relocated configuration home stays closed.
+fn permission_store_deny(roots: &AuthorityRoots, tag: &str) -> String {
+    write_deny_subpaths(&roots.permission_store_paths(), tag)
+}
 
-/// Settings files, denied for writing everywhere except the session scratch
-/// directory, which is emitted after this and therefore stays writable: a
-/// sandboxed test lays out its own project there, and a settings file is only
-/// ever read from the config home and the workspace.
-///
-/// Each local overlay sits beside the file it overrides. It is read at higher
-/// precedence, so denying only the shared file would leave the effective
-/// setting writable.
-const MANDATORY_DENY_SETTINGS_FILES: &[&str] = &[
-    ".houyicoder/settings.json",
-    ".houyicoder/settings.local.json",
-    ".claude/settings.json",
-    ".claude/settings.local.json",
-];
+/// Settings files are denied for writing at the same roots. They are read
+/// from the configuration home and the workspace only, so the scratch
+/// directory is free for a fixture project.
+fn settings_store_deny(roots: &AuthorityRoots, tag: &str) -> String {
+    write_deny_subpaths(&roots.settings_store_paths(), tag)
+}
+
+/// One mandatory write-deny per path, with no path-shaped pattern beside it.
+/// A path that is not valid UTF-8 cannot be written into the profile text, so
+/// it is left undefended; the warning names it, because a silently narrowed
+/// deny set is the failure mode this composition exists to avoid.
+fn write_deny_subpaths(paths: &[PathBuf], tag: &str) -> String {
+    let mut out = String::new();
+    for path in paths {
+        let Some(path) = path.to_str() else {
+            tracing::warn!(
+                ?path,
+                "a control store path is not valid UTF-8; it stays outside the write deny"
+            );
+            continue;
+        };
+        out.push_str(&format!(
+            "(deny file-write* (subpath {}) (with message {}))\n",
+            sbpl_string(path),
+            sbpl_string(tag)
+        ));
+    }
+    out
+}
 
 /// Skill definition directories denied for write only: the agent must not
 /// plant or rewrite a SKILL.md (a directive the model later invokes), but
@@ -129,6 +141,9 @@ pub(crate) fn mandatory_deny(home: &str, tag: &str) -> String {
     out
 }
 
+/// Write-deny a home-relative file in both shapes: the home literal and a
+/// nested path of the same name anywhere. Read is left alone so a later
+/// allow-back can reopen a path the fence must keep readable.
 fn deny_write_files(files: &[&str], home: &str, tag: &str) -> String {
     let mut out = String::new();
     for file in files {
@@ -143,19 +158,18 @@ fn deny_write_files(files: &[&str], home: &str, tag: &str) -> String {
     out
 }
 
-/// Deny writes to a permission store anywhere on disk. Emitted after the
-/// session scratch allow-back, because a local store under that directory is
-/// the case the deny exists for.
-pub(crate) fn deny_permission_stores(home: &str, tag: &str) -> String {
-    deny_write_files(MANDATORY_DENY_PERMISSION_STORES, home, tag)
+/// Deny writes to a permission store at each authority root. Emitted after
+/// the session scratch allow-back, because a store under a relocated
+/// configuration home inside that directory is the case the deny exists for.
+pub(crate) fn deny_permission_stores(roots: &AuthorityRoots, tag: &str) -> String {
+    permission_store_deny(roots, tag)
 }
 
-/// Deny writes to a settings file anywhere on disk except the session scratch
-/// directory, which is emitted after this and therefore wins there. Settings are
-/// read from the config home and the workspace only, so the scratch directory
-/// is free for a fixture project.
-pub(crate) fn deny_settings_files(home: &str, tag: &str) -> String {
-    deny_write_files(MANDATORY_DENY_SETTINGS_FILES, home, tag)
+/// Deny writes to a settings file at each authority root. A settings file is
+/// only ever read from the configuration home and the workspace, so a fixture
+/// project under the scratch directory stays writable.
+pub(crate) fn deny_settings_files(roots: &AuthorityRoots, tag: &str) -> String {
+    settings_store_deny(roots, tag)
 }
 
 /// Subtrees of the shared temp root that belong to other processes: launchd and
@@ -189,66 +203,14 @@ pub(crate) fn deny_shared_temp_guarded(tag: &str) -> String {
     out
 }
 
-/// Deny writes to the user-wide snapshot store. The store holds the undo data
-/// for destructive commands, so a command that could write it could rewrite its
-/// own recovery evidence. Snapshot creation is unaffected: the host process
-/// writes the store and is not inside the fence.
-pub(crate) fn deny_home_snapshot_store(home: &str, tag: &str) -> String {
-    let mut out = String::new();
-    let home_store = Path::new(home).join(".houyicoder").join("snapshots");
-    emit_store_deny(&mut out, &home_store, tag);
-    if let Ok(cfg_home) = var("HOUYICODER_CONFIG_HOME")
-        && !cfg_home.is_empty()
-    {
-        let custom_store = Path::new(cfg_home.trim_end_matches('/')).join("snapshots");
-        emit_store_deny(&mut out, &custom_store, tag);
-    }
-    out
-}
-
-/// Deny writes to a snapshot store under any agent configuration directory,
-/// wherever it sits. The permission layer refuses a command that writes one
-/// on the strength of this denial, so the two have to name the same set: it
-/// judges by the directory name alone, which means every checkout on disk.
-/// A store belonging to another checkout is still the recovery evidence that
-/// a destructive command must not rewrite its way out of.
-pub(crate) fn deny_snapshot_stores_anywhere(tag: &str) -> String {
-    format!(
-        "(deny file-write* (regex #\".*/\\.houyicoder/snapshots(/|$)\") (with message {}))\n",
-        sbpl_string(tag)
-    )
-}
-
-/// Deny writes to the snapshot store directory inside the workspace. This
-/// prevents a destructive command (rm -rf, git clean -fdx) from deleting
-/// its own undo data. The snapshot store is written by the host process
-/// (BashTool::execute before exec), not by the sandboxed child, so this deny
-/// does not block snapshot creation — it only blocks the agent's commands from
-/// clobbering the undo stack.
-pub(crate) fn deny_snapshot_store(workspace: &Path, tag: &str) -> String {
-    let mut out = String::new();
-    let ws_store = workspace.join(".houyicoder").join("snapshots");
-    emit_store_deny(&mut out, &ws_store, tag);
-    out
-}
-
-fn emit_store_deny(out: &mut String, store: &Path, tag: &str) {
-    let raw = store.to_string_lossy();
-    out.push_str(&format!(
-        "(deny file-write* (subpath {}) (with message {}))\n",
-        sbpl_string(raw.as_ref()),
-        sbpl_string(tag)
-    ));
-    if let Some(resolved) = normalize_tool_path(store) {
-        let canonical = resolved.to_string_lossy();
-        if canonical != raw {
-            out.push_str(&format!(
-                "(deny file-write* (subpath {}) (with message {}))\n",
-                sbpl_string(canonical.as_ref()),
-                sbpl_string(tag)
-            ));
-        }
-    }
+/// Deny writes to the snapshot store of each authority configuration root.
+/// The stores hold the undo data a restore reinstates, so a command that can
+/// write one can rewrite its own recovery evidence. Snapshot creation is
+/// unaffected: the host process writes the store and is not inside the fence.
+/// A scratch fixture that only carries the directory name has no store to
+/// protect, so it stays writable.
+pub(crate) fn deny_snapshot_stores(roots: &AuthorityRoots, tag: &str) -> String {
+    write_deny_subpaths(&roots.snapshot_store_paths(), tag)
 }
 
 #[cfg(test)]

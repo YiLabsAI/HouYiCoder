@@ -5,6 +5,8 @@
 
 #[cfg(test)]
 use crate::ApiKeySource;
+use houyicoder_protocol::config_dir;
+
 use crate::api_key::key_source_from_value;
 use serde_json::Map;
 use serde_json::Value;
@@ -95,8 +97,8 @@ pub fn load_provider_settings_from(
     let user = read_settings_value(user_settings);
     let mut settings = user.clone();
     if let Some(ws) = workspace {
-        let project = ws.join(".houyicoder").join("settings.json");
-        let local = ws.join(".houyicoder").join("settings.local.json");
+        let project = config_dir::config_dir_under(ws).join("settings.json");
+        let local = config_dir::config_dir_under(ws).join("settings.local.json");
         let project_value = read_settings_value(&project);
         let local_value = read_settings_value(&local);
         for field in SECRET_SOURCE_FIELDS {

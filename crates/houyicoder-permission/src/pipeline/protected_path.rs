@@ -7,22 +7,27 @@
 //! so the resolved pass catches it. The host-process file tools are not fenced
 //! by the kernel, so this stage is their backstop.
 
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
+use houyicoder_api::path::home_directory;
 use houyicoder_api::path::join_host_path;
-use houyicoder_api::sandbox::{Containment, FenceAxis};
+use houyicoder_api::sandbox::{AuthorityRoots, Containment, FenceAxis, config_home_from_env};
 use houyicoder_api::tool::{is_shell_tool, writes_files};
 
 use crate::compound::{
-    protected_segments_waived, reads_credential_content, writes_fence_denied_path,
+    protected_segments_waived, reads_credential_content, writes_fence_denied_path_in,
 };
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::mode::ToolRequest;
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
 use crate::rule::input_content;
-use crate::safety::{marker_hit, safety_check, writes_git_config};
+use crate::safety::{marker_hit, marker_hit_in, safety_check_in, writes_git_config};
 use houyicoder_api::sandbox::{
     ProtectedPathHits, names_credential_path, normalize_tool_path, protected_path_hits,
+    protected_path_hits_in,
 };
 
 /// The destination of a host-process write, as far as this stage can tell. A path
@@ -49,11 +54,15 @@ enum ResolvedTarget {
 /// judging the supplied string alone.
 pub struct ProtectedPathValidator {
     containment: Option<Arc<dyn Containment>>,
+    roots: OnceLock<Option<AuthorityRoots>>,
 }
 
 impl ProtectedPathValidator {
     pub fn new(containment: Option<Arc<dyn Containment>>) -> Self {
-        Self { containment }
+        Self {
+            containment,
+            roots: OnceLock::new(),
+        }
     }
 
     /// Whether a kernel fence refuses writes to the control files this stage
@@ -70,6 +79,35 @@ impl ProtectedPathValidator {
             containment.capability().confines(FenceAxis::Writes)
                 && containment.denies_control_writes()
         })
+    }
+
+    /// The authority roots the supplied and resolved paths are judged against:
+    /// the fence's workspace and additional dirs, the user configuration root,
+    /// and the user home's tool directories. None when no fence supplies a
+    /// workspace root, in which case a mention keeps the legacy any-path
+    /// verdict rather than being guessed at.
+    ///
+    /// Composed once per validator: the fence root, the home, and the
+    /// environment do not change while one gate is deciding, and resolving
+    /// every root costs filesystem calls that a decision cannot afford to
+    /// repeat.
+    fn authority_roots(&self) -> Option<&AuthorityRoots> {
+        self.roots.get_or_init(|| self.compose_roots()).as_ref()
+    }
+
+    fn compose_roots(&self) -> Option<AuthorityRoots> {
+        let containment = self.containment.as_ref()?;
+        let workspace = containment.boundary_root()?;
+        let additional = containment.boundary_dirs();
+        let extra: Vec<&Path> = additional.iter().map(PathBuf::as_path).collect();
+        let home = home_directory();
+        let config_home = config_home_from_env();
+        Some(AuthorityRoots::for_session(
+            &workspace,
+            &extra,
+            home.as_deref(),
+            config_home.as_deref(),
+        ))
     }
 
     /// The file a host-process write would write to, as text to judge. The
@@ -127,16 +165,17 @@ impl Validator for ProtectedPathValidator {
         let shell = is_shell_tool(req.tool_name);
         let credential_read = shell && reads_credential_content(ctx.content);
         let fence_denies_control = self.fence_denies_control_writes();
-        let fence_write = shell && fence_denies_control && writes_fence_denied_path(ctx.content);
-        let resolved_hit = match &resolved {
-            ResolvedTarget::Path(p) => marker_hit(p),
-            ResolvedTarget::Unresolvable => true,
-            ResolvedTarget::NotApplicable => false,
+        let authority = self.authority_roots();
+        let fence_write =
+            shell && fence_denies_control && writes_fence_denied_path_in(ctx.content, authority);
+        let supplied_hit = safety_check_in(req.tool_name, req.input, authority).is_some();
+        let resolved_hit = match (&resolved, authority) {
+            (ResolvedTarget::Path(p), Some(roots)) => marker_hit_in(p, roots),
+            (ResolvedTarget::Path(p), None) => marker_hit(p),
+            (ResolvedTarget::Unresolvable, _) => true,
+            (ResolvedTarget::NotApplicable, _) => false,
         };
-        let hit = safety_check(req.tool_name, req.input).is_some()
-            || resolved_hit
-            || fence_write
-            || credential_read;
+        let hit = supplied_hit || resolved_hit || fence_write || credential_read;
         if !hit {
             return None;
         }
@@ -157,7 +196,7 @@ impl Validator for ProtectedPathValidator {
             source: AskSource::SystemSafety,
             validator: self.name(),
             detail: "accessing a protected path needs confirmation".into(),
-            tier: Some(self.risk_tier(req, &resolved)),
+            tier: Some(self.risk_tier(req, &resolved, authority)),
             containment_note: fence_write.then(|| {
                 "the execution fence blocks the kernel from writing this protected \
                  control file, so an approval here cannot take effect"
@@ -177,10 +216,17 @@ impl ProtectedPathValidator {
     /// that links to a hook or control file writes to that file, so it is a
     /// confirm even though its name reads as a note. An unresolvable path is
     /// also a confirm, because there is no safe target to vouch for.
-    fn risk_tier(&self, req: &ToolRequest<'_>, resolved: &ResolvedTarget) -> RiskTier {
+    fn risk_tier(
+        &self,
+        req: &ToolRequest<'_>,
+        resolved: &ResolvedTarget,
+        roots: Option<&AuthorityRoots>,
+    ) -> RiskTier {
         match resolved {
             ResolvedTarget::Unresolvable => RiskTier::Confirm,
-            ResolvedTarget::Path(p) if names_credential_path(p) || requires_confirm_path(p) => {
+            ResolvedTarget::Path(p)
+                if names_credential_path(p) || requires_confirm_path(p, roots) =>
+            {
                 RiskTier::Confirm
             }
             _ => {
@@ -196,9 +242,10 @@ impl ProtectedPathValidator {
 
 /// Whether a resolved path touches a control, startup, or instruction file,
 /// any of which must hold at the confirm tier regardless of how the write was
-/// spelled.
-fn requires_confirm_path(path: &str) -> bool {
-    let hits = protected_path_hits(path);
+/// spelled. A configuration-directory control file counts only under an
+/// authority root, so a scratch fixture stays at the countdown tier.
+fn requires_confirm_path(path: &str, roots: Option<&AuthorityRoots>) -> bool {
+    let hits = protected_path_hits_in(path, roots);
     hits.control || hits.startup || hits.instruction
 }
 

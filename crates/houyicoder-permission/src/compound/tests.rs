@@ -1,3 +1,4 @@
+use super::protected_write::writes_fence_denied_path;
 use super::*;
 use crate::bash_always_allow_prefix;
 

@@ -13,6 +13,7 @@ use crate::decision::RiskTier;
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::{DefaultModeGate, ModeGate};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
+use houyicoder_protocol::config_dir::config_dir_under;
 use serde_json::Value;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
@@ -602,9 +603,10 @@ fn test_symlink_hook_asks() {
 #[cfg(unix)]
 fn test_symlink_settings_asks() {
     let ws = Workspace::new(line!());
-    create_dir_all(ws.root().join(".houyicoder")).expect("config dir");
+    let config = config_dir_under(ws.root());
+    create_dir_all(&config).expect("config dir");
     symlink(
-        ws.root().join(".houyicoder/settings.json"),
+        config.join("settings.json"),
         ws.root().join("settings-note.md"),
     )
     .expect("settings symlink");
@@ -651,4 +653,62 @@ fn test_symlink_memory_note_confirms() {
         ),
         other => panic!("expected a protected-path ask, got {other:?}"),
     }
+}
+
+/// A write to the permission store under the live workspace is a control
+/// write, so it holds at the confirm tier: an answer here changes every later
+/// decision, which a countdown never does.
+#[cfg(unix)]
+#[test]
+fn test_workspace_store_confirms() {
+    let ws = Workspace::new(line!());
+    let store = config_dir_under(ws.root()).join("permissions.json");
+    let d = ws
+        .gate()
+        .decide(&write_req(store.to_str().expect("utf8 path")));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+        "the workspace store is a control path: {d:?}"
+    );
+}
+
+/// A scratch fixture that merely carries the configuration directory name is
+/// data: nothing under it composes a live control path, so the write keeps the
+/// ordinary countdown instead of holding for a confirm.
+#[cfg(unix)]
+#[test]
+fn test_scratch_fixture_not_confirm() {
+    let ws = Workspace::new(line!());
+    // A project directory inside the workspace that is not the authority root:
+    // its configuration directory is data, not a live control path.
+    let probe = ws.root().join("probe");
+    create_dir_all(config_dir_under(&probe)).expect("fixture dir");
+    let store = config_dir_under(&probe).join("permissions.json");
+    let d = ws
+        .gate()
+        .decide(&write_req(store.to_str().expect("utf8 path")));
+    assert!(
+        !matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path"),
+        "a nested fixture is not a control path: {d:?}"
+    );
+}
+
+/// The same fixture under the shared temporary directory, outside the
+/// workspace: the bounds stage may ask because the write leaves the fence, but
+/// the protected-path stage must not claim it reaches a system control store.
+#[cfg(unix)]
+#[test]
+fn test_temp_fixture_not_control() {
+    let ws = Workspace::new(line!());
+    let foreign = temp_dir().join(format!("houyi-fixture-{}-{}", id(), line!()));
+    create_dir_all(config_dir_under(&foreign)).expect("fixture dir");
+    let store = config_dir_under(&foreign).join("permissions.json");
+    let d = ws
+        .gate()
+        .decide(&write_req(store.to_str().expect("utf8 path")));
+    assert!(
+        !matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path"),
+        "a temporary fixture is not a control path: {d:?}"
+    );
+    remove_dir_all(&foreign).ok();
 }

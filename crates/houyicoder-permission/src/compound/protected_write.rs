@@ -5,7 +5,8 @@
 //! interpreter is judged only when that interpreter runs it, because a quoted
 //! word the shell never reads as a command would otherwise read as a write.
 
-use houyicoder_api::sandbox::fence_denied_path;
+use houyicoder_api::sandbox::AuthorityRoots;
+use houyicoder_api::sandbox::fence_denied_path_in;
 use houyicoder_api::shell::heredoc::{quoted_heredoc_bodies, strip_quoted_heredoc_bodies};
 
 use super::{decode_shell_word, is_env_assignment, shell_word_spans, split_compound};
@@ -52,10 +53,16 @@ const SCRIPT_COPY_CALLS: &[&str] = &["shutil.copy(", "shutil.copy2(", "shutil.co
 /// commit message or in a string redirected elsewhere, and both are ordinary
 /// commands whose answer should be the user's.
 pub(crate) fn writes_fence_denied_path(command: &str) -> bool {
+    writes_fence_denied_path_in(command, None)
+}
+
+/// The same question against the session's authority roots, so a control name
+/// that does not land under one of them is not a store the fence closes.
+pub(crate) fn writes_fence_denied_path_in(command: &str, roots: Option<&AuthorityRoots>) -> bool {
     let stripped = strip_quoted_heredoc_bodies(command);
     if split_compound(&stripped)
         .iter()
-        .any(|segment| segment_writes_denied_path(segment))
+        .any(|segment| segment_writes_denied_path(segment, roots))
     {
         return true;
     }
@@ -63,13 +70,13 @@ pub(crate) fn writes_fence_denied_path(command: &str) -> bool {
     // so the write it performs is inside text the shell never reads as a
     // command. Judging that text only when an interpreter runs it keeps a
     // commit message or a note from being read as a write.
-    script_writes_denied_path(command, &stripped)
+    script_writes_denied_path(command, &stripped, roots)
 }
 
-fn segment_writes_denied_path(segment: &str) -> bool {
+fn segment_writes_denied_path(segment: &str, roots: Option<&AuthorityRoots>) -> bool {
     if output_redirect_targets(segment)
         .iter()
-        .any(|t| fence_denied_path(t))
+        .any(|t| fence_denied_path_in(t, roots))
     {
         return true;
     }
@@ -80,7 +87,9 @@ fn segment_writes_denied_path(segment: &str) -> bool {
     match command.as_str() {
         // The source of a copy or a link is read; only the destination is
         // written. A backup of a control file is the user's own business.
-        "cp" | "install" | "ln" => destination(&words).is_some_and(names_denied),
+        "cp" | "install" | "ln" => {
+            destination(&words).is_some_and(|word| names_denied(word, roots))
+        }
         // rsync accepts options with values (such as --exclude) whose value names a
         // path it does NOT write, so that value must not count as a write target. Skip
         // the exclusion options and the operand after them, then hold if any remaining
@@ -107,7 +116,7 @@ fn segment_writes_denied_path(segment: &str) -> bool {
                     index += 1;
                     continue;
                 }
-                if names_denied(&words[index]) {
+                if names_denied(&words[index], roots) {
                     denied = true;
                     break;
                 }
@@ -116,13 +125,13 @@ fn segment_writes_denied_path(segment: &str) -> bool {
             denied
         }
         // A move takes the source away as well, so both ends change.
-        "mv" => words[1..].iter().any(names_denied),
+        "mv" => words[1..].iter().any(|word| names_denied(word, roots)),
         // dd names its destination in its own of= operand, while its if=
         // operand is a read, so only the destination counts.
         "dd" => words.iter().any(|word| {
             word.as_deref()
                 .and_then(|word| word.strip_prefix("of="))
-                .is_some_and(fence_denied_path)
+                .is_some_and(|path| fence_denied_path_in(path, roots))
         }),
         // An in-place edit rewrites its file operands; the program text is not
         // one of them, whether it arrives through an option or as the first
@@ -133,7 +142,7 @@ fn segment_writes_denied_path(segment: &str) -> bool {
             if !scan.text_from_option {
                 names.next();
             }
-            names.any(names_denied)
+            names.any(|word| names_denied(word, roots))
         }
         // The first operand is the mode or the owner, and the names after it
         // are written. A reference file supplies that first operand from a
@@ -144,17 +153,21 @@ fn segment_writes_denied_path(segment: &str) -> bool {
             if !scan.read_from_option {
                 names.next();
             }
-            names.any(names_denied)
+            names.any(|word| names_denied(word, roots))
         }
-        _ => WRITING_COMMANDS.contains(&command.as_str()) && words[1..].iter().any(names_denied),
+        _ => {
+            WRITING_COMMANDS.contains(&command.as_str())
+                && words[1..].iter().any(|word| names_denied(word, roots))
+        }
     }
 }
 
 /// Whether an operand is a decoded word that names a fence-denied path. A
 /// word the scan could not decode holds an expansion, so it cannot be shown
 /// to name the path.
-fn names_denied(word: &Option<String>) -> bool {
-    word.as_deref().is_some_and(fence_denied_path)
+fn names_denied(word: &Option<String>, roots: Option<&AuthorityRoots>) -> bool {
+    word.as_deref()
+        .is_some_and(|word| fence_denied_path_in(word, roots))
 }
 
 /// The words of one segment in their operand positions, with quotes and
@@ -311,7 +324,11 @@ fn short_cluster_rewrites_in_place(word: &str) -> bool {
 /// name and replaces that name writes the file, while a script that names the
 /// file only to read it does not. A binding carries no further inference, so a
 /// name computed from the path -- a temporary sibling -- is not the path.
-fn script_writes_denied_path(command: &str, stripped: &str) -> bool {
+fn script_writes_denied_path(
+    command: &str,
+    stripped: &str,
+    roots: Option<&AuthorityRoots>,
+) -> bool {
     let runs_script = split_compound(stripped).iter().any(|segment| {
         decoded_words(segment)
             .first()
@@ -325,19 +342,21 @@ fn script_writes_denied_path(command: &str, stripped: &str) -> bool {
         .lines()
         .chain(bodies.iter().flat_map(|body| body.lines()))
         .collect();
-    let bound = bound_to_denied_path(&lines);
-    lines.iter().any(|line| script_line_writes(line, &bound))
+    let bound = bound_to_denied_path(&lines, roots);
+    lines
+        .iter()
+        .any(|line| script_line_writes(line, &bound, roots))
 }
 
 /// The script variables assigned from an expression that names a fence-denied
 /// path, so a later write naming one of them writes that path.
-fn bound_to_denied_path(lines: &[&str]) -> Vec<String> {
+fn bound_to_denied_path(lines: &[&str], roots: Option<&AuthorityRoots>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for line in lines {
         let Some((name, value)) = binding(line) else {
             continue;
         };
-        if fence_denied_path(value) && !names.iter().any(|known| known == name) {
+        if fence_denied_path_in(value, roots) && !names.iter().any(|known| known == name) {
             names.push(name.to_string());
         }
     }
@@ -371,22 +390,22 @@ fn is_script_identifier(name: &str) -> bool {
 
 /// Whether one line of a script writes a fence-denied path. A copy counts only
 /// when its destination operand is the path, matching the shell rule.
-fn script_line_writes(line: &str, bound: &[String]) -> bool {
+fn script_line_writes(line: &str, bound: &[String], roots: Option<&AuthorityRoots>) -> bool {
     if let Some(destination) = SCRIPT_COPY_CALLS
         .iter()
         .find_map(|call| copy_destination(line, call))
-        && names_denied_path(destination, bound)
+        && names_denied_path(destination, bound, roots)
     {
         return true;
     }
     let writes = SCRIPT_WRITE_CALLS.iter().any(|call| line.contains(call)) || opens_for_write(line);
-    writes && names_denied_path(line, bound)
+    writes && names_denied_path(line, bound, roots)
 }
 
 /// Whether the text names a fence-denied path itself or through one of the
 /// variables bound to one.
-fn names_denied_path(text: &str, bound: &[String]) -> bool {
-    fence_denied_path(text) || bound.iter().any(|name| names_identifier(text, name))
+fn names_denied_path(text: &str, bound: &[String], roots: Option<&AuthorityRoots>) -> bool {
+    fence_denied_path_in(text, roots) || bound.iter().any(|name| names_identifier(text, name))
 }
 
 /// The destination operand of a copy call on this line, when the call and its

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::path::home_directory;
+use houyicoder_protocol::config_dir;
 
 use super::{GrantScope, GrantSubject, SkillSource};
 use io::Error;
@@ -97,7 +98,7 @@ fn grant_path(home: Option<PathBuf>) -> io::Result<PathBuf> {
     let home = home
         .filter(|path| path.is_absolute())
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "absolute user home unavailable"))?;
-    Ok(home.join(".houyicoder").join("skill-grants.json"))
+    Ok(config_dir::config_dir_under(&home).join("skill-grants.json"))
 }
 
 impl SkillGrantStore {

@@ -1,5 +1,10 @@
 use super::*;
 
+use std::env::temp_dir;
+use std::fs::create_dir_all;
+use std::fs::remove_dir_all;
+use std::process::id;
+
 #[test]
 fn test_deny_default_emits_tag() {
     let p = deny_default("tag-x");
@@ -355,7 +360,7 @@ fn test_tmpdir_write_after_deny() {
         .find(&format!("(allow file-write* (subpath \"{scratch}\"))"))
         .expect("tmpdir allow-back present");
     let auth_deny = p
-        .rfind(r".*/houyicoder-permissions/permissions\.json$")
+        .rfind("(subpath \"/Users/bob/.houyicoder/permissions.json\")")
         .expect("permission store deny present");
     assert!(
         allow > hooks_deny && auth_deny > allow,
@@ -363,28 +368,30 @@ fn test_tmpdir_write_after_deny() {
     );
 }
 
-/// A settings file under the session scratch directory is writable, while a
-/// permission store there is not. The two denies straddle the scratch
-/// allow-back for exactly this reason: a sandboxed test lays out its own
-/// fixture project in the scratch directory, and a fixture it cannot write
-/// reports a permission fault unrelated to what the test exercises.
+/// A settings file under the session scratch directory is writable for a
+/// fixture project, while the workspace's own store and the user's store are
+/// not. The settings deny lands before the scratch allow-back so a fixture
+/// project under the scratch directory can be written; the store deny lands
+/// after it so a relocated configuration home under the scratch is still
+/// closed.
 #[test]
 fn test_scratch_settings_file_allowed() {
     let scratch = "/private/var/folders/T/hy-tmp-1";
-    let p = render(&ProfileSpec::new(
-        Path::new("/tmp/ws-7"),
-        scratch,
-        "/Users/bob",
-        "tag-s",
-    ));
+    let ws = temp_dir().join(format!("hy-ws-settings-{}", id()));
+    create_dir_all(&ws).expect("workspace dir");
+    let ws = dunce::canonicalize(&ws).expect("canonical workspace");
+    let p = render(&ProfileSpec::new(&ws, scratch, "/Users/bob", "tag-s"));
     let settings_deny = p
-        .find(r".*/\.houyicoder/settings\.json$")
+        .find(&format!(
+            "(subpath \"{}\")",
+            ws.join(".houyicoder/settings.json").display()
+        ))
         .expect("settings deny present");
     let allow = p
         .find(&format!("(allow file-write* (subpath \"{scratch}\"))"))
         .expect("tmpdir allow-back present");
     let store_deny = p
-        .find(r".*/houyicoder-permissions/permissions\.json$")
+        .find("(subpath \"/Users/bob/.houyicoder/permissions.json\")")
         .expect("permission store deny present");
     assert!(
         settings_deny < allow,
@@ -396,6 +403,7 @@ fn test_scratch_settings_file_allowed() {
         "the permission store deny must land after the scratch allow-back, or \
          a local store under it becomes writable: {p}"
     );
+    remove_dir_all(&ws).ok();
 }
 
 /// When the temporary directory is empty or contains the workspace, the
@@ -451,7 +459,7 @@ fn test_shared_temp_allow_order() {
         .find("com\\.apple\\.")
         .expect("guarded subtree deny present");
     let store = p
-        .find(r".*/houyicoder-permissions/permissions\.json$")
+        .rfind("(subpath \"/Users/bob/.houyicoder/permissions.json\")")
         .expect("permission store deny present");
     assert!(
         allow < guarded,
@@ -629,4 +637,33 @@ fn test_home_escaped() {
         p.contains("/Users/a\\\"b/.gitconfig"),
         "the home quote is escaped in place:\n{p}"
     );
+}
+
+/// A project fixture under the session scratch that carries the configuration
+/// directory name is data: the rendered profile must not deny writes into it,
+/// while the workspace's own control store stays denied by an exact subpath.
+#[test]
+fn test_scratch_fixture_stays_writable() {
+    let tmp = temp_dir().join(format!("hy-profile-tmp-{}", id()));
+    let workspace = temp_dir().join(format!("hy-profile-ws-{}", id()));
+    create_dir_all(&tmp).expect("tmp dir");
+    create_dir_all(&workspace).expect("workspace dir");
+    let workspace = dunce::canonicalize(&workspace).expect("canonical workspace");
+    let p = render_profile(&workspace, &tmp.to_string_lossy(), "probe");
+    let fixture = tmp.join("proj/.houyicoder/permissions.json");
+    assert!(
+        !p.contains(&format!("(subpath \"{}\")", fixture.display())),
+        "a scratch fixture is not an authority root:\n{p}"
+    );
+    assert!(
+        !p.contains(r#".*/\.houyicoder/permissions\.json$"#),
+        "no path-shaped pattern may deny a scratch fixture:\n{p}"
+    );
+    let store = workspace.join(".houyicoder/permissions.json");
+    assert!(
+        p.contains(&format!("(subpath \"{}\")", store.display())),
+        "the workspace store stays denied by exact subpath:\n{p}"
+    );
+    remove_dir_all(&tmp).ok();
+    remove_dir_all(&workspace).ok();
 }

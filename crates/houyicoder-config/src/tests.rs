@@ -1,6 +1,7 @@
 //! Tests for this module.
 
 use super::*;
+use houyicoder_protocol::config_dir::config_dir_name;
 
 #[test]
 fn test_model_section_round_trip() {
@@ -219,7 +220,7 @@ fn test_config_home_resolves() {
             "the config home override wins when set"
         ),
         Err(_) => assert!(
-            config_home().ends_with(".houyicoder"),
+            config_home().ends_with(config_dir_name()),
             "the home default applies when no override is set"
         ),
     }

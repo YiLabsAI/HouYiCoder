@@ -11,6 +11,16 @@ mod exclusion;
 
 use exclusion::strip_exclusions;
 
+use std::path::Path;
+use std::sync::OnceLock;
+
+use houyicoder_protocol::config_dir;
+
+use super::AuthorityRoots;
+use super::config_home_from_env;
+use super::managed_root;
+use crate::path::home_directory;
+
 /// The version-control directory. Any path inside it decides the repository's
 /// state, so every occurrence escalates.
 const VERSION_CONTROL_DIR: &str = ".git/";
@@ -19,7 +29,45 @@ const VERSION_CONTROL_DIR: &str = ".git/";
 /// them is control plane only when it lands on a child named below: a session
 /// log or a captured command output lives under the same directory and is
 /// data, which the path-bounds check judges like any other outside directory.
-const CONTROL_DIRS: [&str; 3] = [".claude/", ".houyicoder/", ".agents/"];
+/// The shipped directory name is always listed, and the configured name is
+/// added beside it when it differs: relocating the directory does not make the
+/// shipped store safe to rewrite, since a later process without the relocation
+/// reads it. A relocated configuration home and the managed root have
+/// arbitrary names, so their final components are listed too; the authority
+/// check keeps such a name from counting anywhere else on disk, and a name
+/// only matches when it holds one of the store children below. A home that
+/// names the user's own directory adds a bare user name, which those two
+/// gates already keep narrow.
+fn control_dirs() -> Vec<String> {
+    static DIRS: OnceLock<Vec<String>> = OnceLock::new();
+    DIRS.get_or_init(compose_control_dirs).clone()
+}
+
+/// The name set composed once: the environment and the managed root do not
+/// change while one process decides, and both cost filesystem calls.
+fn compose_control_dirs() -> Vec<String> {
+    let mut dirs = vec![
+        ".claude/".to_string(),
+        ".agents/".to_string(),
+        format!("{}/", config_dir::DEFAULT_CONFIG_DIR_NAME),
+    ];
+    let mut push = |name: &str| {
+        let entry = format!("{name}/");
+        if !dirs.contains(&entry) {
+            dirs.push(entry);
+        }
+    };
+    push(config_dir::config_dir_name().as_str());
+    for root in [config_home_from_env(), managed_root()]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(name) = root.file_name().and_then(|name| name.to_str()) {
+            push(name);
+        }
+    }
+    dirs
+}
 
 /// Children of a configuration directory that decide what the agent may do
 /// later: the permission and settings stores, the lock files that keep
@@ -47,48 +95,40 @@ const CONTROL_CHILDREN: &[&str] = &[
 ];
 
 /// The control children the execution fence refuses to let any process write,
-/// keyed by the configuration directory that holds them. A command that would
-/// write one cannot succeed while the fence confines writes, so the gate still
-/// asks and carries a containment note naming that kernel denial, rather than
-/// refusing outright: the single fence stays the authority on what a write can
-/// reach, and the gate never speaks a denial it did not itself impose.
+/// kept per configuration directory. A command that would write one cannot
+/// succeed while the fence confines writes, so the gate still asks and carries
+/// a containment note naming that kernel denial, rather than refusing
+/// outright: the single fence stays the authority on what a write can reach,
+/// and the gate never speaks a denial it did not itself impose.
 ///
 /// The entries are listed per directory because the fence's deny list is not a
 /// cross product: it names the settings and permission stores of the
 /// directories this product reads, the credential file wherever it sits, and
 /// the skill directories of all three, while a hooks or snapshots directory
 /// under another of them stays writable inside the workspace. Every control
-/// child absent from this table keeps the user's answer, because a refusal
+/// child absent from these lists keeps the user's answer, because a refusal
 /// there would claim a kernel denial that does not happen.
-const FENCE_DENIED_CHILDREN: &[(&str, &[&str])] = &[
-    (
-        ".houyicoder/",
-        &[
-            ".credentials.json",
-            "permissions.json",
-            ".permissions.json.lock",
-            "permissions.local.json",
-            ".permissions.local.json.lock",
-            "settings.json",
-            "settings.local.json",
-            "settings.json.lock",
-            "settings.local.json.lock",
-            "skill-grants.json",
-            "skills",
-            "snapshots",
-        ],
-    ),
-    (
-        ".claude/",
-        &[
-            ".credentials.json",
-            "settings.json",
-            "settings.local.json",
-            "skills",
-        ],
-    ),
-    (".agents/", &["skills"]),
+const PRODUCT_FENCE_DENIED: &[&str] = &[
+    ".credentials.json",
+    "permissions.json",
+    ".permissions.json.lock",
+    "permissions.local.json",
+    ".permissions.local.json.lock",
+    "settings.json",
+    "settings.local.json",
+    "settings.json.lock",
+    "settings.local.json.lock",
+    "skill-grants.json",
+    "skills",
+    "snapshots",
 ];
+const CLAUDE_FENCE_DENIED: &[&str] = &[
+    ".credentials.json",
+    "settings.json",
+    "settings.local.json",
+    "skills",
+];
+const AGENTS_FENCE_DENIED: &[&str] = &["skills"];
 
 /// The fence-denied slice of the version-control directory. A planted hook runs
 /// at the user's next checkout, and the profile denies writes to it; every
@@ -154,32 +194,62 @@ impl ProtectedPathHits {
 
 /// The protected path families a string names, case-insensitively. A caller
 /// judging a command's effect reads this over the command text; a caller
-/// judging a resolved target reads it over the path.
+/// judging a resolved target reads it over the path. A configuration
+/// directory family counts only when the mention resolves under an authority
+/// root (see protected_path_hits_in); this spelling without roots keeps the
+/// legacy any-mention verdict for callers that have no fence.
 pub fn protected_path_hits(content: &str) -> ProtectedPathHits {
+    protected_path_hits_in(content, None)
+}
+
+/// The protected path families a string names, with the authority roots a
+/// configuration-directory mention must land under. The version-control
+/// directory, the startup files, and the skill and snapshot directories stay
+/// authority everywhere. A scratch fixture that merely carries the directory
+/// name is data, so it does not escalate.
+pub fn protected_path_hits_in(content: &str, roots: Option<&AuthorityRoots>) -> ProtectedPathHits {
     let forms = spellings(&strip_exclusions(content));
     ProtectedPathHits {
-        control: control_hit(&forms),
+        control: control_hit(&forms, roots),
         startup: startup_hit(&forms),
         instruction: instruction_hit(&forms),
-        memory: memory_hit(&forms),
+        memory: memory_hit(&forms, roots),
     }
 }
 
 /// Whether a command names a path the execution fence refuses to let it write,
 /// so that running it can only end in a kernel refusal.
 pub fn fence_denied_path(content: &str) -> bool {
+    fence_denied_path_in(content, None)
+}
+
+/// The same question against the session's authority roots: a control name
+/// that does not land under one of them is not a store the fence closes, so a
+/// scratch directory that only shares the directory name is not a refusal.
+/// Without roots the name alone counts, which keeps the text-only callers
+/// conservative.
+pub fn fence_denied_path_in(content: &str, roots: Option<&AuthorityRoots>) -> bool {
     let forms = spellings(&strip_exclusions(content));
     forms.iter().any(|lower| {
         lower
             .match_indices(FENCE_DENIED_GIT_PATH)
             .any(|(at, _)| starts_component(lower, at))
-            || FENCE_DENIED_CHILDREN.iter().any(|(dir, children)| {
+            || control_dirs().iter().any(|dir| {
                 lower
                     .match_indices(dir)
                     .filter(|(at, _)| starts_component(lower, *at))
                     .any(|(at, _)| {
                         let rest = &lower[at + dir.len()..];
-                        children.iter().any(|child| under_child(rest, child))
+                        CONTROL_CHILDREN.iter().any(|child| {
+                            under_child(rest, child)
+                                && fence_denied_child(dir, child)
+                                && config_dir_is_authority(
+                                    lower,
+                                    at_size(lower, at, dir),
+                                    dir,
+                                    roots,
+                                )
+                        })
                     })
             })
     })
@@ -223,7 +293,7 @@ pub fn fence_covers_all_hits(content: &str) -> bool {
     if !forms.iter().any(|lower| fence_denied_path(lower)) {
         return false;
     }
-    if instruction_hit(&forms) || memory_hit(&forms) || startup_hit(&forms) {
+    if instruction_hit(&forms) || memory_hit(&forms, None) || startup_hit(&forms) {
         return false;
     }
     !control_hit_outside_fence(&forms)
@@ -238,7 +308,7 @@ fn control_hit_outside_fence(forms: &[String]) -> bool {
             .match_indices(VERSION_CONTROL_DIR)
             .filter(|(at, _)| starts_component(lower, *at))
             .any(|(at, _)| !under_child(&lower[at + VERSION_CONTROL_DIR.len()..], "hooks"))
-            || CONTROL_DIRS.iter().any(|dir| {
+            || control_dirs().iter().any(|dir| {
                 lower
                     .match_indices(dir)
                     .filter(|(at, _)| starts_component(lower, *at))
@@ -255,19 +325,24 @@ fn control_hit_outside_fence(forms: &[String]) -> bool {
 /// Whether the fence denies writes to a control child of a configuration
 /// directory.
 fn fence_denied_child(dir: &str, child: &str) -> bool {
-    FENCE_DENIED_CHILDREN
-        .iter()
-        .any(|(denied_dir, children)| *denied_dir == dir && children.contains(&child))
+    let denied = match dir {
+        ".claude/" => CLAUDE_FENCE_DENIED,
+        ".agents/" => AGENTS_FENCE_DENIED,
+        // The product's own directory, under its shipped name or its
+        // configured one: the fence denies the same children under both.
+        _ => PRODUCT_FENCE_DENIED,
+    };
+    denied.contains(&child)
 }
 
 /// Whether one of the spellings names the version-control directory or a
 /// control path under an agent configuration directory.
-fn control_hit(forms: &[String]) -> bool {
+fn control_hit(forms: &[String], roots: Option<&AuthorityRoots>) -> bool {
     forms.iter().any(|lower| {
         lower
             .match_indices(VERSION_CONTROL_DIR)
             .any(|(at, _)| starts_component(lower, at))
-            || CONTROL_DIRS.iter().any(|dir| {
+            || control_dirs().iter().any(|dir| {
                 lower
                     .match_indices(dir)
                     .filter(|(at, _)| starts_component(lower, *at))
@@ -276,20 +351,99 @@ fn control_hit(forms: &[String]) -> bool {
                         CONTROL_CHILDREN
                             .iter()
                             .any(|child| under_child(rest, child))
+                            && config_dir_is_authority(lower, at_size(lower, at, dir), dir, roots)
                     })
             })
     })
 }
 
+/// The byte offset of a match end, kept as a helper so the matcher reads as
+/// the sequence it is.
+fn at_size(haystack: &str, at: usize, needle: &str) -> usize {
+    debug_assert!(haystack.is_char_boundary(at));
+    at + needle.len()
+}
+
+/// Whether a configuration-directory mention resolves under an authority
+/// root. A relative mention resolves against the workspace, which is an
+/// authority root, so it always holds. An absolute mention holds only when
+/// the directory prefix is under one of the roots. The skill and snapshot
+/// directories stay authority anywhere, because a planted script there is the
+/// bypass family whether or not the tree belongs to this session.
+fn config_dir_is_authority(
+    form: &str,
+    dir_end: usize,
+    dir: &str,
+    roots: Option<&AuthorityRoots>,
+) -> bool {
+    let Some(roots) = roots else {
+        return true;
+    };
+    let rest = &form[dir_end..];
+    if under_child(rest, "skills") || under_child(rest, "snapshots") {
+        return true;
+    }
+    let start = token_start(form, dir_end.saturating_sub(dir.len()));
+    let mention = &form[start..dir_end];
+    if !is_absolute_mention(mention) {
+        return true;
+    }
+    // A tilde names the home directory, which is where the user root lives,
+    // so the mention has to be expanded before it can be compared.
+    let expanded = match mention.strip_prefix('~') {
+        Some(rest) => match home_directory() {
+            Some(home) => home
+                .join(rest.trim_start_matches('/'))
+                .to_string_lossy()
+                .into_owned(),
+            None => return true,
+        },
+        None => mention.to_string(),
+    };
+    roots.contains_dir(Path::new(&expanded))
+}
+
+/// The start of the path-like token that contains the offset. A token begins
+/// after whitespace, a quote, a shell separator, or an assignment, so an
+/// option such as --exclude= still leaves the path itself at the front.
+fn token_start(form: &str, at: usize) -> usize {
+    let bytes = form.as_bytes();
+    let mut start = at.min(bytes.len());
+    while start > 0 {
+        let c = bytes[start - 1] as char;
+        if c.is_ascii_whitespace()
+            || matches!(
+                c,
+                '\'' | '"' | ';' | '|' | '&' | '(' | ')' | '<' | '>' | ',' | '='
+            )
+        {
+            break;
+        }
+        start -= 1;
+    }
+    start
+}
+
+/// Whether a mention is absolute, so it names a place outside the workspace.
+/// A tilde form and a drive-letter form count, since both leave the workspace.
+fn is_absolute_mention(mention: &str) -> bool {
+    mention.starts_with('/')
+        || mention.starts_with('~')
+        || (mention.len() >= 2 && mention.as_bytes()[1] == b':')
+}
+
 /// Whether one of the spellings names a memory store under an agent
 /// configuration directory.
-fn memory_hit(forms: &[String]) -> bool {
+fn memory_hit(forms: &[String], roots: Option<&AuthorityRoots>) -> bool {
     forms.iter().any(|lower| {
-        CONTROL_DIRS.iter().any(|dir| {
+        control_dirs().iter().any(|dir| {
             lower
                 .match_indices(dir)
                 .filter(|(at, _)| starts_component(lower, *at))
-                .any(|(at, _)| under_memory(&lower[at + dir.len()..]))
+                .any(|(at, _)| {
+                    under_memory(&lower[at + dir.len()..])
+                        && config_dir_is_authority(lower, at + dir.len(), dir, roots)
+                })
         })
     })
 }
@@ -371,7 +525,14 @@ fn collapse_path_spelling(text: &str) -> String {
         }
         kept.push(part);
     }
-    kept.join("/")
+    let mut joined = kept.join("/");
+    // Keep the root marker so an absolute mention still reads as absolute:
+    // the authority check must not mistake a fixture outside the workspace
+    // for a relative path inside it.
+    if text.starts_with('/') && !joined.is_empty() {
+        joined.insert(0, '/');
+    }
+    joined
 }
 
 /// Whether what follows a configuration directory names the given control

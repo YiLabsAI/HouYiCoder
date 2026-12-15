@@ -24,6 +24,7 @@ pub mod block_ref;
 pub mod cache_policy;
 pub mod capability;
 pub mod capture_record;
+pub mod config_dir;
 pub mod envelope;
 pub mod error;
 pub mod extension;

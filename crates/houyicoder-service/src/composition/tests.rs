@@ -15,6 +15,7 @@ use houyicoder_context::{NameSource, SessionDescriptor, SessionProvenance};
 use houyicoder_core::agent::multi_agent::registry::BuiltInRegistry;
 use houyicoder_core::agent::multi_agent::registry::built_in_general_purpose;
 use houyicoder_permission::{Decision, FileRuleStore, ModeGate, ToolRequest};
+use houyicoder_protocol::config_dir::config_dir_under;
 use houyicoder_protocol::frontend::FrontendEvent;
 use houyicoder_provider::FakeProvider;
 use std::env::temp_dir;
@@ -428,10 +429,10 @@ fn test_workspace_sets_model() {
     let root = temp_dir().join(format!("houyi-model-repo-{}-{}", id(), line!()));
     let home = root.join("home");
     let workspace = root.join("ws");
-    create_dir_all(workspace.join(".houyicoder")).unwrap();
+    create_dir_all(config_dir_under(&workspace)).unwrap();
     create_dir_all(&home).unwrap();
     write(
-        workspace.join(".houyicoder").join("settings.json"),
+        config_dir_under(&workspace).join("settings.json"),
         r#"{"model":{"id":"repo-model"}}"#,
     )
     .unwrap();

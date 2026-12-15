@@ -3,15 +3,17 @@
 //! capabilities, and emits mandatory denies after allow-backs because Seatbelt
 //! resolves matching rules in order.
 
+use houyicoder_api::sandbox::AuthorityRoots;
 use houyicoder_api::sandbox::NetworkPolicy;
+use houyicoder_api::sandbox::config_home_from_env;
 use std::path::Path;
 
 mod deny;
 mod network;
 
 use self::deny::{
-    deny_home_snapshot_store, deny_permission_stores, deny_settings_files,
-    deny_shared_temp_guarded, deny_snapshot_store, deny_snapshot_stores_anywhere, mandatory_deny,
+    deny_permission_stores, deny_settings_files, deny_shared_temp_guarded, deny_snapshot_stores,
+    mandatory_deny,
 };
 use self::network::network_rules;
 use std::env::var;
@@ -191,6 +193,26 @@ impl<'a> ProfileSpec<'a> {
     }
 }
 
+/// The authority roots this profile composes its store denies against: the
+/// user configuration root (explicit when set), the user home's tool
+/// directories, the workspace, and every additional directory.
+fn authority_roots(
+    workspace: &Path,
+    home: &str,
+    additional: &AdditionalDirs<'_>,
+) -> AuthorityRoots {
+    let home = Path::new(home);
+    let home = (!home.as_os_str().is_empty()).then_some(home);
+    let extra: Vec<&Path> = additional
+        .read_only
+        .iter()
+        .chain(additional.read_write.iter())
+        .map(|path| Path::new(*path))
+        .collect();
+    let config_home = config_home_from_env();
+    AuthorityRoots::for_session(workspace, &extra, home, config_home.as_deref())
+}
+
 /// Render the profile described by the spec.
 pub fn render(spec: &ProfileSpec<'_>) -> String {
     let ProfileSpec {
@@ -256,20 +278,19 @@ pub fn render(spec: &ProfileSpec<'_>) -> String {
     // Lands after the allow-backs so opening the workspace for writing cannot
     // wash out a deny of a credential path inside it.
     s.push_str(&mandatory_deny(home, tag));
-    // Settings and the anywhere-snapshot deny land before the scratch
-    // directory is opened for writing, so a fixture project gets its own
-    // settings file and may write snapshots under the scratch or shared temp
-    // root. Permission stores and the workspace/home snapshot denies land
-    // after it, so those stay write-denied even when placed under a writable
-    // root.
-    s.push_str(&deny_settings_files(home, tag));
-    s.push_str(&deny_snapshot_stores_anywhere(tag));
+    // Settings land before the scratch directory is opened for writing, so a
+    // fixture project gets its own settings file. Permission stores and the
+    // snapshot stores land after it, so those stay write-denied even when a
+    // relocated config root sits under the writable scratch. Both store
+    // families are composed at the real authority roots, so a scratch fixture
+    // that only carries the directory name is not a store.
+    let authority = authority_roots(workspace, home, additional);
+    s.push_str(&deny_settings_files(&authority, tag));
     s.push_str(&allow_tmpdir_writes(tmpdir, workspace));
     s.push_str(&allow_scratch_config_reads(tmpdir, workspace));
     s.push_str(&allow_temp_entries());
-    s.push_str(&deny_permission_stores(home, tag));
-    s.push_str(&deny_snapshot_store(workspace, tag));
-    s.push_str(&deny_home_snapshot_store(home, tag));
+    s.push_str(&deny_permission_stores(&authority, tag));
+    s.push_str(&deny_snapshot_stores(&authority, tag));
     // After the deny above, so last-match-wins lets git read the system copies.
     // The home copies stay denied.
     s.push_str(&allow_system_etc(tag));

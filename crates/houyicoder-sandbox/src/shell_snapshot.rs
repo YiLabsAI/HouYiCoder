@@ -30,6 +30,8 @@ use std::process::id;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
+use houyicoder_protocol::config_dir;
+
 /// A captured login-shell environment. Owns the snapshot file path; inject
 /// wraps a command so the sandboxed shell sources it before running.
 #[derive(Debug)]
@@ -92,7 +94,7 @@ impl ShellSnapshot {
     /// resulting env (functions, options, aliases, PATH) to a snapshot file.
     #[expect(clippy::disallowed_methods, reason = "infra spawn, not model-driven")]
     fn create(&self) -> std::io::Result<PathBuf> {
-        let dir = self.home.join(".houyicoder").join("shell-snapshots");
+        let dir = config_dir::config_dir_under(&self.home).join("shell-snapshots");
         create_dir_all(&dir)?;
         let pid = id();
         let nanos = SystemTime::now()

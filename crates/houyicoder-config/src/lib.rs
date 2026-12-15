@@ -34,6 +34,7 @@ pub use sandbox_shell::{
 };
 pub use settings_store::{SettingsWriteError, update_settings, update_shared_settings};
 pub mod model_section;
+use houyicoder_protocol::config_dir;
 use houyicoder_protocol::frontend::model::ModelChoice;
 pub use houyicoder_protocol::llm::EffortLevel;
 pub use model_section::{
@@ -141,9 +142,11 @@ pub const ENV_HOUYICODER_DELEGATION_FOREGROUND_BUDGET_MS: &str =
 pub const ENV_HOUYICODER_MAX_BACKGROUND_TASKS: &str = "HOUYICODER_MAX_BACKGROUND_TASKS";
 
 /// Env var that overrides the config-home directory (where settings.json
-/// lives). Defaults to a dot-directory under $HOME; a user or CI can point
-/// it at a custom config root.
-pub const ENV_HOUYICODER_CONFIG_HOME: &str = "HOUYICODER_CONFIG_HOME";
+/// lives). Defaults to the configured directory name under $HOME; a user or
+/// CI can point it at a custom config root. The name lives in the shared
+/// protocol constants so the execution fence and the permission layer read
+/// the same variable.
+pub const ENV_HOUYICODER_CONFIG_HOME: &str = config_dir::ENV_CONFIG_HOME;
 
 // ---- test / operational env vars -----------------------------------------
 // Not user config. Kept here so every env name has one home; TEST_ marks
@@ -356,7 +359,7 @@ pub fn resolve_default_model() -> String {
 pub fn config_home() -> PathBuf {
     AppPaths::resolve()
         .map(|paths| paths.root().to_path_buf())
-        .unwrap_or_else(|_| user_home().unwrap_or_else(temp_dir).join(".houyicoder"))
+        .unwrap_or_else(|_| config_dir::config_dir_under(&user_home().unwrap_or_else(temp_dir)))
 }
 
 /// The user home this crate resolves its own paths against, for callers that
@@ -386,7 +389,7 @@ pub fn settings_path() -> PathBuf {
 /// home. The profile layouts are the same, so a test that routes its state
 /// through a temporary home reaches its own settings and no one else's.
 pub fn settings_path_in(home: &Path) -> PathBuf {
-    home.join(".houyicoder").join(retention::SETTINGS_FILE)
+    config_dir::config_dir_under(home).join(retention::SETTINGS_FILE)
 }
 
 /// User-tunable memory feature switches, persisted across sessions in the

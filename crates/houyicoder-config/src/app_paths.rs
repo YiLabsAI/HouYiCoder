@@ -11,10 +11,11 @@ use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use houyicoder_protocol::config_dir;
+use houyicoder_protocol::config_dir::ENV_CONFIG_HOME;
+
 use crate::retention::SETTINGS_FILE;
 
-/// The env var that overrides the whole config-home root.
-const ENV_CONFIG_HOME: &str = "HOUYICODER_CONFIG_HOME";
 /// The env var that overrides where session logs are stored.
 const ENV_SESSIONS_DIR: &str = "HOUYICODER_SESSIONS_DIR";
 /// The env var that overrides the detached-runtime directory.
@@ -110,7 +111,7 @@ impl AppPaths {
         }
         match &user_home {
             Some(home) => Ok(Self {
-                root: home.join(".houyicoder"),
+                root: config_dir::config_dir_under(home),
                 user_home: user_home.clone(),
                 env,
             }),

@@ -1,4 +1,6 @@
+use super::super::AdditionalDirs;
 use super::super::allow_scratch_config_reads;
+use super::super::authority_roots;
 use super::*;
 use std::path::Path;
 
@@ -109,26 +111,35 @@ fn test_git_hooks_write_denied() {
 fn test_permission_and_settings_denied() {
     // The profile places the two groups on either side of the session scratch
     // allow-back, so both are asserted through their own emitters rather than
-    // through mandatory_deny, which no longer carries them.
+    // through mandatory_deny, which does not carry them. Every entry is an
+    // exact subpath at a real authority root; no path-shaped pattern is
+    // emitted, so a scratch fixture named like the directory stays writable.
+    let roots = AuthorityRoots::for_session(
+        Path::new("/Users/alice/project"),
+        &[],
+        Some(Path::new("/Users/alice")),
+        None,
+    );
     let p = format!(
         "{}{}",
-        deny_settings_files("/Users/alice", "tag-x"),
-        deny_permission_stores("/Users/alice", "tag-x")
+        deny_settings_files(&roots, "tag-x"),
+        deny_permission_stores(&roots, "tag-x")
     );
-    assert!(p.contains(r".*/\.houyicoder/permissions\.json$"));
-    assert!(p.contains(r".*/\.houyicoder/settings\.json$"));
-    assert!(p.contains(r".*/\.houyicoder/skill-grants\.json$"));
-    assert!(p.contains(r".*/houyicoder-permissions/permissions\.json$"));
     assert!(p.contains("(subpath \"/Users/alice/.houyicoder/permissions.json\")"));
-    let line = p
-        .lines()
-        .find(|l| l.contains(r".*/\.houyicoder/permissions\.json$"))
-        .expect("permission store deny present");
+    assert!(p.contains("(subpath \"/Users/alice/.houyicoder/skill-grants.json\")"));
+    assert!(p.contains("(subpath \"/Users/alice/.houyicoder/settings.json\")"));
+    assert!(p.contains("(subpath \"/Users/alice/project/.houyicoder/permissions.json\")"));
     assert!(
-        line.starts_with("(deny file-write*"),
-        "these files are write-denied only: authoring rules is the hazard, \
-         reading them is not: {line}"
+        !p.contains("regex"),
+        "a path-shaped pattern would deny a scratch fixture: {p}"
     );
+    for line in p.lines() {
+        assert!(
+            line.starts_with("(deny file-write*"),
+            "these files are write-denied only: authoring rules is the hazard, \
+             reading them is not: {line}"
+        );
+    }
 }
 
 /// The guard must not widen into a directory deny. Worktrees are created
@@ -226,7 +237,12 @@ fn test_ripgreprc_write_denied() {
 /// own recovery evidence.
 #[test]
 fn test_home_store_denied() {
-    let p = deny_home_snapshot_store("/Users/alice", "tag-x");
+    let roots = authority_roots(
+        Path::new("/work/project"),
+        "/Users/alice",
+        &AdditionalDirs::empty(),
+    );
+    let p = deny_snapshot_stores(&roots, "tag-x");
     assert!(
         p.contains("(deny file-write* (subpath \"/Users/alice/.houyicoder/snapshots\")"),
         "the home snapshot store must be write-denied: {p}"
@@ -237,19 +253,43 @@ fn test_home_store_denied() {
     );
 }
 
-/// The store deny has to reach every checkout, not only the session's own:
-/// the permission layer refuses a command that writes one wherever it sits,
-/// and that refusal is only honest while the kernel agrees.
+/// A checkout the user granted for writing is an authority root, so its store
+/// stays closed: reopening the checkout for writing must not reopen the undo
+/// evidence inside it.
 #[test]
-fn test_store_deny_any_checkout() {
-    let p = deny_snapshot_stores_anywhere("tag-x");
+fn test_granted_store_denied() {
+    let granted = [Path::new("/data/other-repo")];
+    let roots = AuthorityRoots::for_session(
+        Path::new("/work/project"),
+        &granted,
+        Some(Path::new("/Users/alice")),
+        None,
+    );
+    let p = deny_snapshot_stores(&roots, "tag-x");
     assert!(
-        p.contains(r#"(regex #".*/\.houyicoder/snapshots(/|$)")"#),
-        "the deny must match the store under any checkout: {p}"
+        p.contains("(deny file-write* (subpath \"/data/other-repo/.houyicoder/snapshots\")"),
+        "a granted checkout's store must be write-denied: {p}"
     );
     assert!(
-        !p.contains("file-read"),
-        "reading a store is not the hazard; only writing it is: {p}"
+        !p.contains("regex"),
+        "the deny names real roots, it does not match the directory name: {p}"
+    );
+}
+
+/// A scratch fixture that merely carries the directory name has no store the
+/// fence must hold closed, so its snapshot directory stays writable.
+#[test]
+fn test_scratch_store_open() {
+    let roots = AuthorityRoots::for_session(
+        Path::new("/work/project"),
+        &[],
+        Some(Path::new("/Users/alice")),
+        None,
+    );
+    let p = deny_snapshot_stores(&roots, "tag-x");
+    assert!(
+        !p.contains("/tmp/fixture"),
+        "a scratch fixture is data, not a store: {p}"
     );
 }
 
@@ -272,7 +312,12 @@ fn test_home_deny_escaped() {
 /// same way, so the deny literal stays intact.
 #[test]
 fn test_store_path_escaped() {
-    let p = deny_home_snapshot_store("/Users/a\"b", "tag-x");
+    let roots = authority_roots(
+        Path::new("/work/project"),
+        "/Users/a\"b",
+        &AdditionalDirs::empty(),
+    );
+    let p = deny_snapshot_stores(&roots, "tag-x");
     assert!(
         p.contains("a\\\"b"),
         "the store path quote is escaped in place:\n{p}"

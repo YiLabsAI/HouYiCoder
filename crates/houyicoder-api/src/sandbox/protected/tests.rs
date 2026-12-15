@@ -1,8 +1,12 @@
 //! Tests for the protected path judgement.
 
 use crate::sandbox::credentials::CREDENTIAL_FILES;
+use std::path::Path;
 
-use super::{fence_covers_all_hits, fence_denied_path, protected_path_hits};
+use super::{
+    AuthorityRoots, fence_covers_all_hits, fence_denied_path, fence_denied_path_in,
+    protected_path_hits,
+};
 
 /// The startup file list and the credential list must stay in step: a name
 /// added to one and not the other opens a path the other list closes.
@@ -168,4 +172,23 @@ fn test_compound_keeps_path() {
             "a protected write in a compound command still hits: {text}"
         );
     }
+}
+
+/// The text judgement with roots: a store under a scratch directory that is
+/// not an authority root is not a kernel refusal, while the same store under
+/// the workspace root is one. Without roots the name alone counts, which the
+/// text-only callers rely on.
+#[test]
+fn test_fence_denial_needs_root() {
+    let roots = AuthorityRoots::for_session(
+        Path::new("/Users/alice/project"),
+        &[],
+        Some(Path::new("/Users/alice")),
+        None,
+    );
+    let fixture = "echo x >> /tmp/houyi-signal-1234/.houyicoder/settings.json";
+    assert!(!fence_denied_path_in(fixture, Some(&roots)));
+    assert!(fence_denied_path(fixture));
+    let workspace = "echo x >> /Users/alice/project/.houyicoder/settings.json";
+    assert!(fence_denied_path_in(workspace, Some(&roots)));
 }

@@ -8,6 +8,8 @@ use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
+use houyicoder_protocol::config_dir::config_dir_under;
+
 use super::*;
 use crate::decision::Outcome;
 use crate::gate::{DefaultModeGate, ModeGate};
@@ -1031,12 +1033,12 @@ fn test_supplied_user_path_used() {
     assert_eq!(store.scope_path(Scope::User), Some(user.as_path()));
     assert_eq!(
         store.scope_path(Scope::Project),
-        Some(ws.join(".houyicoder").join("permissions.json").as_path())
+        Some(config_dir_under(&ws).join("permissions.json").as_path())
     );
     assert_eq!(
         store.scope_path(Scope::Local),
         Some(
-            ws.join(".houyicoder")
+            config_dir_under(&ws)
                 .join("permissions.local.json")
                 .as_path()
         )
@@ -1050,12 +1052,12 @@ fn test_for_workspace_anchors_local() {
     let store = FileRuleStore::for_workspace(&ws);
     assert_eq!(
         store.scope_path(Scope::Project),
-        Some(ws.join(".houyicoder").join("permissions.json").as_path())
+        Some(config_dir_under(&ws).join("permissions.json").as_path())
     );
     assert_eq!(
         store.scope_path(Scope::Local),
         Some(
-            ws.join(".houyicoder")
+            config_dir_under(&ws)
                 .join("permissions.local.json")
                 .as_path()
         )
@@ -1071,7 +1073,7 @@ fn test_for_workspace_anchors_local() {
     assert_eq!(
         from_project.scope_path(Scope::Local),
         Some(
-            ws.join(".houyicoder")
+            config_dir_under(&ws)
                 .join("permissions.local.json")
                 .as_path()
         )

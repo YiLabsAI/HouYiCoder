@@ -115,6 +115,7 @@ fn guarded_edit_runner(
 async fn approve_once_and_finish(
     client: &mut Client,
     expected: RequestId,
+    expected_validator: &str,
     expected_directory: &Path,
 ) -> bool {
     for _ in 0..64 {
@@ -132,7 +133,7 @@ async fn approve_once_and_finish(
                     _ => panic!("expected a permission reverse request"),
                 };
                 let reason = reason.expect("the ask carries its reason");
-                assert_eq!(reason.validator, "protected_path");
+                assert_eq!(reason.validator, expected_validator);
                 assert!(
                     reason.detail.contains("read-write access")
                         && reason
@@ -170,7 +171,7 @@ async fn approve_once_and_finish(
 /// resolves the missing file through its existing parent, so the gate asks;
 /// the routed consent then widens the real fence and the sandbox resolves
 /// the new file for writing. The full tool chain over a reverse request is
-/// the sibling protected-marker test.
+/// the sibling external-edit test.
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn test_new_file_consent_writes() {
@@ -250,16 +251,17 @@ async fn test_new_file_consent_writes() {
     fs::remove_dir_all(&root).ok();
 }
 
-/// The reported settings-edit failure: an Edit of an existing external
-/// settings file under a protected marker. The safety stage asks first, so
-/// the approval's reason is protected-path and the path-bounds stage never
-/// runs. Answering yes must still widen the fence through the same
-/// directory grant the path-bounds flow uses, so the resumed edit writes
-/// the file; a consent that only installs a rule leaves the fence closed
-/// and the edit dies in the sandbox after the user already approved.
+/// An external settings edit: an Edit of an existing file under a directory
+/// named like the configuration directory but outside every authority root.
+/// That directory is data, so the safety stage stays quiet and the
+/// path-bounds stage asks. Answering yes must still widen the fence through
+/// the same directory grant the path-bounds flow installs, so the resumed
+/// edit writes the file; a consent that only installs a rule leaves the
+/// fence closed and the edit dies in the sandbox after the user already
+/// approved.
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn test_protected_edit_approved_writes() {
+async fn test_external_edit_consent_writes() {
     let root = env::temp_dir().join(format!("edit-chain-{}-{}", process::id(), line!()));
     drop(fs::remove_dir_all(&root));
     fs::create_dir_all(&root).expect("mkdir root");
@@ -307,7 +309,7 @@ async fn test_protected_edit_approved_writes() {
         .expect("send message");
 
     assert!(
-        approve_once_and_finish(&mut client, RequestId(1), &config).await,
+        approve_once_and_finish(&mut client, RequestId(1), "path-bounds", &config).await,
         "the resumed run produced a final outcome"
     );
     // The permission path the user just approved must land on disk; a fence

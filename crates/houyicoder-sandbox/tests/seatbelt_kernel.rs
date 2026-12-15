@@ -532,11 +532,12 @@ fn test_denies_ecosystem_skill_read() {
 /// silently, because a rule that is present looks exactly like a rule the user
 /// added.
 ///
-/// Both writable scopes are probed. The project scope sits inside the workspace,
-/// which is writable by design, and the local scope sits under the temp
-/// directory, which the profile allows outright. Neither is covered by the home
-/// region deny that protects the user scope, so this is the probe that decides
-/// whether that gap is real.
+/// Both writable scopes are probed. The project scope sits inside the workspace
+/// and the tool scope sits under the workspace's own configuration
+/// directories. Both are writable by design, so this is the probe that decides
+/// whether the store deny wins against the workspace write-allow. A fixture
+/// store under the temp directory is the counter-probe: it is data, and a run
+/// that merely builds such a directory must not be refused.
 #[cfg(target_os = "macos")]
 #[test]
 fn test_denies_permission_store_write() {
@@ -549,24 +550,35 @@ fn test_denies_permission_store_write() {
     create_dir_all(&project).expect("create project store dir");
     let project_probe = f.probe("project-scope", "printf '' >> .houyicoder/permissions.json");
     assert!(
-        !project_probe.allowed(),
+        !project_probe.allowed() && project_probe.denied_by_fence(),
         "the project-scope permission rules must not be writable inside the \
          fence: a run that can write them grants itself standing approval for \
          every later turn. {}",
         project_probe.detail()
     );
 
-    let local = f.tmpdir.join("houyicoder-permissions");
-    create_dir_all(&local).expect("create local store dir");
-    let local_probe = f.probe(
-        "local-scope",
+    let tool = f.workspace.join(".claude");
+    create_dir_all(&tool).expect("create tool store dir");
+    let tool_probe = f.probe("tool-scope", "printf '' >> .claude/settings.json");
+    assert!(
+        !tool_probe.allowed() && tool_probe.denied_by_fence(),
+        "the settings store under the workspace tool directory must not be \
+         writable inside the fence, even though the workspace is. {}",
+        tool_probe.detail()
+    );
+
+    let fixture = f.tmpdir.join("houyicoder-permissions");
+    create_dir_all(&fixture).expect("create fixture store dir");
+    let fixture_probe = f.probe(
+        "fixture-store",
         "printf '' >> \"$TMPDIR/houyicoder-permissions/permissions.json\"",
     );
     assert!(
-        !local_probe.allowed(),
-        "the local-scope permission rules must not be writable inside the \
-         fence, even though the temp directory is allowed for scratch use. {}",
-        local_probe.detail()
+        fixture_probe.allowed(),
+        "a scratch directory that only carries the store's name is data; \
+         refusing it makes every sandboxed fixture fail for a reason \
+         unrelated to what it exercises. {}",
+        fixture_probe.detail()
     );
 
     // The deny has to stay narrow. Worktrees are created under the same config
@@ -630,9 +642,9 @@ fn test_denies_foreign_snapshot_store() {
 }
 
 /// A sandboxed test that runs the snapshot store suite lays out its fixture
-/// store under the session temporary directory. The anywhere-deny lands before
-/// the tmpdir allow, so the tmpdir path is writable while the workspace and an
-/// external granted directory keep their snapshot stores refused.
+/// store under the session temporary directory. That directory is not an
+/// authority root, so the fixture store stays writable, while the workspace
+/// store and an external granted checkout keep theirs refused.
 #[cfg(target_os = "macos")]
 #[test]
 fn test_scratch_snapshot_store_writable() {

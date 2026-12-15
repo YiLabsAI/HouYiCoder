@@ -1,6 +1,7 @@
 //! Tests for this module.
 
 use super::*;
+use houyicoder_protocol::config_dir::config_dir_under;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
 
@@ -446,10 +447,10 @@ fn test_merged_section_reads_workspace() {
     drop(remove_dir_all(&root));
     let user = root.join("settings.json");
     let workspace = root.join("workspace");
-    create_dir_all(workspace.join(".houyicoder")).unwrap();
+    create_dir_all(config_dir_under(&workspace)).unwrap();
     write(&user, r#"{"model":{"id":"user-model"}}"#).unwrap();
     write(
-        workspace.join(".houyicoder").join("settings.json"),
+        config_dir_under(&workspace).join("settings.json"),
         r#"{"model":{"id":"repo-model","catalog":[{"id":"repo-model"}]}}"#,
     )
     .unwrap();

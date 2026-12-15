@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use houyicoder_protocol::config_dir::config_dir_under;
+
 use super::{AppPaths, PathEnv};
 
 /// The config-home env value wins over the user home and names the root.
@@ -25,7 +27,10 @@ fn test_root_derives_from_home() {
         ..PathEnv::default()
     };
     let paths = AppPaths::resolve_with(env).expect("a home resolves a root");
-    assert_eq!(paths.root(), Path::new("/tmp/apppaths-home/.houyicoder"));
+    assert_eq!(
+        paths.root(),
+        config_dir_under(Path::new("/tmp/apppaths-home"))
+    );
     assert_eq!(paths.user_home(), Some(Path::new("/tmp/apppaths-home")));
 }
 
