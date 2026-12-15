@@ -343,12 +343,18 @@ async fn test_catalog_marks_held() {
         .iter()
         .find(|row| row.sid_str == held.to_string())
         .expect("the held session is listed");
-    assert!(held_row.unavailable, "the held row carries the mark");
+    assert!(
+        !held_row.availability.is_free(),
+        "the held row carries the mark"
+    );
     let free_row = rows
         .iter()
         .find(|row| row.sid_str == free.to_string())
         .expect("the free session is listed");
-    assert!(!free_row.unavailable, "the free row carries no mark");
+    assert!(
+        free_row.availability.is_free(),
+        "the free row carries no mark"
+    );
     let _r = remove_dir_all(&root);
 }
 

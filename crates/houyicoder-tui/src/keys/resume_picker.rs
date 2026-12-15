@@ -4,7 +4,7 @@
 //! id; Up/Down navigate, Enter resumes the selection (in-process swap), Esc
 //! closes. Follows the palette key shape so muscle memory transfers.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::input::queue::InputItem;
 use crate::state::{App, Pane};
@@ -18,30 +18,38 @@ pub(super) fn handle_resume_picker(app: &mut App, k: KeyEvent) {
         KeyCode::Up => app.ui.navigation.resume_picker.prev(),
         KeyCode::Down => app.ui.navigation.resume_picker.next(),
         KeyCode::Enter => {
-            if let Some(row) = app
+            // A held row stays selected but Enter does not switch: the user
+            // reads the hint on the second line and acts on it (close the
+            // process or fork).
+            let free = app
                 .ui
                 .navigation
                 .resume_picker
                 .selected()
-                .map(|r| r.sid_str.clone())
-            {
-                app.ui.navigation.resume_picker.close();
-                app.ui.navigation.pane = Pane::Transcript;
-                if app.agent_busy() {
-                    // Defer: a run is in flight. Enqueue a Command so the
-                    // swap happens when the run resolves (drained FIFO at
-                    // idle), not now (would fight the run).
-                    app.ui
-                        .input
-                        .queue
-                        .push(InputItem::Command(format!("/resume {row}")));
-                    app.system_line(app.deferred_command_message(&format!("resume {row}")));
-                } else {
-                    app.ui
-                        .input
-                        .queue
-                        .insert(0, InputItem::Command(format!("/resume {row}")));
-                    app.system_line(app.resume_switch_message(&row));
+                .is_some_and(|r| r.availability.is_free());
+            if free {
+                if let Some(row) = app
+                    .ui
+                    .navigation
+                    .resume_picker
+                    .selected()
+                    .map(|r| r.sid_str.clone())
+                {
+                    app.ui.navigation.resume_picker.close();
+                    app.ui.navigation.pane = Pane::Transcript;
+                    if app.agent_busy() {
+                        app.ui
+                            .input
+                            .queue
+                            .push(InputItem::Command(format!("/resume {row}")));
+                        app.system_line(app.deferred_command_message(&format!("resume {row}")));
+                    } else {
+                        app.ui
+                            .input
+                            .queue
+                            .insert(0, InputItem::Command(format!("/resume {row}")));
+                        app.system_line(app.resume_switch_message(&row));
+                    }
                 }
             } else if !app.ui.navigation.resume_picker.query.is_empty() {
                 let q = app.ui.navigation.resume_picker.query.trim().to_string();
@@ -66,7 +74,14 @@ pub(super) fn handle_resume_picker(app: &mut App, k: KeyEvent) {
                 app.ui.navigation.resume_picker.pop();
             }
         }
-        KeyCode::Char(c) if !c.is_control() => app.ui.navigation.resume_picker.push(c),
+        KeyCode::Char(c)
+            if !c.is_control()
+                && !k
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            app.ui.navigation.resume_picker.push(c)
+        }
         _ => {}
     }
 }

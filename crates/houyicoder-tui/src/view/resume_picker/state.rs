@@ -6,6 +6,44 @@
 //! the TUI stays a presentation layer and never names the storage traits
 //! directly (the dep-graph layering).
 
+/// Whether a session is openable right now. A held session stays listed so
+/// the user sees it and its hint; the picker never hides it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Availability {
+    /// The session lock is free; Enter resumes it.
+    #[default]
+    Free,
+    /// Another process holds the lock. The hint names the blocker and the
+    /// action the user can take (close it, or fork).
+    Held { hint: String },
+    /// The lock file could not be read. The hint names the reason.
+    Unreadable { hint: String },
+}
+
+impl Availability {
+    /// Whether Enter can resume this row.
+    pub fn is_free(&self) -> bool {
+        matches!(self, Availability::Free)
+    }
+
+    /// A short tag appended to the title in the row, or None for a free row.
+    pub fn tag(&self) -> Option<&'static str> {
+        match self {
+            Availability::Free => None,
+            Availability::Held { .. } => Some(" · in use"),
+            Availability::Unreadable { .. } => Some(" · lock unreadable"),
+        }
+    }
+
+    /// The actionable hint shown on the selected row's second line.
+    pub fn hint(&self) -> Option<&str> {
+        match self {
+            Availability::Free => None,
+            Availability::Held { hint } | Availability::Unreadable { hint } => Some(hint),
+        }
+    }
+}
+
 /// Where a row's title came from. The picker reads it to decide whether a
 /// secondary line adds anything: a name the user chose says nothing about
 /// the work, so the line then carries the newest prompt, while a title that
@@ -47,12 +85,9 @@ pub struct SessionRow {
     pub last_active: u64,
     /// Log file size in bytes (log.jsonl), for a compact size column.
     pub log_size: u64,
-    /// The session's lock was held by another process or could not be read
-    /// when the catalog read the listing, so this process cannot open it now.
-    /// The row stays listed so an explicit lookup by name finds the session
-    /// and its switch reaches the refusal that names the blocker; the picker
-    /// skips it.
-    pub unavailable: bool,
+    /// Whether the session is openable now. A held row stays listed so the
+    /// user sees it; Enter on it reports the hint rather than switching.
+    pub availability: Availability,
 }
 
 /// The most rows the picker keeps after skipping sessions this process
@@ -125,10 +160,6 @@ pub struct SessionPickerState {
     pub sel: usize,
     pub query: String,
     pub rows: Vec<SessionRow>,
-    /// How many sessions the catalog left out of rows because this process
-    /// cannot open them now. The pane header states the count so the absence
-    /// is visible where the listing is.
-    pub hidden: usize,
 }
 
 /// The storage-facing trait the CLI implements: the resumable sessions (with
@@ -191,24 +222,35 @@ impl SessionPickerState {
 
     pub fn push(&mut self, c: char) {
         self.query.push(c);
-        self.sel = 0;
+        self.select_first_free();
     }
 
     pub fn pop(&mut self) {
         self.query.pop();
-        self.sel = 0;
+        self.select_first_free();
     }
 
     pub fn open(&mut self) {
         self.open = true;
         self.query.clear();
-        self.sel = 0;
+        self.select_first_free();
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.query.clear();
         self.sel = 0;
+    }
+
+    /// Move the selection to the first free row in the filtered list, so the
+    /// cursor never starts on a held row. If every row is held, the cursor
+    /// stays at 0 so the user can still read the hint.
+    pub fn select_first_free(&mut self) {
+        self.sel = 0;
+        let f = self.filtered();
+        if let Some(idx) = f.iter().position(|row| row.availability.is_free()) {
+            self.sel = idx;
+        }
     }
 }
 

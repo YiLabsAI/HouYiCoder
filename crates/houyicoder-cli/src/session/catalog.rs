@@ -1,12 +1,15 @@
 //! Adapt durable session descriptors to the TUI SessionCatalog port.
 
+use crate::session::admission::holder_hint;
 use houyicoder_context::SessionId;
 use houyicoder_context::session_class::{
     LOG_FILE, SessionLockState, recent_user_sessions, session_lock_state,
 };
 use houyicoder_context::session_intent::TitleSource as RecordTitleSource;
 use houyicoder_context::session_intent::display_title;
-use houyicoder_tui::resume_picker::{SessionCatalog, SessionRow, TitleSource, VISIBLE_LIMIT};
+use houyicoder_tui::resume_picker::{
+    Availability, SessionCatalog, SessionRow, TitleSource, VISIBLE_LIMIT,
+};
 use std::fs::metadata;
 use std::path::Path;
 use std::path::PathBuf;
@@ -73,8 +76,7 @@ impl SessionCatalog for DescriptorSessionCatalog {
                     sid_str: entry.sid.to_string(),
                     title,
                     title_source,
-                    unavailable: session_lock_state(&self.sessions_root, entry.sid)
-                        != SessionLockState::Free,
+availability: probe_availability(entry.sid, &self.sessions_root),
                     cwd_basename,
                     first_prompt: prompt(descriptor.first_prompt.as_ref().map(|r| r.text.as_str())),
                     last_prompt: prompt(descriptor.last_prompt.as_ref().map(|r| r.text.as_str())),
@@ -85,6 +87,20 @@ impl SessionCatalog for DescriptorSessionCatalog {
                 })
             })
             .collect()
+    }
+}
+
+/// Map a lock probe to the picker's availability enum, carrying the hint
+/// the user reads on a held row.
+fn probe_availability(sid: SessionId, sessions_root: &Path) -> Availability {
+    match session_lock_state(sessions_root, sid) {
+        SessionLockState::Free => Availability::Free,
+        SessionLockState::Held => Availability::Held {
+            hint: holder_hint(&sid, sessions_root),
+        },
+        SessionLockState::Unreadable => Availability::Unreadable {
+            hint: holder_hint(&sid, sessions_root),
+        },
     }
 }
 

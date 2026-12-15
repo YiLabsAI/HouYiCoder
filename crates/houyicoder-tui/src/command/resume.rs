@@ -30,25 +30,11 @@ impl App {
         match arg {
             None => {
                 let mut rows = catalog.sessions(&current_sid);
-                // A session this process cannot open now stays out of the
-                // picker; the row stays in the catalog so an explicit lookup
-                // still finds it and reaches the real refusal, which says
-                // what blocks it.
-                let unavailable = rows.iter().filter(|r| r.unavailable).count();
-                rows.retain(|r| !r.unavailable);
                 if rows.is_empty() {
-                    let line = if unavailable == 0 {
-                        "resume: no other sessions on disk".to_string()
-                    } else {
-                        "resume: no other recent session is available from this process; \
-                         /resume <name> reports what you can do about one"
-                            .to_string()
-                    };
-                    self.system_line(line);
+                    self.system_line("resume: no other sessions on disk");
                     return;
                 }
                 rows.truncate(VISIBLE_LIMIT);
-                self.ui.navigation.resume_picker.hidden = unavailable;
                 self.ui.navigation.resume_picker.rows = rows;
                 self.ui.navigation.resume_picker.open();
                 self.ui.navigation.pane = Pane::Resume;
@@ -63,15 +49,11 @@ impl App {
                     self.system_line(self.resume_switch_message(query));
                     return;
                 }
-                // One-shot lookup over the rows the catalog loads: an
-                // explicit name search, not a list display.
                 let rows = catalog.sessions(&current_sid);
-                let sid = rows
-                    .into_iter()
-                    .find(|r| r.matches(query))
-                    .map(|r| r.sid_str);
-                match sid {
-                    Some(s) => {
+                let matched = rows.into_iter().find(|r| r.matches(query));
+                match matched {
+                    Some(row) if row.availability.is_free() => {
+                        let s = row.sid_str;
                         self.ui.navigation.resume_picker.close();
                         self.ui.navigation.pane = Pane::Transcript;
                         self.ui
@@ -79,6 +61,10 @@ impl App {
                             .queue
                             .insert(0, InputItem::Command(format!("/resume {s}")));
                         self.system_line(self.resume_switch_message(&s));
+                    }
+                    Some(row) => {
+                        let hint = row.availability.hint().unwrap_or("in use");
+                        self.system_line(format!("resume: {} is not available: {hint}", row.title));
                     }
                     None => {
                         self.system_line(format!("resume: no session matches {query:?}"));

@@ -357,12 +357,12 @@ fn test_resume_picker_swaps_process() {
     );
 }
 
-/// The /resume picker hides a session another process holds: offering the
-/// row would end in a lock refusal after the user picked it. The free session
-/// stays listed, so the held row is removed rather than the list emptied.
+/// The /resume picker lists a session another process holds alongside the
+/// free one, marking it with the in-use tag, and starts the cursor on
+/// the free row so Enter does not land on the held one.
 #[test]
 #[ignore]
-fn test_picker_hides_held() {
+fn test_picker_lists_held() {
     let sessions_dir = common::fresh_temp_dir("sessions-picker-held");
     let free = "55555555-5555-5555-5555-555555555555";
     let held = "66666666-6666-6666-6666-666666666666";
@@ -391,12 +391,12 @@ fn test_picker_hides_held() {
     );
     assert!(
         s.wait_for_screen("free prompt", RENDER_TIMEOUT),
-        "the free session stays listed:\n{}",
+        "the free session is listed:\n{}",
         s.screen().contents()
     );
     assert!(
-        !s.screen().contents().contains("held prompt"),
-        "the held session must not be offered:\n{}",
+        s.screen().contents().contains("held prompt"),
+        "the held session is also listed:\n{}",
         s.screen().contents()
     );
     drop(lock);

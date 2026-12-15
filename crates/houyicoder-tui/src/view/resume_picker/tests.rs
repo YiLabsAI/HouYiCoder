@@ -1,7 +1,7 @@
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 use super::*;
-use crate::resume_picker::{SessionRow, TitleSource};
+use crate::resume_picker::{Availability, SessionRow, TitleSource};
 use crate::state::App;
 use crate::test_harness::working_app;
 use ratatui::Terminal;
@@ -99,15 +99,36 @@ fn test_topic_shares_title_column() {
     );
 }
 
-/// The pane header states how many sessions this process cannot open now, so
-/// a hidden row is not a silent absence.
+/// A held row renders the in-use tag so the user sees it is not openable.
 #[test]
-fn test_header_counts_hidden() {
-    let buf = render_with_hidden(two_rows(), 0, 3, 80, 8);
-    let header = row_text(&buf, 0);
+fn test_held_row_renders_tag() {
+    let rows = vec![
+        SessionRow {
+            sid_str: "sid-a".into(),
+            title: "free prompt".into(),
+            cwd_basename: "app".into(),
+            last_active: 120,
+            log_size: 4096,
+            availability: Availability::Free,
+            ..Default::default()
+        },
+        SessionRow {
+            sid_str: "sid-b".into(),
+            title: "held prompt".into(),
+            cwd_basename: "lib".into(),
+            last_active: 60,
+            log_size: 1024,
+            availability: Availability::Held {
+                hint: "is open in another process".into(),
+            },
+            ..Default::default()
+        },
+    ];
+    let buf = render_picker(rows, 1, 80, 8);
+    let content = row_text(&buf, 2);
     assert!(
-        header.contains("3 unavailable"),
-        "the header counts the hidden rows: {header}"
+        content.contains("in use"),
+        "the held row shows the in-use tag: {content}"
     );
 }
 
@@ -122,7 +143,7 @@ fn two_rows() -> Vec<SessionRow> {
             last_prompt: Some("wire the cache table".into()),
             last_active: 120,
             log_size: 4096,
-            unavailable: false,
+            availability: Availability::Free,
         },
         SessionRow {
             sid_str: "sid-b".into(),
@@ -137,22 +158,11 @@ fn two_rows() -> Vec<SessionRow> {
 }
 
 fn render_picker(rows: Vec<SessionRow>, sel: usize, width: u16, height: u16) -> Buffer {
-    render_with_hidden(rows, sel, 0, width, height)
-}
-
-fn render_with_hidden(
-    rows: Vec<SessionRow>,
-    sel: usize,
-    hidden: usize,
-    width: u16,
-    height: u16,
-) -> Buffer {
     let mut app: App = working_app();
     let picker = &mut app.ui.navigation.resume_picker;
     picker.open = true;
     picker.rows = rows;
     picker.sel = sel;
-    picker.hidden = hidden;
     let backend = TestBackend::new(width, height);
     let mut term = Terminal::new(backend).expect("test backend");
     term.draw(|f| draw_content(f, f.area(), &app))

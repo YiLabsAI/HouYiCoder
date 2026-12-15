@@ -74,29 +74,40 @@ pub(crate) fn unavailable_lines(sids: &[SessionId], sessions_root: &Path) -> Vec
 }
 
 fn unavailable_line(sid: &SessionId, sessions_root: &Path) -> String {
+    format!("{} {}", sid, holder_hint(sid, sessions_root))
+}
+
+/// The reason a session is unavailable and the action the user can take,
+/// without the sid prefix. Shared by the refusal line and the resume picker's
+/// availability hint so the wording stays single-sourced.
+pub(crate) fn holder_hint(sid: &SessionId, sessions_root: &Path) -> String {
     let sid_str = sid.to_string();
     if detach::is_session_live(&sid_str) {
         if let Some(endpoint) = detach::read_endpoint(&sid_str) {
-            return attach_hint(&sid_str, &endpoint);
+            return format!(
+                "is live in another process; attach with \
+                 houyi attach {endpoint} {sid_str}, or {}",
+                fork_hint(&sid_str)
+            );
         }
         return format!(
-            "{sid_str} is live in another process; close that process, or {}",
+            "is live in another process; close that process, or {}",
             fork_hint(&sid_str)
         );
     }
-    match session_lock_state(sessions_root, *sid) {
+match session_lock_state(sessions_root, *sid) {
         SessionLockState::Held => format!(
-            "{sid_str} is open in another process; close that process, or {}",
+            "is open in another process; close that process, or {}",
             fork_hint(&sid_str)
         ),
         SessionLockState::Unreadable => format!(
-            "{sid_str} has a lock file that could not be read; close any \
+            "has a lock file that could not be read; close any \
              process using it, or {}",
             fork_hint(&sid_str)
         ),
         // The holder released between the selection and this line; the next
         // attempt finds the session free.
-        SessionLockState::Free => format!("{sid_str} is free now; try again"),
+        SessionLockState::Free => "is free now; try again".to_string(),
     }
 }
 

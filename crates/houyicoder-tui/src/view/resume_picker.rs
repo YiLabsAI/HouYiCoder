@@ -41,7 +41,7 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         .split(inner);
     // The header repeats the live filter query and states how many sessions
     // this process cannot open now, so a hidden row is not a silent absence.
-    let mut spans = vec![
+    let spans = vec![
         Span::styled(
             "Resume a session",
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
@@ -51,12 +51,6 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
             Style::new().fg(Color::DarkGray),
         ),
     ];
-    if app.ui.navigation.resume_picker.hidden > 0 {
-        spans.push(Span::styled(
-            format!(" | {} unavailable", app.ui.navigation.resume_picker.hidden),
-            Style::new().fg(Color::DarkGray),
-        ));
-    }
     f.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
     let filtered = app.ui.navigation.resume_picker.filtered();
     if filtered.is_empty() {
@@ -108,8 +102,15 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
 /// list stays one line per session as the user scrolls.
 fn format_row(row: &SessionRow, now: u64, width: u16, selected: bool) -> ListItem<'static> {
     let line = format_line(row, now, width, selected);
-    let topic = if selected { row.topic_line() } else { None };
-    match topic {
+    let second = if selected {
+        row.availability
+            .hint()
+            .map(|h| h.to_string())
+            .or_else(|| row.topic_line())
+    } else {
+        None
+    };
+    match second {
         Some(text) => ListItem::new(vec![line, format_topic(&text, width)]),
         None => ListItem::new(line),
     }
@@ -136,14 +137,24 @@ fn title_column_offset() -> usize {
 fn format_line(row: &SessionRow, now: u64, width: u16, selected: bool) -> Line<'static> {
     let time = age_column(row.last_active, now);
     let size = format_size(row.log_size);
-    let budget = title_budget(width);
+    let tag = row.availability.tag().unwrap_or("");
+    let budget = title_budget(width).saturating_sub(UnicodeWidthStr::width(tag));
     let title = truncate_width(&row.title, budget);
-    let pad = budget.saturating_sub(UnicodeWidthStr::width(title.as_str()));
+    let pad = title_budget(width)
+        .saturating_sub(UnicodeWidthStr::width(title.as_str()) + UnicodeWidthStr::width(tag));
     let cwd = truncate_width(&row.cwd_basename, 24);
-    let (marker, row_style) = if selected {
+    // A held row renders in DarkGray even when selected, so the cursor
+    // shows but the text never reads as openable.
+    let held = !row.availability.is_free();
+    let (marker, row_style) = if selected && !held {
         (
             detect_glyph_set().picker_cursor(),
             Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        )
+    } else if selected {
+        (
+            detect_glyph_set().picker_cursor(),
+            Style::new().fg(Color::DarkGray),
         )
     } else {
         ("  ", Style::new().fg(Color::White))
@@ -153,14 +164,23 @@ fn format_line(row: &SessionRow, now: u64, width: u16, selected: bool) -> Line<'
     } else {
         Style::new().fg(Color::DarkGray)
     };
+    let tag_style = Style::new().fg(Color::DarkGray);
     Line::from(vec![
         Span::styled(marker, row_style),
         Span::styled(format!("{time:>4}"), dim),
         Span::raw(" "),
         Span::styled(format!("{size:>5}"), dim),
         Span::raw(" "),
-        Span::styled(title, row_style),
+        Span::styled(
+            title,
+            if held {
+                Style::new().fg(Color::DarkGray)
+            } else {
+                row_style
+            },
+        ),
         Span::raw(" ".repeat(pad)),
+        Span::styled(tag, tag_style),
         Span::raw("  "),
         Span::styled(cwd, dim),
     ])

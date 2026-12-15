@@ -304,7 +304,9 @@ impl SessionCatalog for BusyCatalog {
                 title: "busy elsewhere".into(),
                 cwd_basename: "app".into(),
                 last_active: 2,
-                unavailable: true,
+                availability: crate::resume_picker::Availability::Held {
+                    hint: "held".into(),
+                },
                 ..Default::default()
             },
             SessionRow {
@@ -318,37 +320,43 @@ impl SessionCatalog for BusyCatalog {
     }
 }
 
-/// The picker leaves out a session this process cannot open and counts it in
-/// the pane state, so the row's absence is stated where the listing is. The
-/// free row is still offered and opening the pane writes no transcript line.
+/// The picker keeps held rows visible and starts the cursor on the first
+/// free row, so the user sees held sessions and their hint but Enter does
+/// not land on one.
 #[test]
-fn test_picker_skips_unavailable() {
+fn test_picker_shows_held_rows() {
     let mut app = live_app();
     app.sessions.catalog = Some(Arc::new(BusyCatalog));
     app.run_resume(None);
     assert!(app.ui.navigation.resume_picker.open);
     let rows = &app.ui.navigation.resume_picker.rows;
-    assert_eq!(rows.len(), 1, "the unavailable row leaves the listing");
-    assert_eq!(rows[0].sid_str, "free2222");
-    assert_eq!(app.ui.navigation.resume_picker.hidden, 1);
+    assert_eq!(rows.len(), 2, "both held and free rows are listed");
+    let sel = app.ui.navigation.resume_picker.sel;
+    assert_eq!(
+        rows[sel].sid_str, "free2222",
+        "the cursor starts on the free row"
+    );
 }
 
-/// Every left-out session is counted, not just the first, because the pane
-/// header reports the total.
+/// The cursor starts on the first free row even when held rows precede it.
 #[test]
-fn test_picker_counts_hidden() {
+fn test_picker_starts_on_free() {
     struct TwoBusy;
     impl SessionCatalog for TwoBusy {
         fn sessions(&self, _current: &str) -> Vec<SessionRow> {
             vec![
                 SessionRow {
                     sid_str: "held1111".into(),
-                    unavailable: true,
+                    availability: crate::resume_picker::Availability::Held {
+                        hint: "held".into(),
+                    },
                     ..Default::default()
                 },
                 SessionRow {
                     sid_str: "held2222".into(),
-                    unavailable: true,
+                    availability: crate::resume_picker::Availability::Held {
+                        hint: "held".into(),
+                    },
                     ..Default::default()
                 },
                 SessionRow {
@@ -361,32 +369,45 @@ fn test_picker_counts_hidden() {
     let mut app = live_app();
     app.sessions.catalog = Some(Arc::new(TwoBusy));
     app.run_resume(None);
-    assert_eq!(app.ui.navigation.resume_picker.hidden, 2);
+    assert!(app.ui.navigation.resume_picker.open);
+    let sel = app.ui.navigation.resume_picker.sel;
+    assert_eq!(
+        app.ui.navigation.resume_picker.rows[sel].sid_str, "free3333",
+        "the cursor skips both held rows"
+    );
 }
 
-/// An explicit lookup by name reaches an unavailable row: the switch then
-/// reports the real refusal with its options, instead of claiming no session
-/// matches.
+/// An explicit lookup by name on a held row reports the hint instead of
+/// switching, so the user learns what blocks it.
 #[test]
-fn test_lookup_finds_unavailable() {
+fn test_lookup_held_reports_hint() {
     let mut app = live_app();
     app.sessions.catalog = Some(Arc::new(BusyCatalog));
     app.run_resume(Some("busy elsewhere"));
-    assert_eq!(queued_target(&app).as_deref(), Some("held1111"));
+    assert!(
+        last_line(&app).is_some_and(|l| l.contains("not available") && l.contains("held")),
+        "the lookup reports the held hint, not a switch: {:?}",
+        last_line(&app)
+    );
+    assert!(
+        queued_target(&app).is_none(),
+        "no switch is queued for a held row"
+    );
 }
 
-/// When every other session is unavailable the picker does not open, and
-/// the line names the reason and the way to reach the refusal for one of
-/// them.
+/// When every other session is held the picker still opens so the user can
+/// see the held rows and their hints.
 #[test]
-fn test_all_unavailable_names_reason() {
+fn test_all_held_still_opens() {
     struct AllBusy;
     impl SessionCatalog for AllBusy {
         fn sessions(&self, _current: &str) -> Vec<SessionRow> {
             vec![SessionRow {
                 sid_str: "held1111".into(),
                 title: "busy elsewhere".into(),
-                unavailable: true,
+                availability: crate::resume_picker::Availability::Held {
+                    hint: "held".into(),
+                },
                 ..Default::default()
             }]
         }
@@ -394,12 +415,9 @@ fn test_all_unavailable_names_reason() {
     let mut app = live_app();
     app.sessions.catalog = Some(Arc::new(AllBusy));
     app.run_resume(None);
-    assert!(!app.ui.navigation.resume_picker.open);
     assert!(
-        last_line(&app)
-            .expect("a line lands")
-            .contains("no other recent session is available from this process"),
-        "the empty state names the blockers, not the disk"
+        app.ui.navigation.resume_picker.open,
+        "the picker opens even when all rows are held"
     );
 }
 
@@ -413,35 +431,36 @@ fn test_picker_caps_rows() {
     assert_eq!(app.ui.navigation.resume_picker.rows.len(), VISIBLE_LIMIT);
 }
 
-/// The listing is complete after skipping unavailable rows, because the
-/// skip happens before the cap. Capping first would let an unavailable row
-/// consume a slot, leaving the pane a row short.
+/// The listing truncates to the visible limit, keeping both held and free
+/// rows, so the user sees as many sessions as fit.
 #[test]
 fn test_picker_keeps_full_limit() {
-    struct TwoBusyCatalog(usize);
-    impl SessionCatalog for TwoBusyCatalog {
+    struct MixedCatalog(usize);
+    impl SessionCatalog for MixedCatalog {
         fn sessions(&self, _current: &str) -> Vec<SessionRow> {
             (0..self.0)
                 .map(|i| SessionRow {
                     sid_str: format!("sid{i:04}"),
                     title: format!("named {i}"),
-                    unavailable: i == 7 || i == 57,
+                    availability: if i == 7 || i == 57 {
+                        crate::resume_picker::Availability::Held {
+                            hint: "held".into(),
+                        }
+                    } else {
+                        crate::resume_picker::Availability::Free
+                    },
                     ..Default::default()
                 })
                 .collect()
         }
     }
     let mut app = live_app();
-    app.sessions.catalog = Some(Arc::new(TwoBusyCatalog(VISIBLE_LIMIT + 40)));
+    app.sessions.catalog = Some(Arc::new(MixedCatalog(VISIBLE_LIMIT + 40)));
     app.run_resume(None);
     let rows = &app.ui.navigation.resume_picker.rows;
     assert_eq!(
         rows.len(),
         VISIBLE_LIMIT,
-        "free rows fill the limit after the unavailable ones leave"
-    );
-    assert!(
-        rows.iter().all(|row| !row.unavailable),
-        "no unavailable row survives the skip"
+        "the listing caps at the visible limit"
     );
 }
