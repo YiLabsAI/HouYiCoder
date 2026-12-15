@@ -4,7 +4,14 @@ use super::*;
 
 #[test]
 fn test_known_states_round_trip() {
-    for word in ["running", "finished", "failed", "killed", "timed_out"] {
+    for word in [
+        "running",
+        "foreground",
+        "finished",
+        "failed",
+        "killed",
+        "timed_out",
+    ] {
         let status = BackgroundTaskStatus::from_word(word);
         assert!(
             !matches!(status, BackgroundTaskStatus::Unknown(_)),
@@ -17,6 +24,10 @@ fn test_known_states_round_trip() {
         assert_eq!(status.as_str(), word);
     }
     assert!(!BackgroundTaskStatus::Running.is_terminal());
+    assert!(
+        !BackgroundTaskStatus::Foreground.is_terminal(),
+        "a foreground command is still running, so the pane keeps it actionable"
+    );
     assert!(BackgroundTaskStatus::Killed.is_terminal());
     assert!(
         !BackgroundTaskStatus::Unknown("paused".to_string()).is_terminal(),

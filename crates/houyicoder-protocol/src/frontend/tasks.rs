@@ -1,9 +1,10 @@
-//! The words and snapshots a background command reports to a frontend.
+//! The words and snapshots a host-tracked command reports to a frontend.
 //!
-//! A command that outlives its tool call keeps running on the host, so the
-//! frontend learns about it from periodic snapshots rather than from the tool
-//! result. The host assigns the number and owns the state; a frontend holds
-//! only the latest snapshot and replaces it by number.
+//! A command that outlives its tool call keeps running on the host, and one
+//! whose tool call still waits is tracked too, so the frontend learns about
+//! both from periodic snapshots rather than from the tool result. The host
+//! assigns the number and owns the state; a frontend holds only the latest
+//! snapshot and replaces it by number.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -27,8 +28,15 @@ impl BackgroundTaskId {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BackgroundTaskStatus {
-    /// The command is still running.
+    /// The command is still running, detached from the tool call that
+    /// started it.
     Running,
+    /// The tool call that started the command still waits for it in the
+    /// foreground, so the pane may move it to the background instead. A
+    /// status word rather than a flag keeps one vocabulary: whether the
+    /// command is attached to its tool call and how it ends are the same
+    /// lifecycle, so the pane reads both from one field.
+    Foreground,
     /// The command exited with a zero status.
     Finished,
     /// The command exited with a non-zero status, ended without a status, or
@@ -47,6 +55,7 @@ impl BackgroundTaskStatus {
     pub fn as_str(&self) -> &str {
         match self {
             Self::Running => "running",
+            Self::Foreground => "foreground",
             Self::Finished => "finished",
             Self::Failed => "failed",
             Self::Killed => "killed",
@@ -60,6 +69,7 @@ impl BackgroundTaskStatus {
     pub fn from_word(word: &str) -> Self {
         match word {
             "running" => Self::Running,
+            "foreground" => Self::Foreground,
             "finished" => Self::Finished,
             "failed" => Self::Failed,
             "killed" => Self::Killed,
