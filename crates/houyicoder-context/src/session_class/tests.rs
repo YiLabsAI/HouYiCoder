@@ -532,3 +532,71 @@ fn test_session_page_lists_shells() {
     assert!(page[0].descriptor.is_none());
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A session no process ever opened has no lock file, so a probe reads it as
+/// free and must not leave the file it looked for behind.
+#[test]
+fn test_lock_state_fresh_session() {
+    let root = temp_root("lock-free");
+    let sid = SessionId::new();
+    fs::create_dir_all(session_dir(&root, sid)).unwrap();
+    assert_eq!(session_lock_state(&root, sid), SessionLockState::Free);
+    assert!(
+        !session_dir(&root, sid).join(LOCK_FILE).exists(),
+        "the probe creates nothing"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// A second handle on the same lock file sees the first holder, and sees the
+/// session free again once that holder drops.
+#[test]
+fn test_lock_state_sees_holder() {
+    let root = temp_root("lock-held");
+    let sid = SessionId::new();
+    let dir = session_dir(&root, sid);
+    fs::create_dir_all(&dir).unwrap();
+    let held = create_lock_file(&dir.join(LOCK_FILE)).unwrap();
+    held.try_lock().unwrap();
+    assert_eq!(session_lock_state(&root, sid), SessionLockState::Held);
+    drop(held);
+    assert_eq!(session_lock_state(&root, sid), SessionLockState::Free);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// A lock file that cannot be opened as a file leaves the state unknown, and
+/// an unknown lock must read as taken rather than free.
+#[test]
+fn test_lock_state_unreadable_lock() {
+    let root = temp_root("lock-unreadable");
+    let sid = SessionId::new();
+    let dir = session_dir(&root, sid);
+    fs::create_dir_all(dir.join(LOCK_FILE)).unwrap();
+    assert_eq!(session_lock_state(&root, sid), SessionLockState::Unreadable);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// An acquired guard holds the lock until it drops, which is what lets a
+/// caller cover a whole removal rather than probe a moment.
+#[test]
+fn test_lock_guard_holds_lock() {
+    let root = temp_root("lock-guard");
+    let sid = SessionId::new();
+    fs::create_dir_all(session_dir(&root, sid)).unwrap();
+    let guard = match try_session_lock(&root, sid) {
+        SessionLockOutcome::Acquired(guard) => guard,
+        _ => panic!("the first attempt takes the lock"),
+    };
+    assert_eq!(
+        session_lock_state(&root, sid),
+        SessionLockState::Held,
+        "a held guard reads as held to a probe"
+    );
+    drop(guard);
+    assert_eq!(
+        session_lock_state(&root, sid),
+        SessionLockState::Free,
+        "the lock is free again once the guard drops"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}

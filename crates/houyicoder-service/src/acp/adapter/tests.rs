@@ -561,7 +561,7 @@ fn test_load_reports_view() {
 // a descriptor store and a sessions root the catalog supplies.
 
 use crate::lifecycle::SessionLeaseStore;
-use houyicoder_context::session_class::{LOG_FILE, session_dir};
+use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, create_lock_file, session_dir};
 use houyicoder_context::{
     NameSource, SessionDescriptor, SessionDescriptorStore, SessionProvenance,
 };
@@ -689,6 +689,28 @@ fn test_delete_removes_session_dir() {
     )));
     ok_result(resp);
     assert!(!dir.exists(), "the session directory is gone");
+    let store = FileDescriptorStore::new(root.to_path_buf());
+    assert!(
+        store.read_descriptor(sid).is_none(),
+        "the descriptor is gone"
+    );
+}
+
+#[test]
+fn test_delete_missing_dir_clears() {
+    let root = unique_root("delete-empty");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let dir = session_dir(&root, sid);
+    fs::remove_dir_all(&dir).expect("remove session dir");
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "session/delete",
+        1,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    ok_result(resp);
     let store = FileDescriptorStore::new(root.to_path_buf());
     assert!(
         store.read_descriptor(sid).is_none(),
@@ -930,7 +952,8 @@ fn test_reclaim_prompted_keeps() {
 }
 
 /// A session the process is running is not deletable: the store must survive
-/// under a live turn. Once the lifecycle releases it, the same delete lands.
+/// under a live turn. Once the lifecycle releases it, the same delete
+/// succeeds.
 #[test]
 fn test_delete_refuses_live_session() {
     let root = unique_root("delete-live");
@@ -962,6 +985,83 @@ fn test_delete_refuses_live_session() {
     )));
     ok_result(released);
     assert!(!dir.exists(), "the released session is removed");
+}
+
+/// A session another process holds is not deletable either. The lease store
+/// only knows sessions this connection opened, so the delete takes the disk
+/// lock that both processes share; once the holder releases it, the same
+/// delete succeeds.
+#[test]
+fn test_delete_refuses_held_lock() {
+    let root = unique_root("delete-held");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let dir = session_dir(&root, sid);
+    let held = create_lock_file(&dir.join(LOCK_FILE)).expect("open the lock file");
+    held.try_lock().expect("hold the session lock");
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
+        .with_catalog(Arc::new(SessionCatalog::from_root(root.clone())));
+
+    let refused = block_on(adapter.handle(&request(
+        "session/delete",
+        1,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    match &refused {
+        AcpResponse::Error { error, .. } => {
+            assert_eq!(error.message, "session is open: close it before deleting");
+        }
+        AcpResponse::Result { .. } => panic!("a lock held elsewhere must be refused"),
+    }
+    assert!(dir.is_dir(), "the directory survives the refusal");
+
+    drop(held);
+    let released = block_on(adapter.handle(&request(
+        "session/delete",
+        2,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    ok_result(released);
+    assert!(
+        !dir.exists(),
+        "the delete succeeds once the holder releases"
+    );
+}
+
+/// A lock file that cannot be read as a file leaves the lock state unknown.
+/// The delete refuses rather than guess, and names the file it could not read.
+#[test]
+fn test_delete_refuses_unreadable_lock() {
+    let root = unique_root("delete-unknown");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let dir = session_dir(&root, sid);
+    fs::create_dir(dir.join(LOCK_FILE)).expect("a directory where the lock belongs");
+    let adapter = catalog_adapter(&root);
+
+    let refused = block_on(adapter.handle(&request(
+        "session/delete",
+        1,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    match &refused {
+        AcpResponse::Error { error, .. } => {
+            assert!(
+                error.message.contains("cannot be checked"),
+                "the refusal names the unreadable lock: {}",
+                error.message
+            );
+            assert!(
+                error
+                    .message
+                    .contains(&dir.join(LOCK_FILE).display().to_string()),
+                "the refusal carries the lock path: {}",
+                error.message
+            );
+        }
+        AcpResponse::Result { .. } => panic!("an unreadable lock must be refused"),
+    }
+    assert!(dir.is_dir(), "the directory survives the refusal");
 }
 
 /// The reasoning ladder offered to a client follows the active model's

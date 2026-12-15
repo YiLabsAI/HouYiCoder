@@ -1,5 +1,5 @@
 use super::*;
-use houyicoder_context::session_class::{DESCRIPTOR_FILE, LOG_FILE};
+use houyicoder_context::session_class::{DESCRIPTOR_FILE, LOG_FILE, open_lock_file};
 use houyicoder_context::{
     EventId, SessionDescriptor, SessionEvent, SessionLogEntry, SessionProvenance,
 };
@@ -66,7 +66,7 @@ fn test_apply_spares_held_session() {
     let sid_dir = root.join("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     let plan = plan_with_session(&sid_dir, true);
     // Stand in for a live process holding the session open.
-    let external = open_lock_file(&sid_dir.join(LOCK_FILE), false).unwrap();
+    let external = open_lock_file(&sid_dir.join(LOCK_FILE)).unwrap();
     external.try_lock().unwrap();
     let _external = external;
     let (report, skipped) = apply_prune_locked(&plan);

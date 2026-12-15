@@ -20,7 +20,10 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::{ffi::OsString, path::Component};
 #[cfg(unix)]
-use std::{fs::metadata, os::unix::fs::MetadataExt};
+use std::{
+    fs::{Permissions, metadata, set_permissions},
+    os::unix::fs::{MetadataExt, PermissionsExt},
+};
 #[cfg(not(target_os = "windows"))]
 use std::{
     fs::{remove_file, rename},
@@ -32,6 +35,21 @@ use std::{
 
 /// The mode a newly created file lands at when only its owner may read it.
 pub const OWNER_ONLY_FILE_MODE: u32 = 0o600;
+
+/// Restrict an existing file to its owner. A file an earlier build left wider
+/// stays wider until this runs, so a caller that opens a long-lived file calls
+/// it on every open rather than only on creation.
+pub fn tighten_owner_only(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        set_permissions(path, Permissions::from_mode(OWNER_ONLY_FILE_MODE))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
 
 /// The mode a newly created file lands at when its readers include
 /// teammates working from the same checkout.

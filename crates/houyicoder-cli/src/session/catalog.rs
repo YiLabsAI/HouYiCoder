@@ -1,9 +1,9 @@
 //! Adapt durable session descriptors to the TUI SessionCatalog port.
 
-use crate::session::lock::LockProbe;
-use crate::session::lock::probe_lock_state;
 use houyicoder_context::SessionId;
-use houyicoder_context::session_class::{LOG_FILE, recent_user_sessions};
+use houyicoder_context::session_class::{
+    LOG_FILE, SessionLockState, recent_user_sessions, session_lock_state,
+};
 use houyicoder_context::session_intent::TitleSource as RecordTitleSource;
 use houyicoder_context::session_intent::display_title;
 use houyicoder_tui::resume_picker::{SessionCatalog, SessionRow, TitleSource, VISIBLE_LIMIT};
@@ -73,8 +73,8 @@ impl SessionCatalog for DescriptorSessionCatalog {
                     sid_str: entry.sid.to_string(),
                     title,
                     title_source,
-                    unavailable: probe_lock_state(entry.sid, &self.sessions_root)
-                        != LockProbe::Free,
+                    unavailable: session_lock_state(&self.sessions_root, entry.sid)
+                        != SessionLockState::Free,
                     cwd_basename,
                     first_prompt: prompt(descriptor.first_prompt.as_ref().map(|r| r.text.as_str())),
                     last_prompt: prompt(descriptor.last_prompt.as_ref().map(|r| r.text.as_str())),

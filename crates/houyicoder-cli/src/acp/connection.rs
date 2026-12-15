@@ -19,10 +19,10 @@ use houyicoder_context::session_class::{LOCK_FILE, LOG_FILE, session_dir};
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
-use houyicoder_protocol::acp_wire::CloseSessionRequest;
 use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use houyicoder_protocol::acp_wire::InitializeRequest;
 use houyicoder_protocol::acp_wire::LoadSessionRequest;
+use houyicoder_protocol::acp_wire::{CloseSessionRequest, DeleteSessionRequest};
 use houyicoder_protocol::acpx::AcpxCapabilities;
 use houyicoder_protocol::framing::encode;
 use houyicoder_service::acp::adapter::AcpAdapter;
@@ -149,10 +149,19 @@ pub(super) async fn serve(
                         | "logout"
                 ) =>
             {
-                // A connection-level method carries no session id, so the
-                // handshake adapter answers it rather than a session route.
-                let response = handshake.handle(&req).await;
-                send_acp_frame(&mut pump, &response).await?;
+                // A connection-level method has no session route, so the
+                // handshake adapter answers it; a live delete is refused first.
+                if delete_target_is_live(&live, &req) {
+                    reply_err(
+                        &mut pump,
+                        &req,
+                        AcpErrorCode::InvalidRequest,
+                        "session is live: close it before deleting".into(),
+                    )
+                    .await?;
+                    continue;
+                }
+                send_acp_frame(&mut pump, &handshake.handle(&req).await).await?;
             }
             NextEvent::Frame(InboundFrame::Request(req)) if req.method == "session/close" => {
                 close_named_session(&mut pump, &mut registry, &mut live, catalog.as_ref(), &req)
@@ -184,6 +193,17 @@ async fn finish_connection(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// Whether a session/delete names a session this connection is still hosting.
+fn delete_target_is_live(live: &HashMap<SessionId, AcpSessionParts>, request: &AcpRequest) -> bool {
+    request.method == "session/delete"
+        && request
+            .params
+            .as_ref()
+            .and_then(|v| serde_json::from_value::<DeleteSessionRequest>(v.clone()).ok())
+            .and_then(|p| SessionId::from_display_string(&p.session_id))
+            .is_some_and(|sid| live.contains_key(&sid))
 }
 
 /// Close a live session: drop its server and accumulated parts, then reclaim a

@@ -44,8 +44,8 @@ const DEBUG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 use crate::session::lock::FileLock;
 #[cfg(test)]
 use crate::session::lock::SessionLock;
-use crate::session::lock::open_lock_file;
 use crate::session::lock::probe_session_lock;
+use houyicoder_context::session_class::create_lock_file;
 use houyicoder_service::composition::session_log_root;
 use houyicoder_service::lifecycle::prune::EMPTY_TTL_SECS;
 use std::env::current_dir;
@@ -236,7 +236,7 @@ fn acquire_prune_lock(home: &Path) -> Result<FileLock, PruneLockError> {
     if let Some(parent) = path.parent() {
         let _r = create_dir_all(parent);
     }
-    let file = open_lock_file(&path, true)
+    let file = create_lock_file(&path)
         .map_err(|e| PruneLockError::Failed(format!("open {path:?}: {e}")))?;
     FileLock::try_acquire(file).map_err(|e| match e {
         TryLockError::WouldBlock => PruneLockError::Contended,
@@ -342,7 +342,7 @@ pub(crate) fn scan_lock_held_sessions(sessions_root: &Path) -> Vec<SessionId> {
 /// None means the lock is held by a live process, or the file could not be
 /// created or opened. All three protect the session (fail-closed).
 fn acquire_delete_lock(session_dir: &Path) -> Option<FileLock> {
-    let file = open_lock_file(&session_dir.join(LOCK_FILE), true).ok()?;
+    let file = create_lock_file(&session_dir.join(LOCK_FILE)).ok()?;
     FileLock::try_acquire(file).ok()
 }
 

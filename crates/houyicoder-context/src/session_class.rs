@@ -7,9 +7,17 @@
 //! being openable.
 
 use std::fs;
+use std::fs::OpenOptions;
+use std::fs::TryLockError;
+use std::io::ErrorKind;
+use std::io::Result;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use houyicoder_platform::host::fs::OWNER_ONLY_FILE_MODE;
+use houyicoder_platform::host::fs::set_creation_mode;
+use houyicoder_platform::host::fs::tighten_owner_only;
 
 use crate::{SessionDescriptor, SessionEvent, SessionId, SessionLogEntry, SessionProvenance};
 use fs::File;
@@ -363,6 +371,116 @@ fn read_head_entry(log: &Path) -> Option<SessionLogEntry> {
 
 fn descriptor_path(dir: &Path) -> PathBuf {
     dir.join(DESCRIPTOR_FILE)
+}
+
+/// What a probe of a session's lock file finds right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLockState {
+    /// No process holds the session, or it was never opened.
+    Free,
+    /// Another holder has the lock, so opening or removing the session now
+    /// would race its writer.
+    Held,
+    /// The lock file could not be read, so its state is unknown. Counted as
+    /// held: an ambiguous lock must never read as free.
+    Unreadable,
+}
+
+/// Open an existing lock file without creating one. The file is a sentinel
+/// whose bytes are never read, so the open never truncates: it can reach a
+/// file a live holder owns.
+///
+/// The handle opens writable because Windows refuses to lock a handle it
+/// cannot write through, and owner-only on unix so a lock on a shared sessions
+/// root cannot be held against its owner by another local user.
+pub fn open_lock_file(path: &Path) -> Result<File> {
+    open_lock(path, false)
+}
+
+/// Open a lock file, creating it owner-only when it is missing. Creating is
+/// how a caller reserves a session: a later open contends on the same file
+/// instead of making a fresh one.
+pub fn create_lock_file(path: &Path) -> Result<File> {
+    open_lock(path, true)
+}
+
+/// The shared open. The mode is stated on every handle rather than only at
+/// creation, because a file an earlier build left wider stays wider until an
+/// open repairs it, and it guards the same session either way.
+fn open_lock(path: &Path, create: bool) -> Result<File> {
+    let mut open = OpenOptions::new();
+    open.create(create).write(true).truncate(false);
+    set_creation_mode(&mut open, OWNER_ONLY_FILE_MODE);
+    let file = open.open(path)?;
+    tighten_owner_only(path)?;
+    Ok(file)
+}
+
+/// Whether a session's lock is held right now. A session with no lock file
+/// was never opened by a holder, so absence reads as free; nothing in the
+/// product deletes a held lock file, and a hand deletion falls back to the
+/// same answer a fresh session gives.
+///
+/// The probe never creates the file, so it cannot leave a lock behind on a
+/// session that had none. It answers a moment, not a reservation: a caller
+/// that must not race a writer still takes the lock for real before writing.
+pub fn session_lock_state(sessions_root: &Path, sid: SessionId) -> SessionLockState {
+    let path = session_dir(sessions_root, sid).join(LOCK_FILE);
+    match open_lock_file(&path) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => SessionLockState::Free,
+            Err(TryLockError::WouldBlock) => SessionLockState::Held,
+            Err(TryLockError::Error(_)) => SessionLockState::Unreadable,
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => SessionLockState::Free,
+        Err(_) => SessionLockState::Unreadable,
+    }
+}
+
+/// What an attempt to take a session's lock for an operation that must not
+/// race a live session, such as removing its directory, finds. The names
+/// mirror SessionLockState; the acquired case returns the guard that keeps
+/// the lock.
+pub enum SessionLockOutcome {
+    /// The lock is held here. Keep the value until the operation ends.
+    Acquired(SessionLockGuard),
+    /// Another holder owns the lock.
+    Held,
+    /// The lock could not be opened or locked for a reason other than
+    /// contention, so nothing can be concluded about its holder.
+    Unreadable,
+}
+
+/// An exclusive session lock, released when the value drops.
+pub struct SessionLockGuard {
+    file: File,
+}
+
+impl Drop for SessionLockGuard {
+    fn drop(&mut self) {
+        drop(self.file.unlock());
+    }
+}
+
+/// Take a session's lock for an operation that must not race a writer. The
+/// caller holds the returned guard across the operation, so a process that
+/// already holds the session contends on the same lock and is turned away.
+/// Opening the session after the removal unlinks this lock file takes a fresh
+/// one, so the guard covers the holders present when it was taken, not later
+/// arrivals.
+///
+/// Unlike session_lock_state, this creates the file, because the operation it
+/// guards needs the reservation rather than a reading.
+pub fn try_session_lock(sessions_root: &Path, sid: SessionId) -> SessionLockOutcome {
+    let path = session_dir(sessions_root, sid).join(LOCK_FILE);
+    match create_lock_file(&path) {
+        Ok(file) => match file.try_lock() {
+            Ok(()) => SessionLockOutcome::Acquired(SessionLockGuard { file }),
+            Err(TryLockError::WouldBlock) => SessionLockOutcome::Held,
+            Err(TryLockError::Error(_)) => SessionLockOutcome::Unreadable,
+        },
+        Err(_) => SessionLockOutcome::Unreadable,
+    }
 }
 
 fn file_secs(path: &Path) -> Option<u64> {

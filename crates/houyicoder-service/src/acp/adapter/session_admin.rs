@@ -8,7 +8,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use houyicoder_context::session_class::{PageCursor, session_dir, session_page};
+use houyicoder_context::session_class::{
+    LOCK_FILE, PageCursor, SessionLockOutcome, session_dir, session_page, try_session_lock,
+};
 use houyicoder_context::{DescriptorUpdate, NameSource, SessionDescriptorStore, SessionId};
 use houyicoder_memory::FileDescriptorStore;
 use houyicoder_protocol::acp_wire::{
@@ -130,11 +132,12 @@ impl AcpAdapter {
         )
     }
 
-    /// Delete one stored session: drop its descriptor and remove its directory.
-    /// A session this process is running or holding an unanswered ask for is
-    /// refused, so a delete cannot pull the store out from under a live turn.
-    /// The directory removal is best effort, so a store already missing the
-    /// directory still reports the delete as done.
+    /// Delete one stored session: drop its descriptor and remove its
+    /// directory. A session this process is running or holding an unanswered
+    /// ask for is refused, and so is one another holder has locked on disk,
+    /// so a delete cannot pull the store out from under a live turn. A lock
+    /// that cannot be read is refused too rather than assumed free. A store
+    /// already missing the directory still reports the delete as done.
     pub(crate) fn handle_delete_session(&self, req: &AcpRequest) -> AcpResponse {
         let Some(catalog) = self.catalog.as_ref() else {
             return no_catalog(req);
@@ -163,11 +166,45 @@ impl AcpAdapter {
                 "session is live: close it before deleting",
             );
         }
-        catalog.store.delete_descriptor(sid);
+        // A session this process does not track can still be open: the lease
+        // store only knows sessions this connection opened, while another
+        // process (a second agent, an attached client) may hold the session
+        // lock and be mid-write. Removing the directory under it would pull
+        // the writer's log and descriptor out. The lock is the one record both
+        // processes share, so the delete is only done while holding it.
         let dir = session_dir(&catalog.sessions_root, sid);
-        // Best effort: a store already missing the directory still counts as
-        // deleted.
-        fs::remove_dir_all(&dir).ok();
+        let held = if dir.is_dir() {
+            match try_session_lock(&catalog.sessions_root, sid) {
+                SessionLockOutcome::Acquired(guard) => Some(guard),
+                SessionLockOutcome::Held => {
+                    return AcpResponse::err(
+                        req.id.clone(),
+                        AcpErrorCode::InvalidRequest,
+                        "session is open: close it before deleting",
+                    );
+                }
+                // Fail-closed: an unreadable lock is never assumed free. The
+                // message names the file so a person can repair or remove it.
+                SessionLockOutcome::Unreadable => {
+                    return AcpResponse::err(
+                        req.id.clone(),
+                        AcpErrorCode::InvalidRequest,
+                        format!(
+                            "session lock {} cannot be checked: refusing to delete",
+                            dir.join(LOCK_FILE).display()
+                        ),
+                    );
+                }
+            }
+        } else {
+            None
+        };
+        // The descriptor store removes the session directory under its own
+        // write lock, so the guard here covers the holders present when it was
+        // taken; a process that opens the session after that removal takes a
+        // fresh lock file and is not covered.
+        catalog.store.delete_descriptor(sid);
+        drop(held);
         AcpResponse::ok(req.id.clone(), serde_json::json!({}))
     }
 

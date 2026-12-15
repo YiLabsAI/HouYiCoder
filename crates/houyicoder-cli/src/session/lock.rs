@@ -14,9 +14,6 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::fs::DirBuilder;
 use std::fs::File;
-use std::fs::OpenOptions;
-#[cfg(unix)]
-use std::fs::Permissions;
 use std::fs::TryLockError;
 #[cfg(test)]
 use std::fs::create_dir_all;
@@ -24,10 +21,6 @@ use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
 #[cfg(test)]
 use std::fs::write;
-use std::io;
-use std::io::ErrorKind;
-#[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 #[cfg(test)]
@@ -38,32 +31,11 @@ use std::sync::OnceLock;
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_context::SessionId;
 use houyicoder_context::session_class::LOCK_FILE;
+use houyicoder_context::session_class::create_lock_file;
+use houyicoder_context::session_class::open_lock_file;
 use houyicoder_context::session_class::session_dir;
 
 use std::collections::HashMap;
-
-/// Open a lock file for locking, creating it when the caller asks. The file is
-/// a sentinel whose bytes are never read, so the open never truncates: it can
-/// land on a file a live holder owns, and rewriting another process's lock
-/// file buys nothing. It opens writable because windows refuses to lock a
-/// handle it cannot write through.
-///
-/// On unix the handle is owner-only, whether the open creates the file or
-/// finds one. Otherwise a session lock on a shared sessions root opens for any
-/// local user, and one who took it without write access holds the session
-/// against its owner. State the mode on every handle rather than only at
-/// creation: a file an earlier build left wider stays wider until an open
-/// repairs it, and it guards the same session either way.
-pub(crate) fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
-    let mut open = OpenOptions::new();
-    open.create(create).write(true).truncate(false);
-    #[cfg(unix)]
-    open.mode(0o600);
-    let file = open.open(path)?;
-    #[cfg(unix)]
-    file.set_permissions(Permissions::from_mode(0o600))?;
-    Ok(file)
-}
 
 /// An exclusive lock on an open file, released when the guard drops. The file
 /// carries no content, so the guard is the descriptor and nothing else: only
@@ -181,7 +153,7 @@ impl SessionLock {
             .create(&dir)
             .map_err(|e| LockError::Io(format!("mkdir {dir:?}: {e}")))?;
         let lock_path = dir.join(LOCK_FILE);
-        let file = open_lock_file(&lock_path, true)
+        let file = create_lock_file(&lock_path)
             .map_err(|e| LockError::Io(format!("open {lock_path:?}: {e}")))?;
         // Non-blocking: WouldBlock means another holder has the lock.
         let file = FileLock::try_acquire(file).map_err(|e| match e {
@@ -238,50 +210,8 @@ fn resolve_dir(sid_str: &str, sessions_root: &Path) -> Option<PathBuf> {
 /// A missing file already means no holder, because taking a lock creates it
 /// first.
 pub(crate) fn probe_session_lock(lock_path: &Path) -> Option<FileLock> {
-    let file = open_lock_file(lock_path, false).ok()?;
+    let file = open_lock_file(lock_path).ok()?;
     FileLock::try_acquire(file).ok()
-}
-
-/// What one probe of a session's lock finds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LockProbe {
-    /// No process holds the session.
-    Free,
-    /// Another process holds the session, so opening it now would be
-    /// refused.
-    Held,
-    /// The lock file could not be read, so its state is unknown and counted
-    /// as taken. This names no holder the user can act on, which is why it
-    /// is reported apart from a held lock.
-    Unreadable,
-}
-
-/// The state of a session's lock right now. A session with no lock file has
-/// never been opened by a holder, so absence reads as free; nothing in the
-/// product deletes a held lock file, and a hand deletion falls back to the
-/// same answer a fresh session gives.
-///
-/// This answers a moment, not a reservation. The caller still takes the lock
-/// for real before it writes, so a holder that arrives in between is refused
-/// there.
-pub(crate) fn probe_lock_state(sid: SessionId, sessions_root: &Path) -> LockProbe {
-    let path = session_dir(sessions_root, sid).join(LOCK_FILE);
-    match open_lock_file(&path, false) {
-        Ok(file) => lock_probe(FileLock::try_acquire(file).map(|_| ())),
-        Err(e) if e.kind() == ErrorKind::NotFound => LockProbe::Free,
-        Err(_) => LockProbe::Unreadable,
-    }
-}
-
-/// The probe's answer for one lock attempt. A would-block means another
-/// holder. Any other lock error says the state is unknown, which is neither
-/// free nor a holder the user could go looking for.
-fn lock_probe(attempt: Result<(), TryLockError>) -> LockProbe {
-    match attempt {
-        Ok(()) => LockProbe::Free,
-        Err(TryLockError::WouldBlock) => LockProbe::Held,
-        Err(TryLockError::Error(_)) => LockProbe::Unreadable,
-    }
 }
 
 /// The session directories this process holds, with the store each stands

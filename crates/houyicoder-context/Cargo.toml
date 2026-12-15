@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 houyicoder-async = { path = "../houyicoder-async" }
+houyicoder-platform = { path = "../houyicoder-platform" }
 ulid = { version = "3", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 serde = { version = "1", features = ["derive"] }

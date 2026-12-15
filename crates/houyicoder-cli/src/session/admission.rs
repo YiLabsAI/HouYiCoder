@@ -6,12 +6,12 @@ use std::error::Error;
 use std::path::Path;
 
 use houyicoder_context::SessionId;
+use houyicoder_context::session_class::SessionLockState;
+use houyicoder_context::session_class::session_lock_state;
 
 use crate::detach;
 use crate::session::lock::LockError;
-use crate::session::lock::LockProbe;
 use crate::session::lock::SessionLock;
-use crate::session::lock::probe_lock_state;
 
 /// The first candidate no process holds, with the ones skipped for being
 /// held or unreadable. This is a probe of the session lock, and admission
@@ -23,7 +23,7 @@ pub(crate) fn select_free(
 ) -> (Option<SessionId>, Vec<SessionId>) {
     let mut skipped = Vec::new();
     for sid in candidates {
-        if probe_lock_state(sid, sessions_root) == LockProbe::Free {
+        if session_lock_state(sessions_root, sid) == SessionLockState::Free {
             return (Some(sid), skipped);
         }
         skipped.push(sid);
@@ -84,19 +84,19 @@ fn unavailable_line(sid: &SessionId, sessions_root: &Path) -> String {
             fork_hint(&sid_str)
         );
     }
-    match probe_lock_state(*sid, sessions_root) {
-        LockProbe::Held => format!(
+    match session_lock_state(sessions_root, *sid) {
+        SessionLockState::Held => format!(
             "{sid_str} is open in another process; close that process, or {}",
             fork_hint(&sid_str)
         ),
-        LockProbe::Unreadable => format!(
+        SessionLockState::Unreadable => format!(
             "{sid_str} has a lock file that could not be read; close any \
              process using it, or {}",
             fork_hint(&sid_str)
         ),
         // The holder released between the selection and this line; the next
         // attempt finds the session free.
-        LockProbe::Free => format!("{sid_str} is free now; try again"),
+        SessionLockState::Free => format!("{sid_str} is free now; try again"),
     }
 }
 
