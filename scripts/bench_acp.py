@@ -124,14 +124,17 @@ def bench_handshake(name, cmd, n=10, env=None):
 STUB_SCRIPT = '[[{"type":"text","text":"hi"}]]'
 
 
-def bench_protocol(server, n=10):
+def bench_protocol(argv, n=10):
+    """Time the first streamed delta, then a cancel that lands while the run
+    is still active. argv is the full command line of the server process."""
     first = []
     for _ in range(n):
         # The real binary answers through its canned response script, so the
         # measurement covers the wire path without a network call.
         env = {**os.environ, "HOUYICODER_TEST_STUB_RESPONSE_SCRIPT": STUB_SCRIPT}
+        env.pop("HOUYICODER_TEST_STUB_DELAY_MS", None)
         proc = subprocess.Popen(
-            [server],
+            argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=DEVNULL,
@@ -162,9 +165,15 @@ def bench_protocol(server, n=10):
 
     cancel = []
     for _ in range(n):
-        env = {**os.environ, "HOUYICODER_ACP_STUB_HANG": "1"}
+        # The delay holds the first delta, so the run is still active when
+        # the cancel arrives; without it the run answers before the cancel.
+        env = {
+            **os.environ,
+            "HOUYICODER_TEST_STUB_RESPONSE_SCRIPT": STUB_SCRIPT,
+            "HOUYICODER_TEST_STUB_DELAY_MS": "3000",
+        }
         proc = subprocess.Popen(
-            [server],
+            argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=DEVNULL,
@@ -203,7 +212,7 @@ def bench_protocol(server, n=10):
         "first_p95": pct(first, 95),
         "cancel_p50": pct(cancel, 50),
         "cancel_p95": pct(cancel, 95),
-        "n": len(first),
+        "n": min(len(first), len(cancel)),
     }
 
 
