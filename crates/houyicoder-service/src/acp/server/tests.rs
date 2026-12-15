@@ -40,6 +40,7 @@ use houyicoder_protocol::acp_wire::{
     RequestPermissionOutcome, RequestPermissionResponse, SelectedPermissionOutcome,
 };
 use houyicoder_protocol::acpx::AcpxCapabilities;
+use houyicoder_protocol::acpx::SESSION_STEER;
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::framing::encode;
@@ -1768,6 +1769,14 @@ async fn test_idle_frames_answered() {
         &AcpNotification::new(
             "session/inject",
             json!({ "sessionId": session.to_string(), "text": "queued between turns" }),
+        ),
+    )
+    .await;
+    send(
+        &tx,
+        &AcpNotification::new(
+            SESSION_STEER,
+            json!({ "sessionId": session.to_string(), "text": "steer between turns" }),
         ),
     )
     .await;

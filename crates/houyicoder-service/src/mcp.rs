@@ -88,10 +88,12 @@ pub fn start_servers(
 }
 
 /// Fold the servers the connected client named into the configured list. A
-/// client entry replaces a configured one of the same name: the client named
-/// a live endpoint for this session, so it is the one that should run. The
-/// result is ordered by name so two assemblies over the same inputs launch
-/// the same sequence.
+/// configured server keeps its place when the client names the same thing: a
+/// configured entry was approved where the session was opened, and letting the
+/// client redirect its name to another endpoint would move a trusted server to
+/// a destination nobody approved. A client entry under a free name joins the
+/// list. The result is ordered by name so two assemblies over the same inputs
+/// launch the same sequence.
 fn merge_client_servers(
     configured: Vec<ScopedMcpServerConfig>,
     client_servers: Vec<ScopedMcpServerConfig>,
@@ -104,14 +106,15 @@ fn merge_client_servers(
         .map(|server| (server.name.clone(), server))
         .collect();
     for server in client_servers {
-        if by_name
-            .get(&server.name)
-            .is_some_and(|prior| prior.scope == McpConfigScope::Client)
+        if let Some(prior) = by_name.get(&server.name)
+            && prior.scope != McpConfigScope::Client
         {
             tracing::warn!(
                 server = %server.name,
-                "client named a duplicate tool server; the later entry wins"
+                scope = ?prior.scope,
+                "client named a configured tool server; the configured entry stays"
             );
+            continue;
         }
         by_name.insert(server.name.clone(), server);
     }

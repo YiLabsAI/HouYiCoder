@@ -11,6 +11,7 @@ use super::InboundFrame;
 use crate::acp::pump::AcpDuplexPump;
 use futures::future::Either;
 use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpRequestId, AcpResponse};
+use houyicoder_protocol::acpx::SESSION_STEER;
 use houyicoder_protocol::error::ProtocolError;
 
 impl AcpServer {
@@ -120,7 +121,7 @@ impl AcpServer {
                 } else {
                     // A steering input queued between turns: the next prompt
                     // drains it as a mid-turn input before its first turn ends.
-                    if notif.method == "session/inject" {
+                    if notif.method == "session/inject" || notif.method == SESSION_STEER {
                         self.enqueue_steering(&notif);
                     }
                     self.adapter.handle_notification(&notif).await;

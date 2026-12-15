@@ -74,6 +74,7 @@ fn pinned_name(method: &AcpxMethod) -> &'static str {
         AcpxMethod::TrajectorySnapshot => "_acpx/trajectory/snapshot",
         AcpxMethod::CasBlockRef => "_acpx/cas/block_ref",
         AcpxMethod::SessionTakeControl => "_acpx/session/takeControl",
+        AcpxMethod::SessionSteer => "_acpx/session/steer",
         AcpxMethod::Unknown => "Unknown",
     }
 }
@@ -337,4 +338,14 @@ fn test_llm_event_maps_variant() {
     for ev in &cases {
         assert!(map_llm_event(ev).is_some(), "variant must map");
     }
+}
+
+/// The typed steering verb and the dispatch constant name the same wire
+/// method, so a client that sends one spelling is understood.
+#[test]
+fn test_steer_name_agrees() {
+    let wire = serde_json::to_value(AcpxMethod::SessionSteer).expect("serializes");
+    assert_eq!(wire, serde_json::json!(SESSION_STEER));
+    let back: AcpxMethod = serde_json::from_value(wire).expect("decodes");
+    assert!(matches!(back, AcpxMethod::SessionSteer));
 }

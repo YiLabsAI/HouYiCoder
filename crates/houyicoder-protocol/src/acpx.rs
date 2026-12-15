@@ -150,6 +150,13 @@ pub enum AcpxMethod {
     #[serde(rename = "_acpx/session/takeControl")]
     SessionTakeControl,
 
+    /// User text the client sends beside a running or queued turn, under the
+    /// extension namespace so a client that speaks only the extension verbs
+    /// need not know the base protocol's inject notification. The params carry
+    /// the same text and optional input object the base notification does.
+    #[serde(rename = "_acpx/session/steer")]
+    SessionSteer,
+
     /// A method this build does not know: a newer peer's addition, or a name
     /// this build writes wrong (a rename that drifted from its serde name).
     /// Either way it arrives here rather than failing the read that carried
@@ -159,6 +166,10 @@ pub enum AcpxMethod {
     #[serde(other)]
     Unknown,
 }
+
+/// The wire name of the extension steering verb, for the dispatch tables that
+/// compare method strings rather than decoding the typed enum.
+pub const SESSION_STEER: &str = "_acpx/session/steer";
 
 /// One acpx extension notification. The shape matches a base-protocol
 /// ext_* notification: a method string (typed here) plus a params object the

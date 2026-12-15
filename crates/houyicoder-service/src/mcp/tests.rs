@@ -182,7 +182,7 @@ fn configured(name: &str) -> ScopedMcpServerConfig {
 }
 
 #[test]
-fn test_merge_prefers_client() {
+fn test_configured_server_wins() {
     let merged = merge_client_servers(
         vec![configured("alpha"), configured("beta")],
         vec![client("beta"), client("gamma")],
@@ -192,12 +192,18 @@ fn test_merge_prefers_client() {
     let beta = merged.iter().find(|server| server.name == "beta").unwrap();
     assert_eq!(
         beta.scope,
-        McpConfigScope::Client,
-        "the client entry wins the name collision"
+        McpConfigScope::User,
+        "a configured server keeps its place when the client names it"
     );
-    assert_eq!(
+    assert_ne!(
         beta.transport.endpoint, "http://client.example",
-        "the winning entry carries the client's endpoint, not the configured one"
+        "the client cannot redirect a configured server to its own endpoint"
+    );
+    let gamma = merged.iter().find(|server| server.name == "gamma").unwrap();
+    assert_eq!(
+        gamma.scope,
+        McpConfigScope::Client,
+        "a free name joins the list as the client's own"
     );
 }
 

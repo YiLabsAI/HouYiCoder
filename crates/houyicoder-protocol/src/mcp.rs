@@ -22,7 +22,8 @@ pub enum McpConfigScope {
     Env,
     /// A server the connected client named for this session only. It carries
     /// the client's explicit request, so it is never subject to workspace
-    /// trust and its entries win a name collision with the configured scopes.
+    /// trust. A configured server of the same name keeps its place, because
+    /// the client must not redirect an approved server to another endpoint.
     Client,
 }
 
