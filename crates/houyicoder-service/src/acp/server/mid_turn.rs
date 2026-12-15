@@ -22,8 +22,11 @@ impl AcpServer {
     /// only while the connection hosts a single session. With two or more live,
     /// a bare frame is ambiguous, so it targets none here, matching the idle
     /// dispatch that drops it, rather than steering or cancelling the running
-    /// session by mistake. One naming another session is that session's to
-    /// handle. Shared by session/cancel and session/inject.
+    /// session by mistake. One naming another session is not this turn's: the
+    /// pump belongs to the running session, so the frame is dropped with a
+    /// debug trace instead of being routed by name the way the idle dispatcher
+    /// routes it. Shared by session/cancel, session/inject, and the extension
+    /// steer notification.
     pub(super) fn notification_targets_self(&self, notif: &AcpNotification) -> bool {
         match notif
             .params
@@ -169,6 +172,12 @@ impl AcpServer {
             {
                 if self.notification_targets_self(notif) {
                     self.enqueue_steering(notif);
+                } else {
+                    tracing::debug!(
+                        method = %notif.method,
+                        target = ?notif.params.as_ref().and_then(|p| p.get("sessionId")),
+                        "steering frame is not this turn's; dropped mid-turn"
+                    );
                 }
                 Ok(())
             }
