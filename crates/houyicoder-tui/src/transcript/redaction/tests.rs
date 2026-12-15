@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, Instant};
 
 #[test]
 fn test_redacts_openai_key() {
@@ -59,4 +60,33 @@ fn test_multiple_secrets_one_line() {
     let r = redact(s);
     assert!(r.contains("[REDACTED:openai-key]"), "got {r}");
     assert!(r.contains("[REDACTED:aws-key-id]"), "got {r}");
+}
+
+/// The credential key is matched case-insensitively at any position, after
+/// multi-byte text too, without reading past the key it compares.
+#[test]
+fn test_credential_key_any_case() {
+    let s = "配置 TOKEN: abcdefgh12345 and Api_Key=qwertyuiop";
+    let r = redact(s);
+    assert!(r.contains("TOKEN: [REDACTED:credential]"), "got {r}");
+    assert!(r.contains("Api_Key=[REDACTED:credential]"), "got {r}");
+    assert!(r.starts_with("配置 "), "got {r}");
+}
+
+/// The pane redacts a record body on every frame, so the scan must stay
+/// linear in the body: a quarter-megabyte compaction summary is redacted
+/// well inside one second even in a debug build.
+#[test]
+fn test_redact_scales_linearly() {
+    let line = "1. Primary intent: carry the hardening campaign forward\n";
+    let body = line.repeat(256 * 1024 / line.len());
+    let started = Instant::now();
+    let r = redact(&body);
+    assert_eq!(r, body);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "redacting {} bytes took {:?}",
+        body.len(),
+        started.elapsed()
+    );
 }

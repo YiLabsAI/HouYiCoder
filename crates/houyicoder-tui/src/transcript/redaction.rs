@@ -220,17 +220,17 @@ fn m_credential(s: &str) -> Option<Matched> {
         "auth_token",
         "auth-token",
     ];
-    let lower = s.to_ascii_lowercase();
-    let mut key_len = 0;
-    for k in KEYS {
-        if lower.starts_with(k) {
-            key_len = k.len();
-            break;
-        }
-    }
-    if key_len == 0 {
-        return None;
-    }
+    // The scanner calls this at every byte, so only the bytes a key could
+    // cover are compared; lowering the whole remaining text here made the
+    // scan quadratic in the body.
+    let head = s.as_bytes();
+    let key_len = KEYS
+        .iter()
+        .find(|k| {
+            head.get(..k.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(k.as_bytes()))
+        })
+        .map(|k| k.len())?;
     let rest = &s[key_len..];
     let bytes = rest.as_bytes();
     let mut p = 0;
