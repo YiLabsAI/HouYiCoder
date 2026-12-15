@@ -10,6 +10,8 @@ use serde_json::Value;
 use crate::brief::{result_summary, tool_call_brief};
 use crate::result_body::{extract_body, output_has_diff};
 
+use super::call_rows::tool_result_line;
+
 fn user_msg(text: &str) -> TranscriptFrame {
     TranscriptFrame::Session(SessionUpdate::UserMessageChunk(ContentChunk::new(
         ContentBlock::Text { text: text.into() },
@@ -1849,6 +1851,41 @@ fn test_old_log_fallback_rows() {
         })
         .collect();
     assert_eq!(ms, vec![None, None], "one row per turn: {lines:?}");
+}
+
+#[test]
+fn test_task_result_body() {
+    let cases = [
+        (
+            "task_list",
+            serde_json::json!({"tasks": [], "note": "no delegated tasks"}),
+        ),
+        (
+            "send_message",
+            serde_json::json!({"task_id": "00256184", "delivered": "inbox"}),
+        ),
+        (
+            "task_output",
+            serde_json::json!({"status": "completed", "output": "line 1\nline 2"}),
+        ),
+        (
+            "task_stop",
+            serde_json::json!({"stopped": true, "task_id": "00256184"}),
+        ),
+    ];
+    for (tool, output) in cases {
+        let line = tool_result_line("c1", tool, &output, None);
+        let TranscriptLine::Tool { body, .. } = line else {
+            panic!("{tool} result is a tool line");
+        };
+        let mut lines = body.lines();
+        let first = lines.next().expect("result body has a line");
+        let first_lower = first.to_lowercase();
+        assert!(
+            !lines.any(|line| line.to_lowercase().starts_with(&first_lower)),
+            "{tool} repeats its first line: {body:?}"
+        );
+    }
 }
 
 mod reattach;

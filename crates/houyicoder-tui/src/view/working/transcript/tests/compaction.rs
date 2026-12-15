@@ -244,7 +244,7 @@ fn test_compaction_label_shape() {
 /// A compaction with no fold key draws without the chord hint and keeps its
 /// statistics inside the parentheses.
 #[test]
-fn test_compaction_unfoldable_key() {
+fn test_compaction_empty_key() {
     let mut app = working_app();
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: String::new(),

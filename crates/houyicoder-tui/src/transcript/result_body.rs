@@ -185,11 +185,13 @@ fn raw_body(tool_name: &str, output: &str) -> String {
 /// The body for a result with no recognised tool shape: its human text field
 /// when one is present, else the full JSON value so no data is silently lost.
 fn fallback_body(v: &Value) -> String {
-    if let Some(body) = text_field(v, "output") {
-        return body;
+    let output = str_field(v, "output");
+    if !output.is_empty() {
+        return output;
     }
-    if let Some(body) = text_field(v, "summary") {
-        return body;
+    let summary = str_field(v, "summary");
+    if !summary.is_empty() {
+        return summary;
     }
     if let Some(s) = v.as_str() {
         return s.to_string();
@@ -430,15 +432,6 @@ pub(crate) fn count_diff_lines(diff: &str) -> (u32, u32) {
         }
     }
     (added, removed)
-}
-
-/// Extract a non-empty string field from a JSON value, for tool results
-/// whose body is a human-readable field rather than raw JSON.
-fn text_field(v: &Value, field: &str) -> Option<String> {
-    v.get(field)
-        .and_then(|s| s.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
 }
 
 #[cfg(test)]

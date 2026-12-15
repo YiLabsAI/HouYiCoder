@@ -302,7 +302,7 @@ fn test_continue_prefers_task() {
 /// A store holding only a no-task session still continues it: the full scan
 /// is tried before the bounded window can report nothing to continue.
 #[test]
-fn test_continue_reads_notask() {
+fn test_continue_keeps_no_task() {
     let sessions = temp_root();
     let greeting = SessionId::new();
     let greeting_dir = sessions.join(greeting.to_string());

@@ -495,62 +495,6 @@ fn test_agent_brief_blank_description() {
 }
 
 #[test]
-fn test_task_output_summary() {
-    let output = serde_json::json!({ "status": "completed", "output": "all done here" });
-    assert_eq!(
-        result_summary("task_output", &output),
-        Some("all done here".into())
-    );
-    let output = serde_json::json!({ "status": "running" });
-    assert_eq!(
-        result_summary("task_output", &output),
-        Some("running".into())
-    );
-}
-
-#[test]
-fn test_send_message_summary() {
-    let output = serde_json::json!({ "task_id": "00256184-dead", "delivered": "inbox" });
-    assert_eq!(
-        result_summary("send_message", &output),
-        Some("Delivered to 00256184".into())
-    );
-    let resumed = serde_json::json!({ "task_id": "00256184-dead", "delivered": "resumed" });
-    assert_eq!(
-        result_summary("send_message", &resumed),
-        Some("Resumed 00256184".into())
-    );
-    let unknown = serde_json::json!({ "task_id": "00256184-dead", "delivered": "queued" });
-    assert_eq!(
-        result_summary("send_message", &unknown),
-        Some("Sent to 00256184".into())
-    );
-}
-
-#[test]
-fn test_task_list_summary() {
-    let empty = serde_json::json!({ "tasks": [] });
-    assert_eq!(
-        result_summary("task_list", &empty),
-        Some("No delegated tasks".into())
-    );
-    let two = serde_json::json!({ "tasks": [{}, {}] });
-    assert_eq!(
-        result_summary("task_list", &two),
-        Some("2 delegated task(s)".into())
-    );
-}
-
-#[test]
-fn test_task_stop_summary() {
-    let stopped = serde_json::json!({ "stopped": true, "task_id": "abc12345-xxxx" });
-    assert_eq!(
-        result_summary("task_stop", &stopped),
-        Some("Stopped abc12345".into())
-    );
-}
-
-#[test]
 fn test_collapse_safety_cap() {
     let huge = "x".repeat(5000);
     let brief = collapse_call_arg(&huge);

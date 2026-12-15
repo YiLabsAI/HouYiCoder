@@ -1,6 +1,7 @@
 //! Peer tests for records.rs — the semantic-error-judgment tests split out
 //! so records.rs stays under the file-size gate.
 
+use crate::brief::tool_call_brief;
 use crate::records::subagent_line;
 use crate::records::{ContextDrillDown, ContextSkillEntry, ContextView};
 use crate::records::{ToolOutcome, TranscriptLine};
@@ -703,4 +704,35 @@ fn test_tool_call_row_edges() {
         is_diff: false,
     };
     assert!(multiline.tool_call_truncates(80));
+}
+
+/// On a narrow screen the agent call row truncates its human-readable
+/// status instead of falling back to the raw JSON invocation.
+#[test]
+fn test_agent_call_status() {
+    let input = serde_json::json!({
+        "subagent_type": "explore",
+        "description": "inspect the working tree for the failing test"
+    });
+    let call = TranscriptLine::Tool {
+        name: "agent".into(),
+        tool: "agent".into(),
+        status: tool_call_brief("agent", &input),
+        invocation: input.to_string(),
+        outcome: ToolOutcome::Success,
+        call_id: "a1".into(),
+        background_task: None,
+        body: String::new(),
+        is_diff: false,
+    };
+    let rows = call.tool_call_rows(40, false).expect("call rows");
+    assert!(
+        rows[0].contains("→ explore"),
+        "narrow call keeps the human status: {rows:?}"
+    );
+    assert!(
+        !rows[0].contains('{'),
+        "narrow call does not fall back to raw JSON: {rows:?}"
+    );
+    assert!(call.tool_call_truncates(40));
 }

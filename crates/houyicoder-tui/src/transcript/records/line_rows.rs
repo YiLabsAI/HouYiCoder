@@ -73,10 +73,10 @@ impl TranscriptLine {
         let row = if UnicodeWidthStr::width(rendered.as_str()) <= max_width {
             rendered
         } else if max_width > fixed {
-            let source = if invocation.is_empty() {
-                status
-            } else {
+            let source = if status.is_empty() {
                 invocation
+            } else {
+                status
             };
             let single = collapse_call_arg(source);
             format!(
@@ -108,11 +108,15 @@ impl TranscriptLine {
         if invocation.contains('\n') {
             return true;
         }
-        let source = if invocation.is_empty() {
-            status
-        } else {
+        let source = if status.is_empty() {
             invocation
+        } else {
+            status
         };
+        if collapse_call_arg(invocation).chars().count() > collapse_call_arg(source).chars().count()
+        {
+            return true;
+        }
         let prefix = format!("{} {}(", detect_glyph_set().tool_marker(), capitalize(name));
         let full = format!("{prefix}{})", collapse_call_arg(source));
         self.tool_call_rows(width, false)
