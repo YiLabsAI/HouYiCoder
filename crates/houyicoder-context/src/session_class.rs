@@ -337,11 +337,11 @@ fn read_descriptor(dir: &Path) -> Option<SessionDescriptor> {
 }
 
 /// The delegation a session's log opens with. A child writes it as its first
-/// durable record, at the boundary that mints the session, so the head is
-/// where it lands and the moment it carries is the session's creation
-/// second. Any other first record, an unreadable log, or a line past the
-/// head bound means no delegation is recorded: the class then rests on the
-/// descriptor alone.
+/// durable record, at the boundary that opens the session, so the head is
+/// that record and the instant it carries is the session's creation second.
+/// Any other first record, an unreadable log, or a line past the head bound
+/// means no delegation is recorded: the class then rests on the descriptor
+/// alone.
 fn read_parent_link(log: &Path) -> Option<ParentLink> {
     let entry = read_head_entry(log)?;
     match entry.event {

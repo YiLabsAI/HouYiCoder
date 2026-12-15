@@ -85,7 +85,7 @@ fn write_session_named(
 }
 
 /// Rewrite a directory's log so its first record is the delegation a child
-/// writes at the boundary that mints it. The record is serialized from the
+/// writes at the boundary that opens it. The record is serialized from the
 /// type production writes, so a change to that shape reaches this test. The
 /// timestamp is in the unit the log records, milliseconds.
 fn write_delegated_head(dir: &Path, parent: &str, ts_ms: u64) {
