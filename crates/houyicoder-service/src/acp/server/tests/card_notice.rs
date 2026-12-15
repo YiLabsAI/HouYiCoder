@@ -108,7 +108,7 @@ async fn test_notice_sends_acpx_channel() {
     server.client_acpx = true;
     let (_client_tx, server_rx) = mpsc::channel::<String>(16);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     server
         .push_notice(
             &mut io,
@@ -150,7 +150,7 @@ async fn test_notice_skips_acpx_channel() {
     );
     let (_client_tx, server_rx) = mpsc::channel::<String>(16);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     server
         .push_notice(
             &mut io,
@@ -190,7 +190,7 @@ async fn test_compaction_reaches_acpx_channel() {
     server.client_acpx = true;
     let (_client_tx, server_rx) = mpsc::channel::<String>(16);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let entry = SessionLogEntry {
         id: EventId::new(),
         session,
@@ -232,7 +232,7 @@ async fn test_compaction_skipped_without_acpx() {
     );
     let (_client_tx, server_rx) = mpsc::channel::<String>(16);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let entry = SessionLogEntry {
         id: EventId::new(),
         session,

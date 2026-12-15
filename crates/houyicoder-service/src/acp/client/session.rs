@@ -32,11 +32,12 @@ use houyicoder_protocol::frontend::run::{ContentBlock, StopReason};
 use houyicoder_protocol::telemetry::{TRACEPARENT_KEY, TraceParent};
 use serde_json::Map;
 use serde_json::Value;
+use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
 use super::permission::{check_fence, check_gate, tool_name_of, verdict_response};
 use super::transcript::TranscriptFold;
-use crate::acp::pump::{AcpDuplexPump, InboundFrame, spawn_pump};
+use crate::acp::transport::{AcpTransport, InboundFrame, spawn_transport};
 
 const CANCEL_GRACE: Duration = Duration::from_millis(500);
 /// The params field the trace context rides in on an ACP request.
@@ -138,10 +139,10 @@ fn protocol_err(msg: impl Into<String>) -> ProtocolError {
     ProtocolError::new(ErrorCategory::InvalidFrame, msg, false)
 }
 
-/// One running external ACP child: its stdio pump, the launcher handle that
-/// owns its process lifetime, and the session the handshake bound.
+/// One running external ACP child: its stdio transport, the launcher handle
+/// that owns its process lifetime, and the session the handshake bound.
 pub struct AcpChildSession {
-    pump: AcpDuplexPump,
+    transport: AcpTransport,
     child: LauncherChild,
     session: SessionId,
     next_req_id: i64,
@@ -158,7 +159,7 @@ pub struct AcpChildSession {
 
 impl AcpChildSession {
     /// Launch the child program under the given workspace with the
-    /// environment whitelist the spec names, and start pumping its pipes.
+    /// environment whitelist the spec names, and start its transport.
     /// The child is not yet a session; handshake binds one.
     pub fn connect(
         launcher: &Arc<dyn ProcessLauncher>,
@@ -195,9 +196,9 @@ impl AcpChildSession {
             .ok_or_else(|| AcpClientError::ConstructionFailed {
                 program: spec.program.clone(),
             })?;
-        let pump = spawn_pump(stdout, stdin);
+        let transport = spawn_transport(stdout, stdin);
         Ok(Self {
-            pump,
+            transport,
             child,
             session: SessionId::new(),
             next_req_id: 1,
@@ -238,9 +239,12 @@ impl AcpChildSession {
 
     async fn handshake_inner(&mut self, workspace: &Path) -> Result<SessionId, AcpClientError> {
         let init_id = self.next_request_id();
+        // Register each waiter before its request goes out, so an instant
+        // reply still finds a slot.
+        let init_wait = self.transport.expect_response(init_id);
         self.send_request(init_id, "initialize", &serde_json::json!({}))
             .await?;
-        let resp = self.await_response(init_id).await?;
+        let resp = self.wait_for_response(init_wait).await?;
         let _init: InitializeResponse =
             serde_json::from_value(resp).map_err(|e| protocol_err(format!("bad init: {e}")))?;
         let new_params = serde_json::to_value(NewSessionRequest {
@@ -251,9 +255,10 @@ impl AcpChildSession {
         })
         .expect("session/new serializes");
         let new_id = self.next_request_id();
+        let new_wait = self.transport.expect_response(new_id);
         self.send_request(new_id, "session/new", &new_params)
             .await?;
-        let resp = self.await_response(new_id).await?;
+        let resp = self.wait_for_response(new_wait).await?;
         let session_data: NewSessionResponse =
             serde_json::from_value(resp).map_err(|e| protocol_err(format!("bad new: {e}")))?;
         // A child names its own session in its own spelling, which need not
@@ -336,7 +341,7 @@ impl AcpChildSession {
         approval_context: Option<&DelegatedApprovalContext>,
     ) -> Result<String, AcpClientError> {
         loop {
-            let Some(frame) = self.pump.next_frame().await else {
+            let Some(frame) = self.transport.next_frame().await else {
                 return Err(AcpClientError::ChildExited("pipe closed".into()));
             };
             match frame {
@@ -448,7 +453,7 @@ impl AcpChildSession {
     async fn send_response_frame(&mut self, resp: &AcpResponse) -> Result<(), AcpClientError> {
         let frame =
             encode(resp).map_err(|e| AcpClientError::Protocol(protocol_err(e.to_string())))?;
-        self.pump.send_frame(frame).await?;
+        self.transport.send_frame(frame).await?;
         Ok(())
     }
 
@@ -577,7 +582,7 @@ impl AcpChildSession {
         attach_trace(self.trace, id, &mut params);
         let req = AcpRequest::new(id, method, params);
         let frame = encode(&req)?;
-        self.pump.send_frame(frame).await
+        self.transport.send_frame(frame).await
     }
 
     async fn send_notification(
@@ -587,11 +592,13 @@ impl AcpChildSession {
     ) -> Result<(), ProtocolError> {
         let notif = AcpNotification::new(method, params.clone());
         let frame = encode(&notif)?;
-        self.pump.send_frame(frame).await
+        self.transport.send_frame(frame).await
     }
 
-    async fn await_response(&mut self, id: i64) -> Result<Value, AcpClientError> {
-        let mut response = self.pump.expect_response(id);
+    async fn wait_for_response(
+        &mut self,
+        mut response: oneshot::Receiver<AcpResponse>,
+    ) -> Result<Value, AcpClientError> {
         let mut banners = 0;
         loop {
             tokio::select! {
@@ -613,10 +620,10 @@ impl AcpChildSession {
                         }
                     });
                 }
-                frame = self.pump.next_frame() => {
+                frame = self.transport.next_frame() => {
                     match frame {
                         Some(InboundFrame::Response(resp)) => {
-                            self.pump.deliver_response(resp);
+                            self.transport.deliver_response(resp);
                         }
                         Some(InboundFrame::Unparseable(line)) => {
                             banners += 1;
@@ -656,7 +663,7 @@ impl AcpChildSession {
     /// Close the child's stdin, then wait a bounded grace before dropping the
     /// launcher handle, which is the documented kill path.
     pub async fn shutdown(self) {
-        drop(self.pump);
+        drop(self.transport);
         // A child that ignores the closed pipe must not hold the caller: the
         // wait future is dropped after the grace, and dropping the launcher
         // handle is its documented kill path.
@@ -680,7 +687,7 @@ impl AcpChildSession {
     }
 
     #[cfg(test)]
-    fn from_pump(pump: AcpDuplexPump) -> Self {
+    fn from_transport(transport: AcpTransport) -> Self {
         let waiter: houyicoder_async::PFut<'static, Result<LauncherExit, SpawnError>> =
             Box::pin(async {
                 Ok(LauncherExit {
@@ -690,7 +697,7 @@ impl AcpChildSession {
                 })
             });
         Self {
-            pump,
+            transport,
             child: LauncherChild::new(None, waiter),
             session: SessionId::new(),
             next_req_id: 1,

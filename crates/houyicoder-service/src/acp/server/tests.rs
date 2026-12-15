@@ -71,7 +71,7 @@ use super::AcpServer;
 #[cfg(feature = "acp-cross-decode")]
 use super::stream::session_notification;
 use crate::acp::adapter::AcpAdapter;
-use crate::acp::pump::from_line_channels;
+use crate::acp::transport::from_line_channels;
 use crate::lifecycle::SessionLeaseStore;
 use crate::turn_events::{TurnEventSubscriber, TurnEvents, TurnStreamEvent};
 use houyicoder_api::agent_event::{ToolExecutionEvent, UserNoticeEvent};
@@ -309,8 +309,8 @@ fn spawn_server_events(
     }
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { srv.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { srv.serve(io).await });
     (handle, client_tx, client_rx)
 }
 
@@ -430,7 +430,7 @@ async fn test_child_ask_publishes() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let msg = BusMessage::PermissionRequest {
         child_id: "c1".into(),
         subagent_type: "explore".into(),
@@ -490,7 +490,7 @@ async fn test_child_ask_cancel_denies() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let msg = BusMessage::PermissionRequest {
         child_id: "c1".into(),
         subagent_type: "explore".into(),
@@ -966,8 +966,8 @@ async fn test_set_config_option_switches() {
         .with_model_options(vec!["test".into(), "alt".into()]);
     let (tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     let params = json!({
         "sessionId": session.to_string(),
@@ -1172,8 +1172,8 @@ async fn test_live_stream_sends_deltas() {
         .with_events(live);
     let (tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     send(&tx, &prompt_request(session, 1)).await;
     let mut chunk_lines: Vec<String> = Vec::new();
@@ -1387,7 +1387,7 @@ async fn test_progress_after_result_dropped() {
     );
     let (_client_tx, server_rx) = mpsc::channel::<String>(16);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(16);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let result = SessionLogEntry {
         id: EventId::new(),
         session,
@@ -1541,8 +1541,8 @@ async fn test_lagged_stream_keeps_durable() {
     .with_events(stream);
     let (tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     send(&tx, &prompt_request(session, 1)).await;
     let mut chunks: Vec<String> = Vec::new();
@@ -1900,8 +1900,8 @@ async fn test_child_status_live_card() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     // The model's first step is a call to acp_blocking, whose id is toolu_1.
     send(&client_tx, &prompt_request(session, 11)).await;

@@ -2,6 +2,7 @@
 
 #[cfg(unix)]
 mod pipe;
+mod split;
 
 use super::*;
 
@@ -9,15 +10,16 @@ fn encoded<T: serde::Serialize>(msg: &T) -> String {
     serde_json::to_string(msg).expect("encode")
 }
 
-/// The pump crosses task and thread boundaries, so its handle is Send and
-/// Sync and needs no single-threaded runtime.
+/// The transport crosses task and thread boundaries, so its handle is Send
+/// and Sync and needs no single-threaded runtime.
 #[test]
-fn test_pump_is_send_sync() {
+fn test_transport_is_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<AcpDuplexPump>();
+    assert_send_sync::<AcpTransport>();
+    assert_send_sync::<AcpPeer>();
 }
 
-fn line_pair() -> (AcpDuplexPump, mpsc::Sender<String>, mpsc::Receiver<String>) {
+fn line_pair() -> (AcpTransport, mpsc::Sender<String>, mpsc::Receiver<String>) {
     let (client_tx, server_rx) = mpsc::channel::<String>(8);
     let (server_tx, client_rx) = mpsc::channel::<String>(8);
     (
@@ -31,8 +33,8 @@ fn line_pair() -> (AcpDuplexPump, mpsc::Sender<String>, mpsc::Receiver<String>) 
 /// loop reads typed frames rather than re-parsing raw lines, and a line that
 /// matches no envelope arrives as an unparseable frame instead of vanishing.
 #[tokio::test]
-async fn test_pump_classifies_frames() {
-    let (mut pump, client_tx, _client_rx) = line_pair();
+async fn test_transport_classifies_frames() {
+    let (mut transport, client_tx, _client_rx) = line_pair();
 
     let req = encoded(&AcpRequest::new(1, "initialize", serde_json::json!({})));
     let notif = encoded(&AcpNotification::new(
@@ -51,24 +53,24 @@ async fn test_pump_classifies_frames() {
     }
 
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Request(_))
     ));
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Notification(_))
     ));
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Response(_))
     ));
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Unparseable(_))
     ));
     drop(client_tx);
     assert!(
-        pump.next_frame().await.is_none(),
+        transport.next_frame().await.is_none(),
         "close ends the read side"
     );
 }
@@ -76,10 +78,11 @@ async fn test_pump_classifies_frames() {
 /// An outbound frame keeps the NDJSON terminator and reaches the peer as one
 /// complete line.
 #[tokio::test]
-async fn test_pump_terminates_outbound_line() {
-    let (mut pump, _client_tx, mut client_rx) = line_pair();
+async fn test_transport_terminates_outbound_line() {
+    let (mut transport, _client_tx, mut client_rx) = line_pair();
 
-    pump.send_frame(r#"{"jsonrpc":"2.0","id":1,"method":"x"}"#.into())
+    transport
+        .send_frame(r#"{"jsonrpc":"2.0","id":1,"method":"x"}"#.into())
         .await
         .expect("send");
     let line = client_rx.recv().await.expect("peer received the frame");
@@ -94,10 +97,10 @@ async fn test_pump_terminates_outbound_line() {
 /// full response, and a response nobody waits for is reported false rather
 /// than silently swallowed.
 #[tokio::test]
-async fn test_pump_routes_response() {
-    let (mut pump, client_tx, _client_rx) = line_pair();
+async fn test_transport_routes_response() {
+    let (mut transport, client_tx, _client_rx) = line_pair();
 
-    let waiter = pump.expect_response(42);
+    let waiter = transport.expect_response(42);
     let resp = encoded(&AcpResponse::ok(
         AcpRequestId::Number(42),
         serde_json::json!({"choice": "allow"}),
@@ -107,9 +110,9 @@ async fn test_pump_routes_response() {
         .await
         .expect("client sends the response");
 
-    let frame = pump.next_frame().await.expect("response frame");
+    let frame = transport.next_frame().await.expect("response frame");
     match frame {
-        InboundFrame::Response(r) => assert!(pump.deliver_response(r)),
+        InboundFrame::Response(r) => assert!(transport.deliver_response(r)),
         other => panic!("expected a response, got {other:?}"),
     }
     let delivered = waiter.await.expect("waiter received");
@@ -120,5 +123,5 @@ async fn test_pump_routes_response() {
     assert_eq!(value["choice"], "allow");
 
     let orphan = AcpResponse::ok(AcpRequestId::Number(99), serde_json::json!({}));
-    assert!(!pump.deliver_response(orphan), "no waiter for id 99");
+    assert!(!transport.deliver_response(orphan), "no waiter for id 99");
 }

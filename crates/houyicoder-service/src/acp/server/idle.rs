@@ -1,10 +1,9 @@
-//! Cancel-safe idle servicing for one session: a child's permission ask and a
-//! delegated file call can arrive between prompts, and a connection that hosts
-//! several sessions must service each one without a pump race. next_idle waits
-//! on this session's own channels only, so a registry can poll every session at
-//! once and hand the pump to whichever wakes first. The borrows are shared or
-//! in place, never a move of the receiver, so dropping the future at an await
-//! point loses nothing.
+//! Cancel-safe idle servicing for one session: a background child's card or
+//! stream, its permission ask, and a delegated file call can arrive between
+//! prompts. next_idle waits on this session's own channels only, so a session's
+//! task polls its own state without contending for the shared reader. The
+//! borrows are shared or in place, never a move of the receiver, so dropping
+//! the future at an await point loses nothing.
 
 use std::future::pending;
 use std::sync::Arc;
@@ -12,7 +11,7 @@ use std::sync::Arc;
 use super::AcpServer;
 use super::subagent_stream::FeedItem;
 use crate::acp::client::fs::ClientFsRequest;
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 use futures::future::Either;
 use houyicoder_core::agent::multi_agent::bus_types::BusMessage;
 use houyicoder_protocol::error::ProtocolError;
@@ -112,26 +111,27 @@ impl AcpServer {
         }
     }
 
-    /// Handle one between-turn event this session woke on. A child permission
-    /// ask runs the approval flow; a delegated file call is carried to the
-    /// client. Both fall back rather than fail the connection when the client
-    /// declines or the wire errors, so a child resumes instead of hanging.
+    /// Handle one between-turn event this session woke on. A background child's
+    /// card or stream is pushed to the client; a child permission ask runs the
+    /// approval flow; a delegated file call is carried to the client. The ask
+    /// and the file call fall back rather than fail the connection when the
+    /// client declines; a push failure still ends the session's loop.
     pub(crate) async fn handle_idle(
         &mut self,
-        pump: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         event: IdleEvent,
     ) -> Result<(), ProtocolError> {
         match event {
             IdleEvent::ChildPermission(msg) => {
-                if let Err(e) = self.route_child_permission(pump, msg).await {
+                if let Err(e) = self.route_child_permission(io, msg).await {
                     tracing::warn!("child permission ask failed: {e}");
                 }
                 Ok(())
             }
-            IdleEvent::ClientFs(request) => self.serve_client_fs(pump, request).await,
-            IdleEvent::ChildCard(update) => self.push_update(pump, &update).await,
+            IdleEvent::ClientFs(request) => self.serve_client_fs(io, request).await,
+            IdleEvent::ChildCard(update) => self.push_update(io, &update).await,
             IdleEvent::ChildStream { session, update } => {
-                self.push_update_to(pump, &session, &update).await
+                self.push_update_to(io, &session, &update).await
             }
         }
     }

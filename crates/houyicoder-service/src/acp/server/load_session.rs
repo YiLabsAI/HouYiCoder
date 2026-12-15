@@ -4,7 +4,7 @@
 //! the live gate and runner offer.
 
 use super::AcpServer;
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 use houyicoder_protocol::acp_wire::{
     AcpErrorCode, AcpRequest, AcpResponse, LoadSessionRequest, LoadSessionResponse,
 };
@@ -21,7 +21,7 @@ impl AcpServer {
     /// the reply last still sees the history first.
     pub async fn handle_load(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
     ) -> Result<(), ProtocolError> {
         let params: LoadSessionRequest = match req.params.as_ref() {

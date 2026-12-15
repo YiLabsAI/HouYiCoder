@@ -4,8 +4,8 @@
 //! notification against the session's own running state.
 
 use super::AcpServer;
-use crate::acp::pump::AcpDuplexPump;
-use crate::acp::pump::InboundFrame;
+use crate::acp::transport::InboundFrame;
+use crate::acp::transport::SessionTransport;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::{
     AcpErrorCode, AcpNotification, AcpRequest, AcpRequestId, AcpResponse,
@@ -23,9 +23,8 @@ impl AcpServer {
     /// a bare frame is ambiguous, so it targets none here, matching the idle
     /// dispatch that drops it, rather than steering or cancelling the running
     /// session by mistake. One naming another session is not this turn's: the
-    /// pump belongs to the running session, so the frame is dropped with a
-    /// debug trace instead of being routed by name the way the idle dispatcher
-    /// routes it. Shared by session/cancel, session/inject, and the extension
+    /// dispatch loop routes it by name to that session, so it never reaches
+    /// this turn. Shared by session/cancel, session/inject, and the extension
     /// steer notification.
     pub(super) fn notification_targets_self(&self, notif: &AcpNotification) -> bool {
         match notif
@@ -78,11 +77,11 @@ impl AcpServer {
     }
 
     /// Answer a request that belongs to another live session, or that a turn
-    /// cannot serve while it owns the pump, with a retryable busy error so the
-    /// client keeps its connection and every other session.
+    /// cannot serve while it owns this session's mailbox, with a retryable busy
+    /// error so the client keeps its connection and every other session.
     pub(super) async fn reply_busy(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
     ) -> Result<(), ProtocolError> {
         // A server-defined retryable code (the -32000 range belongs to the
@@ -134,7 +133,7 @@ impl AcpServer {
     /// error.
     pub(super) async fn route_turn_frame(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         frame: &InboundFrame,
     ) -> Result<(), ProtocolError> {
         match frame {
@@ -206,11 +205,12 @@ impl AcpServer {
                     self.reply_busy(io, req).await?;
                     Ok(())
                 }
-                // A client opening another session while this turn runs names a
-                // request this turn cannot serve, since the turn owns the pump.
-                // Answer it busy so the client retries after the turn ends,
-                // rather than failing the connection and losing every session.
-                "session/new" | "session/load" => {
+                // A load for this session while its turn runs names a request
+                // this turn cannot serve, because the turn owns the session's
+                // inbound mailbox. Answer it busy so the client retries after
+                // the turn ends. A client opening a new session never reaches
+                // here: the dispatch loop builds it beside the running session.
+                "session/load" => {
                     self.reply_busy(io, req).await?;
                     Ok(())
                 }

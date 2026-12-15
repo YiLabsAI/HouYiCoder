@@ -40,8 +40,8 @@ fn spawn_server_with_fs(runner: Arc<Runner>, session: SessionId) -> FsHarness {
         .with_client_fs(Some(fs_rx));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { srv.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { srv.serve(io).await });
     FsHarness {
         handle,
         to_server: client_tx,
@@ -119,6 +119,46 @@ async fn test_bridge_writes_client() {
     drop(release_tx);
     drop(tx);
     handle.await.expect("join").expect("clean close");
+}
+
+/// A client that closes while a file call is in flight ends the session's loop
+/// with an Unavailable error, and the caller falls back to the disk rather than
+/// waiting on a reply that cannot come.
+#[tokio::test]
+async fn test_bridge_read_on_close() {
+    let session = SessionId::new();
+    let (runner, entered, release_tx) = blocking_runner();
+    let FsHarness {
+        handle,
+        to_server: tx,
+        from_server: mut rx,
+        bridge,
+    } = spawn_server_with_fs(runner, session);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+
+    let reader = tokio::spawn(async move { bridge.read_text(Path::new("/ws/a.rs"), 1024).await });
+
+    let _request = recv_fs_request(&mut rx, FS_READ_TEXT_FILE).await;
+    drop(tx);
+
+    let bytes = reader.await.expect("reader task");
+    assert!(bytes.is_none(), "a closed client falls back to the disk");
+    let err = handle
+        .await
+        .expect("join")
+        .expect_err("closing mid-file-call fails the serve loop");
+    assert_eq!(err.category, ErrorCategory::Unavailable);
+    assert!(
+        err.message.contains("closed"),
+        "the close is named: {}",
+        err.message
+    );
+
+    drop(release_tx);
 }
 
 /// A read the client answers with an error comes back as None, so the caller

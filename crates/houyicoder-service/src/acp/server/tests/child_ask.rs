@@ -24,7 +24,7 @@ async fn test_child_ask_names_child() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     // The spawn path announces the child before its first turn, so the
     // announcement is already on the bus when the ask is routed.
     let child_started = BusMessage::ChildStarted {
@@ -106,7 +106,7 @@ async fn test_child_ask_undeclared_parent() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let msg = BusMessage::PermissionRequest {
         child_id: child.to_string(),
         subagent_type: "explore".into(),
@@ -144,7 +144,7 @@ async fn test_child_ask_close_denies() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let msg = BusMessage::PermissionRequest {
         child_id: "c1".into(),
         subagent_type: "explore".into(),

@@ -7,9 +7,10 @@ use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpResponse;
 use houyicoder_protocol::acp_wire::ForkSessionRequest;
-use houyicoder_service::acp::pump::AcpDuplexPump;
-use houyicoder_service::acp::pump::InboundFrame;
 use houyicoder_service::acp::server::AcpServer;
+use houyicoder_service::acp::transport::AcpPeer;
+use houyicoder_service::acp::transport::InboundFrame;
+use houyicoder_service::acp::transport::SessionTransport;
 use houyicoder_service::composition::build_runner_for_fork;
 use houyicoder_service::composition::resolve_provider;
 use houyicoder_service::composition::session_log_root;
@@ -32,19 +33,19 @@ use crate::session::housekeeping::fire_after_bundle;
 /// Build and reply to one session/fork: seed a fresh session from a stored
 /// source, bind it to the client, and reply with the new session id.
 pub(super) async fn open_fork_session(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     frame: &InboundFrame,
     features: ClientFeatures,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let InboundFrame::Request(request) = frame else {
         return Ok(None);
     };
-    let Some(params) = decode_request::<ForkSessionRequest>(pump, request).await? else {
+    let Some(params) = decode_request::<ForkSessionRequest>(peer, request).await? else {
         return Ok(None);
     };
     let Some(source) = SessionId::from_display_string(&params.session_id) else {
         reply_err(
-            pump,
+            peer,
             request,
             AcpErrorCode::InvalidParams,
             "bad session id".into(),
@@ -59,7 +60,7 @@ pub(super) async fn open_fork_session(
     let client_mcp = match client_servers(request) {
         Ok(servers) => servers,
         Err(message) => {
-            reply_err(pump, request, AcpErrorCode::InvalidParams, message).await?;
+            reply_err(peer, request, AcpErrorCode::InvalidParams, message).await?;
             return Ok(None);
         }
     };
@@ -77,7 +78,7 @@ pub(super) async fn open_fork_session(
         Ok(resumed) => resumed,
         Err(e) => {
             reply_err(
-                pump,
+                peer,
                 request,
                 AcpErrorCode::ResourceNotFound,
                 format!("{e}"),
@@ -90,7 +91,7 @@ pub(super) async fn open_fork_session(
     let lease = match acquire_load_lock(new_sid, &root).await {
         Ok(lease) => lease,
         Err(message) => {
-            reply_err(pump, request, AcpErrorCode::InternalError, message).await?;
+            reply_err(peer, request, AcpErrorCode::InternalError, message).await?;
             return Ok(None);
         }
     };
@@ -101,8 +102,9 @@ pub(super) async fn open_fork_session(
         request.id.clone(),
         serde_json::json!({ "sessionId": id.to_string() }),
     );
-    send_acp_frame(pump, &response).await?;
-    if let Err(e) = server.push_available_commands(pump).await {
+    send_acp_frame(peer, &response).await?;
+    let mut opening = SessionTransport::unbound(peer.clone());
+    if let Err(e) = server.push_available_commands(&mut opening).await {
         shutdown_parts(parts).await;
         return Err(Box::new(e));
     }

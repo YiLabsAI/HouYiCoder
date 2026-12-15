@@ -59,8 +59,8 @@ use houyicoder_protocol::handshake::Hello;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 use houyicoder_provider::FakeProvider;
 use houyicoder_service::acp::adapter::AcpAdapter;
-use houyicoder_service::acp::pump::from_line_channels;
 use houyicoder_service::acp::server::AcpServer;
+use houyicoder_service::acp::transport::from_line_channels;
 use houyicoder_service::lifecycle::SessionLeaseStore;
 use houyicoder_service::server::{FrameCarrier, Server};
 use houyicoder_session::SessionStore;
@@ -434,7 +434,7 @@ fn permission_audit(entry: &SessionLogEntry) -> Option<String> {
 async fn run_acp(fixture: Fixture, scenario: &Scenario) -> Outcome {
     let (client_tx, server_rx) = tokio_mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = tokio_mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let io = from_line_channels(server_rx, server_tx);
     let adapter = Arc::new(AcpAdapter::new(
         AcpxCapabilities::default(),
         1,
@@ -447,7 +447,7 @@ async fn run_acp(fixture: Fixture, scenario: &Scenario) -> Outcome {
         fixture.gate.clone(),
         session,
     );
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     send_line(&client_tx, &prompt_request(session)).await;
     let (ask_id, options) = recv_acp_ask(&mut client_rx).await;
@@ -975,7 +975,7 @@ async fn child_ask_acp(
     let mut verdict_rx = bus.subscribe(&permission_response_topic("child-1", "call-1"));
     let (client_tx, server_rx) = tokio_mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = tokio_mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let io = from_line_channels(server_rx, server_tx);
     let adapter = Arc::new(AcpAdapter::new(
         AcpxCapabilities::default(),
         1,
@@ -988,7 +988,7 @@ async fn child_ask_acp(
         fixture.session,
     )
     .with_bus(Some(bus.clone()));
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let handle = tokio::spawn(async move { server.serve(io).await });
     wait_for_subscriber(&bus).await;
     bus.publish(permission_request_topic(), message);
 
@@ -1075,7 +1075,7 @@ async fn test_acp_disconnect_settles_turn() {
     ));
     let (client_tx, server_rx) = tokio_mpsc::channel::<String>(256);
     let (server_tx, _client_rx) = tokio_mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let io = from_line_channels(server_rx, server_tx);
     let adapter = Arc::new(AcpAdapter::new(
         AcpxCapabilities::default(),
         1,
@@ -1087,7 +1087,7 @@ async fn test_acp_disconnect_settles_turn() {
         Arc::new(DefaultModeGate::new()),
         session,
     );
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     send_line(&client_tx, &prompt_request(session)).await;
     timeout(WAIT, entered.notified())

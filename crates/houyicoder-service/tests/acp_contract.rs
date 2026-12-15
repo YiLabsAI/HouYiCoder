@@ -27,9 +27,9 @@ use houyicoder_protocol::llm::ProviderError;
 use houyicoder_protocol::llm::Usage;
 use houyicoder_provider::FakeProvider;
 use houyicoder_service::acp::adapter::AcpAdapter;
-use houyicoder_service::acp::pump::AcpDuplexPump;
-use houyicoder_service::acp::pump::from_line_channels;
 use houyicoder_service::acp::server::AcpServer;
+use houyicoder_service::acp::transport::AcpTransport;
+use houyicoder_service::acp::transport::from_line_channels;
 use houyicoder_service::lifecycle::SessionLeaseStore;
 use houyicoder_session::SessionStore;
 use std::pin::Pin;
@@ -57,7 +57,7 @@ fn stub_runner() -> (Arc<Runner>, SessionId) {
     (Arc::new(runner), session)
 }
 
-fn pair() -> (AcpDuplexPump, mpsc::Sender<String>, mpsc::Receiver<String>) {
+fn pair() -> (AcpTransport, mpsc::Sender<String>, mpsc::Receiver<String>) {
     let (client_tx, server_rx) = mpsc::channel::<String>(8);
     let (server_tx, client_rx) = mpsc::channel::<String>(8);
     (
@@ -86,9 +86,9 @@ async fn test_prompt_streams_updates_replies() {
     let session_str = session.to_string();
     let store = SessionLeaseStore::new();
     let adapter = Arc::new(AcpAdapter::new(AcpxCapabilities::default(), 1, store));
-    let (mut io, mut client_tx, mut client_rx) = pair();
+    let (io, mut client_tx, mut client_rx) = pair();
     let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     // initialize
     send_line(
@@ -220,9 +220,9 @@ async fn test_cancel_during_run_cancelled() {
         1,
         SessionLeaseStore::new(),
     ));
-    let (mut io, mut client_tx, mut client_rx) = pair();
+    let (io, mut client_tx, mut client_rx) = pair();
     let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     send_line(
         &mut client_tx,

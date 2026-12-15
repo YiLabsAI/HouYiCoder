@@ -9,7 +9,7 @@ use std::io::BufReader;
 use std::io::stdin;
 use std::io::stdout;
 
-use houyicoder_service::acp::pump::spawn_pump;
+use houyicoder_service::acp::transport::spawn_transport;
 use tokio::runtime::Builder;
 
 mod connection;
@@ -27,7 +27,7 @@ pub(crate) fn run_acp_stdio(
     // handle blocking work and child reaping.
     let runtime = Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {
-        let pump = spawn_pump(BufReader::new(stdin()), stdout());
-        connection::serve(pump, project, model_override).await
+        let transport = spawn_transport(BufReader::new(stdin()), stdout());
+        connection::serve(transport, project, model_override).await
     })
 }

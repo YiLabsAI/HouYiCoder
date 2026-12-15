@@ -48,7 +48,7 @@ async fn test_child_frame_addressed() {
     let mut server = AcpServer::new(adapter(), runner, Arc::new(DefaultModeGate::new()), session);
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     let update = SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text {
         text: "hi".to_string(),
     }));
@@ -85,7 +85,7 @@ async fn test_subagents_declared_after_bus() {
         .with_client_subagents(true);
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     MessageBus::publish(bus.as_ref(), global_progress_topic(), child_started(child));
     let event = timeout(Duration::from_secs(1), server.next_idle())
         .await
@@ -109,7 +109,7 @@ async fn test_idle_forwards_child_stream() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut io = from_line_channels(server_rx, server_tx).into_session();
     MessageBus::publish(bus.as_ref(), global_progress_topic(), child_started(child));
     let event = timeout(Duration::from_secs(1), server.next_idle())
         .await
@@ -182,8 +182,8 @@ async fn test_turn_forwards_child_stream() {
         .with_bus(Some(bus.clone()));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
     send(&client_tx, &prompt_request(session, 1)).await;
     timeout(Duration::from_secs(5), entered.notified())
         .await

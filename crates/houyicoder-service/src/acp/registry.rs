@@ -1,49 +1,44 @@
 //! A connection-level session registry: one ACP connection that hosts several
-//! sessions, routing each inbound frame to the session it names. The caller
-//! owns the pump and each session's resources; the registry only holds the
-//! per-session servers and dispatches a frame to the one it addresses. Only one
-//! turn drives the pump at a time, so sessions interleave without racing on the
-//! transport: a client that opens two sessions gets two isolated conversations,
-//! each driven when its frame arrives.
+//! sessions, each driven by its own task. The dispatch loop reads the one
+//! inbound stream and routes each frame to the mailbox of the session it
+//! names; every session task owns its server and a clone of the shared peer,
+//! so two sessions stream, ask, and cancel at the same time without waiting on
+//! each other. A session that closes stops its task before its resources are
+//! released.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
-use futures::future::select_all;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpNotification, AcpRequestId, AcpResponse};
 use houyicoder_protocol::acpx::SESSION_STEER;
 use houyicoder_protocol::error::ProtocolError;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
-use super::pump::{AcpDuplexPump, InboundFrame};
-use super::server::{AcpServer, ConnectionState, IdleEvent};
+use super::server::{AcpServer, ConnectionState};
+use super::transport::{AcpPeer, InboundFrame, SessionTransport};
 
-/// A boxed future that resolves to one session's between-turn event, tagged
-/// with the session it belongs to so the winner can be routed back. Boxed and
-/// Send so the registry's wait stays spawnable from any task.
-type IdleTurnFuture<'a> = Pin<Box<dyn Future<Output = (SessionId, IdleEvent)> + Send + 'a>>;
+/// How many frames may wait in one session's mailbox before the dispatch loop
+/// pauses on that session. A running turn drains its mailbox continuously, so
+/// the bound only fills when a client floods one session faster than it works.
+const SESSION_MAILBOX: usize = 32;
 
-/// What the connection woke on: an inbound frame to route, one session's
-/// between-turn work, or the client closing the stream.
-pub enum NextEvent {
-    /// An inbound frame from the client, to be routed or answered.
-    Frame(InboundFrame),
-    /// A session woke on a child permission ask or a delegated file call.
-    Idle(SessionId, IdleEvent),
-    /// The client closed its send side; every buffered frame was consumed.
-    Closed,
+/// One session's dispatch task: the mailbox frames are routed into, and the
+/// handle that ends when the session stops.
+struct SessionSlot {
+    inbox: mpsc::Sender<InboundFrame>,
+    task: JoinHandle<()>,
 }
 
-/// Holds the live servers of one connection, keyed by the session each drives.
-/// The owner registers a server when a session opens and routes every later
+/// Holds one mailbox per live session, keyed by the session id every frame
+/// names. The owner registers a session when it opens and routes every later
 /// frame here; the registry answers a frame that names no live session rather
-/// than run it on the wrong one. One connection-wide scope is shared by every
-/// server it hosts, so reverse-request ids never collide across sessions and a
-/// bare frame is only ever resolved when the connection hosts a single session.
+/// than run it on the wrong one. One connection-wide state is shared by every
+/// session it hosts, so reverse-request ids never collide across sessions and
+/// a bare frame is only ever resolved when the connection hosts one session.
 pub struct SessionRegistry {
-    sessions: HashMap<SessionId, AcpServer>,
+    sessions: HashMap<SessionId, SessionSlot>,
     connection: Arc<ConnectionState>,
 }
 
@@ -55,7 +50,7 @@ impl Default for SessionRegistry {
 
 impl SessionRegistry {
     /// A registry with no sessions; the owner registers each as it opens. Every
-    /// server registered here shares this one connection state.
+    /// session registered here shares this one connection state.
     pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
@@ -63,25 +58,41 @@ impl SessionRegistry {
         }
     }
 
-    /// Register the server for a session the owner just built. Its session id
-    /// is the routing key every later frame names. The server takes this
+    /// Start the dispatch task for a session the owner just built. Its session
+    /// id is the routing key every later frame names. The server takes this
     /// registry's shared state so its reverse-request ids are connection-unique
-    /// and the connection's live-session count includes it.
-    pub fn register(&mut self, mut server: AcpServer) -> SessionId {
+    /// and the connection's live-session count includes it. Call it from a
+    /// Tokio runtime: it spawns the session's task.
+    pub fn register(&mut self, mut server: AcpServer, peer: AcpPeer) -> SessionId {
         let id = server.session();
         self.connection.on_session_opened();
         server.adopt_connection(Arc::clone(&self.connection));
-        self.sessions.insert(id, server);
+        let (inbox, rx) = mpsc::channel(SESSION_MAILBOX);
+        let transport = SessionTransport::new(peer, rx);
+        let task = tokio::spawn(async move {
+            if let Err(e) = server.serve_session(transport).await {
+                tracing::warn!(session = %id, error = %e, "session dispatch ended with an error");
+            }
+        });
+        self.sessions.insert(id, SessionSlot { inbox, task });
         id
     }
 
-    /// Drop a session's server and record one fewer live session, so a bare
-    /// frame once again resolves to the only session left. A close of a session
-    /// this connection never opened changes nothing.
-    pub fn close(&mut self, id: SessionId) -> Option<AcpServer> {
-        let server = self.sessions.remove(&id)?;
+    /// Stop a session's task and record one fewer live session, so a bare frame
+    /// once again resolves to the only session left. Closing the mailbox ends
+    /// the task's read side; the await returns once the task has stopped and
+    /// its runner is aborted. A close of a session this connection never opened
+    /// changes nothing.
+    pub async fn close(&mut self, id: SessionId) -> bool {
+        let Some(slot) = self.sessions.remove(&id) else {
+            return false;
+        };
+        drop(slot.inbox);
+        if slot.task.await.is_err() {
+            tracing::warn!(session = %id, "session task panicked");
+        }
         self.connection.on_session_closed();
-        Some(server)
+        true
     }
 
     /// How many sessions the connection currently hosts.
@@ -101,74 +112,22 @@ impl SessionRegistry {
         self.sessions.contains_key(&id)
     }
 
-    /// Wait for the next thing the connection must act on: an inbound frame,
-    /// one session's between-turn work, or the client closing. The inbound
-    /// frame races every registered session's own idle channels, so a child
-    /// permission ask or a delegated file call for any session is serviced
-    /// without waiting for that session's next prompt. The idle futures borrow
-    /// each server in place and are dropped when another branch wins, which is
-    /// safe because next_idle keeps no progress across a dropped await.
-    pub async fn next_event(&mut self, pump: &mut AcpDuplexPump) -> NextEvent {
-        // select_all panics on an empty set, and a connection between sessions
-        // has nothing to service but the pump.
-        if self.sessions.is_empty() {
-            return match pump.next_frame().await {
-                Some(frame) => NextEvent::Frame(frame),
-                None => NextEvent::Closed,
-            };
-        }
-        let idle_futures: Vec<IdleTurnFuture<'_>> = self
-            .sessions
-            .iter_mut()
-            .map(|(id, server)| {
-                let id = *id;
-                Box::pin(async move { (id, server.next_idle().await) }) as IdleTurnFuture<'_>
-            })
-            .collect();
-        tokio::select! {
-            biased;
-            frame = pump.next_frame() => match frame {
-                Some(frame) => NextEvent::Frame(frame),
-                None => NextEvent::Closed,
-            },
-            woken = select_all(idle_futures) => {
-                let ((id, event), _, _) = woken;
-                NextEvent::Idle(id, event)
-            }
-        }
-    }
-
-    /// Service one session's between-turn work. A session that closed between
-    /// the wake and this call has nothing left to serve, so the event is
-    /// dropped.
-    pub async fn handle_idle(
-        &mut self,
-        pump: &mut AcpDuplexPump,
-        id: SessionId,
-        event: IdleEvent,
-    ) -> Result<(), ProtocolError> {
-        match self.sessions.get_mut(&id) {
-            Some(server) => server.handle_idle(pump, event).await,
-            None => Ok(()),
-        }
-    }
-
     /// Route one inbound frame. A request or notification naming a live session
-    /// drives that session's turn. One naming no session, or an unknown one, is
-    /// answered with a routing error so the client is not left waiting. A
-    /// response to a reverse request is delivered to the pump's waiter; an
-    /// unparseable line is answered with a parse error.
+    /// goes to that session's mailbox, which its task drains on its own; the
+    /// dispatch loop returns at once, so one session's long turn never holds
+    /// another session's frames or a connection-level request. One naming no
+    /// session, or an unknown one, is answered with a routing error so the
+    /// client is not left waiting. A response to a reverse request wakes its
+    /// waiter directly; an unparseable line is answered with a parse error.
     pub async fn route_frame(
         &mut self,
-        pump: &mut AcpDuplexPump,
+        peer: &AcpPeer,
         frame: InboundFrame,
     ) -> Result<(), ProtocolError> {
         let named = named_session(&frame);
         match frame {
             InboundFrame::Response(resp) => {
-                // A turn reads its own reverse responses inline while it runs,
-                // so one arriving here matches no live wait.
-                if !pump.deliver_response(resp) {
+                if !peer.deliver_response(resp) {
                     tracing::warn!("response matched no pending reverse request");
                 }
                 Ok(())
@@ -176,7 +135,7 @@ impl SessionRegistry {
             InboundFrame::Unparseable(line) => {
                 tracing::warn!(bytes = line.len(), "inbound frame did not parse");
                 send_line(
-                    pump,
+                    peer,
                     AcpResponse::err(
                         AcpRequestId::Null,
                         AcpErrorCode::ParseError,
@@ -186,14 +145,54 @@ impl SessionRegistry {
                 .await;
                 Ok(())
             }
-            frame => match named {
-                Some(id) => self.drive(pump, id, frame).await,
-                None => match self.single_session(&frame) {
-                    Some(id) => self.drive(pump, id, frame).await,
-                    None => self.reject_unnamed(pump, frame).await,
-                },
-            },
+            frame => {
+                if let InboundFrame::Notification(notif) = &frame
+                    && notif.method == "$/cancel_request"
+                {
+                    return self.broadcast(frame).await;
+                }
+                match named.or_else(|| self.single_session(&frame)) {
+                    Some(id) => self.deliver(peer, id, frame).await,
+                    None => self.reject_unnamed(peer, frame).await,
+                }
+            }
         }
+    }
+
+    /// Hand a frame to the session it targets. A session whose task has already
+    /// ended is answered as unknown, the same way an id this connection never
+    /// opened is, so a request is never left waiting on a dead mailbox.
+    async fn deliver(
+        &self,
+        peer: &AcpPeer,
+        id: SessionId,
+        frame: InboundFrame,
+    ) -> Result<(), ProtocolError> {
+        let Some(slot) = self.sessions.get(&id) else {
+            return self.reject_unknown(peer, id, frame).await;
+        };
+        if slot.inbox.send(frame.clone()).await.is_err() {
+            tracing::warn!(session = %id, "frame for a session whose task ended");
+            return self.reject_unknown(peer, id, frame).await;
+        }
+        Ok(())
+    }
+
+    /// Send a protocol-level cancel to every live session. Each session matches
+    /// it against the prompt id it is running, so the session that owns that
+    /// prompt acts and the others ignore it. The frame names no session, so
+    /// there is no registry-level target to pick.
+    async fn broadcast(&self, frame: InboundFrame) -> Result<(), ProtocolError> {
+        if self.sessions.is_empty() {
+            tracing::warn!("cancel request names no session and none is live");
+            return Ok(());
+        }
+        for slot in self.sessions.values() {
+            if slot.inbox.send(frame.clone()).await.is_err() {
+                tracing::warn!("cancel request reached a closed session");
+            }
+        }
+        Ok(())
     }
 
     /// The one session a session-scoped notification with no id belongs to. A
@@ -217,33 +216,17 @@ impl SessionRegistry {
         }
     }
 
-    /// Drive one frame on the session it names. The server is taken out of the
-    /// map so the turn borrows it exclusively, then put back.
-    async fn drive(
-        &mut self,
-        pump: &mut AcpDuplexPump,
-        id: SessionId,
-        frame: InboundFrame,
-    ) -> Result<(), ProtocolError> {
-        let Some(mut server) = self.sessions.remove(&id) else {
-            return self.reject_unknown(pump, id, frame).await;
-        };
-        let result = server.route_idle_frame(pump, frame).await;
-        self.sessions.insert(id, server);
-        result
-    }
-
     /// A request or notification that names no session cannot be routed: answer
     /// a request with an error so the client is not left waiting, and drop a
     /// notification it had no session to apply to.
     async fn reject_unnamed(
         &self,
-        pump: &mut AcpDuplexPump,
+        peer: &AcpPeer,
         frame: InboundFrame,
     ) -> Result<(), ProtocolError> {
         if let InboundFrame::Request(req) = frame {
             send_line(
-                pump,
+                peer,
                 AcpResponse::err(
                     req.id,
                     AcpErrorCode::InvalidParams,
@@ -260,13 +243,13 @@ impl SessionRegistry {
     /// A frame naming a session this connection never opened.
     async fn reject_unknown(
         &self,
-        pump: &mut AcpDuplexPump,
+        peer: &AcpPeer,
         id: SessionId,
         frame: InboundFrame,
     ) -> Result<(), ProtocolError> {
         if let InboundFrame::Request(req) = frame {
             send_line(
-                pump,
+                peer,
                 AcpResponse::err(
                     req.id,
                     AcpErrorCode::InvalidParams,
@@ -297,11 +280,11 @@ fn named_session(frame: &InboundFrame) -> Option<SessionId> {
 
 /// Send one response as its own line. Best-effort: a closed connection has no
 /// one to read it.
-async fn send_line(pump: &mut AcpDuplexPump, resp: AcpResponse) {
+async fn send_line(peer: &AcpPeer, resp: AcpResponse) {
     let Ok(line) = serde_json::to_string(&resp) else {
         return;
     };
-    if let Err(e) = pump.send_frame(line).await {
+    if let Err(e) = peer.send_frame(line).await {
         tracing::warn!(error = %e, "failed to send registry response");
     }
 }

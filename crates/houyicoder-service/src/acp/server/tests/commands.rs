@@ -142,8 +142,8 @@ async fn test_effort_not_offered_rejected() {
     let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
     let (tx, server_rx) = mpsc::channel::<String>(64);
     let (server_tx, mut rx) = mpsc::channel::<String>(64);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     let medium = json!({
         "sessionId": session.to_string(),
@@ -202,8 +202,8 @@ async fn test_active_effort_accepted() {
     let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
     let (tx, server_rx) = mpsc::channel::<String>(64);
     let (server_tx, mut rx) = mpsc::channel::<String>(64);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     let medium = json!({
         "sessionId": session.to_string(),

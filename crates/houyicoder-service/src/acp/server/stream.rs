@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use super::AcpServer;
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 use crate::protocol_adapter::{
     map_acpx_notification, map_notice, map_session_update, map_stream_event, map_tool_progress,
     tool_title,
@@ -116,7 +116,7 @@ impl AcpServer {
     /// the engine appended them.
     pub(super) async fn push_pending(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
     ) -> Result<(), ProtocolError> {
         let events = self.drain_pushed();
         for ev in &events {
@@ -138,7 +138,7 @@ impl AcpServer {
     /// not wait on a call that will never finish.
     pub(super) async fn replay_history(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
     ) -> Result<(), ProtocolError> {
         let mut open_calls: Vec<String> = Vec::new();
         let store = self.runner.store();
@@ -171,7 +171,7 @@ impl AcpServer {
     /// the replay, since a later page may still hold records the client wants.
     async fn replay_record(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         ev: &SessionLogEntry,
         open_calls: &mut Vec<String>,
     ) -> Result<(), ProtocolError> {
@@ -207,7 +207,7 @@ impl AcpServer {
     /// from progress rather than left open.
     async fn send_tool_completion(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         call_id: &str,
         notification: &AcpNotification,
     ) -> Result<(), ProtocolError> {
@@ -230,7 +230,7 @@ impl AcpServer {
     /// result was appended.
     async fn fail_open_calls(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         open_calls: &[String],
     ) -> Result<(), ProtocolError> {
         for call_id in open_calls {
@@ -250,7 +250,7 @@ impl AcpServer {
     /// replay flowing rather than failing the whole load on it.
     async fn send_or_placeholder(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         notification: &AcpNotification,
     ) -> Result<(), ProtocolError> {
         match encode(notification).map_err(ProtocolError::from) {
@@ -271,7 +271,7 @@ impl AcpServer {
     /// host renders it before the answer rather than after it.
     pub(super) async fn echo_user_prompt(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         text: &str,
     ) -> Result<(), ProtocolError> {
         let event = SessionEvent::UserInput {
@@ -287,7 +287,7 @@ impl AcpServer {
     /// Forward one engine turn event as a session/update notification.
     pub(super) async fn push_durable_event(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         ev: &SessionLogEntry,
     ) -> Result<(), ProtocolError> {
         if matches!(ev.event, SessionEvent::UserInput { .. }) {
@@ -339,7 +339,7 @@ impl AcpServer {
     /// Forward one live response delta as a session/update notification.
     pub(super) async fn push_delta(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         delta: &ResponseStreamEvent,
     ) -> Result<(), ProtocolError> {
         if matches!(
@@ -361,7 +361,7 @@ impl AcpServer {
     /// recorded on the parent call.
     pub(super) async fn push_update(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         update: &SessionUpdate,
     ) -> Result<(), ProtocolError> {
         let notification = session_notification(self.session, update)?;
@@ -374,7 +374,7 @@ impl AcpServer {
     /// update is dropped rather than addressed to the wrong thread.
     pub(super) async fn push_update_to(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         session: &str,
         update: &SessionUpdate,
     ) -> Result<(), ProtocolError> {
@@ -394,7 +394,7 @@ impl AcpServer {
     /// cumulative provider tally, so a long session never reads past 100%.
     pub(super) async fn emit_usage_update(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
     ) -> Result<(), ProtocolError> {
         let snapshot = self.runner.status_snapshot();
         let used = u64::from(snapshot.context_used_tokens.unwrap_or(0));
@@ -412,7 +412,7 @@ impl AcpServer {
     /// been sent by the time the update arrives.
     pub(super) async fn push_stream_event(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         event: &TurnStreamEvent,
     ) -> Result<(), ProtocolError> {
         match event {
@@ -454,7 +454,7 @@ impl AcpServer {
     /// Assistant message is suppressed by streamed_text.
     pub(super) async fn drain_event_tail(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         events: &mut Option<TurnEventSubscriber>,
     ) -> Result<(), ProtocolError> {
         while let Some(event) = events.as_mut().and_then(TurnEventSubscriber::try_recv) {
@@ -471,7 +471,7 @@ impl AcpServer {
     /// reads as still running.
     pub(super) async fn push_progress(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         progress: &ToolExecutionEvent,
     ) -> Result<(), ProtocolError> {
         let ToolExecutionEvent::Progress { call_id, .. } = progress;
@@ -492,7 +492,7 @@ impl AcpServer {
     /// channel so it can render the notice with system styling.
     pub(super) async fn push_notice(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         notice: &UserNoticeEvent,
     ) -> Result<(), ProtocolError> {
         tracing::warn!("user notice: {}", notice.message);

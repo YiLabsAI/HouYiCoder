@@ -89,8 +89,8 @@ fn spawn_load_server(
     let srv = AcpServer::new(adapter, runner, gate, session);
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { srv.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { srv.serve(io).await });
     (handle, client_tx, client_rx)
 }
 

@@ -19,9 +19,9 @@ use houyicoder_protocol::acpx::AcpxCapabilities;
 use houyicoder_protocol::framing::encode;
 use houyicoder_provider::FakeProvider;
 use houyicoder_service::acp::adapter::AcpAdapter;
-use houyicoder_service::acp::pump::AcpDuplexPump;
-use houyicoder_service::acp::pump::from_line_channels;
 use houyicoder_service::acp::server::AcpServer;
+use houyicoder_service::acp::transport::AcpTransport;
+use houyicoder_service::acp::transport::from_line_channels;
 use houyicoder_service::lifecycle::SessionLeaseStore;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
@@ -45,7 +45,7 @@ fn stub_runner() -> (Arc<Runner>, SessionId) {
     (Arc::new(runner), session)
 }
 
-fn pair() -> (AcpDuplexPump, mpsc::Sender<String>, mpsc::Receiver<String>) {
+fn pair() -> (AcpTransport, mpsc::Sender<String>, mpsc::Receiver<String>) {
     let (client_tx, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, client_rx) = mpsc::channel::<String>(256);
     (
@@ -87,7 +87,7 @@ async fn test_unknown_method_not_found() {
     ));
     let (mut io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
-    let h = tokio::spawn(async move { srv.serve(&mut io).await });
+    let h = tokio::spawn(async move { srv.serve(io).await });
     send(&tx, &AcpRequest::new(99, "bogus", serde_json::json!({}))).await;
     let reply = recv(&mut rx).await;
     assert!(reply.contains(r#""id":99"#), "{reply}");
@@ -108,7 +108,7 @@ async fn test_malformed_frame_parse_error() {
     ));
     let (mut io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
-    let h = tokio::spawn(async move { srv.serve(&mut io).await });
+    let h = tokio::spawn(async move { srv.serve(io).await });
     tx.send("not json at all\n".into()).await.unwrap();
     let reply = recv(&mut rx).await;
     assert!(reply.contains(r#""id":null"#), "{reply}");
@@ -128,7 +128,7 @@ async fn test_prompt_missing_params_invalid() {
     ));
     let (mut io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
-    let h = tokio::spawn(async move { srv.serve(&mut io).await });
+    let h = tokio::spawn(async move { srv.serve(io).await });
     // No params field.
     send(
         &tx,
@@ -154,7 +154,7 @@ async fn test_string_request_id_echoed() {
     ));
     let (mut io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
-    let h = tokio::spawn(async move { srv.serve(&mut io).await });
+    let h = tokio::spawn(async move { srv.serve(io).await });
     let req = AcpRequest {
         jsonrpc: JsonRpcVersion::V2,
         id: AcpRequestId::Str("abc".into()),

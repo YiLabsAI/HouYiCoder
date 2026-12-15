@@ -1,6 +1,6 @@
 //! Routing and isolation tests for the connection-level session registry.
-//! Two servers over one pump: each frame routes to the session it names, and a
-//! prompt on one session never reaches the other.
+//! Servers share one transport, but each session runs on its own task, so a
+//! frame routes to the session it names and a response wakes its waiter.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +8,8 @@ use std::time::Duration;
 use houyicoder_async::bus::MessageBus;
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::multi_agent::bus_types::{
-    AgentBus, BusMessage, permission_request_topic,
+    AgentBus, BusMessage, ChildDescriptor, ChildRunMode, global_progress_topic,
+    permission_request_topic,
 };
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{Runner, ToolRegistry};
@@ -25,14 +26,15 @@ use houyicoder_protocol::framing::encode;
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::sleep;
 use tokio::time::timeout;
 
 use crate::acp::adapter::AcpAdapter;
-use crate::acp::pump::from_line_channels;
-use crate::acp::registry::{InboundFrame, NextEvent, SessionRegistry};
-use crate::acp::server::{AcpServer, IdleEvent};
+use crate::acp::registry::{InboundFrame, SessionRegistry};
+use crate::acp::server::AcpServer;
+use crate::acp::transport::{AcpPeer, from_line_channels};
 use crate::lifecycle::SessionLeaseStore;
 
 fn runner() -> Arc<Runner> {
@@ -59,6 +61,16 @@ fn server_with_session(session: SessionId) -> AcpServer {
     AcpServer::new(adapter, runner(), Arc::new(DefaultModeGate::new()), session)
 }
 
+/// A peer over in-memory channels, with the two client-side ends.
+fn peer_pair() -> (AcpPeer, mpsc::Sender<String>, mpsc::Receiver<String>) {
+    let (client_tx, server_rx) = mpsc::channel::<String>(64);
+    let (server_tx, client_rx) = mpsc::channel::<String>(64);
+    let transport = from_line_channels(server_rx, server_tx);
+    (transport.peer(), client_tx, client_rx)
+}
+
+/// Serve the given sessions on one connection: the dispatch loop is the only
+/// reader, and each registered server runs on its own task.
 fn spawn_registry(
     sessions: Vec<AcpServer>,
 ) -> (
@@ -68,19 +80,19 @@ fn spawn_registry(
 ) {
     let (client_tx, server_rx) = mpsc::channel::<String>(64);
     let (server_tx, client_rx) = mpsc::channel::<String>(64);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let mut transport = from_line_channels(server_rx, server_tx);
+    let peer = transport.peer();
     let handle = tokio::spawn(async move {
         let mut registry = SessionRegistry::new();
         for server in sessions {
-            registry.register(server);
+            registry.register(server, peer.clone());
         }
-        loop {
-            match registry.next_event(&mut io).await {
-                NextEvent::Frame(frame) => registry.route_frame(&mut io, frame).await?,
-                NextEvent::Idle(id, event) => registry.handle_idle(&mut io, id, event).await?,
-                NextEvent::Closed => return Ok(()),
-            }
+        let mut inbound = transport.take_inbound().expect("fresh transport");
+        while let Some(frame) = inbound.next_frame().await {
+            registry.route_frame(&peer, frame).await?;
         }
+        drop(registry);
+        Ok(())
     });
     (handle, client_tx, client_rx)
 }
@@ -209,9 +221,10 @@ async fn test_unnamed_request_rejected() {
 async fn test_registry_tracks_membership() {
     let a = SessionId::new();
     let stranger = SessionId::new();
+    let (peer, _client_tx, _client_rx) = peer_pair();
     let mut registry = SessionRegistry::new();
     assert!(registry.is_empty(), "a new registry hosts no session");
-    registry.register(server_with_session(a));
+    registry.register(server_with_session(a), peer);
     assert_eq!(registry.len(), 1, "one session registered");
     assert!(registry.contains(a), "the registered session is found");
     assert!(
@@ -220,69 +233,9 @@ async fn test_registry_tracks_membership() {
     );
 }
 
-/// With no session registered the registry has nothing to service but the
-/// pump, so the next event is the frame it reads.
-#[tokio::test]
-async fn test_next_event_reads_frame() {
-    let (client_tx, server_rx) = mpsc::channel::<String>(8);
-    let (server_tx, _client_rx) = mpsc::channel::<String>(8);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let mut registry = SessionRegistry::new();
-    send(&client_tx, &prompt_request(SessionId::new(), 1)).await;
-    match registry.next_event(&mut io).await {
-        NextEvent::Frame(_) => {}
-        other => panic!("expected the frame branch, got {}", event_name(&other)),
-    }
-}
-
-/// When the client closes its send side with no session live, the registry
-/// reports the close rather than hanging.
-#[tokio::test]
-async fn test_next_event_reports_close() {
-    let (client_tx, server_rx) = mpsc::channel::<String>(8);
-    let (server_tx, _client_rx) = mpsc::channel::<String>(8);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let mut registry = SessionRegistry::new();
-    drop(client_tx);
-    match registry.next_event(&mut io).await {
-        NextEvent::Closed => {}
-        other => panic!("expected the closed branch, got {}", event_name(&other)),
-    }
-}
-
-/// Servicing an idle event for a session that is not registered is a no-op
-/// rather than an error, so a session that closed between the wake and the
-/// service call does not fail the connection.
-#[tokio::test]
-async fn test_handle_idle_absent_session() {
-    let (client_tx, server_rx) = mpsc::channel::<String>(8);
-    let (server_tx, _client_rx) = mpsc::channel::<String>(8);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let mut registry = SessionRegistry::new();
-    let absent = SessionId::new();
-    let event = IdleEvent::ChildPermission(BusMessage::PermissionResponse {
-        call_id: "x".into(),
-        approved: false,
-        updated_input: None,
-        scope: "once".into(),
-    });
-    let result = registry.handle_idle(&mut io, absent, event).await;
-    assert!(result.is_ok(), "an absent session's idle event is dropped");
-    drop(client_tx);
-}
-
-fn event_name(event: &NextEvent) -> &'static str {
-    match event {
-        NextEvent::Frame(_) => "frame",
-        NextEvent::Idle(_, _) => "idle",
-        NextEvent::Closed => "closed",
-    }
-}
-
-/// A child permission ask published on a live session's bus wakes the registry
-/// on that session's idle branch, and servicing it delivers the ask to the
-/// client. This drives next_event's idle branch and handle_idle's success path,
-/// not only the absent-session no-op.
+/// A child permission ask published on a live session's bus wakes that
+/// session's own task, which delivers the ask to the client and waits for the
+/// answer without blocking the connection's dispatch loop.
 #[tokio::test]
 async fn test_registry_serves_child_ask() {
     let session = SessionId::new();
@@ -295,17 +248,12 @@ async fn test_registry_serves_child_ask() {
     let server = AcpServer::new(adapter, runner(), Arc::new(DefaultModeGate::new()), session)
         .with_bus(Some(bus.clone()));
 
-    let (client_tx, server_rx) = mpsc::channel::<String>(64);
-    let (server_tx, mut client_rx) = mpsc::channel::<String>(64);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let mut registry = SessionRegistry::new();
-    registry.register(server);
+    let (handle, tx, mut client_rx) = spawn_registry(vec![server]);
 
-    // The bus receiver is created on the first idle wait, so warm it with a
-    // wait that times out: the subscription then exists and the later publish
-    // is not missed (a broadcast has no backlog for a fresh receiver).
-    drop(timeout(Duration::from_millis(50), registry.next_event(&mut io)).await);
-
+    // The bus receiver is created on the first idle wait, so give the session
+    // task a moment to reach that wait before publishing (a broadcast has no
+    // backlog for a fresh receiver).
+    sleep(Duration::from_millis(50)).await;
     bus.publish(
         permission_request_topic(),
         BusMessage::PermissionRequest {
@@ -318,17 +266,6 @@ async fn test_registry_serves_child_ask() {
         },
     );
 
-    let event = timeout(Duration::from_secs(2), registry.next_event(&mut io))
-        .await
-        .expect("an idle event wakes the registry");
-    let NextEvent::Idle(id, event) = event else {
-        panic!("expected an idle event, got {}", event_name(&event));
-    };
-    assert_eq!(id, session, "the idle event names the session it came from");
-
-    // Servicing a child ask blocks until the client answers, so drive it on a
-    // task, read the ask off the wire, and complete it.
-    let route = tokio::spawn(async move { registry.handle_idle(&mut io, id, event).await });
     let frame = timeout(Duration::from_secs(2), client_rx.recv())
         .await
         .expect("the ask reaches the client")
@@ -357,28 +294,48 @@ async fn test_registry_serves_child_ask() {
         })
         .expect("permission response serializes"),
     );
-    send(&client_tx, &reply).await;
-    timeout(Duration::from_secs(2), route)
-        .await
-        .expect("servicing completes once answered")
-        .expect("join")
-        .expect("servicing the ask succeeds");
-}
-
-/// A response frame with no live waiter is accepted rather than failing the
-/// connection: a turn reads its own reverse responses inline, so a stray one
-/// reaching the router is logged and dropped.
-#[tokio::test]
-async fn test_registry_accepts_stray_response() {
-    let a = SessionId::new();
-    let (handle, tx, _rx) = spawn_registry(vec![server_with_session(a)]);
-    let resp: Value = json!({ "jsonrpc": "2.0", "id": 42, "result": {} });
-    let mut line = serde_json::to_string(&resp).expect("encode");
-    line.push('\n');
-    tx.send(line).await.expect("send");
+    send(&tx, &reply).await;
 
     drop(tx);
     handle.await.expect("join").expect("clean close");
+}
+
+/// A response frame reaches the waiter that registered its id, even when the
+/// waiter belongs to a session task rather than the dispatch loop. A second
+/// response for the same id has no waiter and is dropped.
+#[tokio::test]
+async fn test_response_wakes_waiter() {
+    let (client_tx, server_rx) = mpsc::channel::<String>(8);
+    let (server_tx, _client_rx) = mpsc::channel::<String>(8);
+    let mut transport = from_line_channels(server_rx, server_tx);
+    let peer = transport.peer();
+    let waiter: oneshot::Receiver<AcpResponse> = peer.expect_response(42);
+
+    let mut registry = SessionRegistry::new();
+    let mut inbound = transport.take_inbound().expect("fresh transport");
+    let frame = InboundFrame::Response(AcpResponse::ok(
+        serde_json::from_value(json!(42)).expect("id"),
+        json!({}),
+    ));
+    registry
+        .route_frame(&peer, frame)
+        .await
+        .expect("a response routes without error");
+    timeout(Duration::from_secs(1), waiter)
+        .await
+        .expect("the waiter woke")
+        .expect("the response arrived");
+
+    let orphan = InboundFrame::Response(AcpResponse::ok(
+        serde_json::from_value(json!(43)).expect("id"),
+        json!({}),
+    ));
+    registry
+        .route_frame(&peer, orphan)
+        .await
+        .expect("a stray response is accepted");
+    drop(client_tx);
+    assert!(inbound.next_frame().await.is_none(), "the peer closed");
 }
 
 /// A line that parses as neither a request, a response, nor a notification is
@@ -405,23 +362,23 @@ async fn test_registry_rejects_unparsable() {
     handle.await.expect("join").expect("clean close");
 }
 
-/// Closing a registered session drops its server and records one fewer live
+/// Closing a registered session stops its task and records one fewer live
 /// session, so a bare frame once again resolves to the only session left. A
-/// second close of the same id changes nothing, which the count floors at zero
-/// to keep it safe.
+/// second close of the same id changes nothing.
 #[tokio::test]
 async fn test_close_records_fewer_sessions() {
+    let (peer, _client_tx, _client_rx) = peer_pair();
     let mut registry = SessionRegistry::new();
     let a = SessionId::new();
     let b = SessionId::new();
-    registry.register(server_with_session(a));
-    registry.register(server_with_session(b));
+    registry.register(server_with_session(a), peer.clone());
+    registry.register(server_with_session(b), peer);
     assert_eq!(registry.len(), 2, "both sessions are registered");
 
-    assert!(registry.close(a).is_some(), "a live session closes");
-    assert_eq!(registry.len(), 1, "the close drops the server");
+    assert!(registry.close(a).await, "a live session closes");
+    assert_eq!(registry.len(), 1, "the close drops the session");
     assert!(
-        registry.close(a).is_none(),
+        !registry.close(a).await,
         "a second close of the same id changes nothing"
     );
     assert_eq!(
@@ -434,11 +391,12 @@ async fn test_close_records_fewer_sessions() {
 /// A steering notification without a session id reaches the one live session,
 /// in either accepted form, and is left unnamed when two are live: the text
 /// has no unambiguous owner to steer.
-#[test]
-fn test_bare_steer_needs_single() {
+#[tokio::test]
+async fn test_bare_steer_needs_single() {
+    let (peer, _client_tx, _client_rx) = peer_pair();
     let a = SessionId::new();
     let mut registry = SessionRegistry::new();
-    registry.register(server_with_session(a));
+    registry.register(server_with_session(a), peer.clone());
     for method in ["session/inject", SESSION_STEER] {
         let frame = InboundFrame::Notification(AcpNotification::new(
             method,
@@ -451,7 +409,7 @@ fn test_bare_steer_needs_single() {
         );
     }
     let b = SessionId::new();
-    registry.register(server_with_session(b));
+    registry.register(server_with_session(b), peer);
     let frame = InboundFrame::Notification(AcpNotification::new(
         SESSION_STEER,
         json!({ "text": "steer between turns" }),
@@ -461,4 +419,96 @@ fn test_bare_steer_needs_single() {
         None,
         "two live sessions make a bare steer ambiguous"
     );
+}
+
+/// A protocol-level cancel names no session, so the registry hands it to every
+/// live session; each matches it against the prompt id it runs, and both stay
+/// able to answer a later prompt.
+#[tokio::test]
+async fn test_cancel_request_reaches_all() {
+    let a = SessionId::new();
+    let b = SessionId::new();
+    let (handle, tx, mut rx) = spawn_registry(vec![server_with_session(a), server_with_session(b)]);
+
+    send(
+        &tx,
+        &AcpNotification::new("$/cancel_request", json!({ "requestId": 1 })),
+    )
+    .await;
+    send(&tx, &prompt_request(a, 3)).await;
+    let a_frames = wait_for_result(&mut rx, 3).await;
+    assert!(
+        a_frames.iter().any(|f| f.contains("user_message_chunk")),
+        "session a still answers after the broadcast"
+    );
+    send(&tx, &prompt_request(b, 4)).await;
+    let b_frames = wait_for_result(&mut rx, 4).await;
+    assert!(
+        b_frames.iter().any(|f| f.contains("user_message_chunk")),
+        "session b still answers after the broadcast"
+    );
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A cancel request with no session live has nothing to reach and is accepted
+/// quietly, so the dispatch loop keeps serving.
+#[tokio::test]
+async fn test_cancel_request_without_sessions() {
+    let (handle, tx, _rx) = spawn_registry(Vec::new());
+    send(
+        &tx,
+        &AcpNotification::new("$/cancel_request", json!({ "requestId": 1 })),
+    )
+    .await;
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// A background child announced between prompts reaches the client while the
+/// session's own task is idle: the card does not wait for a prompt to start a
+/// turn.
+#[tokio::test]
+async fn test_idle_streams_child_card() {
+    let session = SessionId::new();
+    let child = SessionId::new();
+    let bus: Arc<AgentBus> = Arc::new(Default::default());
+    let adapter = Arc::new(AcpAdapter::new(
+        AcpxCapabilities::default(),
+        1,
+        SessionLeaseStore::new(),
+    ));
+    let server = AcpServer::new(adapter, runner(), Arc::new(DefaultModeGate::new()), session)
+        .with_bus(Some(bus.clone()))
+        .with_client_subagents(true);
+    let (handle, _tx, mut client_rx) = spawn_registry(vec![server]);
+
+    // A broadcast has no backlog, so let the session task reach its first idle
+    // wait before publishing.
+    sleep(Duration::from_millis(50)).await;
+    bus.publish(
+        global_progress_topic(),
+        BusMessage::ChildStarted {
+            child: ChildDescriptor {
+                agent_id: child.to_string(),
+                agent_type: "explore".into(),
+                description: "read the cache".into(),
+                run_mode: ChildRunMode::Foreground,
+                backend: None,
+                parent_call: "call-1".into(),
+            },
+        },
+    );
+
+    let frame = timeout(Duration::from_secs(2), client_rx.recv())
+        .await
+        .expect("the card reaches the client while idle")
+        .expect("a frame");
+    assert!(
+        frame.contains("subagent_update") && frame.contains(&session.to_string()),
+        "the card names the parent session: {frame}"
+    );
+    drop(_tx);
+    handle.await.expect("join").expect("clean close");
 }

@@ -27,8 +27,8 @@ use std::time::Duration;
 
 use crate::acp::adapter::AcpAdapter;
 use crate::acp::client::fs::ClientFsRequest;
-use crate::acp::pump::AcpDuplexPump;
-use crate::acp::pump::InboundFrame;
+use crate::acp::transport::InboundFrame;
+use crate::acp::transport::SessionTransport;
 use crate::consent::{ConsentPolicy, DelegatedAskReceiver};
 use crate::lifecycle::{CLOSE_DRAIN_BUDGET, complete_on_disconnect};
 use crate::protocol_adapter::{map_run_error, map_run_result};
@@ -72,8 +72,8 @@ pub struct AcpServer {
     session: SessionId,
     /// The connection-wide state: the shared reverse-request id counter and
     /// live-session count. A server built outside a registry owns a single
-    /// session one; a registry hands every server on one pump the same shared
-    /// one.
+    /// session one; a registry hands every server on one connection the same
+    /// shared one.
     connection: Arc<ConnectionState>,
     /// The multi-agent bus a child's permission ask arrives on, and the
     /// connection-scoped receiver that consumes it. None on the single-agent
@@ -194,9 +194,9 @@ impl AcpServer {
         self.session
     }
 
-    /// Take the connection-wide state a registry shares with every server on
-    /// its pump. Until this is called the server owns a single-session one, so
-    /// a server built and driven on its own keeps the same bare-frame
+    /// Take the connection-wide state a registry shares with every session on
+    /// its connection. Until this is called the server owns a single-session
+    /// one, so a server built and driven on its own keeps the same bare-frame
     /// contract.
     pub(crate) fn adopt_connection(&mut self, connection: Arc<ConnectionState>) {
         self.connection = connection;
@@ -287,7 +287,7 @@ impl AcpServer {
     /// recognised while it runs. The marker clears on every exit path.
     async fn handle_prompt(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
     ) -> Result<(), ProtocolError> {
         self.active_prompt = Some(req.id.clone());
@@ -305,7 +305,7 @@ impl AcpServer {
     #[expect(clippy::too_many_lines, reason = "long by design, kept whole")]
     async fn run_prompt(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
     ) -> Result<(), ProtocolError> {
         let params: PromptRequest = match req.params.as_ref() {
@@ -461,7 +461,7 @@ impl AcpServer {
     /// Run one prompt to its first outcome, streaming the turn as it goes.
     async fn drive_run(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         text: String,
     ) -> Result<Result<RunResult, RunError>, ProtocolError> {
         // The run future holds its own handle, so the loop can still reach
@@ -476,7 +476,7 @@ impl AcpServer {
     /// during the ask skips resume and ends the turn cancelled.
     async fn resume_run(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         decisions: &[ApprovalDecision],
     ) -> Result<Result<RunResult, RunError>, ProtocolError> {
         if self.cancel_requested.load(Ordering::Relaxed) {
@@ -502,7 +502,7 @@ impl AcpServer {
     /// inside a transport result: the outer error ends the serve loop.
     async fn drive_turn<F>(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         mut leg: Pin<&mut F>,
         phase: &'static str,
     ) -> Result<Result<RunResult, RunError>, ProtocolError>
@@ -608,7 +608,7 @@ impl AcpServer {
     /// Send a response paired to a request by id.
     async fn send_response(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         resp: &AcpResponse,
     ) -> Result<(), ProtocolError> {
         self.send_typed(io, resp).await
@@ -617,7 +617,7 @@ impl AcpServer {
     /// Send a protocol error with no correlation (the req_id is unknown).
     async fn send_protocol_error(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         err: ProtocolError,
     ) -> Result<(), ProtocolError> {
         let resp = AcpResponse::err(
@@ -631,7 +631,7 @@ impl AcpServer {
     /// Encode a typed message and push it through the carrier.
     async fn send_typed<T: serde::Serialize>(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         msg: &T,
     ) -> Result<(), ProtocolError> {
         let frame = encode(msg)?;

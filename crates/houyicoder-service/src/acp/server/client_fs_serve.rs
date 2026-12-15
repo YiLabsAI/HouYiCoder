@@ -12,12 +12,14 @@ use houyicoder_protocol::acp_wire::{
     ReadTextFileRequest, ReadTextFileResponse, WriteTextFileRequest,
 };
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
+use houyicoder_protocol::framing::encode;
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::AcpServer;
 use super::InboundFrame;
 use crate::acp::client::fs::ClientFsRequest;
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 
 /// How long a reverse file verb waits on the client before it is dropped and
 /// the caller falls back to the wrapped session. A transparent read or write
@@ -33,7 +35,7 @@ impl AcpServer {
     /// wrapped session rather than failing the tool.
     pub(super) async fn serve_client_fs(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         request: ClientFsRequest,
     ) -> Result<(), ProtocolError> {
         match request {
@@ -72,7 +74,7 @@ impl AcpServer {
     /// closed, or the reply exceeded the byte bound the caller set.
     async fn request_client_read(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         path: &str,
         max_bytes: usize,
     ) -> Result<Option<Vec<u8>>, ProtocolError> {
@@ -81,10 +83,12 @@ impl AcpServer {
         let params_value = serde_json::to_value(&params)
             .map_err(|e| ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false))?;
         let req = AcpRequest::new(req_id, FS_READ_TEXT_FILE, params_value);
-        self.send_typed(io, &req).await?;
+        // Register the waiter before the frame goes out so a client that
+        // answers at once is held rather than dropped as unmatched.
+        let response = io.send_expect(encode(&req)?, req_id).await?;
         let resp = match timeout(
             CLIENT_FS_REPLY_BUDGET,
-            self.recv_client_fs_response(io, req_id),
+            self.recv_client_fs_response(io, req_id, response),
         )
         .await
         {
@@ -119,7 +123,7 @@ impl AcpServer {
     /// persists the bytes on disk through the wrapped session.
     async fn request_client_write(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         path: &str,
         text: &str,
     ) -> bool {
@@ -129,12 +133,15 @@ impl AcpServer {
             return false;
         };
         let req = AcpRequest::new(req_id, FS_WRITE_TEXT_FILE, params_value);
-        if self.send_typed(io, &req).await.is_err() {
+        let Ok(frame) = encode(&req) else {
             return false;
-        }
+        };
+        let Ok(response) = io.send_expect(frame, req_id).await else {
+            return false;
+        };
         match timeout(
             CLIENT_FS_REPLY_BUDGET,
-            self.recv_client_fs_response(io, req_id),
+            self.recv_client_fs_response(io, req_id, response),
         )
         .await
         {
@@ -150,14 +157,16 @@ impl AcpServer {
 
     /// Wait for the reply a reverse file request is correlated to. Returns None
     /// when a session/cancel arrived first (the turn is aborted) so the caller
-    /// falls back without a stale answer. Other frames are routed as a turn
-    /// frame so a mode switch or a replayed prompt is still handled.
+    /// falls back without a stale answer. The caller registers the waiter
+    /// before it sends the frame, so a reply that arrives before this loop
+    /// first polls is already held. Other frames are routed as a turn frame so
+    /// a mode switch or a replayed prompt is still handled.
     async fn recv_client_fs_response(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req_id: i64,
+        mut response: oneshot::Receiver<AcpResponse>,
     ) -> Result<Option<AcpResponse>, ProtocolError> {
-        let mut response = io.expect_response(req_id);
         loop {
             tokio::select! {
                 biased;
@@ -193,12 +202,19 @@ impl AcpServer {
                             AcpErrorCode::ParseError,
                             "frame did not parse as a request, response, or notification",
                         );
-                        self.send_response(io, &resp).await?;
+                        if let Err(e) = self.send_response(io, &resp).await {
+                            io.forget_response(req_id);
+                            return Err(e);
+                        }
                     }
                     Some(other) => {
-                        self.route_turn_frame(io, &other).await?;
+                        if let Err(e) = self.route_turn_frame(io, &other).await {
+                            io.forget_response(req_id);
+                            return Err(e);
+                        }
                     }
                     None => {
+                        io.forget_response(req_id);
                         return Err(ProtocolError::new(
                             ErrorCategory::Unavailable,
                             "client closed mid-file-call",

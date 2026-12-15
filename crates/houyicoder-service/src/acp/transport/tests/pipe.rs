@@ -1,4 +1,4 @@
-//! Pump behavior over a real byte pipe, where the reader and the writer
+//! Transport behavior over a real byte pipe, where the reader and the writer
 //! each own a thread.
 
 use std::io::BufReader;
@@ -19,10 +19,10 @@ fn encoded<T: serde::Serialize>(msg: &T) -> String {
 /// Frames written to the pipe arrive classified in the order the peer sent
 /// them, and the peer closing its end ends the frame stream.
 #[tokio::test]
-async fn test_pump_reads_pipe_frames() {
+async fn test_pipe_reads_ordered() {
     let (mut client_write, server_read) = UnixStream::pair().expect("pair");
     let (server_write, _client_read) = UnixStream::pair().expect("pair");
-    let mut pump = spawn_pump(BufReader::new(server_read), server_write);
+    let mut transport = spawn_transport(BufReader::new(server_read), server_write);
 
     let req = encoded(&AcpRequest::new(1, "initialize", serde_json::json!({})));
     let notif = encoded(&AcpNotification::new(
@@ -39,27 +39,30 @@ async fn test_pump_reads_pipe_frames() {
     drop(client_write);
 
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Request(_))
     ));
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Notification(_))
     ));
     assert!(matches!(
-        pump.next_frame().await,
+        transport.next_frame().await,
         Some(InboundFrame::Response(_))
     ));
-    assert!(pump.next_frame().await.is_none(), "EOF ends the read side");
+    assert!(
+        transport.next_frame().await.is_none(),
+        "EOF ends the read side"
+    );
 }
 
 /// A peer that writes one last frame without a line break and closes still
 /// gets that frame delivered, as the line reader it replaced did.
 #[tokio::test]
-async fn test_pump_delivers_unterminated_frame() {
+async fn test_pipe_delivers_unterminated() {
     let (mut client_write, server_read) = UnixStream::pair().expect("pair");
     let (server_write, _client_read) = UnixStream::pair().expect("pair");
-    let mut pump = spawn_pump(BufReader::new(server_read), server_write);
+    let mut transport = spawn_transport(BufReader::new(server_read), server_write);
 
     let req = encoded(&AcpRequest::new(3, "initialize", serde_json::json!({})));
     client_write
@@ -67,23 +70,24 @@ async fn test_pump_delivers_unterminated_frame() {
         .expect("write no newline");
     drop(client_write);
 
-    match pump.next_frame().await {
+    match transport.next_frame().await {
         Some(InboundFrame::Request(r)) => assert_eq!(r.id, AcpRequestId::Number(3)),
         other => panic!("expected the unterminated request, got {other:?}"),
     }
-    assert!(pump.next_frame().await.is_none());
+    assert!(transport.next_frame().await.is_none());
 }
 
 /// An outbound frame is on the wire before the next frame is queued, and it
 /// carries exactly one line terminator: a second one would leave a blank line
 /// between frames and break a strict line-framed peer.
 #[tokio::test]
-async fn test_pump_flushes_each_frame() {
+async fn test_pipe_flushes_each() {
     let (_client_write, server_read) = UnixStream::pair().expect("pair");
     let (server_write, mut client_read) = UnixStream::pair().expect("pair");
-    let mut pump = spawn_pump(BufReader::new(server_read), server_write);
+    let mut transport = spawn_transport(BufReader::new(server_read), server_write);
 
-    pump.send_frame(r#"{"jsonrpc":"2.0","id":1,"method":"x"}"#.into())
+    transport
+        .send_frame(r#"{"jsonrpc":"2.0","id":1,"method":"x"}"#.into())
         .await
         .expect("send");
 
@@ -110,13 +114,13 @@ async fn test_pump_flushes_each_frame() {
 /// A reader that outruns the serve loop blocks on a full channel instead of
 /// dropping frames: every line the peer wrote is delivered, in order.
 #[tokio::test]
-async fn test_pump_applies_backpressure() {
+async fn test_pipe_keeps_backpressure() {
     let (client_write, server_read) = UnixStream::pair().expect("pair");
     let (server_write, _client_read) = UnixStream::pair().expect("pair");
-    let mut pump = spawn_pump(BufReader::new(server_read), server_write);
+    let mut transport = spawn_transport(BufReader::new(server_read), server_write);
 
     // More frames than the inbound channel holds, written from a thread so
-    // the writer parks in the kernel buffer while the pump drains below.
+    // the writer parks in the kernel buffer while the transport drains below.
     let writing = spawn(move || {
         let mut writer = client_write;
         for id in 0..300 {
@@ -128,7 +132,7 @@ async fn test_pump_applies_backpressure() {
     });
 
     let mut seen = 0;
-    while let Some(frame) = pump.next_frame().await {
+    while let Some(frame) = transport.next_frame().await {
         match frame {
             InboundFrame::Request(r) => assert_eq!(r.id, AcpRequestId::Number(seen)),
             other => panic!("unexpected frame at {seen}: {other:?}"),

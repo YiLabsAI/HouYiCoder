@@ -1,108 +1,93 @@
-//! The idle connection loop: receive inbound frames until the client closes,
-//! and while idle also service a background child's permission ask and a
-//! delegated file call. Each inbound frame is dispatched here; a prompt or load
-//! starts its own drive loop inside the handler.
-
-use std::future::pending;
-use std::sync::Arc;
+//! The idle loop for one session: receive the frames routed to it until the
+//! session closes, and between prompts also stream a background child's card,
+//! a child permission ask, and a delegated file call. Each inbound frame is
+//! dispatched here; a prompt or load starts its own drive loop in the handler.
 
 use super::AcpServer;
 use super::InboundFrame;
-use crate::acp::pump::AcpDuplexPump;
-use futures::future::Either;
+use crate::acp::transport::{AcpTransport, SessionTransport};
 use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpRequestId, AcpResponse};
 use houyicoder_protocol::acpx::SESSION_STEER;
 use houyicoder_protocol::error::ProtocolError;
 
 impl AcpServer {
-    /// Run the connection: receive frames until the client closes. Each frame
-    /// arrives classified by the pump; session/prompt drives the runner
-    /// through handle_prompt, other requests delegate to the adapter and the
-    /// reply is written back, and a response to a reverse request routes to
-    /// its waiter. Returns Ok for a clean close, Err for a pump-level
-    /// failure.
-    pub async fn serve(mut self, pump: &mut AcpDuplexPump) -> Result<(), ProtocolError> {
-        let perm_owner = Arc::clone(&self.child_perm_rx);
-        let mut client_fs = self.client_fs_rx.take();
+    /// Run one session over a whole connection: take the reader, drive the
+    /// session until the client closes, then flush what the writer still holds.
+    /// A host that serves a single session uses this; a host that serves many
+    /// splits the transport and lets the registry start one task per session.
+    pub async fn serve(self, mut transport: AcpTransport) -> Result<(), ProtocolError> {
+        let Some(reader) = transport.take_inbound() else {
+            return Ok(());
+        };
+        let Some(inbox) = reader.into_receiver() else {
+            return Ok(());
+        };
+        let io = SessionTransport::new(transport.peer(), inbox);
+        let result = self.serve_session(io).await;
+        transport.close().await;
+        result
+    }
+
+    /// Run one session over its own mailbox and the shared peer: receive the
+    /// frames the dispatch loop routes here until the mailbox closes. Each
+    /// frame is dispatched by route_idle_frame, and a prompt or load starts its
+    /// own drive loop inside the handler, which keeps reading this session's
+    /// mailbox. Another session's frames never reach it, so a long turn holds
+    /// nothing but its own.
+    pub async fn serve_session(mut self, mut io: SessionTransport) -> Result<(), ProtocolError> {
         loop {
-            // A child's permission ask, or a delegated file call from a
-            // background child whose parent prompt already returned, can arrive
-            // while the host is idle between prompts. Race both against the
-            // next inbound frame so neither waits for the next prompt to start
-            // a drive loop.
-            let mut perm_guard = perm_owner.acquire(self.bus.as_ref());
-            let permission_fut = match perm_guard.receiver() {
-                Some(receiver) => Either::Left(receiver.recv()),
-                None => Either::Right(pending()),
-            };
-            let client_fs_fut = match client_fs.as_mut() {
-                Some(rx) => Either::Left(rx.recv()),
-                None => Either::Right(pending()),
-            };
+            // Between prompts the session still has work: a background child's
+            // card or stream, a child permission ask, or a delegated file call.
+            // Race that against the next routed frame so none of it waits for
+            // the next prompt to start a drive loop.
+            let idle = self.next_idle();
             tokio::select! {
                 biased;
-                frame = pump.next_frame() => {
+                frame = io.next_frame() => {
                     let Some(frame) = frame else {
                         return Ok(());
                     };
-                    // Hand the receiver back so a turn handler (prompt, load)
-                    // that starts a drive loop owns it; re-take it after so the
-                    // idle branch keeps serving between prompts.
-                    self.client_fs_rx = client_fs.take();
-                    self.route_idle_frame(pump, frame).await?;
-                    client_fs = self.client_fs_rx.take();
+                    self.route_idle_frame(&mut io, frame).await?;
                 }
-                msg = permission_fut => {
-                    if let Ok(msg) = msg
-                        && let Err(e) = self.route_child_permission(pump, msg).await
-                    {
-                        tracing::warn!("child permission ask failed: {e}");
-                    }
-                }
-                request = client_fs_fut => match request {
-                    Some(request) => self.serve_client_fs(pump, request).await?,
-                    // The bridge sender was dropped, so no idle file call can
-                    // arrive again this connection; drop the receiver.
-                    None => client_fs = None,
-                }
+                event = idle => self.handle_idle(&mut io, event).await?,
             }
         }
     }
 
     /// Dispatch one inbound frame read while the host is idle between prompts.
-    /// Public within the crate so a connection-level registry can route a frame
-    /// to the session it names and drive that session's turn.
+    /// Public within the crate so a connection-level dispatch loop can route a
+    /// frame to the session it names and drive that session's turn.
     pub(crate) async fn route_idle_frame(
         &mut self,
-        pump: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         frame: InboundFrame,
     ) -> Result<(), ProtocolError> {
         match frame {
             InboundFrame::Request(req) => match req.method.as_str() {
                 "session/prompt" => {
-                    if let Err(e) = self.handle_prompt(pump, &req).await {
-                        self.send_protocol_error(pump, e.clone()).await.ok();
+                    if let Err(e) = self.handle_prompt(io, &req).await {
+                        self.send_protocol_error(io, e.clone()).await.ok();
                         return Err(e);
                     }
                 }
-                "session/set_mode" => self.handle_set_mode(pump, &req).await?,
-                "session/set_config_option" => self.handle_set_config_option(pump, &req).await?,
+                "session/set_mode" => self.handle_set_mode(io, &req).await?,
+                "session/set_config_option" => self.handle_set_config_option(io, &req).await?,
                 "initialize" => {
                     let resp = self.adapter.handle(&req).await;
                     self.note_client_acpx(&req);
-                    self.send_response(pump, &resp).await?;
+                    self.send_response(io, &resp).await?;
                 }
-                "session/load" => self.handle_load(pump, &req).await?,
+                "session/load" => self.handle_load(io, &req).await?,
                 "session/new" => {
                     let resp = self.adapter.handle(&req).await;
-                    self.send_response(pump, &resp).await?;
+                    self.send_response(io, &resp).await?;
                     // A fresh session fills the client's command palette with
                     // what the host can run now: compaction plus live skills.
-                    self.push_available_commands(pump).await?;
+                    self.push_available_commands(io).await?;
                 }
                 _ => {
                     let resp = self.adapter.handle(&req).await;
-                    self.send_response(pump, &resp).await?;
+                    self.send_response(io, &resp).await?;
                 }
             },
             InboundFrame::Notification(notif) => {
@@ -128,7 +113,7 @@ impl AcpServer {
                 }
             }
             InboundFrame::Response(resp) => {
-                if !pump.deliver_response(resp) {
+                if !io.deliver_response(resp) {
                     tracing::warn!("response matched no pending reverse request");
                 }
             }
@@ -142,7 +127,7 @@ impl AcpServer {
                     AcpErrorCode::ParseError,
                     "frame did not parse as a request, response, or notification",
                 );
-                self.send_response(pump, &resp).await?;
+                self.send_response(io, &resp).await?;
             }
         }
         Ok(())

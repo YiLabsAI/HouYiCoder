@@ -4,7 +4,7 @@
 //! so a client never advertises a command the host cannot run.
 
 use super::AcpServer;
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 use houyicoder_api::skill::SkillRegistry;
 use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpRequestId, AcpResponse, PromptResponse};
 use houyicoder_protocol::error::ProtocolError;
@@ -39,7 +39,7 @@ impl AcpServer {
     /// reflects what the host can run right now.
     pub async fn push_available_commands(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
     ) -> Result<(), ProtocolError> {
         let update = SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate {
             available_commands: self.available_commands(),
@@ -53,7 +53,7 @@ impl AcpServer {
     /// EndTurn. The model is not called: this is a host command, not a turn.
     pub(super) async fn handle_compact(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req_id: &AcpRequestId,
         text: &str,
     ) -> Result<(), ProtocolError> {

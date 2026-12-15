@@ -41,8 +41,8 @@ use crate::acp::adapter::SessionView;
 use crate::acp::adapter::model_options;
 use crate::acp::adapter::session_config_options;
 use crate::acp::adapter::session_modes;
-use crate::acp::pump::from_line_channels;
 use crate::acp::server::AcpServer;
+use crate::acp::transport::from_line_channels;
 use crate::composition::RunnerHandleClone;
 use crate::composition::SessionHost;
 use crate::server::EventSequencer;
@@ -309,8 +309,8 @@ where
     let read_epoch = epoch.clone();
     tokio::spawn(async move {
         // A FrameDecoder bounds each inbound frame at the protocol limit and
-        // hands complete lines to the pump, so a peer streaming a line that
-        // never terminates cannot exhaust memory.
+        // hands complete lines to the transport, so a peer streaming a
+        // line that never terminates cannot exhaust memory.
         let mut decoder = FrameDecoder::new(MAX_MESSAGE_BYTES);
         let mut reader = reader;
         let tx = inbound_tx;
@@ -363,8 +363,8 @@ where
         }
         drop(writer.shutdown().await);
     });
-    let mut pump = from_line_channels(inbound_rx, outbound_tx);
-    let served = server.serve(&mut pump).await;
+    let transport = from_line_channels(inbound_rx, outbound_tx);
+    let served = server.serve(transport).await;
     forwarder.abort();
     served
 }

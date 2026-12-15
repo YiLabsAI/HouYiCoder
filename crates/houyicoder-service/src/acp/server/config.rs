@@ -6,7 +6,7 @@
 use super::AcpServer;
 use super::stream::session_notification;
 use crate::acp::adapter::{DEFAULT_THOUGHT_LEVEL, session_config_options};
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 use houyicoder_permission::PermissionMode;
 use houyicoder_protocol::acp_wire::{
     AcpErrorCode, AcpRequest, AcpResponse, SessionConfigOptionValue, SetSessionConfigOptionRequest,
@@ -23,7 +23,7 @@ impl AcpServer {
     /// unknown id is InvalidParams rather than a silent no-op.
     pub(super) async fn handle_set_mode(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
     ) -> Result<(), ProtocolError> {
         let params: SetSessionModeRequest = match req.params.as_ref() {
@@ -109,7 +109,7 @@ impl AcpServer {
     /// updated config options so the client sees the new current value.
     pub(super) async fn handle_set_config_option(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
     ) -> Result<(), ProtocolError> {
         let params: SetSessionConfigOptionRequest = match req.params.as_ref() {
@@ -216,7 +216,7 @@ impl AcpServer {
     /// reason. Kept beside the handler so each rejection is one call.
     async fn reject(
         &self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         req: &AcpRequest,
         message: String,
     ) -> Result<(), ProtocolError> {

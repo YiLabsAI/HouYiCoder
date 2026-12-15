@@ -28,12 +28,13 @@ use houyicoder_protocol::framing::encode;
 use houyicoder_service::acp::adapter::AcpAdapter;
 use houyicoder_service::acp::adapter::SessionCatalog;
 use houyicoder_service::acp::client::fs::ClientFsBridge;
-use houyicoder_service::acp::pump::AcpDuplexPump;
-use houyicoder_service::acp::pump::InboundFrame;
-use houyicoder_service::acp::registry::NextEvent;
 use houyicoder_service::acp::registry::SessionRegistry;
 use houyicoder_service::acp::server::AcpServer;
 use houyicoder_service::acp::server::ClientFsReceiver;
+use houyicoder_service::acp::transport::AcpPeer;
+use houyicoder_service::acp::transport::AcpTransport;
+use houyicoder_service::acp::transport::InboundFrame;
+use houyicoder_service::acp::transport::SessionTransport;
 use houyicoder_service::composition::build_runner_for_resume_sid;
 use houyicoder_service::composition::resolve_provider;
 use houyicoder_service::composition::session_log_root;
@@ -57,9 +58,7 @@ use super::session::shutdown_parts;
 use super::session::workspace_for;
 
 /// How long a load retries a session lock a closing process still holds
-/// before it gives up. The peer is a previous agent process for the same
-/// session that has not finished exiting; it releases the lock as it exits,
-/// and the budget bounds that wait.
+/// before giving up; the budget bounds the wait for that process to exit.
 const LOAD_LOCK_RETRY_BUDGET: Duration = Duration::from_secs(1);
 
 /// How long a load waits between lock attempts.
@@ -71,11 +70,14 @@ const LOAD_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// parts are held for the connection's life and shut down when it ends, so a
 /// disconnect never leaves a runner, lock, or child behind.
 pub(super) async fn serve(
-    pump: AcpDuplexPump,
+    mut transport: AcpTransport,
     project: Option<String>,
     model_override: Option<String>,
 ) -> Result<(), Box<dyn Error>> {
-    let mut pump = pump;
+    let peer = transport.peer();
+    let mut inbound = transport
+        .take_inbound()
+        .expect("a fresh transport holds its reader");
     // The connection-level store a client lists, deletes, and retitles the
     // sessions of a workspace through. These methods name no session this
     // connection drives, so they are answered here rather than routed to a
@@ -90,17 +92,17 @@ pub(super) async fn serve(
     let mut registry = SessionRegistry::new();
     let mut live: HashMap<SessionId, AcpSessionParts> = HashMap::new();
     let mut fatal: Option<Box<dyn Error>> = None;
+    // The dispatch loop is the connection's only reader and never waits on a
+    // turn; every frame that is not about opening or closing a session goes
+    // to that session's own task.
     loop {
-        match registry.next_event(&mut pump).await {
-            NextEvent::Closed => break,
-            NextEvent::Idle(id, event) => {
-                if let Err(e) = registry.handle_idle(&mut pump, id, event).await {
-                    tracing::warn!(error = %e, session = %id, "between-turn servicing failed");
-                }
-            }
-            NextEvent::Frame(InboundFrame::Request(req)) if req.method == "session/new" => {
+        let Some(frame) = inbound.next_frame().await else {
+            break;
+        };
+        match frame {
+            InboundFrame::Request(req) if req.method == "session/new" => {
                 match open_new_session(
-                    &mut pump,
+                    &peer,
                     &req,
                     project.as_deref(),
                     model_override.as_deref(),
@@ -110,12 +112,12 @@ pub(super) async fn serve(
                 {
                     Some((id, parts, server)) => {
                         live.insert(id, parts);
-                        registry.register(server);
+                        registry.register(server, peer.clone());
                     }
                     None => continue,
                 }
             }
-            NextEvent::Frame(InboundFrame::Request(req))
+            InboundFrame::Request(req)
                 if matches!(
                     req.method.as_str(),
                     "session/load" | "session/resume" | "session/fork"
@@ -123,7 +125,7 @@ pub(super) async fn serve(
             {
                 let frame = InboundFrame::Request(req);
                 attach_session(
-                    &mut pump,
+                    &peer,
                     &mut registry,
                     &mut live,
                     frame,
@@ -133,12 +135,12 @@ pub(super) async fn serve(
                 )
                 .await?;
             }
-            NextEvent::Frame(InboundFrame::Request(req)) if req.method == "initialize" => {
+            InboundFrame::Request(req) if req.method == "initialize" => {
                 features = client_features(req.params.as_ref());
                 let response = handshake.handle(&req).await;
-                send_acp_frame(&mut pump, &response).await?;
+                send_acp_frame(&peer, &response).await?;
             }
-            NextEvent::Frame(InboundFrame::Request(req))
+            InboundFrame::Request(req)
                 if matches!(
                     req.method.as_str(),
                     "_acpx/session/takeControl"
@@ -153,7 +155,7 @@ pub(super) async fn serve(
                 // handshake adapter answers it; a live delete is refused first.
                 if delete_target_is_live(&live, &req) {
                     reply_err(
-                        &mut pump,
+                        &peer,
                         &req,
                         AcpErrorCode::InvalidRequest,
                         "session is live: close it before deleting".into(),
@@ -161,34 +163,39 @@ pub(super) async fn serve(
                     .await?;
                     continue;
                 }
-                send_acp_frame(&mut pump, &handshake.handle(&req).await).await?;
+                send_acp_frame(&peer, &handshake.handle(&req).await).await?;
             }
-            NextEvent::Frame(InboundFrame::Request(req)) if req.method == "session/close" => {
-                close_named_session(&mut pump, &mut registry, &mut live, catalog.as_ref(), &req)
+            InboundFrame::Request(req) if req.method == "session/close" => {
+                close_named_session(&peer, &mut registry, &mut live, catalog.as_ref(), &req)
                     .await?;
             }
-            NextEvent::Frame(frame) => {
-                if let Err(e) = registry.route_frame(&mut pump, frame).await {
+            frame => {
+                if let Err(e) = registry.route_frame(&peer, frame).await {
                     fatal = Some(Box::new(e));
                     break;
                 }
             }
         }
     }
-    finish_connection(pump, live, fatal).await
+    finish_connection(transport, peer, registry, live, fatal).await
 }
 
-/// Drain every live session and close the transport, then report the first
-/// fatal error the loop recorded. Split out so the loop body stays small.
+/// Stop the live sessions, close the transport, and report the first fatal
+/// error the loop recorded.
 async fn finish_connection(
-    pump: AcpDuplexPump,
+    transport: AcpTransport,
+    peer: AcpPeer,
+    mut registry: SessionRegistry,
     live: HashMap<SessionId, AcpSessionParts>,
     fatal: Option<Box<dyn Error>>,
 ) -> Result<(), Box<dyn Error>> {
-    for (_, parts) in live {
+    for (sid, parts) in live {
+        registry.close(sid).await;
         shutdown_parts(parts).await;
     }
-    pump.close().await;
+    drop(registry);
+    drop(peer);
+    transport.close().await;
     match fatal {
         Some(e) => Err(e),
         None => Ok(()),
@@ -210,18 +217,18 @@ fn delete_target_is_live(live: &HashMap<SessionId, AcpSessionParts>, request: &A
 /// session the client never prompted so nothing is left on disk. A close that
 /// names a session this connection does not host is refused, not ignored.
 async fn close_named_session(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     registry: &mut SessionRegistry,
     live: &mut HashMap<SessionId, AcpSessionParts>,
     catalog: &SessionCatalog,
     request: &AcpRequest,
 ) -> Result<(), Box<dyn Error>> {
-    let Some(params) = decode_request::<CloseSessionRequest>(pump, request).await? else {
+    let Some(params) = decode_request::<CloseSessionRequest>(peer, request).await? else {
         return Ok(());
     };
     let Some(sid) = SessionId::from_display_string(&params.session_id) else {
         reply_err(
-            pump,
+            peer,
             request,
             AcpErrorCode::InvalidParams,
             "bad session id".into(),
@@ -231,7 +238,7 @@ async fn close_named_session(
     };
     let Some(parts) = live.remove(&sid) else {
         reply_err(
-            pump,
+            peer,
             request,
             AcpErrorCode::ResourceNotFound,
             format!("no live session {sid}"),
@@ -239,11 +246,11 @@ async fn close_named_session(
         .await?;
         return Ok(());
     };
-    registry.close(sid);
+    registry.close(sid).await;
     shutdown_parts(parts).await;
     catalog.reclaim_if_unprompted(sid);
     let response = AcpResponse::ok(request.id.clone(), serde_json::json!({}));
-    send_acp_frame(pump, &response).await?;
+    send_acp_frame(peer, &response).await?;
     Ok(())
 }
 
@@ -251,7 +258,7 @@ async fn close_named_session(
 /// fresh session's id, parts, and server, or None when a build step replied an
 /// error and the connection should keep serving. A send failure is fatal.
 async fn open_new_session(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     req: &AcpRequest,
     project: Option<&str>,
     model_override: Option<&str>,
@@ -260,7 +267,7 @@ async fn open_new_session(
     let workspace = match workspace_for(req, project) {
         Ok(workspace) => workspace,
         Err(message) => {
-            reply_err(pump, req, AcpErrorCode::InvalidParams, message).await?;
+            reply_err(peer, req, AcpErrorCode::InvalidParams, message).await?;
             return Ok(None);
         }
     };
@@ -268,14 +275,14 @@ async fn open_new_session(
     let client_mcp = match client_servers(req) {
         Ok(servers) => servers,
         Err(message) => {
-            reply_err(pump, req, AcpErrorCode::InvalidParams, message).await?;
+            reply_err(peer, req, AcpErrorCode::InvalidParams, message).await?;
             return Ok(None);
         }
     };
     let parts = match build_acp_session(workspace, model_override, client_fs, client_mcp) {
         Ok(parts) => parts,
         Err(e) => {
-            reply_err(pump, req, AcpErrorCode::InternalError, format!("{e}")).await?;
+            reply_err(peer, req, AcpErrorCode::InternalError, format!("{e}")).await?;
             return Ok(None);
         }
     };
@@ -284,13 +291,14 @@ async fn open_new_session(
     // Answer through the same binding the server will use, so the id and modes
     // the client receives are the ones the running session drives.
     let reply = parts.adapter.handle(req).await;
-    send_acp_frame(pump, &reply).await?;
+    send_acp_frame(peer, &reply).await?;
     // Give the client its command palette the moment the session opens (the
     // service path does this in its idle dispatch; the CLI builds the session
     // itself, so it must push the command list here). A failed push tears the
     // half-built session down rather than leaking its runner, lease, and
     // child tasks.
-    if let Err(e) = server.push_available_commands(pump).await {
+    let mut opening = SessionTransport::unbound(peer.clone());
+    if let Err(e) = server.push_available_commands(&mut opening).await {
         shutdown_parts(parts).await;
         return Err(Box::new(e));
     }
@@ -303,7 +311,7 @@ async fn open_new_session(
 /// refused with an error reply. A replay that fails on the wire tears the
 /// half-built session down and is fatal, as it was on the single-session loop.
 async fn open_load_session(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     frame: &InboundFrame,
     project: Option<&str>,
     model_override: Option<&str>,
@@ -313,14 +321,14 @@ async fn open_load_session(
     let InboundFrame::Request(request) = frame else {
         return Ok(None);
     };
-    let Some((sid, params)) = match_load_target(pump, request).await? else {
+    let Some((sid, params)) = match_load_target(peer, request).await? else {
         return Ok(None);
     };
     let root = session_log_root();
     let lease = match acquire_load_lock(sid, &root).await {
         Ok(lease) => lease,
         Err(message) => {
-            reply_err(pump, request, AcpErrorCode::InternalError, message).await?;
+            reply_err(peer, request, AcpErrorCode::InternalError, message).await?;
             return Ok(None);
         }
     };
@@ -333,7 +341,7 @@ async fn open_load_session(
         Ok(servers) => servers,
         Err(message) => {
             drop(lease);
-            reply_err(pump, request, AcpErrorCode::InvalidParams, message).await?;
+            reply_err(peer, request, AcpErrorCode::InvalidParams, message).await?;
             return Ok(None);
         }
     };
@@ -354,7 +362,7 @@ async fn open_load_session(
             Ok(resumed) => resumed.assembled,
             Err(e) => {
                 drop(lease);
-                reply_err(pump, request, AcpErrorCode::InternalError, format!("{e}")).await?;
+                reply_err(peer, request, AcpErrorCode::InternalError, format!("{e}")).await?;
                 return Ok(None);
             }
         }
@@ -375,16 +383,17 @@ async fn open_load_session(
     // reply it waits on. A resume binds the same way but replays nothing, so it
     // replies at once. A failed replay tears the session down and ends the
     // connection rather than leaving a half-built session live.
+    let mut opening = SessionTransport::unbound(peer.clone());
     if replay {
-        if let Err(e) = server.handle_load(pump, request).await {
+        if let Err(e) = server.handle_load(&mut opening, request).await {
             shutdown_parts(parts).await;
             return Err(Box::new(e));
         }
     } else {
         let response = AcpResponse::ok(request.id.clone(), serde_json::json!({}));
-        send_acp_frame(pump, &response).await?;
+        send_acp_frame(peer, &response).await?;
     }
-    if let Err(e) = server.push_available_commands(pump).await {
+    if let Err(e) = server.push_available_commands(&mut opening).await {
         shutdown_parts(parts).await;
         return Err(Box::new(e));
     }
@@ -397,7 +406,7 @@ async fn open_load_session(
 /// yet; an unknown id has neither). An invalid request is answered with an
 /// error and reports None so the connection keeps serving.
 async fn match_load_target(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     request: &AcpRequest,
 ) -> Result<Option<(SessionId, LoadSessionRequest)>, Box<dyn Error>> {
     let params: LoadSessionRequest = match request.params.as_ref() {
@@ -405,7 +414,7 @@ async fn match_load_target(
             Ok(p) => p,
             Err(e) => {
                 reply_err(
-                    pump,
+                    peer,
                     request,
                     AcpErrorCode::InvalidParams,
                     format!("bad params: {e}"),
@@ -416,7 +425,7 @@ async fn match_load_target(
         },
         None => {
             reply_err(
-                pump,
+                peer,
                 request,
                 AcpErrorCode::InvalidParams,
                 "missing params".to_string(),
@@ -427,7 +436,7 @@ async fn match_load_target(
     };
     let Some(sid) = SessionId::from_display_string(&params.session_id) else {
         reply_err(
-            pump,
+            peer,
             request,
             AcpErrorCode::InvalidParams,
             "bad session id".to_string(),
@@ -438,7 +447,7 @@ async fn match_load_target(
     let dir = session_dir(&session_log_root(), sid);
     if !dir.join(LOG_FILE).exists() && !dir.join(LOCK_FILE).exists() {
         reply_err(
-            pump,
+            peer,
             request,
             AcpErrorCode::ResourceNotFound,
             format!("no session log for {sid}"),
@@ -496,13 +505,13 @@ pub(crate) fn fs_bridge(
 
 /// Reply an error to a request. A send failure is fatal to the connection.
 pub(crate) async fn reply_err(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     request: &AcpRequest,
     code: AcpErrorCode,
     message: String,
 ) -> Result<(), Box<dyn Error>> {
     let response = AcpResponse::err(request.id.clone(), code, message);
-    send_acp_frame(pump, &response).await
+    send_acp_frame(peer, &response).await
 }
 
 /// Dispatch one attach request: a load replays a stored session on a fresh or
@@ -512,7 +521,7 @@ pub(crate) async fn reply_err(
 // alternative is a bag struct that only this one call site would ever read.
 #[allow(clippy::too_many_arguments)]
 async fn attach_session(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     registry: &mut SessionRegistry,
     live: &mut HashMap<SessionId, AcpSessionParts>,
     frame: InboundFrame,
@@ -534,24 +543,24 @@ async fn attach_session(
                 && registry.contains(id)
             {
                 if replay {
-                    registry.route_frame(pump, frame).await?;
+                    registry.route_frame(peer, frame).await?;
                 } else {
                     let response = AcpResponse::ok(request_id, serde_json::json!({}));
-                    send_acp_frame(pump, &response).await?;
+                    send_acp_frame(peer, &response).await?;
                 }
                 return Ok(());
             }
             if let Some((id, parts, server)) =
-                open_load_session(pump, &frame, project, model_override, features, replay).await?
+                open_load_session(peer, &frame, project, model_override, features, replay).await?
             {
                 live.insert(id, parts);
-                registry.register(server);
+                registry.register(server, peer.clone());
             }
         }
         "session/fork" => {
-            if let Some((id, parts, server)) = open_fork_session(pump, &frame, features).await? {
+            if let Some((id, parts, server)) = open_fork_session(peer, &frame, features).await? {
                 live.insert(id, parts);
-                registry.register(server);
+                registry.register(server, peer.clone());
             }
         }
         _ => {}
@@ -561,7 +570,7 @@ async fn attach_session(
 
 /// Decode a request's params as T, or reply invalid params and report None.
 pub(crate) async fn decode_request<T: DeserializeOwned>(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     request: &AcpRequest,
 ) -> Result<Option<T>, Box<dyn Error>> {
     match request
@@ -572,7 +581,7 @@ pub(crate) async fn decode_request<T: DeserializeOwned>(
         Some(params) => Ok(Some(params)),
         None => {
             reply_err(
-                pump,
+                peer,
                 request,
                 AcpErrorCode::InvalidParams,
                 "bad params".into(),
@@ -639,11 +648,11 @@ fn request_session(frame: &InboundFrame) -> Option<SessionId> {
 
 /// Write one reply frame to the client.
 pub(crate) async fn send_acp_frame(
-    pump: &mut AcpDuplexPump,
+    peer: &AcpPeer,
     response: &AcpResponse,
 ) -> Result<(), Box<dyn Error>> {
     let frame = encode(response)?;
-    pump.send_frame(frame).await?;
+    peer.send_frame(frame).await?;
     Ok(())
 }
 

@@ -7,8 +7,8 @@
 use super::AcpServer;
 use super::elicitation::ElicitationOutcome;
 use super::subagent_stream::FeedItem;
-use crate::acp::pump::AcpDuplexPump;
-use crate::acp::pump::InboundFrame;
+use crate::acp::transport::InboundFrame;
+use crate::acp::transport::SessionTransport;
 use crate::consent::{
     CompletedConsent, RawConsentChoice, deny_delegated_ask, prepare_delegated_ask,
     publish_delegated_response,
@@ -26,10 +26,12 @@ use houyicoder_protocol::acp_wire::{
 };
 use houyicoder_protocol::error::ErrorCategory;
 use houyicoder_protocol::error::ProtocolError;
+use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::run::ApprovalScope;
 use houyicoder_protocol::frontend::run::DelegationSource;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+use tokio::sync::oneshot;
 
 /// The most child updates one ask may flush ahead of itself. A busy stream
 /// loses the rest of the burst to the live loop instead of holding the card.
@@ -38,7 +40,7 @@ const CHILD_FLUSH_LIMIT: usize = 64;
 impl AcpServer {
     /// Allocate a fresh reverse-request id for a mid-turn permission ask. The
     /// id comes from the connection-wide counter so it is unique across every
-    /// session sharing the pump, letting a response route to the session that
+    /// session sharing the peer, letting a response route to the session that
     /// asked. Distinct from any event seq so the two correlation axes never
     /// collide.
     pub(super) fn next_request_id(&mut self) -> i64 {
@@ -50,7 +52,7 @@ impl AcpServer {
     /// turn ends cancelled and resume is skipped.
     pub(super) async fn ask_permissions(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         approvals: Vec<ApprovalRequest>,
         delegation: Option<DelegationSource>,
     ) -> Result<Option<Vec<ApprovalDecision>>, ProtocolError> {
@@ -63,7 +65,7 @@ impl AcpServer {
     /// asking session; the verdict still routes by reverse-request id.
     pub(super) async fn ask_permissions_within(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         approvals: Vec<ApprovalRequest>,
         delegation: Option<DelegationSource>,
         envelope: Option<SessionId>,
@@ -125,7 +127,7 @@ impl AcpServer {
     /// is the child's id for a routed child ask.
     async fn ask_card(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         approval: &ApprovalRequest,
         delegation: Option<DelegationSource>,
         record: bool,
@@ -144,7 +146,10 @@ impl AcpServer {
         let params_value = serde_json::to_value(&params)
             .map_err(|e| ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false))?;
         let ask = AcpRequest::new(ask_id, "session/request_permission", params_value);
-        self.send_typed(io, &ask).await?;
+        // Register the waiter before the card goes out: a client that answers
+        // as soon as it reads the frame can beat this task's next poll, and a
+        // response with no registered slot is dropped rather than held.
+        let response = io.send_expect(encode(&ask)?, ask_id).await?;
         // The card is on the durable trail from the moment the client
         // received it: an ask abandoned or cancelled at the client records
         // no verdict, and the audit must still hold the question rather
@@ -154,7 +159,7 @@ impl AcpServer {
         }
         // A cancel that arrives while the card is up ends the turn
         // without a verdict: the remaining asks are not sent.
-        let Some(resp) = self.wait_for_reverse_response(io, ask_id).await? else {
+        let Some(resp) = self.wait_for_reverse_response(io, ask_id, response).await? else {
             return Ok(None);
         };
         let resp_value = match resp {
@@ -209,7 +214,7 @@ impl AcpServer {
     /// Send the child updates the bus already delivered, so a client that is
     /// about to receive a child-addressed ask has the thread announcement
     /// first. Bounded, because a busy stream must not hold the ask open.
-    async fn flush_child_feed(&mut self, io: &mut AcpDuplexPump) -> Result<(), ProtocolError> {
+    async fn flush_child_feed(&mut self, io: &mut SessionTransport) -> Result<(), ProtocolError> {
         let mut pending = Vec::new();
         if let Some(feed) = self.subagent.as_mut() {
             while pending.len() < CHILD_FLUSH_LIMIT {
@@ -234,7 +239,7 @@ impl AcpServer {
     /// between what the ask promised and what the session holds.
     async fn push_consent_notices(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         notices: &[String],
     ) -> Result<(), ProtocolError> {
         for notice in notices {
@@ -251,17 +256,17 @@ impl AcpServer {
 
     /// Wait for the response to one reverse request. Returns None when a
     /// session/cancel notification arrived first: the turn ends cancelled and
-    /// the ask keeps no verdict. The response is matched by its correlation
-    /// id through the pump's waiter table, so a reply meant for another ask
-    /// stays pending instead of deciding this one. An unparseable line is
+    /// the ask keeps no verdict. The caller registers the waiter before it
+    /// sends the frame, so a reply that arrives before this loop first polls
+    /// is already held and still decides the ask. An unparseable line is
     /// answered with a parse error and the wait continues; any other frame
     /// while the ask is up is a protocol violation.
     pub(super) async fn wait_for_reverse_response(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         ask_id: i64,
+        mut response: oneshot::Receiver<AcpResponse>,
     ) -> Result<Option<AcpResponse>, ProtocolError> {
-        let mut response = io.expect_response(ask_id);
         loop {
             // biased: the verdict wins over a concurrent EOF. A client that
             // answers and closes immediately makes both the oneshot and
@@ -313,12 +318,19 @@ impl AcpServer {
                             AcpErrorCode::ParseError,
                             "frame did not parse as a request, response, or notification",
                         );
-                        self.send_response(io, &resp).await?;
+                        if let Err(e) = self.send_response(io, &resp).await {
+                            io.forget_response(ask_id);
+                            return Err(e);
+                        }
                     }
                     Some(other) => {
-                        self.route_turn_frame(io, &other).await?;
+                        if let Err(e) = self.route_turn_frame(io, &other).await {
+                            io.forget_response(ask_id);
+                            return Err(e);
+                        }
                     }
                     None => {
+                        io.forget_response(ask_id);
                         return Err(ProtocolError::new(
                             ErrorCategory::Unavailable,
                             "client closed mid-permission",
@@ -336,7 +348,7 @@ impl AcpServer {
     /// child resumes instead of hanging on a response that will not come.
     pub(super) async fn route_child_permission(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         msg: BusMessage,
     ) -> Result<(), ProtocolError> {
         let Some(ask) = prepare_delegated_ask(&self.runner, msg) else {

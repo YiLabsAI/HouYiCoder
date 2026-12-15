@@ -51,8 +51,8 @@ use houyicoder_service::acp::adapter::SessionView;
 use houyicoder_service::acp::adapter::model_options;
 use houyicoder_service::acp::adapter::session_config_options;
 use houyicoder_service::acp::adapter::session_modes;
-use houyicoder_service::acp::pump::spawn_pump;
 use houyicoder_service::acp::server::AcpServer;
+use houyicoder_service::acp::transport::spawn_transport;
 use houyicoder_service::lifecycle::SessionLeaseStore;
 use houyicoder_service::turn_events::TurnEvents;
 use houyicoder_session::SessionStore;
@@ -186,16 +186,15 @@ async fn serve_inner() {
             .with_session_facts(facts),
     );
 
-    // Drive the server over the real stdio pipe. The pump reads stdin on its
-    // own thread and flushes each outbound frame as the server produces it,
+    // Drive the server over the real stdio pipe. The transport reads stdin on
+    // its own thread and flushes each outbound frame as the server produces it,
     // so a client that waits for a reply before sending the next request
     // never deadlocks.
-    let mut pump = spawn_pump(BufReader::new(stdin()), stdout());
+    let transport = spawn_transport(BufReader::new(stdin()), stdout());
     let server = AcpServer::new(adapter, runner, gate, session)
         .with_events(stream)
         .with_model_options(models);
-    drop(server.serve(&mut pump).await);
-    pump.close().await;
+    drop(server.serve(transport).await);
 }
 
 /// Serve as a minimal ACP child: answer the handshake, stream one chunk, and

@@ -4,7 +4,7 @@
 //! capability keeps the permission card, which already carries the questions.
 
 use super::AcpServer;
-use crate::acp::pump::AcpDuplexPump;
+use crate::acp::transport::SessionTransport;
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::ApprovalRequest;
 use houyicoder_protocol::acp_wire::{
@@ -13,6 +13,7 @@ use houyicoder_protocol::acp_wire::{
 };
 use houyicoder_protocol::error::ErrorCategory;
 use houyicoder_protocol::error::ProtocolError;
+use houyicoder_protocol::framing::encode;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -42,7 +43,7 @@ impl AcpServer {
     /// routed child ask.
     pub(super) async fn ask_elicitation(
         &mut self,
-        io: &mut AcpDuplexPump,
+        io: &mut SessionTransport,
         approval: &ApprovalRequest,
         envelope: Option<SessionId>,
     ) -> Result<ElicitationOutcome, ProtocolError> {
@@ -61,12 +62,14 @@ impl AcpServer {
         let params = serde_json::to_value(&request)
             .map_err(|e| ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false))?;
         let ask = AcpRequest::new(ask_id, ELICITATION_CREATE, params);
-        self.send_typed(io, &ask).await?;
+        // Register the waiter before the form goes out so an answer that
+        // arrives before this task polls again is held, not dropped.
+        let response = io.send_expect(encode(&ask)?, ask_id).await?;
         // The question is on the durable trail from the moment the client
         // received it, the same as a permission card, so an abandoned ask
         // still records what was asked.
         self.consent().record_card(approval).await;
-        let Some(resp) = self.wait_for_reverse_response(io, ask_id).await? else {
+        let Some(resp) = self.wait_for_reverse_response(io, ask_id, response).await? else {
             return Ok(ElicitationOutcome::Cancelled);
         };
         let value = match resp {

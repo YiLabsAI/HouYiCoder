@@ -97,8 +97,8 @@ fn spawn(forms: bool, session: SessionId) -> Harness {
         .with_client_elicitation(forms);
     let (client, server_rx) = mpsc::channel::<String>(256);
     let (server_tx, frames) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let handle = tokio::spawn(async move { srv.serve(&mut io).await });
+    let io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { srv.serve(io).await });
     Harness {
         handle,
         client,

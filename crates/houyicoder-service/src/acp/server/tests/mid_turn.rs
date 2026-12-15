@@ -1,18 +1,19 @@
-//! A second session opened, and a cross-session steer issued, while a turn is
-//! live on another session. The turn owns the pump, so the connection must
-//! answer the newcomer busy and ignore a steer for a session it is not
-//! running, rather than ending the connection or contaminating the live run.
+//! Frames a live turn cannot serve for its own session, and a cross-session
+//! steer issued while that turn runs. The turn owns the session's inbound
+//! mailbox, so a request for the same session is answered busy, and a steer
+//! for another session is ignored, rather than ending the connection or
+//! contaminating the live run.
 
 use super::*;
 use crate::acp::server::ConnectionState;
 
-/// A client opening a second session while a turn runs names a request the
-/// live turn cannot serve, since the turn owns the pump. It is answered busy
-/// and the connection survives; the running turn still completes. This is the
-/// multi-session case: a naive fail-closed would end the whole connection and
-/// lose every session on it.
+/// A load for the session whose turn is live names a request the turn cannot
+/// serve, since the turn owns the session's inbound mailbox. It is answered
+/// busy and the connection survives; the running turn still completes. A new
+/// session never reaches this path: the dispatch loop builds it beside the
+/// running session.
 #[tokio::test]
-async fn test_new_during_run_busy() {
+async fn test_load_during_run_busy() {
     let session = SessionId::new();
     let (runner, entered, release_tx) = blocking_runner();
     let (handle, tx, mut rx) = spawn_server(runner, session);
@@ -23,7 +24,11 @@ async fn test_new_during_run_busy() {
         .expect("run entered the blocking tool");
     send(
         &tx,
-        &AcpRequest::new(7, "session/new", json!({ "cwd": "/tmp" })),
+        &AcpRequest::new(
+            7,
+            "session/load",
+            json!({ "sessionId": session.to_string(), "cwd": "/tmp" }),
+        ),
     )
     .await;
     let error = recv_acp_error(&mut rx).await;

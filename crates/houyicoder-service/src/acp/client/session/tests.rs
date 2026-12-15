@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use super::super::transcript::TranscriptFold;
 use super::*;
-use crate::acp::pump::from_line_channels;
+use crate::acp::transport::from_line_channels;
 use houyicoder_api::launcher::{
     LauncherChild, LauncherExit, ProcessLauncher, SpawnError, SpawnPolicy, SpawnRequest, StdioPipes,
 };
@@ -35,9 +35,9 @@ fn channel_session() -> (
 ) {
     let (client_tx, server_rx) = mpsc::channel::<String>(16);
     let (server_tx, client_rx) = mpsc::channel::<String>(16);
-    let pump = from_line_channels(server_rx, server_tx);
+    let transport = from_line_channels(server_rx, server_tx);
     (
-        AcpChildSession::from_pump(pump).with_graces(TEST_GRACE, TEST_GRACE),
+        AcpChildSession::from_transport(transport).with_graces(TEST_GRACE, TEST_GRACE),
         client_tx,
         client_rx,
     )
@@ -83,12 +83,13 @@ async fn test_next_request_id_increments() {
 }
 
 #[tokio::test]
-async fn test_await_response_delivers() {
+async fn test_wait_for_response_delivers() {
     let (mut session, tx, _rx) = channel_session();
     let resp = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
     let id = session.next_request_id();
+    let waiter = session.transport.expect_response(id);
     let task = tokio::spawn(async move {
-        let val = session.await_response(id).await.unwrap();
+        let val = session.wait_for_response(waiter).await.unwrap();
         assert_eq!(val["ok"], serde_json::json!(true));
     });
     tx.send(format!("{resp}\n")).await.unwrap();
@@ -99,12 +100,13 @@ async fn test_await_response_delivers() {
 /// through the waiter, because the channel end does not drop a response the
 /// waiter table already holds.
 #[tokio::test]
-async fn test_await_response_after_eof() {
+async fn test_wait_response_after_eof() {
     let (mut session, tx, _rx) = channel_session();
     let resp = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
     let id = session.next_request_id();
+    let waiter = session.transport.expect_response(id);
     let task = tokio::spawn(async move {
-        let val = session.await_response(id).await.unwrap();
+        let val = session.wait_for_response(waiter).await.unwrap();
         assert_eq!(val["ok"], serde_json::json!(true));
     });
     // Deliver the response and close the channel, so the reader ends before
@@ -117,12 +119,13 @@ async fn test_await_response_after_eof() {
 /// A reader that ends before the response arrives fails the wait instead of
 /// hanging, because no later frame can answer it.
 #[tokio::test]
-async fn test_await_response_eof_errors() {
+async fn test_wait_response_eof_errors() {
     let (mut session, tx, _rx) = channel_session();
     let id = session.next_request_id();
+    let waiter = session.transport.expect_response(id);
     drop(tx);
     let err = session
-        .await_response(id)
+        .wait_for_response(waiter)
         .await
         .expect_err("a closed reader cannot answer");
     assert!(format!("{err}").contains("closed"), "{err}");
@@ -237,7 +240,8 @@ async fn test_handshake_bad_init() {
 async fn test_handshake_refuses_request() {
     let (mut session, tx, mut rx) = channel_session();
     let req_id = session.next_request_id();
-    let task = tokio::spawn(async move { session.await_response(req_id).await });
+    let waiter = session.transport.expect_response(req_id);
+    let task = tokio::spawn(async move { session.wait_for_response(waiter).await });
     let req = r#"{"jsonrpc":"2.0","id":"h-1","method":"fs/read_text_file","params":{}}"#;
     tx.send(format!("{req}\n")).await.unwrap();
     let reply = rx.recv().await.expect("error response sent");

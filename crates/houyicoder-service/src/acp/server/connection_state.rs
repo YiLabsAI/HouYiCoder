@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 /// The counter and live count behind one ACP connection. A reverse-request id
-/// must be unique across every session that shares one pump, so a response
+/// must be unique across every session that shares one peer, so a response
 /// routes to the session that asked; one counter per connection allocates
 /// them. The live-session count lets a session decide whether a frame that
 /// names no session is unambiguous: a bare cancel or steer belongs to the

@@ -25,8 +25,8 @@ use houyicoder_protocol::frontend::{FrontendRequest, SessionId as FrontendSessio
 use houyicoder_protocol::handshake::Hello;
 use houyicoder_provider::FakeProvider;
 use houyicoder_service::acp::adapter::AcpAdapter;
-use houyicoder_service::acp::pump::from_line_channels;
 use houyicoder_service::acp::server::AcpServer;
+use houyicoder_service::acp::transport::from_line_channels;
 use houyicoder_service::lifecycle::SessionLeaseStore;
 use houyicoder_service::server::{FrameCarrier, Server};
 use houyicoder_session::SessionStore;
@@ -97,14 +97,14 @@ async fn frontend_turn_stop_reason(runner: Arc<Runner>, session: SessionId) -> S
 async fn acp_turn_stop_reason(runner: Arc<Runner>, session: SessionId) -> String {
     let (client_tx, server_rx) = tokio_mpsc::channel::<String>(256);
     let (server_tx, client_rx) = tokio_mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
+    let io = from_line_channels(server_rx, server_tx);
     let adapter = Arc::new(AcpAdapter::new(
         AcpxCapabilities::default(),
         1,
         SessionLeaseStore::new(),
     ));
     let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
-    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+    let handle = tokio::spawn(async move { server.serve(io).await });
 
     let tx = client_tx;
     let mut rx = client_rx;
