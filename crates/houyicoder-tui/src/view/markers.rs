@@ -265,9 +265,12 @@ pub(crate) fn result_body_rows(
     // char or an unexpected control sequence at the pane edge can push the
     // cursor past the last column and wrap or scroll. 10 is the proven safe
     // margin (5 was too tight: a single width-2 char at the boundary still
-    // overflowed). Floor at 10 so a very narrow pane still wraps rather than
-    // producing zero-width rows.
-    let avail = usize::from(width).saturating_sub(10).max(10);
+    // The result gutter is 5 columns: the prefix " ⎿ " and the continuation
+    // indent "    ". Floor at 1 so a very narrow pane still wraps.
+    const RESULT_GUTTER_WIDTH: usize = 5;
+    let avail = usize::from(width)
+        .saturating_sub(RESULT_GUTTER_WIDTH)
+        .max(1);
     // Soft-wrap each logical line so a long stdout / read-content line shows
     // its full content across rows (an old renderer truncated
     // stdout to the pane edge — a limitation that lost the line tail; wrapping

@@ -116,7 +116,7 @@ pub(crate) fn tool_user_facing_name<'a>(tool: &'a str, input: &Value) -> &'a str
             }
         }
         "multiedit" => "Update",
-"task_output" => "TaskOutput",
+        "task_output" => "TaskOutput",
         "send_message" => "SendMessage",
         "task_list" => "TaskList",
         "task_stop" => "TaskStop",
@@ -139,25 +139,21 @@ fn short_task_ref(raw: &str) -> &str {
     }
 }
 
-/// Truncate a shell command for the chip display: collapse newlines to
-/// spaces (a tool-call chip is a one-line summary, not a full-command
-/// render), then cap at 160 chars with an ellipsis. Collapses multi-line
-/// inputs and truncates with nowrap so the chip stays one line.
+/// Collapse a multi-line tool-call argument into a single line for the chip
+/// display. A safety cap of 4096 characters prevents a pathological paste
+/// from allocating an enormous string; the render layer truncates to the
+/// terminal width dynamically.
 pub(crate) fn truncate_call_arg(s: &str) -> String {
-    const MAX_CHARS: usize = 160;
+    const SAFETY_CAP: usize = 4096;
     let collapsed: String = s
         .split('\n')
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let ellipsis = detect_glyph_set().ellipsis();
-    if collapsed.chars().count() > MAX_CHARS {
-        let kept: String = collapsed
-            .chars()
-            .take(MAX_CHARS - ellipsis.chars().count())
-            .collect();
-        format!("{kept}{ellipsis}")
+    if collapsed.chars().count() > SAFETY_CAP {
+        let kept: String = collapsed.chars().take(SAFETY_CAP).collect();
+        kept
     } else {
         collapsed
     }
@@ -225,18 +221,18 @@ fn grep_summary(output: &Value) -> Option<String> {
 /// Edit-result summary line in the canonical shape: "Added N line[s]"
 /// joined with ", " to "[R|r]emoved M line[s]" — capital R only when there
 /// Flatten a child-summary preview into a single-line fold-group label:
-/// newlines become spaces, and the text truncates to fit a terminal row
-/// (~80 chars) with an ellipsis. The full multiline content shows on
-/// Ctrl+O expand; this is just the collapsed one-liner.
+/// Collapse a sub-agent summary to a single line for the folded header. A
+/// safety cap of 1024 characters prevents a pathological paste; the render
+/// layer truncates to the terminal width dynamically.
 pub(crate) fn fold_summary(s: &str) -> String {
+    const SAFETY_CAP: usize = 1024;
     let flat: String = s.replace(['\n', '\r'], " ");
     let chars: Vec<char> = flat.chars().collect();
-    if chars.len() <= 80 {
+    if chars.len() <= SAFETY_CAP {
         flat.trim().to_string()
     } else {
-        let ellipsis = detect_glyph_set().ellipsis();
-        let t: String = chars.iter().take(80 - ellipsis.chars().count()).collect();
-        format!("{}{ellipsis}", t.trim_end())
+        let t: String = chars.iter().take(SAFETY_CAP).collect();
+        t.trim_end().to_string()
     }
 }
 

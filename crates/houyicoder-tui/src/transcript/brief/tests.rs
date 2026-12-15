@@ -422,11 +422,12 @@ fn test_truncate_filters_empty_lines() {
 }
 
 #[test]
-fn test_truncate_caps_160_chars() {
+fn test_truncate_keeps_long_input() {
     let long = "x".repeat(200);
     let brief = truncate_call_arg(&long);
-    assert!(brief.ends_with(detect_glyph_set().ellipsis()));
-    assert!(brief.chars().count() <= 161); // 160 + ellipsis
+    // The safety cap is 4096, so 200 chars pass through whole.
+    assert_eq!(brief.chars().count(), 200);
+    assert!(!brief.ends_with(detect_glyph_set().ellipsis()));
 }
 
 #[test]
@@ -537,4 +538,18 @@ fn test_task_stop_summary() {
         result_summary("task_stop", &stopped),
         Some("Stopped abc12345".into())
     );
+}
+
+#[test]
+fn test_truncate_safety_cap() {
+    let huge = "x".repeat(5000);
+    let brief = truncate_call_arg(&huge);
+    assert_eq!(brief.chars().count(), 4096);
+}
+
+#[test]
+fn test_fold_summary_cap() {
+    let huge = "y".repeat(2000);
+    let summary = fold_summary(&huge);
+    assert_eq!(summary.chars().count(), 1024);
 }

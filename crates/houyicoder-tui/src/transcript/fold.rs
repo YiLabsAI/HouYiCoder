@@ -383,7 +383,7 @@ fn git_operation_from_call(
 
 /// Cap on the ⎿ $ <command> hint so a 200-line bash heredoc does not dump
 /// into the collapsed summary (a max-hint-chars cap).
-const HINT_CAP: usize = 300;
+const HINT_CAP: usize = 1024;
 
 /// Extract a # label comment the model wrote for the human (a
 /// bash-comment-label extraction). Returns the trimmed label text, or None when the
