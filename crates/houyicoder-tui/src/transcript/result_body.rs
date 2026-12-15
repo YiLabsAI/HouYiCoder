@@ -178,6 +178,12 @@ fn raw_body(tool_name: &str, output: &str) -> String {
         let bytes = v.get(BLOCK_BYTES_KEY).and_then(|b| b.as_u64()).unwrap_or(0);
         return format!("wrote {path} ({bytes} bytes)");
     }
+    if let Some(body) = text_field(&v, "output") {
+        return body;
+    }
+    if let Some(body) = text_field(&v, "summary") {
+        return body;
+    }
     value_brief(&v)
 }
 
@@ -414,6 +420,15 @@ pub(crate) fn count_diff_lines(diff: &str) -> (u32, u32) {
         }
     }
     (added, removed)
+}
+
+/// Extract a non-empty string field from a JSON value, for tool results
+/// whose body is a human-readable field rather than raw JSON.
+fn text_field(v: &Value, field: &str) -> Option<String> {
+    v.get(field)
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
 }
 
 #[cfg(test)]

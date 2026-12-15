@@ -85,22 +85,23 @@ fn test_search_pulls_query() {
 #[test]
 fn test_unrecognized_tool_preserves_keys() {
     let input = serde_json::json!({ "b": 2, "a": 1, "c": 3 });
-    let inv = tool_invocation("WebFetch", &input);
-    // serde preserve_order keeps insertion order so a user-authored
-    // settings file round-trips without key reshuffling.
+    let inv = tool_invocation("SomeExternalTool", &input);
+    // serde preserve_order is enabled in this crate, so insertion order is
+    // kept for objects. The canonical_json fallback returns the input as-is.
     assert_eq!(inv, r#"{"b":2,"a":1,"c":3}"#);
 }
 
 #[test]
 fn test_known_tool_missing_field() {
     let input = serde_json::json!({ "path": "x" });
+    // A known tool with its scalar field absent returns empty, not JSON.
     let inv = tool_invocation("bash", &input);
-    assert_eq!(inv, r#"{"path":"x"}"#);
+    assert_eq!(inv, "");
 }
 
 #[test]
-fn test_null_input_yields_null() {
-    assert_eq!(tool_invocation("bash", &Value::Null), "null");
+fn test_null_input_yields_empty() {
+    assert_eq!(tool_invocation("bash", &Value::Null), "");
 }
 
 // I3: never truncated — a 300-char command and a large unknown-tool JSON
@@ -157,8 +158,87 @@ fn test_known_tools_render_scalar() {
         );
         assert!(!inv.contains('{'), "{tool}: must not fall through to JSON");
     }
-    // Unknown tools fall back to canonical JSON (non-empty, deterministic).
-    let inv = tool_invocation("WebFetch", &serde_json::json!({ "url": "https://a" }));
-    assert!(inv.contains("url"));
+    // WebFetch now extracts the url field, not JSON.
+    let inv = tool_invocation("webfetch", &serde_json::json!({ "url": "https://a" }));
+    assert_eq!(inv, "https://a");
+    // Task tools extract their key field.
+    let inv = tool_invocation("task_output", &serde_json::json!({ "task_id": "abc-123" }));
+    assert_eq!(inv, "abc-123");
+    // send_message joins to and message.
+    let inv = tool_invocation(
+        "send_message",
+        &serde_json::json!({ "to": "agent-1", "message": "go" }),
+    );
+    assert_eq!(inv, "agent-1: go");
+}
+
+#[test]
+fn test_task_and_worktree_tools() {
+    assert_eq!(
+        tool_invocation("task_output", &serde_json::json!({ "task_id": "t1" })),
+        "t1"
+    );
+    assert_eq!(
+        tool_invocation("task_stop", &serde_json::json!({ "task_id": "t2" })),
+        "t2"
+    );
+    assert_eq!(tool_invocation("task_list", &Value::Null), "");
+    assert_eq!(
+        tool_invocation("enter_worktree", &serde_json::json!({ "name": "feature" })),
+        "feature"
+    );
+    assert_eq!(
+        tool_invocation(
+            "exit_worktree",
+            &serde_json::json!({ "action": "keep", "name": "feature" })
+        ),
+        "keep feature"
+    );
+    assert_eq!(
+        tool_invocation(
+            "conversation_search",
+            &serde_json::json!({ "query": "deploy" })
+        ),
+        "deploy"
+    );
+    assert_eq!(
+        tool_invocation(
+            "lsp",
+            &serde_json::json!({ "operation": "hover", "filePath": "a.rs", "line": 1, "character": 2 })
+        ),
+        "hover:a.rs:1:2"
+    );
+    assert_eq!(
+        tool_invocation(
+            "skill",
+            &serde_json::json!({ "skill": "review", "args": "deep" })
+        ),
+        "review deep"
+    );
+    // skill with no args returns just the skill name.
+    assert_eq!(
+        tool_invocation("skill", &serde_json::json!({ "skill": "review" })),
+        "review"
+    );
+    // enter_worktree with no name falls back to path.
+    assert_eq!(
+        tool_invocation("enter_worktree", &serde_json::json!({ "path": "/tmp/wt" })),
+        "/tmp/wt"
+    );
+    // exit_worktree with action only.
+    assert_eq!(
+        tool_invocation("exit_worktree", &serde_json::json!({ "action": "keep" })),
+        "keep"
+    );
+    // exit_worktree with path fallback.
+    assert_eq!(
+        tool_invocation(
+            "exit_worktree",
+            &serde_json::json!({ "action": "remove", "path": "/tmp/wt" })
+        ),
+        "remove /tmp/wt"
+    );
+    // conversation_search with no query falls back to JSON.
+    let inv = tool_invocation("conversation_search", &serde_json::json!({ "results": 3 }));
     assert!(!inv.is_empty());
 }

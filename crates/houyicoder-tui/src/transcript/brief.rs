@@ -116,10 +116,15 @@ pub(crate) fn tool_user_facing_name<'a>(tool: &'a str, input: &Value) -> &'a str
             }
         }
         "multiedit" => "Update",
-        "task_output" => "Task output",
-        "send_message" => "Message agent",
-        "task_stop" => "Stop task",
-        "task_list" => "List tasks",
+"task_output" => "TaskOutput",
+        "send_message" => "SendMessage",
+        "task_list" => "TaskList",
+        "task_stop" => "TaskStop",
+        "enter_worktree" => "EnterWorktree",
+        "exit_worktree" => "ExitWorktree",
+        "conversation_search" => "SearchHistory",
+        "lsp" => "Lsp",
+        "WebFetch" | "webfetch" => "WebFetch",
         _ => tool,
     }
 }
@@ -428,8 +433,68 @@ fn raw_result_summary(tool: &str, output: &Value) -> Option<String> {
                 None
             }
         }
+        "task_output" => task_output_summary(output),
+        "send_message" => send_message_summary(output),
+        "task_list" => task_list_summary(output),
+        "task_stop" => task_stop_summary(output),
         _ => None,
     }
+}
+
+/// The first 8 chars of a task id, for a compact chip display.
+fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+fn task_output_summary(output: &Value) -> Option<String> {
+    let status = output.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    let body = output
+        .get("output")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| output.get("summary").and_then(|v| v.as_str()))
+        .filter(|s| !s.is_empty());
+    Some(match body {
+        Some(text) => text.lines().next().unwrap_or(status).to_string(),
+        None => status.to_string(),
+    })
+}
+
+fn send_message_summary(output: &Value) -> Option<String> {
+    let task_id = output.get("task_id").and_then(|v| v.as_str()).unwrap_or("");
+    let delivered = output
+        .get("delivered")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let short = short_id(task_id);
+    Some(if delivered {
+        format!("Delivered to {short}")
+    } else {
+        format!("Resumed {short}")
+    })
+}
+
+fn task_list_summary(output: &Value) -> Option<String> {
+    let tasks = output.get("tasks").and_then(|v| v.as_array());
+    Some(match tasks {
+        Some(arr) if arr.is_empty() => "No delegated tasks".to_string(),
+        Some(arr) => format!("{} delegated task(s)", arr.len()),
+        None => "No delegated tasks".to_string(),
+    })
+}
+
+fn task_stop_summary(output: &Value) -> Option<String> {
+    let stopped = output
+        .get("stopped")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let task_id = output.get("task_id").and_then(|v| v.as_str()).unwrap_or("");
+    let short = short_id(task_id);
+    Some(if stopped {
+        format!("Stopped {short}")
+    } else {
+        format!("Already ended ({short})")
+    })
 }
 
 #[cfg(test)]
