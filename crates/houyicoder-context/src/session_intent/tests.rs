@@ -143,11 +143,32 @@ fn test_prompt_strips_metadata_wraps() {
 /// the title: the text after its opening tag is block content, not prose.
 #[test]
 fn test_prompt_drops_oversized_metadata() {
-    let body = "x".repeat(5000);
+    let body = "x".repeat(super::MAX_METADATA_BLOCK_CHARS);
     let whole = format!("<ide_selection>{body}</ide_selection>");
     assert_eq!(prompt_intent(&whole), None);
     let with_words = format!("fix the build <ide_selection>{body}");
     assert_eq!(prompt_intent(&with_words).as_deref(), Some("fix the build"));
+}
+
+/// An inlined attachment arrives as one wrapped block ahead of the user's
+/// question, and the block is larger than the prose it precedes.
+#[test]
+fn test_prompt_skips_attached_file() {
+    let body = "x".repeat(6_000);
+    let wrapper = format!(
+        "<attached-file name=\"hello.rs\">\n\
+         The text between the markers is the content attached to this turn, \
+         provided as reference material.\n\
+         === attached-file content ===\n{body}\n=== attached-file content ===\n\
+         </attached-file>"
+    );
+    assert_eq!(prompt_intent(&wrapper), None);
+    let with_words = format!("{wrapper} 帮我看下这个函数");
+    assert_eq!(
+        prompt_intent(&with_words).as_deref(),
+        Some("帮我看下这个函数"),
+        "the attached file is reference data, not the task"
+    );
 }
 
 /// A paste full of angle brackets says nothing, and deciding that must not

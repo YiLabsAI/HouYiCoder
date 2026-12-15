@@ -226,7 +226,9 @@ fn framed_embedded(label: &str, body: &str, truncated: bool) -> String {
 
 /// Build the framing around a body. The label is escaped, bounded, and
 /// stripped of the frame marker, so neither a path nor an embedded uri can
-/// close the attribute, crowd out the body, or end the frame early.
+/// close the attribute, crowd out the body, or end the frame early. The body
+/// gets the same treatment for the close tag: a file that contains one would
+/// otherwise end the frame at its first line.
 fn frame(label: &str, body: &str, cut: &str) -> String {
     let mut safe_label: String = label
         .chars()
@@ -245,7 +247,9 @@ fn frame(label: &str, body: &str, cut: &str) -> String {
     // suffices and keeps the rewrite deterministic across runs.
     let marker = "=== attached-file content ===";
     let safe_label = safe_label.replace(marker, "=== attached-file content (literal) ===");
-    let body = body.replace(marker, "=== attached-file content (literal) ===");
+    let body = body
+        .replace(marker, "=== attached-file content (literal) ===")
+        .replace("</attached-file>", "<\\/attached-file>");
     format!(
         "\n\n<attached-file name=\"{safe_label}\">\n\
          The text between the markers is the content attached to this turn, \

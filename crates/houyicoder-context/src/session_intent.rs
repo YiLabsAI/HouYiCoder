@@ -4,9 +4,10 @@
 //! One policy decides what the descriptor records, so every reader agrees on
 //! a session's subject. Greetings, bare acknowledgments, bare continuations,
 //! and frontend commands are not task statements and never become a title.
-//! Editor metadata is stripped from the input rather than making the whole
-//! input untitled, and a leading slash alone does not mark a command: a
-//! pasted path such as /Users/me/src/main.rs is a real subject and stays.
+//! Editor and harness metadata is stripped from the input rather than making
+//! the whole input untitled, and a leading slash alone does not mark a
+//! command: a pasted path such as /Users/me/src/main.rs is a real subject and
+//! stays.
 
 use crate::descriptor::{NameSource, PromptCoverage, PromptRecord, SessionDescriptor};
 use crate::event::SessionEvent;
@@ -25,8 +26,9 @@ const MAX_RAW_CHARS: usize = 64 * 1024;
 /// Longest metadata block kept whole, in characters. The bound is also where
 /// the search for its close tag stops: a longer block is emitted by the same
 /// editor and still is not prose, so the text from its opening tag on is
-/// treated as block content and does not become a title.
-const MAX_METADATA_BLOCK_CHARS: usize = 4096;
+/// treated as block content and does not become a title. It sits above the
+/// attachment byte ceiling so an inlined file arrives inside one block.
+const MAX_METADATA_BLOCK_CHARS: usize = 16 * 1024;
 
 /// Longest tag name read before deciding the family. Every metadata family
 /// name is shorter; a longer run of name characters still matches by prefix,
@@ -266,7 +268,7 @@ fn names_command(text: &str) -> bool {
 /// keeping the prose around them. A message can carry the editor context
 /// before the user's own words, or a hook note after them, and the words are
 /// the subject either way. Only a block whose tag belongs to the metadata
-/// families is dropped: a task that mentions a tag, such as a generic bound
+/// families is dropped: a tag outside those families, such as a generic bound
 /// that fails to compile or an HTML snippet the user asked about, stays. An
 /// opening tag of those families whose close lies past the bound ends the
 /// text, because the block continues rather than returning to prose.
@@ -336,7 +338,13 @@ fn scan_metadata_block(text: &str) -> MetadataScan {
 }
 
 fn is_metadata_tag(name: &str) -> bool {
-    const FAMILIES: [&str; 4] = ["ide_", "system-reminder", "command-name", "local-command"];
+    const FAMILIES: [&str; 5] = [
+        "ide_",
+        "system-reminder",
+        "command-name",
+        "local-command",
+        "attached-file",
+    ];
     FAMILIES.iter().any(|family| name.starts_with(family))
 }
 
