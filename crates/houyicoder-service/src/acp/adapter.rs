@@ -144,13 +144,29 @@ pub fn session_config_options(runner: &Runner, models: &[String]) -> Vec<Session
 /// or the "default" sentinel when it follows the resolution chain. Choosing a
 /// value binds it to the runner so the next completion serves that effort.
 fn thought_level_option(runner: &Runner) -> SessionConfigOption {
-    let levels = [
+    // The model's ladder, or the full set when it carries none. A model with
+    // no ladder applies no effort at all, but the full set is the legacy
+    // choice list and dropping it would remove picks clients already hold.
+    let static_levels = [
         EffortLevel::Low,
         EffortLevel::Medium,
         EffortLevel::High,
         EffortLevel::XHigh,
         EffortLevel::Max,
     ];
+    // Filtering the full set keeps the canonical order, and an active pick the
+    // ladder no longer carries stays listed so the reported current value
+    // names an option the client can see.
+    let offered = runner.effort_levels();
+    let active = runner.active_effort();
+    let levels: Vec<EffortLevel> = static_levels
+        .iter()
+        .copied()
+        .filter(|e| match &offered {
+            Some(offered) => offered.contains(e) || Some(*e) == active,
+            None => true,
+        })
+        .collect();
     let mut options: Vec<SessionConfigSelectOption> = levels
         .iter()
         .map(|e| SessionConfigSelectOption {
@@ -344,11 +360,13 @@ impl AcpAdapter {
             protocol_version: self.protocol_version,
             agent_capabilities: AgentCapabilities {
                 load_session: self.load_session.unwrap_or(self.caps.detach),
-                // The engine run takes plain text today, so the agent tells
-                // the client at handshake that image, audio, and embedded
-                // context are not accepted; a stock client then withholds
-                // them, and one that sends them anyway gets a named error.
-                prompt_capabilities: PromptCapabilities::default(),
+                // The engine inlines an embedded text block, so the handshake
+                // says so before a client decides what to send. Image and
+                // audio stay false: the engine run cannot decode either.
+                prompt_capabilities: PromptCapabilities {
+                    embedded_context: true,
+                    ..Default::default()
+                },
                 // The connection answers these lifecycle methods, so the
                 // handshake tells the client they exist before it asks.
                 session_capabilities: SessionCapabilities {

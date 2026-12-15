@@ -116,3 +116,114 @@ async fn test_bare_compact_ends_turn() {
     drop(tx);
     handle.await.expect("join").expect("clean close");
 }
+
+/// A reasoning level the active model's ladder does not carry is refused
+/// while the client can still see it, rather than clamped silently, and a
+/// level it does carry binds.
+#[tokio::test]
+async fn test_effort_not_offered_rejected() {
+    let session = SessionId::new();
+    let runner = Arc::new(Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("ok")),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "deepseek-v4".into(),
+            instructions: "test".into(),
+            max_turns: 5,
+            ..RunnerConfig::default()
+        },
+    ));
+    let adapter = Arc::new(AcpAdapter::new(
+        AcpxCapabilities::default(),
+        1,
+        SessionLeaseStore::new(),
+    ));
+    let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
+    let (tx, server_rx) = mpsc::channel::<String>(64);
+    let (server_tx, mut rx) = mpsc::channel::<String>(64);
+    let mut io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+
+    let medium = json!({
+        "sessionId": session.to_string(),
+        "configId": "thought_level",
+        "value": "medium",
+    });
+    send(
+        &tx,
+        &AcpRequest::new(1, "session/set_config_option", medium),
+    )
+    .await;
+    let mut reply = recv(&mut rx).await;
+    while !reply.contains(r#""code":-32602"#) {
+        reply = recv(&mut rx).await;
+    }
+    assert!(reply.contains("not offered by deepseek-v4"), "{reply}");
+
+    let max = json!({
+        "sessionId": session.to_string(),
+        "configId": "thought_level",
+        "value": "max",
+    });
+    send(&tx, &AcpRequest::new(2, "session/set_config_option", max)).await;
+    let mut ok = recv(&mut rx).await;
+    while !ok.contains(r#""configOptions""#) {
+        ok = recv(&mut rx).await;
+    }
+    assert!(ok.contains(r#""currentValue":"max""#), "{ok}");
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// The config pane advertises an active pick outside the model's ladder as the
+/// current value, so selecting that same value must be accepted rather than
+/// rejected as unoffered.
+#[tokio::test]
+async fn test_active_effort_accepted() {
+    let session = SessionId::new();
+    let runner = Arc::new(Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("ok")),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "deepseek-v4".into(),
+            instructions: "test".into(),
+            max_turns: 5,
+            ..RunnerConfig::default()
+        },
+    ));
+    runner.set_effort(Some(EffortLevel::Medium));
+    let adapter = Arc::new(AcpAdapter::new(
+        AcpxCapabilities::default(),
+        1,
+        SessionLeaseStore::new(),
+    ));
+    let server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session);
+    let (tx, server_rx) = mpsc::channel::<String>(64);
+    let (server_tx, mut rx) = mpsc::channel::<String>(64);
+    let mut io = from_line_channels(server_rx, server_tx);
+    let handle = tokio::spawn(async move { server.serve(&mut io).await });
+
+    let medium = json!({
+        "sessionId": session.to_string(),
+        "configId": "thought_level",
+        "value": "medium",
+    });
+    send(
+        &tx,
+        &AcpRequest::new(1, "session/set_config_option", medium),
+    )
+    .await;
+    let mut reply = recv(&mut rx).await;
+    while !reply.contains(r#""configOptions""#) {
+        assert!(
+            !reply.contains(r#""code":-32602"#),
+            "the active pick must not be refused: {reply}"
+        );
+        reply = recv(&mut rx).await;
+    }
+    assert!(reply.contains(r#""currentValue":"medium""#), "{reply}");
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}

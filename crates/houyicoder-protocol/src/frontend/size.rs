@@ -127,6 +127,12 @@ fn content_block_bytes(block: &ContentBlock) -> usize {
         ContentBlock::ResourceLink { uri, name } => {
             uri.len() + name.as_ref().map(|n| n.len()).unwrap_or(0)
         }
+        ContentBlock::Resource { resource } => {
+            resource.uri.len()
+                + resource.text.as_ref().map_or(0, String::len)
+                + resource.blob.as_ref().map_or(0, String::len)
+                + resource.mime_type.as_ref().map_or(0, String::len)
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use crate::frontend::memory::{
     MemoryOperation,
 };
 use crate::frontend::queue::QueuedInput;
+use crate::frontend::run::EmbeddedResource;
 use crate::frontend::session_update::{
     AvailableCommand, AvailableCommandInput, ConfigOptionUpdate, CurrentModeUpdate, PlanEntry,
     PlanEntryPriority, PlanEntryStatus, SessionInfoUpdate, ToolCallId, ToolCallLocation,
@@ -316,6 +317,37 @@ fn test_resource_link_block_measured() {
         name: Some("x".into()),
     };
     assert_eq!(content_block_bytes(&block), "file:///x".len() + "x".len());
+}
+
+/// An embedded resource's body is what the agent inlines into the prompt, so
+/// the body, uri, and media type all count toward the resident window.
+#[test]
+fn test_embedded_resource_block_measured() {
+    let block = ContentBlock::Resource {
+        resource: EmbeddedResource {
+            uri: "untitled:plan".into(),
+            text: Some("hello".into()),
+            blob: None,
+            mime_type: Some("text/plain".into()),
+        },
+    };
+    assert_eq!(
+        content_block_bytes(&block),
+        "untitled:plan".len() + "hello".len() + "text/plain".len()
+    );
+
+    let binary = ContentBlock::Resource {
+        resource: EmbeddedResource {
+            uri: "file:///x.png".into(),
+            text: None,
+            blob: Some("AAAA".into()),
+            mime_type: None,
+        },
+    };
+    assert_eq!(
+        content_block_bytes(&binary),
+        "file:///x.png".len() + "AAAA".len()
+    );
 }
 
 /// A notification's parameters are JSON the producer chose, so the walk

@@ -8,7 +8,8 @@ use std::sync::atomic::Ordering;
 use houyicoder_protocol::frontend::model::{ModelChoice, SpeedMode};
 use houyicoder_protocol::llm::EffortLevel;
 
-use super::effort::{ModelCatalogResolver, resolve_applied_effort};
+use super::effort::{ModelCatalogResolver, effort_levels_for, resolve_applied_effort};
+use super::model_window::dialect_effort_levels;
 use super::{InferenceConfig, RequestInferenceConfig};
 use crate::agent::Runner;
 
@@ -58,6 +59,19 @@ impl Runner {
             .ok()
             .unwrap_or_default();
         resolve_applied_effort(&model, effort, self.catalog_resolver.as_deref())
+    }
+
+    /// The reasoning levels to offer for the active model, honoring the
+    /// catalog's per-model list. None when the model's dialect carries no
+    /// ladder at all (unknown family, or a family that predates reasoning
+    /// effort), which the caller reports by offering its static set rather
+    /// than an empty select.
+    pub fn effort_levels(&self) -> Option<Vec<EffortLevel>> {
+        let model = self.active_model();
+        if dialect_effort_levels(&model).is_empty() {
+            return None;
+        }
+        Some(effort_levels_for(&model, self.catalog_resolver.as_deref()))
     }
 
     /// Frozen per-request view of the inference config with resolved

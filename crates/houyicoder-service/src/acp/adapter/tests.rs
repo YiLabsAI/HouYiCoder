@@ -78,6 +78,21 @@ fn test_initialize_advertises_agent_info() {
 }
 
 #[test]
+fn test_initialize_prompt_capabilities() {
+    let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
+    let resp = block_on(adapter.handle(&req("initialize", 5)));
+    match resp {
+        AcpResponse::Result { result, .. } => {
+            let caps = &result["agentCapabilities"]["promptCapabilities"];
+            assert_eq!(caps["embeddedContext"], true, "{caps}");
+            assert_eq!(caps["image"], false, "{caps}");
+            assert_eq!(caps["audio"], false, "{caps}");
+        }
+        AcpResponse::Error { .. } => panic!("initialize must succeed"),
+    }
+}
+
+#[test]
 fn test_initialize_auth_with_terminal() {
     let adapter = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new());
     let mut request = req("initialize", 5);
@@ -947,4 +962,61 @@ fn test_delete_refuses_live_session() {
     )));
     ok_result(released);
     assert!(!dir.exists(), "the released session is removed");
+}
+
+/// The reasoning ladder offered to a client follows the active model's
+/// dialect, so a level the model cannot speak is not offered and a level it
+/// can is.
+#[test]
+fn test_thought_levels_follow_model() {
+    let runner = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("x")) as Arc<dyn ModelProvider>,
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "deepseek-v4".into(),
+            ..RunnerConfig::default()
+        },
+    );
+    let options = session_config_options(&runner, &[]);
+    let level = options
+        .iter()
+        .find(|o| o.id == "thought_level")
+        .expect("the reasoning option is present");
+    let SessionConfigKind::Select { options, .. } = &level.kind else {
+        panic!("the reasoning option is a select");
+    };
+    let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+    assert_eq!(values, vec!["default", "low", "high", "max"]);
+}
+
+/// A pick outside the model's ladder stays listed, so the current value names
+/// an option the client can see rather than one it cannot select.
+#[test]
+fn test_active_effort_stays_listed() {
+    let runner = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("x")) as Arc<dyn ModelProvider>,
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "deepseek-v4".into(),
+            ..RunnerConfig::default()
+        },
+    );
+    runner.set_effort(Some(EffortLevel::Medium));
+    let options = session_config_options(&runner, &[]);
+    let level = options
+        .iter()
+        .find(|o| o.id == "thought_level")
+        .expect("the reasoning option is present");
+    let SessionConfigKind::Select {
+        current_value,
+        options,
+    } = &level.kind
+    else {
+        panic!("the reasoning option is a select");
+    };
+    let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+    assert_eq!(values, vec!["default", "low", "medium", "high", "max"]);
+    assert_eq!(current_value, "medium");
 }

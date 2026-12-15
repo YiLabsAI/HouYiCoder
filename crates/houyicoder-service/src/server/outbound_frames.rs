@@ -258,6 +258,18 @@ impl Server {
             .await
     }
 
+    /// Answer a request with an error payload. The serve loop keeps running:
+    /// only a carrier failure ends the session.
+    pub(super) async fn refuse_request(
+        &mut self,
+        io: &mut FrameCarrier,
+        req_id: RequestId,
+        err: ProtocolError,
+    ) -> Result<(), ProtocolError> {
+        self.send_response(io, req_id, ResponsePayload::Error(err))
+            .await
+    }
+
     /// Encode a typed server frame and push it through the carrier. The
     /// encoder enforces the protocol's per-message bound, so an over-bound frame
     /// is refused before any carrier sees it and the caller reports a local

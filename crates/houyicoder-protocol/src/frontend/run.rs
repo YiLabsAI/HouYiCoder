@@ -34,9 +34,9 @@ pub enum StopReason {
 /// ({"type":"text","text":"..."}) so the cross-decode fixture passes. Text
 /// carries the string; Image carries base64 data plus its mime type (not a
 /// URL + alt text). The mime_type field renames to mimeType on the wire to
-/// match the base agent protocol ImageContent (camelCase); the enum-level
-/// snake_case applies to variant tags (text / image / resource_link), and
-/// the field rename overrides it for this one camelCase field.
+/// match the base agent protocol content block (camelCase); the enum-level
+/// snake_case applies to variant tags (text / image / resource_link /
+/// resource), and the field renames override it for the camelCase fields.
 /// non_exhaustive so an Audio or future block lands without reworking
 /// every match.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,13 +52,38 @@ pub enum ContentBlock {
         mime_type: String,
     },
     /// A referenced resource a client attached (an IDE @file, a linked
-    /// document). The agent does not inline it today; the server rejects it
-    /// with a named error rather than failing to deserialize the block.
+    /// document). The server inlines a local text file under the read rules
+    /// and refuses any other scheme by name.
     ResourceLink {
         uri: String,
         #[serde(default)]
         name: Option<String>,
     },
+    /// Text the client embedded in the prompt rather than pointing at. The
+    /// server frames it as untrusted material under the same token cap; a
+    /// block with no text body is refused by name.
+    Resource {
+        resource: EmbeddedResource,
+    },
+}
+
+/// The contents of an embedded resource: its origin uri plus either text or
+/// a base64 blob, matching the base protocol resource block. When a block
+/// carries both, the text is the body and the blob is not read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmbeddedResource {
+    /// The uri the client attributes the content to. It is a label on the
+    /// wire, not a path the server reopens.
+    pub uri: String,
+    /// The text body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The base64 body of a binary resource.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<String>,
+    /// The media type of the body.
+    #[serde(rename = "mimeType", default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
 }
 
 /// A wire approval request: the tool call id, the tool name, and the input

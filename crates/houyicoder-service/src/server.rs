@@ -81,6 +81,7 @@ mod mcp_handler;
 mod memory_handler;
 mod notification_handler;
 mod permission_handler;
+mod prompt_content;
 mod request_router;
 mod status_handler;
 mod worktree_handler;
@@ -596,13 +597,10 @@ impl Server {
         req_id: RequestId,
         content: Vec<ContentBlock>,
     ) -> Result<(), ProtocolError> {
-        let text: String = content
-            .into_iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text),
-                _ => None,
-            })
-            .collect();
+        let text = match prompt_content::join_text(content) {
+            Ok(text) => text,
+            Err(e) => return self.refuse_request(io, req_id, e).await,
+        };
         let mut result = self.drive_run_step(io, text).await?;
         loop {
             self.flush_events(io).await?;

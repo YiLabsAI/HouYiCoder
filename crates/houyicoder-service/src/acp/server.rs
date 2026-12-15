@@ -434,11 +434,11 @@ impl AcpServer {
         }
         self.stream_lossy = false;
         self.completed_calls.clear();
-        // The engine run takes plain text plus, for a text resource link, the
-        // file expanded inline under the sandbox and untrusted framing. A block
-        // the agent cannot turn into input is not silently dropped: the client
-        // is told which block it must not send, and an empty prompt is not fed
-        // to the runner.
+        // The engine run takes plain text plus an inline expansion: a linked
+        // text file through the sandbox, or a block the client embedded. Both
+        // enter under untrusted framing. A block the agent cannot turn into
+        // input is not silently dropped: the client is told which block it
+        // must not send, and an empty prompt is not fed to the runner.
         let sandbox = self.runner.sandbox_session();
         let tokenizer = Tokenizer::new();
         let text = match prompt_text(params.prompt, sandbox.as_deref(), &tokenizer).await {

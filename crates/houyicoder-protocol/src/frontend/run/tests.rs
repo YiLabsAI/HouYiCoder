@@ -144,3 +144,55 @@ fn test_run_error_serializes_exactly() {
         r#"{"category":"provider_exhausted","message":"provider exhausted: timeout"}"#
     );
 }
+
+/// An embedded resource decodes from the base protocol resource block and
+/// re-encodes to the same bytes, text and mime type preserved.
+#[test]
+fn test_embedded_resource_round_trips() {
+    let wire = serde_json::json!({
+        "type": "resource",
+        "resource": {"uri": "untitled:plan", "text": "hello", "mimeType": "text/plain"}
+    });
+    let block: ContentBlock = serde_json::from_value(wire.clone()).expect("decodes");
+    let ContentBlock::Resource { resource } = &block else {
+        panic!("expected a resource block");
+    };
+    assert_eq!(resource.uri, "untitled:plan");
+    assert_eq!(resource.text.as_deref(), Some("hello"));
+    assert_eq!(resource.mime_type.as_deref(), Some("text/plain"));
+    assert_eq!(serde_json::to_value(&block).expect("encodes"), wire);
+}
+
+/// A binary resource round-trips with its blob, and an absent body field is
+/// omitted on re-encode rather than written as null.
+#[test]
+fn test_resource_blob_round_trips() {
+    let wire = serde_json::json!({
+        "type": "resource",
+        "resource": {"uri": "untitled:image", "blob": "AAAA"}
+    });
+    let block: ContentBlock = serde_json::from_value(wire.clone()).expect("decodes");
+    let ContentBlock::Resource { resource } = &block else {
+        panic!("expected a resource block");
+    };
+    assert_eq!(resource.blob.as_deref(), Some("AAAA"));
+    assert_eq!(resource.text, None);
+    assert_eq!(serde_json::to_value(&block).expect("encodes"), wire);
+}
+
+/// A resource carrying no body at all decodes: the shape check is the
+/// server's job, so the wire type stays permissive about which fields arrive.
+#[test]
+fn test_resource_empty_decodes() {
+    let wire = serde_json::json!({
+        "type": "resource",
+        "resource": {"uri": "untitled:empty"}
+    });
+    let block: ContentBlock = serde_json::from_value(wire.clone()).expect("decodes");
+    let ContentBlock::Resource { resource } = &block else {
+        panic!("expected a resource block");
+    };
+    assert_eq!(resource.text, None);
+    assert_eq!(resource.blob, None);
+    assert_eq!(serde_json::to_value(&block).expect("encodes"), wire);
+}

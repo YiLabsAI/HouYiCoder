@@ -322,3 +322,42 @@ impl ModelProvider for DeclaredCapProvider {
         }
     }
 }
+
+/// Lists a per-model effort set, so the ladder the catalog decides wins over
+/// the dialect default.
+struct LevelCatalog(Vec<EffortLevel>);
+impl ModelCatalogResolver for LevelCatalog {
+    fn catalog_effort(&self, _model: &str) -> Option<EffortLevel> {
+        None
+    }
+    fn catalog_effort_levels(&self, _model: &str) -> Option<Vec<EffortLevel>> {
+        Some(self.0.clone())
+    }
+}
+
+/// The effort ladder is the dialect default filtered by the catalog's
+/// per-model list, and a model with no ladder reports none so a caller keeps
+/// its own set.
+#[test]
+fn test_effort_levels_follow_catalog() {
+    let runner = runner_with("deepseek-v4").with_catalog_resolver(Arc::new(LevelCatalog(vec![
+        EffortLevel::Low,
+        EffortLevel::High,
+    ])));
+    assert_eq!(
+        runner.effort_levels(),
+        Some(vec![EffortLevel::Low, EffortLevel::High]),
+        "the catalog decides the ladder"
+    );
+    let plain = runner_with("deepseek-v4");
+    assert_eq!(
+        plain.effort_levels(),
+        Some(vec![EffortLevel::Low, EffortLevel::High, EffortLevel::Max]),
+        "no catalog list keeps the dialect's set"
+    );
+    assert_eq!(
+        runner_with("model-a").effort_levels(),
+        None,
+        "a model with no ladder reports none"
+    );
+}

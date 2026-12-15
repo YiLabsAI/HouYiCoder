@@ -157,7 +157,30 @@ impl AcpServer {
                 // serializes as, so parse it through serde rather than a
                 // second hand-written table that could drift.
                 match serde_json::from_value::<EffortLevel>(Value::String(new_value.clone())) {
-                    Ok(e) => Some(e),
+                    Ok(e) => {
+                        // A level the active model's ladder does not carry
+                        // would be clamped silently at request time, so the
+                        // pick is refused while the client can still see it.
+                        // The active pick is the exception: the config pane
+                        // advertises it as the current value, so rejecting it
+                        // would leave an unselectable option on screen.
+                        if let Some(offered) = self.runner.effort_levels()
+                            && !offered.contains(&e)
+                            && Some(e) != self.runner.active_effort()
+                        {
+                            return self
+                                .reject(
+                                    io,
+                                    req,
+                                    format!(
+                                        "reasoning effort not offered by {}: {new_value}",
+                                        self.runner.active_model()
+                                    ),
+                                )
+                                .await;
+                        }
+                        Some(e)
+                    }
                     Err(_) => {
                         return self
                             .reject(io, req, format!("unknown reasoning effort: {new_value}"))
