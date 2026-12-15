@@ -9,8 +9,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use houyicoder_context::session_class::{
-    LOCK_FILE, PageCursor, SessionLockOutcome, session_dir, session_page, try_session_lock,
+    LOCK_FILE, LOG_FILE, PageCursor, SessionLockOutcome, session_dir, session_page,
+    try_session_lock,
 };
+use houyicoder_context::session_intent::display_title;
 use houyicoder_context::{DescriptorUpdate, NameSource, SessionDescriptorStore, SessionId};
 use houyicoder_memory::FileDescriptorStore;
 use houyicoder_protocol::acp_wire::{
@@ -52,18 +54,24 @@ impl SessionCatalog {
         }
     }
 
-    /// Delete a session the client opened but never prompted, so closing an
-    /// empty session leaves nothing behind. A session with a first prompt or
-    /// any child session keeps its stored history.
+    /// Delete a session the client opened but never used, so closing an empty
+    /// session leaves nothing behind. A session whose history reached the disk
+    /// keeps it, and so does a descriptor that records a prompt or a child:
+    /// a greeting opens no task statement but still writes a log.
     pub fn reclaim_if_unprompted(&self, sid: SessionId) {
-        let Some(descriptor) = self.store.read_descriptor(sid) else {
+        let dir = session_dir(&self.sessions_root, sid);
+        if dir.join(LOG_FILE).exists() {
             return;
-        };
-        if descriptor.first_prompt.is_some() || !descriptor.child_session_ids.is_empty() {
+        }
+        if let Some(descriptor) = self.store.read_descriptor(sid)
+            && (descriptor.first_prompt.is_some()
+                || descriptor.last_prompt.is_some()
+                || !descriptor.child_session_ids.is_empty())
+        {
             return;
         }
         self.store.delete_descriptor(sid);
-        fs::remove_dir_all(session_dir(&self.sessions_root, sid)).ok();
+        fs::remove_dir_all(&dir).ok();
     }
 }
 
@@ -87,6 +95,15 @@ impl AcpAdapter {
             }
         };
         let page = session_page(&catalog.sessions_root, before, LIST_PAGE_LIMIT);
+        // A stored descriptor holds the canonical path, while a client may pass
+        // the path it holds, which can be a symbolic link (on macOS /var for
+        // /private/var). Normalize the request before comparing so a link never
+        // hides every session. A path that cannot be resolved compares as sent.
+        let wanted = params.cwd.as_deref().map(|cwd| {
+            dunce::canonicalize(cwd)
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| cwd.to_string())
+        });
         // A user session always carries a descriptor, so a missing one skips the
         // entry instead of listing it with a blank workspace. The cwd filter
         // drops the sessions of other workspaces.
@@ -95,18 +112,17 @@ impl AcpAdapter {
             .filter(|entry| entry.is_user_session())
             .filter_map(|entry| {
                 let descriptor = entry.descriptor.as_ref()?;
-                if params
-                    .cwd
-                    .as_ref()
-                    .is_some_and(|cwd| &descriptor.cwd != cwd)
-                {
+                if wanted.as_deref().is_some_and(|cwd| descriptor.cwd != cwd) {
                     return None;
                 }
+                let title = display_title(descriptor)
+                    .map(|title| title.text.to_string())
+                    .filter(|title| !title.trim().is_empty());
                 Some(AcpSessionSummary {
                     session_id: entry.sid.to_string(),
                     cwd: descriptor.cwd.clone(),
                     additional_directories: Vec::new(),
-                    title: descriptor.name.clone(),
+                    title,
                     updated_at: None,
                     meta: None,
                 })

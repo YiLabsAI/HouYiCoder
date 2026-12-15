@@ -12,6 +12,8 @@ use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::acp_wire::{AcpRequest, AcpRequestId, JsonRpcVersion};
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 
 fn req(method: &str, id: i64) -> AcpRequest {
     AcpRequest {
@@ -929,12 +931,98 @@ fn write_prompted(root: &Path, sid: SessionId) {
 fn test_reclaim_unprompted_removes() {
     let root = unique_root("reclaim");
     let sid = SessionId::new();
+    let dir = session_dir(&root, sid);
+    fs::create_dir_all(&dir).expect("session dir");
+    fs::write(dir.join(LOCK_FILE), b"").expect("lock file");
+    let catalog = SessionCatalog::from_root(root.clone());
+    catalog.reclaim_if_unprompted(sid);
+    assert!(!dir.exists(), "an unused session leaves nothing behind");
+}
+
+/// A greeting opens no task statement, so the descriptor records no prompt,
+/// yet the conversation is on disk. Closing it must keep the history.
+#[test]
+fn test_reclaim_logged_keeps() {
+    let root = unique_root("keep-log");
+    let sid = SessionId::new();
     write_session(&root, sid, "/ws/a", None);
     let catalog = SessionCatalog::from_root(root.clone());
     catalog.reclaim_if_unprompted(sid);
     assert!(
-        !session_dir(&root, sid).exists(),
-        "an unprompted session leaves nothing behind"
+        session_dir(&root, sid).exists(),
+        "a session with a log keeps it"
+    );
+}
+
+#[test]
+fn test_reclaim_described_keeps() {
+    let root = unique_root("keep-desc");
+    let sid = SessionId::new();
+    let store = FileDescriptorStore::new(root.clone());
+    let mut descriptor = user_descriptor("/ws/a", None);
+    descriptor.first_prompt = Some(PromptRecord {
+        text: "ship it".into(),
+        event_id: EventId::new(),
+    });
+    store
+        .write_descriptor(sid, &descriptor)
+        .expect("write descriptor");
+    let catalog = SessionCatalog::from_root(root.clone());
+    catalog.reclaim_if_unprompted(sid);
+    assert!(
+        session_dir(&root, sid).exists(),
+        "a recorded task statement keeps the session"
+    );
+}
+
+#[test]
+fn test_list_titles_from_prompt() {
+    let root = unique_root("list-title");
+    let sid = SessionId::new();
+    write_prompted(&root, sid);
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "session/list",
+        1,
+        serde_json::json!({ "cwd": "/ws/a" }),
+    )));
+    let parsed: ListSessionsResponse =
+        serde_json::from_value(ok_result(resp)).expect("decode list response");
+    assert_eq!(
+        parsed.sessions[0].title.as_deref(),
+        Some("ship it"),
+        "an unnamed session is titled by its prompt"
+    );
+}
+
+/// A client that holds a symbolic link to the workspace still finds its
+/// sessions, because the request path is resolved before it is compared with
+/// the stored one.
+#[cfg(unix)]
+#[test]
+fn test_list_matches_linked_cwd() {
+    let root = unique_root("list-link");
+    let target = unique_root("list-link-target");
+    fs::create_dir_all(&target).expect("target dir");
+    let link = target.with_extension("link");
+    symlink(&target, &link).expect("session link");
+    let stored = dunce::canonicalize(&target).expect("canonical target");
+    let sid = SessionId::new();
+    write_session(&root, sid, &stored.to_string_lossy(), None);
+    let adapter = catalog_adapter(&root);
+
+    let resp = block_on(adapter.handle(&request(
+        "session/list",
+        1,
+        serde_json::json!({ "cwd": link.to_string_lossy() }),
+    )));
+    let parsed: ListSessionsResponse =
+        serde_json::from_value(ok_result(resp)).expect("decode list response");
+    assert_eq!(
+        parsed.sessions.len(),
+        1,
+        "a linked path resolves to the stored workspace"
     );
 }
 
