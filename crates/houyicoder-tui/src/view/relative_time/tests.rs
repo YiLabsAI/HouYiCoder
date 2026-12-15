@@ -90,3 +90,16 @@ fn test_turn_span_label_rounds() {
     assert_eq!(turn_span_label(1499), "1s");
     assert_eq!(turn_span_label(1500), "2s");
 }
+
+/// Past a minute the label carries into minutes and hours instead of growing
+/// a bare second count without bound.
+#[test]
+fn test_turn_span_label_carries() {
+    assert_eq!(turn_span_label(59_400), "59s");
+    assert_eq!(turn_span_label(59_499), "59s");
+    assert_eq!(turn_span_label(59_500), "1m");
+    assert_eq!(turn_span_label(60_000), "1m");
+    assert_eq!(turn_span_label(85_000), "1m 25s");
+    assert_eq!(turn_span_label(3_600_000), "1h");
+    assert_eq!(turn_span_label(5_073_000), "1h 24m");
+}

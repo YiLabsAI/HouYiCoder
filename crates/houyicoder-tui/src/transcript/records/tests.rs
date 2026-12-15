@@ -568,3 +568,36 @@ fn test_flat_render_skips_blank() {
         format!("  {}  ", detect_glyph_set().result_gutter())
     );
 }
+
+/// A turn that ran tools reports the work it did, not the reasoning alone:
+/// the recorded span covers reasoning plus tool time, so the verb names the
+/// wider span and the summary names the tools.
+#[test]
+fn test_worked_row_names_tools() {
+    let line = TranscriptLine::ThoughtFor {
+        ms: Some(12_000),
+        reasoning: Some("considered the options".into()),
+        tool_summary: Some("ran 3 bash".into()),
+        turn_id: "f1".into(),
+    };
+    assert_eq!(
+        line.thought_row_text(Some(ToggleHint::Expand)),
+        Some(format!(
+            "{} Worked for 12s, ran 3 bash (ctrl+o to expand)",
+            notice_marker()
+        ))
+    );
+    let bare = TranscriptLine::ThoughtFor {
+        ms: None,
+        reasoning: Some("considered the options".into()),
+        tool_summary: Some("ran 1 bash".into()),
+        turn_id: "f1".into(),
+    };
+    assert_eq!(
+        bare.thought_row_text(Some(ToggleHint::Expand)),
+        Some(format!(
+            "{} Worked, ran 1 bash (ctrl+o to expand)",
+            notice_marker()
+        ))
+    );
+}

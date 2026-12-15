@@ -44,14 +44,20 @@ pub(crate) fn summary_span_label(ms: u64) -> String {
 
 /// A turn's span as the transcript's summary row prints it. Below a second the
 /// label is in milliseconds; at or above one it rounds to the nearest whole
-/// second. A one-line record reads at a coarser step than the turn rows'
-/// tenths, and a span below that step states its milliseconds rather than
-/// rounding to a second the turn never took.
+/// second, and a rounded span of a minute or more carries into minutes and
+/// hours. The rounding happens first so the seconds and the carried form agree
+/// about which boundary the span reached. A one-line record reads at a coarser
+/// step than the turn rows' tenths, and a span below that step states its
+/// milliseconds rather than rounding to a second the turn never took.
 pub(crate) fn turn_span_label(ms: u64) -> String {
     if ms < 1000 {
-        format!("{ms}ms")
+        return format!("{ms}ms");
+    }
+    let secs = ms.saturating_add(500) / 1000;
+    if secs < 60 {
+        format!("{secs}s")
     } else {
-        format!("{}s", ms.saturating_add(500) / 1000)
+        format_span_secs(secs)
     }
 }
 

@@ -856,6 +856,7 @@ fn seed_subagent_sessions(sessions_dir: &Path, parent_sid: &str, child_sid: &str
             call_id: "child-call-1".into(),
             output: serde_json::json!({"stdout": "child unique result"}),
             duration_ms: 40,
+            diff: None,
         },
         SessionEvent::RunCompleted {
             ms: Some(200),

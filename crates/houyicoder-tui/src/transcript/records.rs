@@ -448,9 +448,11 @@ impl TranscriptLine {
         else {
             return None;
         };
-        let mut text = match ms {
-            None => "Thought".to_string(),
-            Some(ms) => format!("Thought for {}", turn_span_label(*ms)),
+        let mut text = match (ms, tool_summary.is_some()) {
+            (None, false) => "Thought".to_string(),
+            (Some(ms), false) => format!("Thought for {}", turn_span_label(*ms)),
+            (None, true) => "Worked".to_string(),
+            (Some(ms), true) => format!("Worked for {}", turn_span_label(*ms)),
         };
         if let Some(summary) = tool_summary {
             text.push_str(", ");
