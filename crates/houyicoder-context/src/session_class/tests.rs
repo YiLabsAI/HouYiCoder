@@ -611,3 +611,49 @@ fn test_lock_absent_without_dir() {
         "a missing session directory reads as absent, not as an unreadable lock"
     );
 }
+
+/// The walk stops when the visitor returns Break.
+#[test]
+fn test_walk_stops_on_break() {
+    let root = temp_root("walk-break");
+    for _ in 0..4 {
+        write_session(
+            &root,
+            SessionId::new(),
+            true,
+            Some(SessionProvenance::Fresh),
+        );
+    }
+    let mut count = 0;
+    walk_recent_user_sessions(&root, 10, |_entry| {
+        count += 1;
+        if count >= 2 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(count, 2, "the walk stops when Break is returned");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// The walk respects the max_entries limit.
+#[test]
+fn test_walk_respects_limit() {
+    let root = temp_root("walk-limit");
+    for _ in 0..4 {
+        write_session(
+            &root,
+            SessionId::new(),
+            true,
+            Some(SessionProvenance::Fresh),
+        );
+    }
+    let mut count = 0;
+    walk_recent_user_sessions(&root, 2, |_| {
+        count += 1;
+        ControlFlow::Continue(())
+    });
+    assert_eq!(count, 2, "the limit bounds the walk");
+    fs::remove_dir_all(&root).unwrap();
+}

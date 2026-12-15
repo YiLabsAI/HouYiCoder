@@ -22,6 +22,7 @@ use houyicoder_platform::host::fs::tighten_owner_only;
 use crate::{SessionDescriptor, SessionEvent, SessionId, SessionLogEntry, SessionProvenance};
 use fs::File;
 use std::cmp::Reverse;
+use std::ops::ControlFlow;
 
 /// The event log a session's directory holds.
 pub const LOG_FILE: &str = "log.jsonl";
@@ -261,19 +262,40 @@ pub fn scan_sessions(root: &Path) -> Vec<SessionEntry> {
 /// cut to size, and only a caller whose own output is bounded by the same limit
 /// may ask for one. A limit of zero asks for none of them.
 pub fn recent_user_sessions(root: &Path, limit: usize) -> Vec<SessionEntry> {
+    let mut out = Vec::new();
+    walk_recent_user_sessions(root, limit, |entry| {
+        out.push(entry);
+        ControlFlow::Continue(())
+    });
+    out
+}
+
+/// Walk the store's user sessions newest-active first, calling visit for
+/// each one until max_entries user sessions have been visited or visit
+/// returns Break. A limit of zero visits none.
+pub fn walk_recent_user_sessions(
+    root: &Path,
+    max_entries: usize,
+    mut visit: impl FnMut(SessionEntry) -> ControlFlow<()>,
+) {
+    if max_entries == 0 {
+        return;
+    }
     let mut candidates = candidates(root);
     candidates.sort_by_key(|candidate| Reverse(candidate.last_active));
-    let mut out = Vec::new();
+    let mut seen = 0;
     for candidate in candidates {
-        if out.len() >= limit {
+        if seen >= max_entries {
             break;
         }
         let entry = candidate.classified();
         if entry.is_user_session() {
-            out.push(entry);
+            seen += 1;
+            if visit(entry).is_break() {
+                break;
+            }
         }
     }
-    out
 }
 
 /// Where a paged walk continues: one session and when it was last active.

@@ -248,6 +248,14 @@ pub fn display_title(descriptor: &SessionDescriptor) -> Option<SessionTitle<'_>>
     })
 }
 
+/// Whether a session's record states no task: the display title is absent
+/// (no user name, no prompt) and the coverage is Complete (every event was
+/// observed). Unknown or Partial coverage means the absence may be a scan
+/// gap, not a genuine lack of task.
+pub fn lacks_task(descriptor: &SessionDescriptor) -> bool {
+    display_title(descriptor).is_none() && descriptor.prompt_coverage == PromptCoverage::Complete
+}
+
 fn stated(record: Option<&PromptRecord>) -> Option<&PromptRecord> {
     record.filter(|record| !record.text.trim().is_empty())
 }

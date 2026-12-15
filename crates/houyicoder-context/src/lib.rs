@@ -53,6 +53,7 @@ pub use descriptor::{
 /// session_class -- it is one domain subject with its own rule, not a
 /// mechanical file split.
 pub mod session_intent;
+pub use session_intent::lacks_task;
 
 /// What a directory in the sessions root is and where a session's files live,
 /// answered once for every reader of the store. Public as a namespace rather
@@ -60,6 +61,7 @@ pub mod session_intent;
 /// name, not a mechanical file split, and a reader reaching for it should read
 /// the module that holds the rule.
 pub mod session_class;
+pub use session_class::walk_recent_user_sessions;
 
 /// The compaction plan types (Disposition, TurnGroup, CheckpointManifest,
 /// ContextSnapshot).

@@ -1,7 +1,8 @@
 //! Tests for this module.
 
 use super::{
-    TitleSource, apply_prompt, apply_prompt_backfill, display_title, prompt_intent, stated_input,
+    TitleSource, apply_prompt, apply_prompt_backfill, display_title, lacks_task, prompt_intent,
+    stated_input,
 };
 use crate::descriptor::{
     NameSource, PromptCoverage, PromptRecord, SessionDescriptor, SessionProvenance,
@@ -442,4 +443,28 @@ fn test_backfill_leaves_name() {
     apply_prompt_backfill(&mut d, Some(record("task")), None, PromptCoverage::Partial);
     assert_eq!(d.name.as_deref(), Some("my session"));
     assert_eq!(d.name_source, NameSource::User);
+}
+
+/// A session with no title and complete coverage states no task.
+#[test]
+fn test_lacks_task_when_complete() {
+    let d = fresh();
+    assert!(lacks_task(&d), "no title and complete = no task");
+}
+
+/// A session with a prompt states a task regardless of coverage.
+#[test]
+fn test_lacks_task_with_prompt() {
+    let mut d = fresh();
+    apply_prompt(&mut d, record("fix the bug"));
+    assert!(!lacks_task(&d), "a prompt means a task exists");
+}
+
+/// A session with unknown coverage does not state no task, because the
+/// absence may be a scan gap rather than a genuine lack of content.
+#[test]
+fn test_lacks_task_unknown_coverage() {
+    let mut d = fresh();
+    d.prompt_coverage = PromptCoverage::Unknown;
+    assert!(!lacks_task(&d), "unknown coverage is not a confirmed lack");
 }
