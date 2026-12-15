@@ -12,6 +12,7 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 DEVNULL = subprocess.DEVNULL
@@ -43,6 +44,18 @@ def send(proc, obj):
 
 def recv(proc):
     return proc.stdout.readline().strip()
+
+
+def isolated_env(base_env, sessions_dir):
+    """Copy the base environment and redirect the sessions directory.
+
+    The config directory is preserved so the benchmark reads the user's
+    model credentials; only the sessions root is isolated so benchmark
+    runs do not pollute the user's real session store.
+    """
+    env = dict(base_env)
+    env["HOUYICODER_SESSIONS_DIR"] = str(sessions_dir)
+    return env
 
 
 def handshake(proc):
@@ -124,15 +137,24 @@ def bench_handshake(name, cmd, n=10, env=None):
 STUB_SCRIPT = '[[{"type":"text","text":"hi"}]]'
 
 
-def bench_protocol(argv, n=10):
+def bench_protocol(argv, n=10, env=None):
     """Time the first streamed delta, then a cancel that lands while the run
     is still active. argv is the full command line of the server process."""
     first = []
     for _ in range(n):
         # The real binary answers through its canned response script, so the
         # measurement covers the wire path without a network call.
-        env = {**os.environ, "HOUYICODER_TEST_STUB_RESPONSE_SCRIPT": STUB_SCRIPT}
-        env.pop("HOUYICODER_TEST_STUB_DELAY_MS", None)
+        base = {
+            **os.environ,
+            **(env or {}),
+            "HOUYICODER_TEST_STUB_RESPONSE_SCRIPT": STUB_SCRIPT,
+        }
+        merged = (
+            isolated_env(base, env["HOUYICODER_SESSIONS_DIR"])
+            if env and "HOUYICODER_SESSIONS_DIR" in env
+            else base
+        )
+        merged.pop("HOUYICODER_TEST_STUB_DELAY_MS", None)
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
@@ -140,7 +162,7 @@ def bench_protocol(argv, n=10):
             stderr=DEVNULL,
             text=True,
             bufsize=1,
-            env=env,
+            env=merged,
         )
         try:
             sid = handshake(proc)
@@ -167,11 +189,17 @@ def bench_protocol(argv, n=10):
     for _ in range(n):
         # The delay holds the first delta, so the run is still active when
         # the cancel arrives; without it the run answers before the cancel.
-        env = {
+        base = {
             **os.environ,
+            **(env or {}),
             "HOUYICODER_TEST_STUB_RESPONSE_SCRIPT": STUB_SCRIPT,
             "HOUYICODER_TEST_STUB_DELAY_MS": "3000",
         }
+        merged = (
+            isolated_env(base, env["HOUYICODER_SESSIONS_DIR"])
+            if env and "HOUYICODER_SESSIONS_DIR" in env
+            else base
+        )
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
@@ -179,7 +207,7 @@ def bench_protocol(argv, n=10):
             stderr=DEVNULL,
             text=True,
             bufsize=1,
-            env=env,
+            env=merged,
         )
         try:
             sid = handshake(proc)
@@ -216,7 +244,7 @@ def bench_protocol(argv, n=10):
     }
 
 
-def bench_handshake_pty(name, cmd, n=5):
+def bench_handshake_pty(name, cmd, n=5, env=None):
     """Measure a handshake over a pseudo-terminal.
 
     Some agents block-buffer stdout when it is a pipe, flushing only at exit,
@@ -229,13 +257,21 @@ def bench_handshake_pty(name, cmd, n=5):
     import termios
 
     inits, news = [], []
+    merged = {**os.environ, **(env or {})}
     for _ in range(n):
         master, slave = pty.openpty()
         attrs = termios.tcgetattr(slave)
         attrs[3] &= ~termios.ECHO
         termios.tcsetattr(slave, termios.TCSANOW, attrs)
         try:
-            proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+            proc = subprocess.Popen(
+                cmd,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                close_fds=True,
+                env=merged,
+            )
         except OSError:
             os.close(master)
             os.close(slave)
@@ -309,29 +345,33 @@ def main():
     houyi = os.path.join(root, "target", "release", "houyi")
     acp_server = [houyi, "--acp"]
 
-    rows = [
-        bench_handshake("houyi --acp (pipe)", [houyi, "--acp"]),
-        bench_handshake_pty("houyi --acp (pty)", [houyi, "--acp"]),
-        bench_handshake_pty("devin acp (pty)", ["devin", "acp"]),
-    ]
-    print("| binary | initialize p50/p95 (ms) | session/new p50/p95 (ms) | RSS (MB) | runs |")
-    print("|---|---|---|---|---|")
-    for row in rows:
-        if row is None:
-            continue
-        print(
-            f"| {row['name']} | {fmt(row['init_p50'])}/{fmt(row['init_p95'])} "
-            f"| {fmt(row['new_p50'])}/{fmt(row['new_p95'])} | {fmt(row['rss'])} | {row['n']} |"
-        )
+    with tempfile.TemporaryDirectory(prefix="houyi-bench-") as sessions_dir:
+        bench_env = isolated_env(os.environ, sessions_dir)
 
-    proto = bench_protocol(acp_server)
-    print()
-    print("| path | first delta p50/p95 (ms) | cancel stop p50/p95 (ms) | runs |")
-    print("|---|---|---|---|")
-    print(
-        f"| {proto['name']} | {fmt(proto['first_p50'])}/{fmt(proto['first_p95'])} "
-        f"| {fmt(proto['cancel_p50'])}/{fmt(proto['cancel_p95'])} | {proto['n']} |"
-    )
+        rows = [
+            bench_handshake("houyi --acp (pipe)", [houyi, "--acp"], env=bench_env),
+            bench_handshake_pty("houyi --acp (pty)", [houyi, "--acp"], env=bench_env),
+            # External comparison: no env isolation, its sessions are its own.
+            bench_handshake_pty("devin acp (pty)", ["devin", "acp"]),
+        ]
+        print("| binary | initialize p50/p95 (ms) | session/new p50/p95 (ms) | RSS (MB) | runs |")
+        print("|---|---|---|---|---|")
+        for row in rows:
+            if row is None:
+                continue
+            print(
+                f"| {row['name']} | {fmt(row['init_p50'])}/{fmt(row['init_p95'])} "
+                f"| {fmt(row['new_p50'])}/{fmt(row['new_p95'])} | {fmt(row['rss'])} | {row['n']} |"
+            )
+
+        proto = bench_protocol(acp_server, env=bench_env)
+        print()
+        print("| path | first delta p50/p95 (ms) | cancel stop p50/p95 (ms) | runs |")
+        print("|---|---|---|---|")
+        print(
+            f"| {proto['name']} | {fmt(proto['first_p50'])}/{fmt(proto['first_p95'])} "
+            f"| {fmt(proto['cancel_p50'])}/{fmt(proto['cancel_p95'])} | {proto['n']} |"
+        )
 
 
 if __name__ == "__main__":

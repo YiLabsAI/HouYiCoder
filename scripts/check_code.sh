@@ -134,6 +134,7 @@ SCRIPT_TESTS=(
   test_measure_turn_dispatch.py
   test_platform_pal.py
   test_unit_isolation.py
+  test_bench_acp.py
 )
 for script_test in "${SCRIPT_TESTS[@]}"; do
   run_check "script-tests:$script_test" python3 "scripts/$script_test"
