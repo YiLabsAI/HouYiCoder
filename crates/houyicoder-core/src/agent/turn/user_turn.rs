@@ -19,6 +19,9 @@ pub(crate) struct UserTurn {
     /// The turn's drive legs added up. None until a leg of this turn ends, so
     /// a turn nobody measured reports no duration rather than a claimed zero.
     worked: Option<Duration>,
+    /// Part of a running leg spent waiting on a person's answer. The leg's
+    /// elapsed time carries the wait, so accounting that leg takes it off.
+    awaited: Duration,
     /// Set when a budget watchdog asks this run to stop calling tools and emit
     /// one final text summary before termination.
     wrapping_up: bool,
@@ -56,6 +59,7 @@ impl UserTurn {
     pub(crate) fn begin(&mut self) {
         self.calls = 0;
         self.worked = None;
+        self.awaited = Duration::ZERO;
         self.wrapping_up = false;
         self.turn_limit_wrapped = false;
         self.extra_wrap_turn = false;
@@ -138,9 +142,24 @@ impl UserTurn {
         self.wrapping_up
     }
 
-    /// Add a finished drive leg's duration to the turn's work.
+    /// Note part of a running leg that went to waiting on a person. The
+    /// leg's own elapsed time includes it, so accounting the leg takes it
+    /// off the work it adds.
+    pub(crate) fn deduct_wait(&mut self, wait: Duration) {
+        self.awaited = self.awaited.saturating_add(wait);
+    }
+
+    /// The wait noted but not yet taken off a reported leg.
+    pub(crate) fn pending_wait(&self) -> Duration {
+        self.awaited
+    }
+
+    /// Add a finished drive leg's duration to the turn's work, less the part
+    /// of it that went to waiting on a person.
     pub(crate) fn account(&mut self, leg: Duration) {
-        self.worked = Some(self.worked.unwrap_or_default() + leg);
+        let applied = self.awaited.min(leg);
+        self.awaited -= applied;
+        self.worked = Some(self.worked.unwrap_or_default() + (leg - applied));
     }
 
     /// Take the turn's measured work, leaving the turn unmeasured again.

@@ -26,3 +26,24 @@ fn test_worked_sums_across_legs() {
     turn.begin();
     assert_eq!(turn.take_worked(), None, "a new turn starts unmeasured");
 }
+
+/// An approval wait inside a leg comes off the work that leg reports.
+#[test]
+fn test_wait_comes_off_leg() {
+    let mut turn = UserTurn::default();
+    turn.deduct_wait(Duration::from_secs(2));
+    turn.account(Duration::from_secs(5));
+    assert_eq!(turn.take_worked(), Some(Duration::from_secs(3)));
+}
+
+/// A wait longer than the leg it belongs to leaves no negative work, and a
+/// new turn starts with nothing owed.
+#[test]
+fn test_wait_clamps_to_leg() {
+    let mut turn = UserTurn::default();
+    turn.deduct_wait(Duration::from_secs(9));
+    turn.account(Duration::from_secs(5));
+    assert_eq!(turn.take_worked(), Some(Duration::ZERO));
+    turn.begin();
+    assert_eq!(turn.pending_wait(), Duration::ZERO);
+}

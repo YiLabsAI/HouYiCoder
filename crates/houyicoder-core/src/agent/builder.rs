@@ -137,6 +137,24 @@ impl Runner {
         self.turn_trace.lock().ok().and_then(|slot| *slot)
     }
 
+    /// Note a span the running leg spent waiting for a person's approval.
+    /// The leg's elapsed time carries it, so the turn's reported work
+    /// subtracts it when the leg ends.
+    pub fn deduct_approval_wait(&self, wait: Duration) {
+        if let Ok(mut turn) = self.user_turn.lock() {
+            turn.deduct_wait(wait);
+        }
+    }
+
+    /// The approval wait noted for the running leg but not yet taken off a
+    /// reported duration.
+    pub fn approval_wait(&self) -> Duration {
+        self.user_turn
+            .lock()
+            .map(|turn| turn.pending_wait())
+            .unwrap_or_default()
+    }
+
     /// Install all event-domain handlers before the runner is shared.
     pub fn set_event_handlers(&mut self, events: AgentEventHandlers) {
         self.memory.set_event_handlers(&events);

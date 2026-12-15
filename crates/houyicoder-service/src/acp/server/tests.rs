@@ -414,6 +414,7 @@ fn cancelled(ask_id: AcpRequestId) -> AcpResponse {
 async fn test_child_ask_publishes() {
     let session = SessionId::new();
     let runner = runner_with(FakeProvider::text("ok"), ToolRegistry::new());
+    let wait_probe = runner.clone();
     let bus: Arc<AgentBus> = Arc::new(Default::default());
     let mut resp_rx = bus.subscribe(&permission_response_topic("c1", "call-1"));
     let adapter = Arc::new(AcpAdapter::new(
@@ -436,6 +437,7 @@ async fn test_child_ask_publishes() {
     };
     let route = tokio::spawn(async move { server.route_child_permission(&mut io, msg).await });
     let ask = recv_ask(&mut client_rx).await;
+    sleep(Duration::from_millis(5)).await;
     let params = ask.params.expect("params");
     let title = params
         .get("toolCall")
@@ -452,6 +454,11 @@ async fn test_child_ask_publishes() {
         .expect("route completes")
         .expect("join");
     assert!(result.is_ok(), "route_child_permission succeeded");
+    assert!(
+        wait_probe.approval_wait() >= Duration::from_millis(5),
+        "the leg's wait on the user is recorded: {:?}",
+        wait_probe.approval_wait()
+    );
     let published = timeout(Duration::from_secs(2), resp_rx.recv())
         .await
         .expect("response published")

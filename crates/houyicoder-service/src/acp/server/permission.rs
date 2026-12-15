@@ -22,6 +22,7 @@ use houyicoder_protocol::error::ErrorCategory;
 use houyicoder_protocol::error::ProtocolError;
 use houyicoder_protocol::frontend::run::DelegationSource;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 impl AcpServer {
     /// Allocate a fresh reverse-request id for a mid-turn permission ask. The
@@ -203,9 +204,11 @@ impl AcpServer {
         let Some(ask) = prepare_delegated_ask(&self.runner, msg) else {
             return Ok(());
         };
+        let started = Instant::now();
         let result = self
             .ask_permissions(io, vec![ask.approval], Some(ask.delegation))
             .await;
+        self.runner.deduct_approval_wait(started.elapsed());
         let bus = self.bus.as_ref();
         match result {
             Ok(Some(decisions)) => {
