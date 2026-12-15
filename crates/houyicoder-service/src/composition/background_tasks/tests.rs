@@ -920,3 +920,148 @@ async fn test_read_output_blocks_wakeup() {
     assert_eq!(view.exit_code, Some(0));
     assert_eq!(view.stdout, "built 2 targets");
 }
+
+/// A command whose call still waits is listed under its number with the
+/// output it has produced so far, and the row leaves the list when the call
+/// ends.
+#[tokio::test]
+async fn test_foreground_row_listed() {
+    let tasks = BackgroundTasks::new();
+    let tail = CommandTail::new();
+    tail.push_bytes(b"building crate\n");
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), tail)
+        .expect("the registry lists foreground rows");
+    let listed = tasks.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, guard.id);
+    assert_eq!(listed[0].status, BackgroundTaskStatus::Foreground);
+    let detail = tasks.detail(guard.id).expect("the row has a detail view");
+    assert!(
+        detail
+            .tail
+            .iter()
+            .any(|line| line.contains("building crate")),
+        "the row shows output as it arrives: {:?}",
+        detail.tail
+    );
+    drop(guard);
+    assert!(tasks.list().is_empty(), "the row ends with the call");
+}
+
+/// A detach request names the row that is waiting and takes the guard's
+/// token with it, so a second request finds nothing to move.
+#[tokio::test]
+async fn test_foreground_detach_fires() {
+    let tasks = BackgroundTasks::new();
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    assert!(tasks.request_detach(guard.id));
+    assert!(
+        guard.detach.is_cancelled(),
+        "the waiting call is asked to move"
+    );
+    assert!(!tasks.request_detach(guard.id), "one row takes one request");
+}
+
+/// A detach keeps the row's number and moves it to running, so the pane
+/// watches the same task it was reading a moment before.
+#[tokio::test]
+async fn test_detach_keeps_id() {
+    let tasks = BackgroundTasks::new();
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    let id = guard.id;
+    let moved = tasks
+        .detach_foreground(
+            id,
+            detached("cargo test", CommandTail::new(), never_finishes()),
+        )
+        .expect("the waiting row takes the run");
+    assert_eq!(moved, id);
+    let listed = tasks.list();
+    assert_eq!(listed[0].id, id);
+    assert_eq!(listed[0].status, BackgroundTaskStatus::Running);
+    assert!(
+        !tasks.request_detach(id),
+        "a running row no longer waits for the move"
+    );
+    drop(guard);
+    assert_eq!(
+        tasks.list().len(),
+        1,
+        "the moved row outlives the call that owned it"
+    );
+}
+
+/// Stopping a waiting row ends the call that owns it: the cancel token fires
+/// and the row stays listed until that call releases it.
+#[tokio::test]
+async fn test_foreground_stop_cancels_call() {
+    let tasks = BackgroundTasks::new();
+    let guard = tasks
+        .register_foreground("sleep 30".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    assert!(tasks.kill(guard.id));
+    assert!(guard.cancel.is_cancelled(), "the call is told to end");
+    assert_eq!(tasks.list().len(), 1, "the call has not ended yet");
+    drop(guard);
+    assert!(tasks.list().is_empty());
+}
+
+/// A row already gone hands the run back instead of dropping it, so the
+/// caller can still wait for it in the foreground.
+#[tokio::test]
+async fn test_detach_returns_run() {
+    let tasks = BackgroundTasks::new();
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    let id = guard.id;
+    drop(guard);
+    let unclaimed = tasks
+        .detach_foreground(
+            id,
+            detached("cargo test", CommandTail::new(), never_finishes()),
+        )
+        .expect_err("the row is gone");
+    assert_eq!(unclaimed.command, "cargo test");
+}
+
+/// A stop that lands before the move is processed wins: the move is refused
+/// and the row stays a foreground row until the call ends.
+#[tokio::test]
+async fn test_detach_after_stop() {
+    let tasks = BackgroundTasks::new();
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    assert!(tasks.kill(guard.id));
+    let refused = tasks.detach_foreground(
+        guard.id,
+        detached("cargo test", CommandTail::new(), never_finishes()),
+    );
+    assert!(
+        refused.is_err(),
+        "a stopped row must not move to the background"
+    );
+    let detail = tasks.detail(guard.id).expect("the row is still listed");
+    assert_eq!(detail.status, BackgroundTaskStatus::Foreground);
+}
+
+/// A row held by a tool call is not a background task: the engine's active
+/// probe says no while only a foreground row exists.
+#[tokio::test]
+async fn test_foreground_not_active() {
+    let tasks = BackgroundTasks::new();
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    assert!(
+        !tasks.has_active_tasks(),
+        "the tool call still owns this command"
+    );
+    drop(guard);
+}

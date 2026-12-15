@@ -1,5 +1,7 @@
 //! Tests for this module.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::capture::CaptureStop;
 use crate::capture::CaptureStopReason;
 
@@ -213,4 +215,22 @@ fn test_tailing_byte_limit_stops() {
     };
     assert_eq!(verdict, CaptureVerdict::Stop(expected.clone()));
     assert_eq!(tee.fallback_stop(), Some(expected));
+}
+
+/// Dropping the guard is the one removal step, so every way the foreground
+/// wait can end takes the row with it without a separate call.
+#[test]
+fn test_guard_drop_releases() {
+    let fired = Arc::new(AtomicBool::new(false));
+    let flag = fired.clone();
+    let guard = ForegroundRowGuard::new(
+        BackgroundTaskId(7),
+        CancellationToken::new(),
+        CancellationToken::new(),
+        move || flag.store(true, Ordering::SeqCst),
+    );
+    assert_eq!(guard.id, BackgroundTaskId(7));
+    assert!(!fired.load(Ordering::SeqCst), "held while the tool waits");
+    drop(guard);
+    assert!(fired.load(Ordering::SeqCst), "released on drop");
 }

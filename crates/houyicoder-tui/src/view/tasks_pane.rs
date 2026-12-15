@@ -69,12 +69,16 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     }
 
     // The list offers only the actions the selected row can take: an empty
-    // list has nothing to open or stop, and an ended task has nothing left to
-    // stop.
+    // list has nothing to open or stop, an ended task has nothing left to
+    // stop, and only a task whose call still waits can move to the
+    // background.
     let mut hints = vec![("Up/Down", "select")];
     if !rows.is_empty() {
         hints.push(("Enter", "open"));
-        if matches!(rows[selected], TaskRow::Running(_)) {
+        if let TaskRow::Running(task) = &rows[selected] {
+            if task.status == BackgroundTaskStatus::Foreground {
+                hints.push(("b", "background"));
+            }
             hints.push(("k", "kill"));
         }
     }
@@ -171,11 +175,13 @@ fn status_word(status: &BackgroundTaskStatus) -> String {
     }
 }
 
-/// A running task reads as live, a clean exit as done, an ending the command
-/// did not choose as a warning.
+/// A running task reads as live, a waiting one as live too, a clean exit as
+/// done, a stop the command did not choose as a warning.
 fn status_style(status: &BackgroundTaskStatus) -> Style {
     match status {
-        BackgroundTaskStatus::Running => Style::new().fg(Color::Cyan),
+        BackgroundTaskStatus::Running | BackgroundTaskStatus::Foreground => {
+            Style::new().fg(Color::Cyan)
+        }
         BackgroundTaskStatus::Finished => Style::new().fg(Color::Green),
         BackgroundTaskStatus::Failed => Style::new().fg(Color::Red),
         BackgroundTaskStatus::Killed | BackgroundTaskStatus::TimedOut => {
@@ -213,7 +219,10 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &TaskDetail) {
         rows[1],
     );
     let mut hints = vec![("Up/Down", "scroll")];
-    if !record.is_some_and(|record| record.status.is_terminal()) {
+    if let Some(record) = record.filter(|record| !record.status.is_terminal()) {
+        if record.status == BackgroundTaskStatus::Foreground {
+            hints.push(("b", "background"));
+        }
         hints.push(("k", "kill"));
     }
     hints.push(("Esc", "back"));

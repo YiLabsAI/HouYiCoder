@@ -58,6 +58,9 @@ pub(crate) struct TasksPaneState {
     selected: Cell<Option<BackgroundTaskId>>,
     detail: Option<TaskDetail>,
     list_read: Cell<Option<Instant>>,
+    /// A read the pane stopped waiting for because the task left the list.
+    /// Its answer arrives later, and nothing is left to report about it.
+    abandoned: Cell<Option<RequestId>>,
 }
 
 impl TasksPaneState {
@@ -128,6 +131,24 @@ impl TasksPaneState {
         self.detail = None;
     }
 
+    /// Close the open detail when the newest list no longer holds its task.
+    ///
+    /// The host drops a foreground row the moment its call ends and pushes no
+    /// event for it, so the list is the first place the pane learns the task
+    /// is gone. Closing here keeps the screen from freezing on a row that
+    /// offers actions the host would refuse, and the pending read is recorded
+    /// as abandoned so its later answer is not reported as an error.
+    pub(crate) fn retain_listed(&mut self, listed: impl Fn(BackgroundTaskId) -> bool) {
+        let Some(detail) = self.detail.as_ref() else {
+            return;
+        };
+        if listed(detail.id) {
+            return;
+        }
+        self.abandoned.set(detail.pending);
+        self.detail = None;
+    }
+
     /// Fill the open detail with the record a reply carried. Returns false
     /// when no detail is open or the reply belongs to an earlier read, so a
     /// stale reply cannot replace a newer record.
@@ -154,16 +175,23 @@ impl TasksPaneState {
 
     /// Settle a read the host answered with an error. The last record stays
     /// on screen and the schedule stops rather than retrying a read the host
-    /// has already refused.
-    pub(crate) fn fail_read(&mut self, request: RequestId) {
+    /// has already refused. Returns true when the read belongs to a task the
+    /// pane already dropped from view, so the caller can keep that error out
+    /// of the transcript.
+    pub(crate) fn fail_read(&mut self, request: RequestId) -> bool {
+        if self.abandoned.get() == Some(request) {
+            self.abandoned.set(None);
+            return true;
+        }
         let Some(detail) = self.detail.as_mut() else {
-            return;
+            return false;
         };
         if detail.pending != Some(request) {
-            return;
+            return false;
         }
         detail.pending = None;
         detail.next_read = None;
+        false
     }
 
     /// Settle a read the connection can no longer answer. The last record

@@ -12,7 +12,7 @@ use std::mem::take;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use houyicoder_async::PFut;
+use houyicoder_async::{CancellationToken, PFut};
 use houyicoder_context::SessionId;
 use houyicoder_platform::host::text::{OutputEncoding, StreamDecoder};
 use houyicoder_protocol::capture_record::CaptureStopReason;
@@ -370,13 +370,54 @@ impl fmt::Display for BackgroundRefusal {
     }
 }
 
+/// A running command whose tool call still waits for it in the foreground.
+///
+/// The host keeps a row for it so a client can move it to the background
+/// instead of waiting out the budget. Dropping the guard removes the row
+/// unless the registry already took the row over, which it decides.
+pub struct ForegroundRowGuard {
+    /// The number the tasks pane shows.
+    pub id: BackgroundTaskId,
+    /// Fires when a client asks to move this task to the background, so the
+    /// tool call stops waiting and the row keeps running on its own.
+    pub detach: CancellationToken,
+    /// Fires when a client stops the row, ending the foreground call.
+    pub cancel: CancellationToken,
+    release: Option<Box<dyn FnOnce() + Send + Sync>>,
+}
+
+impl ForegroundRowGuard {
+    /// Build a guard whose drop runs the registry's removal step.
+    pub fn new(
+        id: BackgroundTaskId,
+        detach: CancellationToken,
+        cancel: CancellationToken,
+        release: impl FnOnce() + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            id,
+            detach,
+            cancel,
+            release: Some(Box::new(release)),
+        }
+    }
+}
+
+impl Drop for ForegroundRowGuard {
+    fn drop(&mut self) {
+        if let Some(release) = self.release.take() {
+            release();
+        }
+    }
+}
+
 /// Outcome when handing a detached command to the host registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchedTask {
     /// Assigned task number.
     pub id: BackgroundTaskId,
-    /// Active sibling running the same normalized command, when an automatic
-    /// handover kept both alive rather than dropping work already started.
+    /// Active sibling running the same normalized command, when the launch
+    /// kept both alive rather than dropping work already started.
     pub duplicate: Option<RunningTaskSummary>,
     /// Active sibling running a different Cargo or Make build command in the
     /// same target directory, surfaced as a non-blocking lock hint.
@@ -405,6 +446,35 @@ pub trait BackgroundCommandLauncher: Send + Sync {
     /// Take ownership of a still-running command unconditionally and return
     /// the number the host assigned it.
     fn launch(&self, command: DetachedCommand) -> BackgroundTaskId;
+
+    /// Register a command whose tool call still waits for it, so a client can
+    /// move it to the background. The tail is the same live window the tool
+    /// reports progress from, so the row's detail shows output as it arrives.
+    /// The default reports no row, which keeps a launcher that does not track
+    /// foreground work unchanged.
+    fn register_foreground(
+        &self,
+        _command: String,
+        _started_at: Instant,
+        _tail: CommandTail,
+    ) -> Option<ForegroundRowGuard> {
+        None
+    }
+
+    /// Move a registered foreground command into the background under the
+    /// same number, taking over the completion future that was waiting on it.
+    ///
+    /// The error carries the command back because the completion future
+    /// cannot be rebuilt. A launcher that never registered a foreground row
+    /// has nothing to keep, so it returns the command and the caller ends the
+    /// wait rather than waiting on a row nobody tracks.
+    fn detach_foreground(
+        &self,
+        _id: BackgroundTaskId,
+        command: DetachedCommand,
+    ) -> Result<BackgroundTaskId, DetachedCommand> {
+        Err(command)
+    }
 
     /// Whether this registry currently holds any active background command.
     fn has_active_tasks(&self) -> bool {

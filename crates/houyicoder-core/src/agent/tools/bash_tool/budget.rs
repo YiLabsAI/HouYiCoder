@@ -1,17 +1,16 @@
 //! Foreground wait and background wall-clock budget calculation for shell calls.
 
-use std::future::pending;
 use std::time::Duration;
 
 use houyicoder_api::background::{CommandCompletion, DetachedCommand};
-use houyicoder_async::CancellationToken;
 use houyicoder_context::ExecConfig;
 use houyicoder_protocol::extension::ToolError;
+use houyicoder_protocol::frontend::BackgroundTaskId;
 use serde_json::Value;
 use tokio::time::sleep_until;
 
 use super::output::background_output;
-use super::{BackgroundPolicy, MAX_TIMEOUT_MS};
+use super::{BackgroundPolicy, MAX_TIMEOUT_MS, WaitSignals};
 
 /// Extended wall-clock ceiling applied to commands eligible to run in the
 /// background registry so multi-minute builds and remote pushes are not cut
@@ -25,8 +24,8 @@ pub(super) struct RunBudgets {
     pub(super) explicit_background: bool,
     /// Wall-clock limit handed to the sandbox process execution.
     pub(super) exec_wall_ms: u64,
-    /// Foreground wait before automatic handover, when enabled.
-    pub(super) handover_budget: Option<Duration>,
+    /// Foreground wait before the command moves to the background by itself.
+    pub(super) background_after: Option<Duration>,
     /// Foreground ceiling enforced when all background slots are occupied.
     pub(super) fallback_foreground_ms: u64,
 }
@@ -43,7 +42,7 @@ pub(super) fn resolve_run_budgets(
         return RunBudgets {
             explicit_background: false,
             exec_wall_ms: fallback_foreground_ms,
-            handover_budget: None,
+            background_after: None,
             fallback_foreground_ms,
         };
     };
@@ -56,7 +55,7 @@ pub(super) fn resolve_run_budgets(
         return RunBudgets {
             explicit_background: true,
             exec_wall_ms: BACKGROUND_WALL_TIMEOUT_MS,
-            handover_budget: Some(Duration::ZERO),
+            background_after: Some(Duration::ZERO),
             fallback_foreground_ms,
         };
     }
@@ -67,7 +66,7 @@ pub(super) fn resolve_run_budgets(
         return RunBudgets {
             explicit_background: false,
             exec_wall_ms: declared,
-            handover_budget: None,
+            background_after: None,
             fallback_foreground_ms: declared,
         };
     }
@@ -75,7 +74,7 @@ pub(super) fn resolve_run_budgets(
     RunBudgets {
         explicit_background: false,
         exec_wall_ms: BACKGROUND_WALL_TIMEOUT_MS,
-        handover_budget: Some(budget),
+        background_after: Some(budget),
         fallback_foreground_ms,
     }
 }
@@ -91,9 +90,9 @@ fn declared_timeout_ms(input: &Value) -> Option<u64> {
         .map(|ms| ms.clamp(1, MAX_TIMEOUT_MS))
 }
 
-/// Outcome of attempting to move a running command into the background
-/// registry when its foreground wait budget expires.
-pub(super) enum HandoverOutcome {
+/// Outcome of moving a running command into the background registry, either
+/// when its foreground wait budget expires or when a client asks for it.
+pub(super) enum BackgroundOutcome {
     /// Ownership transferred to the background registry.
     Backgrounded(Value),
     /// Slots were occupied so the call waited out the command in foreground.
@@ -102,20 +101,30 @@ pub(super) enum HandoverOutcome {
     Interrupted,
 }
 
-pub(super) async fn handover_or_wait(
+pub(super) async fn background_or_wait(
     detached: DetachedCommand,
     policy: &BackgroundPolicy,
     budgets: &RunBudgets,
-    cancel: Option<&CancellationToken>,
-) -> Result<HandoverOutcome, ToolError> {
+    signals: WaitSignals<'_>,
+    row: Option<BackgroundTaskId>,
+    requested: bool,
+) -> Result<BackgroundOutcome, ToolError> {
     let tail_lines = detached.tail.snapshot();
+    if let (Some(id), true) = (row, requested) {
+        // A client asked for this move by number, so the row keeps it and the
+        // move skips admission: the process is already running and refusing
+        // it would only make the wait continue after the user said otherwise.
+        return Ok(move_to_background(
+            policy, budgets, id, detached, tail_lines,
+        ));
+    }
     match policy
         .launcher
         .try_launch(detached, budgets.explicit_background)
     {
         Ok(launched) => {
             let waited = (!budgets.explicit_background).then_some(policy.budget);
-            Ok(HandoverOutcome::Backgrounded(background_output(
+            Ok(BackgroundOutcome::Backgrounded(background_output(
                 launched.id,
                 tail_lines,
                 waited,
@@ -127,40 +136,64 @@ pub(super) async fn handover_or_wait(
             Err(ToolError::Failed(format!("bash: {refusal}")))
         }
         Err((returned, _full)) => {
-            match finish_foreground_wait(returned, cancel, budgets.fallback_foreground_ms).await {
-                Some(done) => Ok(HandoverOutcome::Completed(done)),
-                None => Ok(HandoverOutcome::Interrupted),
-            }
+            Ok(finish_in_foreground(returned, policy, budgets, signals, row).await)
         }
     }
 }
 
-/// Finish awaiting a command in the foreground after the background registry
-/// declined handover because all active slots were occupied.
-async fn finish_foreground_wait(
+/// Hand one running command to the registry under the row it already has.
+fn move_to_background(
+    policy: &BackgroundPolicy,
+    budgets: &RunBudgets,
+    id: BackgroundTaskId,
+    detached: DetachedCommand,
+    tail_lines: Vec<String>,
+) -> BackgroundOutcome {
+    let waited = (!budgets.explicit_background).then_some(policy.budget);
+    match policy.launcher.detach_foreground(id, detached) {
+        Ok(id) => {
+            BackgroundOutcome::Backgrounded(background_output(id, tail_lines, waited, None, None))
+        }
+        // The registry refuses when the row is gone or was stopped before
+        // this call. Either way the wait is over, so the call reports the
+        // interruption instead of waiting on a command nobody still tracks.
+        Err(_returned) => BackgroundOutcome::Interrupted,
+    }
+}
+
+/// Wait out a command the registry declined because every active slot was
+/// taken. The row is still listed, so the client can still move or stop it
+/// here; the move retries without asking admission, since it is now the
+/// user asking by number.
+async fn finish_in_foreground(
     mut detached: DetachedCommand,
-    cancel: Option<&CancellationToken>,
-    fallback_foreground_ms: u64,
-) -> Option<CommandCompletion> {
-    let deadline = detached.started_at + Duration::from_millis(fallback_foreground_ms);
+    policy: &BackgroundPolicy,
+    budgets: &RunBudgets,
+    signals: WaitSignals<'_>,
+    row: Option<BackgroundTaskId>,
+) -> BackgroundOutcome {
+    let deadline = detached.started_at + Duration::from_millis(budgets.fallback_foreground_ms);
     tokio::select! {
         biased;
-        completion = &mut detached.completion => Some(completion),
-        _ = async {
-            match cancel {
-                Some(token) => token.cancelled().await,
-                None => pending().await,
+        completion = &mut detached.completion => BackgroundOutcome::Completed(completion),
+        _ = super::cancelled(signals.cancel) => BackgroundOutcome::Interrupted,
+        _ = super::cancelled(signals.stop) => BackgroundOutcome::Interrupted,
+        _ = super::cancelled(signals.detach) => match row {
+            Some(id) => {
+                let tail_lines = detached.tail.snapshot();
+                move_to_background(policy, budgets, id, detached, tail_lines)
             }
-        } => None,
+            None => BackgroundOutcome::Interrupted,
+        },
         _ = sleep_until(deadline.into()) => {
             let tail_lines = detached.tail.snapshot();
             drop(detached);
-            Some(CommandCompletion {
+            BackgroundOutcome::Completed(CommandCompletion {
                 exit_code: None,
                 stdout: tail_lines.join("\n"),
                 stderr: format!(
                     "bash: stopped, wall-clock {}s exceeded while background slots were full",
-                    fallback_foreground_ms.div_ceil(1000)
+                    budgets.fallback_foreground_ms.div_ceil(1000)
                 ),
                 timed_out: true,
                 error: None,

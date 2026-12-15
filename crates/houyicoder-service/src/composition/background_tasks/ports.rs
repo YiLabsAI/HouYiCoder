@@ -1,0 +1,196 @@
+//! The two ports the registry answers: the tool call that hands a command
+//! over, and the frontend that reads and stops the rows.
+
+use super::*;
+
+impl BackgroundTaskControl for BackgroundTasks {
+    fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
+        self.stop_owned(session, id)
+    }
+
+    fn read_output(
+        &self,
+        session: SessionId,
+        id: BackgroundTaskId,
+        wait: BackgroundOutputWait,
+    ) -> PFut<'_, Option<BackgroundTaskSnapshotView>> {
+        Box::pin(async move {
+            if self.session != Some(session) {
+                return None;
+            }
+            let (block, timeout) = match wait {
+                BackgroundOutputWait::Immediate => (false, Duration::ZERO),
+                BackgroundOutputWait::UntilComplete(limit) => (true, limit),
+            };
+            let deadline = TokioInstant::now() + timeout.min(Duration::from_secs(600));
+            loop {
+                let notified = self.inner.changed.notified();
+                let view = {
+                    let table = self.inner.table.lock().expect("background tasks lock");
+                    table.tasks.iter().find(|task| task.id == id).map(|record| {
+                        BackgroundTaskSnapshotView {
+                            id: record.id,
+                            status: record.status.clone(),
+                            command: record.full_command.clone(),
+                            exit_code: record.exit_code,
+                            stdout: record.stdout.clone(),
+                            stderr: record.stderr.clone(),
+                            tail: record.tail.snapshot(),
+                            elapsed_ms: elapsed_ms(record),
+                        }
+                    })
+                }?;
+                if !block || view.status.is_terminal() || TokioInstant::now() >= deadline {
+                    return Some(view);
+                }
+                tokio::select! {
+                    _ = notified => {}
+                    _ = sleep_until(deadline) => {}
+                }
+            }
+        })
+    }
+}
+
+impl BackgroundCommandLauncher for BackgroundTasks {
+    fn check_admission(&self, command: &str) -> Result<(), BackgroundRefusal> {
+        let table = self.inner.table.lock().expect("background tasks lock");
+        judge_launch(&table.tasks, self.max_running, command, true).map(|_| ())
+    }
+
+    fn has_active_tasks(&self) -> bool {
+        let table = self.inner.table.lock().expect("background tasks lock");
+        // A foreground row belongs to a tool call that still holds it, so it
+        // is not work this registry owns and must not make the engine think a
+        // background task is running.
+        table.tasks.iter().any(|task| {
+            !task.status.is_terminal() && task.status != BackgroundTaskStatus::Foreground
+        })
+    }
+
+    fn try_launch(
+        &self,
+        command: DetachedCommand,
+        reject_duplicate: bool,
+    ) -> Result<LaunchedTask, (DetachedCommand, BackgroundRefusal)> {
+        let outcome = {
+            let mut table = self.inner.table.lock().expect("background tasks lock");
+            match judge_launch(
+                &table.tasks,
+                self.max_running,
+                &command.command,
+                reject_duplicate,
+            ) {
+                Ok(advisories) => {
+                    let id = self.insert_and_watch(&mut table, command);
+                    Ok(LaunchedTask {
+                        id,
+                        duplicate: advisories.duplicate,
+                        build_lock_sibling: advisories.build_lock_sibling,
+                    })
+                }
+                Err(refusal) => Err((command, refusal)),
+            }
+        };
+        if let Ok(launched) = &outcome {
+            self.publish(launched.id);
+        }
+        outcome
+    }
+
+    fn launch(&self, command: DetachedCommand) -> BackgroundTaskId {
+        let id = {
+            let mut table = self.inner.table.lock().expect("background tasks lock");
+            self.insert_and_watch(&mut table, command)
+        };
+        self.publish(id);
+        id
+    }
+
+    /// Register the row without telling the frontend: a command the tool call
+    /// still waits on is not a background task, and the pane reads the list
+    /// while it is open. Publishing it would leave the status bar counting a
+    /// task that ends with no event the client can use to drop it.
+    fn register_foreground(
+        &self,
+        command: String,
+        started_at: Instant,
+        tail: CommandTail,
+    ) -> Option<ForegroundRowGuard> {
+        let detach = CancellationToken::new();
+        let cancel = self.inner.shutdown.child_token();
+        let id = {
+            let mut table = self.inner.table.lock().expect("background tasks lock");
+            let id = BackgroundTaskId(table.next_id);
+            table.next_id = table.next_id.saturating_add(1);
+            table.tasks.push(TaskRecord {
+                id,
+                command: first_line(&command),
+                full_command: bounded_command(&command),
+                signature: normalize_command(&command),
+                started: started_at,
+                ended_at: None,
+                status: BackgroundTaskStatus::Foreground,
+                exit_code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                tail,
+                cancel: cancel.clone(),
+                detach: Some(detach.clone()),
+            });
+            id
+        };
+        let inner = Arc::clone(&self.inner);
+        Some(ForegroundRowGuard::new(id, detach, cancel, move || {
+            release_row(&inner, id);
+        }))
+    }
+
+    fn detach_foreground(
+        &self,
+        id: BackgroundTaskId,
+        command: DetachedCommand,
+    ) -> Result<BackgroundTaskId, DetachedCommand> {
+        let DetachedCommand {
+            command: text,
+            started_at,
+            tail,
+            completion,
+        } = command;
+        let cancel = self.inner.shutdown.child_token();
+        let moved = {
+            let mut table = self.inner.table.lock().expect("background tasks lock");
+            match table.tasks.iter_mut().find(|task| task.id == id) {
+                // A stop that landed between the detach request and this call
+                // already asked the wait to end, so the move is refused and
+                // the cancellation stands instead of being replaced here.
+                Some(record)
+                    if record.status == BackgroundTaskStatus::Foreground
+                        && !record.cancel.is_cancelled() =>
+                {
+                    record.status = BackgroundTaskStatus::Running;
+                    record.command = first_line(&text);
+                    record.full_command = bounded_command(&text);
+                    record.signature = normalize_command(&text);
+                    record.started = started_at;
+                    record.tail = tail.clone();
+                    record.cancel = cancel.clone();
+                    record.detach = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !moved {
+            return Err(DetachedCommand {
+                command: text,
+                started_at,
+                tail,
+                completion,
+            });
+        }
+        self.watch(id, cancel, completion, text, tail);
+        self.publish(id);
+        Ok(id)
+    }
+}

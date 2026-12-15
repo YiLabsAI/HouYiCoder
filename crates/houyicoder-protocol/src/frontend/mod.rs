@@ -431,6 +431,12 @@ pub enum FrontendRequest {
     KillBackgroundTask {
         id: BackgroundTaskId,
     },
+    /// Move a command that still waits on its tool call to the background
+    /// under the same number. The reply acknowledges a request that found a
+    /// waiting row and refuses one that names a row already running or gone.
+    DetachBackgroundTask {
+        id: BackgroundTaskId,
+    },
 }
 
 /// Login mode (enterprise SSO, API key, or local/offline).

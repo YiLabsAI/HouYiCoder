@@ -206,6 +206,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             KeyCode::PageUp => app.ui.tasks_pane.scroll_detail(-10),
             KeyCode::PageDown => app.ui.tasks_pane.scroll_detail(10),
             KeyCode::Char('k') => app.kill_selected_task(),
+            KeyCode::Char('b') => app.detach_selected_task(),
             _ => {}
         }
         return;
@@ -432,6 +433,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         KeyCode::Down if app.ui.navigation.pane == Pane::Tasks => app.move_tasks_cursor(1),
         KeyCode::Enter if app.ui.navigation.pane == Pane::Tasks => app.open_task_detail(),
         KeyCode::Char('k') if app.ui.navigation.pane == Pane::Tasks => app.kill_selected_task(),
+        KeyCode::Char('b') if app.ui.navigation.pane == Pane::Tasks => app.detach_selected_task(),
         // /agents pane: same close-to-transcript as the other slash panes.
         // Without this arm the key fell through to the recall/abort arms --
         // while agents ran, Esc interrupted the parent run.

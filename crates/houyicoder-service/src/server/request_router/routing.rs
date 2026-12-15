@@ -52,6 +52,7 @@ pub(super) fn skips_turn_wait(payload: &FrontendRequest) -> bool {
             | FrontendRequest::ListBackgroundTasks
             | FrontendRequest::BackgroundTaskDetail { .. }
             | FrontendRequest::KillBackgroundTask { .. }
+            | FrontendRequest::DetachBackgroundTask { .. }
             | FrontendRequest::RenameSession { .. }
             | FrontendRequest::PermissionMode
             | FrontendRequest::PermissionRules

@@ -471,12 +471,15 @@ impl App {
             // An error for the request the skills detail or the task detail
             // waits on settles it rather than leaving it reading on a reply
             // that cannot arrive; any other request id leaves the detail
-            // alone.
+            // alone. A task read the pane already abandoned has nothing left
+            // to report, so its late error stays out of the transcript.
             self.ui.skills_pane.fail_detail(request);
-            self.ui.tasks_pane.fail_read(request);
+            let abandoned = self.ui.tasks_pane.fail_read(request);
             self.ui.mcp_pane.fail_pending(request);
             self.ui.lsp_pane.fail_pending(request);
-            self.system_line(format!("error: {message}"));
+            if !abandoned {
+                self.system_line(format!("error: {message}"));
+            }
         }
     }
 

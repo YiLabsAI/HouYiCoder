@@ -12,6 +12,10 @@ impl App {
     /// the status bar count read one answer.
     pub(crate) fn apply_background_tasks(&mut self, tasks: Vec<BackgroundTaskSnapshot>) {
         self.sessions.current.capabilities.tasks.replace_all(tasks);
+        let cache = &self.sessions.current.capabilities.tasks;
+        self.ui
+            .tasks_pane
+            .retain_listed(|id| cache.get(id).is_some());
     }
 
     /// Fill the open detail with the record its read returned. A reply for

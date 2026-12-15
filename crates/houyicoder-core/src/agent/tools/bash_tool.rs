@@ -33,7 +33,7 @@ use crate::snapshot::UndoStack;
 use crate::snapshot::is_destructive_command;
 #[cfg(test)]
 use budget::wall_budget_ms;
-use budget::{HandoverOutcome, handover_or_wait, resolve_run_budgets};
+use budget::{BackgroundOutcome, background_or_wait, resolve_run_budgets};
 use output::{complete_run, completion_output};
 use std::future::{Future, pending};
 use std::sync::atomic::AtomicI64;
@@ -201,7 +201,7 @@ impl Tool for BashTool {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_TIMEOUT_MS,
-                    "description": "Foreground wall-clock budget in milliseconds (maximum 600000). An explicit value keeps the command in the foreground for that long instead of the host's foreground budget handover. Set run_in_background for known multi-minute commands instead of polling with sleep."
+                    "description": "Foreground wall-clock budget in milliseconds (maximum 600000). An explicit value keeps the command in the foreground for that long instead of the host's own foreground budget. Set run_in_background for known multi-minute commands instead of polling with sleep."
                 },
                 "run_in_background": {
                     "type": "boolean",
@@ -327,19 +327,36 @@ async fn execute_command(
     );
     let call_id = ctx.call_id.clone();
     let cancel = ctx.cancel.clone();
+    // A row exists only while this wait does, and the guard removes it on
+    // every exit path: completion, cancel, and the move to the background.
+    let foreground = background.as_ref().and_then(|policy| {
+        policy
+            .launcher
+            .register_foreground(cmd.clone(), started_at, tail.clone())
+    });
+    let signals = WaitSignals {
+        cancel: cancel.as_ref(),
+        stop: foreground.as_ref().map(|guard| &guard.cancel),
+        detach: foreground.as_ref().map(|guard| &guard.detach),
+    };
     let pick = wait_for_run(
         &mut exec,
-        cancel.as_ref(),
-        budgets.handover_budget,
+        signals,
+        budgets.background_after,
         progress.as_ref(),
         &tail,
         started_at,
         budgets.fallback_foreground_ms,
     )
     .await;
+    // A client asking to move the run keeps its row number and skips the
+    // capacity check, because the process is already running and the user
+    // asked for it by number. The budget expiring on its own still goes
+    // through launch admission, where a full registry keeps the call waiting.
+    let requested = matches!(pick, RunPick::Detach);
     let completion = match pick {
         RunPick::Cancelled => return Ok(FallbackToolOutcome::Interrupted.to_json()),
-        RunPick::Budget => {
+        RunPick::Budget | RunPick::Detach => {
             let Some(policy) = background.as_ref() else {
                 return Err(ToolError::Failed(
                     "bash: foreground budget without a background host".into(),
@@ -355,12 +372,13 @@ async fn execute_command(
                 notice,
                 call_id,
             );
-            match handover_or_wait(detached, policy, &budgets, cancel.as_ref()).await? {
-                HandoverOutcome::Backgrounded(out) => return Ok(out),
-                HandoverOutcome::Interrupted => {
+            let row = foreground.as_ref().map(|guard| guard.id);
+            match background_or_wait(detached, policy, &budgets, signals, row, requested).await? {
+                BackgroundOutcome::Backgrounded(out) => return Ok(out),
+                BackgroundOutcome::Interrupted => {
                     return Ok(FallbackToolOutcome::Interrupted.to_json());
                 }
-                HandoverOutcome::Completed(done) => done,
+                BackgroundOutcome::Completed(done) => done,
             }
         }
         RunPick::Done(outcome) => {
@@ -530,6 +548,19 @@ fn is_long_sleep(words: &[&str]) -> bool {
     matches!(words, ["sleep", arg] if arg.parse::<f64>().is_ok_and(|secs| secs >= 2.0 && secs.is_finite()))
 }
 
+/// The signals a waiting run listens to besides its own completion and the
+/// clock. A missing signal leaves its branch pending, so a caller with no
+/// client keeps waiting exactly as before.
+#[derive(Clone, Copy, Default)]
+struct WaitSignals<'a> {
+    /// The turn was cancelled.
+    cancel: Option<&'a CancellationToken>,
+    /// The tasks pane stopped the row.
+    stop: Option<&'a CancellationToken>,
+    /// A client asked to move the run to the background.
+    detach: Option<&'a CancellationToken>,
+}
+
 /// Wait for a command to end, to be cancelled, or to reach the foreground
 /// budget, reporting its live tail every second meanwhile.
 ///
@@ -540,7 +571,7 @@ fn is_long_sleep(words: &[&str]) -> bool {
 /// lossless.
 async fn wait_for_run(
     exec: &mut PFut<'static, Result<ExecResult, SandboxError>>,
-    cancel: Option<&CancellationToken>,
+    signals: WaitSignals<'_>,
     budget: Option<Duration>,
     progress: Option<&Arc<dyn ToolProgressReporter>>,
     tail: &CommandTail,
@@ -558,15 +589,24 @@ async fn wait_for_run(
             None => pending().await,
         }
     };
-    wait_for_outcome(exec, cancel, deadline, progress, tail, started, timeout_ms).await
+    wait_for_outcome(exec, signals, deadline, progress, tail, started, timeout_ms).await
 }
 
-/// The wait policy: how the three ways a foreground run can end rank against
-/// each other. The deadline is a future so the ranking between an answer and
-/// an elapsed budget can be observed without waiting on a real clock.
+/// Wait on a token that may not exist, so a missing one leaves the branch
+/// pending instead of ending the wait.
+async fn cancelled(token: Option<&CancellationToken>) {
+    match token {
+        Some(token) => token.cancelled().await,
+        None => pending().await,
+    }
+}
+
+/// The wait policy: how the ways a foreground run can end rank against each
+/// other. The deadline is a future so the ranking between an answer and an
+/// elapsed budget can be observed without waiting on a real clock.
 async fn wait_for_outcome<D>(
     exec: &mut PFut<'static, Result<ExecResult, SandboxError>>,
-    cancel: Option<&CancellationToken>,
+    signals: WaitSignals<'_>,
     deadline: D,
     progress: Option<&Arc<dyn ToolProgressReporter>>,
     tail: &CommandTail,
@@ -585,12 +625,9 @@ where
             // as still going.
             biased;
             outcome = &mut *exec => return RunPick::Done(outcome),
-            _ = async {
-                match cancel {
-                    Some(token) => token.cancelled().await,
-                    None => pending().await,
-                }
-            } => return RunPick::Cancelled,
+            _ = cancelled(signals.cancel) => return RunPick::Cancelled,
+            _ = cancelled(signals.stop) => return RunPick::Cancelled,
+            _ = cancelled(signals.detach) => return RunPick::Detach,
             _ = &mut deadline => return RunPick::Budget,
             // One reporting tick, then the loop offers the real outcomes
             // again. The branch reports and never decides, which is why the
@@ -619,6 +656,8 @@ enum RunPick {
     Done(Result<ExecResult, SandboxError>),
     /// The run was cancelled from outside.
     Cancelled,
+    /// A client asked for the run to move to the background.
+    Detach,
     /// The foreground budget ran out while the command was still going.
     Budget,
 }

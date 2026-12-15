@@ -60,3 +60,16 @@ fn test_list_drops_missing() {
         "a running task takes the listing's newer reading"
     );
 }
+
+/// A row the tool call still waits on is not background work, so the count
+/// the status bar reads stays at zero while it is listed.
+#[test]
+fn test_count_skips_foreground() {
+    let mut tasks = TasksCapability::default();
+    tasks.replace_all(vec![snapshot(1, BackgroundTaskStatus::Foreground, 2_000)]);
+    assert!(
+        tasks.get(BackgroundTaskId(1)).is_some(),
+        "the pane still lists it"
+    );
+    assert_eq!(tasks.running_count(), 0);
+}

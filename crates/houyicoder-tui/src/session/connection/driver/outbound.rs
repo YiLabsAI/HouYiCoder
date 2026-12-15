@@ -129,6 +129,9 @@ pub(super) fn frame_for(command: ClientCommand) -> Outbound {
         ClientCommand::KillBackgroundTask { req_id, id } => {
             request(req_id, FrontendRequest::KillBackgroundTask { id })
         }
+        ClientCommand::DetachBackgroundTask { req_id, id } => {
+            request(req_id, FrontendRequest::DetachBackgroundTask { id })
+        }
         ClientCommand::MemoryListQuery { req_id } => request(req_id, FrontendRequest::MemoryList),
         ClientCommand::MemoryShowQuery { req_id, key } => {
             request(req_id, FrontendRequest::MemoryShow { key })

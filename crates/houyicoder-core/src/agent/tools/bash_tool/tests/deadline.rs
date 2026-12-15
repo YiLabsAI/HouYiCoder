@@ -7,7 +7,7 @@ use houyicoder_api::background::BackgroundCommandLauncher;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use serde_json::json;
 use std::env::temp_dir;
-use std::future::ready;
+use std::future::{pending, ready};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -58,7 +58,7 @@ async fn test_finished_run_answers() {
     let tail = CommandTail::new();
     let pick = wait_for_run(
         &mut exec,
-        None,
+        WaitSignals::default(),
         Some(Duration::ZERO),
         None,
         &tail,
@@ -70,6 +70,7 @@ async fn test_finished_run_answers() {
         RunPick::Done(Ok(result)) => assert_eq!(result.exit_code, Some(0), "the run's own answer"),
         RunPick::Done(Err(error)) => panic!("expected a finished command: {error:?}"),
         RunPick::Budget => panic!("a finished command answers the call instead of moving back"),
+        RunPick::Detach => panic!("no client asked for a move"),
         RunPick::Cancelled => panic!("nothing cancelled the run"),
     }
 }
@@ -84,7 +85,7 @@ async fn test_answer_outranks_budget() {
         let mut exec = finished();
         let pick = wait_for_outcome(
             &mut exec,
-            None,
+            WaitSignals::default(),
             ready(()),
             None,
             &tail,
@@ -97,6 +98,60 @@ async fn test_answer_outranks_budget() {
             "round {round}: the answer is offered before the elapsed budget"
         );
     }
+}
+
+/// A client asking for the move ends the wait as a detach, even with no
+/// budget set and a command that never answers on its own.
+#[tokio::test]
+async fn test_detach_request_wins() {
+    let mut exec: PFut<'static, Result<ExecResult, SandboxError>> = Box::pin(pending());
+    let detach = CancellationToken::new();
+    detach.cancel();
+    let tail = CommandTail::new();
+    let pick = wait_for_run(
+        &mut exec,
+        WaitSignals {
+            detach: Some(&detach),
+            ..WaitSignals::default()
+        },
+        None,
+        None,
+        &tail,
+        Instant::now(),
+        2_000,
+    )
+    .await;
+    assert!(
+        matches!(pick, RunPick::Detach),
+        "the request is the reason the wait ended"
+    );
+}
+
+/// Stopping the row from the tasks pane ends the foreground wait the same way
+/// a turn cancel does: the call reports an interrupted outcome.
+#[tokio::test]
+async fn test_stop_request_cancels_run() {
+    let mut exec: PFut<'static, Result<ExecResult, SandboxError>> = Box::pin(pending());
+    let stop = CancellationToken::new();
+    stop.cancel();
+    let tail = CommandTail::new();
+    let pick = wait_for_run(
+        &mut exec,
+        WaitSignals {
+            stop: Some(&stop),
+            ..WaitSignals::default()
+        },
+        None,
+        None,
+        &tail,
+        Instant::now(),
+        2_000,
+    )
+    .await;
+    assert!(
+        matches!(pick, RunPick::Cancelled),
+        "the stopped row ends the call"
+    );
 }
 
 /// A command stopped by its own shorter timeout answers the tool call while

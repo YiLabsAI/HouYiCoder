@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use houyicoder_api::background::{BackgroundRefusal, RunningTaskSummary};
 
-use super::TaskRecord;
+use super::{BackgroundTaskStatus, TaskRecord};
 
 pub(super) struct LaunchAdvisories {
     pub duplicate: Option<RunningTaskSummary>,
@@ -27,7 +27,11 @@ pub(super) fn judge_launch(
     let mut duplicate = None;
     let mut build_lock_sibling = None;
 
-    for record in tasks.iter().filter(|task| !task.status.is_terminal()) {
+    for record in tasks.iter().filter(|task| {
+        // A foreground row is held by its own tool call; counting it would
+        // make an explicit background launch look over capacity.
+        !task.status.is_terminal() && task.status != BackgroundTaskStatus::Foreground
+    }) {
         let summary = RunningTaskSummary {
             id: record.id,
             elapsed_secs: now.saturating_duration_since(record.started).as_secs(),

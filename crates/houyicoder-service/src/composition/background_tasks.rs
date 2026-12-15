@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use houyicoder_api::background::{
     BackgroundCommandLauncher, BackgroundOutputWait, BackgroundRefusal, BackgroundTaskControl,
     BackgroundTaskSnapshotView, BackgroundTaskStopOutcome, CommandCompletion, CommandTail,
-    DetachedCommand, LaunchedTask, MAX_RUNNING_BACKGROUND_TASKS,
+    DetachedCommand, ForegroundRowGuard, LaunchedTask, MAX_RUNNING_BACKGROUND_TASKS,
 };
 use houyicoder_async::CancellationToken;
 use houyicoder_async::PFut;
@@ -68,6 +68,10 @@ struct TaskRecord {
     /// The live preview window the running command keeps writing into.
     tail: CommandTail,
     cancel: CancellationToken,
+    /// Fires when a client asks to move a foreground command to the
+    /// background. Only a foreground row holds one, and one request takes
+    /// it, so a repeated press changes nothing.
+    detach: Option<CancellationToken>,
 }
 
 struct TaskTable {
@@ -271,6 +275,26 @@ impl BackgroundTasks {
         }
     }
 
+    /// Ask a foreground row to move to the background. Returns false when the
+    /// number names no row, names a row that already moved, or names a
+    /// command that detached on its own.
+    pub fn request_detach(&self, id: BackgroundTaskId) -> bool {
+        let token = {
+            let mut table = self.inner.table.lock().expect("background tasks lock");
+            let Some(record) = table.tasks.iter_mut().find(|task| task.id == id) else {
+                return false;
+            };
+            record.detach.take()
+        };
+        match token {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Find the id's cancel token, telling three cases apart: None when no task
     /// has that id, Some(None) when the task already ended, Some(Some(token))
     /// when it is still running. One lookup, so kill and stop cannot drift on
@@ -359,8 +383,23 @@ impl BackgroundTasks {
             stderr: String::new(),
             tail: tail.clone(),
             cancel: cancel.clone(),
+            detach: None,
         });
         tracing::debug!(task = id.0, command = %first_line(&command), "background task started");
+        self.watch(id, cancel, completion, command, tail);
+        id
+    }
+
+    /// Wait for one run to end and record how it did, on behalf of either a
+    /// fresh launch or a foreground row that moved to the background.
+    fn watch(
+        &self,
+        id: BackgroundTaskId,
+        cancel: CancellationToken,
+        completion: PFut<'static, CommandCompletion>,
+        command: String,
+        tail: CommandTail,
+    ) {
         tokio::spawn(finish_run(
             Arc::clone(&self.inner),
             self.sequencer.lock().expect("sequencer slot").clone(),
@@ -371,109 +410,10 @@ impl BackgroundTasks {
             command,
             tail,
         ));
-        id
     }
 }
 
-impl BackgroundTaskControl for BackgroundTasks {
-    fn stop(&self, session: SessionId, id: BackgroundTaskId) -> BackgroundTaskStopOutcome {
-        self.stop_owned(session, id)
-    }
-
-    fn read_output(
-        &self,
-        session: SessionId,
-        id: BackgroundTaskId,
-        wait: BackgroundOutputWait,
-    ) -> PFut<'_, Option<BackgroundTaskSnapshotView>> {
-        Box::pin(async move {
-            if self.session != Some(session) {
-                return None;
-            }
-            let (block, timeout) = match wait {
-                BackgroundOutputWait::Immediate => (false, Duration::ZERO),
-                BackgroundOutputWait::UntilComplete(limit) => (true, limit),
-            };
-            let deadline = TokioInstant::now() + timeout.min(Duration::from_secs(600));
-            loop {
-                let notified = self.inner.changed.notified();
-                let view = {
-                    let table = self.inner.table.lock().expect("background tasks lock");
-                    table.tasks.iter().find(|task| task.id == id).map(|record| {
-                        BackgroundTaskSnapshotView {
-                            id: record.id,
-                            status: record.status.clone(),
-                            command: record.full_command.clone(),
-                            exit_code: record.exit_code,
-                            stdout: record.stdout.clone(),
-                            stderr: record.stderr.clone(),
-                            tail: record.tail.snapshot(),
-                            elapsed_ms: elapsed_ms(record),
-                        }
-                    })
-                }?;
-                if !block || view.status.is_terminal() || TokioInstant::now() >= deadline {
-                    return Some(view);
-                }
-                tokio::select! {
-                    _ = notified => {}
-                    _ = sleep_until(deadline) => {}
-                }
-            }
-        })
-    }
-}
-
-impl BackgroundCommandLauncher for BackgroundTasks {
-    fn check_admission(&self, command: &str) -> Result<(), BackgroundRefusal> {
-        let table = self.inner.table.lock().expect("background tasks lock");
-        judge_launch(&table.tasks, self.max_running, command, true).map(|_| ())
-    }
-
-    fn has_active_tasks(&self) -> bool {
-        let table = self.inner.table.lock().expect("background tasks lock");
-        table.tasks.iter().any(|task| !task.status.is_terminal())
-    }
-
-    fn try_launch(
-        &self,
-        command: DetachedCommand,
-        reject_duplicate: bool,
-    ) -> Result<LaunchedTask, (DetachedCommand, BackgroundRefusal)> {
-        let outcome = {
-            let mut table = self.inner.table.lock().expect("background tasks lock");
-            match judge_launch(
-                &table.tasks,
-                self.max_running,
-                &command.command,
-                reject_duplicate,
-            ) {
-                Ok(advisories) => {
-                    let id = self.insert_and_watch(&mut table, command);
-                    Ok(LaunchedTask {
-                        id,
-                        duplicate: advisories.duplicate,
-                        build_lock_sibling: advisories.build_lock_sibling,
-                    })
-                }
-                Err(refusal) => Err((command, refusal)),
-            }
-        };
-        if let Ok(launched) = &outcome {
-            self.publish(launched.id);
-        }
-        outcome
-    }
-
-    fn launch(&self, command: DetachedCommand) -> BackgroundTaskId {
-        let id = {
-            let mut table = self.inner.table.lock().expect("background tasks lock");
-            self.insert_and_watch(&mut table, command)
-        };
-        self.publish(id);
-        id
-    }
-}
+mod ports;
 
 /// Wait for one background run to end, record how it ended, then publish the
 /// final state and tell the model.
@@ -578,6 +518,20 @@ fn completion_status(command: &str, completion: &CommandCompletion) -> Backgroun
         BackgroundTaskStatus::Finished
     } else {
         BackgroundTaskStatus::Failed
+    }
+}
+
+/// Remove a foreground row whose call ended. A row that already moved to the
+/// background is left for its completion watcher to finish.
+fn release_row(inner: &Inner, id: BackgroundTaskId) {
+    let mut table = inner.table.lock().expect("background tasks lock");
+    let Some(index) = table.tasks.iter().position(|task| task.id == id) else {
+        return;
+    };
+    if table.tasks[index].status == BackgroundTaskStatus::Foreground {
+        table.tasks.remove(index);
+        drop(table);
+        inner.changed.notify_waiters();
     }
 }
 

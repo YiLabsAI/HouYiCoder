@@ -301,3 +301,74 @@ async fn test_kill_unknown_without_registry() {
         other => panic!("expected an Error, got {other:?}"),
     }
 }
+
+/// A detach request on the row whose call still waits acknowledges, and the
+/// waiting call receives the token that tells it to move.
+#[tokio::test]
+async fn test_detach_waiting_row() {
+    let tasks = Arc::new(BackgroundTasks::new());
+    let guard = tasks
+        .register_foreground("cargo build".into(), Instant::now(), CommandTail::new())
+        .expect("the registry lists foreground rows");
+    let reply = dispatch_responses(
+        server(Some(Arc::clone(&tasks))),
+        vec![FrontendRequest::DetachBackgroundTask { id: guard.id }],
+    )
+    .await;
+    assert!(
+        matches!(&reply[0], ResponsePayload::Ack),
+        "a request that found the waiting row acknowledges: {:?}",
+        reply[0]
+    );
+    assert!(guard.detach.is_cancelled(), "the call is asked to move");
+}
+
+/// A detach request for a command already running on its own is refused:
+/// there is no waiting call to release, and the user reads that rather than
+/// a request that silently did nothing.
+#[tokio::test]
+async fn test_detach_running_refused() {
+    let tasks = Arc::new(BackgroundTasks::new());
+    let id = launch(&tasks, "cargo build");
+    let payloads = dispatch_responses(
+        server(Some(tasks)),
+        vec![FrontendRequest::DetachBackgroundTask { id }],
+    )
+    .await;
+    match &payloads[0] {
+        ResponsePayload::Error(err) => {
+            assert_eq!(err.category, ErrorCategory::InvalidRequest);
+            assert!(
+                err.message.contains("is not waiting in the foreground"),
+                "the refusal says the task already runs on its own: {}",
+                err.message
+            );
+        }
+        other => panic!("expected an Error, got {other:?}"),
+    }
+}
+
+/// A detach request for a number the host never assigned is refused as the
+/// unknown task it is.
+#[tokio::test]
+async fn test_detach_unknown_refused() {
+    let tasks = Arc::new(BackgroundTasks::new());
+    let payloads = dispatch_responses(
+        server(Some(tasks)),
+        vec![FrontendRequest::DetachBackgroundTask {
+            id: BackgroundTaskId(7),
+        }],
+    )
+    .await;
+    match &payloads[0] {
+        ResponsePayload::Error(err) => {
+            assert_eq!(err.category, ErrorCategory::InvalidRequest);
+            assert!(
+                err.message.contains("no background task #7"),
+                "the refusal names the missing number: {}",
+                err.message
+            );
+        }
+        other => panic!("expected an Error, got {other:?}"),
+    }
+}

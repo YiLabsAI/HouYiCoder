@@ -388,6 +388,25 @@ fn test_detail_reports_ending() {
     assert!(!out.contains("k to kill"), "nothing left to stop: {out}");
 }
 
+/// A waiting task's detail offers the move and the stop; a task running on
+/// its own offers only the stop.
+#[test]
+fn test_detail_offers_move_waiting() {
+    let mut app = tasks_app();
+    open_detail(&mut app, detail(2, BackgroundTaskStatus::Foreground));
+    let waiting = render_text(&app, 80, 24);
+    assert!(waiting.contains("b to background"), "{waiting}");
+    assert!(waiting.contains("k to kill"), "{waiting}");
+
+    let mut app = tasks_app();
+    open_detail(&mut app, detail(2, BackgroundTaskStatus::Running));
+    let running = render_text(&app, 80, 24);
+    assert!(
+        !running.contains("b to background"),
+        "a running task has nothing to move: {running}"
+    );
+}
+
 /// A lone standard output stream still carries its label, so it announces
 /// itself on the same terms as the other output sections.
 #[test]
@@ -730,4 +749,132 @@ fn test_detail_scroll_keeps_header() {
         back.contains("head-of-command"),
         "scrolling back shows the command again: {back}"
     );
+}
+
+/// b asks the host to move the waiting task to the background, naming the
+/// row the pane shows.
+#[test]
+fn test_detach_sends_request() {
+    let (mut app, events) = live_session();
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![snapshot(
+            1,
+            BackgroundTaskStatus::Foreground,
+            "cargo build",
+            4_000,
+            None,
+        )]);
+    app.ui.navigation.pane = Pane::Tasks;
+    handle_working(&mut app, key(KeyCode::Char('b')));
+    wait_for_request(&events, |req| {
+        matches!(
+            req,
+            FrontendRequest::DetachBackgroundTask { id } if *id == BackgroundTaskId(1)
+        )
+    });
+}
+
+/// A task already running on its own has nothing to move: b sends no
+/// request and tells the user why.
+#[test]
+fn test_detach_skips_running() {
+    let (mut app, events) = live_session();
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![snapshot(
+            1,
+            BackgroundTaskStatus::Running,
+            "cargo build",
+            4_000,
+            None,
+        )]);
+    app.ui.navigation.pane = Pane::Tasks;
+    handle_working(&mut app, key(KeyCode::Char('b')));
+    assert!(
+        !detach_request_sent(&events),
+        "a running task must not be moved again"
+    );
+    let out = render_text(&app, 80, 24);
+    assert!(out.contains("#1: already in the background"), "{out}");
+}
+
+/// Whether a detach request reached the transport within the wait window.
+fn detach_request_sent(events: &Receiver<TransportEvent>) -> bool {
+    let mut sent = false;
+    while let Ok(TransportEvent::Frame(frame)) = events.recv_timeout(Duration::from_millis(100)) {
+        if let Ok(ClientFrame::Request(request)) = serde_json::from_str(&frame)
+            && matches!(
+                request.payload,
+                FrontendRequest::DetachBackgroundTask { .. }
+            )
+        {
+            sent = true;
+        }
+    }
+    sent
+}
+
+/// The footer offers the move only on a row whose call still waits.
+#[test]
+fn test_move_hint_only_foreground() {
+    let (mut app, _events) = live_session();
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![snapshot(
+            1,
+            BackgroundTaskStatus::Foreground,
+            "cargo build",
+            4_000,
+            None,
+        )]);
+    app.ui.navigation.pane = Pane::Tasks;
+    let waiting = render_text(&app, 80, 24);
+    assert!(
+        waiting.contains("b to background"),
+        "a waiting row offers the move: {waiting}"
+    );
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![snapshot(
+            1,
+            BackgroundTaskStatus::Running,
+            "cargo build",
+            4_000,
+            None,
+        )]);
+    let running = render_text(&app, 80, 24);
+    assert!(
+        !running.contains("b to background"),
+        "a running row has nothing to move: {running}"
+    );
+}
+
+/// A waiting row leaves the list the moment its call ends, and the host
+/// pushes no event for it. The next list is where the pane learns the row is
+/// gone: the detail closes back to the list and the read it was waiting on is
+/// not reported as an error.
+#[test]
+fn test_vanished_row_closes_detail() {
+    let mut app = tasks_app();
+    open_detail(&mut app, detail(2, BackgroundTaskStatus::Foreground));
+    app.ui
+        .tasks_pane
+        .mark_detail_read(RequestId(2), Instant::now());
+    app.apply_background_tasks(Vec::new());
+    assert!(app.ui.tasks_pane.detail().is_none(), "the row is gone");
+    assert!(
+        app.ui.tasks_pane.fail_read(RequestId(2)),
+        "the error is stale"
+    );
+    let out = render_text(&app, 80, 24);
+    assert!(out.contains("No background commands."), "{out}");
 }

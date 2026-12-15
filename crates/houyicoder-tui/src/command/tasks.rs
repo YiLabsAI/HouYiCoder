@@ -1,5 +1,6 @@
 //! The /tasks pane actions: opening the pane, opening one task's detail,
-//! stopping a task, and the reads that keep the open pane current.
+//! stopping a task, moving a waiting task to the background, and the reads
+//! that keep the open pane current.
 //!
 //! The host owns every background command. The pane asks again while it is
 //! open because the host computes each run time at the moment it answers, so
@@ -7,7 +8,7 @@
 
 use std::time::Instant;
 
-use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
+use houyicoder_protocol::frontend::tasks::{BackgroundTaskId, BackgroundTaskStatus};
 
 use crate::agent_message::ClientCommand;
 use crate::state::{App, Pane};
@@ -84,6 +85,37 @@ impl App {
             return;
         };
         if let Err(error) = self.enqueue(ClientCommand::KillBackgroundTask { req_id, id }) {
+            self.system_line(Self::enqueue_failure_line("tasks", error));
+        }
+    }
+
+    /// Move the selected waiting task to the background. The number survives
+    /// the move, so the row keeps the name the user acted on; a row that is
+    /// not waiting has nothing to move and the user learns that rather than
+    /// pressing a key that does nothing.
+    pub(crate) fn detach_selected_task(&mut self) {
+        let Some(id) = self.ui.tasks_pane.target(&self.task_row_ids()) else {
+            return;
+        };
+        let task = self.sessions.current.capabilities.tasks.get(id);
+        match task {
+            Some(task) if task.status == BackgroundTaskStatus::Foreground => {}
+            Some(_) => {
+                self.system_line(format!("{}: already in the background", id.label()));
+                return;
+            }
+            None => {
+                self.system_line(format!("{}: no longer tracked", id.label()));
+                return;
+            }
+        }
+        let Some(req_id) = self.claim_request_id() else {
+            if self.sessions.current.connection.is_none() {
+                self.system_line("tasks: not connected");
+            }
+            return;
+        };
+        if let Err(error) = self.enqueue(ClientCommand::DetachBackgroundTask { req_id, id }) {
             self.system_line(Self::enqueue_failure_line("tasks", error));
         }
     }

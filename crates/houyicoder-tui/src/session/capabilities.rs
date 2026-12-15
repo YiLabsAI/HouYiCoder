@@ -25,7 +25,9 @@ use houyicoder_protocol::frontend::permission::{
 };
 use houyicoder_protocol::frontend::skills::SkillEntry;
 use houyicoder_protocol::frontend::status::StatusSnapshot;
-use houyicoder_protocol::frontend::tasks::{BackgroundTaskId, BackgroundTaskSnapshot};
+use houyicoder_protocol::frontend::tasks::{
+    BackgroundTaskId, BackgroundTaskSnapshot, BackgroundTaskStatus,
+};
 use houyicoder_protocol::frontend::tools::ToolEntry;
 
 use crate::agent_message::fleet::{FLEET_GRACE, FleetEntry};
@@ -621,11 +623,18 @@ impl TasksCapability {
         self.snapshots.values()
     }
 
-    /// How many tasks are still running.
+    /// How many background tasks are still running.
+    ///
+    /// A foreground row is the tool call's own command, listed so the pane
+    /// can move or stop it. It is not background work, and the host drops the
+    /// row with no event the client can use, so counting it would leave the
+    /// status bar naming a task that already ended.
     pub(crate) fn running_count(&self) -> usize {
         self.snapshots
             .values()
-            .filter(|task| !task.status.is_terminal())
+            .filter(|task| {
+                !task.status.is_terminal() && task.status != BackgroundTaskStatus::Foreground
+            })
             .count()
     }
 

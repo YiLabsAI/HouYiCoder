@@ -489,6 +489,12 @@ pub enum ClientCommand {
         req_id: RequestId,
         id: BackgroundTaskId,
     },
+    /// Move one command that still waits on its tool call into the
+    /// background. The number survives the move, so the row keeps its name.
+    DetachBackgroundTask {
+        req_id: RequestId,
+        id: BackgroundTaskId,
+    },
     /// Request the stored-memory list over the wire (the /memory command). The
     /// reply carries frontmatter-only summaries (no body); a /memory <key>
     /// show fetches the body separately.
