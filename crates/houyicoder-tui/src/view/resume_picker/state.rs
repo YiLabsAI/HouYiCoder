@@ -61,6 +61,16 @@ pub enum TitleSource {
     LastPrompt,
     /// The first prompt that states the work.
     FirstPrompt,
+    /// A session whose record states no task (complete coverage, no prompt).
+    NoTask,
+}
+
+/// Whether a session belongs to the current workspace or another.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkspaceScope {
+    #[default]
+    Current,
+    Other,
 }
 
 /// One row in the picker. The sid is NOT shown (the design density
@@ -88,6 +98,10 @@ pub struct SessionRow {
     /// Whether the session is openable now. A held row stays listed so the
     /// user sees it; Enter on it reports the hint rather than switching.
     pub availability: Availability,
+    /// Whether the session belongs to the current workspace or another.
+    pub workspace: WorkspaceScope,
+    /// The full recorded cwd, for the cross-workspace command hint.
+    pub cwd: String,
 }
 
 /// The most rows the picker keeps after skipping sessions this process
@@ -126,7 +140,7 @@ impl SessionRow {
         let topic = match self.title_source {
             TitleSource::User => self.last_prompt.as_deref(),
             TitleSource::LastPrompt => self.first_prompt.as_deref(),
-            TitleSource::FirstPrompt | TitleSource::Placeholder => None,
+            TitleSource::FirstPrompt | TitleSource::Placeholder | TitleSource::NoTask => None,
         }?
         .trim();
         (!topic.is_empty() && topic != self.title).then(|| format!("topic: {topic}"))
@@ -160,6 +174,9 @@ pub struct SessionPickerState {
     pub sel: usize,
     pub query: String,
     pub rows: Vec<SessionRow>,
+    /// Whether the filtered list shows sessions from all workspaces or only
+    /// the current one. Ctrl+A toggles it.
+    pub all_workspaces: bool,
 }
 
 /// The storage-facing trait the CLI implements: the resumable sessions (with
@@ -184,6 +201,8 @@ impl SessionPickerState {
         let needle = self.query.trim().to_lowercase();
         self.rows
             .iter()
+            .filter(|row| row.title_source != TitleSource::NoTask)
+            .filter(|row| self.all_workspaces || row.workspace == WorkspaceScope::Current)
             .filter(|row| row.matches_needle(&needle))
             .collect()
     }
@@ -233,6 +252,7 @@ impl SessionPickerState {
     pub fn open(&mut self) {
         self.open = true;
         self.query.clear();
+        self.all_workspaces = false;
         self.select_first_free();
     }
 
@@ -240,6 +260,25 @@ impl SessionPickerState {
         self.open = false;
         self.query.clear();
         self.sel = 0;
+        self.all_workspaces = false;
+    }
+
+    /// Toggle between the current workspace and all workspaces, then
+    /// re-select the first free row.
+    pub fn toggle_workspaces(&mut self) {
+        self.all_workspaces = !self.all_workspaces;
+        self.select_first_free();
+    }
+
+    /// How many rows the current scope hides because they state no task.
+    /// Counted at the same scope as filtered, so the header's hidden count
+    /// matches what the user does not see.
+    pub fn hidden_untitled_count(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| row.title_source == TitleSource::NoTask)
+            .filter(|row| self.all_workspaces || row.workspace == WorkspaceScope::Current)
+            .count()
     }
 
     /// Move the selection to the first free row in the filtered list, so the

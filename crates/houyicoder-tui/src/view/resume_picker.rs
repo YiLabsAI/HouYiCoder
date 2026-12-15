@@ -41,13 +41,21 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         .split(inner);
     // The header repeats the live filter query and states how many sessions
     // this process cannot open now, so a hidden row is not a silent absence.
+    let scope_label = if app.ui.navigation.resume_picker.all_workspaces {
+        "all projects"
+    } else {
+        "this project"
+    };
     let spans = vec![
         Span::styled(
             "Resume a session",
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!(" | filter: {}", app.ui.navigation.resume_picker.query),
+            format!(
+                " | {scope_label} | filter: {}",
+                app.ui.navigation.resume_picker.query
+            ),
             Style::new().fg(Color::DarkGray),
         ),
     ];
@@ -84,9 +92,15 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         f.render_stateful_widget(list, chunks[1], &mut state);
     }
     // Footer: the key hints.
+    let project_toggle = if app.ui.navigation.resume_picker.all_workspaces {
+        "this project"
+    } else {
+        "all projects"
+    };
     let footer = Paragraph::new(key_hint(&[
         ("Up/Down", "select"),
         ("Enter", "resume"),
+        ("Ctrl+A", project_toggle),
         ("Esc", "close"),
     ]))
     .style(Style::new().fg(Color::DarkGray));

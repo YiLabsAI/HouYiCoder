@@ -2,15 +2,19 @@
 
 use crate::session::admission::holder_hint;
 use houyicoder_context::SessionId;
+use houyicoder_context::lacks_task;
 use houyicoder_context::session_class::{
-    LOG_FILE, SessionLockState, recent_user_sessions, session_lock_state,
+    LOG_FILE, SessionLockState, session_lock_state, walk_recent_user_sessions,
 };
 use houyicoder_context::session_intent::TitleSource as RecordTitleSource;
 use houyicoder_context::session_intent::display_title;
+#[cfg(test)]
+use houyicoder_service::composition::workspace_cwd;
 use houyicoder_tui::resume_picker::{
-    Availability, SessionCatalog, SessionRow, TitleSource, VISIBLE_LIMIT,
+    Availability, SessionCatalog, SessionRow, TitleSource, VISIBLE_LIMIT, WorkspaceScope,
 };
 use std::fs::metadata;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -31,62 +35,84 @@ const EXTRA_LISTING_ROWS: usize = 20;
 
 pub struct DescriptorSessionCatalog {
     sessions_root: PathBuf,
+    workspace: String,
 }
 
 impl DescriptorSessionCatalog {
-    /// Build the catalog over one sessions root. Every row is answered from
-    /// the store's directory listing, the session's record, and one probe of
-    /// its lock file; no session log is opened, so opening the picker costs
-    /// no log read per row.
-    pub fn new(sessions_root: PathBuf) -> Self {
-        Self { sessions_root }
+    pub fn new(sessions_root: PathBuf, workspace: String) -> Self {
+        Self {
+            sessions_root,
+            workspace,
+        }
     }
 }
 
 impl SessionCatalog for DescriptorSessionCatalog {
     fn sessions(&self, current_sid: &str) -> Vec<SessionRow> {
         let current = SessionId::from_display_string(current_sid).unwrap_or_default();
-        // The listing already holds the user's own resumable sessions, ranked
-        // by last-active. It reads past the visible limit because the picker
-        // skips unavailable rows.
-        let recent = recent_user_sessions(&self.sessions_root, VISIBLE_LIMIT + EXTRA_LISTING_ROWS);
-        recent
-            .into_iter()
-            .filter(|entry| entry.sid != current)
-            // A held row is still listed, marked rather than dropped, so an
-            // explicit lookup by name finds the session and its switch
-            // reaches the real refusal. The picker skips these rows; the lock
-            // is re-probed on the switch, so the mark is a moment's answer.
-            .filter_map(|entry| {
-                // A user session always has its descriptor, and the entry carries
-                // both it and the directory it was scanned from, so a row costs
-                // no second read.
-                let descriptor = entry.descriptor?;
+        let mut rows = Vec::new();
+        let workspace = self.workspace.clone();
+        let sessions_root = self.sessions_root.clone();
+        walk_recent_user_sessions(
+            &self.sessions_root,
+            VISIBLE_LIMIT + EXTRA_LISTING_ROWS,
+            |entry| {
+                if entry.sid == current {
+                    return ControlFlow::Continue(());
+                }
+                let Some(descriptor) = entry.descriptor.as_ref() else {
+                    return ControlFlow::Continue(());
+                };
                 let cwd_basename = cwd_basename(&descriptor.cwd);
-                let (title, title_source) = match display_title(&descriptor) {
-                    Some(title) => (title.text.to_string(), row_source(title.source)),
-                    None => (
+                let is_current = descriptor.cwd == workspace;
+                let workspace_scope = if is_current {
+                    WorkspaceScope::Current
+                } else {
+                    WorkspaceScope::Other
+                };
+                let no_task = lacks_task(descriptor);
+                let (title, title_source) = if no_task {
+                    (
                         format!("(session) {}", short_sid(entry.sid)),
-                        TitleSource::Placeholder,
-                    ),
+                        TitleSource::NoTask,
+                    )
+                } else {
+                    match display_title(descriptor) {
+                        Some(title) => (title.text.to_string(), row_source(title.source)),
+                        None => (
+                            format!("(session) {}", short_sid(entry.sid)),
+                            TitleSource::Placeholder,
+                        ),
+                    }
                 };
                 let prompt =
                     |text: Option<&str>| text.map(str::to_string).filter(|t| !t.trim().is_empty());
-                Some(SessionRow {
+                // A NoTask row does not need a lock probe: it is always free,
+                // and skipping the probe saves a system call per greeting row.
+                let availability = if no_task {
+                    Availability::Free
+                } else {
+                    probe_availability(entry.sid, &sessions_root)
+                };
+                rows.push(SessionRow {
                     sid_str: entry.sid.to_string(),
                     title,
                     title_source,
-availability: probe_availability(entry.sid, &self.sessions_root),
+availability,
                     cwd_basename,
+                    workspace: workspace_scope,
+                    cwd: descriptor.cwd.clone(),
                     first_prompt: prompt(descriptor.first_prompt.as_ref().map(|r| r.text.as_str())),
                     last_prompt: prompt(descriptor.last_prompt.as_ref().map(|r| r.text.as_str())),
                     last_active: entry.last_active,
                     log_size: metadata(entry.path.join(LOG_FILE))
                         .map(|m| m.len())
                         .unwrap_or(0),
-                })
-            })
-            .collect()
+                });
+                ControlFlow::Continue(())
+            },
+        );
+        rows
     }
 }
 

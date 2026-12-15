@@ -26,6 +26,7 @@ use houyicoder_service::composition::host_lifecycle::HostLifecycle;
 use houyicoder_service::composition::{
     AssembledRunner, ProviderFacts, ProviderResolution, build_runner,
     build_runner_for_resume_export, fleet_status_relay, notification_drain, session_log_root,
+    workspace_cwd,
 };
 use houyicoder_service::lsp::LspConnections;
 use houyicoder_service::mcp::McpRuntime;
@@ -199,7 +200,10 @@ pub(crate) fn assemble_bundle(
             trajectory_log,
             export_log,
             snapshot,
-            session_catalog: Some(Arc::new(DescriptorSessionCatalog::new(session_log_root()))),
+            session_catalog: Some(Arc::new(DescriptorSessionCatalog::new(
+                session_log_root(),
+                workspace_cwd(None),
+            ))),
         },
         FrontendStartup {
             skip_login,

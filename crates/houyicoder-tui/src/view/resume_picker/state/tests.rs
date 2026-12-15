@@ -142,4 +142,71 @@ fn test_row_columns_stay_narrow() {
     assert_eq!(format_size(10 * 1024 * 1024 * 1024 * 1024), "10T");
 }
 
+/// Toggling all_workspaces flips the flag and re-selects the first free row.
+#[test]
+fn test_toggle_workspaces() {
+    let mut picker = SessionPickerState {
+        all_workspaces: false,
+        ..SessionPickerState::default()
+    };
+    picker.rows = vec![
+        SessionRow {
+            sid_str: "held-here".into(),
+            availability: crate::resume_picker::Availability::Held { hint: "x".into() },
+            workspace: WorkspaceScope::Current,
+            ..Default::default()
+        },
+        SessionRow {
+            sid_str: "free-other".into(),
+            workspace: WorkspaceScope::Other,
+            ..Default::default()
+        },
+        SessionRow {
+            sid_str: "free-here".into(),
+            workspace: WorkspaceScope::Current,
+            ..Default::default()
+        },
+    ];
+    picker.open();
+    // Default scope: only Current rows are visible (2 rows: held + free).
+    assert_eq!(picker.len(), 2);
+    assert_eq!(picker.selected().unwrap().sid_str, "free-here");
+    // Toggle to all projects: all 3 rows are visible. The first free row
+    // in filtered order is free-other (it comes before free-here).
+    picker.toggle_workspaces();
+    assert_eq!(picker.len(), 3);
+    assert_eq!(picker.selected().unwrap().sid_str, "free-other");
+    // Toggle back.
+    picker.toggle_workspaces();
+    assert_eq!(picker.len(), 2);
+}
+
+/// NoTask rows are hidden from the filtered list but counted.
+#[test]
+fn test_hides_no_task() {
+    let mut picker = SessionPickerState {
+        all_workspaces: false,
+        ..SessionPickerState::default()
+    };
+    picker.rows = vec![
+        SessionRow {
+            sid_str: "task".into(),
+            title: "real work".into(),
+            ..Default::default()
+        },
+        SessionRow {
+            sid_str: "greeting".into(),
+            title_source: TitleSource::NoTask,
+            ..Default::default()
+        },
+    ];
+    picker.open();
+    assert_eq!(picker.len(), 1, "the NoTask row is hidden");
+    assert_eq!(
+        picker.hidden_untitled_count(),
+        1,
+        "the hidden NoTask row is counted"
+    );
+}
+
 mod open;

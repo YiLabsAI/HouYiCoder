@@ -146,7 +146,7 @@ async fn test_catalog_titles_from_record() {
     // is constant and does not sort).
     age(&root.join(older.to_string()).join("log.jsonl"), 100);
     age(&root.join(newer.to_string()).join("log.jsonl"), 200);
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let rows = catalog.sessions(&cur.to_string());
     assert_eq!(rows.len(), 2, "current session excluded: {rows:?}");
     assert_eq!(
@@ -185,7 +185,7 @@ async fn test_catalog_keeps_prompt_text() {
     ));
     append_log(&store, sid, PROMPT).await;
     age(&root.join(sid.to_string()).join("log.jsonl"), 100);
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let rows = catalog.sessions(&SessionId::new().to_string());
     assert_eq!(rows.len(), 1);
     assert_eq!(
@@ -207,7 +207,7 @@ async fn test_catalog_placeholder_without_prompt() {
     // listed) but states no task -- the title stays the sid placeholder,
     // the property under test.
     append_log(&store, sid, "").await;
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let rows = catalog.sessions(&SessionId::new().to_string());
     assert_eq!(rows.len(), 1);
     assert!(
@@ -248,7 +248,7 @@ async fn test_catalog_keeps_duplicate_rows() {
     age(&root.join(a.to_string()).join("log.jsonl"), 100);
     age(&root.join(b.to_string()).join("log.jsonl"), 300);
     age(&root.join(c.to_string()).join("log.jsonl"), 200);
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let rows = catalog.sessions(&SessionId::new().to_string());
     assert_eq!(rows.len(), 3, "no row hides behind a matching title");
     assert_eq!(rows[0].sid_str, a.to_string(), "newest first");
@@ -293,7 +293,7 @@ async fn test_catalog_reads_legacy_name() {
     )
     .unwrap();
 
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let rows = catalog.sessions(&SessionId::new().to_string());
     assert_eq!(rows.len(), 1, "a legacy-named session is still a row");
     assert_eq!(rows[0].sid_str, sid.to_string());
@@ -336,7 +336,7 @@ async fn test_catalog_marks_held() {
     age(&root.join(held.to_string()).join("log.jsonl"), 10);
 
     let _lock = SessionLock::acquire(&held.to_string(), &root).expect("hold the session");
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let rows = catalog.sessions(&cur.to_string());
     assert_eq!(rows.len(), 2, "both sessions stay listed: {rows:?}");
     let held_row = rows
@@ -385,7 +385,7 @@ fn test_listing_scale_cost() {
         .unwrap();
         write(dir.join("log.jsonl"), "").unwrap();
     }
-    let catalog = DescriptorSessionCatalog::new(root.clone());
+    let catalog = DescriptorSessionCatalog::new(root.clone(), workspace_cwd(None));
     let started = Instant::now();
     let rows = catalog.sessions(&SessionId::new().to_string());
     let listing = started.elapsed();

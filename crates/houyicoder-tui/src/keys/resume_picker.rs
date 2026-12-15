@@ -75,6 +75,11 @@ pub(super) fn handle_resume_picker(app: &mut App, k: KeyEvent) {
             }
         }
         KeyCode::Char(c)
+            if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(c, 'a' | 'A') =>
+        {
+            app.ui.navigation.resume_picker.toggle_workspaces();
+        }
+        KeyCode::Char(c)
             if !c.is_control()
                 && !k
                     .modifiers

@@ -144,6 +144,7 @@ fn two_rows() -> Vec<SessionRow> {
             last_active: 120,
             log_size: 4096,
             availability: Availability::Free,
+            ..Default::default()
         },
         SessionRow {
             sid_str: "sid-b".into(),
@@ -184,6 +185,67 @@ fn find_text(buf: &Buffer, needle: &str) -> Option<(u16, u16)> {
         text.find(needle)
             .map(|byte_col| (y, UnicodeWidthStr::width(&text[..byte_col]) as u16))
     })
+}
+
+/// The header shows the project scope label.
+#[test]
+fn test_header_shows_project_scope() {
+    let rows = vec![SessionRow {
+        sid_str: "sid-a".into(),
+        title: "task".into(),
+        ..Default::default()
+    }];
+    let buf = render_picker(rows, 0, 80, 8);
+    let header = row_text(&buf, 0);
+    assert!(
+        header.contains("this project"),
+        "header shows the default scope: {header}"
+    );
+}
+
+/// The footer shows the Ctrl+A hint with the project toggle label.
+#[test]
+fn test_footer_shows_toggle_hint() {
+    let rows = vec![SessionRow {
+        sid_str: "sid-a".into(),
+        title: "task".into(),
+        ..Default::default()
+    }];
+    let buf = render_picker(rows, 0, 80, 8);
+    let footer = row_text(&buf, 7);
+    assert!(
+        footer.contains("Ctrl+A") && footer.contains("to all projects"),
+        "footer shows the toggle hint: {footer}"
+    );
+}
+
+/// The header shows "all projects" when the scope is toggled.
+#[test]
+fn test_header_shows_all_projects() {
+    let rows = vec![SessionRow {
+        sid_str: "sid-a".into(),
+        title: "task".into(),
+        ..Default::default()
+    }];
+    let mut app: App = working_app();
+    let picker = &mut app.ui.navigation.resume_picker;
+    picker.open = true;
+    picker.rows = rows;
+    picker.all_workspaces = true;
+    let backend = TestBackend::new(80, 8);
+    let mut term = Terminal::new(backend).expect("test backend");
+    term.draw(|f| draw_content(f, f.area(), &app))
+        .expect("draw");
+    let header = row_text(term.backend().buffer(), 0);
+    assert!(
+        header.contains("all projects"),
+        "header shows all projects scope: {header}"
+    );
+    let footer = row_text(term.backend().buffer(), 7);
+    assert!(
+        footer.contains("this project"),
+        "footer shows toggle back to this project: {footer}"
+    );
 }
 
 fn cells_matching(buf: &Buffer, want: char) -> Vec<(u16, u16)> {
