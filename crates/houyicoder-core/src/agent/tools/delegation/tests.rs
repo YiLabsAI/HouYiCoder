@@ -533,3 +533,23 @@ fn test_incomplete_explore_resumable() {
         assert!(hint.contains("resume=\"c-part\""), "{hint}");
     }
 }
+
+/// Read-only delegations and worktree-isolated delegations may run
+/// concurrently; a shared-tree writer runs alone.
+#[test]
+fn test_delegation_concurrency_gate() {
+    let t = make_tool();
+    assert!(t.can_run_concurrently(&json!({"subagent_type": "explore", "prompt": "p"})));
+    assert!(t.can_run_concurrently(&json!({"subagent_type": "verify", "prompt": "p"})));
+    assert!(t.can_run_concurrently(
+        &json!({"subagent_type": "general-purpose", "isolation": "worktree", "prompt": "p"})
+    ));
+    assert!(
+        !t.can_run_concurrently(&json!({"subagent_type": "general-purpose", "prompt": "p"})),
+        "default shared-tree writer must run serially"
+    );
+    assert!(
+        !t.can_run_concurrently(&json!({"prompt": "p"})),
+        "omitted subagent_type defaults to general-purpose and must run serially"
+    );
+}

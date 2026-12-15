@@ -1551,3 +1551,21 @@ fn test_fold_reads_task_number() {
     ];
     assert_eq!(fold(&events).max_background_task_id, 9);
 }
+
+/// A task notification raises the session maximum too, so a task launched
+/// before a context clear and reported after it cannot be reused on resume.
+#[test]
+fn test_fold_reads_task_notification() {
+    let events = vec![entry(
+        10,
+        SessionEvent::NotificationInjected {
+            child_session_id: "task-12".into(),
+            turn: 0,
+            order: 0,
+            topic: "task".into(),
+            summary: "<task-notification id=\"task-12\">".into(),
+            capture: None,
+        },
+    )];
+    assert_eq!(fold(&events).max_background_task_id, 12);
+}

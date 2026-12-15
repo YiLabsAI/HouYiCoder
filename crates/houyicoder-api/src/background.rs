@@ -461,6 +461,18 @@ pub trait BackgroundCommandLauncher: Send + Sync {
         None
     }
 
+    /// Atomically check active capacity and take ownership of an already
+    /// registered foreground command under its existing task number, returning
+    /// the command untouched on refusal so the caller may finish waiting in
+    /// the foreground without losing work or the row the pane already shows.
+    fn try_launch_foreground(
+        &self,
+        _id: BackgroundTaskId,
+        command: DetachedCommand,
+    ) -> Result<LaunchedTask, (DetachedCommand, BackgroundRefusal)> {
+        self.try_launch(command, false)
+    }
+
     /// Move a registered foreground command into the background under the
     /// same number, taking over the completion future that was waiting on it.
     ///

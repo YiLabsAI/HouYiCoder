@@ -90,6 +90,8 @@ async fn test_default_list_children_empty() {
 #[tokio::test]
 async fn test_default_child_output_refuses() {
     let handle: Box<dyn SpawnHandle> = Box::new(NoSpawn);
-    let result = handle.child_output(SessionId::new(), "c1", 0, 10).await;
+    let result = handle
+        .child_output(SessionId::new(), "c1", Some(0), 10)
+        .await;
     assert!(result.is_err(), "no runtime means the read is refused");
 }

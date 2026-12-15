@@ -329,11 +329,16 @@ async fn execute_command(
     let cancel = ctx.cancel.clone();
     // A row exists only while this wait does, and the guard removes it on
     // every exit path: completion, cancel, and the move to the background.
-    let foreground = background.as_ref().and_then(|policy| {
-        policy
-            .launcher
-            .register_foreground(cmd.clone(), started_at, tail.clone())
-    });
+    // An explicit background call launches without waiting, so it takes no
+    // foreground row and lets try_launch assign its single number.
+    let foreground = background
+        .as_ref()
+        .filter(|_| !budgets.explicit_background)
+        .and_then(|policy| {
+            policy
+                .launcher
+                .register_foreground(cmd.clone(), started_at, tail.clone())
+        });
     let signals = WaitSignals {
         cancel: cancel.as_ref(),
         stop: foreground.as_ref().map(|guard| &guard.cancel),

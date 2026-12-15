@@ -119,7 +119,7 @@ impl Tool for TaskOutputTool {
                 },
                 "offset": {
                     "type": "integer",
-                    "description": "Character position to start reading at for subagent output. Defaults to 0."
+                    "description": "Character position to start reading at for subagent output. Defaults to the latest turn."
                 },
                 "limit": {
                     "type": "integer",
@@ -195,7 +195,10 @@ impl Tool for TaskOutputTool {
                     "task_output: no agent runtime is wired in this session".into(),
                 ));
             };
-            let offset = input.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let offset = input
+                .get("offset")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize);
             let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(8_000) as usize;
             let deadline = Instant::now() + Duration::from_millis(timeout_ms);
             let mut backoff = CHILD_POLL_MIN;

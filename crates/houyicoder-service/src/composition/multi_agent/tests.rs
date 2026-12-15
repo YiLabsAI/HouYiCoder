@@ -1,7 +1,9 @@
 use super::*;
+use houyicoder_api::hook_fire::HookFire;
 use houyicoder_api::launcher::StdProcessLauncher;
 use houyicoder_api::tool::Tool;
-use houyicoder_context::SessionProvenance;
+use houyicoder_context::{HookEventKind, HookFirePayload, SessionProvenance};
+use houyicoder_core::agent::{RunOutcome, RunResult};
 
 mod descriptor;
 mod external_stop;

@@ -188,6 +188,9 @@ const TASK_TOOLS: [&str; 4] = ["task_list", "task_output", "task_stop", "send_me
 /// when the host gave one, and the two ways a window can end short.
 fn task_header(v: &Value) -> String {
     let mut header = str_field(v, "status");
+    if let Some(code) = v.get("exit_code").and_then(Value::as_i64) {
+        header.push_str(&format!(" (exit {code})"));
+    }
     let summary = str_field(v, "summary");
     if !summary.is_empty() {
         header.push_str(" · ");

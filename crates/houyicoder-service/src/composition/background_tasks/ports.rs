@@ -151,35 +151,14 @@ impl BackgroundCommandLauncher for BackgroundTasks {
         id: BackgroundTaskId,
         command: DetachedCommand,
     ) -> Result<BackgroundTaskId, DetachedCommand> {
-        let DetachedCommand {
-            command: text,
-            started_at,
-            tail,
-            completion,
-        } = command;
         let cancel = self.inner.shutdown.child_token();
+        let text = command.command.clone();
+        let tail = command.tail.clone();
+        let completion = command.completion;
+        let started_at = command.started_at;
         let moved = {
             let mut table = self.inner.table.lock().expect("background tasks lock");
-            match table.tasks.iter_mut().find(|task| task.id == id) {
-                // A stop that landed between the detach request and this call
-                // already asked the wait to end, so the move is refused and
-                // the cancellation stands instead of being replaced here.
-                Some(record)
-                    if record.status == BackgroundTaskStatus::Foreground
-                        && !record.cancel.is_cancelled() =>
-                {
-                    record.status = BackgroundTaskStatus::Running;
-                    record.command = first_line(&text);
-                    record.full_command = bounded_command(&text);
-                    record.signature = normalize_command(&text);
-                    record.started = started_at;
-                    record.tail = tail.clone();
-                    record.cancel = cancel.clone();
-                    record.detach = None;
-                    true
-                }
-                _ => false,
-            }
+            promote_foreground(&mut table, id, &text, started_at, &tail, &cancel)
         };
         if !moved {
             return Err(DetachedCommand {
@@ -193,4 +172,78 @@ impl BackgroundCommandLauncher for BackgroundTasks {
         self.publish(id);
         Ok(id)
     }
+
+    fn try_launch_foreground(
+        &self,
+        id: BackgroundTaskId,
+        command: DetachedCommand,
+    ) -> Result<LaunchedTask, (DetachedCommand, BackgroundRefusal)> {
+        let cancel = self.inner.shutdown.child_token();
+        let text = command.command.clone();
+        let tail = command.tail.clone();
+        let completion = command.completion;
+        let started_at = command.started_at;
+        let outcome = {
+            let mut table = self.inner.table.lock().expect("background tasks lock");
+            match judge_launch(&table.tasks, self.max_running, &text, false) {
+                Ok(advisories)
+                    if promote_foreground(&mut table, id, &text, started_at, &tail, &cancel) =>
+                {
+                    Ok(advisories)
+                }
+                Ok(_) => Err(BackgroundRefusal::CapacityFull {
+                    limit: self.max_running,
+                    running: Vec::new(),
+                }),
+                Err(refusal) => Err(refusal),
+            }
+        };
+        match outcome {
+            Ok(advisories) => {
+                self.watch(id, cancel, completion, text, tail);
+                self.publish(id);
+                Ok(LaunchedTask {
+                    id,
+                    duplicate: advisories.duplicate,
+                    build_lock_sibling: advisories.build_lock_sibling,
+                })
+            }
+            Err(refusal) => Err((
+                DetachedCommand {
+                    command: text,
+                    started_at,
+                    tail,
+                    completion,
+                },
+                refusal,
+            )),
+        }
+    }
+}
+
+/// Upgrade an active foreground row in place to Running under its existing id.
+/// Returns false when the row already left or was stopped before the move.
+fn promote_foreground(
+    table: &mut TaskTable,
+    id: BackgroundTaskId,
+    text: &str,
+    started_at: Instant,
+    tail: &CommandTail,
+    cancel: &CancellationToken,
+) -> bool {
+    let Some(record) = table.tasks.iter_mut().find(|task| task.id == id) else {
+        return false;
+    };
+    if record.status != BackgroundTaskStatus::Foreground || record.cancel.is_cancelled() {
+        return false;
+    }
+    record.status = BackgroundTaskStatus::Running;
+    record.command = first_line(text);
+    record.full_command = bounded_command(text);
+    record.signature = normalize_command(text);
+    record.started = started_at;
+    record.tail = tail.clone();
+    record.cancel = cancel.clone();
+    record.detach = None;
+    true
 }

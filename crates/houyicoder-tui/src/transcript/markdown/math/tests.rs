@@ -50,5 +50,23 @@ fn test_unclosed_span_kept() {
 
 #[test]
 fn test_unknown_command_stays() {
-    assert_eq!(to_ascii("$\\alpha + 1$"), "\\alpha + 1");
+    assert_eq!(to_ascii("$\\alpha + 1$"), "$\\alpha + 1$");
+}
+
+#[test]
+fn test_shell_vars_kept() {
+    let ps = r"Compare $env:APPDATA\a and $env:LOCALAPPDATA\b";
+    assert_eq!(to_ascii(ps), ps);
+    let awk = r#"awk '{print $1 "\t" $2}'"#;
+    assert_eq!(to_ascii(awk), awk);
+    let find_cmd = r"find $DIR -exec echo {} \; && echo $OUT";
+    assert_eq!(to_ascii(find_cmd), find_cmd);
+}
+
+#[test]
+fn test_table_and_prefix_kept() {
+    let row = "| $a | b \\times c$ |";
+    assert_eq!(to_ascii(row), row);
+    assert_eq!(to_ascii("$\\top \\times x$"), "\\top * x");
+    assert_eq!(to_ascii("costs $5 and $m \\times n$"), "costs $5 and m * n");
 }

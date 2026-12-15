@@ -105,7 +105,7 @@ impl SpawnHandle for FakeFleet {
         &self,
         _parent: SessionId,
         _child_id: &str,
-        _offset: usize,
+        _offset: Option<usize>,
         _limit: usize,
     ) -> PFut<'_, Result<ChildOutputView, String>> {
         let view = self.output.clone();
@@ -260,7 +260,7 @@ impl SpawnHandle for StallFleet {
         &self,
         parent: SessionId,
         child_id: &str,
-        offset: usize,
+        offset: Option<usize>,
         limit: usize,
     ) -> PFut<'_, Result<ChildOutputView, String>> {
         self.inner.child_output(parent, child_id, offset, limit)
@@ -342,7 +342,7 @@ fn test_send_message_surfaces_refusal() {
             &self,
             parent: SessionId,
             child_id: &str,
-            offset: usize,
+            offset: Option<usize>,
             limit: usize,
         ) -> PFut<'_, Result<ChildOutputView, String>> {
             self.0.child_output(parent, child_id, offset, limit)
@@ -697,7 +697,7 @@ impl SpawnHandle for StalledFleet {
         &self,
         _parent: SessionId,
         _child_id: &str,
-        _offset: usize,
+        _offset: Option<usize>,
         _limit: usize,
     ) -> PFut<'_, Result<ChildOutputView, String>> {
         Box::pin(pending())

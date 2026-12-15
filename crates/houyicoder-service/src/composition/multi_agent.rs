@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use houyicoder_api::hook_fire::HookFire;
 use houyicoder_api::launcher::ProcessLauncher;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::session::SessionLog;
@@ -21,7 +20,7 @@ use houyicoder_api::tool::ToolCtx;
 use houyicoder_async::CancellationToken;
 use houyicoder_async::PFut;
 use houyicoder_async::bus::MessageBus;
-use houyicoder_context::{HookEventKind, HookFirePayload, SessionDescriptorStore, SessionId};
+use houyicoder_context::{SessionDescriptorStore, SessionId};
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
 use houyicoder_core::agent::multi_agent::bus_types::BusMessage;
 use houyicoder_core::agent::multi_agent::completion_route::CompletionRoute;
@@ -36,7 +35,7 @@ use houyicoder_core::agent::multi_agent::spawn::{ChildHandle, RunnerInheritance,
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::worktree_controller::WorktreeController;
 use houyicoder_core::agent::{ConditionalSkillActivator, HookRegistry};
-use houyicoder_core::agent::{RunOutcome, RunResult, Runner, ToolRegistry};
+use houyicoder_core::agent::{Runner, ToolRegistry};
 use houyicoder_permission::ModeGate;
 use std::env::current_dir;
 use std::mem::take;
@@ -55,6 +54,7 @@ mod return_locks;
 pub(crate) use drive::permission_request_from;
 pub(crate) use registry_load::load_agent_registry;
 mod orphan_reconcile;
+mod subagent_hooks;
 use children::{
     AcquiredChildSlot, ChildEntry, ChildReservation, ChildSlotGuard, ChildWatch, RunningChildren,
     join_child,
@@ -62,6 +62,7 @@ use children::{
 use external_children::ExternalChildren;
 use orphan_reconcile::ScanGeneration;
 use return_locks::ReturnWriteLocks;
+use subagent_hooks::{fire_subagent_start, fire_subagent_stop, terminal_summary};
 mod bus_announce;
 pub(super) mod child_stream;
 mod external_children;
@@ -499,7 +500,7 @@ impl SpawnHandle for MultiAgentRuntime {
         &self,
         parent_sid: SessionId,
         child_id: &str,
-        offset: usize,
+        offset: Option<usize>,
         limit: usize,
     ) -> PFut<'_, Result<ChildOutputView, String>> {
         let this = self.clone();
@@ -631,85 +632,6 @@ pub(super) fn build_runtime(
             .with_inheritance(inherited)
             .with_delegation_wait_ms(delegation_wait_ms),
     )
-}
-
-/// Fire SubagentStart at the durable spawn boundary. No-op when no hook-fire
-/// seam is wired (no registry). The signal lands in the parent log so replay
-/// pairs it with the SubagentSpawn / SubagentReturn boundaries.
-pub(super) async fn fire_subagent_start(
-    hook_fire: Option<&Arc<dyn HookFire>>,
-    parent_sid: SessionId,
-    child_str: &str,
-    subagent_type: &str,
-) {
-    if let Some(hf) = hook_fire {
-        hf.fire(
-            HookEventKind::SubagentStart,
-            HookFirePayload::subagent_start(
-                parent_sid,
-                child_str.to_string(),
-                subagent_type.to_string(),
-            ),
-        )
-        .await;
-    }
-}
-
-/// Fire SubagentStop at the durable return boundary. No-op when no hook-fire
-/// seam is wired. status + summary let a hook branch on the terminal kind
-/// and inspect the child's last text without reading the transcript.
-async fn fire_subagent_stop(
-    hook_fire: Option<&Arc<dyn HookFire>>,
-    parent_sid: SessionId,
-    child_str: &str,
-    subagent_type: &str,
-    status: &str,
-    last_text: Option<String>,
-) {
-    if let Some(hf) = hook_fire {
-        hf.fire(
-            HookEventKind::SubagentStop,
-            HookFirePayload::subagent_stop(
-                parent_sid,
-                child_str.to_string(),
-                subagent_type.to_string(),
-                status.to_string(),
-                last_text,
-            ),
-        )
-        .await;
-    }
-}
-
-/// Map a terminal RunResult to a status label + the summary text the parent
-/// sees. FinalOutput carries the answer; other terminals fall back to the
-/// last assistant text the child's newest rows hold (the partial result) so a
-/// max-turns or interrupted child is not silently empty.
-///
-/// The child's usage is not read here: the run result carries only its direct
-/// provider calls, so the parent records the subtree total instead, read from
-/// durable state after the run. See child_subtree_usage.
-fn terminal_summary(
-    r: RunResult,
-    child_tail: &[houyicoder_context::SessionLogEntry],
-) -> (String, String) {
-    match r.outcome {
-        RunOutcome::FinalOutput(t) => ("completed".to_string(), t),
-        RunOutcome::MaxTurnsReached { .. } | RunOutcome::BudgetExceeded { .. } => {
-            ("max_turns".to_string(), partial_summary(child_tail))
-        }
-        RunOutcome::Interrupted(_) | RunOutcome::Interruption(_) => {
-            ("interrupted".to_string(), partial_summary(child_tail))
-        }
-        RunOutcome::VerifyFailed(_) => ("verify_failed".to_string(), partial_summary(child_tail)),
-        RunOutcome::Handoff(_) => ("handoff".to_string(), partial_summary(child_tail)),
-    }
-}
-
-/// The last non-empty assistant text the child's newest rows hold: the partial
-/// result a non-final terminal leaves behind.
-fn partial_summary(child_tail: &[houyicoder_context::SessionLogEntry]) -> String {
-    last_assistant_text(child_tail).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -355,6 +355,16 @@ impl TrajectorySummaryState {
                 self.turn_ends.record(*outcome);
                 self.close_turn();
             }
+            SessionEvent::NotificationInjected {
+                child_session_id, ..
+            } => {
+                if let Some(number) = child_session_id
+                    .strip_prefix("task-")
+                    .and_then(|rest| rest.parse::<u64>().ok())
+                {
+                    self.max_background_task_id = self.max_background_task_id.max(number);
+                }
+            }
             SessionEvent::ContextCleared { .. } => {
                 // A clear ends whatever turn was newest: nothing after it can
                 // be that turn's later terminal record.

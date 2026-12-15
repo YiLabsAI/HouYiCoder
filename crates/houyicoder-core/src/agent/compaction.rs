@@ -18,7 +18,12 @@ use recording::record_compaction;
 pub use summarization::LlmSummarizer;
 
 use std::collections::HashSet;
+use std::pin::pin;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use tokio::select;
+use tokio::time::interval;
 
 use houyicoder_api::agent_event::{AgentEventHandlers, CompactingEvent, LivenessPhase};
 use houyicoder_context::{
@@ -267,17 +272,25 @@ impl Runner {
             .fire_pre_compact(session, trigger, events.len(), pre_compact_tokens as usize)
             .await;
 
+        let policy = CompressPolicy::default();
+        let mut build = pin!(build_manifest_from(
+            &events,
+            current.manifest.as_ref(),
+            &policy,
+            self.summarizer.as_ref(),
+            custom_instructions.as_deref(),
+        ));
+        let mut beat = interval(Duration::from_secs(60));
+        beat.tick().await;
         let ManifestBuild {
             mut manifest,
             summary_spend,
-        } = build_manifest_from(
-            &events,
-            current.manifest.as_ref(),
-            &CompressPolicy::default(),
-            self.summarizer.as_ref(),
-            custom_instructions.as_deref(),
-        )
-        .await;
+        } = loop {
+            select! {
+                out = &mut build => break out,
+                _ = beat.tick() => self.heartbeat(LivenessPhase::Compacting),
+            }
+        };
         let folded_count = folded_event_count(&manifest);
         let recall_rate = self.take_recall_rate(folded_count);
         let conflict_rate = self.merge_backbone_summary(&events, &mut manifest);

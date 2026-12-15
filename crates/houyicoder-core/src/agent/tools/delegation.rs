@@ -74,7 +74,7 @@ After launching you know nothing about what the child found. Never fabricate or 
 
 ## Foreground or background
 By default the child runs in the foreground: this call returns the child's answer inside the current turn, so use it when your next step needs what the child finds.
-Set run_in_background to true when the work is independent of what you do next. The call then returns at once with the child session id, this turn continues without the child, and the child's ending reaches you as a notification on a later turn. Once a child is in the background, do not poll it, sleep on it, or read its transcript to check progress — keep working or answer the user, and you will be told when it ends.
+Set run_in_background to true only when the work is independent of what you do next AND does not judge code you are about to modify. Read-only background children still read the shared tree as it moves, so reviews or verification over edits you are making must run in the foreground. Writing children cannot run in the background on the shared tree: keep them in the foreground or pass isolation \"worktree\" (which branches from HEAD and does not see uncommitted edits). Once a child is in the background, do not poll it, sleep on it, or read its transcript to check progress — keep working or answer the user, and you will be told when it ends.
 
 Input: {description: short 3-5 word label, prompt: the task, subagent_type?: agent type (defaults to general-purpose), isolation?: \"none\" | \"worktree\" (default none), run_in_background?: boolean (default false), resume?: child session id to continue, timeout_secs?: wall-clock ceiling}.";
 
@@ -195,6 +195,22 @@ impl Tool for DelegationTool {
     fn is_read_only(&self) -> bool {
         // The child bears its own mutations; the parent tool only orchestrates.
         true
+    }
+    fn can_run_concurrently(&self, input: &Value) -> bool {
+        let isolation = input
+            .get("isolation")
+            .and_then(|v| v.as_str())
+            .unwrap_or("none");
+        if isolation == "worktree" {
+            return true;
+        }
+        let subagent_type = input
+            .get("subagent_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("general-purpose");
+        self.registry
+            .resolve(subagent_type, &ResolveCtx::default())
+            .is_ok_and(|def| def.read_only)
     }
     fn requires_approval(&self) -> bool {
         // Permission is enforced via the Agent(x) deny rule at resolve time,

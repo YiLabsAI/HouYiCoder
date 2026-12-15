@@ -43,10 +43,28 @@ pub(crate) fn tool_call_brief(tool: &str, input: &Value) -> String {
         "bash" | "read" | "write" | "edit" | "multiedit" | "grep" | "glob" | "memory_write"
         | "memory_read" | "memory_search" | "memory_delete" | "memory_archive"
         | "memory_promote" | "memory_demote" | "save_memory" | "delete_memory"
-        | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" | "task_output"
-        | "task_stop" | "task_list" | "send_message" => {
+        | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" => {
             truncate_call_arg(&strip_ansi(&tool_invocation(tool, input)))
         }
+        "task_output" | "task_stop" => {
+            let target = strip_ansi(&tool_invocation(tool, input));
+            truncate_call_arg(short_task_ref(&target))
+        }
+        "send_message" => {
+            let target = strip_ansi(&tool_invocation(tool, input));
+            let short = short_task_ref(&target);
+            let msg = input
+                .get("message")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if msg.is_empty() {
+                truncate_call_arg(short)
+            } else {
+                truncate_call_arg(&format!("{short} · {}", strip_ansi(msg)))
+            }
+        }
+        "task_list" => String::new(),
         "agent" => {
             let st = input
                 .get("subagent_type")
@@ -98,7 +116,21 @@ pub(crate) fn tool_user_facing_name<'a>(tool: &'a str, input: &Value) -> &'a str
             }
         }
         "multiedit" => "Update",
+        "task_output" => "Task output",
+        "send_message" => "Message agent",
+        "task_stop" => "Stop task",
+        "task_list" => "List tasks",
         _ => tool,
+    }
+}
+
+/// Abbreviate a UUID child id to its 8-char prefix on call chips while leaving
+/// task numbers and short ids whole.
+fn short_task_ref(raw: &str) -> &str {
+    if raw.len() == 36 && raw.bytes().filter(|&b| b == b'-').count() == 4 {
+        &raw[..8]
+    } else {
+        raw
     }
 }
 

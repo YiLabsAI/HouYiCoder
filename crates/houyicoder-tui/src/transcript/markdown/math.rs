@@ -37,7 +37,7 @@ const COMMANDS: &[(&str, &str)] = &[
 ];
 
 /// Rewrite math spans in a line of prose. Returns the input untouched when it
-/// carries no delimiter or no backslash inside one.
+/// carries no delimiter or no known math command inside one.
 pub(super) fn to_ascii(text: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -50,29 +50,35 @@ pub(super) fn to_ascii(text: &str) -> Cow<'_, str> {
         };
         let body_at = start + open.len();
         let Some(close_at) = rest[body_at..].find(close) else {
-            break;
+            out.push_str(&rest[..body_at]);
+            rest = &rest[body_at..];
+            continue;
         };
         let body = &rest[body_at..body_at + close_at];
-        out.push_str(&rest[..start]);
-        if body.contains('\\') {
-            // Delimiters go too: once the body is plain ASCII the two dollar
-            // signs only take width the reader does not need. A word glued to
-            // the span keeps a space on each side so it stays a word.
-            let glued_before = out.chars().last().is_some_and(|ch| !ch.is_whitespace());
-            let after = rest[body_at + close_at + close.len()..].chars().next();
-            let glued_after = after.is_some_and(|ch| !ch.is_whitespace());
-            if glued_before {
-                out.push(' ');
-            }
-            out.push_str(&formula(body));
-            if glued_after {
-                out.push(' ');
-            }
-            changed = true;
-        } else {
-            out.push_str(&rest[start..body_at + close_at + close.len()]);
+        let after_pos = body_at + close_at + close.len();
+        let after = rest[after_pos..].chars().next();
+        if !valid_math_span(open, body, after) {
+            // Advance past the opening delimiter only: the closing mark may
+            // actually open a real formula later on the same line (e.g. "$5 and $m \times n$").
+            out.push_str(&rest[..body_at]);
+            rest = &rest[body_at..];
+            continue;
         }
-        rest = &rest[body_at + close_at + close.len()..];
+        out.push_str(&rest[..start]);
+        // Delimiters go too: once the body is plain ASCII the two dollar
+        // signs only take width the reader does not need. A word glued to
+        // the span keeps a space on each side so it stays a word.
+        let glued_before = out.chars().last().is_some_and(|ch| !ch.is_whitespace());
+        let glued_after = after.is_some_and(|ch| !ch.is_whitespace());
+        if glued_before {
+            out.push(' ');
+        }
+        out.push_str(&formula(body));
+        if glued_after {
+            out.push(' ');
+        }
+        changed = true;
+        rest = &rest[after_pos..];
     }
     out.push_str(rest);
     if changed {
@@ -80,6 +86,96 @@ pub(super) fn to_ascii(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
+}
+
+/// Whether a delimited span is a TeX math expression rather than a shell
+/// variable, currency pair, or table cell boundary.
+fn valid_math_span(open: &str, body: &str, after: Option<char>) -> bool {
+    if body.is_empty() || body.contains('\n') {
+        return false;
+    }
+    if open == "$"
+        && (body.starts_with(char::is_whitespace)
+            || body.ends_with(char::is_whitespace)
+            || body.contains('|')
+            || after.is_some_and(|ch| ch.is_ascii_digit()))
+    {
+        return false;
+    }
+    contains_known_command(body)
+}
+
+/// True when body carries at least one alphabetic math command (not mere
+/// punctuation escapes) with a non-alphabetic boundary.
+fn contains_known_command(body: &str) -> bool {
+    if has_brace_command(body, "\\frac", 2) || has_brace_command(body, "\\sqrt", 1) {
+        return true;
+    }
+    COMMANDS
+        .iter()
+        .filter(|(command, _)| {
+            command
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_alphabetic())
+        })
+        .any(|(command, _)| find_command(body, command).is_some())
+}
+
+fn has_brace_command(body: &str, head: &str, arity: usize) -> bool {
+    let mut rest = body;
+    while let Some(pos) = rest.find(head) {
+        let mut cursor = pos + head.len();
+        let mut ok = true;
+        for _ in 0..arity {
+            let Some((_, next)) = brace_body(rest, cursor) else {
+                ok = false;
+                break;
+            };
+            cursor = next;
+        }
+        if ok {
+            return true;
+        }
+        rest = &rest[pos + head.len()..];
+    }
+    false
+}
+
+/// Find the first occurrence of command respecting an alphabetic word boundary
+/// when the command ends in an ASCII letter (so \to never matches \top).
+fn find_command(text: &str, command: &str) -> Option<usize> {
+    let letter_end = command
+        .bytes()
+        .last()
+        .is_some_and(|b| b.is_ascii_alphabetic());
+    let mut offset = 0usize;
+    while let Some(pos) = text[offset..].find(command) {
+        let abs = offset + pos;
+        let end = abs + command.len();
+        let boundary_ok = !letter_end
+            || !text[end..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic());
+        if boundary_ok {
+            return Some(abs);
+        }
+        offset = end;
+    }
+    None
+}
+
+fn replace_command(text: &str, command: &str, plain: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = find_command(rest, command) {
+        out.push_str(&rest[..pos]);
+        out.push_str(plain);
+        rest = &rest[pos + command.len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The delimiter pair starting at the head of text, longest first so $$ wins
@@ -105,8 +201,8 @@ pub(super) fn formula(body: &str) -> String {
     let mut text = expand_pair(body, "\\frac", |num, den| format!("{num}/{den}"));
     text = expand_single(&text, "\\sqrt", |arg| format!("sqrt({arg})"));
     for (command, plain) in COMMANDS {
-        if text.contains(command) {
-            text = text.replace(command, plain);
+        if find_command(&text, command).is_some() {
+            text = replace_command(&text, command, plain);
         }
     }
     let out: String = text.chars().filter(|ch| *ch != '{' && *ch != '}').collect();

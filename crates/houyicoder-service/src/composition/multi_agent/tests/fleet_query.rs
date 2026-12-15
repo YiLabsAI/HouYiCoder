@@ -42,7 +42,7 @@ async fn test_fleet_output_pages() {
         .expect("spawn");
     let child = outcome.child_session_id.clone();
     let view = runtime
-        .fleet_output(parent_sid, &child, 0, 4)
+        .fleet_output(parent_sid, &child, Some(0), 4)
         .await
         .expect("read");
     assert_eq!(view.status, "completed");
@@ -51,7 +51,7 @@ async fn test_fleet_output_pages() {
     assert_eq!(view.total_chars, "answer one".chars().count());
     // A later window continues where the first ended.
     let tail = runtime
-        .fleet_output(parent_sid, &child, 4, 100)
+        .fleet_output(parent_sid, &child, Some(4), 100)
         .await
         .expect("read");
     assert_eq!(tail.text, "er one");
@@ -63,7 +63,7 @@ async fn test_fleet_output_pages() {
 async fn test_fleet_output_refuses_foreign() {
     let (runtime, _store, parent_sid) = runtime_with_text_child("answer");
     let err = runtime
-        .fleet_output(parent_sid, "01ARZ3NDEKTSV4RRFFQ69G5FAV", 0, 10)
+        .fleet_output(parent_sid, "01ARZ3NDEKTSV4RRFFQ69G5FAV", Some(0), 10)
         .await
         .expect_err("a foreign id is refused");
     assert!(
@@ -91,7 +91,7 @@ async fn test_port_serves_fleet_queries() {
         "the port lists the child"
     );
     let view = handle
-        .child_output(parent_sid, &outcome.child_session_id, 0, 100)
+        .child_output(parent_sid, &outcome.child_session_id, Some(0), 100)
         .await
         .expect("the port reads the child");
     assert_eq!(view.text, "answer one");
@@ -108,7 +108,7 @@ async fn test_fleet_output_clamps_offset() {
         .await
         .expect("spawn");
     let view = runtime
-        .fleet_output(parent_sid, &outcome.child_session_id, 999, 10)
+        .fleet_output(parent_sid, &outcome.child_session_id, Some(999), 10)
         .await
         .expect("read");
     assert_eq!(view.text, "", "the window past the end is empty");
@@ -133,7 +133,7 @@ async fn test_fleet_output_zero_limit() {
         .await
         .expect("spawn");
     let view = runtime
-        .fleet_output(parent_sid, &outcome.child_session_id, 0, 0)
+        .fleet_output(parent_sid, &outcome.child_session_id, Some(0), 0)
         .await
         .expect("read");
     assert_eq!(view.text, "");
@@ -217,7 +217,7 @@ async fn test_resumed_child_lists_once() {
 async fn test_fleet_rejects_non_session() {
     let (runtime, _store, parent_sid) = runtime_with_text_child("unused");
     let err = runtime
-        .fleet_output(parent_sid, "53", 0, 100)
+        .fleet_output(parent_sid, "53", Some(0), 100)
         .await
         .expect_err("non-session id rejected");
     assert!(err.contains("is not a session id"), "{err}");
@@ -260,7 +260,7 @@ async fn test_fleet_output_windows_messages() {
     for offset in 0..=total + 1 {
         for limit in [0, 1, 3, 12, 100] {
             let view = runtime
-                .fleet_output(parent_sid, &child, offset, limit)
+                .fleet_output(parent_sid, &child, Some(offset), limit)
                 .await
                 .expect("read");
             let expected: String = full.chars().skip(offset).take(limit).collect();
@@ -269,4 +269,56 @@ async fn test_fleet_output_windows_messages() {
             assert_eq!(view.offset, offset.min(total));
         }
     }
+}
+
+/// Omitting offset starts from the child's latest turn rather than replaying
+/// turn 1, while an explicit offset 0 still reaches the first turn.
+#[tokio::test]
+async fn test_fleet_output_latest_turn() {
+    let (runtime, store, parent_sid) = runtime_with_text_child("turn one verdict");
+    let ctx = ToolCtx::new("c1").with_session(parent_sid);
+    let outcome = runtime
+        .spawn(
+            &ctx,
+            SpawnArgs::new("explore", "first review", "first review"),
+        )
+        .await
+        .expect("spawn");
+    let child = outcome.child_session_id;
+    let child_sid = SessionId::from_display_string(&child).expect("child id");
+    for ev in [
+        SessionEvent::UserInput {
+            text: "re-review delta".into(),
+        },
+        SessionEvent::AssistantMessage {
+            text: "turn two committable".into(),
+            thinking: None,
+        },
+    ] {
+        store
+            .append(SessionLogEntry {
+                id: EventId::new(),
+                session: child_sid,
+                ts: 0,
+                prev_hash: None,
+                event: ev,
+            })
+            .await
+            .expect("append");
+    }
+    let latest = runtime
+        .fleet_output(parent_sid, &child, None, 100)
+        .await
+        .expect("latest turn");
+    assert_eq!(latest.text, "turn two committable");
+    assert_eq!(
+        latest.offset,
+        "turn one verdict\n\n".chars().count(),
+        "offset aligns with the full transcript coordinate space"
+    );
+    let whole = runtime
+        .fleet_output(parent_sid, &child, Some(0), 100)
+        .await
+        .expect("explicit zero");
+    assert!(whole.text.starts_with("turn one verdict"));
 }

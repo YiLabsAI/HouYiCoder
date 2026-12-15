@@ -175,8 +175,9 @@ impl ToolCallPlan {
         // in the order the model wrote them, whichever way their own tool
         // answers.
         let named_tool = tool.name();
-        let concurrency_safe =
-            tool.is_concurrency_safe() && !writes_files(named_tool) && !is_shell_tool(named_tool);
+        let concurrency_safe = tool.can_run_concurrently(&input)
+            && !writes_files(named_tool)
+            && !is_shell_tool(named_tool);
         // A call that fails its own required-argument check cannot run, so it
         // is neither executed nor put to a human. The model corrects itself on
         // the next turn from the error this turn returns; a reply cut at the

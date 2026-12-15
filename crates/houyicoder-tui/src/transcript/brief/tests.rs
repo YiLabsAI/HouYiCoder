@@ -198,10 +198,14 @@ fn test_bash_brief_is_command() {
 fn test_task_briefs_name_target() {
     let output = serde_json::json!({"task_id": "#4", "block": true});
     assert_eq!(tool_call_brief("task_output", &output), "#4");
-    let stop = serde_json::json!({"task_id": "0f1e2d3c-child"});
-    assert_eq!(tool_call_brief("task_stop", &stop), "0f1e2d3c-child");
-    let send = serde_json::json!({"to": "c1", "message": "keep going"});
-    assert_eq!(tool_call_brief("send_message", &send), "c1");
+    let uuid = "3a3744bd-bb37-4150-aa16-d31f6ff6609b";
+    let stop = serde_json::json!({"task_id": uuid});
+    assert_eq!(tool_call_brief("task_stop", &stop), "3a3744bd");
+    let send = serde_json::json!({"to": uuid, "message": "keep going"});
+    assert_eq!(
+        tool_call_brief("send_message", &send),
+        "3a3744bd · keep going"
+    );
     assert_eq!(tool_call_brief("task_list", &serde_json::json!({})), "");
 }
 
@@ -371,6 +375,16 @@ fn test_tool_user_facing_name() {
     let edit_new = serde_json::json!({"path": "a.rs", "old_string": "", "new_string": "y"});
     assert_eq!(tool_user_facing_name("edit", &edit_new), "Create");
     assert_eq!(tool_user_facing_name("multiedit", &edit_mod), "Update");
+    assert_eq!(
+        tool_user_facing_name("task_output", &edit_mod),
+        "Task output"
+    );
+    assert_eq!(
+        tool_user_facing_name("send_message", &edit_mod),
+        "Message agent"
+    );
+    assert_eq!(tool_user_facing_name("task_stop", &edit_mod), "Stop task");
+    assert_eq!(tool_user_facing_name("task_list", &edit_mod), "List tasks");
     // Other tools fall through to their raw name (capitalized by the caller).
     assert_eq!(tool_user_facing_name("read", &edit_mod), "read");
     assert_eq!(tool_user_facing_name("bash", &edit_mod), "bash");

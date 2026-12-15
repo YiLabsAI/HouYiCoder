@@ -251,6 +251,16 @@ pub trait Tool: Send + Sync {
         self.is_read_only()
     }
 
+    /// Input-aware concurrency safety check: same contract as
+    /// is_concurrency_safe, with the resolved call input so a tool whose safety
+    /// depends on arguments (for example a read-only vs shared-tree writing
+    /// delegation) can run read-only calls concurrently and keep shared-tree
+    /// writes serial.
+    fn can_run_concurrently(&self, input: &Value) -> bool {
+        let _ = input;
+        self.is_concurrency_safe()
+    }
+
     /// True when this tool does not mutate external state (read-only). Default
     /// false (fail-closed: assume it mutates).
     fn is_read_only(&self) -> bool {

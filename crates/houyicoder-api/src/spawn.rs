@@ -438,12 +438,14 @@ pub trait SpawnHandle: Send + Sync {
     /// the child's current state, the summary carries its latest result, and
     /// the text is the child's assistant output sliced to offset and limit —
     /// so a caller pages through a long result instead of receiving it whole.
-    /// The default returns an Err (no multi-agent runtime wired).
+    /// None starts at the child's latest turn; Some(0) starts at the
+    /// beginning of its transcript. The default returns an Err (no
+    /// multi-agent runtime wired).
     fn child_output(
         &self,
         _parent_sid: SessionId,
         _child_id: &str,
-        _offset: usize,
+        _offset: Option<usize>,
         _limit: usize,
     ) -> PFut<'_, Result<ChildOutputView, String>> {
         Box::pin(async { Err("no multi-agent runtime wired".into()) })

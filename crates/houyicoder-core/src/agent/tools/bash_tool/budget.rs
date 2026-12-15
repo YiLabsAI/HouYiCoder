@@ -118,10 +118,15 @@ pub(super) async fn background_or_wait(
             policy, budgets, id, detached, tail_lines,
         ));
     }
-    match policy
-        .launcher
-        .try_launch(detached, budgets.explicit_background)
-    {
+    let attempt = match row {
+        Some(id) if !budgets.explicit_background => {
+            policy.launcher.try_launch_foreground(id, detached)
+        }
+        _ => policy
+            .launcher
+            .try_launch(detached, budgets.explicit_background),
+    };
+    match attempt {
         Ok(launched) => {
             let waited = (!budgets.explicit_background).then_some(policy.budget);
             Ok(BackgroundOutcome::Backgrounded(background_output(

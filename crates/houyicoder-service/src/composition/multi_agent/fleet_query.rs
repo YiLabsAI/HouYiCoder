@@ -5,7 +5,7 @@
 //! a child running when the runtime's table still holds it.
 
 use houyicoder_api::spawn::{ChildOutputView, ChildTaskSummary};
-use houyicoder_context::{SessionEvent, SessionId};
+use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use std::collections::HashMap;
 
 use super::MultiAgentRuntime;
@@ -101,12 +101,13 @@ impl MultiAgentRuntime {
     /// Read one child's output through a character window. The parent log
     /// must hold the child's spawn boundary, so the read stays scoped to the
     /// caller's own fleet. The text is the child's assistant output joined
-    /// over its durable log.
+    /// over its durable log; an omitted offset starts at the child's latest
+    /// turn so resumed children answer from the newest pass.
     pub(super) async fn fleet_output(
         &self,
         parent_sid: SessionId,
         child_id: &str,
-        offset: usize,
+        offset: Option<usize>,
         limit: usize,
     ) -> Result<ChildOutputView, String> {
         let sid = parse_session_id(child_id)?;
@@ -159,13 +160,20 @@ impl MultiAgentRuntime {
             .replay(sid)
             .await
             .map_err(|e| format!("the child log could not be read: {e}"))?;
+        // When the caller omitted an offset, locate the start of the latest
+        // user turn so a resumed child answers from its newest pass rather
+        // than replaying turn 1.
+        let separator = "\n\n";
+        let offset = match offset {
+            Some(explicit) => explicit,
+            None => latest_turn_char_offset(&child_log, separator),
+        };
         // The window is cut while the messages are walked, so a long child
         // transcript is never joined into one string to return a few
         // thousand characters of it.
         let mut total_chars = 0usize;
         let mut text = String::new();
         let window_end = offset.saturating_add(limit);
-        let separator = "\n\n";
         for entry in &child_log {
             let SessionEvent::AssistantMessage { text: part, .. } = &entry.event else {
                 continue;
@@ -195,6 +203,35 @@ impl MultiAgentRuntime {
             offset: start,
         })
     }
+}
+
+/// Char offset where the last UserInput turn's assistant messages begin,
+/// including any separator before them so paging offsets align cleanly.
+fn latest_turn_char_offset(log: &[SessionLogEntry], separator: &str) -> usize {
+    let Some(last_turn) = log
+        .iter()
+        .rposition(|e| matches!(e.event, SessionEvent::UserInput { .. }))
+    else {
+        return 0;
+    };
+    let sep_len = separator.chars().count();
+    let mut chars = 0usize;
+    for entry in &log[..last_turn] {
+        let SessionEvent::AssistantMessage { text, .. } = &entry.event else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        if chars > 0 {
+            chars += sep_len;
+        }
+        chars += text.chars().count();
+    }
+    if chars > 0 && log[last_turn..].iter().any(|e| matches!(&e.event, SessionEvent::AssistantMessage { text, .. } if !text.trim().is_empty())) {
+        chars += sep_len;
+    }
+    chars
 }
 
 /// Parse a child id back into a session id, with the message the model reads.

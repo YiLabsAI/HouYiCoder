@@ -18,7 +18,9 @@ use crate::agent::HookRegistry;
 use crate::agent::RunOutcome;
 use crate::agent::ToolRegistry;
 use crate::agent::hook::{Hook, HookContext, HookError, HookEvent, HookSource, HookVerdict};
+use crate::agent::multi_agent::registry::{BuiltInRegistry, built_in_all};
 use crate::agent::tests::runner_with;
+use crate::agent::tools::DelegationTool;
 use crate::provider::test_support::FakeProvider;
 
 fn subject(skill: &str) -> GrantSubject {
@@ -678,4 +680,36 @@ async fn test_message_clears_read() {
         None,
     );
     assert_eq!(runner.queued_notification_count(), 1);
+}
+
+/// ToolCallPlan reads the tool's input-aware concurrency gate, so a shared-tree
+/// writer delegation cannot be batched alongside a read-only explore call.
+#[test]
+fn test_writer_delegation_not_concurrent() {
+    let tool: Arc<dyn Tool> = Arc::new(DelegationTool::new(Arc::new(
+        BuiltInRegistry::from_agents(built_in_all()),
+    )));
+    let explore = ToolCallPlan::new(
+        "c1".into(),
+        Arc::clone(&tool),
+        serde_json::json!({"subagent_type": "explore", "description": "r", "prompt": "p"}),
+    );
+    let writer = ToolCallPlan::new(
+        "c2".into(),
+        Arc::clone(&tool),
+        serde_json::json!({"subagent_type": "general-purpose", "description": "w", "prompt": "p"}),
+    );
+    let isolated = ToolCallPlan::new(
+        "c3".into(),
+        tool,
+        serde_json::json!({
+            "subagent_type": "general-purpose",
+            "isolation": "worktree",
+            "description": "w",
+            "prompt": "p"
+        }),
+    );
+    assert!(explore.concurrency_safe);
+    assert!(!writer.concurrency_safe);
+    assert!(isolated.concurrency_safe);
 }

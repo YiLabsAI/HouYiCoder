@@ -1065,3 +1065,39 @@ async fn test_foreground_not_active() {
     );
     drop(guard);
 }
+
+/// An automatic foreground-budget move reuses the registered foreground row's
+/// number instead of spending a second one, and refuses when slots are full.
+#[tokio::test]
+async fn test_budget_move_reuses_id() {
+    let tasks = BackgroundTasks::with_max_running(1);
+    let guard = tasks
+        .register_foreground("cargo test".into(), Instant::now(), CommandTail::new())
+        .expect("foreground row");
+    let id = guard.id;
+    let launched = tasks
+        .try_launch_foreground(
+            id,
+            detached("cargo test", CommandTail::new(), never_finishes()),
+        )
+        .expect("capacity allows move");
+    assert_eq!(launched.id, id, "budget move keeps the foreground number");
+    drop(guard);
+    assert_eq!(tasks.list().len(), 1);
+    assert_eq!(tasks.list()[0].id, id);
+    assert_eq!(tasks.list()[0].status, BackgroundTaskStatus::Running);
+
+    let second = tasks
+        .register_foreground("cargo check".into(), Instant::now(), CommandTail::new())
+        .expect("second foreground row");
+    assert_eq!(second.id, BackgroundTaskId(2));
+    let refused = tasks.try_launch_foreground(
+        second.id,
+        detached("cargo check", CommandTail::new(), never_finishes()),
+    );
+    assert!(refused.is_err(), "full slots refuse budget move");
+    assert_eq!(
+        tasks.detail(second.id).expect("row kept").status,
+        BackgroundTaskStatus::Foreground
+    );
+}
