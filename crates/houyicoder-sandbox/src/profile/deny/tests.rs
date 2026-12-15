@@ -241,6 +241,7 @@ fn test_home_store_denied() {
         Path::new("/work/project"),
         "/Users/alice",
         &AdditionalDirs::empty(),
+        None,
     );
     let p = deny_snapshot_stores(&roots, "tag-x");
     assert!(
@@ -316,6 +317,7 @@ fn test_store_path_escaped() {
         Path::new("/work/project"),
         "/Users/a\"b",
         &AdditionalDirs::empty(),
+        None,
     );
     let p = deny_snapshot_stores(&roots, "tag-x");
     assert!(

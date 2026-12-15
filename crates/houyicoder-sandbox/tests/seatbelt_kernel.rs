@@ -681,10 +681,10 @@ fn test_scratch_snapshot_store_writable() {
 }
 
 /// A sandboxed test lays out its own fixture project under the session
-/// temporary directory, and that fixture needs a writable settings file. The
-/// real permission store under the same directory must stay refused, and so
-/// must the settings file inside the workspace: the split is the file's role,
-/// not the directory.
+/// temporary directory, and that fixture needs a writable settings file and a
+/// writable store: nothing outside the fence reads either. The settings file
+/// inside the workspace must stay refused: the split is where the file sits,
+/// not the file's name.
 #[cfg(target_os = "macos")]
 #[test]
 fn test_scratch_settings_file_writable() {
@@ -748,10 +748,58 @@ fn test_scratch_settings_file_writable() {
         "printf '' >> \"$TMPDIR/fixture/.houyicoder/permissions.json\"",
     );
     assert!(
-        !scratch_store.allowed(),
-        "a permission store under the scratch directory stays refused: writing \
-         one grants standing approval for later turns. {}",
+        scratch_store.allowed(),
+        "a store path under the scratch directory is a fixture, not an \
+         authority root: nothing outside the fence reads it, and denying it \
+         breaks every sandboxed test that writes a throwaway store. The \
+         deny scopes to the authority roots instead. {}",
         scratch_store.detail()
+    );
+}
+
+/// A configuration root inside the writable scratch is still an authority
+/// root: a store under it grants standing approval the next process reads, so
+/// it stays denied even though the scratch directory around it is writable.
+/// The control write in the same directory proves the refusal is the store
+/// rule, not a closed directory.
+#[cfg(target_os = "macos")]
+#[test]
+fn test_relocated_store_denied() {
+    if !fence_is_bindable() {
+        eprintln!("skipped: already inside a sandbox, cannot bind another");
+        return;
+    }
+    let mut f = Fence::new("relocated-store");
+    let config_home = f.tmpdir.join("relocated-config");
+    create_dir_all(&config_home).expect("create relocated config root");
+    f.profile = houyicoder_sandbox::render(
+        &ProfileSpec::new(
+            &f.workspace,
+            &f.tmpdir.to_string_lossy(),
+            &f.home,
+            "relocated-store",
+        )
+        .with_config_home(&config_home),
+    );
+    let store = f.probe(
+        "relocated-store",
+        "printf '' >> \"$TMPDIR/relocated-config/permissions.json\"",
+    );
+    assert!(
+        !store.allowed() && store.denied_by_fence(),
+        "a store under a configuration root that sits in the scratch \
+         directory is still an authority root. {}",
+        store.detail()
+    );
+    let control = f.probe(
+        "relocated-control",
+        "printf 'ok' > \"$TMPDIR/relocated-config/notes.txt\"",
+    );
+    assert!(
+        control.allowed(),
+        "an ordinary file in the same directory stays writable, so the \
+         refusal above is the store rule. {}",
+        control.detail()
     );
 }
 

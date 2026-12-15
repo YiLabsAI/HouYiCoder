@@ -135,6 +135,11 @@ pub struct ProfileSpec<'a> {
     pub allow_app_launch: bool,
     /// How wide the network fence is opened. Defaults to fully contained.
     pub network: NetworkPolicy,
+    /// The user configuration root the authority denies compose against.
+    /// Explicit rather than read from the environment so a probe can place
+    /// the store under a relocated root it controls; None reads the
+    /// environment at render time, which is what the session does.
+    pub config_home: Option<&'a Path>,
 }
 
 impl<'a> ProfileSpec<'a> {
@@ -151,6 +156,7 @@ impl<'a> ProfileSpec<'a> {
             extra_mach_services: &[],
             allow_app_launch: false,
             network: NetworkPolicy::contained(),
+            config_home: None,
         }
     }
 
@@ -191,6 +197,14 @@ impl<'a> ProfileSpec<'a> {
         self.network = network;
         self
     }
+
+    /// Compose the authority denies against an explicit configuration root
+    /// instead of the one the environment names.
+    #[must_use]
+    pub fn with_config_home(mut self, config_home: &'a Path) -> Self {
+        self.config_home = Some(config_home);
+        self
+    }
 }
 
 /// The authority roots this profile composes its store denies against: the
@@ -200,6 +214,7 @@ fn authority_roots(
     workspace: &Path,
     home: &str,
     additional: &AdditionalDirs<'_>,
+    config_home: Option<&Path>,
 ) -> AuthorityRoots {
     let home = Path::new(home);
     let home = (!home.as_os_str().is_empty()).then_some(home);
@@ -209,8 +224,7 @@ fn authority_roots(
         .chain(additional.read_write.iter())
         .map(|path| Path::new(*path))
         .collect();
-    let config_home = config_home_from_env();
-    AuthorityRoots::for_session(workspace, &extra, home, config_home.as_deref())
+    AuthorityRoots::for_session(workspace, &extra, home, config_home)
 }
 
 /// Render the profile described by the spec.
@@ -224,6 +238,7 @@ pub fn render(spec: &ProfileSpec<'_>) -> String {
         extra_mach_services,
         allow_app_launch,
         network,
+        config_home,
     } = spec;
     let (tmpdir, home, tag, allow_app_launch) = (*tmpdir, *home, *tag, *allow_app_launch);
     let mut s = String::new();
@@ -284,7 +299,13 @@ pub fn render(spec: &ProfileSpec<'_>) -> String {
     // relocated config root sits under the writable scratch. Both store
     // families are composed at the real authority roots, so a scratch fixture
     // that only carries the directory name is not a store.
-    let authority = authority_roots(workspace, home, additional);
+    let env_home = config_home_from_env();
+    let authority = authority_roots(
+        workspace,
+        home,
+        additional,
+        (*config_home).or(env_home.as_deref()),
+    );
     s.push_str(&deny_settings_files(&authority, tag));
     s.push_str(&allow_tmpdir_writes(tmpdir, workspace));
     s.push_str(&allow_scratch_config_reads(tmpdir, workspace));

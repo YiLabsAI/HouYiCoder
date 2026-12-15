@@ -3,6 +3,7 @@ use super::*;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
+use std::path::Path;
 use std::process::id;
 
 #[test]
@@ -402,6 +403,36 @@ fn test_scratch_settings_file_allowed() {
         allow < store_deny,
         "the permission store deny must land after the scratch allow-back, or \
          a local store under it becomes writable: {p}"
+    );
+    remove_dir_all(&ws).ok();
+}
+
+/// A configuration root passed explicitly composes the store denies against
+/// that root instead of the one the environment names, so a probe can place a
+/// store under a directory it controls and still see it closed after the
+/// scratch allow-back.
+#[test]
+fn test_explicit_config_home_denied() {
+    let scratch = "/private/var/folders/T/hy-tmp-2";
+    let config_home = Path::new("/private/var/folders/T/hy-tmp-2/relocated");
+    let ws = temp_dir().join(format!("hy-ws-recalled-{}", id()));
+    create_dir_all(&ws).expect("workspace dir");
+    let ws = dunce::canonicalize(&ws).expect("canonical workspace");
+    let p = render(
+        &ProfileSpec::new(&ws, scratch, "/Users/bob", "tag-r").with_config_home(config_home),
+    );
+    let store_deny = p
+        .find(&format!(
+            "(subpath \"{}\")",
+            config_home.join("permissions.json").display()
+        ))
+        .expect("relocated store deny present");
+    let allow = p
+        .find(&format!("(allow file-write* (subpath \"{scratch}\"))"))
+        .expect("tmpdir allow-back present");
+    assert!(
+        allow < store_deny,
+        "the relocated store deny must come after the scratch allow-back: {p}"
     );
     remove_dir_all(&ws).ok();
 }
