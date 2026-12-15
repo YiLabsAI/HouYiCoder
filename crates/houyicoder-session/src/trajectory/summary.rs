@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use houyicoder_api::session::{
     ApprovalAudit, ChildCountBaseline, RecapSpend, SubagentUsage, TrajectorySummary,
-    TrajectoryTimingSummary, TrajectoryUsageSummary, TurnAudit, is_unmeasured_recovery_usage,
+    TrajectoryTimingSummary, TrajectoryUsageSummary, is_unmeasured_recovery_usage,
 };
-use houyicoder_context::{PermissionVerdict, RunCompletionStatus, SessionEvent, SessionLogEntry};
+use houyicoder_context::{PermissionVerdict, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::frontend::run::ApprovalScope;
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_protocol::tool::{
@@ -23,10 +23,12 @@ use serde_json::Value;
 
 use self::cas_usage::CasUsageFold;
 use self::ttft::TtftHistogram;
+use self::turn_ends::TurnEnds;
 
 mod cas_usage;
 mod subagent_return;
 mod ttft;
+mod turn_ends;
 
 /// What a tool call carried, so a later result can be judged against it.
 ///
@@ -168,111 +170,6 @@ impl ApprovalFold {
     }
 }
 
-/// The bucket one turn's last terminal record puts it in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TurnBucket {
-    Completed,
-    Interrupted,
-    Unfinished,
-    Unknown,
-}
-
-/// Which bucket one terminal record's stated outcome belongs to. The match
-/// lists every state rather than sending the remainder to one bucket, so a
-/// state added later is classified on purpose instead of inflating the
-/// finished count.
-///
-/// A handoff counts as unfinished here: the turn was picked up by another
-/// agent and did not finish in this session, so it is no more a completed
-/// turn here than a failed one is.
-fn turn_bucket(outcome: Option<RunCompletionStatus>) -> TurnBucket {
-    match outcome {
-        Some(RunCompletionStatus::Completed) => TurnBucket::Completed,
-        Some(RunCompletionStatus::Interrupted) => TurnBucket::Interrupted,
-        Some(
-            RunCompletionStatus::HandedOff
-            | RunCompletionStatus::Failed
-            | RunCompletionStatus::VerificationFailed
-            | RunCompletionStatus::TurnLimitReached,
-        ) => TurnBucket::Unfinished,
-        None => TurnBucket::Unknown,
-    }
-}
-
-/// The completed tally of turns by bucket.
-#[derive(Clone, Copy, Default)]
-struct TurnCounts {
-    completed: usize,
-    interrupted: usize,
-    unfinished: usize,
-    unknown: usize,
-}
-
-impl TurnCounts {
-    fn count(&mut self, bucket: TurnBucket) {
-        let slot = match bucket {
-            TurnBucket::Completed => &mut self.completed,
-            TurnBucket::Interrupted => &mut self.interrupted,
-            TurnBucket::Unfinished => &mut self.unfinished,
-            TurnBucket::Unknown => &mut self.unknown,
-        };
-        *slot = slot.saturating_add(1);
-    }
-
-    fn audit(&self) -> TurnAudit {
-        TurnAudit {
-            completed: self.completed,
-            interrupted: self.interrupted,
-            unfinished: self.unfinished,
-            unknown: self.unknown,
-        }
-    }
-}
-
-/// How the session's turns ended, one count per turn rather than per terminal
-/// record. A recovery that re-drives an interrupted turn writes a second
-/// terminal for the same turn, so the later record replaces the earlier one:
-/// the turn counts by how it finally ended, not by an interruption it
-/// recovered from, and the share a reader derives stays between zero and one.
-#[derive(Default)]
-struct TurnEnds {
-    counts: TurnCounts,
-    /// The newest turn's ending, held as a replacement target until that
-    /// turn's boundary arrives.
-    last: Option<TurnBucket>,
-}
-
-impl TurnEnds {
-    /// One turn's terminal record. A later record for the same turn replaces
-    /// this one, which is how a re-driven turn keeps a single ending.
-    fn record(&mut self, outcome: Option<RunCompletionStatus>) {
-        self.last = Some(turn_bucket(outcome));
-    }
-
-    /// A turn the log says was aborted rather than one whose result was
-    /// recorded: the crash-recovery boundary and the per-turn cancel.
-    fn record_aborted(&mut self) {
-        self.last = Some(TurnBucket::Interrupted);
-    }
-
-    /// Settle the newest turn once a later one opens, or at a context clear.
-    fn close(&mut self) {
-        if let Some(bucket) = self.last.take() {
-            self.counts.count(bucket);
-        }
-    }
-
-    /// The tally including the newest turn, which stays a replacement target
-    /// until its boundary arrives.
-    fn audit(&self) -> TurnAudit {
-        let mut counts = self.counts;
-        if let Some(bucket) = self.last {
-            counts.count(bucket);
-        }
-        counts.audit()
-    }
-}
-
 /// How many call facts are held. A result normally lands before the turn that
 /// issued its call ends, so a small window covers every real ordering while
 /// keeping a session's memory flat. A result whose call has been evicted is
@@ -344,6 +241,10 @@ pub(crate) struct TrajectorySummaryState {
     /// evicted entry would make a later resume read as a first leg and
     /// double-count, so every child the session ever delegated stays.
     child_count_baseline: ChildCountBaseline,
+
+    /// The highest background task number a tool result named, so a resume
+    /// can continue after it instead of reusing a number already shown.
+    max_background_task_id: u64,
 }
 
 impl TrajectorySummaryState {
@@ -577,6 +478,9 @@ impl TrajectorySummaryState {
     }
 
     fn fold_tool_result(&mut self, call_id: &str, output: &Value, duration_ms: u64) {
+        if let Some(number) = background_task_number(output) {
+            self.max_background_task_id = self.max_background_task_id.max(number);
+        }
         let facts = self.pending_calls.remove(call_id);
         if let Some(index) = self.pending_order.iter().position(|id| id == call_id) {
             self.pending_order.remove(index);
@@ -704,8 +608,21 @@ impl TrajectorySummaryState {
             approvals: self.approvals.audit(),
             turns: self.turn_ends.audit(),
             cas: self.cas.snapshot(),
+            max_background_task_id: self.max_background_task_id,
         }
     }
+}
+
+/// The task number a tool result names, when it names one. A launch result
+/// carries the number under its own field; a later output read carries the
+/// same task as a hash label. A child session id in the label field is not a
+/// task number and is ignored.
+fn background_task_number(output: &Value) -> Option<u64> {
+    if let Some(number) = output.get("background_task").and_then(Value::as_u64) {
+        return Some(number);
+    }
+    let label = output.get("task_id")?.as_str()?;
+    label.strip_prefix('#')?.parse().ok()
 }
 
 /// Split a percentile into its value and whether it is a floor.

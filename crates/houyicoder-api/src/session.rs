@@ -516,6 +516,10 @@ pub struct TrajectorySummary {
     /// What the session's stored blocks cost and how its assemblies carried
     /// them.
     pub cas: CasUsageSummary,
+    /// The highest background task number the session handed out, or zero
+    /// before the first. A resumed session seeds its task registry from this
+    /// so a new task never reuses a number the transcript already shows.
+    pub max_background_task_id: u64,
 }
 
 /// One consistent read of a session's trajectory state.

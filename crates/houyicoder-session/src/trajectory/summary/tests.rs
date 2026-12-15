@@ -2,7 +2,7 @@
 //! what the turn bookkeeping reports, and what a read costs.
 
 use super::*;
-use houyicoder_context::{EventId, RecapSource, RecapUsage, SessionId};
+use houyicoder_context::{EventId, RecapSource, RecapUsage, RunCompletionStatus, SessionId};
 
 fn entry(ts: u64, event: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {
@@ -1527,4 +1527,27 @@ fn test_distinct_children_folded() {
     let usage = fold(&events).usage;
     assert_eq!(usage.tool_calls, 7);
     assert_eq!(usage.failures, 1);
+}
+
+/// A launch result raises the session maximum from the number it carries.
+#[test]
+fn test_fold_reads_launch_number() {
+    let events = vec![result("c1", serde_json::json!({"background_task": 7}), 1)];
+    assert_eq!(fold(&events).max_background_task_id, 7);
+}
+
+/// A later output read raises the session maximum from the hash label, and a
+/// child session id in the same field is ignored.
+#[test]
+fn test_fold_reads_task_number() {
+    let events = vec![
+        result("c1", serde_json::json!({"task_id": "#3"}), 1),
+        result(
+            "c2",
+            serde_json::json!({"task_id": "#9", "status": "finished"}),
+            1,
+        ),
+        result("c3", serde_json::json!({"task_id": "0f1e2d3c-child"}), 1),
+    ];
+    assert_eq!(fold(&events).max_background_task_id, 9);
 }

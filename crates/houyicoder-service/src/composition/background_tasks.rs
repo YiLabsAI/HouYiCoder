@@ -197,6 +197,19 @@ impl BackgroundTasks {
         self
     }
 
+    /// Continue numbering after the last task the session handed out, so a
+    /// resumed session never reuses a number the transcript already shows.
+    /// The table has no other writer at composition time, so this seed is the
+    /// first number the first launch receives.
+    pub(crate) fn continue_after(self, last_id: u64) -> Self {
+        self.inner
+            .table
+            .lock()
+            .expect("background tasks lock")
+            .next_id = last_id.saturating_add(1);
+        self
+    }
+
     /// Point the registry at the session's runner, and at the event stream
     /// when the session has a frontend to publish into.
     ///

@@ -98,6 +98,19 @@ async fn test_launch_assigns_numbers() {
     );
 }
 
+/// A resumed session hands out the next number after the last one it showed,
+/// not a number the transcript already carries.
+#[tokio::test]
+async fn test_resume_continues_numbers() {
+    let tasks = BackgroundTasks::new().continue_after(4);
+    let next = tasks.launch(detached(
+        "cargo build",
+        CommandTail::new(),
+        never_finishes(),
+    ));
+    assert_eq!(next, BackgroundTaskId(5));
+}
+
 /// A run that ends while the registry holds it reports the exit status the
 /// completion carried, and freezes the elapsed time.
 #[tokio::test]

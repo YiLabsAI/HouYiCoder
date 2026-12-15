@@ -293,8 +293,13 @@ pub(crate) fn assemble(
     );
     let (runner_settings, runner_settings_warnings) =
         houyicoder_config::load_runner_settings(fences.workspace.as_deref());
+    let last_background_id = store
+        .trajectory_head(session)
+        .summary
+        .max_background_task_id;
     let background_tasks = Arc::new(
         BackgroundTasks::with_max_running(runner_settings.max_background_tasks)
+            .continue_after(last_background_id)
             .with_session(session),
     );
     let lsp = lsp_setup::start(home.as_deref(), fences.workspace.as_deref());
