@@ -414,6 +414,7 @@ impl EventSequencer {
         handlers.set_memory_changed(Arc::new(self.clone()));
         handlers.set_user_notice(Arc::new(self.clone()));
         handlers.set_notification_queue(Arc::new(self.clone()));
+        handlers.set_compacting(Arc::new(self.clone()));
         runner.set_event_handlers(handlers);
     }
 
@@ -706,6 +707,8 @@ impl EventSequencer {
             .next_seq
     }
 }
+
+mod compacting;
 
 #[cfg(test)]
 mod tests;

@@ -35,6 +35,10 @@ pub struct RunProgress {
     /// The per-call tool runtime: which calls are running and the bash
     /// ticker with the revision the slot cache keys on.
     pub(crate) tools: ToolRuntime,
+    /// Tokens the transcript held before an automatic compaction began, while
+    /// one is in progress. The spinner reads this to show compaction progress
+    /// instead of a stalled run, and clears it when compaction ends.
+    pub(crate) compacting_tokens: Option<u64>,
 }
 
 impl RunProgress {

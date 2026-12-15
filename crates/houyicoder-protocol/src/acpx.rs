@@ -157,6 +157,12 @@ pub enum AcpxMethod {
     #[serde(rename = "_acpx/session/steer")]
     SessionSteer,
 
+    // acpx/compacting — automatic compaction started or ended. Params carry
+    // active plus the pre-compaction token estimate; the frontend shows a
+    // compacting spinner while active and clears it when it ends.
+    #[serde(rename = "_acpx/compacting")]
+    Compacting,
+
     /// A method this build does not know: a newer peer's addition, or a name
     /// this build writes wrong (a rename that drifted from its serde name).
     /// Either way it arrives here rather than failing the read that carried

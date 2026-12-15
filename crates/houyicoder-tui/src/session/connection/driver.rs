@@ -284,6 +284,21 @@ async fn drive_connection(
                                     ));
                                 }
                             }
+                            AcpxMethod::Compacting => {
+                                let active = notification
+                                    .params
+                                    .get("active")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(false);
+                                let pre_tokens = notification
+                                    .params
+                                    .get("pre_tokens")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0);
+                                let _send = agent_tx.send(SessionMessage::Event(
+                                    ServerEvent::Compacting { active, pre_tokens },
+                                ));
+                            }
                             AcpxMethod::Unknown => {
                                 // A method this build does not know: a newer
                                 // session's extension, or a name this build

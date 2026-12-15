@@ -20,6 +20,7 @@ pub use summarization::LlmSummarizer;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
+use houyicoder_api::agent_event::{AgentEventHandlers, CompactingEvent, LivenessPhase};
 use houyicoder_context::{
     CheckpointId, CheckpointManifest, ContextError, Disposition, EventId, SessionEvent, SessionId,
     SessionLogEntry,
@@ -163,7 +164,78 @@ pub struct CompactionOutcome {
     pub conflict_rate: Option<f64>,
 }
 
+/// Reports one automatic compaction span to the frontend.
+///
+/// The start is emitted in begin and the end from the drop, so every exit
+/// path (the normal return, an error a question mark propagates, or a cancel)
+/// clears the frontend's compacting state exactly once. A drop also runs while
+/// unwinding a panic.
+struct CompactingGuard {
+    events: AgentEventHandlers,
+}
+
+impl CompactingGuard {
+    /// Emit the start and return the guard whose drop emits the end.
+    fn begin(events: AgentEventHandlers, pre_tokens: u64) -> Self {
+        events.emit_compacting(CompactingEvent {
+            active: true,
+            pre_tokens,
+        });
+        Self { events }
+    }
+}
+
+impl Drop for CompactingGuard {
+    fn drop(&mut self) {
+        self.events.emit_compacting(CompactingEvent {
+            active: false,
+            pre_tokens: 0,
+        });
+    }
+}
+
 impl Runner {
+    /// Announce a compaction span so the frontend shows progress and a child
+    /// watchdog reads the phase as long-quiet rather than stalled.
+    fn announce_compacting(&self, pre_tokens: u64) -> CompactingGuard {
+        self.heartbeat(LivenessPhase::Compacting);
+        CompactingGuard::begin(self.events.clone(), pre_tokens)
+    }
+
+    /// Record the compaction boundary, mapping a store failure into the run
+    /// error and noting an automatic failure so a manual failure never
+    /// suppresses later automatic recovery.
+    async fn record_compaction_boundary(
+        &self,
+        session: SessionId,
+        trigger: CompactTrigger,
+        manifest: &CheckpointManifest,
+        pre_compact_tokens: u64,
+        post_compact_tokens: u64,
+    ) -> Result<recording::RecordedCompaction, RunError> {
+        match record_compaction(
+            &*self.store,
+            session,
+            manifest,
+            pre_compact_tokens,
+            post_compact_tokens,
+        )
+        .await
+        {
+            Ok(recorded) => Ok(recorded),
+            Err(e) => {
+                if trigger == CompactTrigger::Auto {
+                    let reason = match &e {
+                        ContextError::Corrupt(_) => SuppressionCause::CorruptLog,
+                        _ => SuppressionCause::Transient,
+                    };
+                    self.record_compaction_failure(reason);
+                }
+                Err(RunError::from(e))
+            }
+        }
+    }
+
     /// Compact a session through the shared manual and automatic pipeline.
     pub(crate) async fn run_compaction(
         &self,
@@ -189,6 +261,7 @@ impl Runner {
             });
         }
 
+        let _compacting = self.announce_compacting(pre_compact_tokens);
         // Hooks may steer summarization but cannot block overflow recovery.
         let custom_instructions = self
             .fire_pre_compact(session, trigger, events.len(), pre_compact_tokens as usize)
@@ -216,28 +289,15 @@ impl Runner {
         // counts: the estimate depends only on the events and the manifest,
         // not on the store writes.
         let post_compact_tokens = estimate_selected_transcript(&events, Some(&manifest));
-        let result = match record_compaction(
-            &*self.store,
-            session,
-            &manifest,
-            pre_compact_tokens,
-            post_compact_tokens,
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                // Manual failures must not suppress later automatic recovery.
-                if trigger == CompactTrigger::Auto {
-                    let reason = match &e {
-                        ContextError::Corrupt(_) => SuppressionCause::CorruptLog,
-                        _ => SuppressionCause::Transient,
-                    };
-                    self.record_compaction_failure(reason);
-                }
-                return Err(RunError::from(e));
-            }
-        };
+        let result = self
+            .record_compaction_boundary(
+                session,
+                trigger,
+                &manifest,
+                pre_compact_tokens,
+                post_compact_tokens,
+            )
+            .await?;
         // The summarize pass calls an endpoint outside the turn loop. Its
         // spend lands as a marked TurnUsage so the session account carries
         // it while per-turn figures can leave it out.

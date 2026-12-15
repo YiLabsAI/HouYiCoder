@@ -110,6 +110,8 @@ pub enum LivenessPhase {
     Tool,
     /// Waiting for a human approval.
     Approval,
+    /// An automatic compaction is summarizing the transcript.
+    Compacting,
 }
 
 /// The producer responsible for a set of memory changes.
@@ -205,6 +207,23 @@ pub struct NotificationQueueEvent {
     pub generation: u64,
 }
 
+/// Automatic compaction started or ended.
+///
+/// A long compaction leaves the frontend with no deltas for tens of seconds,
+/// which reads as a stalled run. This reports the span so a consumer can show
+/// compaction progress instead of a stall and clear it when the span ends. A
+/// level like the notification count: active is true for the whole compacting
+/// stretch and false once it ends, on the normal, error, and cancel paths
+/// alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactingEvent {
+    /// Whether a compaction is in progress.
+    pub active: bool,
+    /// Tokens the transcript held before compaction began. Meaningful while
+    /// active is true and zero otherwise.
+    pub pre_tokens: u64,
+}
+
 /// Cohesive ownership of optional handlers for every agent event domain.
 #[derive(Clone, Default)]
 pub struct AgentEventHandlers {
@@ -214,6 +233,7 @@ pub struct AgentEventHandlers {
     memory_changed: Option<Arc<dyn EventHandler<MemoryChangedEvent>>>,
     user_notice: Option<Arc<dyn EventHandler<UserNoticeEvent>>>,
     notification_queue: Option<Arc<dyn EventHandler<NotificationQueueEvent>>>,
+    compacting: Option<Arc<dyn EventHandler<CompactingEvent>>>,
 }
 
 impl AgentEventHandlers {
@@ -310,6 +330,23 @@ impl AgentEventHandlers {
         handler: Arc<dyn EventHandler<NotificationQueueEvent>>,
     ) {
         self.notification_queue = Some(handler);
+    }
+
+    /// Replace the compaction-status handler.
+    pub fn set_compacting(&mut self, handler: Arc<dyn EventHandler<CompactingEvent>>) {
+        self.compacting = Some(handler);
+    }
+
+    /// Return the installed compaction-status handler.
+    pub fn compacting_handler(&self) -> Option<Arc<dyn EventHandler<CompactingEvent>>> {
+        self.compacting.clone()
+    }
+
+    /// Emit a compaction-status change when a handler is installed.
+    pub fn emit_compacting(&self, event: CompactingEvent) {
+        if let Some(handler) = &self.compacting {
+            handler.handle(event);
+        }
     }
 
     /// Emit the current queued-notification count when a handler is

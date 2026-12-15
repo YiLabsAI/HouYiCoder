@@ -36,7 +36,7 @@ use crate::view::markers::{diff_row, styled_row};
 use crate::view::spinner::{spinner_line, stall_intensity, stall_intensity_reasoning};
 use ratatui::buffer::CellDiffOption;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use unicode_width::UnicodeWidthStr;
 
 /// The highest message count the jump-to-bottom label states. Past it the
@@ -144,7 +144,27 @@ pub(super) fn draw_transcript(f: &mut Frame, area: Rect, app: &App) {
     render_transcript_lines(f, inner, app, &visible);
 }
 
-fn compute_spinner_params(app: &App) -> (Duration, f32, bool) {
+/// The stall intensity a draw should use. A tool running or a compaction in
+/// progress returns zero: both are long silences with no delta, and turning
+/// red through them would read as a hang that is really a wait going as
+/// planned. Split from the render path so the suppression is testable without
+/// a running session.
+pub(crate) fn spinner_intensity(
+    tool_active: bool,
+    compacting: bool,
+    reasoning_active: bool,
+    last_delta: Option<Instant>,
+) -> f32 {
+    if tool_active || compacting {
+        0.0
+    } else if reasoning_active {
+        stall_intensity_reasoning(last_delta)
+    } else {
+        stall_intensity(last_delta)
+    }
+}
+
+pub(crate) fn compute_spinner_params(app: &App) -> (Duration, f32, bool) {
     let spin_elapsed = app.run_started().map(|t| t.elapsed()).unwrap_or_else(|| {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -154,13 +174,8 @@ fn compute_spinner_params(app: &App) -> (Duration, f32, bool) {
     let tool_active = prog.is_some_and(|p| p.tools.any_running());
     let reasoning_active = prog.is_some_and(|p| p.live_block == LiveBlock::Thinking);
     let last_delta = prog.and_then(|p| p.last_delta_at);
-    let spin_intensity = if tool_active {
-        0.0
-    } else if reasoning_active {
-        stall_intensity_reasoning(last_delta)
-    } else {
-        stall_intensity(last_delta)
-    };
+    let compacting = prog.is_some_and(|p| p.compacting_tokens.is_some());
+    let spin_intensity = spinner_intensity(tool_active, compacting, reasoning_active, last_delta);
     (spin_elapsed, spin_intensity, tool_active)
 }
 

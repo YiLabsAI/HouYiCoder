@@ -138,6 +138,10 @@ pub enum ServerEvent {
         timeout_secs: Option<u64>,
         tail: Vec<String>,
     },
+    /// Automatic compaction started or ended. active carries the token
+    /// estimate before compaction so the spinner shows progress instead of a
+    /// stalled run; the frontend clears the state when it ends.
+    Compacting { active: bool, pre_tokens: u64 },
     /// The host published the newest state of one background command. The
     /// snapshot replaces the one held for that task number.
     BackgroundTaskChanged { task: BackgroundTaskSnapshot },

@@ -25,6 +25,21 @@ fn test_compaction_uses_spinner() {
     assert_eq!(glyph, expected);
 }
 
+/// A compacting run draws a Compacting verb with the pre-compaction token
+/// count and no live-output meter, so the row reads as work rather than a
+/// frozen stream that is still producing tokens.
+#[test]
+fn test_compacting_row_shows_progress() {
+    let row = compacting_row("⠋", Duration::from_secs(77), 254_900, 80);
+    assert!(row.contains("Compacting…"), "verb: {row}");
+    assert!(row.contains("1m 17s"), "duration: {row}");
+    assert!(row.contains("254.9k tokens"), "pre tokens: {row}");
+    assert!(
+        !row.contains('↓'),
+        "no live-output meter while compacting: {row}"
+    );
+}
+
 /// Every spinner frame the detected grade can show is one display column
 /// wide under both the ordinary and the CJK width rules. A glyph that
 /// widened on either would push the verb text on every frame it appeared,

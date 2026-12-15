@@ -133,7 +133,7 @@ pub(super) async fn watch_liveness(
                 }
                 let idle = elapsed_from_ms(liveness.last_heartbeat_ms());
                 let window = match phase {
-                    LivenessPhase::Tool => TOOL_QUIET_WINDOW,
+                    LivenessPhase::Tool | LivenessPhase::Compacting => TOOL_QUIET_WINDOW,
                     _ => idle_timeout,
                 };
                 let cut = if idle >= window {

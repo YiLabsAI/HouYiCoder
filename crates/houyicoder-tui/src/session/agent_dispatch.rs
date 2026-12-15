@@ -202,6 +202,11 @@ impl App {
                     );
                 }
             }
+            ServerEvent::Compacting { active, pre_tokens } => {
+                if let Some(p) = self.run_progress_mut() {
+                    p.compacting_tokens = active.then_some(pre_tokens);
+                }
+            }
             ServerEvent::BackgroundTaskChanged { task } => {
                 // The host owns background commands; the frontend keeps the
                 // newest snapshot per task number for the status bar count,

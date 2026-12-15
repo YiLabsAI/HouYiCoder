@@ -1,6 +1,7 @@
 use crate::test_harness::render_text_staged;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::run::ContentBlock;
@@ -1229,4 +1230,16 @@ fn test_fetch_result_renders_title() {
             .any(|r| r.contains("Search | arXiv e-print repository")),
         "the title must render under the gutter:\n{out}"
     );
+}
+
+/// A compaction silences the stream for as long as it runs, but that is work,
+/// not a hang: a stale delta clock must not redden the row while it is active.
+#[test]
+fn test_compacting_suppresses_stall() {
+    let stale = Instant::now() - Duration::from_secs(45);
+    assert_eq!(
+        super::spinner_intensity(false, true, false, Some(stale)),
+        0.0
+    );
+    assert!(super::spinner_intensity(false, false, false, Some(stale)) > 0.0);
 }
