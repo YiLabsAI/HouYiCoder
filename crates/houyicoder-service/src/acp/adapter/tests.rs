@@ -939,6 +939,33 @@ fn test_reclaim_unprompted_removes() {
     assert!(!dir.exists(), "an unused session leaves nothing behind");
 }
 
+/// An empty session another process is opening is left alone: reclaim takes
+/// the same disk lock a delete does, so it never removes a directory a writer
+/// has just begun to fill.
+#[test]
+fn test_reclaim_skips_held_lock() {
+    let root = unique_root("reclaim-held");
+    let sid = SessionId::new();
+    let dir = session_dir(&root, sid);
+    fs::create_dir_all(&dir).expect("session dir");
+    let held = create_lock_file(&dir.join(LOCK_FILE)).expect("lock file");
+    held.try_lock().expect("hold the lock");
+    let catalog = SessionCatalog::from_root(root.clone());
+
+    catalog.reclaim_if_unprompted(sid);
+    assert!(
+        dir.exists(),
+        "a held empty session is left to the process holding it"
+    );
+
+    drop(held);
+    catalog.reclaim_if_unprompted(sid);
+    assert!(
+        !dir.exists(),
+        "the empty session is removed once it is free"
+    );
+}
+
 /// A greeting opens no task statement, so the descriptor records no prompt,
 /// yet the conversation is on disk. Closing it must keep the history.
 #[test]

@@ -58,9 +58,19 @@ impl SessionCatalog {
     /// session leaves nothing behind. A session whose history reached the disk
     /// keeps it, and so does a descriptor that records a prompt or a child:
     /// a greeting opens no task statement but still writes a log.
+    ///
+    /// The disk lock is taken for the whole decision and the removal, the same
+    /// way a delete does it, so a writer that opens the id while this runs is
+    /// refused rather than losing the log it just wrote.
     pub fn reclaim_if_unprompted(&self, sid: SessionId) {
         let dir = session_dir(&self.sessions_root, sid);
-        if dir.join(LOG_FILE).exists() {
+        if !dir.is_dir() {
+            return;
+        }
+        let SessionLockOutcome::Acquired(held) = try_session_lock(&self.sessions_root, sid) else {
+            return;
+        };
+        if dir.join(LOG_FILE).is_file() {
             return;
         }
         if let Some(descriptor) = self.store.read_descriptor(sid)
@@ -71,7 +81,10 @@ impl SessionCatalog {
             return;
         }
         self.store.delete_descriptor(sid);
+        // The store removes the session directory when it had a descriptor;
+        // an empty shell never had one, so the directory is still there.
         fs::remove_dir_all(&dir).ok();
+        drop(held);
     }
 }
 
