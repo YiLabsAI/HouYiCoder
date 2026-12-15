@@ -24,6 +24,7 @@ use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope};
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A minimal server with a bus + a real gate, so handle() can route a
 /// child ask through the wire flow + publish the decision on the bus.
@@ -101,6 +102,12 @@ async fn test_handle_routes_ask_response() {
         BusMessage::PermissionResponse { approved, .. } => assert!(approved),
         other => panic!("expected PermissionResponse, got {other:?}"),
     }
+    // Answering the card is time the user spent, not time the turn worked, so
+    // a parent stalled on a child's card does not report the wait as work.
+    assert!(
+        server.runner.approval_wait() > Duration::ZERO,
+        "the card wait is withheld from the turn's work"
+    );
 }
 
 /// The permission-request topic is request-only; a stray non-request

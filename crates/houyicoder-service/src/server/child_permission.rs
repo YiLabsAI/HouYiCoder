@@ -5,6 +5,7 @@
 //! server shares it; this module holds the server's own ask path.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use houyicoder_core::agent::multi_agent::bus_types::{AgentBus, BusMessage};
 
@@ -35,9 +36,14 @@ pub(crate) async fn handle(
     let Some(ask) = prepare_delegated_ask(&server.runner, req) else {
         return Ok(());
     };
+    let started = Instant::now();
     let result = server
         .handle_approval(io, &ask.approval, Some(ask.delegation))
         .await;
+    // The user was waiting to answer a card, not watching the turn work. That
+    // wait is taken off the turn's reported work the same way the ACP path
+    // does it, so a parent that stalled on a child's card does not report it.
+    server.runner.deduct_approval_wait(started.elapsed());
     let bus = server.bus.as_ref();
     match result {
         Ok(d) => {
