@@ -11,6 +11,7 @@
 //! The entrypoint runs before any runtime, logging, or terminal setup
 //! exists, so the process it becomes is the fenced command, not a daemon.
 
+#[cfg(debug_assertions)]
 use std::env::var;
 #[cfg(all(unix, not(test)))]
 use std::os::unix::process::CommandExt;
