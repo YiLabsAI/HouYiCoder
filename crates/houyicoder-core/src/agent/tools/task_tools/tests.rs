@@ -14,6 +14,7 @@ use houyicoder_protocol::frontend::tasks::{BackgroundTaskId, BackgroundTaskStatu
 use std::future::pending;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::time::timeout;
 
 /// A spawn handle serving canned fleet answers and recording what the tools
@@ -27,6 +28,8 @@ struct FakeFleet {
     inbox: Mutex<Vec<(String, String)>>,
     killed: Mutex<Vec<String>>,
     spawn_calls: Mutex<Vec<SpawnArgs>>,
+    handover: AtomicBool,
+    empty_reply: AtomicBool,
 }
 
 impl FakeFleet {
@@ -53,6 +56,8 @@ impl FakeFleet {
             inbox: Mutex::new(Vec::new()),
             killed: Mutex::new(Vec::new()),
             spawn_calls: Mutex::new(Vec::new()),
+            handover: AtomicBool::new(false),
+            empty_reply: AtomicBool::new(false),
         }
     }
 }
@@ -63,9 +68,23 @@ impl SpawnHandle for FakeFleet {
         _ctx: &ToolCtx,
         args: SpawnArgs,
     ) -> PFut<'_, Result<SpawnOutcome, SpawnFailure>> {
-        self.spawn_calls.lock().unwrap().push(args);
+        self.spawn_calls.lock().unwrap().push(args.clone());
         let child_id = self.child_id.clone();
-        Box::pin(async move { Ok(SpawnOutcome::background_started(child_id)) })
+        Box::pin(async move {
+            Ok(if args.run_in_background {
+                SpawnOutcome::background_started(child_id)
+            } else if self.handover.load(Ordering::Relaxed) {
+                SpawnOutcome::background_after_wait(child_id, 150)
+            } else if self.empty_reply.load(Ordering::Relaxed) {
+                SpawnOutcome::foreground_without_usage(child_id, "completed", "")
+            } else {
+                SpawnOutcome::foreground_without_usage(
+                    child_id,
+                    "completed",
+                    "the child continued: done",
+                )
+            })
+        })
     }
     fn send_to_child_inbox(&self, child_id: &str, text: String) -> Result<(), String> {
         self.inbox
@@ -169,10 +188,15 @@ fn test_send_message_resumes_finished() {
     ))
     .unwrap();
     assert_eq!(out["delivered"], "resumed");
+    assert_eq!(out["status"], "completed");
+    assert_eq!(out["result"], "the child continued: done");
     let calls = fleet.spawn_calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].resume.as_deref(), Some(fleet.child_id.as_str()));
-    assert!(calls[0].run_in_background);
+    assert!(
+        !calls[0].run_in_background,
+        "a resumed child answers in this call instead of running in the background"
+    );
     assert_eq!(calls[0].subagent_type, "explore");
 }
 
@@ -720,4 +744,63 @@ async fn test_child_wait_honours_deadline() {
         .expect("task joins")
         .unwrap_err();
     assert!(err.to_string().contains("interrupted"), "{err}");
+}
+
+/// A resumed child that outlives the wait budget hands over, and the result
+/// names the background instead of carrying an empty reply.
+#[tokio::test]
+async fn test_resume_handover_names_background() {
+    let (_ctx, fleet) = fleet_ctx();
+    fleet.handover.store(true, Ordering::Relaxed);
+    let stalled = Arc::new(StallFleet::wrap(&fleet));
+    let ctx = ToolCtx::new("c1")
+        .with_session(SessionId::new())
+        .with_spawn_handle(stalled);
+    let out = SendMessageTool
+        .execute(
+            ctx,
+            json!({"to": fleet.child_id.clone(), "message": "keep going"}),
+        )
+        .await
+        .expect("resume answers");
+    assert_eq!(out["delivered"], "resumed");
+    assert!(
+        out["result"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Do NOT fabricate"),
+        "the handover keeps the guard against guessed findings: {out}"
+    );
+    assert!(
+        out["note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("continues in the background"),
+        "{out}"
+    );
+    assert_eq!(out["child_session_id"], fleet.child_id.as_str());
+}
+
+/// A foreground resume whose child produced no text answers with a
+/// placeholder instead of an empty result that reads as success.
+#[tokio::test]
+async fn test_resume_without_reply_placeholder() {
+    let (_ctx, fleet) = fleet_ctx();
+    fleet.empty_reply.store(true, Ordering::Relaxed);
+    let stalled = Arc::new(StallFleet::wrap(&fleet));
+    let ctx = ToolCtx::new("c1")
+        .with_session(SessionId::new())
+        .with_spawn_handle(stalled);
+    let out = SendMessageTool
+        .execute(
+            ctx,
+            json!({"to": fleet.child_id.clone(), "message": "carry on"}),
+        )
+        .await
+        .expect("resume answers");
+    assert_eq!(out["result"], "(Subagent returned no output.)");
+    assert_eq!(
+        out["note"],
+        "the child continued and its reply is in this result"
+    );
 }

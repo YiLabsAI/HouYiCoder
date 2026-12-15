@@ -6,7 +6,7 @@
 //! orchestrates its own children the same way the root does.
 
 use houyicoder_api::background::{BackgroundOutputWait, BackgroundTaskStopOutcome};
-use houyicoder_api::spawn::SpawnArgs;
+use houyicoder_api::spawn::{BackgroundLaunch, SpawnArgs};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::{CancellationToken, PFut};
 use houyicoder_context::SessionId;
@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use tokio::select;
 use tokio::time::{sleep, timeout_at};
+
+use super::delegation::bound_child_summary;
 
 /// List every child the session delegates to, running and finished.
 pub struct TaskListTool;
@@ -267,10 +269,19 @@ pub struct SendMessageTool;
 const SEND_DESCRIPTION: &str = "Send a message to a subagent task. A running child receives \
 the message at its next turn boundary as additional instruction — use this to correct course \
 or add context mid-flight. A finished child is resumed with the message as its next prompt, \
-running in the background, so it continues its earlier conversation instead of starting \
-over.
+and the call waits for its reply, so it continues its earlier conversation and the answer \
+arrives in this result; a child that outlives the delegation wait continues in the \
+background and answers as a notification instead.
 
 Input: {to: the child session id, message: the text to deliver}.";
+
+/// The resumed child's reply, bounded, or a placeholder when it produced none.
+fn subagent_reply(summary: Option<&str>, child: &str) -> String {
+    match summary.unwrap_or_default() {
+        "" => "(Subagent returned no output.)".to_string(),
+        text => bound_child_summary(text, child),
+    }
+}
 
 impl Tool for SendMessageTool {
     fn name(&self) -> &str {
@@ -346,16 +357,34 @@ impl Tool for SendMessageTool {
                 "send_message".to_string(),
             );
             args.resume = Some(to.clone());
-            args.run_in_background = true;
+            // A resumed child continues in the foreground so its reply lands in
+            // this call's result. Only a run that outlives the wait budget
+            // hands over, and then the note says where the reply will arrive.
+            args.run_in_background = false;
             args.trace = ctx.trace;
             let outcome = handle
                 .spawn(&ctx, args)
                 .await
                 .map_err(|e| ToolError::Failed(format!("send_message: {e:?}")))?;
+            let reply = match outcome.background {
+                // The wait budget sent the resumed child to the background and
+                // its summary carries the do-not-fabricate guard, so keep it.
+                Some(BackgroundLaunch::OutlivedWait) => {
+                    bound_child_summary(outcome.summary.as_deref().unwrap_or_default(), &to)
+                }
+                Some(_) => String::new(),
+                None => subagent_reply(outcome.summary.as_deref(), &to),
+            };
             Ok(json!({
                 "task_id": to,
                 "delivered": "resumed",
-                "note": "the child was finished; it now continues in the background with the message",
+                "status": outcome.status.clone().unwrap_or_default(),
+                "result": reply,
+                "note": if outcome.background.is_some() {
+                    "the child continues in the background; its result arrives as a notification"
+                } else {
+                    "the child continued and its reply is in this result"
+                },
                 "child_session_id": outcome.child_session_id,
             }))
         })
