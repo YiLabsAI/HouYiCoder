@@ -145,6 +145,10 @@ pub struct AcpChildSession {
     transport: AcpTransport,
     child: LauncherChild,
     session: SessionId,
+    /// The session id the remote agent reported, in its own spelling. This
+    /// may not be a UUID, so it is kept as the original string and used for
+    /// every wire request that names the session.
+    remote_session: String,
     next_req_id: i64,
     /// How long a cancelled turn waits for the child's own end before the
     /// session is torn down.
@@ -201,6 +205,7 @@ impl AcpChildSession {
             transport,
             child,
             session: SessionId::new(),
+            remote_session: String::new(),
             next_req_id: 1,
             cancel_grace: CANCEL_GRACE,
             shutdown_grace: SHUTDOWN_GRACE,
@@ -230,14 +235,14 @@ impl AcpChildSession {
         &mut self,
         spec: &ExternalAcpSpec,
         workspace: &Path,
-    ) -> Result<SessionId, AcpClientError> {
+    ) -> Result<String, AcpClientError> {
         let budget = Duration::from_millis(spec.handshake_timeout_ms);
         timeout(budget, self.handshake_inner(workspace))
             .await
             .map_err(|_| AcpClientError::HandshakeTimedOut)?
     }
 
-    async fn handshake_inner(&mut self, workspace: &Path) -> Result<SessionId, AcpClientError> {
+    async fn handshake_inner(&mut self, workspace: &Path) -> Result<String, AcpClientError> {
         let init_id = self.next_request_id();
         // Register each waiter before its request goes out, so an instant
         // reply still finds a slot.
@@ -261,21 +266,27 @@ impl AcpChildSession {
         let resp = self.wait_for_response(new_wait).await?;
         let session_data: NewSessionResponse =
             serde_json::from_value(resp).map_err(|e| protocol_err(format!("bad new: {e}")))?;
-        // A child names its own session in its own spelling, which need not
-        // be a uuid or ULID. The parent's log keys on its own id space, so an
-        // unparseable id mints a fresh one and the mapping is logged rather
-        // than assumed.
+        // The remote session id is kept verbatim: it may not be a UUID, and
+        // every wire request that names the session must use the remote's own
+        // spelling. The parent's log keys on a local id, so an unparseable id
+        // mints a fresh one and the mapping is logged rather than assumed.
+        self.remote_session = session_data.session_id.clone();
         self.session = match SessionId::from_display_string(&session_data.session_id) {
             Some(sid) => sid,
             None => {
                 tracing::warn!(
-                    child_session = %session_data.session_id,
-                    "child session id is not in this host's id space; using a local id"
+                    remote_session = %self.remote_session,
+                    "child session id is not in this host's id space; using a local id for logging"
                 );
                 SessionId::new()
             }
         };
-        Ok(self.session)
+        Ok(self.remote_session.clone())
+    }
+
+    /// The remote session id in its own spelling, for wire requests.
+    pub fn remote_session(&self) -> &str {
+        &self.remote_session
     }
 
     /// Send one prompt and fold the child's updates into the log until the
@@ -284,7 +295,7 @@ impl AcpChildSession {
     /// reason as a word.
     pub async fn drive_prompt(
         &mut self,
-        session: SessionId,
+        log_session: SessionId,
         prompt: &str,
         log: &Arc<dyn SessionLog>,
         cancel: &CancellationToken,
@@ -292,7 +303,7 @@ impl AcpChildSession {
     ) -> Result<String, AcpClientError> {
         let prompt_id = self.next_request_id();
         let params = serde_json::to_value(PromptRequest {
-            session_id: session.to_string(),
+            session_id: self.remote_session.clone(),
             prompt: vec![ContentBlock::Text {
                 text: prompt.into(),
             }],
@@ -301,7 +312,7 @@ impl AcpChildSession {
         .expect("prompt serializes");
         self.send_request(prompt_id, "session/prompt", &params)
             .await?;
-        let mut fold = TranscriptFold::new(session, log.clone());
+        let mut fold = TranscriptFold::new(log_session, log.clone());
         let cancel_fut = cancel.cancelled();
         tokio::pin!(cancel_fut);
         let result = tokio::select! {
@@ -310,7 +321,7 @@ impl AcpChildSession {
                 if let Err(error) = self
                     .send_notification(
                         "session/cancel",
-                        &serde_json::json!({"sessionId": session.to_string()}),
+                        &serde_json::json!({"sessionId": self.remote_session}),
                     )
                     .await
                 {
@@ -700,6 +711,7 @@ impl AcpChildSession {
             transport,
             child: LauncherChild::new(None, waiter),
             session: SessionId::new(),
+            remote_session: String::new(),
             next_req_id: 1,
             cancel_grace: CANCEL_GRACE,
             shutdown_grace: SHUTDOWN_GRACE,

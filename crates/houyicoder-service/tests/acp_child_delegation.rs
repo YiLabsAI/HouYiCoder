@@ -325,7 +325,8 @@ async fn test_acp_child_kill_reaps() {
     let host_env: Vec<(String, String)> = vars().collect();
     let mut session =
         AcpChildSession::connect(&launcher, &spec, &root, &host_env).expect("connect");
-    let child_sid = session.handshake(&spec, &root).await.expect("handshake");
+    let _remote_sid = session.handshake(&spec, &root).await.expect("handshake");
+    let log_sid = session.session();
     let pid = session.process_id().expect("a real child has a pid");
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let log: Arc<dyn SessionLog> = store.clone();
@@ -339,11 +340,11 @@ async fn test_acp_child_kill_reaps() {
             bus: None,
             pending: Arc::new(Mutex::new(Vec::new())),
             cancel: cancel_for_task.clone(),
-            child_id: child_sid.to_string(),
+            child_id: log_sid.to_string(),
             agent_type: "review".into(),
         };
         session
-            .drive_prompt(child_sid, "hang", &log, &cancel_for_task, Some(&fence))
+            .drive_prompt(log_sid, "hang", &log, &cancel_for_task, Some(&fence))
             .await
     });
     // Latched on the child writing its marker, so the cancel lands on a live

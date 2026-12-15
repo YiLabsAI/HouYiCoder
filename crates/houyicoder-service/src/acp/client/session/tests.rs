@@ -166,7 +166,7 @@ async fn test_handshake_completes() {
     await_outbound(&mut rx, "session/new").await;
     tx.send(format!("{new_resp}\n")).await.unwrap();
     let sid = task.await.unwrap();
-    assert!(!sid.to_string().is_empty());
+    assert!(!sid.is_empty(), "the remote session id is returned");
 }
 
 /// A child session id in this host's own id space is adopted as is, so the
@@ -183,13 +183,14 @@ async fn test_handshake_adopts_child_id() {
     await_outbound(&mut rx, "session/new").await;
     tx.send(format!("{new_resp}\n")).await.unwrap();
     let sid = task.await.unwrap().expect("handshake completes");
-    assert_eq!(sid.to_string(), known, "the child's own id is adopted");
+    assert_eq!(sid, known, "the child's own id is returned verbatim");
 }
 
-/// A child session id in another spelling mints a local id rather than
-/// decoupling the log from the child, and the mapping is logged.
+/// A child session id in another spelling is preserved as the remote id, so
+/// every wire request names the child's own session. The local log id is
+/// minted independently. The mapping is logged.
 #[tokio::test]
-async fn test_handshake_mints_local_id() {
+async fn test_handshake_keeps_remote_id() {
     let (mut session, tx, mut rx) = channel_session();
     let init_resp = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}"#;
     let new_resp = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"codex-session-1"}}"#;
@@ -199,8 +200,10 @@ async fn test_handshake_mints_local_id() {
     await_outbound(&mut rx, "session/new").await;
     tx.send(format!("{new_resp}\n")).await.unwrap();
     let sid = task.await.unwrap().expect("handshake completes");
-    assert_ne!(sid.to_string(), "codex-session-1");
-    assert!(!sid.to_string().is_empty(), "a local id is minted");
+    assert_eq!(
+        sid, "codex-session-1",
+        "the remote id is preserved verbatim"
+    );
 }
 
 /// The handshake timeout fires when the child does not respond in time.
@@ -368,6 +371,7 @@ async fn test_cancel_sends_notification() {
     let store: Arc<dyn SessionLog> = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let cancel = CancellationToken::new();
     let sid = SessionId::new();
+    session.remote_session = sid.to_string();
     let cancel_clone = cancel.clone();
     let task =
         tokio::spawn(async move { session.drive_prompt(sid, "go", &store, &cancel, None).await });

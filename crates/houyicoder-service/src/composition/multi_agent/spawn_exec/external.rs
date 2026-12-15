@@ -4,18 +4,22 @@
 //! child produces.
 
 use std::env;
+use std::env::temp_dir;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use houyicoder_config::AppPaths;
+use tokio::task::JoinHandle;
 use tokio::time::sleep;
 
 use houyicoder_api::spawn::{SpawnArgs, SpawnFailure, SpawnOutcome};
 use houyicoder_async::CancellationToken;
 use houyicoder_async::bus::MessageBus;
 use houyicoder_context::SessionId;
+use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_core::agent::multi_agent::bus_types::{
     BusMessage, ChildDescriptor, ChildRunMode, completed_topic, global_completed_topic,
 };
@@ -28,6 +32,7 @@ use houyicoder_protocol::frontend::completion::CompletionStatus;
 use super::MultiAgentRuntime;
 use super::isolation_mode;
 use crate::acp::client::session::{AcpChildSession, DelegatedApprovalContext};
+use crate::composition::multi_agent::provenance::record_provenance;
 
 impl MultiAgentRuntime {
     /// The workspace root an external ACP child runs in: the runtime's cwd,
@@ -66,6 +71,7 @@ const DEFAULT_CHILD_CEILING: Duration = Duration::from_secs(3600);
 /// process child has no such lifecycle here.
 pub(super) async fn run_external_child(
     this: &MultiAgentRuntime,
+    parent_sid: SessionId,
     args: &SpawnArgs,
     definition: &AgentDefinition,
     trigger: &TriggerSource,
@@ -104,7 +110,7 @@ pub(super) async fn run_external_child(
     };
     // Every exit below reclaims the tree; it is this call's to release
     // whatever the child did.
-    let result = drive_in_workspace(this, args, spec, trigger, &workspace, cancel).await;
+let result = drive_in_workspace(this, parent_sid, args, spec, trigger, &workspace, cancel).await;
     if let (Some(cw), Some(controller)) = (worktree, this.worktree_controller.as_ref()) {
         controller.cleanup_child(cw).await;
     }
@@ -115,6 +121,7 @@ pub(super) async fn run_external_child(
 /// the tree on every exit, including a failed connect or handshake.
 async fn drive_in_workspace(
     this: &MultiAgentRuntime,
+    parent_sid: SessionId,
     args: &SpawnArgs,
     spec: &ExternalAcpSpec,
     trigger: &TriggerSource,
@@ -123,27 +130,37 @@ async fn drive_in_workspace(
 ) -> Result<SpawnOutcome, SpawnFailure> {
     let launcher = this.launcher.clone();
     let host_env: Vec<(String, String)> = env::vars().collect();
-    let mut session = AcpChildSession::connect(&launcher, spec, workspace, &host_env)
+// Isolate the child's sessions directory so a same-machine agent does
+    // not write into the parent's session store. The config directory is
+    // preserved so model credentials still resolve.
+    let child_env = isolate_child_env(&host_env);
+    let mut session = AcpChildSession::connect(&launcher, spec, workspace, &child_env)
         .map_err(|e| SpawnFailure::ExternalFailed {
             reason: e.to_string(),
         })?
         .with_trace(args.trace);
-    let child_sid =
+    let remote_session =
         session
             .handshake(spec, workspace)
             .await
             .map_err(|e| SpawnFailure::ExternalFailed {
                 reason: e.to_string(),
             })?;
-    let child_string = child_sid.to_string();
-    // The fleet's stop and the turn's stop both end the child; the ceiling
-    // ends it too, so a wedged child cannot hold the turn forever.
+    // The parent logs under an independent local id so the remote's session
+    // id (which may not be a UUID) never reaches the local store. The
+    // mapping is logged so the two are traceable.
+    let log_session = SessionId::new();
+    let child_string = log_session.to_string();
+    tracing::info!(
+        child_session = %log_session,
+        remote_session = %remote_session,
+        subagent_type = %args.subagent_type,
+        "external child bound"
+    );
+    // Record the child as a delegated spawn before any transcript write, so
+    // the first durable append does not mark it as a fresh user session.
+    record_delegation(this, log_session, parent_sid, &args.subagent_type).await;
     let stop = CancellationToken::new();
-    // The fence is built after the handshake, so its child id is the child's
-    // own session id and two children of one type cannot answer each other's
-    // asks. It carries the stop token, so a stop during a user wait ends the
-    // wait, and the parent's parked-ask table, so a host that verifies an ask
-    // against it holds this one.
     let fence = DelegatedApprovalContext {
         workspace_root: workspace.to_path_buf(),
         gate: this.mode_gate.clone(),
@@ -168,24 +185,11 @@ async fn drive_in_workspace(
         .timeout_secs
         .map(Duration::from_secs)
         .unwrap_or(DEFAULT_CHILD_CEILING);
-    let watcher = {
-        let stop = stop.clone();
-        let cancel = cancel.clone();
-        let ceiling_hit = Arc::clone(&ceiling_hit);
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = cancel.cancelled() => stop.cancel(),
-                _ = sleep(budget) => {
-                    ceiling_hit.store(true, Ordering::SeqCst);
-                    stop.cancel();
-                }
-            }
-        })
-    };
+    let watcher = spawn_ceiling_watcher(cancel.clone(), stop.clone(), budget, &ceiling_hit);
     let prompt = args.prompt.clone();
     let store = this.store.clone();
     let outcome = session
-        .drive_prompt(child_sid, &prompt, &store, &stop, Some(&fence))
+        .drive_prompt(log_session, &prompt, &store, &stop, Some(&fence))
         .await;
     watcher.abort();
     this.unregister_external_child(&child_string);
@@ -230,4 +234,72 @@ fn ceiling_summary(budget: Duration) -> String {
         "external child was stopped at its {}s ceiling",
         budget.as_secs()
     )
+}
+
+/// Spawn a task that cancels the child when the turn cancels or the ceiling
+/// expires, whichever comes first.
+fn spawn_ceiling_watcher(
+    cancel: CancellationToken,
+    stop: CancellationToken,
+    budget: Duration,
+    ceiling_hit: &Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    let ceiling_hit = Arc::clone(ceiling_hit);
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = cancel.cancelled() => stop.cancel(),
+            _ = sleep(budget) => {
+                ceiling_hit.store(true, Ordering::SeqCst);
+                stop.cancel();
+            }
+        }
+    })
+}
+
+/// Append a ChildDelegated event and record SpawnedBy provenance so the
+/// child's first durable append does not mark it as a fresh user session.
+async fn record_delegation(
+    this: &MultiAgentRuntime,
+    log_session: SessionId,
+    parent_sid: SessionId,
+    subagent_type: &str,
+) {
+    let event = SessionEvent::ChildDelegated {
+        parent_session_id: parent_sid.to_string(),
+        subagent_type: subagent_type.to_string(),
+    };
+    let entry = SessionLogEntry {
+        id: EventId::new(),
+        session: log_session,
+        ts: 0,
+        prev_hash: None,
+        event,
+    };
+    if let Err(error) = this.store.append(entry).await {
+        tracing::warn!(%error, "child delegation record write failed");
+    }
+    record_provenance(
+        &this.descriptor_store,
+        log_session,
+        parent_sid,
+        subagent_type,
+        &log_session.to_string(),
+    );
+}
+
+/// Build the environment for a same-machine child agent, isolating its
+/// sessions directory so it does not write into the parent's store.
+fn isolate_child_env(host_env: &[(String, String)]) -> Vec<(String, String)> {
+    let sessions_dir = AppPaths::resolve()
+        .map(|paths| paths.root().join("acp-children").join("sessions"))
+        .unwrap_or_else(|_| temp_dir().join("houyi-acp-children").join("sessions"));
+    let mut env = host_env.to_vec();
+    // Only inject if the spec did not name one explicitly.
+    if !env.iter().any(|(k, _)| k == "HOUYICODER_SESSIONS_DIR") {
+        env.push((
+            "HOUYICODER_SESSIONS_DIR".to_string(),
+            sessions_dir.to_string_lossy().into_owned(),
+        ));
+    }
+    env
 }
