@@ -103,7 +103,10 @@ impl TurnPage {
 /// page holds. When the walk kept no more turns than the page (a single turn
 /// wider than the page budget), the page still starts at the first turn opening
 /// it read, so the fragment before it is dropped and the page carries that
-/// opening's anchor rather than a fragment with no anchor.
+/// opening's anchor rather than a fragment with no anchor. A walk that reached
+/// the log's first byte drops nothing: a stretch before the first opening there
+/// is a log that opened mid-run, which the head counts as a turn of its own,
+/// not the tail of a turn an older page holds.
 pub(crate) fn page_start(
     collected: &[LocatedEvent],
     opened: usize,
@@ -132,6 +135,9 @@ pub(crate) fn page_start(
             false,
         );
     }
+    if reached_start {
+        return (0, true);
+    }
     let first_opening = collected.iter().position(|e| is_user_input(&e.entry));
-    (first_opening.unwrap_or(0), reached_start)
+    (first_opening.unwrap_or(0), false)
 }

@@ -11,7 +11,7 @@ use houyicoder_context::CheckpointId;
 use houyicoder_context::{EventId, RecapSource, SessionEvent, SessionLogEntry};
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, RecordOutcome, TrajectoryRecord, TrajectoryRecordKind,
-    TrajectoryRow, TrajectoryTurn, TurnBoundary,
+    TrajectoryRow, TrajectoryTurn, TrajectoryView, TurnBoundary,
 };
 use std::collections::{HashMap, VecDeque};
 
@@ -1413,6 +1413,39 @@ fn test_turn_key_without_input() {
         ),
         _ => panic!("a leading turn row"),
     }
+}
+
+/// A child session's log opens with the record naming its parent. The fold
+/// opens no turn for it, whether the window holds every turn or cuts the
+/// oldest off, so the child's first prompt is its first turn.
+#[test]
+fn test_lineage_opens_no_turn() {
+    let events = vec![
+        ev(
+            100,
+            SessionEvent::ChildDelegated {
+                parent_session_id: "parent".into(),
+                subagent_type: "explore".into(),
+            },
+        ),
+        ev(110, SessionEvent::UserInput { text: "one".into() }),
+        ev(120, SessionEvent::UserInput { text: "two".into() }),
+    ];
+    let numbers = |view: &TrajectoryView| -> Vec<usize> {
+        view.rows
+            .iter()
+            .filter_map(|row| match row {
+                TrajectoryRow::Turn(turn) => Some(turn.n),
+                _ => None,
+            })
+            .collect()
+    };
+    let whole = build_view(&events, "m", 0);
+    assert_eq!(numbers(&whole), vec![1, 2], "every prompt is a turn");
+    assert_eq!(whole.hidden_turns, 0);
+    let cut = build_view(&events, "m", 1);
+    assert_eq!(numbers(&cut), vec![2], "the newest turn keeps its number");
+    assert_eq!(cut.hidden_turns, 1, "only the first prompt is hidden");
 }
 
 /// A row is titled by its prompt, by the first record's summary when the prompt

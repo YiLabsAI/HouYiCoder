@@ -421,7 +421,19 @@ impl TrajectoryPaneState {
 
     /// Clear the pending child turn once its drill is installed.
     pub(crate) fn clear_pending_child_turn(&self) {
-        self.drill_stack.borrow_mut().pending_child_turn = None;
+        let mut stack = self.drill_stack.borrow_mut();
+        stack.pending_child_turn = None;
+        stack.older_walk = None;
+    }
+
+    /// Note that the open child is being asked for the turns before its
+    /// window, which hides hidden_turns of them. True when the previous ask
+    /// left that count unchanged: the walk cannot move the window any further.
+    pub(crate) fn child_walk_stalled(&self, hidden_turns: usize) -> bool {
+        let mut stack = self.drill_stack.borrow_mut();
+        let stalled = stack.older_walk == Some(hidden_turns);
+        stack.older_walk = Some(hidden_turns);
+        stalled
     }
 
     /// Consume whether the open child asked to start on the failed filter.

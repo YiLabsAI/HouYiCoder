@@ -378,6 +378,7 @@ impl TrajectorySummaryState {
                     | SessionEvent::CasModelView { .. }
                     | SessionEvent::CasRead { .. }
             )
+            && !entry.event.is_lineage_record()
         {
             self.seen_any_event = true;
             self.leading_partial_turn = !matches!(entry.event, SessionEvent::UserInput { .. });

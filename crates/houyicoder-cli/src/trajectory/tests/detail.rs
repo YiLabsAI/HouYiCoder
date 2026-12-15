@@ -1021,3 +1021,75 @@ fn test_child_readers_stay_bounded() {
     assert!(cached.contains(&ids[0]), "the reopened child stayed");
     drop(remove_dir_all(root));
 }
+
+/// A child session this process never loaded opens numbered from its first
+/// prompt. Its log begins with the record naming the parent, which belongs to
+/// no turn: counting it made the head claim one more turn than the page held,
+/// so the window reported a hidden turn before its first row and the child's
+/// first turn could never be found.
+#[test]
+fn test_unloaded_child_numbers_turns() {
+    let (store, _reader, parent_sid, _history, root) = disk_reader_at(0);
+    let child_sid = SessionId::new();
+    let rt = Runtime::new().expect("test runtime");
+    let append = |sid: SessionId, ts: u64, event: SessionEvent| {
+        rt.block_on(store.append(SessionLogEntry {
+            id: EventId::new(),
+            session: sid,
+            ts,
+            prev_hash: None,
+            event,
+        }))
+        .expect("append");
+    };
+    append(
+        parent_sid,
+        10,
+        SessionEvent::UserInput {
+            text: "root".into(),
+        },
+    );
+    append(parent_sid, 30, nested_return_ev(&child_sid, "done", 1));
+    append(
+        child_sid,
+        20,
+        SessionEvent::ChildDelegated {
+            parent_session_id: parent_sid.to_string(),
+            subagent_type: "general-purpose".into(),
+        },
+    );
+    for (ts, text) in [(21, "leg one"), (25, "leg two")] {
+        append(child_sid, ts, SessionEvent::UserInput { text: text.into() });
+    }
+    drop(store);
+
+    let reopened = Arc::new(SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    )));
+    rt.block_on(reopened.restore_trajectory(parent_sid))
+        .expect("restore the parent");
+    let (reader, _history) = reader_of(&reopened, parent_sid);
+    let child_log = reader
+        .child_trajectory(&child_sid.to_string())
+        .expect("child trajectory opens");
+    for _ in 0..400 {
+        if child_log.trajectory().state == TrajectoryViewState::Ready {
+            break;
+        }
+        child_log.poll_ready();
+        sleep(Duration::from_millis(5));
+    }
+    let view = child_log.trajectory();
+    let numbers: Vec<usize> = view
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TrajectoryRow::Turn(turn) => Some(turn.n),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(numbers, vec![1, 2], "the child's prompts are its turns");
+    assert_eq!(view.total_turns, 2);
+    assert_eq!(view.hidden_turns, 0, "nothing sits before the first turn");
+    drop(remove_dir_all(root));
+}

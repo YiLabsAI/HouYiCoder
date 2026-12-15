@@ -728,7 +728,8 @@ fn tail_window(events: &[SessionLogEntry], max_turns: usize) -> (&[SessionLogEnt
     // starts at a user input.
     let leading_turn = usize::from(
         events
-            .first()
+            .iter()
+            .find(|e| !e.event.is_lineage_record())
             .is_some_and(|e| !matches!(e.event, SessionEvent::UserInput { .. })),
     );
     let starts: Vec<usize> = events

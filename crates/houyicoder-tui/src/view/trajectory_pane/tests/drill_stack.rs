@@ -278,3 +278,43 @@ fn test_empty_child_shows_notice() {
         assert!(!app.ui.trajectory.in_child_session());
     }
 }
+
+/// A child window that reports a turn before its first row but cannot walk
+/// back to it must not leave the drill waiting: once a walk leaves the window
+/// unchanged, the drill opens the nearest turn it has.
+#[test]
+fn test_child_drill_never_stalls() {
+    let app = drill_app();
+    let mut first = turn(2, "leg one");
+    first.key = TrajectoryTurnKey::from_opening_event("c-t2");
+    let mut second = turn(3, "leg two");
+    second.key = TrajectoryTurnKey::from_opening_event("c-t3");
+    let mut step = record_of(TrajectoryRecordKind::Tool, None);
+    step.summary = "first leg step".into();
+    let child: Arc<dyn TrajectoryLog> = Arc::new(FixtureLog(LogFixture {
+        view: TrajectoryView {
+            hidden_turns: 1,
+            total_turns: 3,
+            ..view_of(vec![first.clone(), second])
+        },
+        details: HashMap::from([(
+            "c-t2".into(),
+            TrajectoryDetailView {
+                state: TrajectoryDetailState::Ready,
+                turn: Some(first),
+                records: vec![step],
+                truncated: false,
+            },
+        )]),
+        children: HashMap::new(),
+    }));
+    app.ui
+        .trajectory
+        .open_child_session(child, "explore".into(), 1, false);
+    let mut screen = String::new();
+    for _ in 0..3 {
+        screen = render_text(&app, 100, 24);
+    }
+    assert!(!screen.contains("reading child session"), "{screen}");
+    assert!(screen.contains("first leg step"), "{screen}");
+}

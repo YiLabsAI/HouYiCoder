@@ -140,6 +140,9 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             builder.open_model_call(None, ev.ts);
             builder.set_step_active(true);
         }
+        // A child session's log opens with the record naming its parent. It
+        // belongs to no turn, so it must not open one ahead of the first prompt.
+        event if event.is_lineage_record() => {}
         _ => return false,
     }
     true

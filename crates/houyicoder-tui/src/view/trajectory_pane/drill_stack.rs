@@ -56,6 +56,9 @@ pub(crate) struct DrillStack {
     /// Whether drilling from the parent's failed filter should open the child's
     /// failed filter automatically when the child turn carries failures.
     pub prefer_failed_filter: bool,
+    /// How many turns the open child hid before its window when it was last
+    /// asked for older turns, so a walk that moved nothing is noticed.
+    pub older_walk: Option<usize>,
 }
 
 impl DrillStack {
@@ -93,6 +96,7 @@ impl DrillStack {
         self.active_label = Some(label);
         self.pending_child_turn = Some(turn_number.max(1));
         self.prefer_failed_filter = prefer_failed;
+        self.older_walk = None;
     }
 
     /// Return to the parent session, handing back its saved frame.
@@ -100,6 +104,7 @@ impl DrillStack {
         let frame = self.frames.pop()?;
         self.pending_child_turn = None;
         self.prefer_failed_filter = false;
+        self.older_walk = None;
         self.active_log = frame.log.clone();
         self.active_label = if self.frames.is_empty() {
             None
@@ -116,6 +121,7 @@ impl DrillStack {
         self.active_label = None;
         self.pending_child_turn = None;
         self.prefer_failed_filter = false;
+        self.older_walk = None;
     }
 }
 
@@ -192,31 +198,35 @@ pub(super) fn resolve_child_turn(
         };
         return Some(draw_child_status(app, area.width, msg, color));
     }
-    let target = traj
-        .rows
-        .iter()
-        .find_map(|row| match row {
-            TrajectoryRow::Turn(turn) if turn.n == hint => Some(turn),
+    let turns = || {
+        traj.rows.iter().filter_map(|row| match row {
+            TrajectoryRow::Turn(turn) => Some(turn),
             _ => None,
         })
-        .or_else(|| {
-            (traj.state == TrajectoryViewState::Ready && traj.hidden_turns == 0).then(|| {
-                traj.rows.iter().rev().find_map(|row| match row {
-                    TrajectoryRow::Turn(turn) => Some(turn),
-                    _ => None,
-                })
-            })?
-        });
-    let Some(target_turn) = target else {
-        if traj.hidden_turns > 0
-            && let Some(log) = active_log
+    };
+    let before_window = turns().next().is_some_and(|first| hint < first.n);
+    let target = match turns().find(|turn| turn.n == hint) {
+        Some(turn) => Some(turn),
+        None if traj.state != TrajectoryViewState::Ready => None,
+        // The waiting turn sits before the window, so walk back toward it.
+        // A walk that leaves the window as it was cannot bring the turn into
+        // view, and asking again would leave the drill waiting forever.
+        None if traj.hidden_turns > 0
+            && before_window
+            && !app.ui.trajectory.child_walk_stalled(traj.hidden_turns) =>
         {
-            if hint == 1 {
-                log.load_earliest();
-            } else {
-                log.load_older();
+            if let Some(log) = active_log {
+                if hint == 1 {
+                    log.load_earliest();
+                } else {
+                    log.load_older();
+                }
             }
+            None
         }
+        None => turns().min_by_key(|turn| turn.n.abs_diff(hint)),
+    };
+    let Some(target_turn) = target else {
         return Some(draw_child_status(
             app,
             area.width,

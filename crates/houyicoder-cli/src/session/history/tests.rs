@@ -368,6 +368,52 @@ fn test_turns_after_advances() {
     assert!(next.end_offset > first.end_offset, "the end moves forward");
 }
 
+/// A log that opens mid-run has a stretch before its first prompt that no
+/// older page holds. A page that reaches the log's first byte keeps it, read
+/// backward or forward, rather than dropping it as a held turn's tail.
+#[test]
+fn test_log_start_keeps_lead() {
+    let root = temp_dir().join(format!("houyi_history_lead_{}_{}", SessionId::new(), id()));
+    create_dir_all(&root).expect("create temp root");
+    let store = SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    ));
+    let rt = Runtime::new().expect("test runtime");
+    let session = SessionId::new();
+    let answer = |text: &str| SessionEvent::AssistantMessage {
+        text: text.into(),
+        thinking: None,
+    };
+    let prompt = |text: &str| SessionEvent::UserInput { text: text.into() };
+    for (ts, event) in [answer("lead"), prompt("one"), answer("a"), prompt("two")]
+        .into_iter()
+        .enumerate()
+    {
+        rt.block_on(store.append(SessionLogEntry {
+            session,
+            ..ev(ts as u64, event)
+        }))
+        .expect("append");
+    }
+    let history = SessionHistory::new(Arc::new(store), session);
+    let leads = |page: &TurnPage| {
+        page.events
+            .first()
+            .is_some_and(|e| matches!(&e.entry.event, SessionEvent::AssistantMessage { text, .. } if text == "lead"))
+    };
+    let back = history.turns_before(history.log_size(), 5, PAGE_MAX_BYTES);
+    assert!(back.reached_epoch_start);
+    assert!(!back.oldest_partial, "nothing older holds the stretch");
+    assert!(leads(&back), "the backward page keeps it");
+    let forward = history.turns_after(0, 5, PAGE_MAX_BYTES, &live());
+    assert!(
+        !forward.oldest_partial,
+        "nor does a page before the first byte"
+    );
+    assert!(leads(&forward), "the forward page keeps it");
+    drop(remove_dir_all(root));
+}
+
 /// A forward page whose start byte sits inside a turn begins with that turn's
 /// tail content, which the page before it already holds. The page reports
 /// itself partial so the drain drops the fragment instead of opening it again.

@@ -771,6 +771,13 @@ impl SessionEvent {
             duration_ms: 0,
         }
     }
+
+    /// Whether this record states where the session came from rather than any
+    /// work a turn did. It is written before the session's first prompt and
+    /// belongs to no turn, so every fold that numbers turns passes over it.
+    pub fn is_lineage_record(&self) -> bool {
+        matches!(self, Self::ChildDelegated { .. })
+    }
 }
 
 #[cfg(test)]

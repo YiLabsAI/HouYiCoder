@@ -261,10 +261,12 @@ impl SessionHistory {
         // A page whose byte sits inside a turn starts with that turn's tail
         // content, which belongs to the turn the page before it already holds.
         // Marking it partial lets the drain drop the fragment, so it is not
-        // opened again as a turn of its own at the boundary.
-        let oldest_partial = collected
-            .first()
-            .is_some_and(|event| !is_user_input(&event.entry));
+        // opened again as a turn of its own at the boundary. At the log's first
+        // byte no page sits before it, so a leading stretch is a turn there.
+        let oldest_partial = from_byte > 0
+            && collected
+                .first()
+                .is_some_and(|event| !is_user_input(&event.entry));
         // The page keeps the FIRST turns at or after the byte, so its oldest
         // kept turn is the one nearest the byte, and there is older history
         // behind it unless the byte already sat at the log's first turn.

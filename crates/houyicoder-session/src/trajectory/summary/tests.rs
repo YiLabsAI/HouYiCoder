@@ -366,6 +366,30 @@ fn test_recap_skips_turn() {
     );
 }
 
+/// A delegated child session's log opens with the record naming its parent,
+/// written before the child's first prompt. It states where the session came
+/// from, not work a turn did, so the child's first prompt is its first turn.
+#[test]
+fn test_lineage_record_skips_turn() {
+    let events = vec![
+        entry(
+            0,
+            SessionEvent::ChildDelegated {
+                parent_session_id: "parent".into(),
+                subagent_type: "general-purpose".into(),
+            },
+        ),
+        entry(10, SessionEvent::UserInput { text: "a".into() }),
+        usage(20, 10, 1, "m"),
+    ];
+    let summary = fold(&events);
+    assert_eq!(summary.total_turns, 1, "the lineage record opened no turn");
+    assert!(
+        summary.usage.totals_known,
+        "the one real turn reported its usage"
+    );
+}
+
 /// A log that opens mid-run numbers its first stretch as a turn, so a turn
 /// that reported no usage must leave the total unknown rather than looking
 /// like a session that spent nothing.
