@@ -298,11 +298,25 @@ fn test_resume_missing_reports_error() {
 #[ignore]
 fn test_resume_picker_swaps_process() {
     let sessions_dir = common::fresh_temp_dir("sessions-swap");
+    let ws = common::fresh_temp_dir("ws-swap");
+    let cwd = dunce::canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid_a = "11111111-1111-1111-1111-111111111111";
-    common::seed_session_on_disk(&sessions_dir, sid_a, "stub-model-a", "seeded prompt a");
+    common::seed_session_with_cwd(
+        &sessions_dir,
+        sid_a,
+        "stub-model-a",
+        "seeded prompt a",
+        &cwd.to_string_lossy(),
+    );
 
-    let mut s =
-        PtySession::launch_with_sessions_dir(None, None, None, None, &[], sessions_dir.clone());
+    let mut s = PtySession::launch_with_sessions_dir(
+        None,
+        None,
+        None,
+        Some(cwd),
+        &[],
+        sessions_dir.clone(),
+    );
     // Land on the working screen (session B is fresh).
     assert!(s.wait_for("sign in to houyicoder", RENDER_TIMEOUT));
     s.send_key(&Key::Char('3'));
@@ -364,17 +378,37 @@ fn test_resume_picker_swaps_process() {
 #[ignore]
 fn test_picker_lists_held() {
     let sessions_dir = common::fresh_temp_dir("sessions-picker-held");
+    let ws = common::fresh_temp_dir("ws-picker-held");
+    let cwd = dunce::canonicalize(&ws).expect("canonicalize the launch cwd");
     let free = "55555555-5555-5555-5555-555555555555";
     let held = "66666666-6666-6666-6666-666666666666";
-    common::seed_session_on_disk(&sessions_dir, free, "free-model", "free prompt");
-    common::seed_session_on_disk(&sessions_dir, held, "held-model", "held prompt");
+    common::seed_session_with_cwd(
+        &sessions_dir,
+        free,
+        "free-model",
+        "free prompt",
+        &cwd.to_string_lossy(),
+    );
+    common::seed_session_with_cwd(
+        &sessions_dir,
+        held,
+        "held-model",
+        "held prompt",
+        &cwd.to_string_lossy(),
+    );
 
     // Hold the session from this process, a different process from the
     // binary under test, which is the exclusivity the picker honors.
     let lock = common::hold_session_lock(&sessions_dir.join(held).join("session.lock"));
 
-    let mut s =
-        PtySession::launch_with_sessions_dir(None, None, None, None, &[], sessions_dir.clone());
+    let mut s = PtySession::launch_with_sessions_dir(
+        None,
+        None,
+        None,
+        Some(cwd),
+        &[],
+        sessions_dir.clone(),
+    );
     assert!(s.wait_for("sign in to houyicoder", RENDER_TIMEOUT));
     s.send_key(&Key::Char('3'));
     assert!(
@@ -397,6 +431,11 @@ fn test_picker_lists_held() {
     assert!(
         s.screen().contents().contains("held prompt"),
         "the held session is also listed:\n{}",
+        s.screen().contents()
+    );
+    assert!(
+        s.screen().contents().contains("in use"),
+        "the held row carries the in-use tag:\n{}",
         s.screen().contents()
     );
     drop(lock);

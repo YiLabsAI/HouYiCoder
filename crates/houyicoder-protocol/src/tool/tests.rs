@@ -94,9 +94,9 @@ fn test_unrecognized_tool_preserves_keys() {
 #[test]
 fn test_known_tool_missing_field() {
     let input = serde_json::json!({ "path": "x" });
-    // A known tool with its scalar field absent returns empty, not JSON.
+    // A known tool with its scalar field absent falls back to canonical JSON.
     let inv = tool_invocation("bash", &input);
-    assert_eq!(inv, "");
+    assert_eq!(inv, r#"{"path":"x"}"#);
 }
 
 #[test]
@@ -241,4 +241,25 @@ fn test_task_and_worktree_tools() {
     // conversation_search with no query falls back to JSON.
     let inv = tool_invocation("conversation_search", &serde_json::json!({ "results": 3 }));
     assert!(!inv.is_empty());
+}
+
+#[test]
+fn test_tool_missing_field_fallback() {
+    assert_eq!(
+        tool_invocation("skill", &serde_json::json!({ "args": "x" })),
+        r#"{"args":"x"}"#
+    );
+    assert_eq!(
+        tool_invocation("send_message", &serde_json::json!({ "message": "hi" })),
+        r#"{"message":"hi"}"#
+    );
+    assert_eq!(
+        tool_invocation("enter_worktree", &serde_json::json!({})),
+        ""
+    );
+    assert_eq!(tool_invocation("enter_worktree", &Value::Null), "");
+    assert_eq!(
+        tool_invocation("enter_worktree", &serde_json::json!({ "branch": "dev" })),
+        r#"{"branch":"dev"}"#
+    );
 }

@@ -297,21 +297,29 @@ fn test_debug_palette_visible_runs() {
     );
 }
 
-/// The resume picker disambiguates unnamed sessions: several sessions with
-/// no descriptor name + an empty first prompt render distinguishable titles
-/// (a short sid suffix), not a single undifferentiated "(session)". The
-/// seeds carry a log (an empty UserInput) so each row is resumable -- the
-/// picker must not list sessions resume_sid would refuse. The user journey:
-/// /resume in a dir with two such sessions → two distinct rows.
+/// The resume picker hides sessions whose record states no task: two
+/// greeting-only sessions are left out of the list and counted in the
+/// header, while a session with a task is listed.
 #[test]
 #[ignore]
-fn test_resume_picker_disambiguates_empty() {
-    let sessions_dir = fresh_temp_dir("sessions-picker-disambig");
+fn test_resume_picker_hides_untitled() {
+    let sessions_dir = fresh_temp_dir("sessions-picker-untitled");
+    let ws = fresh_temp_dir("ws-picker-untitled");
+    let cwd = dunce::canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid_a = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     let sid_b = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
-    common::seed_session_on_disk(&sessions_dir, sid_a, "test", "");
-    common::seed_session_on_disk(&sessions_dir, sid_b, "test", "");
-    let mut s = PtySession::launch_with_sessions_dir(None, None, None, None, &[], sessions_dir);
+    let sid_c = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    common::seed_session_with_cwd(&sessions_dir, sid_a, "test", "", &cwd.to_string_lossy());
+    common::seed_session_with_cwd(&sessions_dir, sid_b, "test", "", &cwd.to_string_lossy());
+    common::seed_session_with_cwd(
+        &sessions_dir,
+        sid_c,
+        "test",
+        "fix the login bug",
+        &cwd.to_string_lossy(),
+    );
+    let mut s =
+        PtySession::launch_with_sessions_dir(None, None, None, Some(cwd), &[], sessions_dir);
     assert!(
         s.wait_for("sign in to houyicoder", RENDER_TIMEOUT),
         "should reach login"
@@ -327,24 +335,20 @@ fn test_resume_picker_disambiguates_empty() {
         "resume picker should open:\n{}",
         s.screen().contents()
     );
-    // Wait for the second session to render before reading the buffer —
-    // the picker lists sessions asynchronously and under load (e.g. parallel
-    // reward_smoke in make verify) the second row may lag the first.
     assert!(
-        s.wait_for_plain("bbbbbbbb", RENDER_TIMEOUT),
-        "second session should appear in picker:\n{}",
-        s.output_plain()
-    );
-    let out = s.output_plain();
-    // Two distinct placeholders (each carries a different short sid suffix),
-    // not a single undifferentiated "(session)".
-    assert!(
-        out.matches("(session)").count() >= 2,
-        "picker should list both empty sessions:\n{out}"
+        s.wait_for_screen("fix the login bug", RENDER_TIMEOUT),
+        "the task session is listed:\n{}",
+        s.screen().contents()
     );
     assert!(
-        out.contains("aaaaaaaa") && out.contains("bbbbbbbb"),
-        "picker rows should carry the disambiguating short sid:\n{out}"
+        s.wait_for_screen("2 untitled hidden", RENDER_TIMEOUT),
+        "the header counts the hidden untitled sessions:\n{}",
+        s.screen().contents()
+    );
+    let out = s.screen().contents();
+    assert!(
+        !out.contains("(session) aaaa") && !out.contains("(session) bbbb"),
+        "untitled sessions are hidden from the list:\n{out}"
     );
 }
 

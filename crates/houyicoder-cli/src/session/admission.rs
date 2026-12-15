@@ -95,7 +95,7 @@ pub(crate) fn holder_hint(sid: &SessionId, sessions_root: &Path) -> String {
             fork_hint(&sid_str)
         );
     }
-match session_lock_state(sessions_root, *sid) {
+    match session_lock_state(sessions_root, *sid) {
         SessionLockState::Held => format!(
             "is open in another process; close that process, or {}",
             fork_hint(&sid_str)

@@ -240,3 +240,25 @@ fn test_compaction_label_shape() {
     let unfolded = compaction_row_text("754 turns", None);
     assert_eq!(unfolded, format!("{marker} Context compacted (754 turns)"));
 }
+
+/// A compaction with no fold key draws without the chord hint and keeps its
+/// statistics inside the parentheses.
+#[test]
+fn test_compaction_unfoldable_key() {
+    let mut app = working_app();
+    app.sessions.current.transcript = vec![TranscriptLine::Compaction {
+        key: String::new(),
+        stats: "754 turns".into(),
+        summary: "digest".into(),
+    }]
+    .into();
+    let out = render_text(&app, 100, 20);
+    assert!(
+        out.contains("Context compacted (754 turns)"),
+        "stats render without a hint: {out}"
+    );
+    assert!(
+        !out.contains("ctrl+o"),
+        "no chord on an unfolded row: {out}"
+    );
+}

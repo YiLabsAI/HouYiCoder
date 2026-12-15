@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::brief::{edit_diff_summary, result_summary, value_brief};
+use crate::brief::{edit_diff_summary, result_summary};
 use houyicoder_protocol::block_ref::BLOCK_BYTES_KEY;
 use houyicoder_protocol::block_ref::BLOCK_REF_KEY;
 use houyicoder_protocol::block_ref::HINT_KEY;
@@ -40,7 +40,8 @@ pub(crate) fn write_result_body(output: &Value, call_input: Option<&Value>) -> S
 /// carry a byte count. Errors surface as an error: line. The task tools render
 /// as prose, gated on the tool name because their result keys (tasks, output,
 /// delivered, stopped) are ordinary words any other result may carry. Anything
-/// else falls back to a brief JSON glimpse so nothing is silently dropped.
+/// else falls back to its full JSON body so nothing is silently truncated; the
+/// render layer folds long bodies under the expand chord.
 pub fn extract_body(tool_name: &str, output: &str) -> String {
     strip_ansi(&raw_body(tool_name, output))
 }
@@ -134,8 +135,8 @@ fn raw_body(tool_name: &str, output: &str) -> String {
     // file list. grep content mode carries its matched lines in content;
     // glob and grep files_with_matches/count carry the file list. An empty
     // result (0 files, no content) returns empty so the caller surfaces the
-    // "No files found" / "Found 0 ..." chip alone — without this the value_brief
-    // fallback below would dump a JSON glimpse as noise on expand.
+    // "No files found" / "Found 0 ..." chip alone — without this the raw JSON
+    // fallback below would dump noise on expand.
     if let Some(content) = v.get("content").and_then(|s| s.as_str())
         && !content.is_empty()
     {
@@ -178,13 +179,22 @@ fn raw_body(tool_name: &str, output: &str) -> String {
         let bytes = v.get(BLOCK_BYTES_KEY).and_then(|b| b.as_u64()).unwrap_or(0);
         return format!("wrote {path} ({bytes} bytes)");
     }
-    if let Some(body) = text_field(&v, "output") {
+    fallback_body(&v)
+}
+
+/// The body for a result with no recognised tool shape: its human text field
+/// when one is present, else the full JSON value so no data is silently lost.
+fn fallback_body(v: &Value) -> String {
+    if let Some(body) = text_field(v, "output") {
         return body;
     }
-    if let Some(body) = text_field(&v, "summary") {
+    if let Some(body) = text_field(v, "summary") {
         return body;
     }
-    value_brief(&v)
+    if let Some(s) = v.as_str() {
+        return s.to_string();
+    }
+    v.to_string()
 }
 
 /// The built-in task tools, whose results render as prose rather than JSON.

@@ -7,6 +7,7 @@ use houyicoder_protocol::block_ref::PREVIEW_KEY;
 use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
 
 mod approval;
+mod line_rows;
 pub use approval::{APPROVAL_OPTIONS, Approval};
 
 mod context;
@@ -288,9 +289,9 @@ pub(crate) fn subagent_line(output: &Value, call_input: Option<&Value>) -> Optio
     // the text truncates to fit a terminal row (~80 chars) with an ellipsis.
     // The full multiline content shows on Ctrl+O expand.
     let summary = match output.get("content") {
-        Some(Value::String(s)) => fold_summary(s),
+        Some(Value::String(s)) => collapse_summary(s),
         Some(c) if c.get(PREVIEW_KEY).is_some() => {
-            fold_summary(c.get(PREVIEW_KEY).and_then(|p| p.as_str()).unwrap_or(""))
+            collapse_summary(c.get(PREVIEW_KEY).and_then(|p| p.as_str()).unwrap_or(""))
         }
         _ => String::new(),
     };
@@ -446,74 +447,6 @@ impl TranscriptLine {
         }
     }
 
-    /// The rows a recap notice draws, or None for a line that is not one. The
-    /// marker leads the first row and every continuation hangs under the
-    /// summary text, so a summary longer than the pane reads as one sentence
-    /// rather than as a stack of repeated markers.
-    pub(crate) fn recap_rows(&self, width: u16) -> Option<Vec<String>> {
-        let Self::Recap(text) = self else {
-            return None;
-        };
-        Some(wrap_plain_block(text, recap_marker(), width, None))
-    }
-
-    pub(crate) fn tool_call_rows(&self, width: u16, full: bool) -> Option<Vec<String>> {
-        let Self::Tool {
-            name,
-            status,
-            invocation,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        if name == "result" {
-            return None;
-        }
-        let prefix = format!("{} {}(", detect_glyph_set().tool_marker(), capitalize(name));
-        if full {
-            if width == 0 {
-                return Some(
-                    format!("{prefix}{invocation})")
-                        .split('\n')
-                        .map(str::to_string)
-                        .collect(),
-                );
-            }
-            return Some(wrap_plain_block(
-                &format!("{invocation})"),
-                &prefix,
-                width,
-                None,
-            ));
-        }
-        let rendered = format!("{prefix}{status})");
-        if width == 0 {
-            return Some(vec![rendered]);
-        }
-        let max_width = width as usize;
-        let fixed = UnicodeWidthStr::width(prefix.as_str()) + 1; // +1 for closing )
-        let row = if UnicodeWidthStr::width(rendered.as_str()) <= max_width {
-            rendered
-        } else if max_width > fixed {
-            // Use the untruncated invocation, not the truncated status, so a
-            // wide screen fills the row and a narrow screen truncates to the
-            // real terminal width rather than a magic 160-character cap.
-            let source = if invocation.is_empty() {
-                status
-            } else {
-                invocation
-            };
-            format!(
-                "{prefix}{}",
-                truncate_width(source, max_width.saturating_sub(fixed))
-            )
-        } else {
-            truncate_width(&rendered, max_width)
-        };
-        Some(vec![row])
-    }
-
     fn render_with(&self, verbose: bool) -> String {
         let set = detect_glyph_set();
         match self {
@@ -657,15 +590,12 @@ pub(crate) fn capitalize(s: &str) -> String {
 }
 
 pub use crate::ask_question_model::{AskQuestion, OTHER_LABEL, QuestionCard, QuestionOption};
-use crate::brief::fold_summary;
-use crate::view::line_wrap::truncate_width;
-use crate::view::line_wrap::wrap_plain_block;
+use crate::brief::collapse_summary;
 use houyicoder_protocol::tool::is_hook_refusal;
 use houyicoder_protocol::tool::tool_result_failed;
 use houyicoder_protocol::tool::tool_result_not_run;
 use houyicoder_protocol::tool::tool_result_refused;
 use serde_json::Value;
-use unicode_width::UnicodeWidthStr;
 /// Spec context strip data: the current spec, step, and clause list.
 #[derive(Debug, Clone)]
 pub struct SpecContext {

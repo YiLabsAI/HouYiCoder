@@ -298,3 +298,34 @@ fn test_continue_prefers_task() {
     );
     remove_dir_all(&sessions).ok();
 }
+
+/// A store holding only a no-task session still continues it: the full scan
+/// is tried before the bounded window can report nothing to continue.
+#[test]
+fn test_continue_reads_notask() {
+    let sessions = temp_root();
+    let greeting = SessionId::new();
+    let greeting_dir = sessions.join(greeting.to_string());
+    create_dir_all(&greeting_dir).unwrap();
+    write(greeting_dir.join("log.jsonl"), "{}\n").unwrap();
+    let descriptor = SessionDescriptor {
+        name: None,
+        name_source: NameSource::Auto,
+        cwd: workspace_cwd(None),
+        model: "m".into(),
+        provenance: SessionProvenance::Fresh,
+        version: "t".into(),
+        created_at: 1,
+        child_session_ids: Vec::new(),
+        first_prompt: None,
+        last_prompt: None,
+        prompt_coverage: PromptCoverage::Complete,
+    };
+    write(
+        greeting_dir.join("session.json"),
+        serde_json::to_vec(&descriptor).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resume_candidates(&sessions), vec![greeting]);
+    remove_dir_all(&sessions).ok();
+}

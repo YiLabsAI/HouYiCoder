@@ -103,6 +103,89 @@ pub(crate) fn truncate_width(s: &str, max_width: usize) -> String {
     out
 }
 
+/// Fit a one-line row with a leading prefix and a trailing affordance
+/// suffix into a display width. When the row overflows and the body still
+/// fits without the suffix, the suffix is dropped so the label stays whole;
+/// when the body itself overflows, the body gives way first and a suffix
+/// that fits beside the prefix stays whole. Dropping the suffix is a last
+/// resort when the body and suffix cannot share the width.
+pub(crate) fn fit_line_with_suffix(prefix: &str, body: &str, suffix: &str, width: u16) -> String {
+    let full = format!("{prefix}{body}{suffix}");
+    if width == 0 {
+        return full;
+    }
+    let max = width as usize;
+    if UnicodeWidthStr::width(full.as_str()) <= max {
+        return full;
+    }
+    let prefix_w = UnicodeWidthStr::width(prefix);
+    let body_w = UnicodeWidthStr::width(body);
+    let suffix_w = UnicodeWidthStr::width(suffix);
+    if prefix_w + body_w <= max {
+        return format!("{prefix}{body}");
+    }
+    if !suffix.is_empty() && prefix_w + suffix_w < max {
+        let room = max - prefix_w - suffix_w;
+        return format!("{prefix}{}{suffix}", truncate_width(body, room));
+    }
+    truncate_width(&format!("{prefix}{body}"), max)
+}
+
+/// Truncate styled spans to a display width, keeping each span's style and
+/// appending the ellipsis mark when the content is cut. Mirrors
+/// truncate_width's width accounting for styled lines.
+pub(crate) fn truncate_spans(spans: Vec<Span<'static>>, max_width: usize) -> Vec<Span<'static>> {
+    if max_width == 0 {
+        return Vec::new();
+    }
+    let plain: String = spans.iter().map(|s| s.content.as_ref()).collect();
+    if UnicodeWidthStr::width(plain.as_str()) <= max_width {
+        return spans;
+    }
+    let ellipsis = detect_glyph_set().ellipsis();
+    let ellipsis_width = UnicodeWidthStr::width(ellipsis);
+    if max_width <= ellipsis_width {
+        let mut out = String::new();
+        let mut acc = 0usize;
+        for ch in ellipsis.chars() {
+            let width = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if acc + width > max_width {
+                break;
+            }
+            acc += width;
+            out.push(ch);
+        }
+        let style = spans.first().map(|s| s.style).unwrap_or_default();
+        return vec![Span::styled(out, style)];
+    }
+    let target = max_width - ellipsis_width;
+    let mut out: Vec<Span<'static>> = Vec::new();
+    let mut acc = 0usize;
+    let mut tail_style = spans.first().map(|s| s.style).unwrap_or_default();
+    let mut done = false;
+    for span in spans {
+        if done {
+            break;
+        }
+        tail_style = span.style;
+        let mut kept = String::new();
+        for grapheme in span.content.graphemes(true) {
+            let width = UnicodeWidthStr::width(grapheme);
+            if acc + width > target {
+                done = true;
+                break;
+            }
+            acc += width;
+            kept.push_str(grapheme);
+        }
+        if !kept.is_empty() {
+            out.push(Span::styled(kept, span.style));
+        }
+    }
+    out.push(Span::styled(ellipsis, tail_style));
+    out
+}
+
 /// Keep the end of a value within a display width, marking the dropped head
 /// with an ellipsis. A target path is identified by its tail, while the head
 /// only repeats a directory prefix its sibling rows share, so a row without

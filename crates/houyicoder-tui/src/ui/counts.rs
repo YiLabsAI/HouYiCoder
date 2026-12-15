@@ -101,23 +101,20 @@ impl App {
             TranscriptLine::User(text) => {
                 self.ui.renderer.lines.borrow_mut().user_row_count(text, w)
             }
-            TranscriptLine::Tool { name, .. } if name != "result" => {
+            TranscriptLine::Tool { name, call_id, .. } if name != "result" => {
+                let call_expanded = self
+                    .ui
+                    .transcript_view
+                    .expanded
+                    .results
+                    .contains(call_id.as_str());
                 let call_rows = line
-                    .tool_call_rows(w, full_tool_call)
+                    .tool_call_rows(w, full_tool_call || call_expanded)
                     .map_or(1, |rows| rows.len());
                 call_rows + command_state::running_rows(self, line, w).len()
             }
             TranscriptLine::Recap(_) => line.recap_rows(w).map_or(0, |rows| rows.len()),
-            TranscriptLine::System(_) => {
-                let text = if self.ui.verbose {
-                    line.render_verbose()
-                } else {
-                    line.render()
-                };
-                text.split('\n')
-                    .map(|logical| wrap_line(logical, w as usize).len())
-                    .sum()
-            }
+            TranscriptLine::System(_) => line.notice_rows(w).map_or(0, |rows| rows.len()),
             // count==render: the chip text is mode-dependent (verbose renders
             // the untruncated invocation, which can span many lines where the
             // truncated status occupies one) — count the same form the

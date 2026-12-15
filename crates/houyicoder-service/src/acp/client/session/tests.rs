@@ -19,6 +19,7 @@ use houyicoder_api::launcher::{
 use houyicoder_api::session::SessionLog;
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::{DefaultModeGate, ModeGate, PermissionMode};
+use houyicoder_protocol::frontend::run::StopReason;
 use houyicoder_session::SessionStore;
 use serde_json::Value;
 use serde_json::json;

@@ -6,11 +6,17 @@
 //! The binary runs harness-free so the environment a child inherits is set
 //! once, before any thread reads it.
 
+// The harness launches the test binary itself, which is not an engine spawn.
+#![allow(clippy::disallowed_methods)]
+
+use std::env::current_exe;
 use std::env::temp_dir;
+use std::env::var;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
 use std::panic::catch_unwind;
 use std::path::PathBuf;
+use std::process::Command;
 use std::process::exit;
 use std::process::id;
 use std::sync::Arc;
@@ -21,7 +27,10 @@ use houyicoder_api::launcher::StdProcessLauncher;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::spawn::{SpawnArgs, SpawnHandle};
 use houyicoder_api::tool::ToolCtx;
+use houyicoder_config::AppPaths;
 use houyicoder_context::SessionId;
+use houyicoder_context::session_class::SessionClass;
+use houyicoder_context::session_class::scan_sessions;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::multi_agent::registry::{
     AgentBackend, AgentDefinition, AgentRegistry, BuiltInRegistry, ExternalAcpSpec, PromptSource,
@@ -41,9 +50,9 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-async fn test_houyi_acp_child_round_trip() {
-    let home = scratch("home");
-    let workspace = scratch("workspace");
+async fn test_acp_child_entry() {
+    let home = PathBuf::from(var("HOUYI_TEST_HOME").expect("inner home"));
+    let workspace = PathBuf::from(var("HOUYI_TEST_WORKSPACE").expect("inner workspace"));
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let definition = AgentDefinition {
         subagent_type: "review".into(),
@@ -68,13 +77,10 @@ async fn test_houyi_acp_child_round_trip() {
             program: env!("CARGO_BIN_EXE_houyi").to_string(),
             args: vec!["--acp".to_string()],
             passthrough_env: Vec::new(),
-            // The definition sets what the child needs; the host environment
-            // is never read for these, so the test process stays untouched.
+            // The definition names only what the child needs to run; the
+            // sessions directory is left to the host isolation so the child
+            // cannot write a user session into the parent's store.
             env: vec![
-                (
-                    "HOUYICODER_SESSIONS_DIR".into(),
-                    home.join("sessions").display().to_string(),
-                ),
                 (
                     "HOUYICODER_TEST_STUB_RESPONSE_SCRIPT".into(),
                     SCRIPT.to_string(),
@@ -116,8 +122,15 @@ async fn test_houyi_acp_child_round_trip() {
         "{:?}",
         outcome.summary
     );
-    drop(remove_dir_all(&home));
-    drop(remove_dir_all(&workspace));
+    let paths = AppPaths::resolve().expect("parent paths");
+    let users: Vec<_> = scan_sessions(&paths.sessions())
+        .into_iter()
+        .filter(|entry| entry.class == SessionClass::User)
+        .collect();
+    assert!(
+        users.is_empty(),
+        "the child wrote no user session into the parent store: {users:?}"
+    );
 }
 
 fn main() {
@@ -125,29 +138,46 @@ fn main() {
     // which tests exist, and whether this invocation is the one that runs.
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--list") {
-        println!("test_houyi_acp_child_round_trip: test");
+        println!("test_acp_child_entry: test");
+        return;
+    }
+    if args.iter().any(|arg| arg == "--inner") {
+        let runtime = RuntimeBuilder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a tokio runtime");
+        let failed = catch_unwind(|| {
+            runtime.block_on(test_acp_child_entry());
+        })
+        .is_err();
+        if failed {
+            exit(1);
+        }
         return;
     }
     let named = args
         .iter()
         .position(|arg| arg == "--exact")
         .and_then(|at| args.get(at + 1))
-        .is_none_or(|name| name == "test_houyi_acp_child_round_trip");
+        .is_none_or(|name| name == "test_acp_child_entry");
     if !named {
         return;
     }
-    let runtime = RuntimeBuilder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("a tokio runtime");
-    let failed = catch_unwind(|| {
-        runtime.block_on(test_houyi_acp_child_round_trip());
-    })
-    .is_err();
-    if failed {
-        println!("test test_houyi_acp_child_round_trip ... FAILED");
+    let home = scratch("home");
+    let workspace = scratch("workspace");
+    let status = Command::new(current_exe().expect("test binary"))
+        .arg("--inner")
+        .env("HOUYICODER_CONFIG_HOME", home.join(".houyicoder"))
+        .env("HOUYI_TEST_HOME", &home)
+        .env("HOUYI_TEST_WORKSPACE", &workspace)
+        .status()
+        .expect("run the inner test process");
+    drop(remove_dir_all(&home));
+    drop(remove_dir_all(&workspace));
+    if !status.success() {
+        println!("test test_acp_child_entry ... FAILED");
         exit(1);
     }
-    println!("test test_houyi_acp_child_round_trip ... ok");
+    println!("test test_acp_child_entry ... ok");
     println!("1 passed, 0 failed");
 }

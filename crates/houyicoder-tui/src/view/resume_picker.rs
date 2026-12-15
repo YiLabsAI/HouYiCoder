@@ -14,6 +14,7 @@ use ratatui::{
 };
 
 use crate::resume_picker::SessionRow;
+use crate::resume_picker::WorkspaceScope;
 use crate::resume_picker::age_column;
 use crate::resume_picker::format_size;
 use crate::state::App;
@@ -42,11 +43,11 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     // The header repeats the live filter query and states how many sessions
     // this process cannot open now, so a hidden row is not a silent absence.
     let scope_label = if app.ui.navigation.resume_picker.all_workspaces {
-        "all projects"
+        "all workspaces"
     } else {
-        "this project"
+        "this workspace"
     };
-    let spans = vec![
+    let mut spans = vec![
         Span::styled(
             "Resume a session",
             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
@@ -59,12 +60,24 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
             Style::new().fg(Color::DarkGray),
         ),
     ];
+    let hidden = app.ui.navigation.resume_picker.hidden_untitled_count();
+    if hidden > 0 {
+        spans.push(Span::styled(
+            format!(" | {hidden} untitled hidden"),
+            Style::new().fg(Color::DarkGray),
+        ));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
     let filtered = app.ui.navigation.resume_picker.filtered();
     if filtered.is_empty() {
+        let picker = &app.ui.navigation.resume_picker;
+        let message = if picker.query.is_empty() && !picker.all_workspaces {
+            "  no session in this workspace · Ctrl+A shows all workspaces"
+        } else {
+            "  no session matches your filter"
+        };
         f.render_widget(
-            Paragraph::new("  no session matches your filter")
-                .style(Style::new().fg(Color::DarkGray)),
+            Paragraph::new(message).style(Style::new().fg(Color::DarkGray)),
             chunks[1],
         );
     } else {
@@ -92,15 +105,15 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         f.render_stateful_widget(list, chunks[1], &mut state);
     }
     // Footer: the key hints.
-    let project_toggle = if app.ui.navigation.resume_picker.all_workspaces {
-        "this project"
+    let scope_toggle = if app.ui.navigation.resume_picker.all_workspaces {
+        "this workspace"
     } else {
-        "all projects"
+        "all workspaces"
     };
     let footer = Paragraph::new(key_hint(&[
         ("Up/Down", "select"),
         ("Enter", "resume"),
-        ("Ctrl+A", project_toggle),
+        ("Ctrl+A", scope_toggle),
         ("Esc", "close"),
     ]))
     .style(Style::new().fg(Color::DarkGray));
@@ -117,10 +130,17 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
 fn format_row(row: &SessionRow, now: u64, width: u16, selected: bool) -> ListItem<'static> {
     let line = format_line(row, now, width, selected);
     let second = if selected {
-        row.availability
-            .hint()
-            .map(|h| h.to_string())
-            .or_else(|| row.topic_line())
+        if row.workspace == WorkspaceScope::Other && row.availability.is_free() {
+            Some(format!(
+                "in {} \u{00b7} Enter copies command to resume there",
+                row.cwd
+            ))
+        } else {
+            row.availability
+                .hint()
+                .map(|h| h.to_string())
+                .or_else(|| row.topic_line())
+        }
     } else {
         None
     };

@@ -49,6 +49,16 @@ impl SubagentTarget {
     }
 }
 
+/// The expandable block the newest-block chord answers, paired with the
+/// transcript position that ranks it against the other candidates.
+enum ExpandTarget {
+    Group(String),
+    Delegation(String, bool),
+    Thinking,
+    Notice(String),
+    Result(String),
+}
+
 impl App {
     /// The visible-row index (into the per-row metadata vecs published by
     /// the last draw) of the selection anchor, mapping its content row
@@ -84,17 +94,31 @@ impl App {
     /// call_id so the choice survives the wholesale transcript rebuild on each
     /// event batch.
     pub(crate) fn toggle_focused_result_expand(&mut self) {
+        let width = self.ui.frame.feedback.transcript_width.get();
         let lines = self.transcript().lines();
+        let groups = self.active_fold_groups();
+        let in_group = |idx: usize| groups.iter().any(|g| idx >= g.start && idx < g.end);
         let target = self
             .anchor_visible_row()
             .and_then(|ri| self.ui.frame.keys.borrow().callid_at(ri))
             .or_else(|| {
-                lines.iter().rev().find_map(|l| match l {
-                    TranscriptLine::Tool { name, call_id, .. } if name.as_str() == "result" => {
-                        Some(call_id.clone())
-                    }
-                    _ => None,
-                })
+                lines
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(idx, line)| match line {
+                        TranscriptLine::Tool { name, call_id, .. } if name.as_str() == "result" => {
+                            Some(call_id.clone())
+                        }
+                        TranscriptLine::Tool { name, call_id, .. }
+                            if name.as_str() != "result"
+                                && !in_group(idx)
+                                && line.tool_call_truncates(width) =>
+                        {
+                            Some(call_id.clone())
+                        }
+                        _ => None,
+                    })
             });
         if let Some(id) = target {
             self.ui.transcript_view.toggle_result(id);
@@ -151,17 +175,10 @@ impl App {
     /// block, and omitting one left the hint it prints with no key that could
     /// answer it. False when the transcript holds none of the four.
     pub(crate) fn toggle_tail_expand(&mut self) -> bool {
-        enum TailTarget {
-            Group(String),
-            Delegation(String, bool),
-            Thinking,
-            Notice(String),
-            Result(String),
-        }
         // The tail is taken from the transcript the view renders. Reading the
         // live transcript while a search or delegation view is open picks a
         // line the user cannot see, so the key toggles an off-screen block.
-        let mut candidates: Vec<(usize, TailTarget)> = Vec::new();
+        let mut candidates: Vec<(usize, ExpandTarget)> = Vec::new();
         {
             let lines = self.active_transcript();
             if let Some(idx) = lines
@@ -175,7 +192,7 @@ impl App {
             {
                 candidates.push((
                     idx,
-                    TailTarget::Delegation(child_sid.clone(), folded_transcript.is_empty()),
+                    ExpandTarget::Delegation(child_sid.clone(), folded_transcript.is_empty()),
                 ));
             }
             if let Some(idx) = lines.iter().rposition(|l| {
@@ -187,7 +204,7 @@ impl App {
                     }
                 )
             }) {
-                candidates.push((idx, TailTarget::Thinking));
+                candidates.push((idx, ExpandTarget::Thinking));
             }
             // A group still in the active turn never folds, so it is not a
             // candidate; the position is the group's last line, where its
@@ -195,7 +212,7 @@ impl App {
             if let Some(group) = self.active_fold_groups().iter().rev().find(|g| !g.active) {
                 candidates.push((
                     group.end.saturating_sub(1),
-                    TailTarget::Group(group.key.clone()),
+                    ExpandTarget::Group(group.key.clone()),
                 ));
             }
             // A notice folds under the same chord, so it competes by position
@@ -211,7 +228,7 @@ impl App {
                 }
             }
             if let Some((idx, key)) = latest_notice {
-                candidates.push((idx, TailTarget::Notice(key)));
+                candidates.push((idx, ExpandTarget::Notice(key)));
             }
             if let Some(idx) = lines.iter().rposition(|l| {
                 matches!(
@@ -221,7 +238,7 @@ impl App {
                 )
             }) && let TranscriptLine::Compaction { key, .. } = &lines[idx]
             {
-                candidates.push((idx, TailTarget::Notice(key.clone())));
+                candidates.push((idx, ExpandTarget::Notice(key.clone())));
             }
             // A result row whose body folds (more than the always-shown head)
             // competes by position with the other tail blocks, so a chord with
@@ -229,33 +246,60 @@ impl App {
             if let Some(idx) = lines.iter().rposition(has_folded_result_body)
                 && let TranscriptLine::Tool { call_id, .. } = &lines[idx]
             {
-                candidates.push((idx, TailTarget::Result(call_id.clone())));
+                candidates.push((idx, ExpandTarget::Result(call_id.clone())));
+            }
+            // A standalone tool call cut short at the current width is a
+            // tail target too, so the chord expands its full command even
+            // when the paired result body is a single line.
+            if let Some(candidate) = self.latest_truncated_call(lines) {
+                candidates.push(candidate);
             }
         }
         let Some((_, target)) = candidates.into_iter().max_by_key(|(at, _)| *at) else {
             return false;
         };
         match target {
-            TailTarget::Group(key) => {
+            ExpandTarget::Group(key) => {
                 self.ui.transcript_view.toggle_fold(key);
                 self.pin_transcript_top();
                 true
             }
-            TailTarget::Delegation(sid, needs_fetch) => {
+            ExpandTarget::Delegation(sid, needs_fetch) => {
                 self.apply_subagent_toggle(sid, needs_fetch);
                 true
             }
-            TailTarget::Thinking => self.toggle_thinking_expand(),
-            TailTarget::Notice(key) => {
+            ExpandTarget::Thinking => self.toggle_thinking_expand(),
+            ExpandTarget::Notice(key) => {
                 self.ui.transcript_view.toggle_fold(key);
                 true
             }
-            TailTarget::Result(id) => {
+            ExpandTarget::Result(id) => {
                 self.ui.transcript_view.toggle_result(id);
                 self.pin_transcript_top();
                 true
             }
         }
+    }
+
+    /// The latest standalone tool call whose single-line form is cut short at
+    /// the current width, outside any fold group, paired with its call id.
+    fn latest_truncated_call(&self, lines: &[TranscriptLine]) -> Option<(usize, ExpandTarget)> {
+        let width = self.ui.frame.feedback.transcript_width.get();
+        let groups = self.active_fold_groups();
+        lines
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(idx, line)| match line {
+                TranscriptLine::Tool { name, call_id, .. }
+                    if name.as_str() != "result"
+                        && !groups.iter().any(|g| idx >= g.start && idx < g.end)
+                        && line.tool_call_truncates(width) =>
+                {
+                    Some((idx, ExpandTarget::Result(call_id.clone())))
+                }
+                _ => None,
+            })
     }
 
     /// Toggle a Subagent delegation's inline expansion by visible row index

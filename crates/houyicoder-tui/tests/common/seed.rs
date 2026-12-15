@@ -108,7 +108,19 @@ pub fn seed_session_with_usage(
 /// covers the shape a single journey needs.
 pub fn seed_session_events(root: &Path, sid_str: &str, model: &str, events: &[SessionEvent]) {
     let cwd = workspace_cwd(None);
-    write_session(root, sid_str, model, &cwd, events);
+    seed_session_events_with_cwd(root, sid_str, model, events, &cwd);
+}
+
+/// Seed a session from an explicit event list in a caller-chosen workspace,
+/// so a picker opened in a scratch launch cwd still finds the row.
+pub fn seed_session_events_with_cwd(
+    root: &Path,
+    sid_str: &str,
+    model: &str,
+    events: &[SessionEvent],
+    cwd: &str,
+) {
+    write_session(root, sid_str, model, cwd, events);
 }
 
 /// What a seeded session's shell result, file read, and delegated child cost,
@@ -256,6 +268,19 @@ fn write_session(
 /// drive a multi-turn trajectory list. Writes the log through the real backend
 /// so the hash chain is the one a live session produces, then the descriptor.
 pub fn seed_session_turns_on_disk(root: &Path, sid_str: &str, model: &str, prompts: &[&str]) {
+    let cwd = workspace_cwd(None);
+    seed_session_turns_with_cwd(root, sid_str, model, prompts, &cwd);
+}
+
+/// Seed a multi-turn session in a caller-chosen workspace, so the picker
+/// opened in that workspace lists the migrated row.
+pub fn seed_session_turns_with_cwd(
+    root: &Path,
+    sid_str: &str,
+    model: &str,
+    prompts: &[&str],
+    cwd: &str,
+) {
     let sid = SessionId::from_display_string(sid_str).expect("sid parses");
     let backend = LocalFileBackend::new(root.to_path_buf());
     for (i, prompt) in prompts.iter().enumerate() {
@@ -270,7 +295,6 @@ pub fn seed_session_turns_on_disk(root: &Path, sid_str: &str, model: &str, promp
         };
         block_on(backend.append(event)).expect("append seeded turn");
     }
-    let cwd = workspace_cwd(None);
     let dir = root.join(sid_str);
     create_dir_all(&dir).expect("mkdir session dir");
     let meta = serde_json::json!({

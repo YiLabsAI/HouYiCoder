@@ -6,6 +6,8 @@ use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use dunce::canonicalize;
+
 use crate::common::{self, Key, PtySession, RENDER_TIMEOUT, fresh_temp_dir, run_slash_command};
 
 /// A session recorded before prompts were recorded states no title, and the
@@ -16,15 +18,19 @@ use crate::common::{self, Key, PtySession, RENDER_TIMEOUT, fresh_temp_dir, run_s
 #[ignore]
 fn test_picker_titles_legacy_session() {
     let sessions_dir = fresh_temp_dir("sessions-legacy-title");
+    let ws = fresh_temp_dir("ws-legacy-title");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid = "99999999-9999-4999-8999-999999999999";
-    common::seed_session_turns_on_disk(
+    common::seed_session_turns_with_cwd(
         &sessions_dir,
         sid,
         "legacy-title-model",
         &["fix the flaky login test"],
+        &cwd.to_string_lossy(),
     );
     let record = sessions_dir.join(sid).join("session.json");
-    let mut s = PtySession::launch_with_sessions_dir(None, None, None, None, &[], sessions_dir);
+    let mut s =
+        PtySession::launch_with_sessions_dir(None, None, None, Some(cwd), &[], sessions_dir);
     assert!(s.wait_for("sign in to houyicoder", RENDER_TIMEOUT));
     s.send_key(&Key::Char('3'));
     assert!(

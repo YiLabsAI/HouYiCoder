@@ -110,7 +110,8 @@ pub(super) async fn run_external_child(
     };
     // Every exit below reclaims the tree; it is this call's to release
     // whatever the child did.
-let result = drive_in_workspace(this, parent_sid, args, spec, trigger, &workspace, cancel).await;
+    let result =
+        drive_in_workspace(this, parent_sid, args, spec, trigger, &workspace, cancel).await;
     if let (Some(cw), Some(controller)) = (worktree, this.worktree_controller.as_ref()) {
         controller.cleanup_child(cw).await;
     }
@@ -130,22 +131,22 @@ async fn drive_in_workspace(
 ) -> Result<SpawnOutcome, SpawnFailure> {
     let launcher = this.launcher.clone();
     let host_env: Vec<(String, String)> = env::vars().collect();
-// Isolate the child's sessions directory so a same-machine agent does
-    // not write into the parent's session store. The config directory is
-    // preserved so model credentials still resolve.
-    let child_env = isolate_child_env(&host_env);
-    let mut session = AcpChildSession::connect(&launcher, spec, workspace, &child_env)
+    // Isolate the child's sessions directory so a same-machine agent does
+    // not write into the parent's session store. The variable must ride in
+    // the definition's env list: child_environment only crosses the boundary
+    // what the base set and the spec name, so a host-level entry is dropped.
+    let child_spec = isolate_child_spec(spec);
+    let mut session = AcpChildSession::connect(&launcher, &child_spec, workspace, &host_env)
         .map_err(|e| SpawnFailure::ExternalFailed {
             reason: e.to_string(),
         })?
         .with_trace(args.trace);
-    let remote_session =
-        session
-            .handshake(spec, workspace)
-            .await
-            .map_err(|e| SpawnFailure::ExternalFailed {
-                reason: e.to_string(),
-            })?;
+    let remote_session = session
+        .handshake(&child_spec, workspace)
+        .await
+        .map_err(|e| SpawnFailure::ExternalFailed {
+            reason: e.to_string(),
+        })?;
     // The parent logs under an independent local id so the remote's session
     // id (which may not be a UUID) never reaches the local store. The
     // mapping is logged so the two are traceable.
@@ -287,19 +288,23 @@ async fn record_delegation(
     );
 }
 
-/// Build the environment for a same-machine child agent, isolating its
-/// sessions directory so it does not write into the parent's store.
-fn isolate_child_env(host_env: &[(String, String)]) -> Vec<(String, String)> {
+/// Clone the external definition with an isolated sessions directory in its
+/// env list, so a same-machine child agent does not write into the parent's
+/// session store. An explicit override already in the definition is kept.
+fn isolate_child_spec(spec: &ExternalAcpSpec) -> ExternalAcpSpec {
+    const KEY: &str = "HOUYICODER_SESSIONS_DIR";
+    let mut child = spec.clone();
+    if child.env.iter().any(|(k, _)| k == KEY) || child.passthrough_env.iter().any(|k| k == KEY) {
+        return child;
+    }
     let sessions_dir = AppPaths::resolve()
         .map(|paths| paths.root().join("acp-children").join("sessions"))
         .unwrap_or_else(|_| temp_dir().join("houyi-acp-children").join("sessions"));
-    let mut env = host_env.to_vec();
-    // Only inject if the spec did not name one explicitly.
-    if !env.iter().any(|(k, _)| k == "HOUYICODER_SESSIONS_DIR") {
-        env.push((
-            "HOUYICODER_SESSIONS_DIR".to_string(),
-            sessions_dir.to_string_lossy().into_owned(),
-        ));
-    }
-    env
+    child
+        .env
+        .push((KEY.to_string(), sessions_dir.to_string_lossy().into_owned()));
+    child
 }
+
+#[cfg(test)]
+mod tests;

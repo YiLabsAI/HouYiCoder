@@ -1,7 +1,7 @@
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 use super::*;
-use crate::resume_picker::{Availability, SessionRow, TitleSource};
+use crate::resume_picker::{Availability, SessionRow, TitleSource, WorkspaceScope};
 use crate::state::App;
 use crate::test_harness::working_app;
 use ratatui::Terminal;
@@ -198,7 +198,7 @@ fn test_header_shows_project_scope() {
     let buf = render_picker(rows, 0, 80, 8);
     let header = row_text(&buf, 0);
     assert!(
-        header.contains("this project"),
+        header.contains("this workspace"),
         "header shows the default scope: {header}"
     );
 }
@@ -214,7 +214,7 @@ fn test_footer_shows_toggle_hint() {
     let buf = render_picker(rows, 0, 80, 8);
     let footer = row_text(&buf, 7);
     assert!(
-        footer.contains("Ctrl+A") && footer.contains("to all projects"),
+        footer.contains("Ctrl+A") && footer.contains("to all workspaces"),
         "footer shows the toggle hint: {footer}"
     );
 }
@@ -238,12 +238,12 @@ fn test_header_shows_all_projects() {
         .expect("draw");
     let header = row_text(term.backend().buffer(), 0);
     assert!(
-        header.contains("all projects"),
+        header.contains("all workspaces"),
         "header shows all projects scope: {header}"
     );
     let footer = row_text(term.backend().buffer(), 7);
     assert!(
-        footer.contains("this project"),
+        footer.contains("this workspace"),
         "footer shows toggle back to this project: {footer}"
     );
 }
@@ -260,4 +260,98 @@ fn cells_matching(buf: &Buffer, want: char) -> Vec<(u16, u16)> {
         }
     }
     found
+}
+
+fn render_picker_state(
+    rows: Vec<SessionRow>,
+    sel: usize,
+    all_workspaces: bool,
+    query: &str,
+    width: u16,
+    height: u16,
+) -> Buffer {
+    let mut app: App = working_app();
+    let picker = &mut app.ui.navigation.resume_picker;
+    picker.open = true;
+    picker.rows = rows;
+    picker.sel = sel;
+    picker.all_workspaces = all_workspaces;
+    picker.query = query.to_string();
+    let backend = TestBackend::new(width, height);
+    let mut term = Terminal::new(backend).expect("test backend");
+    term.draw(|f| draw_content(f, f.area(), &app))
+        .expect("draw picker");
+    term.backend().buffer().clone()
+}
+
+/// The header counts sessions hidden because they state no task.
+#[test]
+fn test_header_counts_hidden() {
+    let rows = vec![
+        SessionRow {
+            sid_str: "sid-a".into(),
+            title: "task".into(),
+            cwd_basename: "app".into(),
+            last_active: 120,
+            ..Default::default()
+        },
+        SessionRow {
+            sid_str: "sid-b".into(),
+            title: "(session) bbbb".into(),
+            title_source: TitleSource::NoTask,
+            cwd_basename: "app".into(),
+            last_active: 60,
+            ..Default::default()
+        },
+    ];
+    let buf = render_picker(rows, 0, 80, 8);
+    let header = row_text(&buf, 0);
+    assert!(
+        header.contains("1 untitled hidden"),
+        "header counts the hidden untitled session: {header}"
+    );
+}
+
+/// The empty state names the workspace scope and the chord that widens it,
+/// or reports a filter miss when a query or the all-workspaces scope is on.
+#[test]
+fn test_empty_state_messages() {
+    let buf = render_picker_state(Vec::new(), 0, false, "", 80, 8);
+    let line = row_text(&buf, 1);
+    assert!(
+        line.contains("no session in this workspace · Ctrl+A shows all workspaces"),
+        "scoped empty state: {line}"
+    );
+    let buf = render_picker_state(Vec::new(), 0, true, "", 80, 8);
+    assert!(
+        row_text(&buf, 1).contains("no session matches your filter"),
+        "all-workspaces empty state reports the filter"
+    );
+    let buf = render_picker_state(Vec::new(), 0, false, "abc", 80, 8);
+    assert!(
+        row_text(&buf, 1).contains("no session matches your filter"),
+        "a typed query reports the filter"
+    );
+}
+
+/// A selected free row from another workspace names its directory and the
+/// command the Enter key copies.
+#[test]
+fn test_other_row_second_line() {
+    let rows = vec![SessionRow {
+        sid_str: "sid-o".into(),
+        title: "other task".into(),
+        cwd_basename: "other".into(),
+        workspace: WorkspaceScope::Other,
+        cwd: "/work/other".into(),
+        availability: Availability::Free,
+        last_active: 120,
+        ..Default::default()
+    }];
+    let buf = render_picker_state(rows, 0, true, "", 80, 8);
+    let line = row_text(&buf, 2);
+    assert!(
+        line.contains("in /work/other · Enter copies command to resume there"),
+        "other-workspace hint: {line}"
+    );
 }

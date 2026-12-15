@@ -557,6 +557,7 @@ fn test_empty_fold_group_skipped() {
     );
 }
 
+mod calls;
 mod compaction;
 mod scrollback;
 

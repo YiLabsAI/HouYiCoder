@@ -655,6 +655,8 @@ fn test_status_rename_emits_title() {
 #[ignore]
 fn test_during_run_defers_swap() {
     let sessions_dir = fresh_temp_dir("sessions-defer-resume");
+    let ws = fresh_temp_dir("ws-defer-resume");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid_b = "99999999-9999-9999-9999-999999999999";
     // Three turns, so the swap is proven by the middle row. The picker paints
     // the newest prompt as its title and the opening one as the selected
@@ -671,7 +673,13 @@ fn test_during_run_defers_swap() {
             text: "session B last".into(),
         },
     ];
-    common::seed_session_events(&sessions_dir, sid_b, "defer-model-b", &history);
+    common::seed_session_events_with_cwd(
+        &sessions_dir,
+        sid_b,
+        "defer-model-b",
+        &history,
+        &cwd.to_string_lossy(),
+    );
     // One-turn script: "done" text. The stub delay keeps the run in flight
     // while the picker round trip lands; a longer window only adds wall time.
     let script = r#"[ [{"type":"Text","text":"done"}] ]"#;
@@ -679,7 +687,7 @@ fn test_during_run_defers_swap() {
         Some(script.to_string()),
         Some(900),
         None,
-        None,
+        Some(cwd),
         &[],
         sessions_dir.clone(),
     );
@@ -755,19 +763,22 @@ fn test_during_run_defers_swap() {
 #[ignore]
 fn test_swap_carries_queued_message() {
     let sessions_dir = fresh_temp_dir("sessions-cross-swap");
+    let ws = fresh_temp_dir("ws-cross-swap");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid_b = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-    common::seed_session_on_disk(
+    common::seed_session_with_cwd(
         &sessions_dir,
         sid_b,
         "cross-swap-model-b",
         "session B prompt",
+        &cwd.to_string_lossy(),
     );
     let script = r#"[ [{"type":"Text","text":"done"}], [{"type":"Text","text":"done b"}] ]"#;
     let mut s = PtySession::launch_with_sessions_dir(
         Some(script.to_string()),
         Some(900),
         None,
-        None,
+        Some(cwd),
         &[],
         sessions_dir.clone(),
     );
@@ -826,19 +837,22 @@ fn test_swap_carries_queued_message() {
 #[ignore]
 fn test_swap_carries_multi_msgs() {
     let sessions_dir = fresh_temp_dir("sessions-multi-carry");
+    let ws = fresh_temp_dir("ws-multi-carry");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid_b = "cccccccc-cccc-cccc-cccc-cccccccccccc";
-    common::seed_session_on_disk(
+    common::seed_session_with_cwd(
         &sessions_dir,
         sid_b,
         "multi-carry-model-b",
         "session B prompt",
+        &cwd.to_string_lossy(),
     );
     let script = r#"[ [{"type":"Text","text":"done"}], [{"type":"Text","text":"done b1"}], [{"type":"Text","text":"done b2"}] ]"#;
     let mut s = PtySession::launch_with_sessions_dir(
         Some(script.to_string()),
         Some(900),
         None,
-        None,
+        Some(cwd),
         &[],
         sessions_dir.clone(),
     );
@@ -952,16 +966,30 @@ fn test_clear_barrier_msg_runs() {
 #[ignore]
 fn test_launch_resume_chains_session() {
     let sessions_dir = fresh_temp_dir("sessions-chain-resume");
+    let ws = fresh_temp_dir("ws-chain-resume");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid_a = "dddddddd-dddd-dddd-dddd-dddddddddddd";
     let sid_b = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
-    common::seed_session_on_disk(&sessions_dir, sid_a, "chain-model-a", "session A prompt");
-    common::seed_session_on_disk(&sessions_dir, sid_b, "chain-model-b", "session B prompt");
+    common::seed_session_with_cwd(
+        &sessions_dir,
+        sid_a,
+        "chain-model-a",
+        "session A prompt",
+        &cwd.to_string_lossy(),
+    );
+    common::seed_session_with_cwd(
+        &sessions_dir,
+        sid_b,
+        "chain-model-b",
+        "session B prompt",
+        &cwd.to_string_lossy(),
+    );
     // Launch resuming A: the binary reopens A's history on the working screen.
     let mut s = PtySession::launch_with_sessions_dir(
         None,
         None,
         None,
-        None,
+        Some(cwd),
         &["--resume".to_string(), sid_a.to_string()],
         sessions_dir.clone(),
     );
@@ -1014,18 +1042,21 @@ fn test_launch_resume_chains_session() {
 #[ignore]
 fn test_reexport_resume_keeps_history() {
     let sessions_dir = fresh_temp_dir("sessions-reexport");
+    let ws = fresh_temp_dir("ws-reexport");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
     let sid = "13131313-1313-1313-1313-131313131313";
-    common::seed_session_on_disk(
+    common::seed_session_with_cwd(
         &sessions_dir,
         sid,
         "reexport-model",
         "seeded roundtrip prompt",
+        &cwd.to_string_lossy(),
     );
     let mut s = PtySession::launch_with_sessions_dir(
         None,
         None,
         None,
-        None,
+        Some(cwd),
         &["--resume".to_string(), sid.to_string()],
         sessions_dir.clone(),
     );
@@ -1052,9 +1083,9 @@ fn test_reexport_resume_keeps_history() {
     let export_path = sessions_dir.join("reexport.json");
     run_slash_command(&mut s, &format!("export {}", export_path.display()));
     assert!(
-        s.wait_for("export: wrote", RENDER_TIMEOUT),
+        s.wait_for_screen("export: wrote", RENDER_TIMEOUT),
         "export should report a write after resume + continuation:\n{}",
-        s.output()
+        s.screen().contents()
     );
     let exported = fs::read_to_string(&export_path)
         .unwrap_or_else(|_| panic!("export file missing at {export_path:?}"));
@@ -1153,14 +1184,23 @@ fn test_resume_reuses_provider() {
 #[ignore]
 fn test_picker_echoes_wide_query() {
     let sessions_dir = fresh_temp_dir("sessions-picker-wide");
-    common::seed_session_on_disk(
+    let ws = fresh_temp_dir("ws-picker-wide");
+    let cwd = canonicalize(&ws).expect("canonicalize the launch cwd");
+    common::seed_session_with_cwd(
         &sessions_dir,
         "11111111-1111-1111-1111-111111111111",
         "stub-model-a",
         "整理缓存表",
+        &cwd.to_string_lossy(),
     );
-    let mut s =
-        PtySession::launch_with_sessions_dir(None, None, None, None, &[], sessions_dir.clone());
+    let mut s = PtySession::launch_with_sessions_dir(
+        None,
+        None,
+        None,
+        Some(cwd),
+        &[],
+        sessions_dir.clone(),
+    );
     assert!(
         s.wait_for("sign in to houyicoder", RENDER_TIMEOUT),
         "login screen"

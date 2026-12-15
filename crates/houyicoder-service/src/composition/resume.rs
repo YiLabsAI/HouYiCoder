@@ -59,8 +59,11 @@ pub fn resume_candidates(sessions_root: &Path) -> Vec<SessionId> {
         let has_task = in_cwd
             .iter()
             .any(|entry| entry.descriptor.as_ref().is_some_and(|d| !lacks_task(d)));
-        if !has_task && !resume_candidates_all(sessions_root).is_empty() {
-            return resume_candidates_all(sessions_root);
+        if !has_task {
+            let all = resume_candidates_all(sessions_root);
+            if !all.is_empty() {
+                return all;
+            }
         }
         return order_by_task_priority(&in_cwd);
     }
@@ -298,10 +301,6 @@ fn report_chain_verdict(sid: SessionId, consequence: &str, verdict: ChainVerdict
 /// (fallback to the current config when the descriptor is missing or its model
 /// is empty), and a missing descriptor is written so prompts from this run
 /// have a record. Returns the resumed runner the wiring drives.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered reattach sequence: read log, restore model, assemble, recap"
-)]
 pub fn build_runner_for_resume_sid(
     sid: SessionId,
     sessions_root: &Path,

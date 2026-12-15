@@ -2,11 +2,33 @@
 //! from an export file.
 
 use crate::input::queue::InputItem;
+use crate::resume_picker::SessionRow;
+use crate::resume_picker::WorkspaceScope;
 use crate::state::{App, Pane};
-use crate::view::resume_picker::state::VISIBLE_LIMIT;
 use std::path::Path;
 
+/// Build the POSIX command that resumes a session in its recorded workspace,
+/// quoting the path so spaces and single quotes survive the shell.
+pub(crate) fn cross_workspace_command(cwd: &str, sid: &str) -> String {
+    let escaped = cwd.replace('\'', "'\\''");
+    format!("cd '{escaped}' && houyi --resume {sid}")
+}
+
 impl App {
+    /// Copy the cross-workspace resume command for a row's recorded workspace
+    /// to the clipboard and record the action in the transcript. The session
+    /// is not switched in-process: its work belongs to another directory.
+    pub(crate) fn copy_workspace_resume(&mut self, row: &SessionRow) {
+        let cmd = cross_workspace_command(&row.cwd, &row.sid_str);
+        self.ui
+            .clipboard
+            .write(&cmd, &self.ui.notifications.copy_receipts);
+        self.system_line(format!(
+            "resume: {} belongs to {}; run there: {cmd}",
+            row.title, row.cwd
+        ));
+    }
+
     /// /resume [arg]: with no arg, open the session picker. With an arg:
     /// (a) an existing .json file path resumes from an exported transcript;
     /// (b) a session id or title match switches directly. The session swap
@@ -29,12 +51,11 @@ impl App {
         let current_sid = self.sessions.current.identity.session_id.0.clone();
         match arg {
             None => {
-                let mut rows = catalog.sessions(&current_sid);
+                let rows = catalog.sessions(&current_sid);
                 if rows.is_empty() {
                     self.system_line("resume: no other sessions on disk");
                     return;
                 }
-                rows.truncate(VISIBLE_LIMIT);
                 self.ui.navigation.resume_picker.rows = rows;
                 self.ui.navigation.resume_picker.open();
                 self.ui.navigation.pane = Pane::Resume;
@@ -52,7 +73,10 @@ impl App {
                 let rows = catalog.sessions(&current_sid);
                 let matched = rows.into_iter().find(|r| r.matches(query));
                 match matched {
-                    Some(row) if row.availability.is_free() => {
+                    Some(row)
+                        if row.availability.is_free()
+                            && row.workspace == WorkspaceScope::Current =>
+                    {
                         let s = row.sid_str;
                         self.ui.navigation.resume_picker.close();
                         self.ui.navigation.pane = Pane::Transcript;
@@ -61,6 +85,11 @@ impl App {
                             .queue
                             .insert(0, InputItem::Command(format!("/resume {s}")));
                         self.system_line(self.resume_switch_message(&s));
+                    }
+                    Some(row) if row.availability.is_free() => {
+                        self.ui.navigation.resume_picker.close();
+                        self.ui.navigation.pane = Pane::Transcript;
+                        self.copy_workspace_resume(&row);
                     }
                     Some(row) => {
                         let hint = row.availability.hint().unwrap_or("in use");

@@ -10,6 +10,8 @@ use ratatui::text::{Line, Span};
 use crate::fold::ToolStats;
 use crate::git_operation::{self, GitOperation};
 use crate::toggle_hint::ToggleHint;
+use crate::view::line_wrap::truncate_spans;
+use unicode_width::UnicodeWidthStr;
 
 /// Rendered summary: a styled Line (bold counts + dim verb/noun + a
 /// "(ctrl+o to expand)" affordance suffix on completed groups) plus the
@@ -111,6 +113,7 @@ pub(crate) fn render_summary(
     git_operations: &[GitOperation],
     active: bool,
     toggle: Option<ToggleHint>,
+    width: u16,
 ) -> SummaryRender {
     let count_parts = summary_count_parts(stats, active);
 
@@ -184,13 +187,43 @@ pub(crate) fn render_summary(
     } else {
         "  ".to_string()
     };
-    spans.insert(0, Span::styled(lead.clone(), dim));
     let plain = format!("{lead}{}", plain_parts.join(", "));
-    if let Some(action) = toggle {
-        spans.push(Span::styled(action.suffix(), dim));
+    let suffix = toggle.map(ToggleHint::suffix).unwrap_or("");
+    let lead_w = UnicodeWidthStr::width(lead.as_str());
+    let body_w: usize = spans
+        .iter()
+        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+        .sum();
+    let suffix_w = UnicodeWidthStr::width(suffix);
+    let lead_span = Span::styled(lead, dim);
+    let mut out: Vec<Span<'static>> = Vec::with_capacity(spans.len() + 2);
+    if width > 0 && lead_w + body_w + suffix_w > width as usize {
+        let max = width as usize;
+        if lead_w + body_w <= max {
+            let mut full = Vec::with_capacity(spans.len() + 1);
+            full.push(lead_span);
+            full.extend(spans);
+            out = truncate_spans(full, max);
+        } else if !suffix.is_empty() && lead_w + suffix_w < max {
+            let room = max - lead_w - suffix_w;
+            out.push(lead_span);
+            out.extend(truncate_spans(spans, room));
+            out.push(Span::styled(suffix.to_string(), dim));
+        } else {
+            let mut full = Vec::with_capacity(spans.len() + 1);
+            full.push(lead_span);
+            full.extend(spans);
+            out = truncate_spans(full, max);
+        }
+    } else {
+        out.push(lead_span);
+        out.extend(spans);
+        if toggle.is_some() {
+            out.push(Span::styled(suffix.to_string(), dim));
+        }
     }
     SummaryRender {
-        line: Line::from(spans),
+        line: Line::from(out),
         plain,
     }
 }

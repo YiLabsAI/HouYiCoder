@@ -2,12 +2,19 @@ use super::*;
 use crate::composition::app;
 use crate::input::queue::InputItem;
 use crate::input::queue::resume_command_target;
+use crate::keys::handle_working;
 use crate::records::TranscriptLine;
+use crate::resume_picker::Availability;
 use crate::resume_picker::SessionCatalog;
 use crate::resume_picker::SessionRow;
+use crate::resume_picker::VISIBLE_LIMIT;
+use crate::resume_picker::WorkspaceScope;
+use crate::selection::ClipboardWriter;
+use crate::selection::RecordingClipboard;
 use crate::state::Pane;
 use crate::state::Screen;
 use crate::test_harness::live_app;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
@@ -428,7 +435,17 @@ fn test_picker_caps_rows() {
     let mut app = live_app();
     app.sessions.catalog = Some(Arc::new(ManyRowCatalog(VISIBLE_LIMIT + 40)));
     app.run_resume(None);
-    assert_eq!(app.ui.navigation.resume_picker.rows.len(), VISIBLE_LIMIT);
+    let picker = &app.ui.navigation.resume_picker;
+    assert_eq!(
+        picker.rows.len(),
+        VISIBLE_LIMIT + 40,
+        "the catalog rows stay"
+    );
+    assert_eq!(
+        picker.filtered().len(),
+        VISIBLE_LIMIT,
+        "the visible list caps at the limit"
+    );
 }
 
 /// The listing truncates to the visible limit, keeping both held and free
@@ -457,10 +474,89 @@ fn test_picker_keeps_full_limit() {
     let mut app = live_app();
     app.sessions.catalog = Some(Arc::new(MixedCatalog(VISIBLE_LIMIT + 40)));
     app.run_resume(None);
-    let rows = &app.ui.navigation.resume_picker.rows;
+    let picker = &app.ui.navigation.resume_picker;
     assert_eq!(
-        rows.len(),
+        picker.filtered().len(),
         VISIBLE_LIMIT,
-        "the listing caps at the visible limit"
+        "the visible list caps at the limit"
+    );
+}
+
+struct OtherCatalog;
+impl SessionCatalog for OtherCatalog {
+    fn sessions(&self, _current: &str) -> Vec<SessionRow> {
+        vec![SessionRow {
+            sid_str: "other111".into(),
+            title: "other task".into(),
+            cwd_basename: "other".into(),
+            workspace: WorkspaceScope::Other,
+            cwd: "/work/other".into(),
+            availability: Availability::Free,
+            last_active: 1,
+            ..Default::default()
+        }]
+    }
+}
+
+#[test]
+fn test_cross_workspace_command() {
+    assert_eq!(
+        cross_workspace_command("/tmp/my repo", "sid1"),
+        "cd '/tmp/my repo' && houyi --resume sid1"
+    );
+    assert_eq!(
+        cross_workspace_command("/tmp/it's", "sid1"),
+        "cd '/tmp/it'\\''s' && houyi --resume sid1"
+    );
+}
+
+#[test]
+fn test_resume_other_workspace_copies() {
+    let clipboard = Arc::new(RecordingClipboard::default());
+    let mut app = live_app();
+    app.ui.clipboard = Arc::clone(&clipboard) as Arc<dyn ClipboardWriter>;
+    app.sessions.catalog = Some(Arc::new(OtherCatalog));
+    app.run_resume(Some("other task"));
+    assert!(
+        queued_target(&app).is_none(),
+        "another workspace is not switched in-process"
+    );
+    let expected = "cd '/work/other' && houyi --resume other111";
+    {
+        let captured = clipboard.captured.lock().unwrap();
+        assert_eq!(captured.as_slice(), [expected]);
+    }
+    let line = last_line(&app).expect("system notice");
+    assert!(
+        line.contains("resume: other task belongs to /work/other; run there: "),
+        "{line}"
+    );
+    assert!(line.contains(expected), "{line}");
+}
+
+#[test]
+fn test_picker_enter_other_workspace() {
+    let clipboard = Arc::new(RecordingClipboard::default());
+    let mut app = live_app();
+    app.ui.clipboard = Arc::clone(&clipboard) as Arc<dyn ClipboardWriter>;
+    app.sessions.catalog = Some(Arc::new(OtherCatalog));
+    app.run_resume(None);
+    assert!(app.ui.navigation.resume_picker.open);
+    handle_working(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL),
+    );
+    assert!(
+        app.ui.navigation.resume_picker.all_workspaces,
+        "Ctrl+A widens the picker to all workspaces"
+    );
+    handle_working(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!app.ui.navigation.resume_picker.open);
+    assert_eq!(app.ui.navigation.pane, Pane::Transcript);
+    assert!(queued_target(&app).is_none());
+    let captured = clipboard.captured.lock().unwrap();
+    assert_eq!(
+        captured.as_slice(),
+        ["cd '/work/other' && houyi --resume other111"]
     );
 }

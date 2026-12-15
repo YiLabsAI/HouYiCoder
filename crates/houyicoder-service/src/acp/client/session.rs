@@ -28,9 +28,8 @@ use houyicoder_protocol::acp_wire::{
 };
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::framing::encode;
-use houyicoder_protocol::frontend::run::{ContentBlock, StopReason};
-use houyicoder_protocol::telemetry::{TRACEPARENT_KEY, TraceParent};
-use serde_json::Map;
+use houyicoder_protocol::frontend::run::ContentBlock;
+use houyicoder_protocol::telemetry::TraceParent;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
@@ -39,45 +38,11 @@ use super::permission::{check_fence, check_gate, tool_name_of, verdict_response}
 use super::transcript::TranscriptFold;
 use crate::acp::transport::{AcpTransport, InboundFrame, spawn_transport};
 
+mod wire;
+use wire::attach_trace;
+use wire::stop_reason_label;
+
 const CANCEL_GRACE: Duration = Duration::from_millis(500);
-/// The params field the trace context rides in on an ACP request.
-const META_KEY: &str = "_meta";
-
-/// Attach a child traceparent to an outbound request, under the same trace id
-/// the parent turn was bound to. An untraced session, or a params bag that is
-/// not an object, leaves the request as is.
-fn attach_trace(trace: Option<TraceParent>, id: i64, params: &mut Value) {
-    let Some(parent) = trace else {
-        return;
-    };
-    let Some(object) = params.as_object_mut() else {
-        return;
-    };
-    let Some(child) = parent.child_from_seed(id as u64) else {
-        return;
-    };
-    let meta = object
-        .entry(META_KEY.to_string())
-        .or_insert_with(|| Value::Object(Map::new()));
-    if let Some(meta) = meta.as_object_mut() {
-        meta.insert(
-            TRACEPARENT_KEY.to_string(),
-            Value::String(child.to_string()),
-        );
-    }
-}
-
-/// The wire stop reason as the words a reader of the summary expects.
-fn stop_reason_label(reason: StopReason) -> &'static str {
-    match reason {
-        StopReason::EndTurn => "end_turn",
-        StopReason::MaxTokens => "max_tokens",
-        StopReason::MaxTurnRequests => "max_turn_requests",
-        StopReason::Refusal => "refusal",
-        StopReason::Cancelled => "cancelled",
-        _ => "unknown",
-    }
-}
 /// How long shutdown waits for a child to exit after its stdin closes.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const MAX_BANNER_LINES: usize = 32;

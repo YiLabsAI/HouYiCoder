@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::input::queue::InputItem;
 use crate::state::{App, Pane};
+use crate::view::resume_picker::state::WorkspaceScope;
 
 pub(super) fn handle_resume_picker(app: &mut App, k: KeyEvent) {
     match k.code {
@@ -18,51 +19,51 @@ pub(super) fn handle_resume_picker(app: &mut App, k: KeyEvent) {
         KeyCode::Up => app.ui.navigation.resume_picker.prev(),
         KeyCode::Down => app.ui.navigation.resume_picker.next(),
         KeyCode::Enter => {
-            // A held row stays selected but Enter does not switch: the user
-            // reads the hint on the second line and acts on it (close the
-            // process or fork).
-            let free = app
-                .ui
-                .navigation
-                .resume_picker
-                .selected()
-                .is_some_and(|r| r.availability.is_free());
-            if free {
-                if let Some(row) = app
-                    .ui
-                    .navigation
-                    .resume_picker
-                    .selected()
-                    .map(|r| r.sid_str.clone())
-                {
+            let selected = app.ui.navigation.resume_picker.selected().cloned();
+            match selected {
+                // A held row stays selected but Enter does not switch: the
+                // user reads the hint on the second line and acts on it.
+                Some(row) if !row.availability.is_free() => {}
+                // A session recorded in another workspace is not switched
+                // in-process: the user gets the command that runs there.
+                Some(row) if row.workspace == WorkspaceScope::Other => {
+                    app.ui.navigation.resume_picker.close();
+                    app.ui.navigation.pane = Pane::Transcript;
+                    app.copy_workspace_resume(&row);
+                }
+                Some(row) => {
+                    let sid = row.sid_str;
                     app.ui.navigation.resume_picker.close();
                     app.ui.navigation.pane = Pane::Transcript;
                     if app.agent_busy() {
                         app.ui
                             .input
                             .queue
-                            .push(InputItem::Command(format!("/resume {row}")));
-                        app.system_line(app.deferred_command_message(&format!("resume {row}")));
+                            .push(InputItem::Command(format!("/resume {sid}")));
+                        app.system_line(app.deferred_command_message(&format!("resume {sid}")));
                     } else {
                         app.ui
                             .input
                             .queue
-                            .insert(0, InputItem::Command(format!("/resume {row}")));
-                        app.system_line(app.resume_switch_message(&row));
+                            .insert(0, InputItem::Command(format!("/resume {sid}")));
+                        app.system_line(app.resume_switch_message(&sid));
                     }
                 }
-            } else if !app.ui.navigation.resume_picker.query.is_empty() {
-                let q = app.ui.navigation.resume_picker.query.trim().to_string();
-                app.ui.navigation.resume_picker.close();
-                app.ui.navigation.pane = Pane::Transcript;
-                if app.agent_busy() {
-                    app.ui
-                        .input
-                        .queue
-                        .push(InputItem::Command(format!("/resume {q}")));
-                    app.system_line(app.deferred_command_message(&format!("resume {q}")));
-                } else {
-                    app.run_resume(Some(&q));
+                None => {
+                    if !app.ui.navigation.resume_picker.query.is_empty() {
+                        let q = app.ui.navigation.resume_picker.query.trim().to_string();
+                        app.ui.navigation.resume_picker.close();
+                        app.ui.navigation.pane = Pane::Transcript;
+                        if app.agent_busy() {
+                            app.ui
+                                .input
+                                .queue
+                                .push(InputItem::Command(format!("/resume {q}")));
+                            app.system_line(app.deferred_command_message(&format!("resume {q}")));
+                        } else {
+                            app.run_resume(Some(&q));
+                        }
+                    }
                 }
             }
         }

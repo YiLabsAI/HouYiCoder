@@ -543,6 +543,13 @@ fn test_silent_success_no_input() {
     assert!(!command_is_silent_success(None, &output));
 }
 
+/// A JSON string output renders its text without the quoting.
+#[test]
+fn test_extract_json_string() {
+    let out = serde_json::to_string(&serde_json::json!("plain text")).unwrap();
+    assert_eq!(extract_body("", &out), "plain text");
+}
+
 /// Every command in the whitelist is recognized, not just mv.
 #[test]
 fn test_silent_success_all_whitelisted() {

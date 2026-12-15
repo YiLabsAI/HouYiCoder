@@ -300,8 +300,8 @@ fn test_tool_chip_ellipsis() {
         rows
     );
     assert!(
-        rows[0].ends_with(detect_glyph_set().ellipsis()),
-        "truncated row ends with ellipsis, not closing delimiter: {:?}",
+        rows[0].ends_with(')'),
+        "closing delimiter missing: {:?}",
         rows
     );
     assert!(UnicodeWidthStr::width(rows[0].as_str()) <= 24);
@@ -648,4 +648,59 @@ fn test_completion_without_clock() {
         line.completion_row_text(),
         Some(format!("{} Worked for 44s", notice_marker()))
     );
+}
+
+/// A tool call chip falls back to the status text when the invocation is
+/// empty, cuts raw rendered text when the pane is narrower than the prefix,
+/// and reports truncation only for call rows that actually change shape.
+#[test]
+fn test_tool_call_row_edges() {
+    let status_call = TranscriptLine::Tool {
+        name: "bash".into(),
+        tool: "bash".into(),
+        status: "echo a long status argument".into(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: "c1".into(),
+        background_task: None,
+        body: String::new(),
+        is_diff: false,
+    };
+    let rows = status_call.tool_call_rows(18, false).expect("call rows");
+    assert!(
+        rows[0].contains("echo"),
+        "empty invocation falls back to status: {rows:?}"
+    );
+    let narrow = status_call.tool_call_rows(3, false).expect("narrow rows");
+    assert!(
+        UnicodeWidthStr::width(narrow[0].as_str()) <= 3,
+        "narrow row fits: {narrow:?}"
+    );
+    let result = TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "bash".into(),
+        status: String::new(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: "c1".into(),
+        background_task: None,
+        body: "ok".into(),
+        is_diff: false,
+    };
+    assert!(result.tool_call_rows(20, false).is_none());
+    assert!(!result.tool_call_truncates(20));
+    assert!(!status_call.tool_call_truncates(0));
+    assert!(!TranscriptLine::System("note".into()).tool_call_truncates(20));
+    let multiline = TranscriptLine::Tool {
+        name: "bash".into(),
+        tool: "bash".into(),
+        status: "a".into(),
+        invocation: "a\nb".into(),
+        outcome: ToolOutcome::Success,
+        call_id: "c2".into(),
+        background_task: None,
+        body: String::new(),
+        is_diff: false,
+    };
+    assert!(multiline.tool_call_truncates(80));
 }

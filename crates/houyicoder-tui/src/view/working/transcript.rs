@@ -27,11 +27,9 @@ use crate::selection::{
 };
 use crate::state::App;
 use crate::state::enums::LiveBlock;
-use crate::toggle_hint::ToggleHint;
 use crate::transcript::row_id::RowId;
 use crate::ui::render_cache::{ToolCacheKey, resolve_pre};
 use crate::view::context_view;
-use crate::view::line_wrap::wrap_line;
 use crate::view::markers::{diff_row, styled_row};
 use crate::view::spinner::{spinner_line, stall_intensity, stall_intensity_reasoning};
 use ratatui::buffer::CellDiffOption;
@@ -297,6 +295,31 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
     refresh_wide_cells(f, inner);
 }
 
+/// The call id a standalone tool call row publishes so a click toggles its
+/// expansion: Some when the row is outside a fold group and its single-line
+/// form is truncated at this width or already expanded.
+fn call_expand_id(
+    line: &TranscriptLine,
+    grp: Option<&str>,
+    width: u16,
+    app: &App,
+    in_subagent: bool,
+) -> Option<String> {
+    let TranscriptLine::Tool { name, call_id, .. } = line else {
+        return None;
+    };
+    if name.as_str() == "result" || grp.is_some() || in_subagent {
+        return None;
+    }
+    let expanded = app
+        .ui
+        .transcript_view
+        .expanded
+        .results
+        .contains(call_id.as_str());
+    (expanded || line.tool_call_truncates(width)).then(|| call_id.clone())
+}
+
 fn rendered_tool_rows(
     line: &TranscriptLine,
     grp: Option<&str>,
@@ -491,11 +514,13 @@ pub(crate) fn push_line_rows(
         return true;
     }
     if let Some(rows) = rendered_tool_rows(line, grp, width, app) {
+        let expand_id = call_expand_id(line, grp, width, app, sink.in_subagent());
         for (idx, row) in rows.into_iter().enumerate() {
             let row_outcome = if idx == 0 { outcome } else { None };
             sink.push(
                 Row::new(tag, row)
                     .outcome(row_outcome)
+                    .callid(expand_id.clone())
                     .group(grp_key.clone()),
             );
         }
@@ -518,74 +543,25 @@ pub(crate) fn push_line_rows(
         );
         return true;
     }
+    if let Some(rows) = line.notice_rows(width) {
+        for row in rows {
+            sink.push(Row::new(tag, row).outcome(outcome).group(grp_key.clone()));
+        }
+        return true;
+    }
     let text = if app.ui.verbose {
         line.render_verbose()
     } else {
         line.render()
     };
     for logical in text.split('\n') {
-        // A notice is a sentence, not a control line: it wraps by display
-        // columns so a wide character never pushes the row past the pane.
-        let rows = if matches!(line, TranscriptLine::System(_)) {
-            wrap_line(logical, width as usize)
-        } else {
-            vec![logical.to_string()]
-        };
-        for row in rows {
-            sink.push(Row::new(tag, row).outcome(outcome).group(grp_key.clone()));
-        }
+        sink.push(
+            Row::new(tag, logical.to_string())
+                .outcome(outcome)
+                .group(grp_key.clone()),
+        );
     }
     true
-}
-
-/// Emit the reasoning row for a ThoughtFor line and, when the reasoning is
-/// expanded, its text below. Inside a delegation the row is shown but not
-/// operated: no hint and no turn id, so the enclosing block stays the only
-/// thing the next toggle acts on.
-fn push_thought_rows(
-    line: &TranscriptLine,
-    grp_key: &Option<String>,
-    width: u16,
-    app: &App,
-    sink: &mut RowSet,
-) {
-    let TranscriptLine::ThoughtFor {
-        reasoning, turn_id, ..
-    } = line
-    else {
-        return;
-    };
-    let expanded = app.ui.transcript_view.expanded.thinking.contains(turn_id) || app.ui.verbose;
-    let hint = match reasoning {
-        Some(_) if sink.in_subagent() => None,
-        Some(_) if expanded => Some(ToggleHint::Collapse),
-        Some(_) => Some(ToggleHint::Expand),
-        None => None,
-    };
-    let row_text = line.thought_row_text(hint).unwrap_or_default();
-    let completion = line.completion_row_text();
-    // The handle is the row's toggle identity: it is published exactly when
-    // the row offers a toggle, so a click consults the row the draw produced
-    // instead of re-deriving the row's shape from its text.
-    let handle = hint.map(|_| turn_id.clone());
-    sink.push(
-        Row::new(TAG_SYSTEM, row_text)
-            .group(grp_key.clone())
-            .turn_id(handle),
-    );
-    // The completion row sits directly under the row it completes, before any
-    // expanded reasoning: it is a system line with no toggle of its own, so
-    // Ctrl+O still targets the thought row above it.
-    if let Some(completion) = completion {
-        sink.push(Row::new(TAG_SYSTEM, completion).group(grp_key.clone()));
-    }
-    if let Some(r) = reasoning
-        && expanded
-    {
-        for rline in app.ui.renderer.lines.borrow_mut().thought_rows(r, width) {
-            sink.push(Row::new(TAG_SYSTEM, rline).group(grp_key.clone()));
-        }
-    }
 }
 
 /// Build one display row as a styled line. When query is non-empty, every
@@ -688,3 +664,6 @@ pub(crate) fn refresh_wide_cells(f: &mut Frame, area: Rect) {
 mod build_rows;
 #[cfg(test)]
 mod tests;
+mod thought_rows;
+
+use thought_rows::push_thought_rows;

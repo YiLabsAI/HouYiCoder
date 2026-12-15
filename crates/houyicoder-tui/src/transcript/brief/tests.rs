@@ -220,7 +220,7 @@ fn test_value_brief_multibyte() {
 
 // Unknown tools (MCP falls here) keep the 60-char value_brief glimpse,
 // not a 160-char 2-line dump. The chip is one-glance; a long input JSON
-// is not. Pins the budget so a regression to truncate_call_arg here is
+// is not. Pins the budget so a regression to collapse_call_arg here is
 // caught.
 #[test]
 fn test_unknown_tool_brief_glimpse() {
@@ -408,7 +408,7 @@ fn test_truncate_collapses_newline() {
     // A bash command with a comment + newline + command collapses to
     // one line (newlines become spaces), keeping the chip one-line.
     let cmd = "# check empty\ngit ls-remote url 2>&1 | head -5";
-    let brief = truncate_call_arg(cmd);
+    let brief = collapse_call_arg(cmd);
     assert!(!brief.contains('\n'), "must be one line: {brief}");
     assert!(brief.contains("check empty"), "comment kept: {brief}");
     assert!(brief.contains("git ls-remote"), "command kept: {brief}");
@@ -417,14 +417,14 @@ fn test_truncate_collapses_newline() {
 #[test]
 fn test_truncate_filters_empty_lines() {
     // Double newlines do not produce double spaces or empty segments.
-    let brief = truncate_call_arg("a\n\n\nb");
+    let brief = collapse_call_arg("a\n\n\nb");
     assert_eq!(brief, "a b");
 }
 
 #[test]
-fn test_truncate_keeps_long_input() {
+fn test_collapse_keeps_long_input() {
     let long = "x".repeat(200);
-    let brief = truncate_call_arg(&long);
+    let brief = collapse_call_arg(&long);
     // The safety cap is 4096, so 200 chars pass through whole.
     assert_eq!(brief.chars().count(), 200);
     assert!(!brief.ends_with(detect_glyph_set().ellipsis()));
@@ -510,10 +510,20 @@ fn test_task_output_summary() {
 
 #[test]
 fn test_send_message_summary() {
-    let output = serde_json::json!({ "task_id": "00256184-dead", "delivered": true });
+    let output = serde_json::json!({ "task_id": "00256184-dead", "delivered": "inbox" });
     assert_eq!(
         result_summary("send_message", &output),
         Some("Delivered to 00256184".into())
+    );
+    let resumed = serde_json::json!({ "task_id": "00256184-dead", "delivered": "resumed" });
+    assert_eq!(
+        result_summary("send_message", &resumed),
+        Some("Resumed 00256184".into())
+    );
+    let unknown = serde_json::json!({ "task_id": "00256184-dead", "delivered": "queued" });
+    assert_eq!(
+        result_summary("send_message", &unknown),
+        Some("Sent to 00256184".into())
     );
 }
 
@@ -541,15 +551,15 @@ fn test_task_stop_summary() {
 }
 
 #[test]
-fn test_truncate_safety_cap() {
+fn test_collapse_safety_cap() {
     let huge = "x".repeat(5000);
-    let brief = truncate_call_arg(&huge);
+    let brief = collapse_call_arg(&huge);
     assert_eq!(brief.chars().count(), 4096);
 }
 
 #[test]
-fn test_fold_summary_cap() {
+fn test_collapse_summary_cap() {
     let huge = "y".repeat(2000);
-    let summary = fold_summary(&huge);
+    let summary = collapse_summary(&huge);
     assert_eq!(summary.chars().count(), 1024);
 }

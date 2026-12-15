@@ -204,6 +204,7 @@ impl SessionPickerState {
             .filter(|row| row.title_source != TitleSource::NoTask)
             .filter(|row| self.all_workspaces || row.workspace == WorkspaceScope::Current)
             .filter(|row| row.matches_needle(&needle))
+            .take(VISIBLE_LIMIT)
             .collect()
     }
 

@@ -383,3 +383,49 @@ fn test_cursor_window_tail() {
 fn test_cursor_window_no_height() {
     assert_eq!(cursor_window_offset(9, 20, 0), 0);
 }
+
+#[test]
+fn test_fit_line_keeps_hint() {
+    assert_eq!(
+        fit_line_with_suffix("> ", "short", " (hint)", 0),
+        "> short (hint)"
+    );
+    assert_eq!(
+        fit_line_with_suffix("> ", "short", " (hint)", 40),
+        "> short (hint)"
+    );
+    assert_eq!(
+        fit_line_with_suffix("> ", "label", " (ctrl+o to expand)", 12),
+        "> label",
+        "a body that fits stays whole when the suffix cannot join it"
+    );
+    let long = "x".repeat(40);
+    let kept = fit_line_with_suffix("> ", &long, " (hint)", 20);
+    assert!(kept.ends_with(" (hint)"), "suffix stays: {kept}");
+    assert!(UnicodeWidthStr::width(kept.as_str()) <= 20);
+    let dropped = fit_line_with_suffix("> ", &long, " (a very long hint)", 10);
+    assert!(UnicodeWidthStr::width(dropped.as_str()) <= 10);
+    assert!(!dropped.contains("hint"), "suffix dropped: {dropped}");
+}
+
+#[test]
+fn test_truncate_spans_widths() {
+    let spans = vec![
+        Span::styled("abcdef".to_string(), Style::default().fg(Color::Red)),
+        Span::raw("ghijkl"),
+    ];
+    assert!(truncate_spans(spans.clone(), 0).is_empty());
+    assert_eq!(truncate_spans(spans.clone(), 20).len(), 2);
+    let cut = truncate_spans(spans.clone(), 5);
+    let text: String = cut.iter().map(|span| span.content.as_ref()).collect();
+    assert!(
+        UnicodeWidthStr::width(text.as_str()) <= 5,
+        "cut fits width: {text}"
+    );
+    let narrow = truncate_spans(spans, 1);
+    let narrow_text: String = narrow.iter().map(|span| span.content.as_ref()).collect();
+    assert!(
+        UnicodeWidthStr::width(narrow_text.as_str()) <= 1,
+        "narrow cut fits width: {narrow_text}"
+    );
+}

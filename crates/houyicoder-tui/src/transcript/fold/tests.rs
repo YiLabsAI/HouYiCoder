@@ -9,6 +9,7 @@ use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::wrap_line;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use ratatui::style::Modifier;
+use unicode_width::UnicodeWidthStr;
 
 #[test]
 fn test_classify_bash_search() {
@@ -85,11 +86,11 @@ fn test_render_summary_todo() {
         ..Default::default()
     };
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Updated 2 checklists"
     );
     assert_eq!(
-        render_summary(&s, &[], true, None).plain,
+        render_summary(&s, &[], true, None, 120).plain,
         format!("{} Updating 2 checklists", detect_glyph_set().tool_marker())
     );
     let s = ToolStats {
@@ -97,7 +98,7 @@ fn test_render_summary_todo() {
         ..Default::default()
     };
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Updated 1 checklist"
     );
 }
@@ -110,7 +111,7 @@ fn test_render_past_tense() {
         bash: 3,
         ..Default::default()
     };
-    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand));
+    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 120);
     assert!(
         out.plain.starts_with("  Searched for 2 patterns"),
         "{:?}",
@@ -126,7 +127,7 @@ fn test_render_past_tense() {
         "line carries suffix: {:?}",
         out
     );
-    let active = render_summary(&s, &[], true, None);
+    let active = render_summary(&s, &[], true, None, 120);
     let active_text: String = active
         .line
         .spans
@@ -146,7 +147,7 @@ fn test_render_summary_active_tense() {
         bash: 1,
         ..Default::default()
     };
-    let out = render_summary(&s, &[], true, None);
+    let out = render_summary(&s, &[], true, None, 120);
     assert_eq!(
         out.plain,
         format!(
@@ -165,11 +166,11 @@ fn test_render_summary_write() {
         ..Default::default()
     };
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Wrote 1 file"
     );
     assert_eq!(
-        render_summary(&s, &[], true, None).plain,
+        render_summary(&s, &[], true, None, 120).plain,
         format!("{} Writing 1 file", detect_glyph_set().tool_marker())
     );
     let s = ToolStats {
@@ -177,7 +178,7 @@ fn test_render_summary_write() {
         ..Default::default()
     };
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Wrote 2 files"
     );
 }
@@ -189,7 +190,7 @@ fn test_render_summary_pluralization() {
         ..Default::default()
     };
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Listed 2 directories"
     );
     let s = ToolStats {
@@ -197,7 +198,7 @@ fn test_render_summary_pluralization() {
         ..Default::default()
     };
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Listed 1 directory"
     );
 }
@@ -205,7 +206,14 @@ fn test_render_summary_pluralization() {
 #[test]
 fn test_render_summary_empty() {
     assert_eq!(
-        render_summary(&ToolStats::default(), &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(
+            &ToolStats::default(),
+            &[],
+            false,
+            Some(ToggleHint::Expand),
+            120
+        )
+        .plain,
         ""
     );
 }
@@ -220,7 +228,7 @@ fn test_read_dedup_same_path() {
     accumulate_brief(&mut s, "read", "a.rs");
     assert_eq!(s.read_count(), 1);
     assert_eq!(
-        render_summary(&s, &[], false, Some(ToggleHint::Expand)).plain,
+        render_summary(&s, &[], false, Some(ToggleHint::Expand), 120).plain,
         "  Read 1 file"
     );
 }
@@ -236,7 +244,7 @@ fn test_read_paths_plus_operations() {
     accumulate_brief(&mut s, "bash", "cat x.txt");
     accumulate_brief(&mut s, "bash", "cat y.txt");
     assert_eq!(s.read_count(), 4, "2 paths + 2 operations = 4");
-    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand));
+    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 120);
     assert!(out.plain.contains("Read 4 files"), "{:?}", out);
 }
 
@@ -311,7 +319,7 @@ fn test_summary_count_bold() {
         search: 2,
         ..Default::default()
     };
-    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand));
+    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 120);
     // The "2" is the count span; it must carry BOLD. Other spans are dim only.
     let count_span = out
         .line
@@ -394,6 +402,7 @@ fn test_git_commit_surfaces_summary() {
         &g[0].git_operations,
         false,
         Some(ToggleHint::Expand),
+        120,
     );
     assert!(
         out.plain.contains("Committed abc123"),
@@ -427,6 +436,7 @@ fn test_git_push_surfaces_summary() {
         &g[0].git_operations,
         false,
         Some(ToggleHint::Expand),
+        120,
     );
     assert!(
         out.plain.contains("Pushed to main"),
@@ -456,6 +466,7 @@ fn test_git_log_counts_bash() {
         &g[0].git_operations,
         false,
         Some(ToggleHint::Expand),
+        120,
     );
     assert!(
         out.plain.contains("Ran 1 shell command"),
@@ -782,6 +793,7 @@ fn test_grep_pattern_bash() {
         &g[0].git_operations,
         false,
         Some(ToggleHint::Expand),
+        120,
     );
     assert!(!out.plain.is_empty(), "summary is non-empty");
 }
@@ -808,6 +820,7 @@ fn test_push_noop_bash() {
         &g[0].git_operations,
         false,
         Some(ToggleHint::Expand),
+        120,
     );
     assert!(
         out.plain.contains("shell command"),
@@ -840,6 +853,67 @@ fn test_empty_group_no_summary() {
     let mut g2 = g.clone();
     g2.stats.bash = 1;
     assert!(g2.has_summary());
+}
+
+/// A summary longer than the pane keeps its trailing toggle hint whole: the
+/// counts give way first so the affordance the row promises stays readable.
+#[test]
+fn test_summary_keeps_toggle_hint() {
+    let s = ToolStats {
+        search: 2,
+        read_paths: (0..12).map(|i| format!("src/module{i}.rs")).collect(),
+        edit: 7,
+        write: 3,
+        bash: 4,
+        ..Default::default()
+    };
+    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 56);
+    let text: String = out
+        .line
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert!(
+        text.ends_with("(ctrl+o to expand)"),
+        "the affordance survives truncation: {text:?}"
+    );
+    assert!(
+        UnicodeWidthStr::width(text.as_str()) <= 56,
+        "the fitted row stays within the pane: {text:?}"
+    );
+    assert!(
+        out.plain.contains("Searched for 2 patterns"),
+        "the plain copy text stays complete: {:?}",
+        out.plain
+    );
+    assert!(
+        !out.plain.contains("ctrl+o"),
+        "the affordance stays out of the copy text: {:?}",
+        out.plain
+    );
+}
+
+/// A summary whose hint cannot share the pane with its lead drops the hint
+/// and stays within the width instead of overflowing.
+#[test]
+fn test_summary_tight_width() {
+    let s = ToolStats {
+        search: 2,
+        ..Default::default()
+    };
+    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 10);
+    let text: String = out
+        .line
+        .spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect();
+    assert!(
+        UnicodeWidthStr::width(text.as_str()) <= 10,
+        "the row fits the narrow pane: {text:?}"
+    );
+    assert!(!text.contains("ctrl+o"), "no room for the hint: {text:?}");
 }
 
 mod groups;

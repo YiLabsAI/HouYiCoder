@@ -391,8 +391,8 @@ fn test_listing_scale_cost() {
     let listing = started.elapsed();
     assert_eq!(
         rows.len(),
-        VISIBLE_LIMIT + EXTRA_LISTING_ROWS,
-        "the listing stops at the visible limit plus its extra rows"
+        VISIBLE_LIMIT,
+        "the listing stops once the current workspace fills the visible limit"
     );
     let started = Instant::now();
     let page = session_page(&root, None, 400);

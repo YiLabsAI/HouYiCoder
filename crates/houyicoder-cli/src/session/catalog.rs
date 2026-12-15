@@ -28,10 +28,11 @@ fn cwd_basename(cwd: &str) -> String {
         .unwrap_or_else(|| "?".to_string())
 }
 
-/// How many rows past the picker's visible limit the catalog reads. The
-/// picker skips rows this process cannot open now, so reading extra rows
-/// keeps such a row from costing a free session its slot.
-const EXTRA_LISTING_ROWS: usize = 20;
+/// How many entries the store walk reads at most before stopping. The
+/// picker needs at most the visible limit of sessions from the current
+/// workspace; a larger cap lets a crowded store still find them, and the
+/// walk stops early once enough current-workspace rows are collected.
+const LISTING_READ_LIMIT: usize = 1000;
 
 pub struct DescriptorSessionCatalog {
     sessions_root: PathBuf,
@@ -51,74 +52,71 @@ impl SessionCatalog for DescriptorSessionCatalog {
     fn sessions(&self, current_sid: &str) -> Vec<SessionRow> {
         let current = SessionId::from_display_string(current_sid).unwrap_or_default();
         let mut rows = Vec::new();
+        let mut current_workspace_rows = 0usize;
         let workspace = self.workspace.clone();
         let sessions_root = self.sessions_root.clone();
-        walk_recent_user_sessions(
-            &self.sessions_root,
-            VISIBLE_LIMIT + EXTRA_LISTING_ROWS,
-            |entry| {
-                if entry.sid == current {
-                    return ControlFlow::Continue(());
-                }
-                let Some(descriptor) = entry.descriptor.as_ref() else {
-                    return ControlFlow::Continue(());
-                };
-                let cwd_basename = cwd_basename(&descriptor.cwd);
-                let is_current = descriptor.cwd == workspace;
-                let workspace_scope = if is_current {
-                    WorkspaceScope::Current
-                } else {
-                    WorkspaceScope::Other
-                };
-                let no_task = lacks_task(descriptor);
-                let (title, title_source) = if no_task {
-                    (
+        walk_recent_user_sessions(&self.sessions_root, LISTING_READ_LIMIT, |entry| {
+            if entry.sid == current {
+                return ControlFlow::Continue(());
+            }
+            let Some(descriptor) = entry.descriptor.as_ref() else {
+                return ControlFlow::Continue(());
+            };
+            let cwd_basename = cwd_basename(&descriptor.cwd);
+            let is_current = descriptor.cwd == workspace;
+            let workspace_scope = if is_current {
+                WorkspaceScope::Current
+            } else {
+                WorkspaceScope::Other
+            };
+            let no_task = lacks_task(descriptor);
+            let (title, title_source) = if no_task {
+                (
+                    format!("(session) {}", short_sid(entry.sid)),
+                    TitleSource::NoTask,
+                )
+            } else {
+                match display_title(descriptor) {
+                    Some(title) => (title.text.to_string(), row_source(title.source)),
+                    None => (
                         format!("(session) {}", short_sid(entry.sid)),
-                        TitleSource::NoTask,
-                    )
-                } else {
-                    match display_title(descriptor) {
-                        Some(title) => (title.text.to_string(), row_source(title.source)),
-                        None => (
-                            format!("(session) {}", short_sid(entry.sid)),
-                            TitleSource::Placeholder,
-                        ),
-                    }
-                };
-                let prompt =
-                    |text: Option<&str>| text.map(str::to_string).filter(|t| !t.trim().is_empty());
-                // A NoTask row does not need a lock probe: it is always free,
-                // and skipping the probe saves a system call per greeting row.
-                let availability = if no_task {
-                    Availability::Free
-                } else {
-                    probe_availability(entry.sid, &sessions_root)
-                };
-                rows.push(SessionRow {
-                    sid_str: entry.sid.to_string(),
-                    title,
-                    title_source,
-availability,
-                    cwd_basename,
-                    workspace: workspace_scope,
-                    cwd: descriptor.cwd.clone(),
-                    first_prompt: prompt(descriptor.first_prompt.as_ref().map(|r| r.text.as_str())),
-                    last_prompt: prompt(descriptor.last_prompt.as_ref().map(|r| r.text.as_str())),
-                    last_active: entry.last_active,
-                    log_size: metadata(entry.path.join(LOG_FILE))
-                        .map(|m| m.len())
-                        .unwrap_or(0),
-                });
-                ControlFlow::Continue(())
-            },
-        );
+                        TitleSource::Placeholder,
+                    ),
+                }
+            };
+            let prompt =
+                |text: Option<&str>| text.map(str::to_string).filter(|t| !t.trim().is_empty());
+            let availability = resolve_availability(entry.sid, &sessions_root);
+            if is_current && !no_task {
+                current_workspace_rows += 1;
+            }
+            rows.push(SessionRow {
+                sid_str: entry.sid.to_string(),
+                title,
+                title_source,
+                availability,
+                cwd_basename,
+                workspace: workspace_scope,
+                cwd: descriptor.cwd.clone(),
+                first_prompt: prompt(descriptor.first_prompt.as_ref().map(|r| r.text.as_str())),
+                last_prompt: prompt(descriptor.last_prompt.as_ref().map(|r| r.text.as_str())),
+                last_active: entry.last_active,
+                log_size: metadata(entry.path.join(LOG_FILE))
+                    .map(|m| m.len())
+                    .unwrap_or(0),
+            });
+            if current_workspace_rows >= VISIBLE_LIMIT {
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        });
         rows
     }
 }
 
 /// Map a lock probe to the picker's availability enum, carrying the hint
 /// the user reads on a held row.
-fn probe_availability(sid: SessionId, sessions_root: &Path) -> Availability {
+fn resolve_availability(sid: SessionId, sessions_root: &Path) -> Availability {
     match session_lock_state(sessions_root, sid) {
         SessionLockState::Free => Availability::Free,
         SessionLockState::Held => Availability::Held {

@@ -44,27 +44,35 @@ pub(crate) fn tool_call_brief(tool: &str, input: &Value) -> String {
         | "memory_read" | "memory_search" | "memory_delete" | "memory_archive"
         | "memory_promote" | "memory_demote" | "save_memory" | "delete_memory"
         | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" => {
-            truncate_call_arg(&strip_ansi(&tool_invocation(tool, input)))
+            collapse_call_arg(&strip_ansi(&tool_invocation(tool, input)))
         }
         "task_output" | "task_stop" => {
             let target = strip_ansi(&tool_invocation(tool, input));
-            truncate_call_arg(short_task_ref(&target))
+            collapse_call_arg(short_task_ref(&target))
         }
         "send_message" => {
-            let target = strip_ansi(&tool_invocation(tool, input));
-            let short = short_task_ref(&target);
+            let to = input.get("to").and_then(|v| v.as_str()).unwrap_or("");
+            let target = strip_ansi(to);
+            let short = short_task_ref(target.as_str());
             let msg = input
                 .get("message")
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .unwrap_or("");
             if msg.is_empty() {
-                truncate_call_arg(short)
+                collapse_call_arg(short)
             } else {
-                truncate_call_arg(&format!("{short} · {}", strip_ansi(msg)))
+                collapse_call_arg(&format!("{short} · {}", strip_ansi(msg)))
             }
         }
         "task_list" => String::new(),
+        "WebFetch"
+        | "webfetch"
+        | "skill"
+        | "enter_worktree"
+        | "exit_worktree"
+        | "conversation_search"
+        | "lsp" => collapse_call_arg(&strip_ansi(&tool_invocation(tool, input))),
         "agent" => {
             let st = input
                 .get("subagent_type")
@@ -116,14 +124,14 @@ pub(crate) fn tool_user_facing_name<'a>(tool: &'a str, input: &Value) -> &'a str
             }
         }
         "multiedit" => "Update",
-        "task_output" => "TaskOutput",
-        "send_message" => "SendMessage",
-        "task_list" => "TaskList",
-        "task_stop" => "TaskStop",
-        "enter_worktree" => "EnterWorktree",
-        "exit_worktree" => "ExitWorktree",
-        "conversation_search" => "SearchHistory",
-        "lsp" => "Lsp",
+        "task_output" => "Task output",
+        "send_message" => "Message agent",
+        "task_stop" => "Stop task",
+        "task_list" => "List tasks",
+        "enter_worktree" => "Enter worktree",
+        "exit_worktree" => "Exit worktree",
+        "conversation_search" => "Search history",
+        "lsp" => "LSP",
         "WebFetch" | "webfetch" => "WebFetch",
         _ => tool,
     }
@@ -143,7 +151,7 @@ fn short_task_ref(raw: &str) -> &str {
 /// display. A safety cap of 4096 characters prevents a pathological paste
 /// from allocating an enormous string; the render layer truncates to the
 /// terminal width dynamically.
-pub(crate) fn truncate_call_arg(s: &str) -> String {
+pub(crate) fn collapse_call_arg(s: &str) -> String {
     const SAFETY_CAP: usize = 4096;
     let collapsed: String = s
         .split('\n')
@@ -224,7 +232,7 @@ fn grep_summary(output: &Value) -> Option<String> {
 /// Collapse a sub-agent summary to a single line for the folded header. A
 /// safety cap of 1024 characters prevents a pathological paste; the render
 /// layer truncates to the terminal width dynamically.
-pub(crate) fn fold_summary(s: &str) -> String {
+pub(crate) fn collapse_summary(s: &str) -> String {
     const SAFETY_CAP: usize = 1024;
     let flat: String = s.replace(['\n', '\r'], " ");
     let chars: Vec<char> = flat.chars().collect();
@@ -460,13 +468,13 @@ fn send_message_summary(output: &Value) -> Option<String> {
     let task_id = output.get("task_id").and_then(|v| v.as_str()).unwrap_or("");
     let delivered = output
         .get("delivered")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let short = short_id(task_id);
-    Some(if delivered {
-        format!("Delivered to {short}")
-    } else {
-        format!("Resumed {short}")
+    Some(match delivered {
+        "inbox" => format!("Delivered to {short}"),
+        "resumed" => format!("Resumed {short}"),
+        _ => format!("Sent to {short}"),
     })
 }
 
