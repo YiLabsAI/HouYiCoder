@@ -5,6 +5,7 @@
 //! instead of silently starting a blank session the user thinks is their old one.
 
 use super::super::workspace_cwd;
+use super::workspace_mismatch_warning;
 use houyicoder_context::{
     EventId, NameSource, PromptCoverage, SessionDescriptor, SessionDescriptorStore, SessionEvent,
     SessionId, SessionLogEntry, SessionProvenance,
@@ -933,6 +934,26 @@ fn test_candidates_pick_active_cwd() {
     );
     remove_dir_all(&sessions).ok();
     remove_dir_all(&other_ws).ok();
+}
+
+/// A session recorded in a different workspace produces a mismatch warning.
+#[test]
+fn test_workspace_mismatch_warning() {
+    let descriptor = SessionDescriptor {
+        cwd: "/old/repo".into(),
+        ..SessionDescriptor::delegated_child(SessionProvenance::Fresh, 0, PromptCoverage::Unknown)
+    };
+    let warning = workspace_mismatch_warning(Some(&descriptor), "/new/repo");
+    assert!(
+        warning.is_some_and(|w| w.contains("/old/repo") && w.contains("/new/repo")),
+        "the warning names both paths"
+    );
+    // Same workspace: no warning.
+    assert!(workspace_mismatch_warning(Some(&descriptor), "/old/repo").is_none());
+    // Empty current workspace: no warning.
+    assert!(workspace_mismatch_warning(Some(&descriptor), "").is_none());
+    // No descriptor: no warning.
+    assert!(workspace_mismatch_warning(None, "/new/repo").is_none());
 }
 
 mod select;

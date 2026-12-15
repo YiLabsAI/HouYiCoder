@@ -103,6 +103,16 @@ fn test_startup_warnings_drain_clears() {
     );
 }
 
+/// A warning pushed after construction is drained on the next call.
+#[test]
+fn test_push_startup_warning_drains() {
+    let runner = stub_runner(32_768);
+    runner.push_startup_warning("workspace mismatch".into());
+    let drained = runner.drain_startup_warnings();
+    assert_eq!(drained, vec!["workspace mismatch"]);
+    assert!(runner.drain_startup_warnings().is_empty());
+}
+
 /// refresh_served_models delegates to the provider. The stub FakeProvider
 /// uses the trait's default no-op (returns Ok); the real OpenAI-compatible
 /// provider overrides with the /v1/models fetch. Pins the delegation seam +

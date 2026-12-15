@@ -207,7 +207,8 @@ fn workspace_slug(workspace: &Path) -> String {
 /// The sessions root. Each session lives in <sid>/log.jsonl under this.
 /// sid-keyed (NOT cwd-slug) so a session survives its original dir being
 /// deleted -- resume the log from anywhere. session.json records the
-/// original cwd; resume falls back to the current cwd if it is gone.
+/// original cwd for the listing and the cross-workspace warning; the
+/// runtime workspace follows the current launch directory or --project.
 /// Default: the sessions directory under the config home. A sessions-dir env
 /// override points at a custom root (used by the PTY test harness to land each
 /// test's session log in an isolated temp dir, never the developer real home).

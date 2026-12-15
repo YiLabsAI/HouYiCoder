@@ -71,6 +71,47 @@ pub fn resume_candidates(sessions_root: &Path) -> Vec<SessionId> {
     resume_candidates_all(sessions_root)
 }
 
+/// Resolve the model for a resumed session from its descriptor, falling back
+/// to the current config when the descriptor is missing or carries none.
+fn resume_model(stored: &Option<SessionDescriptor>) -> String {
+    stored
+        .as_ref()
+        .and_then(|m| (!m.model.is_empty()).then_some(m.model.clone()))
+        .unwrap_or_else(houyicoder_config::resolve_model)
+}
+
+/// The warning message for a workspace mismatch, or None when the session
+/// was recorded in the same workspace (or when either path is empty).
+fn workspace_mismatch_warning(
+    descriptor: Option<&SessionDescriptor>,
+    current_workspace: &str,
+) -> Option<String> {
+    let descriptor = descriptor?;
+    if descriptor.cwd.is_empty()
+        || current_workspace.is_empty()
+        || descriptor.cwd == current_workspace
+    {
+        return None;
+    }
+    Some(format!(
+        "this session was recorded in {}; it is running in {}, \
+         so tools, rules and project files follow {}",
+        descriptor.cwd, current_workspace, current_workspace
+    ))
+}
+
+/// Push a startup warning when the session was recorded in a different
+/// workspace than the one the process is running in.
+fn warn_workspace_mismatch(
+    runner: &houyicoder_core::agent::Runner,
+    descriptor: Option<&SessionDescriptor>,
+    current_workspace: &str,
+) {
+    if let Some(warning) = workspace_mismatch_warning(descriptor, current_workspace) {
+        runner.push_startup_warning(warning);
+    }
+}
+
 /// Order sessions so those that state a task come before those that do not,
 /// each group preserving the newest-active-first order the listing produced.
 fn order_by_task_priority(
@@ -327,16 +368,7 @@ pub fn build_runner_for_resume_sid(
     let descriptor_store: Arc<dyn SessionDescriptorStore> =
         Arc::new(FileDescriptorStore::new(sessions_root.to_path_buf()));
     let stored = descriptor_store.read_descriptor(sid);
-    let model = stored
-        .as_ref()
-        .and_then(|m| {
-            if m.model.is_empty() {
-                None
-            } else {
-                Some(m.model.clone())
-            }
-        })
-        .unwrap_or_else(houyicoder_config::resolve_model);
+    let model = resume_model(&stored);
     // A session logged before descriptors existed has no record to edit, so a
     // prompt recorded this run would be dropped for want of one. Write a
     // descriptor now, marked Unknown: this run was not there when the log
@@ -385,6 +417,7 @@ pub fn build_runner_for_resume_sid(
         }
     }
     let model_for_return = model.clone();
+    let current_workspace = workspace_cwd(project.clone());
     let assembled = assemble(
         store,
         sid,
@@ -413,6 +446,7 @@ pub fn build_runner_for_resume_sid(
     // Same entry as the export path: the session is being reopened after an
     // absence, which is what a resume recap describes.
     assembled.recap.resume_entry();
+    warn_workspace_mismatch(&assembled.runner, stored.as_ref(), &current_workspace);
     Ok(ResumedRunner {
         assembled,
         model: model_for_return,

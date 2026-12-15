@@ -426,6 +426,14 @@ impl Runner {
         )
     }
 
+    /// Queue a startup warning the serve loop drains on first paint. Used by
+    /// the resume path to surface a workspace mismatch the user should know.
+    pub fn push_startup_warning(&self, warning: String) {
+        if let Ok(mut guard) = self.startup_warnings.lock() {
+            guard.push(warning);
+        }
+    }
+
     /// Clear the session's in-memory log state and record the clear as
     /// a durable boundary marker.
     ///
