@@ -351,9 +351,10 @@ fn test_record_read_shows_status() {
     record.body_deferred = true;
     record.outcome = RecordOutcome::Failed;
     let mut detail = detail_of(record.clone());
+    let pane = TrajectoryPaneState::default();
     let render = |detail: &TrajectoryDetailView, state| {
         let (header, body, footer, _) =
-            record_detail::draw_event_detail_resolved(&turn, detail, 0, state, area, 0);
+            record_detail::draw_event_detail_resolved(&pane, &turn, detail, 0, state, area, 0);
         assert!(lines_text(&footer).contains("Esc"));
         format!("{}\n{}", lines_text(&header), lines_text(&body))
     };

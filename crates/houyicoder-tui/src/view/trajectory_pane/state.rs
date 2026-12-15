@@ -16,8 +16,10 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use super::TrajectoryLog;
+use ratatui::text::Line;
+
 use super::drill_stack::{DrillFrame, DrillStack};
+use super::{TrajectoryLog, TrajectoryRecord};
 
 /// A turn's identity in the durable log: the event that opened it.
 ///
@@ -144,6 +146,17 @@ pub struct TrajectoryPaneState {
     detail_record: Cell<Option<usize>>,
     /// Child sessions opened from agent rows, innermost last.
     drill_stack: RefCell<DrillStack>,
+    /// The level-2 body as last built. Wrapping and redacting a body is linear
+    /// in its size and the pane draws every frame, so a long record is built
+    /// once per record and width rather than once per frame.
+    record_body: RefCell<Option<RecordBody>>,
+}
+
+/// One built level-2 body and what it was built from.
+struct RecordBody {
+    width: u16,
+    record: TrajectoryRecord,
+    lines: Arc<[Line<'static>]>,
 }
 
 /// The widths one numeric column has shown on this pane. A floor rather than a
@@ -177,6 +190,34 @@ impl TrajectoryPaneState {
     /// Move to a drill level.
     pub fn set_level(&self, level: u8) {
         self.level.set(level);
+        if level != 2 {
+            self.record_body.take();
+        }
+    }
+
+    /// The level-2 body of a record at a pane width, built on first use and
+    /// served until the record or the width changes. The record is compared
+    /// whole, so a body that grows while its turn runs is built again.
+    pub(super) fn record_body(
+        &self,
+        record: &TrajectoryRecord,
+        width: u16,
+        build: impl FnOnce() -> Vec<Line<'static>>,
+    ) -> Arc<[Line<'static>]> {
+        let mut slot = self.record_body.borrow_mut();
+        if let Some(built) = slot
+            .as_ref()
+            .filter(|built| built.width == width && built.record == *record)
+        {
+            return Arc::clone(&built.lines);
+        }
+        let lines: Arc<[Line<'static>]> = build().into();
+        *slot = Some(RecordBody {
+            width,
+            record: record.clone(),
+            lines: Arc::clone(&lines),
+        });
+        lines
     }
 
     /// The cursor's row within the current level's list.

@@ -372,6 +372,20 @@ pub(super) type PaneSections = (
     BodyScroll,
 );
 
+/// A level's sections with the body shared, so a body the pane keeps between
+/// frames is drawn without being copied.
+pub(super) type SharedSections = (
+    Vec<Line<'static>>,
+    Arc<[Line<'static>]>,
+    Vec<Line<'static>>,
+    BodyScroll,
+);
+
+/// Share a body a level built for this frame only.
+fn shared((header, body, footer, window): PaneSections) -> SharedSections {
+    (header, body.into(), footer, window)
+}
+
 /// How a level's body is positioned in the pane.
 ///
 /// The list levels have a cursor and keep its row in view; the record level has
@@ -424,7 +438,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             drill_stack::resolve_child_turn(app, area, active_log.as_ref(), &traj)
     {
         app.ui.trajectory.set_list_len(0);
-        render_scrolled(f, area, header, body, footer, window);
+        render_scrolled(f, area, header, &body, footer, window);
         return;
     }
     // The window slides, so the selection is a turn number and the row is
@@ -487,12 +501,12 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         merge_row_compactions(turn, row);
     }
     let (header, body, footer, window) = match level {
-        1 => match (turn.as_ref(), row) {
+        1 => shared(match (turn.as_ref(), row) {
             (Some(turn), _) => detail::draw_turn_detail(turn, &detail, cursor, area, app),
             (None, Some(TrajectoryRow::Bg(bg))) => detail::draw_bg_detail(bg, cursor, area, app),
             _ => detail::draw_drill_gone(),
-        },
-        2 => draw_record_level(
+        }),
+        2 => record_detail::draw_record_level(
             app,
             area,
             active_log.as_ref(),
@@ -501,7 +515,12 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             &detail,
             cursor,
         ),
-        _ => list::draw_turn_list(&app.ui.trajectory, &traj, cursor, area),
+        _ => shared(list::draw_turn_list(
+            &app.ui.trajectory,
+            &traj,
+            cursor,
+            area,
+        )),
     };
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.
@@ -519,7 +538,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         app.ui.trajectory.set_cursor(active_len.saturating_sub(1));
     }
     app.ui.trajectory.set_list_len(active_len);
-    let max_offset = render_scrolled(f, area, header, body, footer, window);
+    let max_offset = render_scrolled(f, area, header, &body, footer, window);
     if level == 2 {
         // The key handler scrolls the record body within what this frame drew,
         // the same bound the renderer used, so how far a key press moves the
@@ -528,47 +547,16 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-fn draw_record_level(
-    app: &App,
-    area: Rect,
-    active_log: Option<&Arc<dyn TrajectoryLog>>,
-    drill: Option<&TrajectoryDrill>,
-    turn: Option<&TrajectoryTurn>,
-    detail: &TrajectoryDetailView,
-    cursor: usize,
-) -> PaneSections {
-    let Some(turn) = turn else {
-        return detail::draw_drill_gone();
-    };
-    let orig_idx = app.ui.trajectory.detail_record().unwrap_or(cursor);
-    let fetched = drill.and_then(|d| {
-        let ev = detail.records.get(orig_idx)?;
-        if !ev.body_deferred {
-            return None;
-        }
-        let log = active_log?;
-        log.request_record(&d.key, orig_idx);
-        Some(log.record(&d.key, orig_idx))
-    });
-    record_detail::draw_event_detail_resolved(
-        turn,
-        detail,
-        orig_idx,
-        fetched.unwrap_or(RecordBodyRead::Unavailable),
-        area,
-        app.ui.trajectory.detail_offset(),
-    )
-}
-
 /// Render a pane as a header, a positioned body, and a footer, and report the
 /// largest offset the body has. The header and the footer keep their rows at
 /// the pane's top and bottom, so a pane drawn at half its height cannot clip
-/// the key hints however many rows a level holds.
+/// the key hints however many rows a level holds. Only the rows on screen are
+/// handed to the widget, so a long body costs a frame what the pane shows.
 fn render_scrolled(
     f: &mut Frame,
     area: Rect,
     header: Vec<Line<'static>>,
-    body: Vec<Line<'static>>,
+    body: &[Line<'static>],
     footer: Vec<Line<'static>>,
     window: BodyScroll,
 ) -> usize {
@@ -586,8 +574,9 @@ fn render_scrolled(
     let visible = chunks[1].height as usize;
     let max_offset = body.len().saturating_sub(visible);
     let scroll = window.resolve(body.len(), visible);
+    let shown = body.get(scroll..).unwrap_or_default();
     f.render_widget(
-        Paragraph::new(body).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
+        Paragraph::new(shown[..visible.min(shown.len())].to_vec()),
         chunks[1],
     );
     f.render_widget(Paragraph::new(footer), chunks[2]);

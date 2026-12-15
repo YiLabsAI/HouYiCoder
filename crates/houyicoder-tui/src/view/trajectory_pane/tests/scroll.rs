@@ -11,6 +11,8 @@ use crate::view::working;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use std::cell::Cell;
+use std::sync::Mutex;
 
 /// A trajectory log serving one turn whose record carries a body longer than
 /// the pane, so a test can read which of its lines are on screen.
@@ -340,5 +342,94 @@ fn test_detail_signal_body() {
     assert!(
         body.contains("cache read 31744 (98.1%)"),
         "the detail states the cache share: {body:?}"
+    );
+}
+
+/// A trajectory log whose one record can change between frames, the way a
+/// running turn's tool record gains its output.
+struct GrowingLog {
+    view: TrajectoryView,
+    detail: Mutex<Arc<TrajectoryDetailView>>,
+}
+
+impl TrajectoryLog for GrowingLog {
+    fn trajectory(&self) -> Arc<TrajectoryView> {
+        Arc::new(self.view.clone())
+    }
+
+    fn load_older(&self) {}
+    fn load_newer(&self) {}
+    fn load_earliest(&self) {}
+    fn return_to_tail(&self) {}
+    fn request_detail(&self, _drill: &TrajectoryDrill) {}
+
+    fn detail(&self, _key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
+        self.detail
+            .lock()
+            .map(|detail| Arc::clone(&detail))
+            .unwrap_or_default()
+    }
+}
+
+/// The record level keeps its built body between frames, but a record whose
+/// body changed while it was open is drawn as it now reads, not as it read
+/// when the level opened.
+#[test]
+fn test_record_body_follows_record() {
+    let mut app = app();
+    app.ui.navigation.pane = Pane::Trajectory;
+    let mut record = record_of(TrajectoryRecordKind::Tool, Some("body-01 first read"));
+    let log = Arc::new(GrowingLog {
+        view: view_of(vec![turn(1, "ask")]),
+        detail: Mutex::new(Arc::new(detail_of_all(vec![record.clone()]))),
+    });
+    app.sessions.persistence.trajectory_log = Some(log.clone());
+    open_record(&mut app);
+    assert!(shown(&app, "first read"), "the level opens on the record");
+    assert!(
+        shown(&app, "first read"),
+        "and a second frame serves it again"
+    );
+
+    record.output = Some("body-01 grown output".into());
+    *log.detail.lock().expect("detail lock") = Arc::new(detail_of_all(vec![record]));
+    assert!(shown(&app, "grown output"), "the changed record is redrawn");
+    assert!(!shown(&app, "first read"), "and its old body is gone");
+}
+
+/// The body is built once for a record at a width, built again when either
+/// changes, and released when the record level closes.
+#[test]
+fn test_record_body_built_once() {
+    let pane = TrajectoryPaneState::default();
+    pane.set_level(2);
+    let record = record_of(TrajectoryRecordKind::Tool, Some("out"));
+    let builds = Cell::new(0);
+    let body = |record: &TrajectoryRecord, width| {
+        pane.record_body(record, width, || {
+            builds.set(builds.get() + 1);
+            vec![Line::raw("row")]
+        })
+    };
+    body(&record, 80);
+    body(&record, 80);
+    assert_eq!(
+        builds.get(),
+        1,
+        "an unchanged record at one width is built once"
+    );
+    body(&record, 100);
+    assert_eq!(builds.get(), 2, "a new width wraps it again");
+    let mut changed = record.clone();
+    changed.output = Some("more out".into());
+    body(&changed, 100);
+    assert_eq!(builds.get(), 3, "a changed record is built again");
+    pane.set_level(1);
+    pane.set_level(2);
+    body(&changed, 100);
+    assert_eq!(
+        builds.get(),
+        4,
+        "leaving the record level releases the body"
     );
 }

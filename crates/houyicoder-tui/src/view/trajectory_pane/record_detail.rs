@@ -20,37 +20,65 @@ pub(super) fn draw_event_detail(
     cursor: usize,
     area: Rect,
     offset: usize,
-) -> (
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    BodyScroll,
-) {
-    draw_event_detail_resolved(
+) -> PaneSections {
+    let (header, body, footer, window) = draw_event_detail_resolved(
+        &TrajectoryPaneState::default(),
         turn,
         detail,
         cursor,
         RecordBodyRead::Unavailable,
         area,
         offset,
+    );
+    (header, body.to_vec(), footer, window)
+}
+
+/// Level 2 for the record the level-1 cursor opened, reading its full body
+/// from the log when the turn's detail deferred it.
+pub(super) fn draw_record_level(
+    app: &App,
+    area: Rect,
+    active_log: Option<&Arc<dyn TrajectoryLog>>,
+    drill: Option<&TrajectoryDrill>,
+    turn: Option<&TrajectoryTurn>,
+    detail: &TrajectoryDetailView,
+    cursor: usize,
+) -> SharedSections {
+    let Some(turn) = turn else {
+        return shared(draw_drill_gone());
+    };
+    let orig_idx = app.ui.trajectory.detail_record().unwrap_or(cursor);
+    let fetched = drill.and_then(|d| {
+        let ev = detail.records.get(orig_idx)?;
+        if !ev.body_deferred {
+            return None;
+        }
+        let log = active_log?;
+        log.request_record(&d.key, orig_idx);
+        Some(log.record(&d.key, orig_idx))
+    });
+    draw_event_detail_resolved(
+        &app.ui.trajectory,
+        turn,
+        detail,
+        orig_idx,
+        fetched.unwrap_or(RecordBodyRead::Unavailable),
+        area,
+        app.ui.trajectory.detail_offset(),
     )
 }
 
 /// Level 2 with an optional lazily fetched full record when the level-1 turn
 /// deferred heavy payloads.
 pub(super) fn draw_event_detail_resolved(
+    pane: &TrajectoryPaneState,
     _turn: &TrajectoryTurn,
     detail: &TrajectoryDetailView,
     cursor: usize,
     fetched: RecordBodyRead,
     area: Rect,
     offset: usize,
-) -> (
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    BodyScroll,
-) {
+) -> SharedSections {
     // The body belongs to the reader, so it is drawn from the offset the pane
     // holds: a redraw that arrives while they read must not take the view back
     // to the top.
@@ -58,20 +86,32 @@ pub(super) fn draw_event_detail_resolved(
     let mut header = Vec::new();
     match detail.state {
         TrajectoryDetailState::Loading => {
-            return record_read_status("  reading this turn's records...", Color::DarkGray, window);
+            return shared(record_read_status(
+                "  reading this turn's records...",
+                Color::DarkGray,
+                window,
+            ));
         }
         TrajectoryDetailState::Failed => {
-            return record_read_status("  could not read this turn's records", Color::Red, window);
+            return shared(record_read_status(
+                "  could not read this turn's records",
+                Color::Red,
+                window,
+            ));
         }
-        TrajectoryDetailState::Stale => return draw_drill_gone(),
+        TrajectoryDetailState::Stale => return shared(draw_drill_gone()),
         TrajectoryDetailState::Ready => {}
     }
     let idx = cursor.min(detail.records.len().saturating_sub(1));
     let Some(summary_ev) = detail.records.get(idx) else {
-        return (header, vec![], vec![], window);
+        return (header, Arc::default(), vec![], window);
     };
     if summary_ev.body_deferred && matches!(fetched, RecordBodyRead::Pending) {
-        return record_read_status("  reading this record...", Color::DarkGray, window);
+        return shared(record_read_status(
+            "  reading this record...",
+            Color::DarkGray,
+            window,
+        ));
     }
     let ev = match &fetched {
         RecordBodyRead::Ready(record) => record,
@@ -140,21 +180,12 @@ pub(super) fn draw_event_detail_resolved(
         header.push(stages);
     }
     header.push(blank());
-    let body = event_body(ev, area.width);
+    let body = pane.record_body(ev, area.width, || event_body(ev, area.width));
     let footer = vec![blank(), key_hint(&[("Up/Down", "scroll"), ("Esc", "back")])];
     (header, body, footer, window)
 }
 
-fn record_read_status(
-    message: &'static str,
-    color: Color,
-    window: BodyScroll,
-) -> (
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    Vec<Line<'static>>,
-    BodyScroll,
-) {
+fn record_read_status(message: &'static str, color: Color, window: BodyScroll) -> PaneSections {
     (
         vec![],
         vec![line(vec![sp(message, color)])],
