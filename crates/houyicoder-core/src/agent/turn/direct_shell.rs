@@ -7,7 +7,7 @@
 //! log. A command that dies between the two leaves a ToolCall with no result,
 //! which the next model run reconciles before appending its own input.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::sync::atomic::Ordering;
@@ -169,7 +169,7 @@ impl Runner {
             }
         };
         let names = HashMap::from([(call_id.clone(), DIRECT_SHELL_TOOL.to_string())]);
-        self.fold_tool_outcomes(&[(call_id, output.clone())], &names);
+        self.fold_tool_outcomes(&HashSet::new(), &[(call_id, output.clone())], &names);
         Ok(output)
     }
 }

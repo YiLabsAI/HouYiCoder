@@ -4,7 +4,7 @@ use super::*;
 use houyicoder_api::skill::{SkillFamily, SkillProvenance, SkillSource};
 use houyicoder_api::tool::ToolCtx;
 use houyicoder_async::PFut;
-use houyicoder_context::SessionEvent;
+use houyicoder_context::{NotificationTopic, SessionEvent};
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::frontend::permission::AskSource;
 use houyicoder_protocol::llm::Usage;
@@ -498,4 +498,102 @@ async fn session_result(runner: &Runner, session: SessionId, want: &str) -> Valu
             _ => None,
         })
         .unwrap_or(Value::Null)
+}
+
+/// A finished task already read by task_output is not injected again.
+#[test]
+fn test_task_read_drops_notification() {
+    let runner = runner_with(Arc::new(FakeProvider::text("ok")), ToolRegistry::new());
+    runner.enqueue_notification("#4".into(), NotificationTopic::Task, "done".into(), None);
+    assert_eq!(runner.queued_notification_count(), 1);
+    let results = vec![(
+        "call-1".to_string(),
+        serde_json::json!({"task_id": "#4", "status": "finished"}),
+    )];
+    let call_names = HashMap::from([("call-1".to_string(), "task_output".to_string())]);
+    runner.fold_tool_outcomes(&HashSet::new(), &results, &call_names);
+    assert_eq!(runner.queued_notification_count(), 0);
+}
+
+/// A read of a task that is still running leaves its completion alone.
+#[test]
+fn test_running_read_keeps_queued() {
+    let runner = runner_with(Arc::new(FakeProvider::text("ok")), ToolRegistry::new());
+    runner.enqueue_notification("#6".into(), NotificationTopic::Task, "done".into(), None);
+    let results = vec![(
+        "call-1".to_string(),
+        serde_json::json!({"task_id": "#6", "status": "running"}),
+    )];
+    let call_names = HashMap::from([("call-1".to_string(), "task_output".to_string())]);
+    runner.fold_tool_outcomes(&HashSet::new(), &results, &call_names);
+    assert_eq!(runner.queued_notification_count(), 1);
+}
+
+/// A response that both reads a child and messages it keeps the child's next
+/// completion, so the resume is not swallowed by the read.
+#[test]
+fn test_resume_keeps_next_completion() {
+    let child = "8f14e45f-ceea-467f-a1a1-000000000000";
+    let response = CompletionResponse {
+        output: vec![
+            OutputItem::ToolCall {
+                id: "c1".into(),
+                name: "task_output".into(),
+                input: serde_json::json!({"task_id": child}),
+            },
+            OutputItem::ToolCall {
+                id: "c2".into(),
+                name: "send_message".into(),
+                input: serde_json::json!({"to": child, "message": "more"}),
+            },
+        ],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let results = vec![(
+        "c1".to_string(),
+        serde_json::json!({"task_id": child, "status": "completed"}),
+    )];
+    let call_names = HashMap::from([
+        ("c1".to_string(), "task_output".to_string()),
+        ("c2".to_string(), "send_message".to_string()),
+    ]);
+    let runner = runner_with(Arc::new(FakeProvider::text("ok")), ToolRegistry::new());
+    runner.fold_tool_outcomes(&message_targets(&response), &results, &call_names);
+    runner.enqueue_notification(
+        child.into(),
+        NotificationTopic::ChildCompletion,
+        "done".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 1);
+}
+
+/// A message to a child clears its read before the call runs, so the child's
+/// next completion still arrives.
+#[tokio::test]
+async fn test_message_clears_read() {
+    let child = "8f14e45f-ceea-467f-a1a1-000000000000";
+    let call = CompletionResponse {
+        output: vec![OutputItem::ToolCall {
+            id: "c1".into(),
+            name: "send_message".into(),
+            input: serde_json::json!({"to": child, "message": "continue"}),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let p = Arc::new(FakeProvider::new(vec![call, final_turn()]));
+    let runner = runner_with(p, ToolRegistry::new());
+    runner.record_task_read(child);
+    runner.run(SessionId::new(), "hi".into()).await.unwrap();
+    runner.enqueue_notification(
+        child.into(),
+        NotificationTopic::ChildCompletion,
+        "done".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 1);
 }

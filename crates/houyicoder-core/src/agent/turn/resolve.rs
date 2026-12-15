@@ -27,6 +27,7 @@ use crate::agent::outcome_counts;
 use crate::agent::skill_body::skill_source;
 use crate::agent::step::{NextStep, extract_final_text};
 use crate::agent::turn::fallback::tool_error_json;
+use crate::agent::turn::input_queue::normalize_source;
 use crate::agent::turn::withhold;
 use crate::agent::{ApprovalRequest, FallbackToolOutcome, RunError, Runner, obs_wire};
 use crate::observability::tool_failure_reason;
@@ -340,7 +341,7 @@ impl Runner {
         results.extend(unrunnable);
         self.recall_tool_failures(session, &emitted_calls, &results)
             .await;
-        self.fold_tool_outcomes(&results, &call_names);
+        self.fold_tool_outcomes(&message_targets(response), &results, &call_names);
         if let Some(skill) = self.active_skill()
             && let Some(req) = self.skill_registry.as_ref().and_then(|registry| {
                 let source = skill_source(&**registry, &skill)?;
@@ -419,6 +420,45 @@ impl Runner {
         Ok(())
     }
 
+    /// Record a read of a finished task so its queued completion is not
+    /// injected again. A task that a message call in the same response targets
+    /// is skipped: the child can report again before the turn ends, and that
+    /// next completion must still arrive.
+    fn record_task_reads(
+        &self,
+        targets: &HashSet<String>,
+        results: &[(String, Value)],
+        call_names: &HashMap<String, String>,
+    ) {
+        for (call_id, output) in results {
+            let Some(name) = call_names.get(call_id) else {
+                continue;
+            };
+            if name != "task_output" {
+                continue;
+            }
+            let Some(task_id) = output.get("task_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let terminal = output
+                .get("status")
+                .and_then(Value::as_str)
+                .is_some_and(|status| status != "running");
+            if terminal && !targets.contains(&normalize_source(task_id)) {
+                self.record_task_read(task_id);
+            }
+        }
+    }
+
+    /// Drop any recorded read for the children a message call targets, before
+    /// the call runs. A child can finish and report while its call's result is
+    /// still being appended, and a stale read would drop that report.
+    fn clear_message_reads(&self, response: &CompletionResponse) {
+        for target in message_targets(response) {
+            self.clear_task_read(&target);
+        }
+    }
+
     /// Classify the calls the model emitted, in emission order. A call naming
     /// no registered tool is answered here and left out of the plans: the host
     /// cannot dispatch it, and the model needs the result to stop repeating it.
@@ -429,6 +469,7 @@ impl Runner {
     ) -> Result<(Vec<ToolCallPlan>, HashMap<String, String>), RunError> {
         let mut plans: Vec<ToolCallPlan> = Vec::new();
         let mut call_names: HashMap<String, String> = HashMap::new();
+        self.clear_message_reads(response);
         for item in &response.output {
             let OutputItem::ToolCall { id, name, input } = item else {
                 continue;
@@ -472,11 +513,14 @@ impl Runner {
     }
 
     /// Fold one batch of tool outcomes into the session tallies: the tool
-    /// counts behind /context and the observability log. Called by the turn
-    /// that dispatched the calls and by the resume that released them, so the
-    /// counts cover every call that ran, whichever path released it.
+    /// counts behind /context and the observability log, plus a recorded read
+    /// for each finished task so its completion is not injected again. Called
+    /// by the turn that dispatched the calls and by the resume that released
+    /// them, so the counts cover every call that ran, whichever path released
+    /// it.
     pub(crate) fn fold_tool_outcomes(
         &self,
+        targets: &HashSet<String>,
         results: &[(String, Value)],
         call_names: &HashMap<String, String>,
     ) {
@@ -485,7 +529,42 @@ impl Runner {
             g.record_tool_batch(&counts);
         }
         obs_wire::record_tool_outcomes(&self.observability, results, call_names);
+        self.record_task_reads(targets, results, call_names);
     }
+}
+
+/// Sources a message call targets, normalized so a numbered reference and a
+/// child session id compare in one form.
+fn message_targets(response: &CompletionResponse) -> HashSet<String> {
+    response
+        .output
+        .iter()
+        .filter_map(|item| match item {
+            OutputItem::ToolCall { name, input, .. } if name == "send_message" => input
+                .get("to")
+                .and_then(Value::as_str)
+                .map(normalize_source),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sources a message call targets, given the call table a fold carries.
+pub(crate) fn message_targets_from_calls(
+    call_names: &HashMap<String, String>,
+    call_inputs: &HashMap<String, Value>,
+) -> HashSet<String> {
+    call_names
+        .iter()
+        .filter(|(_, name)| name.as_str() == "send_message")
+        .filter_map(|(call_id, _)| {
+            call_inputs
+                .get(call_id)
+                .and_then(|input| input.get("to"))
+                .and_then(Value::as_str)
+                .map(normalize_source)
+        })
+        .collect()
 }
 
 /// Every call the model emitted, in order, with the tool name and input it gave.

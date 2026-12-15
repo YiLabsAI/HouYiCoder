@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::fallback::FallbackToolOutcome;
 use crate::agent::memory::failure_recall::FailureSignal;
-use crate::agent::turn::resolve::resolved_input;
+use crate::agent::turn::resolve::{message_targets_from_calls, resolved_input};
 use crate::agent::turn::withhold::{self, CheckAction, CheckPlan, EditOutcome};
 use crate::agent::{ApprovalDecision, ApprovalRequest, RunError, Runner};
 use crate::observability::tool_failure_reason;
@@ -63,7 +63,8 @@ impl Runner {
         }
         // Folded once, after every response is completed, so a call released
         // here counts like one the live turn dispatched.
-        self.fold_tool_outcomes(&completed.results, &completed.call_names);
+        let targets = message_targets_from_calls(&completed.call_names, &completed.call_inputs);
+        self.fold_tool_outcomes(&targets, &completed.results, &completed.call_names);
         let failures: Vec<FailureSignal> = completed
             .results
             .iter()

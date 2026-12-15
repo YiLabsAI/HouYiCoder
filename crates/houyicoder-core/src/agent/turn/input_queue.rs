@@ -51,6 +51,11 @@ pub(crate) struct NotificationQueue {
     /// every enqueue, so an entry keeps a distinct id even if the queue is
     /// fully drained and refilled between two drains.
     pub(crate) next_id: u64,
+    /// Sources whose completion a tool result already showed. A matching
+    /// queued notification is removed when the read is recorded, and a
+    /// matching enqueue is dropped, so a completion read by a tool is not
+    /// injected again. Bounded so an unused entry ages out.
+    pub(crate) read_sources: VecDeque<String>,
 }
 
 impl NotificationQueue {
@@ -68,6 +73,31 @@ impl NotificationQueue {
     fn waking(&self) -> u32 {
         self.items.iter().filter(|item| item.wakes).count() as u32
     }
+
+    /// Record that a source's completion was already read. A later enqueue
+    /// for it is dropped and a queued one is removed. The record is a set, so
+    /// repeated reads of one source keep a single entry. Bounded so an old
+    /// entry ages out.
+    fn record_read(&mut self, normalized: String) {
+        if self.read_sources.contains(&normalized) {
+            return;
+        }
+        if self.read_sources.len() >= READ_SOURCE_CAP {
+            self.read_sources.pop_front();
+        }
+        self.read_sources.push_back(normalized);
+    }
+
+    /// Consume the recorded read for the source, returning whether one was
+    /// present. One read suppresses one notification.
+    fn take_read(&mut self, normalized: &str) -> bool {
+        if let Some(pos) = self.read_sources.iter().position(|s| s == normalized) {
+            self.read_sources.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 impl InputQueue {
@@ -75,6 +105,27 @@ impl InputQueue {
         Self {
             pending: Mutex::new(VecDeque::new()),
         }
+    }
+}
+
+/// How many read sources to keep before the oldest ages out. A read that is
+/// this stale no longer refers to anything a later enqueue would carry.
+const READ_SOURCE_CAP: usize = 256;
+
+/// Normalize a background task reference to one key so a task named one way
+/// in a tool result matches the notification named another way. A numeric id
+/// with an optional hash or task prefix maps to task-N; anything else, a child
+/// session UUID in practice, is already unique and passes through.
+pub(crate) fn normalize_source(source: &str) -> String {
+    let trimmed = source.trim();
+    let digits = trimmed
+        .strip_prefix('#')
+        .or_else(|| trimmed.strip_prefix("task-"))
+        .unwrap_or(trimmed);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        format!("task-{digits}")
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -130,6 +181,9 @@ impl Runner {
                 .queued_notifications
                 .lock()
                 .expect("queued_notifications lock");
+            if q.take_read(&normalize_source(&source_id)) {
+                return;
+            }
             let id = q.next_id;
             q.next_id = q.next_id.wrapping_add(1);
             q.transition(|items| {
@@ -144,6 +198,45 @@ impl Runner {
             })
         };
         self.publish_notification_count(generation, count);
+    }
+
+    /// Record that a tool result already showed a source's completion. A
+    /// matching queued notification is removed now, or a later enqueue for it
+    /// is dropped, so a read completion is not injected again.
+    pub(crate) fn record_task_read(&self, source_id: &str) {
+        let normalized = normalize_source(source_id);
+        let removed = {
+            let mut q = self
+                .queued_notifications
+                .lock()
+                .expect("queued_notifications lock");
+            if let Some(pos) = q
+                .items
+                .iter()
+                .position(|item| normalize_source(&item.source_id) == normalized)
+            {
+                Some(q.transition(|items| {
+                    items.remove(pos);
+                }))
+            } else {
+                q.record_read(normalized);
+                None
+            }
+        };
+        if let Some((generation, count)) = removed {
+            self.publish_notification_count(generation, count);
+        }
+    }
+
+    /// Drop any recorded read for a source that is starting a fresh run, so
+    /// its next completion is never swallowed by a read from the last run.
+    pub(crate) fn clear_task_read(&self, source_id: &str) {
+        let normalized = normalize_source(source_id);
+        let mut q = self
+            .queued_notifications
+            .lock()
+            .expect("queued_notifications lock");
+        q.read_sources.retain(|s| s != &normalized);
     }
 
     /// Emit the authoritative queued-notification level.

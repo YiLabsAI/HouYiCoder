@@ -361,3 +361,98 @@ fn test_finalize_keeps_failed_input() {
         "a completed run clears the input"
     );
 }
+
+#[test]
+fn test_normalize_source_variants() {
+    assert_eq!(super::normalize_source("#117"), "task-117");
+    assert_eq!(super::normalize_source("task-117"), "task-117");
+    assert_eq!(super::normalize_source("117"), "task-117");
+    let uuid = "8f14e45f-ceea-467f-a1a1-000000000000";
+    assert_eq!(super::normalize_source(uuid), uuid);
+}
+
+/// A completion the model already read must not stay queued for the next turn.
+#[test]
+fn test_read_removes_queued() {
+    let runner = bare_runner();
+    runner.enqueue_notification(
+        "task-7".into(),
+        NotificationTopic::Task,
+        "done".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 1);
+    runner.record_task_read("#7");
+    assert_eq!(runner.queued_notification_count(), 0);
+}
+
+/// A read that arrives before the notification still drops the later enqueue.
+#[test]
+fn test_late_enqueue_dropped() {
+    let runner = bare_runner();
+    runner.record_task_read("117");
+    runner.enqueue_notification(
+        "task-117".into(),
+        NotificationTopic::Task,
+        "done".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 0);
+}
+
+/// A restarted task clears its read record, so its next completion still
+/// arrives.
+#[test]
+fn test_restart_keeps_later() {
+    let runner = bare_runner();
+    runner.record_task_read("#9");
+    runner.clear_task_read("task-9");
+    runner.enqueue_notification(
+        "task-9".into(),
+        NotificationTopic::Task,
+        "again".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 1);
+}
+
+/// Recorded reads are bounded, so the oldest ages out and stops suppressing.
+#[test]
+fn test_read_sources_age_out() {
+    let runner = bare_runner();
+    for n in 0..super::READ_SOURCE_CAP + 1 {
+        runner.record_task_read(&format!("{n}"));
+    }
+    runner.enqueue_notification(
+        "task-0".into(),
+        NotificationTopic::Task,
+        "done".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 1);
+    runner.enqueue_notification(
+        format!("task-{}", super::READ_SOURCE_CAP),
+        NotificationTopic::Task,
+        "done".into(),
+        None,
+    );
+    assert_eq!(runner.queued_notification_count(), 1);
+}
+
+/// A repeated read of one source keeps a single record, so two completions of
+/// that source still leave one in the queue.
+#[test]
+fn test_repeat_read_keeps_one() {
+    let runner = bare_runner();
+    runner.record_task_read("task-8");
+    runner.record_task_read("#8");
+    for _ in 0..2 {
+        runner.enqueue_notification(
+            "task-8".into(),
+            NotificationTopic::Task,
+            "done".into(),
+            None,
+        );
+    }
+    assert_eq!(runner.queued_notification_count(), 1);
+}
