@@ -250,6 +250,16 @@ impl SessionLeaseStore {
         self.persist(session);
     }
 
+    /// Whether this process holds a lifecycle entry for the session. A
+    /// session the store knows only from disk is not tracked.
+    pub(crate) fn tracks(&self, session: SessionId) -> bool {
+        self.inner
+            .states
+            .lock()
+            .expect("state lock")
+            .contains_key(&session)
+    }
+
     /// Atomically check the session state and take the lease if it is free.
     /// Returns Ok(()) if the lease was taken (prior state was Detached or
     /// PendingPermission — set to Running under the same lock). Returns Err if

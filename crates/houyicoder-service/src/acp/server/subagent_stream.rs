@@ -20,6 +20,7 @@ use houyicoder_protocol::frontend::session_update::{
 
 use super::progress::ToolProgressThrottle;
 use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::broadcast::Receiver;
@@ -194,6 +195,10 @@ pub(super) struct SubagentStream {
     subagents: bool,
     /// Child ids already announced, so the thread is opened once per child.
     announced: HashSet<String>,
+    /// Card updates queued behind an announcement. A child that finishes
+    /// before its first progress still has to show its terminal card, and one
+    /// render can open the thread and queue that card together.
+    deferred: VecDeque<SessionUpdate>,
 }
 
 impl SubagentStream {
@@ -205,6 +210,7 @@ impl SubagentStream {
             completed: HashSet::new(),
             subagents,
             announced: HashSet::new(),
+            deferred: VecDeque::new(),
         }
     }
 
@@ -251,9 +257,15 @@ impl SubagentStream {
         // an announcement, before its first card update. A client that does not
         // is never sent one.
         if self.subagents && self.announced.insert(status.child_session_id.clone()) {
+            self.deferred.push_back(status.to_update());
             return Some(status.to_announcement());
         }
         Some(status.to_update())
+    }
+
+    /// One card update queued behind an announcement, if any.
+    pub(super) fn next_deferred(&mut self) -> Option<SessionUpdate> {
+        self.deferred.pop_front()
     }
 
     /// Forget the throttle windows and the terminal calls, so a new turn starts
@@ -262,6 +274,7 @@ impl SubagentStream {
         self.throttle.reset();
         self.completed.clear();
         self.announced.clear();
+        self.deferred.clear();
     }
 }
 
@@ -294,6 +307,9 @@ impl SubagentFeed {
     /// gap rather than ending the watch.
     pub(super) async fn next_update(&mut self) -> Option<SessionUpdate> {
         loop {
+            if let Some(update) = self.stream.next_deferred() {
+                return Some(update);
+            }
             let message = tokio::select! {
                 msg = self.progress.recv() => msg,
                 msg = self.completed.recv() => msg,

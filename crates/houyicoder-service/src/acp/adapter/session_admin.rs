@@ -18,6 +18,9 @@ use houyicoder_protocol::acp_wire::{
 };
 use serde::de::DeserializeOwned;
 
+use crate::lifecycle::Lifecycle;
+use crate::lifecycle::LifecycleState;
+
 use super::AcpAdapter;
 
 /// How many sessions one list page holds before the client must pass the
@@ -128,6 +131,8 @@ impl AcpAdapter {
     }
 
     /// Delete one stored session: drop its descriptor and remove its directory.
+    /// A session this process is running or holding an unanswered ask for is
+    /// refused, so a delete cannot pull the store out from under a live turn.
     /// The directory removal is best effort, so a store already missing the
     /// directory still reports the delete as done.
     pub(crate) fn handle_delete_session(&self, req: &AcpRequest) -> AcpResponse {
@@ -144,6 +149,20 @@ impl AcpAdapter {
                 "bad session id",
             );
         };
+        if self.store.tracks(sid)
+            && matches!(
+                self.store.state(sid),
+                LifecycleState::Startup
+                    | LifecycleState::Running
+                    | LifecycleState::PendingPermission
+            )
+        {
+            return AcpResponse::err(
+                req.id.clone(),
+                AcpErrorCode::InvalidRequest,
+                "session is live: close it before deleting",
+            );
+        }
         catalog.store.delete_descriptor(sid);
         let dir = session_dir(&catalog.sessions_root, sid);
         // Best effort: a store already missing the directory still counts as

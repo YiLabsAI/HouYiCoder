@@ -393,3 +393,27 @@ fn test_subagent_silent_when_undeclared() {
         );
     }
 }
+
+/// A child that finishes before its first progress still shows its card: the
+/// announcement opens the thread and the terminal update follows from the
+/// queue instead of being dropped with the one message that carried it.
+#[test]
+fn test_fast_child_gets_card() {
+    let mut stream = SubagentStream::new(true);
+    let done = BusMessage::Completed {
+        child: child("s1", "explore", "job", "call_a"),
+        status: CompletionStatus::Completed,
+        summary: "found it".to_string(),
+    };
+    let first = stream.render(done, Instant::now()).expect("renders");
+    assert!(
+        matches!(first, SessionUpdate::SubagentUpdate(_)),
+        "the thread opens before any card"
+    );
+    let card = stream.next_deferred().expect("the terminal card follows");
+    assert_eq!(update_status(&card), ToolCallStatus::Completed);
+    assert!(
+        stream.next_deferred().is_none(),
+        "the queue is drained once"
+    );
+}

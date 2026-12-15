@@ -913,3 +913,38 @@ fn test_reclaim_prompted_keeps() {
         "a prompted session keeps its history"
     );
 }
+
+/// A session the process is running is not deletable: the store must survive
+/// under a live turn. Once the lifecycle releases it, the same delete lands.
+#[test]
+fn test_delete_refuses_live_session() {
+    let root = unique_root("delete-live");
+    let sid = SessionId::new();
+    write_session(&root, sid, "/ws/a", None);
+    let dir = session_dir(&root, sid);
+    let leases = SessionLeaseStore::new();
+    leases.try_take_lease(sid).expect("lease taken");
+    let catalog = Arc::new(SessionCatalog::from_root(root.clone()));
+    let adapter =
+        AcpAdapter::new(AcpxCapabilities::default(), 1, leases.clone()).with_catalog(catalog);
+
+    let live = block_on(adapter.handle(&request(
+        "session/delete",
+        1,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    assert!(
+        matches!(live, AcpResponse::Error { .. }),
+        "a live session is refused"
+    );
+    assert!(dir.is_dir(), "the session directory survives the refusal");
+
+    leases.set_state(sid, LifecycleState::Detached);
+    let released = block_on(adapter.handle(&request(
+        "session/delete",
+        2,
+        serde_json::json!({ "sessionId": sid.to_string() }),
+    )));
+    ok_result(released);
+    assert!(!dir.exists(), "the released session is removed");
+}
