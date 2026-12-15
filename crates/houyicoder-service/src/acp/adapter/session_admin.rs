@@ -195,43 +195,43 @@ impl AcpAdapter {
                 "session is live: close it before deleting",
             );
         }
-        // A session this process does not track can still be open: the lease
-        // store only knows sessions this connection opened, while another
-        // process (a second agent, an attached client) may hold the session
-        // lock and be mid-write. Removing the directory under it would pull
-        // the writer's log and descriptor out. The lock is the one record both
-        // processes share, so the delete is only done while holding it.
+        // A session this process does not track can still be open: the
+        // in-memory store only knows sessions this process opened, while
+        // another process (a second agent, an attached client) may hold the
+        // session lock and be mid-write. Removing the directory under it would
+        // pull the writer's log and descriptor out. The lock is the one record
+        // both processes share, so the delete is only done while holding it.
         let dir = session_dir(&catalog.sessions_root, sid);
-        let held = if dir.is_dir() {
-            match try_session_lock(&catalog.sessions_root, sid) {
-                SessionLockOutcome::Acquired(guard) => Some(guard),
-                SessionLockOutcome::Held => {
-                    return AcpResponse::err(
-                        req.id.clone(),
-                        AcpErrorCode::InvalidRequest,
-                        "session is open: close it before deleting",
-                    );
-                }
-                // Fail-closed: an unreadable lock is never assumed free. The
-                // message names the file so a person can repair or remove it.
-                SessionLockOutcome::Unreadable => {
-                    return AcpResponse::err(
-                        req.id.clone(),
-                        AcpErrorCode::InvalidRequest,
-                        format!(
-                            "session lock {} cannot be checked: refusing to delete",
-                            dir.join(LOCK_FILE).display()
-                        ),
-                    );
-                }
+        let held = match try_session_lock(&catalog.sessions_root, sid) {
+            SessionLockOutcome::Acquired(guard) => Some(guard),
+            SessionLockOutcome::Held => {
+                return AcpResponse::err(
+                    req.id.clone(),
+                    AcpErrorCode::InvalidRequest,
+                    "session is open: close it before deleting",
+                );
             }
-        } else {
-            None
+            // Nothing is left to hold: the directory is already gone, either
+            // before this call or after another delete removed it. The
+            // descriptor store treats the delete as done either way.
+            SessionLockOutcome::Absent => None,
+            // Fail-closed: an unreadable lock is never assumed free. The
+            // message names the file so a person can repair or remove it.
+            SessionLockOutcome::Unreadable => {
+                return AcpResponse::err(
+                    req.id.clone(),
+                    AcpErrorCode::InvalidRequest,
+                    format!(
+                        "session lock {} cannot be checked: refusing to delete",
+                        dir.join(LOCK_FILE).display()
+                    ),
+                );
+            }
         };
         // The descriptor store removes the session directory under its own
         // write lock, so the guard here covers the holders present when it was
-        // taken; a process that opens the session after that removal takes a
-        // fresh lock file and is not covered.
+        // taken. A process that opens the session after that removal creates a
+        // new lock file and is not covered.
         catalog.store.delete_descriptor(sid);
         drop(held);
         AcpResponse::ok(req.id.clone(), serde_json::json!({}))

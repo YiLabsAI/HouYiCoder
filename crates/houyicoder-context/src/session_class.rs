@@ -438,14 +438,18 @@ pub fn session_lock_state(sessions_root: &Path, sid: SessionId) -> SessionLockSt
 }
 
 /// What an attempt to take a session's lock for an operation that must not
-/// race a live session, such as removing its directory, finds. The names
-/// mirror SessionLockState; the acquired case returns the guard that keeps
-/// the lock.
+/// race a live session, such as removing its directory, finds. Held and
+/// Unreadable match the probe's states; Acquired is what that probe reports
+/// as Free, with the guard that keeps the lock. A missing directory reads as
+/// Absent here and as Free from the probe.
 pub enum SessionLockOutcome {
     /// The lock is held here. Keep the value until the operation ends.
     Acquired(SessionLockGuard),
     /// Another holder owns the lock.
     Held,
+    /// The session directory is gone, so there is no lock to take. A delete
+    /// that races another delete ends here instead of reporting an error.
+    Absent,
     /// The lock could not be opened or locked for a reason other than
     /// contention, so nothing can be concluded about its holder.
     Unreadable,
@@ -465,9 +469,9 @@ impl Drop for SessionLockGuard {
 /// Take a session's lock for an operation that must not race a writer. The
 /// caller holds the returned guard across the operation, so a process that
 /// already holds the session contends on the same lock and is turned away.
-/// Opening the session after the removal unlinks this lock file takes a fresh
-/// one, so the guard covers the holders present when it was taken, not later
-/// arrivals.
+/// Once the operation unlinks this lock file, a process that opens the
+/// session afterwards creates a new one, so the guard covers the holders
+/// present when it was taken, not later arrivals.
 ///
 /// Unlike session_lock_state, this creates the file, because the operation it
 /// guards needs the reservation rather than a reading.
@@ -479,6 +483,7 @@ pub fn try_session_lock(sessions_root: &Path, sid: SessionId) -> SessionLockOutc
             Err(TryLockError::WouldBlock) => SessionLockOutcome::Held,
             Err(TryLockError::Error(_)) => SessionLockOutcome::Unreadable,
         },
+        Err(e) if e.kind() == ErrorKind::NotFound => SessionLockOutcome::Absent,
         Err(_) => SessionLockOutcome::Unreadable,
     }
 }

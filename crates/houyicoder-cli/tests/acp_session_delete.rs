@@ -1,5 +1,5 @@
 //! A session the connection is still hosting cannot be deleted out from under
-//! it: the delete is refused while the session is live and lands after the
+//! it: the delete is refused while the session is live and succeeds after the
 //! client closes it.
 
 mod common;

@@ -600,3 +600,14 @@ fn test_lock_guard_holds_lock() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn test_lock_absent_without_dir() {
+    let root = temp_root("lock-absent");
+    let sid = SessionId::new();
+    let outcome = try_session_lock(&root, sid);
+    assert!(
+        matches!(outcome, SessionLockOutcome::Absent),
+        "a missing session directory reads as absent, not as an unreadable lock"
+    );
+}

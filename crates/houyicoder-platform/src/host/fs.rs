@@ -38,7 +38,8 @@ pub const OWNER_ONLY_FILE_MODE: u32 = 0o600;
 
 /// Restrict an existing file to its owner. A file an earlier build left wider
 /// stays wider until this runs, so a caller that opens a long-lived file calls
-/// it on every open rather than only on creation.
+/// it on every open rather than only on creation. On a host without file modes
+/// this does nothing, like set_creation_mode.
 pub fn tighten_owner_only(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
