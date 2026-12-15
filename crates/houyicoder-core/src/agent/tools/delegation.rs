@@ -256,6 +256,12 @@ fn spawn_failure_msg(f: SpawnFailure) -> String {
         SpawnFailure::ConcurrencySaturated => {
             "agent: spawn rejected: concurrent-spawn cap saturated, retry next turn".into()
         }
+        SpawnFailure::SharedTreeWriter => {
+            "agent: spawn rejected: this child can write into the shared tree, so it cannot run \
+             in the background; start it without run_in_background, or pass isolation worktree \
+             on this call so its edits stay separate"
+                .into()
+        }
         SpawnFailure::ShuttingDown => {
             "agent: spawn rejected: the session host is shutting down".into()
         }

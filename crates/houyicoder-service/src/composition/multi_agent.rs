@@ -133,6 +133,11 @@ pub struct MultiAgentRuntime {
     worktree_controller: Option<Arc<WorktreeController>>,
     bus: Option<Arc<AgentBus>>,
     gate: Arc<ConcurrencyGate>,
+    /// The single shared-tree write slot. It is not reentrant, so a writer
+    /// that spawned another writer would wait on the parent holding the
+    /// slot; the rule that a child never spawns a child keeps that
+    /// unreachable.
+    shared_tree_gate: Arc<ConcurrencyGate>,
     children: Arc<Mutex<HashMap<String, ChildEntry>>>,
     running: Arc<Mutex<RunningChildren>>,
     descriptor_store: Option<Arc<dyn SessionDescriptorStore>>,
@@ -181,6 +186,11 @@ impl MultiAgentRuntime {
                 ConcurrencyGate::DEFAULT_CAP,
                 ConcurrencyGate::DEFAULT_QUEUE_CAP,
             )),
+            // One writer at a time in the parent's tree; the queue lets a
+            // second foreground writer wait its turn instead of failing. The
+            // child cap bounds the waiters, so the queue never fills and a
+            // writer is never refused for waiting.
+            shared_tree_gate: Arc::new(ConcurrencyGate::new(1, ConcurrencyGate::DEFAULT_CAP)),
             children: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(RunningChildren::default())),
             descriptor_store: deps.descriptor_store,

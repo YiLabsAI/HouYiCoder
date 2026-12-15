@@ -64,6 +64,7 @@ fn req_at_depth(
         isolation: IsolationMode::None,
         worktree_controller: None,
         run_mode: ChildRunMode::Foreground,
+        writes_shared_tree: false,
         child_cancel: CancellationToken::new(),
         bus: None,
         descriptor_store: None,

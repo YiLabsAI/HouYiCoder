@@ -27,7 +27,6 @@ use houyicoder_core::agent::{RunError, RunResult, Runner};
 use houyicoder_protocol::frontend::completion::CompletionStatus;
 use houyicoder_protocol::llm::Usage;
 use tokio::sync::Notify;
-use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::oneshot::{Sender, channel};
 use tokio::task::JoinHandle;
 
@@ -631,7 +630,10 @@ pub(super) async fn run_foreground_spawn(
     };
     let link = ParentCancelLink::new(cancel, acquired.close.clone());
     let running = Arc::clone(&this.running);
-    let wait_budget = if this.delegation_wait_ms > 0 {
+    // A writer is never detached: the background handover exists to stop
+    // waiting, and a writer nobody waits on could race the next turn's edits.
+    // So it waits out its whole run instead of a wait budget.
+    let wait_budget = if this.delegation_wait_ms > 0 && !request.writes_shared_tree {
         Some(Duration::from_millis(this.delegation_wait_ms))
     } else {
         None

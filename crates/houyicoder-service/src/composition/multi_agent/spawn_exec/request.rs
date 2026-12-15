@@ -169,6 +169,13 @@ pub(super) fn build_spawn_request(
         })?),
         None => None,
     };
+    // A child defined as read only never touches the tree, so it needs no
+    // write slot; a writer outside a worktree shares the parent's tree, and
+    // the runtime serializes those through one slot.
+    let writes_shared_tree = !def.read_only && matches!(spec.isolation, IsolationMode::None);
+    if writes_shared_tree && matches!(spec.mode, ChildRunMode::Background) {
+        return Err(SpawnFailure::SharedTreeWriter);
+    }
     Ok(SpawnRequest {
         parent_sid,
         parent_store: this.store.clone(),
@@ -183,6 +190,7 @@ pub(super) fn build_spawn_request(
         isolation: spec.isolation,
         worktree_controller: this.worktree_controller.clone(),
         run_mode: spec.mode,
+        writes_shared_tree,
         child_cancel: spec.cancel,
         bus: this.bus.clone(),
         descriptor_store: this.descriptor_store.clone(),
@@ -203,6 +211,7 @@ pub(super) fn map_spawn_err(e: SpawnError) -> SpawnFailure {
         SpawnError::BudgetExceeded => SpawnFailure::BudgetExceeded,
         SpawnError::CapabilityDenied => SpawnFailure::CapabilityDenied,
         SpawnError::SpawnRecursive => SpawnFailure::Recursive,
+        SpawnError::SharedTreeWriter => SpawnFailure::SharedTreeWriter,
         SpawnError::BoundaryWriteFailed => SpawnFailure::BoundaryWriteFailed,
         SpawnError::WorktreeFenceNarrowFail => SpawnFailure::FenceFail,
         SpawnError::InvalidResumeTarget { reason } => SpawnFailure::InvalidResumeTarget { reason },

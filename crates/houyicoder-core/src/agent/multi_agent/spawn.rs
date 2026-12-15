@@ -192,6 +192,11 @@ pub struct SpawnRequest {
     pub worktree_controller: Option<Arc<WorktreeController>>,
     /// Whether the child blocks the parent or continues independently.
     pub run_mode: ChildRunMode,
+    /// Whether this child may write into the parent's own tree. The runtime
+    /// serializes these children through one shared-tree write slot so two
+    /// foreground writers cannot interleave edits, and refuses them in the
+    /// background where no caller is watching the tree.
+    pub writes_shared_tree: bool,
     /// The child's lifecycle cancel token, minted by the caller before spawn
     /// and stored on the child handle verbatim. A foreground caller passes a
     /// linked clone of the parent token (a parent abort reaches the child); a
@@ -259,6 +264,10 @@ pub enum SpawnError {
     BudgetExceeded,
     CapabilityDenied,
     SpawnRecursive,
+    /// The child would write into the caller's own tree while detached, where
+    /// no caller watches its edits. Only the service layer can build a spawn
+    /// whose mode and writer flag disagree, and it refuses that request first.
+    SharedTreeWriter,
     /// A durable delegation boundary could not be written: the child's own
     /// record, the parent's spawn record, or the parent's return record. The
     /// first two refuse the spawn rather than recording a delegation nothing

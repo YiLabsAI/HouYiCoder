@@ -249,6 +249,11 @@ pub enum SpawnFailure {
     /// Distinct from BudgetExceeded (an economic refusal): this is a
     /// scheduling refusal, not a token-budget refusal.
     ConcurrencySaturated,
+    /// A writer in the shared tree cannot run in the background: no caller
+    /// sees its edits as they reach the tree, so it can race the parent and
+    /// other children without anyone noticing the conflict. Refuse it so the
+    /// model either starts it in the foreground or gives it a worktree.
+    SharedTreeWriter,
     /// The host is shutting down and its completion gate has closed: the
     /// child would finish outside the shutdown join, so the spawn is refused
     /// rather than creating a delegation the release would not wait for.

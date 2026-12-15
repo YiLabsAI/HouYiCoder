@@ -406,6 +406,16 @@ fn test_boundary_failure_message() {
     );
 }
 
+/// A shared-tree writer refused in the background is told the tree, not the
+/// tool: the fix is to run it in the foreground or give it a worktree.
+#[test]
+fn test_shared_tree_refusal_message() {
+    let msg = spawn_failure_msg(SpawnFailure::SharedTreeWriter);
+    assert!(msg.contains("shared tree"), "{msg}");
+    assert!(msg.contains("run_in_background"), "{msg}");
+    assert!(msg.contains("isolation worktree"), "{msg}");
+}
+
 /// An external child failure names the reason, so the model can retry with a
 /// fix or fall back to an in-process child.
 #[test]

@@ -12,6 +12,29 @@ use super::ceiling::{
 };
 use super::handover::CompletionRouteCell;
 use super::*;
+use tokio::sync::OwnedSemaphorePermit;
+
+/// Take the shared-tree write slot for a writer child. A saturated wait pool
+/// refuses the spawn instead of running a second writer in the same tree. The
+/// wait also ends on the child's cancel token, which fires on a parent turn
+/// cancel as well as on shutdown, so a writer queued behind another does not
+/// outlive the turn or the host that stopped it.
+async fn shared_tree_slot(
+    runtime: &MultiAgentRuntime,
+    request: &SpawnRequest,
+) -> Result<Option<OwnedSemaphorePermit>, SpawnFailure> {
+    if !request.writes_shared_tree {
+        return Ok(None);
+    }
+    tokio::select! {
+        biased;
+        _ = request.child_cancel.cancelled() => Err(SpawnFailure::ShuttingDown),
+        acquired = runtime.shared_tree_gate.acquire() => match acquired {
+            AcquireResult::Acquired(permit) => Ok(Some(permit)),
+            AcquireResult::Rejected => Err(SpawnFailure::ConcurrencySaturated),
+        },
+    }
+}
 
 /// Everything one child's run is built from.
 ///
@@ -84,6 +107,13 @@ impl ChildExecution {
             // long as the first is still driving it.
             let _reservation = reservation;
             let _slot_guard = ChildSlotGuard::new(running, slot);
+            // A background writer is refused when the request is built, so
+            // this task never runs one. A refusal here is reported through
+            // the started channel rather than asserting in a library build.
+            if request.writes_shared_tree {
+                drop(started.send(Err(SpawnError::SharedTreeWriter)));
+                return;
+            }
             // Construction is the first side effect; a refusal here is reported
             // through the started channel so the caller states the honest
             // reason rather than inventing a child.
@@ -179,6 +209,9 @@ impl ChildExecution {
             .unwrap_or_default()
             .to_string();
         let task = request.prompt.clone();
+        // A writer is never handed to the background, so it registers no
+        // handover handle: detaching it would leave its edits unwatched.
+        let hands_over = !request.writes_shared_tree;
         let idle_timeout = DEFAULT_IDLE_TIMEOUT;
         let max_wall_clock = effective_wall_clock(request.timeout_secs, runtime.wall_clock_floor());
         tokio::spawn(async move {
@@ -186,6 +219,9 @@ impl ChildExecution {
             let _permit = permit;
             let _reservation = reservation;
             let _slot_guard = ChildSlotGuard::new(running, slot);
+            // One writer per tree: a second writer waits here until the first
+            // child finishes, and the slot rides this task to its end.
+            let _shared_write = shared_tree_slot(&runtime, &request).await?;
             let handle = spawn_child(request).await.map_err(map_spawn_err)?;
             let child_sid = handle.session;
             let child_str = child_sid.to_string();
@@ -211,7 +247,7 @@ impl ChildExecution {
                 &handle,
                 &child_str,
                 child.clone(),
-                Some(&handover),
+                hands_over.then_some(&handover),
             );
             drop(started.send((child_str.clone(), Arc::clone(&handle.completion_route))));
             // SubagentStart fires at the durable spawn boundary: the child
