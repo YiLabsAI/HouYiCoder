@@ -16,6 +16,11 @@ use std::time::Duration;
 #[derive(Default)]
 pub(crate) struct UserTurn {
     calls: u32,
+    /// Signature of the previous tool step, to detect a model that repeats
+    /// one identical call batch. None before any tool step this turn.
+    repeat_sig: Option<Vec<(String, String)>>,
+    /// How many consecutive steps have emitted exactly repeat_sig.
+    repeat_run: u32,
     /// The turn's drive legs added up. None until a leg of this turn ends, so
     /// a turn nobody measured reports no duration rather than a claimed zero.
     worked: Option<Duration>,
@@ -60,6 +65,25 @@ impl UserTurn {
         self.calls
     }
 
+    /// Record this step's tool-call signature and return how many consecutive
+    /// steps have emitted exactly it. The first step and any changed signature
+    /// reset the run to one, and a step with no tool calls clears it, so only
+    /// an unbroken identical run grows.
+    pub(crate) fn note_calls(&mut self, sig: Vec<(String, String)>) -> u32 {
+        if sig.is_empty() {
+            self.repeat_sig = None;
+            self.repeat_run = 0;
+            return 0;
+        }
+        if self.repeat_sig.as_deref() == Some(sig.as_slice()) {
+            self.repeat_run += 1;
+        } else {
+            self.repeat_sig = Some(sig);
+            self.repeat_run = 1;
+        }
+        self.repeat_run
+    }
+
     /// Start a fresh turn: no calls spent, no work measured, not wrapping up.
     pub(crate) fn begin(&mut self) {
         self.calls = 0;
@@ -72,6 +96,8 @@ impl UserTurn {
         self.wrap_up_notice = None;
         self.wrap_up_event_id = None;
         self.silent_window = false;
+        self.repeat_sig = None;
+        self.repeat_run = 0;
     }
 
     /// Allow the turn's first model call to end silently: the turn was opened

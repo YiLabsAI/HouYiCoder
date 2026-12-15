@@ -142,6 +142,14 @@ pub enum RunError {
     /// it writes anything, because it would otherwise replace the cancel slot
     /// of the call in flight and make that call unstoppable.
     Busy,
+    /// The model emitted the same tool-call batch on consecutive steps with
+    /// no new input between them, a runaway loop that would bill the provider
+    /// without new information. The run stops after the offending batch has
+    /// executed, so the log stays consistent and the session is resumable.
+    RepeatedToolCall {
+        tool: String,
+        repeats: u32,
+    },
 }
 
 impl Display for RunError {
@@ -176,6 +184,10 @@ impl Display for RunError {
                 )
             }
             Self::Busy => write!(f, "another run is already in progress on this session"),
+            Self::RepeatedToolCall { tool, repeats } => write!(
+                f,
+                "stopped: the same {tool} call repeated {repeats} times in a row without new input"
+            ),
         }
     }
 }

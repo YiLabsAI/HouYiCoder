@@ -703,18 +703,21 @@ async fn test_clear_drops_prior_messages() {
 /// not a thrown error.
 #[tokio::test]
 async fn test_run_max_turns_reached() {
-    // Always returns a tool call → never final → graceful MaxTurnsReached.
-    let resp = CompletionResponse {
-        output: vec![OutputItem::ToolCall {
-            id: "c1".into(),
-            name: "echo".into(),
-            input: serde_json::json!({}),
-        }],
-        usage: Usage::default(),
-        model: "test".into(),
-        finish_reason: None,
-    };
-    let p = Arc::new(FakeProvider::new(vec![resp]));
+    // Each turn emits a distinct call, so the repeat breaker stays quiet and
+    // the run reaches the turn cap instead of tripping the loop guard.
+    let responses: Vec<CompletionResponse> = (0..5)
+        .map(|n| CompletionResponse {
+            output: vec![OutputItem::ToolCall {
+                id: format!("c{n}"),
+                name: "echo".into(),
+                input: serde_json::json!({ "n": n }),
+            }],
+            usage: Usage::default(),
+            model: "test".into(),
+            finish_reason: None,
+        })
+        .collect();
+    let p = Arc::new(FakeProvider::new(responses));
     let mut tools = ToolRegistry::new();
     tools.register(Arc::new(StubTool::new("echo")));
     let runner = runner_with(p, tools);
@@ -732,5 +735,31 @@ async fn test_run_max_turns_reached() {
         result.usage.input_tokens > 0,
         "omitted usage falls back to the estimated count: {:#?}",
         result.usage
+    );
+}
+
+/// A model that repeats one identical tool call is stopped by the loop breaker
+/// with a clear cause, rather than billing every provider call up to the cap.
+#[tokio::test]
+async fn test_run_repeat_call_stops() {
+    let resp = CompletionResponse {
+        output: vec![OutputItem::ToolCall {
+            id: "c1".into(),
+            name: "echo".into(),
+            input: serde_json::json!({}),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    };
+    let p = Arc::new(FakeProvider::new(vec![resp]));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(StubTool::new("echo")));
+    let runner = runner_with(p, tools);
+    let session = SessionId::new();
+    let err = runner.run(session, "hi".into()).await.unwrap_err();
+    assert!(
+        matches!(err, RunError::RepeatedToolCall { repeats, .. } if repeats == 5),
+        "expected the loop breaker at five repeats, got {err:?}"
     );
 }

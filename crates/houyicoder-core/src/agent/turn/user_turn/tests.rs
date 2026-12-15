@@ -62,3 +62,22 @@ fn test_reasoning_sums_across_steps() {
     turn.begin();
     assert_eq!(turn.take_reasoning(), None, "a new turn starts unmeasured");
 }
+
+/// Consecutive identical call steps grow the run and any change resets it, so
+/// only a model that repeats one call reaches the breaker limit.
+#[test]
+fn test_repeat_calls_track() {
+    let mut turn = UserTurn::default();
+    let call = vec![("bash".to_string(), "{\"command\":\"ls\"}".to_string())];
+    assert_eq!(turn.note_calls(call.clone()), 1);
+    assert_eq!(turn.note_calls(call.clone()), 2);
+    assert_eq!(turn.note_calls(call.clone()), 3);
+    let other = vec![("bash".to_string(), "{\"command\":\"pwd\"}".to_string())];
+    assert_eq!(turn.note_calls(other), 1, "a different call resets the run");
+    assert_eq!(
+        turn.note_calls(Vec::new()),
+        0,
+        "a no-call step clears the run"
+    );
+    assert_eq!(turn.note_calls(call), 1, "the run restarts after a clear");
+}

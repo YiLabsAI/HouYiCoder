@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// than stopping to report half of it, and still finite: a loop that never
 /// terminates must fail visibly, and reaching the limit returns the turn-limit
 /// outcome the terminal reports instead of hanging.
-const DEFAULT_MAX_TURNS: u32 = 1000;
+const DEFAULT_MAX_TURNS: u32 = 10_000;
 
 /// How long a shell command may hold the foreground before the host takes it
 /// over. Long enough that an ordinary build finishes in place, short enough

@@ -263,22 +263,26 @@ async fn test_max_turns_surfaces_partial() {
     // surfaces its last assistant text as the partial result, not an
     // empty summary.
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    let resp = CompletionResponse {
-        output: vec![
-            OutputItem::Text {
-                text: "halfway findings".into(),
-            },
-            OutputItem::ToolCall {
-                id: "call_1".into(),
-                name: "grep".into(),
-                input: serde_json::json!({}),
-            },
-        ],
-        usage: Usage::default(),
-        model: "test".into(),
-        finish_reason: None,
-    };
-    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(vec![resp]));
+    // Each turn emits a distinct call, so the loop breaker stays quiet and the
+    // child runs to its own turn cap, where the partial text is surfaced.
+    let responses: Vec<CompletionResponse> = (0..100)
+        .map(|n| CompletionResponse {
+            output: vec![
+                OutputItem::Text {
+                    text: "halfway findings".into(),
+                },
+                OutputItem::ToolCall {
+                    id: format!("call_{n}"),
+                    name: "grep".into(),
+                    input: serde_json::json!({ "n": n }),
+                },
+            ],
+            usage: Usage::default(),
+            model: "test".into(),
+            finish_reason: None,
+        })
+        .collect();
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::new(responses));
     let registry: Arc<dyn AgentRegistry> = Arc::new(BuiltInRegistry::from_agents(built_in_all()));
     let config = RunnerConfig {
         max_turns: 1,

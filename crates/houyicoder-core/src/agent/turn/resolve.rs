@@ -31,6 +31,10 @@ use crate::agent::turn::withhold;
 use crate::agent::{ApprovalRequest, FallbackToolOutcome, RunError, Runner, obs_wire};
 use crate::observability::tool_failure_reason;
 
+/// How many consecutive identical tool-call steps trip the loop breaker before
+/// the runner stops a model that repeats one call without new input.
+const REPEAT_LIMIT: u32 = 5;
+
 /// One tool call the model emitted this turn, with everything dispatch needs
 /// to know about it. The tool's own gate on the input and its concurrency
 /// class are read once, here: the hook gate, the approval partition, and the
@@ -375,12 +379,44 @@ impl Runner {
             return Ok(NextStep::Interruption(approvals));
         }
         if response.has_tool_calls() {
+            self.note_tool_step(response)?;
             return Ok(NextStep::RunAgain);
         }
         match extract_final_text(&response.output) {
             Some(text) => Ok(NextStep::FinalOutput(text)),
             None => Ok(NextStep::RunAgain),
         }
+    }
+
+    /// Stop a model that repeats one identical tool-call batch: record the
+    /// step's signature and, once the run reaches the limit, return the loop
+    /// breaker error. A changed batch or a final-answer step resets the run.
+    fn note_tool_step(&self, response: &CompletionResponse) -> Result<(), RunError> {
+        let sig: Vec<(String, String)> = response
+            .output
+            .iter()
+            .filter_map(|item| {
+                let OutputItem::ToolCall { name, input, .. } = item else {
+                    return None;
+                };
+                let canonical = resolved_input(self.tools.get(name).as_ref(), input);
+                Some((name.clone(), canonical.to_string()))
+            })
+            .collect();
+        let run = self
+            .user_turn
+            .lock()
+            .expect("user turn lock")
+            .note_calls(sig.clone());
+        if run >= REPEAT_LIMIT
+            && let Some((tool, _)) = sig.first()
+        {
+            return Err(RunError::RepeatedToolCall {
+                tool: tool.clone(),
+                repeats: run,
+            });
+        }
+        Ok(())
     }
 
     /// Classify the calls the model emitted, in emission order. A call naming

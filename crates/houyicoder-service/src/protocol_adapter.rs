@@ -358,6 +358,7 @@ pub(crate) fn map_run_error(e: &EngineRunError) -> RunError {
         EngineRunError::ContextOverflowBounded { .. } => "context_overflow_bounded",
         EngineRunError::ContextOverflowNoProgress => "context_overflow_no_progress",
         EngineRunError::Busy => "busy",
+        EngineRunError::RepeatedToolCall { .. } => "repeated_tool_call",
     };
     // The message branches on the inner ProviderError so the user sees an
     // actionable hint rather than only the cause sentence. Auth points at the
