@@ -10,6 +10,7 @@ use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::{
     AcpErrorCode, AcpNotification, AcpRequest, AcpRequestId, AcpResponse,
 };
+use houyicoder_protocol::acpx::SESSION_STEER;
 use houyicoder_protocol::error::ProtocolError;
 use houyicoder_protocol::frontend::QueuedInput;
 use serde_json::Value;
@@ -116,7 +117,9 @@ impl AcpServer {
         });
         match input {
             Some(input) => self.runner.enqueue_input(input),
-            None => tracing::debug!("session/inject carried no input; ignored"),
+            None => {
+                tracing::debug!(method = %notif.method, "steering frame carried no input; ignored")
+            }
         }
     }
 
@@ -161,7 +164,9 @@ impl AcpServer {
             // start a parallel run. A frame naming another session is that
             // session's steer, not this turn's, so it is ignored here instead
             // of contaminating this run with the other session's input.
-            InboundFrame::Notification(notif) if notif.method == "session/inject" => {
+            InboundFrame::Notification(notif)
+                if notif.method == "session/inject" || notif.method == SESSION_STEER =>
+            {
                 if self.notification_targets_self(notif) {
                     self.enqueue_steering(notif);
                 }

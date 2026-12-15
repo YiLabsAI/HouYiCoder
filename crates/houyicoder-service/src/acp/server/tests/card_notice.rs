@@ -1,6 +1,7 @@
 //! Card reason content, notice styling, and mid-turn config switching.
 
 use super::*;
+use houyicoder_protocol::acpx::SESSION_STEER;
 
 /// A session/set_mode arriving while a turn is live is answered in place;
 /// the turn continues without reconnecting.
@@ -282,11 +283,12 @@ async fn test_set_mode_during_permission() {
     handle.await.expect("join").expect("clean close");
 }
 
-/// User text injected with session/inject while a turn is live steers the
-/// run: it is enqueued and drained at the next turn boundary, so it reaches
-/// the model as a mid-turn input rather than starting a parallel run.
-#[tokio::test]
-async fn test_inject_steers_running_turn() {
+/// User text injected while a turn is live steers the run: it is enqueued and
+/// drained at the next turn boundary, so it reaches the model as a mid-turn
+/// input rather than starting a parallel run. Run once per accepted method:
+/// the bare session/inject form and the extension method a standard client
+/// sends, which the live branch must accept the same way.
+async fn steer_reaches_turn(method: &str) {
     let session = SessionId::new();
     let events = TurnEvents::new();
     let (runner, entered, release) = blocking_runner_live(&events);
@@ -304,7 +306,7 @@ async fn test_inject_steers_running_turn() {
     // tool. The engine drains the queue at the turn boundary before the next
     // model call and appends the text as a mid-turn input the stream reports.
     let inject = AcpNotification::new(
-        "session/inject",
+        method,
         json!({ "sessionId": session.to_string(), "text": "also cover tests" }),
     );
     send(&tx, &inject).await;
@@ -335,7 +337,79 @@ async fn test_inject_steers_running_turn() {
             break;
         }
     }
-    assert!(saw_steer, "the injected text reached the transcript");
+    assert!(
+        saw_steer,
+        "{method} reached the transcript as a mid-turn input"
+    );
+
+    drop(tx);
+    handle.await.expect("join").expect("clean close");
+}
+
+/// The bare session/inject method steers a live turn.
+#[tokio::test]
+async fn test_inject_steers_running_turn() {
+    steer_reaches_turn("session/inject").await;
+}
+
+/// The extension steering method steers a live turn too; a client that uses
+/// the namespaced form must not have its text dropped while the run is busy.
+#[tokio::test]
+async fn test_ext_steer_reaches_turn() {
+    steer_reaches_turn(SESSION_STEER).await;
+}
+
+/// A steering frame with no text carries nothing to enqueue; the run is not
+/// disturbed and no mid-turn user chunk appears beside the prompt echo.
+#[tokio::test]
+async fn test_steer_without_text_ignored() {
+    let session = SessionId::new();
+    let events = TurnEvents::new();
+    let (runner, entered, release) = blocking_runner_live(&events);
+    let stream = events.subscribe();
+    let (handle, tx, mut rx) = spawn_server_events(runner, session, Some(stream), None);
+
+    send(&tx, &prompt_request(session, 1)).await;
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("run entered the blocking tool");
+    let echo = recv(&mut rx).await;
+    assert!(echo.contains("user_message_chunk"), "prompt echo: {echo}");
+
+    let empty = AcpNotification::new(
+        "session/inject",
+        json!({ "sessionId": session.to_string() }),
+    );
+    send(&tx, &empty).await;
+    let fence = AcpRequest::new(
+        9,
+        "session/set_mode",
+        json!({ "sessionId": session.to_string(), "modeId": "manual" }),
+    );
+    send(&tx, &fence).await;
+    let mut fenced = false;
+    while !fenced {
+        let line = recv(&mut rx).await;
+        if line.contains(r#""id":9"#) {
+            fenced = true;
+        }
+    }
+    let _ = release.send(());
+
+    let mut user_chunks = 0;
+    loop {
+        let frame = recv(&mut rx).await;
+        if frame.contains("user_message_chunk") {
+            user_chunks += 1;
+        }
+        if frame.contains(r#""id":1"#) && frame.contains("stopReason") {
+            break;
+        }
+    }
+    assert_eq!(
+        user_chunks, 0,
+        "an empty steering frame adds no mid-turn chunk"
+    );
 
     drop(tx);
     handle.await.expect("join").expect("clean close");

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use futures::future::select_all;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::{AcpErrorCode, AcpNotification, AcpRequestId, AcpResponse};
+use houyicoder_protocol::acpx::SESSION_STEER;
 use houyicoder_protocol::error::ProtocolError;
 
 use super::pump::{AcpDuplexPump, InboundFrame};
@@ -196,15 +197,18 @@ impl SessionRegistry {
     }
 
     /// The one session a session-scoped notification with no id belongs to. A
-    /// client that drives a single session omits the id on a bare session/cancel
-    /// or session/inject, the way the single-session serve loop accepted it. With
-    /// two sessions live the target is ambiguous, so those frames are left
-    /// unnamed rather than guessed.
+    /// client that drives a single session omits the id on a bare session/cancel,
+    /// session/inject, or steering notification, the way the single-session
+    /// serve loop accepted it. With two sessions live the target is ambiguous,
+    /// so those frames are left unnamed rather than guessed.
     fn sole_session(&self, frame: &InboundFrame) -> Option<SessionId> {
         let InboundFrame::Notification(notif) = frame else {
             return None;
         };
-        if notif.method != "session/cancel" && notif.method != "session/inject" {
+        let session_scoped = notif.method == "session/cancel"
+            || notif.method == "session/inject"
+            || notif.method == SESSION_STEER;
+        if !session_scoped {
             return None;
         }
         match self.sessions.len() {

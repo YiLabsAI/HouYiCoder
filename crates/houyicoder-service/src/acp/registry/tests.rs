@@ -14,11 +14,12 @@ use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{Runner, ToolRegistry};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::DefaultModeGate;
+use houyicoder_protocol::acp_wire::AcpNotification;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::{
     AcpResponse, RequestPermissionOutcome, RequestPermissionResponse, SelectedPermissionOutcome,
 };
-use houyicoder_protocol::acpx::AcpxCapabilities;
+use houyicoder_protocol::acpx::{AcpxCapabilities, SESSION_STEER};
 use houyicoder_protocol::error::ProtocolError;
 use houyicoder_protocol::framing::encode;
 use houyicoder_provider::FakeProvider;
@@ -30,7 +31,7 @@ use tokio::time::timeout;
 
 use crate::acp::adapter::AcpAdapter;
 use crate::acp::pump::from_line_channels;
-use crate::acp::registry::{NextEvent, SessionRegistry};
+use crate::acp::registry::{InboundFrame, NextEvent, SessionRegistry};
 use crate::acp::server::{AcpServer, IdleEvent};
 use crate::lifecycle::SessionLeaseStore;
 
@@ -427,5 +428,37 @@ async fn test_close_records_fewer_sessions() {
         registry.len(),
         1,
         "the count is unchanged by a doubled close"
+    );
+}
+
+/// A steering notification without a session id reaches the one live session,
+/// in either accepted form, and is left unnamed when two are live: the text
+/// has no unambiguous owner to steer.
+#[test]
+fn test_bare_steer_needs_single() {
+    let a = SessionId::new();
+    let mut registry = SessionRegistry::new();
+    registry.register(server_with_session(a));
+    for method in ["session/inject", SESSION_STEER] {
+        let frame = InboundFrame::Notification(AcpNotification::new(
+            method,
+            json!({ "text": "steer between turns" }),
+        ));
+        assert_eq!(
+            registry.sole_session(&frame),
+            Some(a),
+            "{method} with one live session resolves to it"
+        );
+    }
+    let b = SessionId::new();
+    registry.register(server_with_session(b));
+    let frame = InboundFrame::Notification(AcpNotification::new(
+        SESSION_STEER,
+        json!({ "text": "steer between turns" }),
+    ));
+    assert_eq!(
+        registry.sole_session(&frame),
+        None,
+        "two live sessions make a bare steer ambiguous"
     );
 }
