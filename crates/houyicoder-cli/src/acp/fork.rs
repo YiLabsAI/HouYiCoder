@@ -6,7 +6,6 @@ use std::sync::Arc;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpResponse;
-use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use houyicoder_protocol::acp_wire::ForkSessionRequest;
 use houyicoder_service::acp::pump::AcpDuplexPump;
 use houyicoder_service::acp::pump::InboundFrame;
@@ -16,6 +15,7 @@ use houyicoder_service::composition::resolve_provider;
 use houyicoder_service::composition::session_log_root;
 use tokio::task::block_in_place;
 
+use super::connection::ClientFeatures;
 use super::connection::acquire_load_lock;
 use super::connection::build_server;
 use super::connection::decode_request;
@@ -34,8 +34,7 @@ use crate::session::housekeeping::fire_after_bundle;
 pub(super) async fn open_fork_session(
     pump: &mut AcpDuplexPump,
     frame: &InboundFrame,
-    fs_caps: FileSystemCapabilities,
-    client_subagents: bool,
+    features: ClientFeatures,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let InboundFrame::Request(request) = frame else {
         return Ok(None);
@@ -56,7 +55,7 @@ pub(super) async fn open_fork_session(
     let root = session_log_root();
     let cwd = Some(params.cwd.clone());
     let additional = params.additional_directories.clone();
-    let (client_fs, fs_rx) = fs_bridge(fs_caps);
+    let (client_fs, fs_rx) = fs_bridge(features.fs.clone());
     let client_mcp = match client_servers(request) {
         Ok(servers) => servers,
         Err(message) => {
@@ -97,7 +96,7 @@ pub(super) async fn open_fork_session(
     };
     let parts = finish_acp_session(resumed.assembled, lease, cwd, additional);
     let id = parts.session;
-    let mut server = build_server(&parts, fs_rx, client_subagents);
+    let mut server = build_server(&parts, fs_rx, &features);
     let response = AcpResponse::ok(
         request.id.clone(),
         serde_json::json!({ "sessionId": id.to_string() }),

@@ -16,6 +16,7 @@
 
 mod auth;
 mod capabilities;
+mod elicitation;
 mod fs;
 mod initialize;
 mod permission;
@@ -27,9 +28,14 @@ pub use auth::{
     LogoutResponse,
 };
 pub use capabilities::{
-    AgentCapabilities, ClientCapabilities, FileSystemCapabilities, Implementation, McpCapabilities,
-    PromptCapabilities, SessionCapabilities, SessionCloseCapabilities, SessionDeleteCapabilities,
+    AgentCapabilities, ClientCapabilities, ElicitationCapabilities, ElicitationFormCapabilities,
+    FileSystemCapabilities, Implementation, McpCapabilities, PromptCapabilities,
+    SessionCapabilities, SessionCloseCapabilities, SessionDeleteCapabilities,
     SessionForkCapabilities, SessionListCapabilities, SessionResumeCapabilities,
+};
+pub use elicitation::{
+    CreateElicitationRequest, ELICITATION_CREATE, ElicitationAction, ElicitationChoice,
+    ElicitationField, ElicitationMultiSelectItems, ElicitationSchema,
 };
 pub use fs::{
     FS_READ_TEXT_FILE, FS_WRITE_TEXT_FILE, ReadTextFileRequest, ReadTextFileResponse,

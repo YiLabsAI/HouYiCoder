@@ -86,8 +86,7 @@ pub(super) async fn serve(
     let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
         .with_load_session(true)
         .with_catalog(Arc::clone(&catalog));
-    let mut fs_caps = FileSystemCapabilities::default();
-    let mut client_subagents = false;
+    let mut features = ClientFeatures::default();
     let mut registry = SessionRegistry::new();
     let mut live: HashMap<SessionId, AcpSessionParts> = HashMap::new();
     let mut fatal: Option<Box<dyn Error>> = None;
@@ -105,8 +104,7 @@ pub(super) async fn serve(
                     &req,
                     project.as_deref(),
                     model_override.as_deref(),
-                    fs_caps.clone(),
-                    client_subagents,
+                    features.clone(),
                 )
                 .await?
                 {
@@ -131,14 +129,12 @@ pub(super) async fn serve(
                     frame,
                     project.as_deref(),
                     model_override.as_deref(),
-                    fs_caps.clone(),
-                    client_subagents,
+                    features.clone(),
                 )
                 .await?;
             }
             NextEvent::Frame(InboundFrame::Request(req)) if req.method == "initialize" => {
-                fs_caps = client_fs_caps(req.params.as_ref());
-                client_subagents = subagents_from_params(req.params.as_ref());
+                features = client_features(req.params.as_ref());
                 let response = handshake.handle(&req).await;
                 send_acp_frame(&mut pump, &response).await?;
             }
@@ -239,8 +235,7 @@ async fn open_new_session(
     req: &AcpRequest,
     project: Option<&str>,
     model_override: Option<&str>,
-    fs_caps: FileSystemCapabilities,
-    client_subagents: bool,
+    features: ClientFeatures,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let workspace = match workspace_for(req, project) {
         Ok(workspace) => workspace,
@@ -249,7 +244,7 @@ async fn open_new_session(
             return Ok(None);
         }
     };
-    let (client_fs, fs_rx) = fs_bridge(fs_caps);
+    let (client_fs, fs_rx) = fs_bridge(features.fs.clone());
     let client_mcp = match client_servers(req) {
         Ok(servers) => servers,
         Err(message) => {
@@ -265,7 +260,7 @@ async fn open_new_session(
         }
     };
     let id = parts.session;
-    let mut server = build_server(&parts, fs_rx, client_subagents);
+    let mut server = build_server(&parts, fs_rx, &features);
     // Answer through the same binding the server will use, so the id and modes
     // the client receives are the ones the running session drives.
     let reply = parts.adapter.handle(req).await;
@@ -292,8 +287,7 @@ async fn open_load_session(
     frame: &InboundFrame,
     project: Option<&str>,
     model_override: Option<&str>,
-    fs_caps: FileSystemCapabilities,
-    client_subagents: bool,
+    features: ClientFeatures,
     replay: bool,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let InboundFrame::Request(request) = frame else {
@@ -314,7 +308,7 @@ async fn open_load_session(
     let additional = params.additional_directories.clone();
     // A reloaded session delegates file reads and writes exactly as a new one
     // does, so it shares one bridge with the drive loop the server owns.
-    let (client_fs, fs_rx) = fs_bridge(fs_caps);
+    let (client_fs, fs_rx) = fs_bridge(features.fs.clone());
     let client_mcp = match client_servers(request) {
         Ok(servers) => servers,
         Err(message) => {
@@ -355,7 +349,7 @@ async fn open_load_session(
     };
     let parts = finish_acp_session(assembled, lease, cwd, additional);
     let id = parts.session;
-    let mut server = build_server(&parts, fs_rx, client_subagents);
+    let mut server = build_server(&parts, fs_rx, &features);
     // A load replays history and replies to the load before the session joins
     // the registry, so every session/update the client receives precedes the
     // reply it waits on. A resume binds the same way but replays nothing, so it
@@ -435,12 +429,22 @@ async fn match_load_target(
     Ok(Some((sid, params)))
 }
 
+/// What the client declared at initialize that changes how a session is
+/// built: the file capabilities it renders, whether it shows child agents as
+/// their own threads, and whether it renders elicitation forms.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ClientFeatures {
+    pub fs: FileSystemCapabilities,
+    pub subagents: bool,
+    pub elicitation: bool,
+}
+
 /// The ACP server for one session, wired to that session's event stream, model
-/// options, background bus, and delegated file channel.
+/// options, background bus, and the client features negotiated at initialize.
 pub(crate) fn build_server(
     parts: &AcpSessionParts,
     fs_rx: Option<ClientFsReceiver>,
-    client_subagents: bool,
+    features: &ClientFeatures,
 ) -> AcpServer {
     AcpServer::new(
         Arc::clone(&parts.adapter),
@@ -450,7 +454,8 @@ pub(crate) fn build_server(
     )
     .with_events(parts.events.subscribe())
     .with_model_options(parts.model_options.clone())
-    .with_client_subagents(client_subagents)
+    .with_client_subagents(features.subagents)
+    .with_client_elicitation(features.elicitation)
     .with_bus(parts.bus.clone())
     .with_client_fs(fs_rx)
 }
@@ -493,8 +498,7 @@ async fn attach_session(
     frame: InboundFrame,
     project: Option<&str>,
     model_override: Option<&str>,
-    fs_caps: FileSystemCapabilities,
-    client_subagents: bool,
+    features: ClientFeatures,
 ) -> Result<(), Box<dyn Error>> {
     let InboundFrame::Request(request) = &frame else {
         return Ok(());
@@ -517,25 +521,15 @@ async fn attach_session(
                 }
                 return Ok(());
             }
-            if let Some((id, parts, server)) = open_load_session(
-                pump,
-                &frame,
-                project,
-                model_override,
-                fs_caps,
-                client_subagents,
-                replay,
-            )
-            .await?
+            if let Some((id, parts, server)) =
+                open_load_session(pump, &frame, project, model_override, features, replay).await?
             {
                 live.insert(id, parts);
                 registry.register(server);
             }
         }
         "session/fork" => {
-            if let Some((id, parts, server)) =
-                open_fork_session(pump, &frame, fs_caps, client_subagents).await?
-            {
+            if let Some((id, parts, server)) = open_fork_session(pump, &frame, features).await? {
                 live.insert(id, parts);
                 registry.register(server);
             }
@@ -656,3 +650,31 @@ fn subagents_from_params(params: Option<&serde_json::Value>) -> bool {
     };
     request.client_capabilities.subagents
 }
+
+/// Whether the client renders elicitation forms. The form marker's presence
+/// is the capability; absent or malformed params yield false.
+fn elicitation_from_params(params: Option<&serde_json::Value>) -> bool {
+    let Ok(request) =
+        serde_json::from_value::<InitializeRequest>(params.cloned().unwrap_or_default())
+    else {
+        return false;
+    };
+    request
+        .client_capabilities
+        .elicitation
+        .as_ref()
+        .and_then(|caps| caps.form.as_ref())
+        .is_some()
+}
+
+/// Read every initialize capability that changes how a session is built.
+fn client_features(params: Option<&serde_json::Value>) -> ClientFeatures {
+    ClientFeatures {
+        fs: client_fs_caps(params),
+        subagents: subagents_from_params(params),
+        elicitation: elicitation_from_params(params),
+    }
+}
+
+#[cfg(test)]
+mod tests;

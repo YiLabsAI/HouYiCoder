@@ -8,6 +8,7 @@
 mod card_notice;
 mod client_fs;
 mod commands;
+mod elicitation;
 mod load;
 mod mid_turn;
 mod observability;
@@ -122,7 +123,7 @@ fn tool_call_with_input(id: &str, name: &str, input: Value) -> CompletionRespons
     }
 }
 
-fn runner_with(provider: FakeProvider, tools: ToolRegistry) -> Arc<Runner> {
+fn runner_with(provider: impl ModelProvider + 'static, tools: ToolRegistry) -> Arc<Runner> {
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let provider: Arc<dyn ModelProvider> = Arc::new(provider);
     Arc::new(Runner::new(

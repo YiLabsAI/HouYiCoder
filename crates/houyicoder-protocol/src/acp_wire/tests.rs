@@ -333,3 +333,78 @@ fn test_sse_server_maps() {
     assert_eq!(scoped.transport.endpoint, "https://sse.example/v1");
     assert_eq!(scoped.transport.kind, McpTransportKind::Http);
 }
+
+#[test]
+fn test_elicitation_request_shape() {
+    let field = ElicitationField::choice(
+        "Storage".to_string(),
+        "Which database?".to_string(),
+        vec![ElicitationChoice {
+            value: "sqlite".to_string(),
+            title: "sqlite".to_string(),
+            description: None,
+        }],
+    );
+    let schema = ElicitationSchema::new().field("Which database?".to_string(), field);
+    let request = CreateElicitationRequest::new(
+        "s1".to_string(),
+        "Answer the agent's questions.".to_string(),
+        schema,
+    );
+    let value = serde_json::to_value(&request).expect("form serializes");
+    assert_eq!(value["mode"], "form");
+    assert_eq!(value["sessionId"], "s1");
+    assert_eq!(value["requestedSchema"]["type"], "object");
+    let field = &value["requestedSchema"]["properties"]["Which database?"];
+    assert_eq!(field["type"], "string");
+    assert_eq!(field["title"], "Storage");
+    assert_eq!(field["oneOf"][0]["const"], "sqlite");
+    assert_eq!(value["requestedSchema"]["required"][0], "Which database?");
+}
+
+#[test]
+fn test_elicitation_capability_decodes() {
+    let caps: ClientCapabilities = serde_json::from_value(serde_json::json!({
+        "fs": {"readTextFile": true, "writeTextFile": false},
+        "elicitation": {"form": {}}
+    }))
+    .expect("capabilities decode");
+    assert!(
+        caps.elicitation
+            .as_ref()
+            .and_then(|caps| caps.form.as_ref())
+            .is_some()
+    );
+
+    let quiet: ClientCapabilities =
+        serde_json::from_value(serde_json::json!({})).expect("capabilities decode");
+    assert!(quiet.elicitation.is_none());
+
+    let null: ClientCapabilities = serde_json::from_value(serde_json::json!({"elicitation": null}))
+        .expect("a null capability decodes as absent");
+    assert!(null.elicitation.is_none());
+}
+
+#[test]
+fn test_elicitation_actions_decode() {
+    let accept: ElicitationAction = serde_json::from_value(serde_json::json!({
+        "action": "accept",
+        "content": {"Which database?": "sqlite"}
+    }))
+    .expect("accept decodes");
+    match accept {
+        ElicitationAction::Accept { content } => {
+            let content = content.expect("accept carries content");
+            assert_eq!(content["Which database?"], "sqlite");
+        }
+        other => panic!("expected accept, got {other:?}"),
+    }
+
+    let decline: ElicitationAction =
+        serde_json::from_value(serde_json::json!({"action": "decline"})).expect("decline decodes");
+    assert!(matches!(decline, ElicitationAction::Decline));
+
+    let future: ElicitationAction =
+        serde_json::from_value(serde_json::json!({"action": "expand"})).expect("unknown decodes");
+    assert!(matches!(future, ElicitationAction::Unknown));
+}

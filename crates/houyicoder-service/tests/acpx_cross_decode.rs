@@ -24,12 +24,23 @@
 
 #![cfg(feature = "acp-cross-decode")]
 
+use std::collections::BTreeMap;
+
 use acp::Content;
 use acp::ContentBlock;
 use acp::ContentChunk;
 use acp::Cost;
+use acp::CreateElicitationRequest as AcpElicitationRequest;
+use acp::CreateElicitationResponse as AcpElicitationResponse;
 use acp::Diff as AcpDiff;
+use acp::ElicitationAcceptAction as AcpElicitationAccept;
+use acp::ElicitationAction as AcpElicitationAction;
+use acp::ElicitationContentValue as AcpElicitationContent;
+use acp::ElicitationMode as AcpElicitationMode;
+use acp::ElicitationPropertySchema as AcpPropertySchema;
+use acp::ElicitationScope as AcpElicitationScope;
 use acp::ImageContent;
+use acp::MultiSelectItems as AcpMultiSelectItems;
 use acp::PermissionOption;
 use acp::PermissionOptionKind;
 use acp::SessionUpdate;
@@ -46,8 +57,12 @@ use acp::UsageUpdate;
 use agent_client_protocol::schema::v1 as acp;
 use houyicoder_protocol::acp_wire::{
     AcpSessionSummary as OurAcpSessionSummary, AuthenticateRequest as OurAuthenticateRequest,
-    CloseSessionRequest as OurCloseSessionRequest, CloseSessionResponse as OurCloseSessionResponse,
-    DeleteSessionRequest as OurDeleteSessionRequest, ListSessionsRequest as OurListSessionsRequest,
+    ClientCapabilities as OurClientCapabilities, CloseSessionRequest as OurCloseSessionRequest,
+    CloseSessionResponse as OurCloseSessionResponse,
+    CreateElicitationRequest as OurElicitationCreateRequest,
+    DeleteSessionRequest as OurDeleteSessionRequest, ElicitationAction as OurElicitationAction,
+    ElicitationChoice as OurElicitationChoice, ElicitationField as OurElicitationField,
+    ElicitationSchema as OurElicitationSchema, ListSessionsRequest as OurListSessionsRequest,
     ListSessionsResponse as OurListSessionsResponse, LogoutRequest as OurLogoutRequest,
     PermissionOption as OurPermissionOption, PermissionOptionKind as OurPermissionOptionKind,
     ResumeSessionRequest as OurResumeSessionRequest,
@@ -748,4 +763,108 @@ fn test_logout_roundtrip() {
     let js = serde_json::to_value(&ours).expect("ours serialize");
     let _official: acp::LogoutRequest =
         serde_json::from_value(js).expect("official decodes our logout");
+}
+
+#[test]
+fn test_form_decodes_as_acp() {
+    let field = OurElicitationField::choice(
+        "Storage".to_string(),
+        "Which database?".to_string(),
+        vec![OurElicitationChoice {
+            value: "sqlite".to_string(),
+            title: "sqlite".to_string(),
+            description: None,
+        }],
+    );
+    let schema = OurElicitationSchema::new().field("Which database?".to_string(), field);
+    let request = OurElicitationCreateRequest::new(
+        "s1".to_string(),
+        "Answer the agent's questions.".to_string(),
+        schema,
+    );
+    let js = serde_json::to_value(&request).expect("ours serialize");
+    let official: AcpElicitationRequest =
+        serde_json::from_value(js).expect("official decodes our form");
+    assert_eq!(official.message, "Answer the agent's questions.");
+    let AcpElicitationMode::Form(form) = official.mode else {
+        panic!("expected form mode");
+    };
+    let AcpElicitationScope::Session(session) = form.scope else {
+        panic!("expected session scope");
+    };
+    assert_eq!(session.session_id.0.as_ref(), "s1");
+}
+
+#[test]
+fn test_acp_answer_decodes() {
+    let mut content = BTreeMap::new();
+    content.insert(
+        "Which database?".to_string(),
+        AcpElicitationContent::String("sqlite".to_string()),
+    );
+    let response = AcpElicitationResponse::new(AcpElicitationAction::Accept(
+        AcpElicitationAccept::new().content(Some(content)),
+    ));
+    let js = serde_json::to_value(&response).expect("official serialize");
+    let ours: OurElicitationAction =
+        serde_json::from_value(js).expect("ours decodes the official answer");
+    match ours {
+        OurElicitationAction::Accept { content } => {
+            let content = content.expect("accept carries content");
+            assert_eq!(content["Which database?"], "sqlite");
+        }
+        other => panic!("expected accept, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_capability_forms_cross() {
+    let official = serde_json::json!({ "elicitation": { "form": {} } });
+    let ours: OurClientCapabilities =
+        serde_json::from_value(official).expect("ours decodes the official capability");
+    assert!(
+        ours.elicitation
+            .as_ref()
+            .and_then(|caps| caps.form.as_ref())
+            .is_some()
+    );
+
+    let null: OurClientCapabilities = serde_json::from_value(serde_json::json!({
+        "elicitation": null
+    }))
+    .expect("a null capability decodes as absent");
+    assert!(null.elicitation.is_none());
+}
+
+#[test]
+fn test_multi_form_decodes() {
+    let choices = vec![
+        OurElicitationChoice {
+            value: "sqlite".to_string(),
+            title: "sqlite".to_string(),
+            description: None,
+        },
+        OurElicitationChoice {
+            value: "postgres".to_string(),
+            title: "postgres".to_string(),
+            description: None,
+        },
+    ];
+    let field = OurElicitationField::multi("Engines".to_string(), "Which?".to_string(), choices);
+    let schema = OurElicitationSchema::new().field("Which?".to_string(), field);
+    let request =
+        OurElicitationCreateRequest::new("s1".to_string(), "Pick engines.".to_string(), schema);
+    let js = serde_json::to_value(&request).expect("ours serialize");
+    let official: AcpElicitationRequest =
+        serde_json::from_value(js).expect("official decodes our multi form");
+    let AcpElicitationMode::Form(form) = official.mode else {
+        panic!("expected form mode");
+    };
+    let AcpPropertySchema::Array(array) = &form.requested_schema.properties["Which?"] else {
+        panic!("expected array field");
+    };
+    let AcpMultiSelectItems::Titled(items) = &array.items else {
+        panic!("expected titled items");
+    };
+    assert_eq!(items.options.len(), 2);
 }

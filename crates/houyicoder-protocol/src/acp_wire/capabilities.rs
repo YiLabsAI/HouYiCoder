@@ -36,11 +36,28 @@ pub struct FileSystemCapabilities {
     pub meta: Option<Meta>,
 }
 
+/// The elicitation capabilities a client advertises. A present form marker
+/// means the client renders elicitation forms, so the agent may ask a
+/// question through elicitation/create instead of a permission card.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<ElicitationFormCapabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "_meta")]
+    pub meta: Option<Meta>,
+}
+
+/// The form mode marker. Presence is the capability, so the type carries no
+/// fields; any object decodes, which is how the capability is spelled.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ElicitationFormCapabilities {}
+
 /// The capabilities a stock client advertises on initialize. The first-cut
-/// mirror covers the stable (non-gated) fields: filesystem + terminal. Gated
-/// capability kinds (auth, elicitation, nes, position encodings) are unknown
-/// fields the client may carry; serde drops them on decode rather than
-/// failing the handshake.
+/// mirror covers the stable (non-gated) fields: filesystem + terminal, plus
+/// the elicitation form flag the question bridge reads. Gated capability
+/// kinds that remain unknown (auth, nes, position encodings) are dropped by
+/// serde rather than failing the handshake.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientCapabilities {
@@ -48,6 +65,11 @@ pub struct ClientCapabilities {
     pub fs: FileSystemCapabilities,
     #[serde(default)]
     pub terminal: bool,
+    /// The client renders elicitation forms, so a question may be asked as
+    /// an elicitation/create form instead of a permission card. Omitted or
+    /// null both mean the capability is absent.
+    #[serde(default)]
+    pub elicitation: Option<ElicitationCapabilities>,
     /// The client can render a child agent as its own clickable thread and
     /// consults the child's own session stream. When false, the agent keeps a
     /// child's progress on the delegating card and never sends a subagent

@@ -189,6 +189,10 @@ pub struct AcpServer {
     /// Whether the client declared it renders child agents as their own
     /// threads. When false, no subagent announcement is ever sent.
     client_subagents: bool,
+    /// Whether the client declared it renders elicitation forms. When true, a
+    /// question tool asks through an elicitation form instead of a permission
+    /// card; when false, the permission card is the only question surface.
+    client_elicitation: bool,
     /// Translations of child bus status into parent tool-call updates, and the
     /// subscriptions those statuses arrive on. Present only when a bus exists,
     /// since a single-agent run spawns no child to report.
@@ -239,6 +243,7 @@ impl AcpServer {
             active_prompt: None,
             client_acpx: false,
             client_subagents: false,
+            client_elicitation: false,
             subagent: None,
             client_fs_rx: None,
         }
@@ -273,6 +278,13 @@ impl AcpServer {
     /// feed announces a child only to a client that can render it.
     pub fn with_client_subagents(mut self, enabled: bool) -> Self {
         self.client_subagents = enabled;
+        self
+    }
+
+    /// Record whether the client declared elicitation form support, so a
+    /// question tool asks through a form only when the client renders one.
+    pub fn with_client_elicitation(mut self, enabled: bool) -> Self {
+        self.client_elicitation = enabled;
         self
     }
 
@@ -680,6 +692,7 @@ impl AcpServer {
 mod client_fs_serve;
 mod commands;
 mod config;
+mod elicitation;
 mod idle;
 mod load_session;
 mod mid_turn;

@@ -5,9 +5,13 @@
 //! outcome nobody stated.
 
 use super::AcpServer;
+use super::elicitation::ElicitationOutcome;
 use crate::acp::pump::AcpDuplexPump;
 use crate::acp::pump::InboundFrame;
-use crate::consent::{deny_delegated_ask, prepare_delegated_ask, publish_delegated_response};
+use crate::consent::{
+    CompletedConsent, RawConsentChoice, deny_delegated_ask, prepare_delegated_ask,
+    publish_delegated_response,
+};
 use crate::protocol_adapter::acp_permission_response_to_decision;
 use crate::protocol_adapter::approval_to_acp_permission;
 use crate::protocol_adapter::parse_approval_decision;
@@ -20,6 +24,7 @@ use houyicoder_protocol::acp_wire::{
 };
 use houyicoder_protocol::error::ErrorCategory;
 use houyicoder_protocol::error::ProtocolError;
+use houyicoder_protocol::frontend::run::ApprovalScope;
 use houyicoder_protocol::frontend::run::DelegationSource;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -45,80 +50,169 @@ impl AcpServer {
     ) -> Result<Option<Vec<ApprovalDecision>>, ProtocolError> {
         let mut decisions = Vec::with_capacity(approvals.len());
         for approval in approvals {
-            let planned = self.consent().plan_ask(&approval, delegation.clone());
-            let ask_id = self.next_request_id();
-            let session_str = self.session.to_string();
-            let params = approval_to_acp_permission(
-                &approval,
-                session_str,
-                &planned.options,
-                planned.reason.as_ref(),
-                planned.delegation.as_ref(),
-            );
-            let params_value = serde_json::to_value(&params).map_err(|e| {
-                ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false)
-            })?;
-            let ask = AcpRequest::new(ask_id, "session/request_permission", params_value);
-            self.send_typed(io, &ask).await?;
-            // The card is on the durable trail from the moment the client
-            // received it: an ask abandoned or cancelled at the client records
-            // no verdict, and the audit must still hold the question rather
-            // than report that none was ever asked.
-            self.consent().record_card(&approval).await;
-            // A cancel that arrives while the card is up ends the turn
-            // without a verdict: the remaining asks are not sent.
-            let Some(resp) = self.await_permission(io, ask_id).await? else {
-                return Ok(None);
-            };
-            let resp_value = match resp {
-                AcpResponse::Result { result, .. } => result,
-                AcpResponse::Error { error, .. } => {
-                    return Err(ProtocolError::new(
-                        ErrorCategory::InvalidFrame,
-                        format!("permission ask rejected: {error:?}"),
-                        false,
-                    ));
+            // A question tool asks through a form when the client renders one;
+            // a client without the capability keeps the permission card, which
+            // already carries the same questions.
+            if self.client_elicitation {
+                match self.ask_elicitation(io, &approval).await? {
+                    ElicitationOutcome::Answered(updated_input) => {
+                        let completed = self
+                            .resolve_form(&approval, delegation.clone(), true, Some(updated_input))
+                            .await?;
+                        self.push_consent_notices(io, &completed.notices).await?;
+                        decisions.push(parse_approval_decision(completed.wire_decision));
+                        continue;
+                    }
+                    ElicitationOutcome::Declined => {
+                        let completed = self
+                            .resolve_form(&approval, delegation.clone(), false, None)
+                            .await?;
+                        self.push_consent_notices(io, &completed.notices).await?;
+                        decisions.push(parse_approval_decision(completed.wire_decision));
+                        continue;
+                    }
+                    ElicitationOutcome::Cancelled => return Ok(None),
+                    // The form ask already recorded the question, so the
+                    // card must not record it a second time.
+                    ElicitationOutcome::Failed => {
+                        let Some(decision) = self
+                            .ask_card(io, &approval, delegation.clone(), false)
+                            .await?
+                        else {
+                            return Ok(None);
+                        };
+                        decisions.push(decision);
+                        continue;
+                    }
+                    ElicitationOutcome::Unsupported => {}
                 }
-            };
-            let perm_resp: RequestPermissionResponse =
-                serde_json::from_value(resp_value).map_err(|e| {
-                    ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false)
-                })?;
-            // A cancelled response carries no verdict: the card stays on the
-            // trail as an outcome nobody stated, and the turn ends cancelled.
-            let Some(choice) = acp_permission_response_to_decision(perm_resp, &planned) else {
+            }
+            let Some(decision) = self
+                .ask_card(io, &approval, delegation.clone(), true)
+                .await?
+            else {
                 return Ok(None);
             };
-            // The policy installs the grant the answer keeps (directory
-            // widening, rule persistence with save-failure degradation) and
-            // records the verdict audit with the real scope, validator, and
-            // reason. Notices report a save that fell short or a directory the
-            // fence could not take; they reach the client and the log, never a
-            // silent gap between what the card promised and what the session
-            // holds.
-            let completed = self.consent().resolve_answer(&planned, choice).await?;
-            for notice in &completed.notices {
-                self.push_notice(
-                    io,
-                    &UserNoticeEvent {
-                        message: notice.clone(),
-                    },
-                )
-                .await?;
-            }
-            decisions.push(parse_approval_decision(completed.wire_decision));
+            decisions.push(decision);
         }
         Ok(Some(decisions))
     }
 
-    /// Wait for the response to one permission ask. Returns None when a
+    /// Send one permission card and turn the client's verdict into a decision.
+    /// None when a session/cancel arrived while the card was up. The trail
+    /// gets the question before the wait unless an earlier ask for the same
+    /// call already recorded it.
+    async fn ask_card(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        approval: &ApprovalRequest,
+        delegation: Option<DelegationSource>,
+        record: bool,
+    ) -> Result<Option<ApprovalDecision>, ProtocolError> {
+        let planned = self.consent().plan_ask(approval, delegation);
+        let ask_id = self.next_request_id();
+        let session_str = self.session.to_string();
+        let params = approval_to_acp_permission(
+            approval,
+            session_str,
+            &planned.options,
+            planned.reason.as_ref(),
+            planned.delegation.as_ref(),
+        );
+        let params_value = serde_json::to_value(&params)
+            .map_err(|e| ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false))?;
+        let ask = AcpRequest::new(ask_id, "session/request_permission", params_value);
+        self.send_typed(io, &ask).await?;
+        // The card is on the durable trail from the moment the client
+        // received it: an ask abandoned or cancelled at the client records
+        // no verdict, and the audit must still hold the question rather
+        // than report that none was ever asked.
+        if record {
+            self.consent().record_card(approval).await;
+        }
+        // A cancel that arrives while the card is up ends the turn
+        // without a verdict: the remaining asks are not sent.
+        let Some(resp) = self.wait_for_reverse_response(io, ask_id).await? else {
+            return Ok(None);
+        };
+        let resp_value = match resp {
+            AcpResponse::Result { result, .. } => result,
+            AcpResponse::Error { error, .. } => {
+                return Err(ProtocolError::new(
+                    ErrorCategory::InvalidFrame,
+                    format!("permission ask rejected: {error:?}"),
+                    false,
+                ));
+            }
+        };
+        let perm_resp: RequestPermissionResponse = serde_json::from_value(resp_value)
+            .map_err(|e| ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false))?;
+        // A cancelled response carries no verdict: the card stays on the
+        // trail as an outcome nobody stated, and the turn ends cancelled.
+        let Some(choice) = acp_permission_response_to_decision(perm_resp, &planned) else {
+            return Ok(None);
+        };
+        // The policy installs the grant the answer keeps (directory
+        // widening, rule persistence with save-failure degradation) and
+        // records the verdict audit with the real scope, validator, and
+        // reason. Notices report a save that fell short or a directory the
+        // fence could not take; they reach the client and the log, never a
+        // silent gap between what the card promised and what the session
+        // holds.
+        let completed = self.consent().resolve_answer(&planned, choice).await?;
+        self.push_consent_notices(io, &completed.notices).await?;
+        Ok(Some(parse_approval_decision(completed.wire_decision)))
+    }
+
+    /// Record the verdict for a form ask on the durable trail. The form
+    /// carries an answer, not a grant lifetime, so an accepted answer commits
+    /// a one-time consent and a decline commits none.
+    async fn resolve_form(
+        &self,
+        approval: &ApprovalRequest,
+        delegation: Option<DelegationSource>,
+        approved: bool,
+        updated_input: Option<serde_json::Value>,
+    ) -> Result<CompletedConsent, ProtocolError> {
+        let planned = self.consent().plan_ask(approval, delegation);
+        let choice = RawConsentChoice {
+            approved,
+            scope: ApprovalScope::Once,
+            updated_input,
+            auto: false,
+        };
+        self.consent().resolve_answer(&planned, choice).await
+    }
+
+    /// Pass the consent notices produced by a verdict to the client. A notice
+    /// reports a save that fell short or a directory the fence could not
+    /// take, so it reaches the client and the log rather than vanishing
+    /// between what the ask promised and what the session holds.
+    async fn push_consent_notices(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        notices: &[String],
+    ) -> Result<(), ProtocolError> {
+        for notice in notices {
+            self.push_notice(
+                io,
+                &UserNoticeEvent {
+                    message: notice.clone(),
+                },
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Wait for the response to one reverse request. Returns None when a
     /// session/cancel notification arrived first: the turn ends cancelled and
     /// the ask keeps no verdict. The response is matched by its correlation
     /// id through the pump's waiter table, so a reply meant for another ask
-    /// stays pending instead of deciding this card. An unparseable line is
+    /// stays pending instead of deciding this one. An unparseable line is
     /// answered with a parse error and the wait continues; any other frame
-    /// while the card is up is a protocol violation.
-    async fn await_permission(
+    /// while the ask is up is a protocol violation.
+    pub(super) async fn wait_for_reverse_response(
         &mut self,
         io: &mut AcpDuplexPump,
         ask_id: i64,
