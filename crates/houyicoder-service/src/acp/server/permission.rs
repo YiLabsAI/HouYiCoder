@@ -6,6 +6,7 @@
 
 use super::AcpServer;
 use super::elicitation::ElicitationOutcome;
+use super::subagent_stream::FeedItem;
 use crate::acp::pump::AcpDuplexPump;
 use crate::acp::pump::InboundFrame;
 use crate::consent::{
@@ -16,6 +17,7 @@ use crate::protocol_adapter::acp_permission_response_to_decision;
 use crate::protocol_adapter::approval_to_acp_permission;
 use crate::protocol_adapter::parse_approval_decision;
 use houyicoder_api::agent_event::UserNoticeEvent;
+use houyicoder_context::SessionId;
 use houyicoder_core::agent::ApprovalDecision;
 use houyicoder_core::agent::ApprovalRequest;
 use houyicoder_core::agent::multi_agent::bus_types::BusMessage;
@@ -28,6 +30,10 @@ use houyicoder_protocol::frontend::run::ApprovalScope;
 use houyicoder_protocol::frontend::run::DelegationSource;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+
+/// The most child updates one ask may flush ahead of itself. A busy stream
+/// loses the rest of the burst to the live loop instead of holding the card.
+const CHILD_FLUSH_LIMIT: usize = 64;
 
 impl AcpServer {
     /// Allocate a fresh reverse-request id for a mid-turn permission ask. The
@@ -48,13 +54,27 @@ impl AcpServer {
         approvals: Vec<ApprovalRequest>,
         delegation: Option<DelegationSource>,
     ) -> Result<Option<Vec<ApprovalDecision>>, ProtocolError> {
+        self.ask_permissions_within(io, approvals, delegation, None)
+            .await
+    }
+
+    /// The same flow addressed to a specific session, for a child's ask that
+    /// a client renders inside the child's thread. The envelope names the
+    /// asking session; the verdict still routes by reverse-request id.
+    pub(super) async fn ask_permissions_within(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        approvals: Vec<ApprovalRequest>,
+        delegation: Option<DelegationSource>,
+        envelope: Option<SessionId>,
+    ) -> Result<Option<Vec<ApprovalDecision>>, ProtocolError> {
         let mut decisions = Vec::with_capacity(approvals.len());
         for approval in approvals {
             // A question tool asks through a form when the client renders one;
             // a client without the capability keeps the permission card, which
             // already carries the same questions.
             if self.client_elicitation {
-                match self.ask_elicitation(io, &approval).await? {
+                match self.ask_elicitation(io, &approval, envelope).await? {
                     ElicitationOutcome::Answered(updated_input) => {
                         let completed = self
                             .resolve_form(&approval, delegation.clone(), true, Some(updated_input))
@@ -76,7 +96,7 @@ impl AcpServer {
                     // card must not record it a second time.
                     ElicitationOutcome::Failed => {
                         let Some(decision) = self
-                            .ask_card(io, &approval, delegation.clone(), false)
+                            .ask_card(io, &approval, delegation.clone(), false, envelope)
                             .await?
                         else {
                             return Ok(None);
@@ -88,7 +108,7 @@ impl AcpServer {
                 }
             }
             let Some(decision) = self
-                .ask_card(io, &approval, delegation.clone(), true)
+                .ask_card(io, &approval, delegation.clone(), true, envelope)
                 .await?
             else {
                 return Ok(None);
@@ -101,17 +121,19 @@ impl AcpServer {
     /// Send one permission card and turn the client's verdict into a decision.
     /// None when a session/cancel arrived while the card was up. The trail
     /// gets the question before the wait unless an earlier ask for the same
-    /// call already recorded it.
+    /// call already recorded it. The envelope names the asking session, which
+    /// is the child's id for a routed child ask.
     async fn ask_card(
         &mut self,
         io: &mut AcpDuplexPump,
         approval: &ApprovalRequest,
         delegation: Option<DelegationSource>,
         record: bool,
+        envelope: Option<SessionId>,
     ) -> Result<Option<ApprovalDecision>, ProtocolError> {
         let planned = self.consent().plan_ask(approval, delegation);
         let ask_id = self.next_request_id();
-        let session_str = self.session.to_string();
+        let session_str = envelope.unwrap_or(self.session).to_string();
         let params = approval_to_acp_permission(
             approval,
             session_str,
@@ -182,6 +204,28 @@ impl AcpServer {
             auto: false,
         };
         self.consent().resolve_answer(&planned, choice).await
+    }
+
+    /// Send the child updates the bus already delivered, so a client that is
+    /// about to receive a child-addressed ask has the thread announcement
+    /// first. Bounded, because a busy stream must not hold the ask open.
+    async fn flush_child_feed(&mut self, io: &mut AcpDuplexPump) -> Result<(), ProtocolError> {
+        let mut pending = Vec::new();
+        if let Some(feed) = self.subagent.as_mut() {
+            while pending.len() < CHILD_FLUSH_LIMIT {
+                let Some(item) = feed.try_item() else { break };
+                pending.push(item);
+            }
+        }
+        for item in pending {
+            match item {
+                FeedItem::Card(update) => self.push_update(io, &update).await?,
+                FeedItem::Child { session, update } => {
+                    self.push_update_to(io, &session, &update).await?
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Pass the consent notices produced by a verdict to the client. A notice
@@ -299,8 +343,26 @@ impl AcpServer {
             return Ok(());
         };
         let started = Instant::now();
+        self.flush_child_feed(io).await?;
+        // A client that declared child threads and has already been told
+        // about this child renders the ask inside the child's thread, so the
+        // request and any form name the child's session. Every other client
+        // gets the parent envelope and its usual card summary. The verdict
+        // routes by reverse-request id either way.
+        let envelope = match SessionId::from_display_string(&ask.child_id) {
+            Some(child)
+                if self.client_subagents
+                    && self
+                        .subagent
+                        .as_ref()
+                        .is_some_and(|feed| feed.is_announced(&ask.child_id)) =>
+            {
+                Some(child)
+            }
+            _ => None,
+        };
         let result = self
-            .ask_permissions(io, vec![ask.approval], Some(ask.delegation))
+            .ask_permissions_within(io, vec![ask.approval], Some(ask.delegation), envelope)
             .await;
         self.runner.deduct_approval_wait(started.elapsed());
         let bus = self.bus.as_ref();

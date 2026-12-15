@@ -1,6 +1,7 @@
 //! Child spawn boundaries, cancellation, status, and inbox behavior.
 
 use super::{RunnerInheritance, SpawnError, SpawnRequest, TriggerSource, spawn_child};
+use houyicoder_api::agent_event::ResponseStreamEvent;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::skill::{SkillDescriptor, SkillError, SkillRegistry};
 use houyicoder_async::CancellationToken;
@@ -13,10 +14,19 @@ use houyicoder_memory::{InMemoryBackend, InMemoryDescriptorStore};
 use houyicoder_session::SessionStore;
 use std::any::Any;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tokio::time::timeout;
 
+use crate::agent::Runner;
+use crate::agent::multi_agent::ChildEventForwarder;
 use crate::agent::multi_agent::bus_types::ChildRunMode;
 use crate::agent::multi_agent::bus_types::progress_topic;
-use crate::agent::multi_agent::bus_types::{AgentBus, BusMessage, completed_topic};
+use crate::agent::multi_agent::bus_types::{
+    AgentBus, BusMessage, completed_topic, global_progress_topic,
+};
 use crate::agent::multi_agent::registry::IsolationMode;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{
@@ -339,6 +349,78 @@ async fn test_spawn_child_effort_gate() {
         handle.runner.active_effort(),
         Some(EffortLevel::Low),
         "child uses the lowest effort tier"
+    );
+}
+
+/// A recording forwarder, so the test can see both that attach ran and
+/// that the handlers it installed receive the child's events.
+struct RecordingForwarder {
+    attached: Mutex<Option<SessionId>>,
+    events: Arc<AtomicUsize>,
+}
+
+impl Default for RecordingForwarder {
+    fn default() -> Self {
+        Self {
+            attached: Mutex::new(None),
+            events: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+impl ChildEventForwarder for RecordingForwarder {
+    fn attach(&self, runner: &mut Runner, child: SessionId) {
+        *self.attached.lock().expect("attached slot") = Some(child);
+        let events = Arc::clone(&self.events);
+        let mut handlers = runner.event_handlers();
+        handlers.set_response_stream(Arc::new(move |_event: ResponseStreamEvent| {
+            events.fetch_add(1, Ordering::Relaxed);
+        }));
+        runner.set_event_handlers(handlers);
+    }
+}
+
+/// The host's child event forwarder is attached to the child before its
+/// first turn, the handlers it installs receive the child's stream, and the
+/// child announces itself on the bus first.
+#[tokio::test]
+async fn test_spawn_attaches_forwarder() {
+    let bus = Arc::new(AgentBus::new());
+    let mut started = bus.subscribe(global_progress_topic());
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::text("ok"));
+    let mut req = req_at_depth(SessionId::new(), store, provider, 0);
+    req.bus = Some(bus);
+    let forwarder = Arc::new(RecordingForwarder::default());
+    req.inherited.child_events = Some(forwarder.clone());
+
+    let handle = spawn_child(req).await.expect("spawn");
+
+    assert_eq!(
+        *forwarder.attached.lock().expect("attached slot"),
+        Some(handle.session),
+        "the forwarder is attached to the child session before the first turn"
+    );
+    let announcement = timeout(Duration::from_secs(1), started.recv())
+        .await
+        .expect("an announcement is published at spawn")
+        .expect("the bus is open");
+    match announcement {
+        BusMessage::ChildStarted { child } => {
+            assert_eq!(child.agent_id, handle.session.to_string());
+        }
+        other => panic!("expected a child announcement, got {other:?}"),
+    }
+    handle
+        .runner
+        .event_handlers()
+        .emit_response_stream(ResponseStreamEvent::AssistantTextDelta {
+            text: "hello".to_string(),
+        });
+    assert_eq!(
+        forwarder.events.load(Ordering::Relaxed),
+        1,
+        "the installed handler receives the child's events"
     );
 }
 

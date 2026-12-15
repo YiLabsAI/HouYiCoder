@@ -46,6 +46,7 @@ use crate::acp::client::fs::ClientFsBridge;
 use crate::lsp::LspConnections;
 pub(crate) use containment::ContainmentAdapter;
 use containment::build_session_fences;
+use multi_agent::child_stream::ChildStreamForwarder;
 pub(crate) use session_host::RunnerHandleClone;
 pub use session_host::SessionHost;
 
@@ -364,6 +365,7 @@ pub(crate) fn assemble(
             .as_ref()
             .and_then(|(_, rt)| rt.shared_reranker()),
         memory_gates: workspace_memory.as_ref().map(|(_, rt)| rt.shared_gates()),
+        child_events: Some(Arc::new(ChildStreamForwarder::new(Arc::clone(&bus)))),
     };
     let spawn_handle = multi_agent::build_runtime(
         skills.multi_agent_deps(

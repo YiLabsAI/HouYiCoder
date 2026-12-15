@@ -2,9 +2,10 @@
 
 use super::*;
 use houyicoder_core::agent::multi_agent::bus_types::{
-    ChildRunMode, global_completed_topic, global_progress_topic,
+    ChildRunMode, global_child_update_topic, global_completed_topic, global_progress_topic,
 };
 use houyicoder_protocol::frontend::run::ContentBlock;
+use houyicoder_protocol::frontend::session_update::ContentChunk;
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -46,6 +47,31 @@ fn update_status(update: &SessionUpdate) -> ToolCallStatus {
         panic!("expected a tool-call update");
     };
     update.fields.status.expect("status set")
+}
+
+/// The next parent-card update; a child stream item is a failure here because
+/// these tests exercise the parent-card translation.
+async fn next_card(feed: &mut SubagentFeed) -> Option<SessionUpdate> {
+    match feed.next_item().await {
+        Some(FeedItem::Card(update)) => Some(*update),
+        Some(FeedItem::Child { session, .. }) => {
+            panic!("expected a parent card, got a child stream for {session}")
+        }
+        None => None,
+    }
+}
+
+/// The next child stream item, skipping the parent cards that share the
+/// feed. The ordering tests assert on the first item themselves.
+async fn next_child(feed: &mut SubagentFeed) -> (String, SessionUpdate) {
+    for _ in 0..4 {
+        match timeout(Duration::from_secs(1), feed.next_item()).await {
+            Ok(Some(FeedItem::Child { session, update })) => return (session, *update),
+            Ok(Some(FeedItem::Card(_))) => continue,
+            Ok(None) | Err(_) => break,
+        }
+    }
+    panic!("expected a child stream item")
 }
 
 #[test]
@@ -183,6 +209,157 @@ fn test_children_key_separate_calls() {
 }
 
 #[tokio::test]
+async fn test_child_stream_forwarded() {
+    let bus = Arc::new(AgentBus::new());
+    let mut feed = SubagentFeed::subscribe(&bus, true);
+    MessageBus::publish(
+        bus.as_ref(),
+        global_progress_topic(),
+        progress(child("s1", "explore", "read the cache", "call_a"), 1, 10),
+    );
+    MessageBus::publish(
+        bus.as_ref(),
+        global_child_update_topic(),
+        BusMessage::ChildUpdate {
+            child_id: "s1".to_string(),
+            update: Box::new(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                ContentBlock::Text {
+                    text: "hello from child".to_string(),
+                },
+            ))),
+        },
+    );
+    let first = timeout(Duration::from_secs(1), feed.next_item())
+        .await
+        .expect("the announcement arrives")
+        .expect("renders");
+    assert!(
+        matches!(first, FeedItem::Card(ref inner) if matches!(**inner, SessionUpdate::SubagentUpdate(_))),
+        "the announcement names the child first"
+    );
+    let (session, update) = next_child(&mut feed).await;
+    assert_eq!(session, "s1");
+    let SessionUpdate::AgentMessageChunk(chunk) = update else {
+        panic!("expected a message chunk");
+    };
+    let ContentBlock::Text { text } = chunk.content else {
+        panic!("expected text");
+    };
+    assert_eq!(text, "hello from child");
+}
+
+/// An update that wins the race with its announcement is held until the
+/// announcement has gone out, so the client never places it early.
+#[tokio::test]
+async fn test_child_update_held_first() {
+    let bus = Arc::new(AgentBus::new());
+    let mut feed = SubagentFeed::subscribe(&bus, true);
+    MessageBus::publish(
+        bus.as_ref(),
+        global_child_update_topic(),
+        BusMessage::ChildUpdate {
+            child_id: "s1".to_string(),
+            update: Box::new(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                ContentBlock::Text {
+                    text: "early text".to_string(),
+                },
+            ))),
+        },
+    );
+    MessageBus::publish(
+        bus.as_ref(),
+        global_progress_topic(),
+        progress(child("s1", "explore", "read the cache", "call_a"), 1, 10),
+    );
+    let first = timeout(Duration::from_secs(1), feed.next_item())
+        .await
+        .expect("the announcement arrives")
+        .expect("renders");
+    assert!(
+        matches!(first, FeedItem::Card(ref inner) if matches!(**inner, SessionUpdate::SubagentUpdate(_))),
+        "the held update does not jump ahead of the announcement"
+    );
+    let (session, update) = next_child(&mut feed).await;
+    assert_eq!(session, "s1");
+    let SessionUpdate::AgentMessageChunk(chunk) = update else {
+        panic!("expected a message chunk");
+    };
+    let ContentBlock::Text { text } = chunk.content else {
+        panic!("expected text");
+    };
+    assert_eq!(text, "early text");
+}
+
+/// An announcement outlives a turn boundary: a background child that keeps
+/// streaming after the next prompt starts is still placed on its thread.
+#[tokio::test]
+async fn test_announcement_survives_reset() {
+    let bus = Arc::new(AgentBus::new());
+    let mut feed = SubagentFeed::subscribe(&bus, true);
+    MessageBus::publish(
+        bus.as_ref(),
+        global_progress_topic(),
+        progress(child("s1", "explore", "read the cache", "call_a"), 1, 10),
+    );
+    let first = timeout(Duration::from_secs(1), feed.next_item())
+        .await
+        .expect("the announcement arrives")
+        .expect("renders");
+    assert!(
+        matches!(first, FeedItem::Card(ref inner) if matches!(**inner, SessionUpdate::SubagentUpdate(_))),
+        "the announcement names the child first"
+    );
+    feed.reset();
+    MessageBus::publish(
+        bus.as_ref(),
+        global_child_update_topic(),
+        BusMessage::ChildUpdate {
+            child_id: "s1".to_string(),
+            update: Box::new(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                ContentBlock::Text {
+                    text: "after the reset".to_string(),
+                },
+            ))),
+        },
+    );
+    let (session, update) = next_child(&mut feed).await;
+    assert_eq!(session, "s1");
+    let SessionUpdate::AgentMessageChunk(chunk) = update else {
+        panic!("expected a message chunk");
+    };
+    let ContentBlock::Text { text } = chunk.content else {
+        panic!("expected text");
+    };
+    assert_eq!(text, "after the reset");
+}
+
+#[tokio::test]
+async fn test_child_stream_needs_declaration() {
+    let bus = Arc::new(AgentBus::new());
+    let mut feed = SubagentFeed::subscribe(&bus, false);
+    MessageBus::publish(
+        bus.as_ref(),
+        global_child_update_topic(),
+        BusMessage::ChildUpdate {
+            child_id: "s1".to_string(),
+            update: Box::new(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                ContentBlock::Text {
+                    text: "hidden".to_string(),
+                },
+            ))),
+        },
+    );
+    // No status follows, so a short wait must time out: a client that declared
+    // no child threads never has the subscription at all.
+    assert!(
+        timeout(Duration::from_millis(50), next_card(&mut feed))
+            .await
+            .is_err(),
+        "a child update must not reach a client without child threads"
+    );
+}
+
+#[tokio::test]
 async fn test_feed_drives_two_children() {
     let bus = Arc::new(AgentBus::new());
     let mut feed = SubagentFeed::subscribe(&bus, false);
@@ -198,11 +375,11 @@ async fn test_feed_drives_two_children() {
         global_progress_topic(),
         progress(child("s2", "review", "job b", "call_b"), 1, 20),
     );
-    let first = timeout(Duration::from_secs(1), feed.next_update())
+    let first = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("a status arrives")
         .expect("renders");
-    let second = timeout(Duration::from_secs(1), feed.next_update())
+    let second = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("a status arrives")
         .expect("renders");
@@ -219,7 +396,7 @@ async fn test_feed_drives_two_children() {
             summary: "a done".to_string(),
         },
     );
-    let done = timeout(Duration::from_secs(1), feed.next_update())
+    let done = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("completion arrives")
         .expect("renders");
@@ -243,7 +420,7 @@ async fn test_late_progress_skipped() {
             summary: "a done".to_string(),
         },
     );
-    let done = timeout(Duration::from_secs(1), feed.next_update())
+    let done = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("completion arrives")
         .expect("renders");
@@ -260,7 +437,7 @@ async fn test_late_progress_skipped() {
         global_progress_topic(),
         progress(child("s2", "review", "job b", "call_b"), 1, 20),
     );
-    let next = timeout(Duration::from_secs(1), feed.next_update())
+    let next = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("a status arrives")
         .expect("renders");
@@ -304,7 +481,7 @@ async fn test_ignored_messages_and_reset() {
         global_progress_topic(),
         progress(child("s1", "explore", "job", "call_a"), 1, 5),
     );
-    let first = timeout(Duration::from_secs(1), feed.next_update())
+    let first = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("a status arrives")
         .expect("renders");
@@ -316,7 +493,7 @@ async fn test_ignored_messages_and_reset() {
         progress(child("s1", "explore", "job", "call_a"), 2, 9),
     );
     assert!(
-        timeout(Duration::from_millis(50), feed.next_update())
+        timeout(Duration::from_millis(50), next_card(&mut feed))
             .await
             .is_err(),
         "throttled within the window"
@@ -328,7 +505,7 @@ async fn test_ignored_messages_and_reset() {
         global_progress_topic(),
         progress(child("s1", "explore", "job", "call_a"), 3, 12),
     );
-    let after = timeout(Duration::from_secs(1), feed.next_update())
+    let after = timeout(Duration::from_secs(1), next_card(&mut feed))
         .await
         .expect("renders after reset")
         .expect("renders");
@@ -415,5 +592,68 @@ fn test_fast_child_gets_card() {
     assert!(
         stream.next_deferred().is_none(),
         "the queue is drained once"
+    );
+}
+
+/// A started child with no parent call has no card to render, so no
+/// announcement is produced for it.
+#[test]
+fn test_started_without_parent_call() {
+    let child = ChildDescriptor::new("s1", "explore", ChildRunMode::Foreground);
+    assert!(SubagentStatus::from_started(&child).is_none());
+}
+
+/// try_item takes a message already delivered, and stops once the bus is
+/// empty, so a caller can flush without waiting.
+#[tokio::test]
+async fn test_try_item_drains_ready() {
+    let bus = Arc::new(AgentBus::new());
+    let mut feed = SubagentFeed::subscribe(&bus, true);
+    assert!(feed.try_item().is_none(), "nothing was published yet");
+    MessageBus::publish(
+        bus.as_ref(),
+        global_progress_topic(),
+        progress(child("s1", "explore", "read the cache", "call_a"), 1, 10),
+    );
+    let Some(FeedItem::Card(card)) = feed.try_item() else {
+        panic!("the announcement is ready without waiting");
+    };
+    assert!(matches!(*card, SessionUpdate::SubagentUpdate(_)));
+    // The announcement queues its card body behind it; both come without
+    // waiting, and then the bus is empty.
+    assert!(
+        matches!(feed.try_item(), Some(FeedItem::Card(_))),
+        "the card body follows the announcement"
+    );
+    assert!(feed.try_item().is_none(), "the bus is drained");
+}
+
+/// A closed child topic ends that subscription only, and a closed status
+/// topic ends the watch.
+#[tokio::test]
+async fn test_closed_child_stream() {
+    let live = Arc::new(AgentBus::new());
+    let dead = Arc::new(AgentBus::new());
+    let mut feed = SubagentFeed {
+        stream: SubagentStream::new(true),
+        progress: MessageBus::subscribe(live.as_ref(), global_progress_topic()),
+        completed: MessageBus::subscribe(live.as_ref(), global_completed_topic()),
+        child_stream: Some(MessageBus::subscribe(
+            dead.as_ref(),
+            global_child_update_topic(),
+        )),
+        held: VecDeque::new(),
+        ready: VecDeque::new(),
+    };
+    drop(dead);
+    assert!(feed.try_item().is_none(), "no item from a closed topic");
+    assert!(feed.child_stream.is_none(), "the closed topic is dropped");
+    drop(live);
+    assert!(
+        timeout(Duration::from_secs(1), feed.next_item())
+            .await
+            .expect("the watch ends at once")
+            .is_none(),
+        "closed status topics end the watch"
     );
 }

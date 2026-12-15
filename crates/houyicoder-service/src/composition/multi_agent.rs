@@ -63,6 +63,7 @@ use external_children::ExternalChildren;
 use orphan_reconcile::ScanGeneration;
 use return_locks::ReturnWriteLocks;
 mod bus_announce;
+pub(super) mod child_stream;
 mod external_children;
 mod provenance;
 mod spawn_exec;

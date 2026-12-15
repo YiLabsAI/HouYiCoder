@@ -275,8 +275,15 @@ impl AcpServer {
     }
 
     /// Record whether the client declared subagent thread support, so the child
-    /// feed announces a child only to a client that can render it.
+    /// feed announces a child only to a client that can render it. A bus wired
+    /// before this call resubscribes here, so the two calls are order-free.
     pub fn with_client_subagents(mut self, enabled: bool) -> Self {
+        if self.bus.is_some() && self.client_subagents != enabled {
+            self.subagent = self
+                .bus
+                .as_ref()
+                .map(|bus| SubagentFeed::subscribe(bus, enabled));
+        }
         self.client_subagents = enabled;
         self
     }
@@ -577,7 +584,7 @@ impl AcpServer {
                 None => Either::Right(pending()),
             };
             let subagent_fut = match subagent.as_mut() {
-                Some(feed) => Either::Left(feed.next_update()),
+                Some(feed) => Either::Left(feed.next_item()),
                 None => Either::Right(pending()),
             };
             let client_fs_fut = match client_fs.as_mut() {
@@ -593,7 +600,10 @@ impl AcpServer {
                 }
                 update = subagent_fut => {
                     match update {
-                        Some(update) => self.push_update(io, &update).await?,
+                        Some(FeedItem::Card(update)) => self.push_update(io, &update).await?,
+                        Some(FeedItem::Child { session, update }) => {
+                            self.push_update_to(io, &session, &update).await?;
+                        }
                         // A child channel closed: if both have, no child can
                         // report again this connection, and a closed receiver
                         // yields nothing new, so drop the feed rather than
@@ -707,7 +717,7 @@ mod trace_context;
 use progress::ToolProgressThrottle;
 use prompt::prompt_text;
 use stream::next_turn_event;
-use subagent_stream::SubagentFeed;
+use subagent_stream::{FeedItem, SubagentFeed};
 use trace_context::TurnTrace;
 
 pub use idle::IdleEvent;

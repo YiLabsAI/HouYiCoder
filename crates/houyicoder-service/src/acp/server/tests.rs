@@ -6,6 +6,8 @@
 #![cfg(test)]
 
 mod card_notice;
+mod child_ask;
+mod child_stream;
 mod client_fs;
 mod commands;
 mod elicitation;
@@ -29,8 +31,8 @@ use houyicoder_context::{
     CheckpointId, EventId, PermissionVerdict, SessionEvent, SessionId, SessionLogEntry,
 };
 use houyicoder_core::agent::multi_agent::bus_types::{
-    AgentBus, BusMessage, ChildDescriptor, ChildRunMode, global_progress_topic,
-    permission_request_topic, permission_response_topic,
+    AgentBus, BusMessage, ChildDescriptor, ChildRunMode, global_child_update_topic,
+    global_progress_topic, permission_request_topic, permission_response_topic,
 };
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{Runner, ToolRegistry};
@@ -550,52 +552,6 @@ async fn test_perm_slot_delivers() {
         msg,
         BusMessage::PermissionRequest { ref child_id, .. } if child_id == "c1"
     ));
-}
-
-/// A client that closes while a child card is pending publishes a deny so the
-/// child resumes, and the route returns the wire error.
-#[tokio::test]
-async fn test_child_ask_close_denies() {
-    let session = SessionId::new();
-    let runner = runner_with(FakeProvider::text("ok"), ToolRegistry::new());
-    let bus: Arc<AgentBus> = Arc::new(Default::default());
-    let mut resp_rx = bus.subscribe(&permission_response_topic("c1", "call-1"));
-    let adapter = Arc::new(AcpAdapter::new(
-        AcpxCapabilities::default(),
-        1,
-        SessionLeaseStore::new(),
-    ));
-    let mut server = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session)
-        .with_bus(Some(bus.clone()));
-    let (client_tx, server_rx) = mpsc::channel::<String>(256);
-    let (server_tx, mut client_rx) = mpsc::channel::<String>(256);
-    let mut io = from_line_channels(server_rx, server_tx);
-    let msg = BusMessage::PermissionRequest {
-        child_id: "c1".into(),
-        subagent_type: "explore".into(),
-        call_id: "call-1".into(),
-        tool: "bash".into(),
-        input: json!({"command": "echo"}),
-        reason: None,
-    };
-    let route = tokio::spawn(async move { server.route_child_permission(&mut io, msg).await });
-    let _ask = recv_ask(&mut client_rx).await;
-    // Closing the client makes the next frame read return None, so the ask
-    // fails and the child gets a deny.
-    drop(client_tx);
-    let result = timeout(Duration::from_secs(2), route)
-        .await
-        .expect("route completes")
-        .expect("join");
-    assert!(result.is_err(), "route returns the wire error on close");
-    let published = timeout(Duration::from_secs(2), resp_rx.recv())
-        .await
-        .expect("deny published")
-        .expect("recv ok");
-    match published {
-        BusMessage::PermissionResponse { approved, .. } => assert!(!approved),
-        _ => panic!("expected a permission response"),
-    }
 }
 
 /// The prompt happy path: the run streams its turn events and the request id

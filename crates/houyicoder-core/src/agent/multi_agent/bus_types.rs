@@ -7,6 +7,7 @@
 use houyicoder_async::bus::InProcBus;
 use houyicoder_protocol::frontend::completion::CompletionStatus;
 use houyicoder_protocol::frontend::permission::AskReason;
+use houyicoder_protocol::frontend::session_update::SessionUpdate;
 use serde::{Deserialize, Serialize};
 
 /// Whether a child blocks its parent turn or continues independently.
@@ -129,6 +130,23 @@ pub enum BusMessage {
         updated_input: Option<serde_json::Value>,
         scope: String,
     },
+    /// A child announced itself at spawn, before its first turn. Published on
+    /// the global progress topic so a client that renders child threads
+    /// learns the child's session id before any of its own updates arrive.
+    ChildStarted { child: ChildDescriptor },
+    /// A live update from a running child's own session: its assistant text
+    /// and reasoning, keyed by the child's id. Tool progress is not carried,
+    /// because a call's start and result travel as durable session events on
+    /// the parent path and a lone progress update would name a call the
+    /// client never opened. A host that renders child threads forwards these
+    /// under that id; a host that renders only the parent card ignores them.
+    ChildUpdate {
+        child_id: String,
+        /// Boxed: a session update is much larger than the status messages
+        /// sharing this enum, and every parked copy pays for the widest
+        /// variant.
+        update: Box<SessionUpdate>,
+    },
 }
 
 /// The agent bus type alias: InProcBus instantiated with the domain
@@ -192,6 +210,13 @@ pub fn permission_request_topic() -> &'static str {
 /// so no broadcast lag can drop the decision.
 pub fn permission_response_topic(child_id: &str, call_id: &str) -> String {
     format!("task.{child_id}.permission_response.{call_id}")
+}
+
+/// The global topic carrying every running child's own live session updates.
+/// A host subscribes once, before any child spawns, and demuxes by the child
+/// id each update carries.
+pub fn global_child_update_topic() -> &'static str {
+    "agents.child_update"
 }
 
 #[cfg(test)]

@@ -119,6 +119,20 @@ pub trait PartialTranscript: Send + Sync {
     fn last_text(&self, session: SessionId) -> Option<String>;
 }
 
+/// Receives a child runner so its live events can be forwarded under the
+/// child's own id.
+///
+/// A host that renders a child as its own thread needs the child's assistant
+/// text and reasoning as they happen, and only the runner that produces them
+/// can hand them over. The host installs its handlers before the child's first
+/// turn starts. Every host that owns a bus installs one; a host that renders
+/// only the parent card still pays only a publish no client subscribes to.
+pub trait ChildEventForwarder: Send + Sync {
+    /// Install the forwarder's handlers on the child runner, so every live
+    /// event from this point on is forwarded under the given child session id.
+    fn attach(&self, runner: &mut Runner, child: SessionId);
+}
+
 /// The parent's compaction components, shared with every child it spawns.
 ///
 /// A child compresses its own log, so it needs the same compression setup the
@@ -143,6 +157,10 @@ pub struct RunnerInheritance {
     pub memory_reranker: Option<Arc<dyn MemoryReranker>>,
     /// Shared live memory switches so disabling automatic memory stops child injection.
     pub memory_gates: Option<MemoryGates>,
+    /// The host's child event forwarder, so a client that renders child
+    /// threads receives the child's own live stream. None keeps the child's
+    /// default handlers and the parent-card-only contract.
+    pub child_events: Option<Arc<dyn ChildEventForwarder>>,
 }
 
 /// What the caller extracts from a parent Runner to spawn a child.
@@ -356,6 +374,12 @@ pub async fn spawn_child(req: SpawnRequest) -> Result<ChildHandle, SpawnError> {
         req.partial_transcript.clone(),
         &liveness,
     );
+    // The host's forwarder adds its response handler on top of the lifecycle
+    // handler installed above, so a child reports status and streams its own
+    // events at the same time.
+    if let Some(forwarder) = req.inherited.child_events.as_ref() {
+        forwarder.attach(&mut runner, child_sid);
+    }
     let runner = Arc::new(runner);
     // Children run at the lowest effort tier: a fan-out of sub-agents must
     // not multiply reasoning-token spend. Sticky on the runner so every
@@ -425,6 +449,7 @@ fn attach_child_events(
         let publisher = ChildStatusPublisher::new(bus.clone(), child)
             .with_cut_report(Arc::clone(cut_reason), partial_transcript)
             .with_liveness(Arc::clone(liveness));
+        publisher.announce();
         let completion_route = publisher.completion_route();
         events.set_run_lifecycle(Arc::new(publisher));
         runner.set_event_handlers(events);

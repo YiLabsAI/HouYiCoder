@@ -5,6 +5,7 @@
 
 use super::AcpServer;
 use crate::acp::pump::AcpDuplexPump;
+use houyicoder_context::SessionId;
 use houyicoder_core::agent::ApprovalRequest;
 use houyicoder_protocol::acp_wire::{
     AcpRequest, AcpResponse, CreateElicitationRequest, ELICITATION_CREATE, ElicitationAction,
@@ -36,11 +37,14 @@ pub(super) enum ElicitationOutcome {
 impl AcpServer {
     /// Ask one question through an elicitation form. The approval input names
     /// the questions; the client's content is keyed by question text so the
-    /// answer map lands exactly where the tool's formatter reads it.
+    /// answer map lands exactly where the tool's formatter reads it. The
+    /// envelope names the asking session, which is the child's id for a
+    /// routed child ask.
     pub(super) async fn ask_elicitation(
         &mut self,
         io: &mut AcpDuplexPump,
         approval: &ApprovalRequest,
+        envelope: Option<SessionId>,
     ) -> Result<ElicitationOutcome, ProtocolError> {
         if approval.tool_name != QUESTION_TOOL {
             return Ok(ElicitationOutcome::Unsupported);
@@ -50,7 +54,7 @@ impl AcpServer {
         };
         let ask_id = self.next_request_id();
         let request = CreateElicitationRequest::new(
-            self.session.to_string(),
+            envelope.unwrap_or(self.session).to_string(),
             "Answer the agent's questions.".to_string(),
             schema,
         );

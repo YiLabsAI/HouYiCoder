@@ -368,6 +368,26 @@ impl AcpServer {
         self.send_typed(io, &notification).await
     }
 
+    /// Send one session/update frame under another session's id, for a
+    /// running child's own stream that the client renders as a child thread.
+    /// An id that does not parse is not a child this server spawned, so the
+    /// update is dropped rather than addressed to the wrong thread.
+    pub(super) async fn push_update_to(
+        &mut self,
+        io: &mut AcpDuplexPump,
+        session: &str,
+        update: &SessionUpdate,
+    ) -> Result<(), ProtocolError> {
+        let Some(target) = SessionId::from_display_string(session) else {
+            // The bus may name a child this process cannot address (an
+            // external child id); its durable log is still reachable.
+            tracing::debug!(session, "child update names no local session");
+            return Ok(());
+        };
+        let notification = session_notification(target, update)?;
+        self.send_typed(io, &notification).await
+    }
+
     /// Emit the context-watermark update after a turn so the client's usage
     /// meter shows the tokens this turn put in the request against the window.
     /// The used figure is the assembled-context occupancy, never the

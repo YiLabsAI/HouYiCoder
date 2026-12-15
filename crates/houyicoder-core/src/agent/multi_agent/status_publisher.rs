@@ -118,6 +118,18 @@ impl ChildStatusPublisher {
         self
     }
 
+    /// Announce this child on the global progress topic, before its first
+    /// turn, so a client that renders child threads knows its session id
+    /// before any of its own updates can arrive.
+    pub fn announce(&self) {
+        self.bus.publish(
+            global_progress_topic(),
+            BusMessage::ChildStarted {
+                child: self.child.clone(),
+            },
+        );
+    }
+
     /// The completion route shared with the foreground wait on this child.
     pub fn completion_route(&self) -> Arc<CompletionRoute> {
         Arc::clone(&self.completion_route)
