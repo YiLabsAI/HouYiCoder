@@ -82,6 +82,10 @@ async fn inline_attachment(
 /// scheme (http, untitled) returns None, since only a local file is inline-able.
 fn file_uri_path(uri: &str) -> Option<String> {
     let trimmed = uri.strip_prefix("file://")?;
+    // A local file URI carries an empty authority or the literal localhost.
+    // Other authorities are left in place and fail the leading-slash check
+    // below, so a host this process cannot open by path is never accepted.
+    let trimmed = trimmed.strip_prefix("localhost").unwrap_or(trimmed);
     // An authority segment (a host name) is empty for a local file, so the
     // path is everything after the first slash.
     let path = trimmed.strip_prefix('/')?;

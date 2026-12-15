@@ -209,3 +209,43 @@ async fn test_drive_path_kept_absolute() {
     .expect("drive path read");
     assert!(expanded.contains("drive body"), "{expanded}");
 }
+
+/// A file uri that names the local authority explicitly resolves to the same
+/// local path, while a uri naming another host stays unattached.
+#[tokio::test]
+async fn test_localhost_uri_inlines() {
+    let stub = ReadStub {
+        files: vec![("/ws/note.txt", "hello from localhost")],
+    };
+    let text = prompt_text(
+        vec![link("file://localhost/ws/note.txt")],
+        Some(&stub),
+        &tokenizer(),
+    )
+    .await
+    .expect("inlines");
+    assert!(text.contains("hello from localhost"), "{text}");
+    let err = prompt_text(
+        vec![link("file://host.example/ws/note.txt")],
+        Some(&stub),
+        &tokenizer(),
+    )
+    .await
+    .expect_err("another host is not a local file");
+    assert!(err.contains("not a file"), "{err}");
+}
+
+#[tokio::test]
+async fn test_glued_host_refused() {
+    // A host name that merely starts with the literal localhost leaves a
+    // suffix with no leading slash, so the local-file check refuses it.
+    let stub = ReadStub { files: vec![] };
+    let err = prompt_text(
+        vec![link("file://localhostC:/ws/note.txt")],
+        Some(&stub),
+        &tokenizer(),
+    )
+    .await
+    .expect_err("glued host is not a local file");
+    assert!(err.contains("not a file"), "{err}");
+}
