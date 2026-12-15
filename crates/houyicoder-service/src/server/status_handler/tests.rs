@@ -290,6 +290,8 @@ async fn test_snapshot_reports_session_audit() {
         SessionEvent::RunCompleted {
             ms: Some(20),
             outcome: Some(RunCompletionStatus::Completed),
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ];
     for event in entries {

@@ -134,6 +134,8 @@ fn test_seed_log_without_usage() {
             SessionEvent::RunCompleted {
                 ms: Some(5),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];

@@ -1175,6 +1175,8 @@ fn test_compaction_boundary_attached() {
             SessionEvent::RunCompleted {
                 ms: Some(1_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         ev(
@@ -1255,6 +1257,8 @@ fn test_two_boundaries_kept() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         ev(
@@ -1751,6 +1755,8 @@ fn test_join_keeps_boundaries() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         ev(

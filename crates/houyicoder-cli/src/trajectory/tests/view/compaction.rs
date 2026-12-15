@@ -56,6 +56,8 @@ fn test_step_compaction_attributed() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         // A delegation finishes and wakes the same turn with a fresh step.
@@ -86,6 +88,8 @@ fn test_step_compaction_attributed() {
             SessionEvent::RunCompleted {
                 ms: None,
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         boundary(170, ck3, 5_000, 1_000),
@@ -313,6 +317,8 @@ fn test_manual_compaction_unnumbered() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         boundary,
@@ -424,6 +430,8 @@ fn test_adjacent_compactions_merge() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         // Two adjacent manual compacts in one gap.
@@ -490,6 +498,8 @@ fn test_append_merges_manual_compactions() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         ev(
@@ -598,6 +608,8 @@ fn test_split_compactions_stay_apart() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         boundary(120, ck1, 300_000, 9_000),

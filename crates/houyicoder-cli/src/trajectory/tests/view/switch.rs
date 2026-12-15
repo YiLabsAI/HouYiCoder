@@ -73,6 +73,8 @@ fn test_intra_turn_switch_stated() {
             SessionEvent::RunCompleted {
                 ms: Some(100),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -154,6 +156,8 @@ fn test_switch_states_empty_summary() {
             SessionEvent::RunCompleted {
                 ms: Some(100),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -231,6 +235,8 @@ fn test_switch_roundtrip_chain() {
         SessionEvent::RunCompleted {
             ms: Some(100),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     let view = build_view(&events, "test", 0);

@@ -726,6 +726,8 @@ fn switch_session_events() -> Vec<SessionEvent> {
         SessionEvent::RunCompleted {
             ms: Some(1_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ];
     events
@@ -861,6 +863,8 @@ fn seed_subagent_sessions(sessions_dir: &Path, parent_sid: &str, child_sid: &str
         SessionEvent::RunCompleted {
             ms: Some(200),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ];
     common::seed_session_events(sessions_dir, child_sid, "traj-model", &child_events);

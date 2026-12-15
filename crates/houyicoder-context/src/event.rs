@@ -14,6 +14,9 @@ use crate::ids::{CheckpointId, EventId, PrevHash, SessionId};
 mod cas;
 pub use cas::{CachedModelView, CachedRead, ReadActor, ReadOutcome, ViewForm};
 
+/// Constructors that centralize a record's field set.
+mod construct;
+
 /// The whole-file change a write-style tool carried, beside its output.
 mod diff;
 pub use diff::ToolDiff;
@@ -404,6 +407,18 @@ pub enum SessionEvent {
         /// without a stated result.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<RunCompletionStatus>,
+        /// The part of the turn spent inside model calls that streamed
+        /// reasoning, summed over the turn's steps. Absent when no step
+        /// reported reasoning time, which is also every log written before
+        /// this field existed; a reader that needs a think time must not
+        /// substitute the whole turn for it, because the turn also holds
+        /// tool execution and waiting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_ms: Option<u64>,
+        /// When the turn ended, in Unix epoch milliseconds. Absent in older
+        /// logs, where only the envelope timestamp remains.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        completed_at_ms: Option<u64>,
     },
     /// The per-turn truncation verdict. Persisted so the session log carries
     /// trajectory-grade data: every completed turn and every recovery
@@ -742,18 +757,6 @@ pub enum SessionEvent {
 }
 
 impl SessionEvent {
-    /// Build a ToolResult with zero duration (the host did not time the call).
-    /// Centralizes the field set so adding fields does not churn every call
-    /// site; the agent loop passes a real duration_ms when timing wires.
-    pub fn tool_result(call_id: impl Into<String>, output: serde_json::Value) -> Self {
-        Self::ToolResult {
-            call_id: call_id.into(),
-            output,
-            duration_ms: 0,
-            diff: None,
-        }
-    }
-
     /// Whether this record states where the session came from rather than any
     /// work a turn did. It is written before the session's first prompt and
     /// belongs to no turn, so every fold that numbers turns passes over it.

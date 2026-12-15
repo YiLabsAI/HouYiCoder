@@ -616,6 +616,8 @@ fn test_event_variants_round_trip() {
             SessionEvent::RunCompleted {
                 ms: Some(620),
                 outcome: Some(RunCompletionStatus::Completed),
+                reasoning_ms: Some(410),
+                completed_at_ms: Some(1_700_000_000_000),
             },
         ),
         event(
@@ -624,6 +626,8 @@ fn test_event_variants_round_trip() {
             SessionEvent::RunCompleted {
                 ms: None,
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         event(

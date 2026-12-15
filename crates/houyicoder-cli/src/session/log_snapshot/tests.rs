@@ -121,6 +121,8 @@ fn test_snapshot_record_row() {
             SessionEvent::RunCompleted {
                 ms: Some(4_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         ev(SessionEvent::UserInput { text: "two".into() }),
@@ -174,6 +176,8 @@ fn test_named_frames_slot_sequence() {
             SessionEvent::RunCompleted {
                 ms: Some(1_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -228,6 +232,8 @@ fn test_doubled_payload_names_agree() {
             SessionEvent::RunCompleted {
                 ms: Some(4_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -306,6 +312,8 @@ fn test_snapshot_live_names_agree() {
             SessionEvent::RunCompleted {
                 ms: Some(4_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -367,6 +375,8 @@ fn test_live_snapshot_parity() {
         ev(SessionEvent::RunCompleted {
             ms: Some(4_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         }),
     ];
     let mut live = Vec::new();
@@ -461,6 +471,8 @@ fn test_window_mid_turn_row() {
         SessionEvent::RunCompleted {
             ms: Some(7_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     let (snap, _s, root) = bridge_with_log(&events);
@@ -532,6 +544,8 @@ fn test_window_at_record_row() {
         SessionEvent::RunCompleted {
             ms: Some(7_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     let (snap, _s, root) = bridge_with_log(&events);
@@ -599,6 +613,8 @@ fn test_window_long_turn_row() {
         SessionEvent::RunCompleted {
             ms: Some(9_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     let (snap, _s, root) = bridge_with_log(&events);
@@ -670,6 +686,8 @@ fn test_turn_names_durable() {
             SessionEvent::RunCompleted {
                 ms: Some(5_000),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         ev_session(
@@ -696,6 +714,8 @@ fn test_turn_names_durable() {
         SessionEvent::RunCompleted {
             ms: Some(6_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     let (snap, _s, root) = bridge_with_log(&events);
@@ -774,6 +794,8 @@ fn test_lookback_finds_opener() {
         SessionEvent::RunCompleted {
             ms: Some(5_000),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     let (snap, _s, root) = bridge_with_log(&events);

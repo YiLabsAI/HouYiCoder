@@ -125,6 +125,8 @@ fn test_totals_fold() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -176,6 +178,8 @@ fn test_compaction_spend_joins_account() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -203,6 +207,8 @@ fn test_lone_compaction_spend_unknown() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -234,6 +240,8 @@ fn test_partial_usage_still_shown() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -260,6 +268,8 @@ fn test_interrupted_turn_keeps_totals() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ));
     }
@@ -270,6 +280,8 @@ fn test_interrupted_turn_keeps_totals() {
         SessionEvent::RunCompleted {
             ms: Some(1),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     // A child that ended without a model call.
@@ -664,6 +676,8 @@ fn test_late_result_keeps_exemption() {
         SessionEvent::RunCompleted {
             ms: Some(1),
             outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
         },
     ));
     state.record(&result(
@@ -891,6 +905,8 @@ fn test_unmeasured_child_keeps_totals() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -994,6 +1010,8 @@ fn test_total_includes_delegated() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -1026,6 +1044,8 @@ fn test_unreported_child_hides_share() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -1328,6 +1348,8 @@ fn test_turn_ends_classified() {
             SessionEvent::RunCompleted {
                 ms: Some(5),
                 outcome: Some(RunCompletionStatus::Completed),
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         entry(2, SessionEvent::UserInput { text: "b".into() }),
@@ -1343,6 +1365,8 @@ fn test_turn_ends_classified() {
             SessionEvent::RunCompleted {
                 ms: Some(2),
                 outcome: Some(RunCompletionStatus::Interrupted),
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         entry(6, SessionEvent::UserInput { text: "d".into() }),
@@ -1351,6 +1375,8 @@ fn test_turn_ends_classified() {
             SessionEvent::RunCompleted {
                 ms: None,
                 outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         entry(8, SessionEvent::UserInput { text: "e".into() }),
@@ -1359,6 +1385,8 @@ fn test_turn_ends_classified() {
             SessionEvent::RunCompleted {
                 ms: Some(1),
                 outcome: Some(RunCompletionStatus::TurnLimitReached),
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
@@ -1394,6 +1422,8 @@ fn test_redriven_turn_counts_completed() {
             SessionEvent::RunCompleted {
                 ms: Some(9),
                 outcome: Some(RunCompletionStatus::Completed),
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
         entry(3, SessionEvent::UserInput { text: "b".into() }),
@@ -1436,6 +1466,8 @@ fn test_recovery_stub_keeps_share() {
             SessionEvent::RunCompleted {
                 ms: Some(10),
                 outcome: Some(RunCompletionStatus::Completed),
+                reasoning_ms: None,
+                completed_at_ms: None,
             },
         ),
     ];
