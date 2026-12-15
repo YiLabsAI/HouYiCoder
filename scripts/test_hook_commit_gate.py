@@ -307,11 +307,53 @@ def test_unremovable_marker_blocks_commit():
     print("ok  state: a marker that cannot be dropped is reported, not counted")
 
 
+def test_marker_found_in_cd_target():
+    # A commit written as a cd into the tree runs in that tree, so the marker
+    # planted there is the one this gate must read; the cwd it starts in is
+    # often the main checkout.
+    home = Path(tempfile.mkdtemp())
+    work = set_marker(Path(tempfile.mkdtemp()), name="tree")
+    code, _, err = run_hook(f"cd {work} && git commit -m x", home)
+    assert code == 0, f"exit {code} for a marker in the cd target: {err}"
+    assert not (work / ".claude" / ".commit_ready").exists(), "marker survived"
+    print("ok  worktree: a marker in the cd target is honored")
+
+
+def test_marker_found_at_git_c():
+    # git -C points the commit at that tree without changing the shell cwd.
+    home = Path(tempfile.mkdtemp())
+    work = set_marker(Path(tempfile.mkdtemp()), name="tree")
+    code, _, err = run_hook(f"git -C {work} commit -m x", home)
+    assert code == 0, f"exit {code} for a marker at the git -C path: {err}"
+    assert not (work / ".claude" / ".commit_ready").exists(), "marker survived"
+    print("ok  worktree: a marker at the git -C path is honored")
+
+
+def test_block_names_checked_paths():
+    # A blocked commit prints every absolute path it looked for, so a marker
+    # planted one directory away from the commit's tree is visible instead of
+    # leaving the model retrying the same wrong file.
+    home = Path(tempfile.mkdtemp())
+    work = Path(tempfile.mkdtemp()) / "tree"
+    code, _, err = run_hook(f"cd {work} && git commit -m x", home)
+    assert code == 2, f"exit {code} for a commit with no marker"
+    assert str(work / ".claude" / ".commit_ready") in err, (
+        f"the block did not name the checked worktree path: {err}"
+    )
+    assert str(home / ".claude" / ".commit_ready") in err, (
+        f"the block did not name the checked cwd path: {err}"
+    )
+    print("ok  block: the checked marker paths are printed")
+
+
 def main():
     test_detection()
     test_commit_without_marker_is_blocked()
     test_commit_with_marker_passes_once()
     test_marker_found_in_project_dir()
+    test_marker_found_in_cd_target()
+    test_marker_found_at_git_c()
+    test_block_names_checked_paths()
     test_other_shell_call_clears_pending_marker()
     test_lookalike_shell_call_is_not_gated()
     test_non_shell_call_keeps_marker()

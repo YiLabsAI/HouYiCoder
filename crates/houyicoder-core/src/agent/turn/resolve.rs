@@ -91,6 +91,41 @@ fn withhold_cooled_shell_calls(
     (kept, withheld)
 }
 
+/// The answer for a call a required-argument check stopped.
+fn required_argument_answer(plan: &ToolCallPlan) -> (String, Value) {
+    let message = format!(
+        "{}: {} required",
+        plan.tool.name(),
+        plan.invalid_arguments.join(", ")
+    );
+    (
+        plan.id.clone(),
+        tool_error_json(&ToolError::InvalidInput(message)),
+    )
+}
+
+/// The calls that will not run this turn, answered before the hook gate: a
+/// shell call inside the breaker cool-down, and any call missing a required
+/// argument. Such a hook may consume one-shot state, so it must not fire.
+fn withhold_unrunnable(
+    plans: Vec<ToolCallPlan>,
+    refusal: Option<&ResourceBreakerOpen>,
+) -> (Vec<ToolCallPlan>, Vec<(String, Value)>) {
+    let (candidates, mut answers) = match refusal {
+        Some(refusal) => withhold_cooled_shell_calls(plans, refusal),
+        None => (plans, Vec::new()),
+    };
+    let mut kept = Vec::with_capacity(candidates.len());
+    for plan in candidates {
+        if plan.invalid_arguments.is_empty() {
+            kept.push(plan);
+        } else {
+            answers.push(required_argument_answer(&plan));
+        }
+    }
+    (kept, answers)
+}
+
 fn partition_turn_plans(
     plans: Vec<ToolCallPlan>,
     wrapping_up: bool,
@@ -110,13 +145,6 @@ fn partition_turn_plans(
                     "time budget reached: tool calls disabled during final wrap-up; output your synthesis in plain text now".into(),
                 )),
             ));
-        } else if !plan.invalid_arguments.is_empty() {
-            let message = format!(
-                "{}: {} required",
-                plan.tool.name(),
-                plan.invalid_arguments.join(", ")
-            );
-            unrunnable.push((plan.id, tool_error_json(&ToolError::InvalidInput(message))));
         } else if let Some(reason) = plan.approval {
             let ToolCallPlan {
                 id, tool, input, ..
@@ -259,20 +287,14 @@ impl Runner {
             .map(|plan| (plan.tool.name(), &plan.input))
             .collect();
         self.observe_redundancy(session, &calls).await;
-        // Resource cool-down short-circuit, ahead of the hook gate: a shell
-        // call the breaker would refuse is answered now, so its PreToolUse
-        // hook never fires (a hook like a commit gate consumes one-shot
-        // state for a call that cannot run), and no approval card is raised
-        // for it. A read-only snapshot is used, never try_acquire, so probing
-        // the gate here would not consume the single HalfOpen lease. Once the
-        // cool-down has elapsed the snapshot has no remaining time and the
-        // normal hook, approval, and probe path runs.
-        let mut cooled_answers = Vec::new();
-        if let Some(refusal) = self.breaker_refusal_snapshot() {
-            let (kept, withheld) = withhold_cooled_shell_calls(plans, &refusal);
-            plans = kept;
-            cooled_answers = withheld;
-        }
+        // Cool-down and missing-argument calls are answered before the hook
+        // gate: their PreToolUse hook never fires (a hook like a commit gate
+        // consumes one-shot state for a call that cannot run), and no
+        // approval card is raised for either. A read-only snapshot, never
+        // try_acquire, so probing here keeps the single HalfOpen lease.
+        let refusal = self.breaker_refusal_snapshot();
+        let (kept, early_answers) = withhold_unrunnable(plans, refusal.as_ref());
+        plans = kept;
         // Hook fire point: PreToolUse. Run the gate per tool before any execute;
         // Deny / Feedback / Ask remove the call + return a blocked
         // result the model sees losslessly, Allow / Observe / Trigger / Inject
@@ -293,7 +315,7 @@ impl Runner {
             .iter()
             .map(|(id, _)| id.clone())
             .chain(unrunnable.iter().map(|(id, _)| id.clone()))
-            .chain(cooled_answers.iter().map(|(id, _)| id.clone()))
+            .chain(early_answers.iter().map(|(id, _)| id.clone()))
             .chain(unknown_edits)
             .collect();
         // A call awaiting a verdict has written nothing yet, and its outcome
@@ -331,13 +353,13 @@ impl Runner {
             withheld.into_iter().chain(withheld_approvals).collect();
         self.append_not_run(session, &answered, &call_names).await?;
         self.append_not_run(session, &blocked, &call_names).await?;
-        self.append_not_run(session, &cooled_answers, &call_names)
+        self.append_not_run(session, &early_answers, &call_names)
             .await?;
         self.append_not_run(session, &unrunnable, &call_names)
             .await?;
         results.extend(answered);
         results.extend(blocked);
-        results.extend(cooled_answers);
+        results.extend(early_answers);
         results.extend(unrunnable);
         self.recall_tool_failures(session, &emitted_calls, &results)
             .await;

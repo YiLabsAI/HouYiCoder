@@ -68,6 +68,7 @@ from rules.naming import (  # noqa: E402
     ALLOWED_MOD_RS,
     ALLOWED_TOP_MODULES,
     BANNED_MODULE_SUFFIXES,
+    DANGLING_TAIL_WORDS as _DANGLING_TAIL_WORDS,
     JARGON,
     TEST_NAME_LEN_HARD,
     TEST_UNDERSCORE_CAP,
@@ -87,24 +88,6 @@ _TYPE_RE = re.compile(
 )
 # Project-specific bug/reference prefixes in test names (bug1_, bug2_, ...).
 _BUG_PREFIX_RE = re.compile(r"^bug\d+(_|$)")
-# Function words that cannot end a name: they take a complement, so a name
-# ending in one is a severed phrase, not a name. A test called
-# test_mandatory_deny_read_and is missing its object; test_inner_half_open_after
-# is missing what it comes after. These arise from trimming a too-long name by
-# dropping trailing segments, which satisfies the underscore cap while
-# destroying the sentence -- the cap counts separators and cannot see that the
-# clause no longer closes. Renaming for the behavior is the fix; cutting the
-# last word is not.
-_DANGLING_TAIL_WORDS = frozenset(
-    {
-        "a", "an", "the", "and", "or", "but", "not", "no", "as", "than", "that",
-        "if", "when", "then", "after", "before", "with", "without", "from",
-        "to", "into", "of", "on", "at", "for", "in", "by", "is", "are", "was",
-        "were", "be", "been", "has", "have", "do", "does", "can", "must",
-        "should", "will", "it", "its",
-    }
-)
-
 _TEST_NAME_LEN_SOFT = 40
 _FN_LEN_WARN = 50
 _TYPE_LEN_WARN = 40

@@ -365,6 +365,10 @@ def main() -> int:
         failures.append(
             f"test-name refusal should name the underscore cap, got {name_err!r}"
         )
+    if "an example that fits: test_a_b_c_d" not in name_err:
+        failures.append(
+            f"test-name refusal should suggest a shortened name, got {name_err!r}"
+        )
 
     # Product-name arm: fires when a wordlist resolves, skips when absent.
     # Uses a temp wordlist (monkeypatched) so the test does not depend on the

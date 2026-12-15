@@ -437,6 +437,88 @@ async fn test_open_breaker_skips_approval() {
     );
 }
 
+/// A tool that declares a required path, standing in for the partial call a
+/// reply cut at the token cap leaves behind.
+struct NeedsPath {
+    runs: Arc<AtomicUsize>,
+}
+
+impl Tool for NeedsPath {
+    fn name(&self) -> &str {
+        "read_file"
+    }
+    fn description(&self) -> &str {
+        ""
+    }
+    fn input_schema(&self) -> Value {
+        serde_json::json!({
+            "type": "object",
+            "required": ["path"],
+            "properties": {"path": {"type": "string"}}
+        })
+    }
+    fn execute(&self, _ctx: ToolCtx, _input: Value) -> PFut<'_, Result<Value, ToolError>> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Value::Null) })
+    }
+}
+
+fn pathless_call_turn() -> CompletionResponse {
+    CompletionResponse {
+        output: vec![OutputItem::ToolCall {
+            id: "c1".into(),
+            name: "read_file".into(),
+            input: serde_json::json!({}),
+        }],
+        usage: Usage::default(),
+        model: "test".into(),
+        finish_reason: None,
+    }
+}
+
+/// A call missing a required argument is answered before the hook gate: the
+/// PreToolUse hook never fires (so it cannot consume a one-shot marker), the
+/// tool never runs, and the model reads the schema answer naming what the
+/// call lacked.
+#[tokio::test]
+async fn test_invalid_call_skips_hook() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let fired = Arc::new(AtomicUsize::new(0));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(NeedsPath { runs: runs.clone() }));
+    let registry = HookRegistry::new();
+    registry.register(Arc::new(CountingPreUse {
+        fired: fired.clone(),
+    }));
+    let provider = FakeProvider::new(vec![pathless_call_turn(), final_turn()]);
+    let runner = runner_with(Arc::new(provider), tools).with_hooks(Arc::new(registry));
+    let session = SessionId::new();
+    let result = runner.run(session, "go".into()).await.expect("run ok");
+    assert!(
+        matches!(result.outcome, RunOutcome::FinalOutput(_)),
+        "an unrunnable call does not pause the run for approval: {:?}",
+        result.outcome
+    );
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        0,
+        "the hook must not fire for a call that cannot run"
+    );
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        0,
+        "the withheld call never executes"
+    );
+    let output = session_result(&runner, session, "c1").await;
+    assert!(
+        output
+            .get("error")
+            .and_then(Value::as_str)
+            .is_some_and(|e| e.contains("read_file: path") && e.contains("required")),
+        "the model sees the schema answer: {output:?}"
+    );
+}
+
 /// Once the cool-down has elapsed there is no remaining time, so the shell
 /// call goes through the normal path: the hook fires and the call awaits the
 /// user's approval.

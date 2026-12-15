@@ -13,6 +13,25 @@ import re
 TEST_UNDERSCORE_CAP = 4
 TEST_NAME_LEN_HARD = 50
 
+# Function words that cannot end a name: they take a complement, so a name
+# ending in one is a severed phrase, not a name. A test called
+# test_mandatory_deny_read_and is missing its object; test_inner_half_open_after
+# is missing what it comes after. These arise from trimming a too-long name by
+# dropping trailing segments, which satisfies the underscore cap while
+# destroying the sentence -- the cap counts separators and cannot see that the
+# clause no longer closes. Renaming for the behavior is the fix; cutting the
+# last word is not. Shared so the check-time gate and the write-time hook's
+# shortening example agree on what a closed phrase is.
+DANGLING_TAIL_WORDS = frozenset(
+    {
+        "a", "an", "the", "and", "or", "but", "not", "no", "as", "than", "that",
+        "if", "when", "then", "after", "before", "with", "without", "from",
+        "to", "into", "of", "on", "at", "for", "in", "by", "is", "are", "was",
+        "were", "be", "been", "has", "have", "do", "does", "can", "must",
+        "should", "will", "it", "its",
+    }
+)
+
 # Jargon blocklist for test fn + file names. "mid-run" is ad-hoc jargon (not a
 # standard term); block so names use descriptive vocabulary (during_run,
 # concurrent, control plane). "in-flight" is a standard distributed-systems

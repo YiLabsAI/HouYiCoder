@@ -31,7 +31,7 @@ pub fn apply_one(content: &str, old: &str, new: &str, replace_all: bool) -> Resu
     }
     let n = content.matches(old).count();
     if n == 0 {
-        return Err("old_string not found".into());
+        return Err(not_found_message(content, old));
     }
     if n > 1 && !replace_all {
         // The multi-match error: state the count, give the two recovery
@@ -51,6 +51,94 @@ pub fn apply_one(content: &str, old: &str, new: &str, replace_all: bool) -> Resu
         content.replacen(old, new, 1)
     })
 }
+
+/// The error for an old string the file does not contain, with the file text
+/// around the closest line. A model rewriting its own stale copy of a region
+/// needs to see what the file holds now, not only that the match failed; a
+/// bare not-found sends it back to read the whole file. When its first line
+/// appears more than once the message lists those line numbers instead of a
+/// window, because the retry has to add context rather than re-read.
+fn not_found_message(content: &str, old: &str) -> String {
+    if content.len() > MAX_MISS_FILE_BYTES {
+        return "old_string not found".into();
+    }
+    let Some(first_line) = old.lines().map(str::trim).find(|l| !l.is_empty()) else {
+        return "old_string not found".into();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    let mut hits: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim() == first_line)
+        .map(|(index, _)| index)
+        .collect();
+    let mut exact = true;
+    if hits.is_empty() {
+        exact = false;
+        hits = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.trim().contains(first_line))
+            .map(|(index, _)| index)
+            .collect();
+    }
+    if hits.is_empty() {
+        return "old_string not found: no line of the file matches its first line. \
+                Re-read the file and send the exact text."
+            .into();
+    }
+    if hits.len() > 1 {
+        let listed = hits
+            .iter()
+            .take(5)
+            .map(|index| (index + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = if hits.len() > 5 {
+            format!(", and {} more", hits.len() - 5)
+        } else {
+            String::new()
+        };
+        let verb = if exact { "occurs" } else { "appears inside" };
+        return format!(
+            "old_string not found: its first line {verb} {} lines ({listed}{more}). \
+             Include more surrounding lines so the match is unique.",
+            hits.len()
+        );
+    }
+    let hit = hits[0];
+    let start = hit.saturating_sub(5);
+    let end = (hit + 7).min(lines.len());
+    let mut window = String::new();
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        let numbered = format!("{:>5}| {line}\n", start + offset + 1);
+        if window.len() + numbered.len() > MAX_MISS_WINDOW_BYTES {
+            break;
+        }
+        window.push_str(&numbered);
+    }
+    if window.is_empty() {
+        let cut: String = lines[hit].chars().take(200).collect();
+        window = format!("{:>5}| {cut}\n", hit + 1);
+    }
+    let where_line = if exact {
+        format!("The closest line is at line {}", hit + 1)
+    } else {
+        format!("The first line of old_string sits inside line {}", hit + 1)
+    };
+    format!(
+        "old_string not found. {where_line} of the file:\n{window}\
+         Re-read the file and send the exact text, including indentation."
+    )
+}
+
+/// The largest file whose miss message carries a context window; a larger
+/// file answers with the bare not-found, so one failed edit never pastes a
+/// megabyte of source back to the model.
+const MAX_MISS_FILE_BYTES: usize = 2 * 1024 * 1024;
+
+/// The most source bytes a miss message carries in its context window.
+const MAX_MISS_WINDOW_BYTES: usize = 1_200;
 
 /// Read a file's full utf-8 text for editing. Reads one byte past the cap
 /// so a file exactly at the cap is NOT falsely refused (only files

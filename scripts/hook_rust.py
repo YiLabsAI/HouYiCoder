@@ -34,6 +34,7 @@ from rules.imports import inline_use_violations, repeated_deep_paths  # noqa: E4
 from rules.naming import (  # noqa: E402
     ALLOWED_MOD_RS,
     ALLOWED_TOP_MODULES,
+    DANGLING_TAIL_WORDS,
     JARGON,
     TEST_NAME_LEN_HARD,
     TEST_UNDERSCORE_CAP,
@@ -56,6 +57,26 @@ _BASELINE_COMMENT = re.compile(
 )
 
 
+def _short_test_name(name: str) -> str:
+    """A within-cap example built from the name's leading segments.
+
+    Detail sits at the tail of these names, so dropping tail segments keeps
+    the subject and the behavior words. The cut never lands on a function
+    word, which would leave a clause that never closes, and a name already
+    within the cap answers empty because there is nothing to shorten.
+    """
+    parts = name.split("_")
+    while len(parts) > 1 and (
+        len(parts) - 1 > TEST_UNDERSCORE_CAP
+        or len("_".join(parts)) > TEST_NAME_LEN_HARD
+    ):
+        parts.pop()
+    while len(parts) > 1 and parts[-1].lower() in DANGLING_TAIL_WORDS:
+        parts.pop()
+    shortened = "_".join(parts)
+    return shortened if shortened != name else ""
+
+
 def _test_name_violations(text: str):
     """Yield (rule, name) for test fn names that violate the naming rules."""
     for m in _TEST_FN.finditer(text):
@@ -73,9 +94,11 @@ def _test_name_violations(text: str):
                 name,
             )
         if name.count("_") > TEST_UNDERSCORE_CAP:
+            shorter = _short_test_name(name)
+            example = f"; an example that fits: {shorter}" if shorter else ""
             yield (
                 f"test name '{name}' has >{TEST_UNDERSCORE_CAP} underscores; "
-                f"trim or move detail into a doc",
+                f"trim or move detail into a doc{example}",
                 name,
             )
         if len(name) > TEST_NAME_LEN_HARD:
