@@ -11,6 +11,7 @@
 
 use houyicoder_config::ENV_HOUYICODER_CONFIG_HOME;
 use houyicoder_config::ENV_HOUYICODER_MCP_SERVERS;
+use houyicoder_protocol::config_dir::ENV_CONFIG_DIR_NAME;
 use serde_json::Value;
 use serde_json::json;
 use std::env::temp_dir;
@@ -113,6 +114,7 @@ fn spawn_agent(launch: &Path, home: &Path) -> (Child, Receiver<Value>) {
         // this test writes. The child reads the same tree the test writes.
         .env(ENV_HOUYICODER_CONFIG_HOME, home.join(".houyicoder"))
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove(ENV_CONFIG_DIR_NAME)
         .env_remove(ENV_HOUYICODER_MCP_SERVERS)
         .env("HOUYICODER_SESSIONS_DIR", home.join("sessions"))
         .env("HOUYICODER_TEST_STUB_RESPONSE_SCRIPT", SCRIPT)
