@@ -75,7 +75,7 @@ impl ConnectionState {
     /// The state of a connection that hosts exactly one session: every bare
     /// frame targets it, and reverse ids start at zero. This is what a server
     /// built outside a registry owns.
-    fn sole() -> Arc<Self> {
+    fn single_session() -> Arc<Self> {
         Arc::new(Self {
             next_req_id: AtomicI64::new(0),
             live_sessions: AtomicUsize::new(1),
@@ -133,8 +133,9 @@ pub struct AcpServer {
     gate: Arc<dyn ModeGate>,
     session: SessionId,
     /// The connection-wide state: the shared reverse-request id counter and
-    /// live-session count. A server built outside a registry owns a sole one;
-    /// a registry hands every server on one pump the same shared one.
+    /// live-session count. A server built outside a registry owns a single
+    /// session one; a registry hands every server on one pump the same shared
+    /// one.
     connection: Arc<ConnectionState>,
     /// The multi-agent bus a child's permission ask arrives on, and the
     /// connection-scoped receiver that consumes it. None on the single-agent
@@ -229,7 +230,7 @@ impl AcpServer {
             runner,
             gate,
             session,
-            connection: ConnectionState::sole(),
+            connection: ConnectionState::single_session(),
             bus: None,
             child_perm_rx: Arc::new(DelegatedAskReceiver::default()),
             pushed_through: TrajectoryPosition::start(),
@@ -256,8 +257,9 @@ impl AcpServer {
     }
 
     /// Take the connection-wide state a registry shares with every server on
-    /// its pump. Until this is called the server owns a sole one, so a server
-    /// built and driven on its own keeps the single-session bare-frame contract.
+    /// its pump. Until this is called the server owns a single-session one, so
+    /// a server built and driven on its own keeps the same bare-frame
+    /// contract.
     pub(crate) fn adopt_connection(&mut self, connection: Arc<ConnectionState>) {
         self.connection = connection;
     }

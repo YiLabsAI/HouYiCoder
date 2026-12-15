@@ -50,20 +50,21 @@ enum Wake {
 
 impl AcpServer {
     /// Wait for one between-turn event on this session's own channels. The
-    /// permission receiver is leased from a cloned owner and the file receiver
-    /// is borrowed in place, so neither is moved out; dropping this future at
-    /// an await point returns the lease and leaves the channels live. A closed
-    /// permission channel is retried (a lagged consumer simply skips ahead); a
-    /// closed file channel is cleared so it is not polled again. With neither
-    /// channel present the future never resolves, which lets the registry keep
-    /// this session idle while others are serviced.
+    /// permission receiver is taken through a guard on a cloned owner and the
+    /// file receiver is borrowed in place, so neither is moved out; dropping
+    /// this future at an await point returns the receiver and leaves the
+    /// channels live. A closed permission channel is retried (a lagged
+    /// consumer simply skips ahead); a closed file channel is cleared so it is
+    /// not polled again. With neither channel present the future never
+    /// resolves, which lets the registry keep this session idle while others
+    /// are serviced.
     pub(crate) async fn next_idle(&mut self) -> IdleEvent {
         loop {
             let owner = Arc::clone(&self.child_perm_rx);
             let bus = self.bus.clone();
-            let mut lease = owner.acquire(bus.as_ref());
+            let mut receiver_guard = owner.acquire(bus.as_ref());
             let wake = {
-                let permission_fut = match lease.receiver() {
+                let permission_fut = match receiver_guard.receiver() {
                     Some(receiver) => Either::Left(receiver.recv()),
                     None => Either::Right(pending()),
                 };
@@ -84,7 +85,7 @@ impl AcpServer {
             match wake {
                 Wake::Permission(Ok(msg)) => return IdleEvent::ChildPermission(msg),
                 // A lagged or closed permission channel is not an event; the
-                // lease returns the receiver and the next loop re-subscribes it.
+                // guard returns the receiver and the next loop re-subscribes it.
                 Wake::Permission(Err(())) => continue,
                 Wake::ClientFs(Some(request)) => return IdleEvent::ClientFs(request),
                 // The bridge sender dropped, so no file call can arrive again
