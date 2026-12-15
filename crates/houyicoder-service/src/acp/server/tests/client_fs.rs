@@ -4,12 +4,21 @@
 //! reaches the awaiting caller.
 
 use super::*;
-use crate::acp::editor_fs::ClientFsBridge;
+use crate::acp::client::fs::ClientFsBridge;
 use houyicoder_protocol::acp_wire::AcpResponse;
 use houyicoder_protocol::acp_wire::FS_READ_TEXT_FILE;
 use houyicoder_protocol::acp_wire::FS_WRITE_TEXT_FILE;
+use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use houyicoder_protocol::acp_wire::ReadTextFileResponse;
 use std::path::Path;
+
+fn read_write_caps() -> FileSystemCapabilities {
+    FileSystemCapabilities {
+        read_text_file: true,
+        write_text_file: true,
+        ..Default::default()
+    }
+}
 
 /// Spawn a server whose drive loop carries client file calls, returning its
 /// handle plus the test-side channel ends and the bridge the caller posts on.
@@ -26,7 +35,7 @@ fn spawn_server_with_fs(runner: Arc<Runner>, session: SessionId) -> FsHarness {
         1,
         SessionLeaseStore::new(),
     ));
-    let (bridge, fs_rx) = ClientFsBridge::channel(4, true, true);
+    let (bridge, fs_rx) = ClientFsBridge::channel(4, read_write_caps());
     let srv = AcpServer::new(adapter, runner, Arc::new(DefaultModeGate::new()), session)
         .with_client_fs(Some(fs_rx));
     let (client_tx, server_rx) = mpsc::channel::<String>(256);

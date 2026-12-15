@@ -4,6 +4,7 @@
 //! agent (a different model, a review tool) under the same fence and
 //! permission gate that governs in-process children.
 
+pub mod fs;
 pub mod permission;
 pub mod session;
 mod transcript;

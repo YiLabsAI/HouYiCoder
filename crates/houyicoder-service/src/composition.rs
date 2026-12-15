@@ -42,7 +42,7 @@ mod model_selection;
 mod paths;
 mod session_host;
 mod session_servers;
-use crate::acp::editor_fs::ClientFsBridge;
+use crate::acp::client::fs::ClientFsBridge;
 use crate::lsp::LspConnections;
 pub(crate) use containment::ContainmentAdapter;
 use containment::build_session_fences;

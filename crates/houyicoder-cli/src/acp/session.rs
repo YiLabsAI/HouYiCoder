@@ -23,7 +23,7 @@ use houyicoder_service::acp::adapter::SessionFacts;
 use houyicoder_service::acp::adapter::SessionView;
 use houyicoder_service::acp::adapter::session_config_options;
 use houyicoder_service::acp::adapter::session_modes;
-use houyicoder_service::acp::editor_fs::ClientFsBridge;
+use houyicoder_service::acp::client::fs::ClientFsBridge;
 use houyicoder_service::composition::AssembledRunner;
 use houyicoder_service::composition::background_tasks::BackgroundTasks;
 use houyicoder_service::composition::build_runner;

@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::acp::adapter::AcpAdapter;
-use crate::acp::editor_fs::ClientFsRequest;
+use crate::acp::client::fs::ClientFsRequest;
 use crate::acp::pump::AcpDuplexPump;
 use crate::acp::pump::InboundFrame;
 use crate::consent::{ConsentPolicy, DelegatedAskReceiver};
@@ -677,9 +677,9 @@ impl AcpServer {
     }
 }
 
+mod client_fs_serve;
 mod commands;
 mod config;
-mod editor_fs_serve;
 mod idle;
 mod load_session;
 mod mid_turn;

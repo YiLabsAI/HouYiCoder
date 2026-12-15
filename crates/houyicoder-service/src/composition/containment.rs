@@ -11,7 +11,7 @@ use super::paths::exclude_local_state;
 use super::resolve_project_workspace;
 use super::skill::managed_skills_root;
 use super::worktree::git_common_dir;
-use crate::acp::editor_fs::{ClientFsBridge, ClientFsSession};
+use crate::acp::client::fs::{ClientFsBridge, ClientFsSession};
 use crate::sandbox_policy::{SandboxWarnings, network_policy_from, shell_program_from};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SandboxSession, SideEffect};
 use houyicoder_permission::{DefaultModeGate, RuleStore, StoreError};

@@ -1,6 +1,6 @@
 //! Agent registry assembly for the composition root.
 //!
-//! Merges the built-in roster with user- and project-layer definition files
+//! Merges the built-in agents with user- and project-layer definition files
 //! (an agents/ directory of .md) by precedence: built-in < user < project,
 //! later layers overriding earlier ones per subagent_type. The merged
 //! registry is the Arc<dyn AgentRegistry> the runtime and the agent tool
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use houyicoder_core::agent::multi_agent::loader::{DefinitionSource, Loader, load_dir};
 use houyicoder_core::agent::multi_agent::registry::{AgentRegistry, BuiltInRegistry, built_in_all};
 
-/// Build the registry from the built-in roster plus optional user and
+/// Build the registry from the built-in agents plus optional user and
 /// project agent directories. Project overrides user, user overrides
 /// built-in, per subagent_type.
 pub fn build_agent_registry(

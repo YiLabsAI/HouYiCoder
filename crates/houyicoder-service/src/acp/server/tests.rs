@@ -6,8 +6,8 @@
 #![cfg(test)]
 
 mod card_notice;
+mod client_fs;
 mod commands;
-mod editor_fs;
 mod load;
 mod mid_turn;
 mod observability;

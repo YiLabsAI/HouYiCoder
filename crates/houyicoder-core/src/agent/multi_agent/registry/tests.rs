@@ -62,7 +62,7 @@ fn test_deny_skips_unregistered() {
 }
 
 /// list returns every registered definition so the caller can build the
-/// catalog injection or a user-facing roster.
+/// catalog injection or a list shown to the user.
 #[test]
 fn test_list_returns_all_registered() {
     let reg = BuiltInRegistry::from_agents(vec![built_in_general_purpose()]);

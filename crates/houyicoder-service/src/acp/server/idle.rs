@@ -10,7 +10,7 @@ use std::future::pending;
 use std::sync::Arc;
 
 use super::AcpServer;
-use crate::acp::editor_fs::ClientFsRequest;
+use crate::acp::client::fs::ClientFsRequest;
 use crate::acp::pump::AcpDuplexPump;
 use futures::future::Either;
 use houyicoder_core::agent::multi_agent::bus_types::BusMessage;

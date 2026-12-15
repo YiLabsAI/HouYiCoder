@@ -6,6 +6,7 @@ use std::sync::Arc;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpResponse;
+use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use houyicoder_protocol::acp_wire::ForkSessionRequest;
 use houyicoder_service::acp::pump::AcpDuplexPump;
 use houyicoder_service::acp::pump::InboundFrame;
@@ -15,7 +16,6 @@ use houyicoder_service::composition::resolve_provider;
 use houyicoder_service::composition::session_log_root;
 use tokio::task::block_in_place;
 
-use super::connection::ClientFsCaps;
 use super::connection::acquire_load_lock;
 use super::connection::build_server;
 use super::connection::decode_request;
@@ -34,7 +34,7 @@ use crate::session::housekeeping::fire_after_bundle;
 pub(super) async fn open_fork_session(
     pump: &mut AcpDuplexPump,
     frame: &InboundFrame,
-    fs_caps: ClientFsCaps,
+    fs_caps: FileSystemCapabilities,
     client_subagents: bool,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let InboundFrame::Request(request) = frame else {

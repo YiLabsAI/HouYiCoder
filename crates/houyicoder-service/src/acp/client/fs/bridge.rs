@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
@@ -20,10 +21,10 @@ use tokio::time::timeout;
 /// drive loop's own answer wins whenever one is live.
 const CLIENT_FS_REPLY_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// Why a delegated read produced no bytes, so the fallback logs the true
+/// Why a delegated call produced no bytes, so the fallback logs the true
 /// cause: no drive loop is polling the receiver, or the drive loop dropped the
 /// reply without answering.
-enum Outgoing {
+enum DelegateError {
     NoDriveLoop,
     ClientGone,
 }
@@ -65,15 +66,21 @@ pub struct ClientFsBridge {
 
 impl ClientFsBridge {
     /// Build the paired ends: the bridge a session holds and the receiver the
-    /// drive loop selects on. The read and write flags gate which calls are
-    /// delegated, matching the capabilities the client declared.
+    /// drive loop selects on. The client's declared capabilities gate which
+    /// calls are delegated.
     pub fn channel(
         capacity: usize,
-        read: bool,
-        write: bool,
+        caps: FileSystemCapabilities,
     ) -> (ClientFsBridge, mpsc::Receiver<ClientFsRequest>) {
         let (tx, rx) = mpsc::channel(capacity);
-        (ClientFsBridge { tx, read, write }, rx)
+        (
+            ClientFsBridge {
+                tx,
+                read: caps.read_text_file,
+                write: caps.write_text_file,
+            },
+            rx,
+        )
     }
 
     /// Whether the client declared text read, so a read should be delegated.
@@ -101,8 +108,8 @@ impl ClientFsBridge {
             self.tx
                 .send(request)
                 .await
-                .map_err(|_| Outgoing::NoDriveLoop)?;
-            answer.await.map_err(|_| Outgoing::ClientGone)
+                .map_err(|_| DelegateError::NoDriveLoop)?;
+            answer.await.map_err(|_| DelegateError::ClientGone)
         };
         let bytes = match timeout(CLIENT_FS_REPLY_TIMEOUT, carried).await {
             Ok(Ok(Some(bytes))) => bytes,
@@ -110,11 +117,11 @@ impl ClientFsBridge {
                 tracing::debug!("file read fell back to the sandbox: client declined");
                 return None;
             }
-            Ok(Err(Outgoing::NoDriveLoop)) => {
+            Ok(Err(DelegateError::NoDriveLoop)) => {
                 tracing::debug!("file read stays on disk: no drive loop attached");
                 return None;
             }
-            Ok(Err(Outgoing::ClientGone)) => {
+            Ok(Err(DelegateError::ClientGone)) => {
                 tracing::debug!("file read fell back to the sandbox: no client answer");
                 return None;
             }
@@ -149,8 +156,8 @@ impl ClientFsBridge {
             self.tx
                 .send(request)
                 .await
-                .map_err(|_| Outgoing::NoDriveLoop)?;
-            answer.await.map_err(|_| Outgoing::ClientGone)
+                .map_err(|_| DelegateError::NoDriveLoop)?;
+            answer.await.map_err(|_| DelegateError::ClientGone)
         };
         match timeout(CLIENT_FS_REPLY_TIMEOUT, carried).await {
             Ok(Ok(true)) => true,
@@ -158,11 +165,11 @@ impl ClientFsBridge {
                 tracing::debug!("file write fell back to the sandbox: client declined");
                 false
             }
-            Ok(Err(Outgoing::NoDriveLoop)) => {
+            Ok(Err(DelegateError::NoDriveLoop)) => {
                 tracing::debug!("file write stays on disk: no drive loop attached");
                 false
             }
-            Ok(Err(Outgoing::ClientGone)) => {
+            Ok(Err(DelegateError::ClientGone)) => {
                 tracing::debug!("file write fell back to the sandbox: no client answer");
                 false
             }

@@ -7,7 +7,7 @@ use super::*;
 use houyicoder_api::skill::{SkillDescriptor, SkillError, SkillRegistry, SkillSnapshot};
 
 /// A registry exposing a fixed snapshot list and nothing else. The three
-/// required methods answer empty so the roster test exercises only the
+/// required methods answer empty so the command test exercises only the
 /// user-invocable filter and the argument-hint mapping.
 struct StubRegistry(Vec<SkillSnapshot>);
 
@@ -75,14 +75,14 @@ async fn test_new_session_advertises_compact() {
     );
     let req = AcpRequest::new(1, "session/new", json!({ "cwd": "/ws", "mcpServers": [] }));
     send(&tx, &req).await;
-    // The session/new response, then the command roster notification.
+    // The session/new response, then the available-commands notification.
     let _resp = recv(&mut rx).await;
-    let roster = recv(&mut rx).await;
+    let commands = recv(&mut rx).await;
     assert!(
-        roster.contains(r#""sessionUpdate":"available_commands_update""#),
-        "{roster}"
+        commands.contains(r#""sessionUpdate":"available_commands_update""#),
+        "{commands}"
     );
-    assert!(roster.contains(r#""name":"compact""#), "{roster}");
+    assert!(commands.contains(r#""name":"compact""#), "{commands}");
     drop(tx);
     handle.await.expect("join").expect("clean close");
 }

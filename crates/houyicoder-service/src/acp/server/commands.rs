@@ -1,5 +1,5 @@
-//! Host native commands over ACP: the roster a client shows in its command
-//! palette and the compaction command handler. The roster carries only commands
+//! Host native commands over ACP: the list a client shows in its command
+//! palette and the compaction command handler. The list carries only commands
 //! the host owns, compaction and the user-invocable skills a registry reports,
 //! so a client never advertises a command the host cannot run.
 
@@ -20,7 +20,7 @@ const COMPACT_COMMAND: (&str, &str) = ("compact", "Compact the conversation to r
 impl AcpServer {
     /// The commands a client may offer: the compaction command, then every
     /// user-invocable skill the registry reports. A registry without origin
-    /// grouping reports no skills, so the roster is the native command alone.
+    /// grouping reports no skills, so the list is the native command alone.
     pub(super) fn available_commands(&self) -> Vec<AvailableCommand> {
         let mut commands = vec![AvailableCommand {
             name: COMPACT_COMMAND.0.into(),
@@ -34,7 +34,7 @@ impl AcpServer {
         commands
     }
 
-    /// Push the current command roster as a session/update the client reads to
+    /// Push the current command list as a session/update the client reads to
     /// fill its palette. Sent when a session is established, so the palette
     /// reflects what the host can run right now.
     pub async fn push_available_commands(

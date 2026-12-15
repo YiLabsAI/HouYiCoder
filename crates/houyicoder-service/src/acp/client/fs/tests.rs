@@ -12,12 +12,36 @@ use houyicoder_api::shell::Shell;
 use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::text::OutputEncoding;
+use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use tokio::sync::mpsc::Receiver;
 
 use std::sync::Mutex;
 
 use super::ClientFsSession;
 use super::bridge::{ClientFsBridge, ClientFsRequest};
+
+fn read_write_caps() -> FileSystemCapabilities {
+    FileSystemCapabilities {
+        read_text_file: true,
+        write_text_file: true,
+        ..Default::default()
+    }
+}
+
+fn read_only_caps() -> FileSystemCapabilities {
+    FileSystemCapabilities {
+        read_text_file: true,
+        ..Default::default()
+    }
+}
+
+fn write_only_caps() -> FileSystemCapabilities {
+    FileSystemCapabilities {
+        read_text_file: false,
+        write_text_file: true,
+        ..Default::default()
+    }
+}
 
 /// A minimal inner session over a single fixed workspace root. Reads return a
 /// disk marker; writes record into an in-memory log so a test can assert the
@@ -87,7 +111,7 @@ fn session_with(root: &str) -> ClientFsSession {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
         root: PathBuf::from(root),
     });
-    let (bridge, _rx) = ClientFsBridge::channel(4, true, true);
+    let (bridge, _rx) = ClientFsBridge::channel(4, read_write_caps());
     ClientFsSession::new(inner, bridge)
 }
 
@@ -98,7 +122,7 @@ async fn test_read_prefers_client() {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
         root: PathBuf::from("/ws"),
     });
-    let (bridge, mut rx) = ClientFsBridge::channel(4, true, false);
+    let (bridge, mut rx) = ClientFsBridge::channel(4, read_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     let drive = tokio::spawn(async move {
@@ -133,7 +157,7 @@ async fn test_write_notifies_client() {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
         root: PathBuf::from("/ws"),
     });
-    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     let drive = tokio::spawn(async move {
@@ -202,7 +226,7 @@ async fn test_write_asks_client_first() {
         root: PathBuf::from("/ws"),
         writes: Arc::clone(&writes),
     });
-    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     let probe = Arc::clone(&writes);
@@ -237,7 +261,7 @@ async fn test_declined_write_persists() {
         root: PathBuf::from("/ws"),
         writes: Arc::clone(&writes),
     });
-    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     let drive = tokio::spawn(async move {
@@ -267,7 +291,7 @@ async fn test_read_gated_by_cap() {
         root: PathBuf::from("/ws"),
     });
     let (bridge, mut rx): (ClientFsBridge, Receiver<ClientFsRequest>) =
-        ClientFsBridge::channel(4, false, true);
+        ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     let bytes = session.read_file("a.rs", 1024).await.expect("read");
@@ -289,7 +313,7 @@ async fn test_write_gated_by_cap() {
         root: PathBuf::from("/ws"),
     });
     let (bridge, mut rx): (ClientFsBridge, Receiver<ClientFsRequest>) =
-        ClientFsBridge::channel(4, true, false);
+        ClientFsBridge::channel(4, read_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     session
@@ -310,7 +334,7 @@ async fn test_write_binary_skips_client() {
         root: PathBuf::from("/ws"),
     });
     let (bridge, mut rx): (ClientFsBridge, Receiver<ClientFsRequest>) =
-        ClientFsBridge::channel(4, false, true);
+        ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     session
@@ -331,7 +355,7 @@ async fn test_forwards_other_operations() {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
         root: PathBuf::from("/ws"),
     });
-    let (bridge, _rx) = ClientFsBridge::channel(4, true, true);
+    let (bridge, _rx) = ClientFsBridge::channel(4, read_write_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     // Value-returning forwards that the inner overrides.
@@ -421,7 +445,7 @@ async fn test_read_times_out() {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
         root: PathBuf::from("/ws"),
     });
-    let (bridge, _rx) = ClientFsBridge::channel(4, true, false);
+    let (bridge, _rx) = ClientFsBridge::channel(4, read_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     let bytes = session.read_file("a.rs", 1024).await.expect("read");
@@ -435,7 +459,7 @@ async fn test_write_times_out() {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
         root: PathBuf::from("/ws"),
     });
-    let (bridge, _rx) = ClientFsBridge::channel(4, false, true);
+    let (bridge, _rx) = ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
 
     session
@@ -449,7 +473,7 @@ async fn test_write_times_out() {
 /// waiting on a channel no one polls.
 #[tokio::test]
 async fn test_write_without_loop() {
-    let (bridge, rx) = ClientFsBridge::channel(4, false, true);
+    let (bridge, rx) = ClientFsBridge::channel(4, write_only_caps());
     drop(rx);
     assert!(
         !bridge.write_text(Path::new("/ws/a.rs"), "body").await,
@@ -461,7 +485,7 @@ async fn test_write_without_loop() {
 /// dropped) returns false, so a vanished client does not strand the write.
 #[tokio::test]
 async fn test_write_reply_dropped() {
-    let (bridge, mut rx) = ClientFsBridge::channel(4, false, true);
+    let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
     let drive = tokio::spawn(async move {
         let request = rx.recv().await.expect("a delegated write");
         drop(request);

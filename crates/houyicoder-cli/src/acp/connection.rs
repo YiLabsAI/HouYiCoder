@@ -20,13 +20,14 @@ use houyicoder_protocol::acp_wire::AcpErrorCode;
 use houyicoder_protocol::acp_wire::AcpRequest;
 use houyicoder_protocol::acp_wire::AcpResponse;
 use houyicoder_protocol::acp_wire::CloseSessionRequest;
+use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use houyicoder_protocol::acp_wire::InitializeRequest;
 use houyicoder_protocol::acp_wire::LoadSessionRequest;
 use houyicoder_protocol::acpx::AcpxCapabilities;
 use houyicoder_protocol::framing::encode;
 use houyicoder_service::acp::adapter::AcpAdapter;
 use houyicoder_service::acp::adapter::SessionCatalog;
-use houyicoder_service::acp::editor_fs::ClientFsBridge;
+use houyicoder_service::acp::client::fs::ClientFsBridge;
 use houyicoder_service::acp::pump::AcpDuplexPump;
 use houyicoder_service::acp::pump::InboundFrame;
 use houyicoder_service::acp::registry::NextEvent;
@@ -85,7 +86,7 @@ pub(super) async fn serve(
     let handshake = AcpAdapter::new(AcpxCapabilities::default(), 1, SessionLeaseStore::new())
         .with_load_session(true)
         .with_catalog(Arc::clone(&catalog));
-    let mut fs_caps = ClientFsCaps::default();
+    let mut fs_caps = FileSystemCapabilities::default();
     let mut client_subagents = false;
     let mut registry = SessionRegistry::new();
     let mut live: HashMap<SessionId, AcpSessionParts> = HashMap::new();
@@ -104,7 +105,7 @@ pub(super) async fn serve(
                     &req,
                     project.as_deref(),
                     model_override.as_deref(),
-                    fs_caps,
+                    fs_caps.clone(),
                     client_subagents,
                 )
                 .await?
@@ -130,13 +131,13 @@ pub(super) async fn serve(
                     frame,
                     project.as_deref(),
                     model_override.as_deref(),
-                    fs_caps,
+                    fs_caps.clone(),
                     client_subagents,
                 )
                 .await?;
             }
             NextEvent::Frame(InboundFrame::Request(req)) if req.method == "initialize" => {
-                fs_caps = ClientFsCaps::from_params(req.params.as_ref());
+                fs_caps = client_fs_caps(req.params.as_ref());
                 client_subagents = subagents_from_params(req.params.as_ref());
                 let response = handshake.handle(&req).await;
                 send_acp_frame(&mut pump, &response).await?;
@@ -238,7 +239,7 @@ async fn open_new_session(
     req: &AcpRequest,
     project: Option<&str>,
     model_override: Option<&str>,
-    fs_caps: ClientFsCaps,
+    fs_caps: FileSystemCapabilities,
     client_subagents: bool,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
     let workspace = match workspace_for(req, project) {
@@ -271,7 +272,7 @@ async fn open_new_session(
     send_acp_frame(pump, &reply).await?;
     // Give the client its command palette the moment the session opens (the
     // service path does this in its idle dispatch; the CLI builds the session
-    // itself, so it must push the roster here). A failed push tears the
+    // itself, so it must push the command list here). A failed push tears the
     // half-built session down rather than leaking its runner, lease, and
     // child tasks.
     if let Err(e) = server.push_available_commands(pump).await {
@@ -291,7 +292,7 @@ async fn open_load_session(
     frame: &InboundFrame,
     project: Option<&str>,
     model_override: Option<&str>,
-    fs_caps: ClientFsCaps,
+    fs_caps: FileSystemCapabilities,
     client_subagents: bool,
     replay: bool,
 ) -> Result<Option<(SessionId, AcpSessionParts, AcpServer)>, Box<dyn Error>> {
@@ -458,11 +459,10 @@ pub(crate) fn build_server(
 /// that declares neither keeps every file call on the sandbox, so it gets no
 /// bridge.
 pub(crate) fn fs_bridge(
-    fs_caps: ClientFsCaps,
+    fs_caps: FileSystemCapabilities,
 ) -> (Option<ClientFsBridge>, Option<ClientFsReceiver>) {
-    if fs_caps.any() {
-        let (bridge, rx) =
-            ClientFsBridge::channel(16, fs_caps.read_text_file, fs_caps.write_text_file);
+    if fs_caps.read_text_file || fs_caps.write_text_file {
+        let (bridge, rx) = ClientFsBridge::channel(16, fs_caps);
         (Some(bridge), Some(rx))
     } else {
         (None, None)
@@ -493,7 +493,7 @@ async fn attach_session(
     frame: InboundFrame,
     project: Option<&str>,
     model_override: Option<&str>,
-    fs_caps: ClientFsCaps,
+    fs_caps: FileSystemCapabilities,
     client_subagents: bool,
 ) -> Result<(), Box<dyn Error>> {
     let InboundFrame::Request(request) = &frame else {
@@ -633,35 +633,16 @@ pub(crate) async fn send_acp_frame(
     Ok(())
 }
 
-/// The editor's file capabilities, read from the initialize request. A capable
-/// client gets text reads of its unsaved buffer and text writes into its
-/// buffer; one that declares neither keeps every file call on the sandbox.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct ClientFsCaps {
-    read_text_file: bool,
-    write_text_file: bool,
-}
-
-impl ClientFsCaps {
-    /// Decode the initialize params into the typed request and read its
-    /// filesystem capabilities. Absent or malformed params send every file
-    /// call to the sandbox.
-    fn from_params(params: Option<&serde_json::Value>) -> Self {
-        let Ok(request) =
-            serde_json::from_value::<InitializeRequest>(params.cloned().unwrap_or_default())
-        else {
-            return Self::default();
-        };
-        let fs = request.client_capabilities.fs;
-        Self {
-            read_text_file: fs.read_text_file,
-            write_text_file: fs.write_text_file,
-        }
-    }
-
-    fn any(&self) -> bool {
-        self.read_text_file || self.write_text_file
-    }
+/// Decode the initialize params into the protocol's filesystem capabilities.
+/// Absent or malformed params yield the defaults, so every file call stays on
+/// the sandbox.
+fn client_fs_caps(params: Option<&serde_json::Value>) -> FileSystemCapabilities {
+    let Ok(request) =
+        serde_json::from_value::<InitializeRequest>(params.cloned().unwrap_or_default())
+    else {
+        return FileSystemCapabilities::default();
+    };
+    request.client_capabilities.fs
 }
 
 /// Whether the client declared it renders child agents as their own threads,

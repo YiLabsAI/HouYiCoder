@@ -3,7 +3,6 @@
 
 pub mod adapter;
 pub mod client;
-pub mod editor_fs;
 pub mod pump;
 pub mod registry;
 pub mod server;

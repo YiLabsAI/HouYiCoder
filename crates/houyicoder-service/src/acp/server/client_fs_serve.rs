@@ -16,7 +16,7 @@ use tokio::time::timeout;
 
 use super::AcpServer;
 use super::InboundFrame;
-use crate::acp::editor_fs::ClientFsRequest;
+use crate::acp::client::fs::ClientFsRequest;
 use crate::acp::pump::AcpDuplexPump;
 
 /// How long a reverse file verb waits on the client before it is dropped and
