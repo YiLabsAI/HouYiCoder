@@ -4,7 +4,7 @@ use super::session_descriptor::build_initial_descriptor;
 use super::*;
 use houyicoder_context::{
     NameSource, PromptCoverage, SessionDescriptor, SessionDescriptorStore, SessionLogEntry,
-    SessionProvenance,
+    SessionProvenance, lacks_task,
     session_class::{
         LOG_FILE, recent_user_sessions, scan_sessions, session_dir, session_parent_link,
         session_started_at,
@@ -46,19 +46,48 @@ pub fn resume_candidates(sessions_root: &Path) -> Vec<SessionId> {
     // sessions, so a store with thousands of sub-agent directories is not
     // parsed for rows this window would drop.
     let recent = recent_user_sessions(sessions_root, RECENT_WINDOW);
-    let in_cwd: Vec<SessionId> = recent
+    let in_cwd: Vec<&houyicoder_context::session_class::SessionEntry> = recent
         .iter()
         .filter(|session| session.descriptor.as_ref().is_some_and(|d| d.cwd == cwd))
-        .map(|session| session.sid)
         .collect();
     if !in_cwd.is_empty() {
-        return in_cwd;
+        // Sessions that state a task sort ahead of sessions that do not, so
+        // a greeting-only session does not intercept the continue shortcut
+        // when a real task session exists in the same window. If the window
+        // held only no-task sessions, an older task session may sit outside
+        // it, so the full scan is tried first.
+        let has_task = in_cwd
+            .iter()
+            .any(|entry| entry.descriptor.as_ref().is_some_and(|d| !lacks_task(d)));
+        if !has_task && !resume_candidates_all(sessions_root).is_empty() {
+            return resume_candidates_all(sessions_root);
+        }
+        return order_by_task_priority(&in_cwd);
     }
     // Fallback: the cwd's sessions are outside the recent window (old but
     // still the workspace's own). Do the full scan, which is rare and keeps
     // the newest activity first, so the caller's pick does not depend on
     // which listing answered.
     resume_candidates_all(sessions_root)
+}
+
+/// Order sessions so those that state a task come before those that do not,
+/// each group preserving the newest-active-first order the listing produced.
+fn order_by_task_priority(
+    sessions: &[&houyicoder_context::session_class::SessionEntry],
+) -> Vec<SessionId> {
+    let mut with_task: Vec<SessionId> = Vec::new();
+    let mut without_task: Vec<SessionId> = Vec::new();
+    for entry in sessions {
+        let has_task = entry.descriptor.as_ref().is_some_and(|d| !lacks_task(d));
+        if has_task {
+            with_task.push(entry.sid);
+        } else {
+            without_task.push(entry.sid);
+        }
+    }
+    with_task.extend(without_task);
+    with_task
 }
 
 /// Every continuable session of the current workspace, most recently active
@@ -70,16 +99,23 @@ pub fn resume_candidates(sessions_root: &Path) -> Vec<SessionId> {
 /// without reordering its pick.
 pub fn resume_candidates_all(sessions_root: &Path) -> Vec<SessionId> {
     let cwd = workspace_cwd(None);
-    let mut older: Vec<(SessionId, u64)> = scan_sessions(sessions_root)
+    let mut older: Vec<(SessionId, u64, bool)> = scan_sessions(sessions_root)
         .into_iter()
         .filter(|session| session.is_user_session())
         .filter_map(|session| {
             let descriptor = session.descriptor.as_ref()?;
-            (descriptor.cwd == cwd).then_some((session.sid, session.last_active))
+            if descriptor.cwd != cwd {
+                return None;
+            }
+            let has_task = !lacks_task(descriptor);
+            Some((session.sid, session.last_active, has_task))
         })
         .collect();
-    older.sort_by_key(|(_, last_active)| Reverse(*last_active));
-    older.into_iter().map(|(sid, _)| sid).collect()
+    // Sessions that state a task sort ahead of those that do not, each
+    // group newest-active first. The bool negation makes has_task=true
+    // (no-task=false) sort before has_task=false (no-task=true).
+    older.sort_by_key(|(_, last_active, has_task)| (Reverse(!has_task), Reverse(*last_active)));
+    older.into_iter().map(|(sid, _, _)| sid).collect()
 }
 
 /// The minimal slice of an export document the resume path consumes. The

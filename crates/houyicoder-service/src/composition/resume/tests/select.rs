@@ -256,3 +256,45 @@ fn test_resume_reads_legacy_dir() {
     assert_eq!(events.len(), 1, "the log written there is the one read");
     remove_dir_all(&sessions).ok();
 }
+
+/// A session that states no task (no prompt, complete coverage) does not
+/// intercept the continue shortcut when a task session exists, even if the
+/// no-task session is newer.
+#[test]
+fn test_continue_prefers_task() {
+    let sessions = temp_root();
+    let greeting = SessionId::new();
+    let task = SessionId::new();
+    // The greeting session: no prompt, complete coverage.
+    let greeting_dir = sessions.join(greeting.to_string());
+    create_dir_all(&greeting_dir).unwrap();
+    write(greeting_dir.join("log.jsonl"), "{}\n").unwrap();
+    let no_task_descriptor = SessionDescriptor {
+        name: None,
+        name_source: NameSource::Auto,
+        cwd: workspace_cwd(None),
+        model: "m".into(),
+        provenance: SessionProvenance::Fresh,
+        version: "t".into(),
+        created_at: 1,
+        child_session_ids: Vec::new(),
+        first_prompt: None,
+        last_prompt: None,
+        prompt_coverage: PromptCoverage::Complete,
+    };
+    write(
+        greeting_dir.join("session.json"),
+        serde_json::to_vec(&no_task_descriptor).unwrap(),
+    )
+    .unwrap();
+    age_log(&greeting_dir.join("log.jsonl"), 10);
+    // The task session: has a prompt, complete coverage. Older than greeting.
+    let task_dir = write_session_at(&sessions, &task.to_string(), SessionProvenance::Fresh);
+    age_log(&task_dir.join("log.jsonl"), 100);
+    let candidates = resume_candidates(&sessions);
+    assert!(
+        candidates.first() == Some(&task),
+        "the task session is preferred over the newer no-task session"
+    );
+    remove_dir_all(&sessions).ok();
+}
