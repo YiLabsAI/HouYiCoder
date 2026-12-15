@@ -417,7 +417,9 @@ fn tone_section() -> String {
      so they render as clickable links.\n\
      - Do not use a colon before tool calls. Text like \"Let me read the \
      file:\" before a read tool call should be \"Let me read the file.\" \
-     with a period — tool calls may not be shown directly in the output."
+     with a period — tool calls may not be shown directly in the output.\n\
+     - Write formulas as plain text: * for multiplication, <= >= != -> \
+     and sqrt(...); never send $...$ or TeX commands."
         .to_string()
 }
 

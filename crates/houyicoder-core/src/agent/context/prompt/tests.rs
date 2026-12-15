@@ -415,6 +415,19 @@ fn test_switch_keeps_prompt_bytes() {
     );
 }
 
+/// The prompt asks the model for plain formulas, so a reply does not carry
+/// TeX the terminal would print verbatim.
+#[test]
+fn test_prompt_asks_plain_math() {
+    let p = SystemPrompt::build(&scratch_dir("plain-math"));
+    assert!(
+        p.text.contains("never send $...$"),
+        "the tone section asks for plain formulas"
+    );
+}
+
+/// A start directory change shows up in the working-directory hash and names
+/// itself as the diff cause.
 #[test]
 fn test_working_directory_hash_change() {
     let a = FrozenPrompt::read(&scratch_dir("hash-a"));

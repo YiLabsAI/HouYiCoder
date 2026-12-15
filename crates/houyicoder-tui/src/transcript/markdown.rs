@@ -6,6 +6,8 @@
 //! to ANSI-styled output; this module does the same with pulldown-cmark
 //! events mapped to ratatui spans.
 
+mod highlight;
+mod math;
 mod normalize;
 mod table;
 
@@ -92,6 +94,19 @@ impl InlineStyle {
     }
 }
 
+/// The colour of a code line no highlighter covers.
+fn plain_code_style() -> Style {
+    Style::new().fg(Color::Rgb(160, 185, 225))
+}
+
+/// Render a formula event as text. Math parsing stays off, so this keeps the
+/// content if it is ever enabled instead of dropping the event.
+fn push_math(t: &str, spans: &mut Vec<Span<'static>>, plain: &mut String, style: Style) {
+    let text = math::formula(t);
+    spans.push(Span::styled(text.clone(), style));
+    plain.push_str(&text);
+}
+
 /// Render markdown text into styled terminal lines plus plain-text rows.
 /// The glyph prefix is prepended to the first styled line and the first
 /// plain row so the role marker stays consistent with non-markdown rows.
@@ -127,6 +142,7 @@ pub fn render_agent_text(
     // Stateful per-line syntax highlighter for the current fenced code block.
     // None for indented blocks or unrecognized languages (plain fallback).
     let mut code_highlighter: Option<HighlightLines<'static>> = None;
+    let mut code_lang = String::new();
     let mut in_blockquote = false;
     let mut in_table = false;
     let mut table_rows: Vec<Vec<String>> = Vec::new();
@@ -210,6 +226,7 @@ pub fn render_agent_text(
                         _ => "",
                     };
                     code_highlighter = make_code_highlighter(lang);
+                    code_lang = lang.to_string();
                 }
                 Tag::Paragraph => {
                     block_sep!();
@@ -342,44 +359,49 @@ pub fn render_agent_text(
                 let t = if in_code_block {
                     Cow::Borrowed(t.as_ref())
                 } else {
-                    normalize::without_anchor(&t)
+                    let stripped = normalize::without_anchor(&t);
+                    Cow::Owned(math::to_ascii(stripped.as_ref()).into_owned())
                 };
                 let t = if in_heading { t.trim() } else { t.as_ref() };
                 if in_table {
                     cell_plain.push_str(t);
                 } else if in_code_block {
-                    let plain_fallback =
-                        |line: &str, spans: &mut Vec<Span<'static>>, acc: &mut String| {
-                            spans.push(Span::styled(
-                                line.to_string(),
-                                Style::new().fg(Color::Rgb(160, 185, 225)),
-                            ));
-                            acc.push_str(line);
-                        };
+                    let block_key = highlight::block_key(&code_lang, t);
+                    let line_count = t.split('\n').count();
+                    let mut cached = highlight::stored_block(&block_key)
+                        .filter(|block| block.len() == line_count)
+                        .map(Vec::into_iter);
+                    let mut fresh: Vec<Vec<(Style, String)>> = Vec::with_capacity(line_count);
                     for (i, line) in t.split('\n').enumerate() {
                         if i > 0 {
                             flush!();
                         }
-                        if let Some(h) = code_highlighter.as_mut() {
+                        if let Some(spans_line) = cached.as_mut().and_then(Iterator::next) {
+                            for (style, text) in spans_line {
+                                plain_acc.push_str(&text);
+                                spans.push(Span::styled(text, style));
+                            }
+                            continue;
+                        }
+                        let rendered = if let Some(h) = code_highlighter.as_mut() {
                             match h.highlight_line(line, syntax_set()) {
-                                Ok(ranges) => {
-                                    if ranges.is_empty() {
-                                        plain_fallback(line, &mut spans, &mut plain_acc);
-                                    } else {
-                                        for (st, txt) in ranges {
-                                            spans.push(Span::styled(
-                                                txt.to_string(),
-                                                syn_to_ratatui(st),
-                                            ));
-                                            plain_acc.push_str(txt);
-                                        }
-                                    }
-                                }
-                                Err(_) => plain_fallback(line, &mut spans, &mut plain_acc),
+                                Ok(ranges) if !ranges.is_empty() => ranges
+                                    .into_iter()
+                                    .map(|(st, txt)| (syn_to_ratatui(st), txt.to_string()))
+                                    .collect(),
+                                _ => vec![(plain_code_style(), line.to_string())],
                             }
                         } else {
-                            plain_fallback(line, &mut spans, &mut plain_acc);
+                            vec![(plain_code_style(), line.to_string())]
+                        };
+                        for (style, text) in &rendered {
+                            plain_acc.push_str(text);
+                            spans.push(Span::styled(text.clone(), *style));
                         }
+                        fresh.push(rendered);
+                    }
+                    if cached.is_none() {
+                        highlight::store_block(block_key, fresh);
                     }
                 } else {
                     spans.push(Span::styled(t.to_string(), style.to_style()));
@@ -408,7 +430,9 @@ pub fn render_agent_text(
             Event::HardBreak => {
                 flush!();
             }
-            Event::DisplayMath(_) | Event::InlineMath(_) => {}
+            Event::DisplayMath(t) | Event::InlineMath(t) => {
+                push_math(t.as_ref(), &mut spans, &mut plain_acc, style.to_style());
+            }
             Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
             _ => {}
         }

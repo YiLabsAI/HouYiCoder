@@ -48,6 +48,46 @@ fn test_glyph_on_first_line() {
     assert_eq!(lines.len(), plain.len());
 }
 
+/// A formula renders as plain ASCII in the transcript, dollar signs and
+/// backslash commands gone, so a row keeps the width its source text
+/// promised.
+#[test]
+fn test_math_renders_ascii() {
+    let (_, plain) = render_agent_text("●", "width $m \\times n$ cells", 80);
+    let joined = plain.join("\n");
+    assert!(joined.contains("width m * n cells"), "{joined:?}");
+}
+
+/// Rendering the same fenced block twice returns the same styled rows, so a
+/// redraw or resize repaints what the block cache already holds.
+#[test]
+fn test_code_block_reuse() {
+    let text = "```rust\nfn main() {}\n```\n";
+    let before = highlight::block_count();
+    let first = render_agent_text("●", text, 80);
+    let second = render_agent_text("●", text, 80);
+    assert_eq!(
+        first.0, second.0,
+        "the styled rows replay with their colours"
+    );
+    assert_eq!(first.1, second.1);
+    assert!(
+        highlight::block_count() > before,
+        "the first render stores the block, so the next one skips parsing"
+    );
+}
+
+/// A math event renders as its ASCII text, so the arm is a guard that keeps
+/// the content if math parsing is ever enabled instead of dropping it.
+#[test]
+fn test_math_event_renders() {
+    let mut spans = Vec::new();
+    let mut plain = String::new();
+    push_math("m \\times n", &mut spans, &mut plain, Style::default());
+    assert_eq!(plain, "m * n");
+    assert_eq!(spans.len(), 1);
+}
+
 #[test]
 fn test_list_items_plain() {
     let (_, plain) = render_agent_text("●", "- first\n- second", 80);
