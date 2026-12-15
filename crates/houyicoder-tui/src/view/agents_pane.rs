@@ -68,29 +68,43 @@ pub(crate) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     let rows = pane_rows(app);
     f.render_widget(Paragraph::new(head_line(app, &rows)), chunks[0]);
 
+    let selected = app
+        .ui
+        .agents_pane
+        .cursor()
+        .min(rows.len().saturating_sub(1));
     if rows.is_empty() {
         f.render_widget(
             Paragraph::new(empty_line(app)).style(Style::new().fg(Color::DarkGray)),
             chunks[1],
         );
     } else {
-        let selected = app
-            .ui
-            .agents_pane
-            .cursor()
-            .min(rows.len().saturating_sub(1));
         let (body, selected_line) = list_body(&rows, selected);
         let offset = cursor_window_offset(selected_line, body.len(), chunks[1].height);
         f.render_widget(Paragraph::new(body).scroll((offset, 0)), chunks[1]);
     }
 
+    let mut keys: Vec<(&str, &str)> = vec![("Up/Down", "select"), ("Enter", "open")];
+    // The action keys describe what they would do on the highlighted row, the
+    // same as the status bar does for the focused strip. They are offered only
+    // for a running child: a delegation that already returned cannot be
+    // handed over or stopped.
+    // The footer describes the row the body draws as selected and the keys
+    // act on: a stale cursor past the end clamps to the last row here the
+    // same way, or the hint would name no actions while the keys still fire.
+    let running = rows.get(selected).and_then(|row| match row {
+        AgentRow::Running(entry) => Some(entry.foreground),
+        _ => None,
+    });
+    if let Some(foreground) = running {
+        if foreground {
+            keys.push(("b", "background"));
+        }
+        keys.push(("k", "kill"));
+    }
+    keys.push(("Esc", "close"));
     f.render_widget(
-        Paragraph::new(key_hint(&[
-            ("Up/Down", "select"),
-            ("Enter", "open"),
-            ("Esc", "close"),
-        ]))
-        .style(Style::new().fg(Color::DarkGray)),
+        Paragraph::new(key_hint(&keys)).style(Style::new().fg(Color::DarkGray)),
         chunks[2],
     );
 }

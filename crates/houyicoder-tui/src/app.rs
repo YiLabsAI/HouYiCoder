@@ -384,11 +384,15 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
             }
             return;
         }
-        // No valid running selection: fall through so 'k' types.
+        // No valid running selection: fall through so 'k' types. A child
+        // already detached takes no hand-over, so 'b' types there too rather
+        // than sending a command the host discards.
         if k.code == KeyCode::Char('b')
             && running > 0
             && let Some(i) = app.ui.fleet.selected()
-            && let Some(e) = entries.get(i).filter(|e| e.outcome.is_none())
+            && let Some(e) = entries
+                .get(i)
+                .filter(|e| e.outcome.is_none() && e.foreground)
         {
             if let Err(e) = app.enqueue(ClientCommand::BackgroundChild {
                 child_sid: e.agent_id.clone(),

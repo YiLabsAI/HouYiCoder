@@ -361,6 +361,7 @@ async fn drive_connection(
                         tool_uses,
                         last_activity,
                         completed,
+                        foreground,
                     } => {
                         let _send = agent_tx.send(SessionMessage::Event(ServerEvent::AgentStatus {
                             agent_id,
@@ -372,6 +373,7 @@ async fn drive_connection(
                             tool_uses,
                             last_activity,
                             completed,
+                            foreground,
                         }));
                     }
                     FrontendEvent::NotificationsPending { count } => {

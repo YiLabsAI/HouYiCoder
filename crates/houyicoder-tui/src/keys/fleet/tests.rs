@@ -34,6 +34,7 @@ mod focus {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         }
     }
 
@@ -165,6 +166,7 @@ mod dispatch {
                 completed_at: None,
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
         app.ui.fleet.focus(0);
         app
@@ -217,6 +219,7 @@ mod dispatch {
                 completed_at: None,
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
         app.ui.fleet.focus(0);
         app.ui.input.editor.set("draft".into());

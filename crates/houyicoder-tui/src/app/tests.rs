@@ -547,8 +547,11 @@ fn running_fleet_app() -> App {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
-    app.ui.fleet.set_selected(Some(0));
+    // The action keys act only while the strip holds the keyboard, so a
+    // fixture for those keys puts the cursor in the strip.
+    app.ui.fleet.focus(0);
     app
 }
 

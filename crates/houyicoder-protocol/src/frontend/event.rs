@@ -117,6 +117,15 @@ pub enum FrontendEvent {
         tool_uses: u32,
         last_activity: Option<String>,
         completed: Option<CompletionStatus>,
+        /// Whether some caller still waits on this child's result in the
+        /// foreground. False once the child runs detached, so a client can
+        /// offer the hand-over key only while it means something. A frame
+        /// that omits the field reads as detached: a newer client paired
+        /// with a host that predates the field then hides the key on a host
+        /// that supports it, which costs one gesture rather than offering
+        /// a hand-over with nothing left to release.
+        #[serde(default)]
+        foreground: bool,
     },
     /// One background command's latest snapshot. The frontend replaces the
     /// row it holds for that task number, so a frame lost in transit costs

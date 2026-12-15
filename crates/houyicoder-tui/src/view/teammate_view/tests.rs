@@ -169,6 +169,7 @@ fn test_banner_hint_follows_state() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     let running = render_text(&app, 80, 24);
     assert!(
@@ -231,6 +232,7 @@ fn test_exit_restarts_finished_grace() {
             completed_at: Some(long_ago),
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.ui.teammate_view = Some(TeammateView {
         child_sid: "c1".into(),
@@ -278,6 +280,7 @@ fn test_exit_restarts_only_viewed() {
                 completed_at: Some(long_ago),
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
     }
     app.ui.teammate_view = Some(TeammateView {
@@ -318,6 +321,7 @@ fn test_exit_keeps_running_clock() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.ui.teammate_view = Some(TeammateView {
         child_sid: "c1".into(),
@@ -356,6 +360,7 @@ fn test_banner_hint_matches_state() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.ui.teammate_view = Some(TeammateView {
         child_sid: "c1".into(),
@@ -425,6 +430,7 @@ fn test_banner_names_failed_ending() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.ui.teammate_view = Some(TeammateView {
         child_sid: "c1".into(),
@@ -474,6 +480,7 @@ fn test_exit_with_two_finished() {
                 completed_at: Some(long_ago),
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
     }
     app.ui.teammate_view = Some(TeammateView {
@@ -538,6 +545,7 @@ fn test_second_exit_changes_nothing() {
             completed_at: Some(long_ago),
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.ui.teammate_view = Some(TeammateView {
         child_sid: "c1".into(),

@@ -45,8 +45,14 @@ impl TurnBuilder {
         // Format the tool output the same way the transcript does — a failed
         // command shows its exit code and stderr, an edit shows its diff
         // summary. One rendering path for tool results, not two that drift.
-        let body = extract_body(&output.to_string());
-        let index = match self.open_tools.remove(call_id) {
+        // The open call carries the tool name; a result whose call sits
+        // outside the loaded window has none and takes the generic body.
+        let open = self.open_tools.remove(call_id);
+        let tool = open
+            .and_then(|i| self.records[i].name.as_deref())
+            .unwrap_or_default();
+        let body = extract_body(tool, &output.to_string());
+        let index = match open {
             Some(index) => index,
             // A result whose call sits outside the loaded window: show the
             // result on its own row rather than dropping it silently.

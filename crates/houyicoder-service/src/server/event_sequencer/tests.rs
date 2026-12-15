@@ -34,6 +34,7 @@ fn status(agent_id: &str, turn: u32) -> FrontendEvent {
         tool_uses: 0,
         last_activity: None,
         completed: None,
+        foreground: false,
     }
 }
 

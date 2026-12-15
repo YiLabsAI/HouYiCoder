@@ -41,6 +41,10 @@ pub struct FleetEntry {
     /// The external program the child runs behind, drawn as a badge next to
     /// the type. None for an in-process child.
     pub backend: Option<String>,
+    /// Whether a caller still waits on this child inline, as the host last
+    /// reported. A focused strip row offers the hand-over key only while it
+    /// is true; the stop key always applies to a running child.
+    pub foreground: bool,
 }
 
 /// One returned delegation, for the /agents pane's session list: the child

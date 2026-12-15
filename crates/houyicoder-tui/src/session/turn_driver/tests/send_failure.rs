@@ -89,6 +89,7 @@ fn test_child_inject_refused() {
         last_activity: None,
         completed: None,
         backend: None,
+        foreground: false,
     }));
     app.spawn_run(" steer text ".into());
     let view = app.ui.teammate_view.as_ref().expect("view stays open");

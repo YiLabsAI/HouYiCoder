@@ -390,6 +390,7 @@ fn test_steer_echo_renders() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.ui.teammate_view = Some(TeammateView {
         child_sid: "c1".into(),

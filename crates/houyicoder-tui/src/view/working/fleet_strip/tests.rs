@@ -20,6 +20,7 @@ fn entry(id: &str, kind: &str, turn: u32, tokens: u64, tool: &str) -> FleetEntry
         completed_at: None,
         started_at: None,
         backend: None,
+        foreground: false,
     }
 }
 
@@ -179,6 +180,7 @@ fn test_completed_row_terse() {
         completed_at: None,
         started_at: None,
         backend: None,
+        foreground: false,
     };
     let line = build_row(&e, false, None, false);
     let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
@@ -274,6 +276,7 @@ fn test_grace_drops_expired() {
         completed_at: Instant::now().checked_sub(Duration::from_secs(6)),
         started_at: None,
         backend: None,
+        foreground: false,
     });
     assert!(fleet.drop_completed(None), "expired entry dropped");
     assert!(fleet.entries.is_empty(), "footer emptied after drop");
@@ -298,6 +301,7 @@ fn test_grace_keeps_recent() {
         completed_at: Some(Instant::now()),
         started_at: None,
         backend: None,
+        foreground: false,
     });
     assert!(!fleet.drop_completed(None), "nothing dropped inside grace");
     assert_eq!(fleet.entries.len(), 2, "running + recent both kept");
@@ -324,6 +328,7 @@ fn test_drop_clamps_selected() {
         completed_at: Instant::now().checked_sub(Duration::from_secs(6)),
         started_at: None,
         backend: None,
+        foreground: false,
     });
     entries_mut(&mut app.sessions.current).push(entry("c2", "plan", 1, 10, "read"));
     app.ui.fleet.set_selected(Some(0));
@@ -346,6 +351,7 @@ fn test_drop_clamps_selected() {
         completed_at: Instant::now().checked_sub(Duration::from_secs(6)),
         started_at: None,
         backend: None,
+        foreground: false,
     });
     app.ui.fleet.set_selected(Some(1));
     assert!(app.drop_completed_fleet(), "expired tail dropped");
@@ -375,6 +381,7 @@ fn test_grace_pins_viewed_child() {
         completed_at: Instant::now().checked_sub(Duration::from_secs(6)),
         started_at: None,
         backend: None,
+        foreground: false,
     });
     fleet.entries.push(FleetEntry {
         agent_id: "c2".into(),
@@ -388,6 +395,7 @@ fn test_grace_pins_viewed_child() {
         completed_at: Instant::now().checked_sub(Duration::from_secs(6)),
         started_at: None,
         backend: None,
+        foreground: false,
     });
     assert!(
         fleet.drop_completed(Some("c1")),
@@ -445,6 +453,7 @@ fn test_running_row_shows_elapsed() {
         completed_at: None,
         started_at: Instant::now().checked_sub(Duration::from_secs(7)),
         backend: None,
+        foreground: false,
     };
     let line = build_row(&e, false, None, false);
     let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
@@ -472,6 +481,7 @@ fn test_row_shows_waiting_approval() {
         completed_at: None,
         started_at: Instant::now().checked_sub(Duration::from_secs(7)),
         backend: None,
+        foreground: false,
     };
     let line = build_row(&e, false, Some("c1"), false);
     let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
@@ -511,6 +521,7 @@ fn test_row_uses_description() {
         completed_at: None,
         started_at: Some(Instant::now()),
         backend: None,
+        foreground: false,
     };
     let line = build_row(&e, false, None, false);
     let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
@@ -536,6 +547,7 @@ fn test_row_type_fallback() {
         completed_at: None,
         started_at: Some(Instant::now()),
         backend: None,
+        foreground: false,
     };
     let line = build_row(&e, false, None, false);
     let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();

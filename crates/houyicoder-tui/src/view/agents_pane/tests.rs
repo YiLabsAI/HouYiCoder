@@ -79,6 +79,7 @@ fn push_running(app: &mut App, agent_id: &str) {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
 }
 
@@ -92,6 +93,43 @@ fn push_returned(app: &mut App, child_sid: &str, summary: &str) {
         color: None,
     });
     app.sessions.current.refresh_agents();
+}
+
+/// The footer offers the action keys for the highlighted running child. A
+/// child with an inline waiter gets the hand-over key; a detached one keeps
+/// only the stop key, the one action still left for it.
+#[test]
+fn test_footer_offers_row_actions() {
+    let mut app = composition::app();
+    push_running(&mut app, "c1");
+    app.sessions.current.capabilities.fleet.entries[0].foreground = true;
+    let out = render(&app, 80, 12);
+    assert!(
+        out.contains("b to background") && out.contains("k to kill"),
+        "a foreground child offers both keys: {out}"
+    );
+    app.sessions.current.capabilities.fleet.entries[0].foreground = false;
+    let out = render(&app, 80, 12);
+    assert!(
+        out.contains("k to kill") && !out.contains("b to background"),
+        "a detached child offers only the stop key: {out}"
+    );
+}
+
+/// A cursor left past the end after the child list shrank still names the
+/// actions for the row the body draws as selected, not for no row at all.
+#[test]
+fn test_footer_clamps_cursor() {
+    let mut app = composition::app();
+    push_running(&mut app, "c1");
+    push_running(&mut app, "c2");
+    app.ui.agents_pane.move_cursor(1, 2);
+    app.sessions.current.capabilities.fleet.entries.truncate(1);
+    let out = render(&app, 80, 12);
+    assert!(
+        out.contains("k to kill"),
+        "the clamped row still offers its keys: {out}"
+    );
 }
 
 /// A running external child carries the program badge beside its type, so a
@@ -357,6 +395,7 @@ fn test_completed_metrics_render() {
             completed_at: Some(end),
             started_at: Some(start),
             backend: None,
+            foreground: false,
         });
     app.push_transcript_line(TranscriptLine::Subagent {
         child_sid: "c-metrics".into(),
@@ -409,6 +448,7 @@ fn test_spend_words_agree() {
             completed_at: Some(Instant::now()),
             started_at: Some(Instant::now() - Duration::from_secs(125)),
             backend: None,
+            foreground: false,
         });
     app.push_transcript_line(TranscriptLine::Subagent {
         child_sid: "c-words".into(),

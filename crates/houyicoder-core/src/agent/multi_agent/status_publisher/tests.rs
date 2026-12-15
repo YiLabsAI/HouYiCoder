@@ -44,6 +44,32 @@ fn test_publisher_sends_child_status() {
     }
 }
 
+/// A foreground child handed to the background reports itself as detached on
+/// its next progress frame, and its completion frame follows through. The
+/// frame is the only mode signal a client reads, so a stale foreground value
+/// would keep offering a hand-over key that no longer exists.
+#[test]
+fn test_handover_reports_detached() {
+    let bus = Arc::new(AgentBus::new());
+    let mut progress = bus.subscribe(global_progress_topic());
+    let publisher = ChildStatusPublisher::new(Arc::clone(&bus), child(ChildRunMode::Foreground));
+    let route = publisher.completion_route();
+    assert!(route.route_to_notification(), "the handover wins the route");
+    publisher.handle(RunLifecycleEvent::TurnCompleted {
+        turn: 3,
+        cumulative_tokens: 10,
+        tool_uses: 0,
+        last_activity: None,
+    });
+    assert!(
+        matches!(
+            progress.try_recv().expect("progress"),
+            BusMessage::Progress { child, .. } if child.run_mode == ChildRunMode::Background
+        ),
+        "a handed-over child is published as detached"
+    );
+}
+
 #[test]
 fn test_completion_maps_run_outcome() {
     assert_eq!(

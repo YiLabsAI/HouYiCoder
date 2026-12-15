@@ -30,6 +30,7 @@ fn test_status_frame_counts_ending() {
         last_activity: None,
         completed,
         backend: None,
+        foreground: false,
     };
     let running = status(None).estimated_bytes();
     let finished = status(Some(CompletionStatus::Completed)).estimated_bytes();
@@ -236,6 +237,7 @@ fn test_event_carries_payload() {
             last_activity: Some(filler.clone()),
             completed: None,
             backend: None,
+            foreground: false,
         },
     ];
 

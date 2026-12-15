@@ -38,7 +38,7 @@ pub(super) fn tool_result_line(
     call_input: Option<&Value>,
 ) -> TranscriptLine {
     let out_str = output.to_string();
-    let raw = extract_body(&out_str);
+    let raw = extract_body(tool_name, &out_str);
     let background_task = output
         .get("background_task")
         .and_then(Value::as_u64)

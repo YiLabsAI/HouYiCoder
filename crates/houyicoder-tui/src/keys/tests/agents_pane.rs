@@ -5,8 +5,10 @@
 use super::*;
 use crate::agent_message::fleet::FleetEntry;
 use crate::records::TranscriptLine;
-use crate::test_harness::render_text;
+use crate::test_harness::{live_session, render_text, wait_for_notification};
 use houyicoder_protocol::frontend::agents::{AgentEntry, AgentPrompt};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 fn push_running(app: &mut App, agent_id: &str) {
     app.sessions
@@ -26,6 +28,7 @@ fn push_running(app: &mut App, agent_id: &str) {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
 }
 
@@ -409,4 +412,96 @@ fn test_pane_keeps_screen() {
         ViewportMode::Focus,
         "page-up in the focus viewport leaves the pane's own screen standing"
     );
+}
+
+/// A live app with the /agents pane open and one running child on its first
+/// row. The connection is real, so a key that enqueues a command can be
+/// observed on the wire.
+fn live_pane_app(foreground: bool) -> (App, Receiver<TransportEvent>) {
+    let (mut app, events) = live_session();
+    app.ui.navigation.pane = Pane::Agents;
+    push_running(&mut app, "child-0");
+    if let Some(entry) = app.sessions.current.capabilities.fleet.entries.first_mut() {
+        entry.foreground = foreground;
+    }
+    (app, events)
+}
+
+/// b hands the highlighted running child to the background, the same gesture
+/// the focused strip offers. The row is a live process, so the command names
+/// the child the cursor points at.
+#[test]
+fn test_agents_b_backgrounds_child() {
+    let (mut app, events) = live_pane_app(true);
+    handle_working(&mut app, key(KeyCode::Char('b')));
+    let params = wait_for_notification(&events, "session/background_child");
+    assert_eq!(
+        params.get("childSid").and_then(|v| v.as_str()),
+        Some("child-0"),
+        "the highlighted child is the one named"
+    );
+}
+
+/// b on a child already in the background says so and sends nothing: there is
+/// no inline waiter left to release, and a second request would be ignored by
+/// the host while the row still offered the key.
+#[test]
+fn test_agents_b_skips_detached() {
+    let (mut app, events) = live_pane_app(false);
+    handle_working(&mut app, key(KeyCode::Char('b')));
+    assert!(
+        app.sessions.current.transcript.iter().any(
+            |line| matches!(line, TranscriptLine::System(text) if text.contains("already in the background"))
+        ),
+        "the row explains why the key did nothing"
+    );
+    let window = Duration::from_millis(200);
+    let deadline = Instant::now() + window;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match events.recv_timeout(remaining) {
+            Ok(TransportEvent::Frame(frame)) => assert!(
+                !frame.contains("background_child"),
+                "a detached child is not handed over twice: {frame}"
+            ),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// k stops the highlighted running child, the same gesture the focused strip
+/// offers for its row.
+#[test]
+fn test_agents_k_kills_child() {
+    let (mut app, events) = live_pane_app(true);
+    handle_working(&mut app, key(KeyCode::Char('k')));
+    let params = wait_for_notification(&events, "session/kill_child");
+    assert_eq!(
+        params.get("childSid").and_then(|v| v.as_str()),
+        Some("child-0"),
+        "the highlighted child is the one stopped"
+    );
+}
+
+/// Ctrl+K stays the draft's kill-to-line-end while the agents pane is open:
+/// an empty box makes the bare letter an action, never the chord.
+#[test]
+fn test_agents_ctrl_k_spares() {
+    let (mut app, events) = live_pane_app(true);
+    handle_working(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL),
+    );
+    let window = Duration::from_millis(200);
+    let deadline = Instant::now() + window;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match events.recv_timeout(remaining) {
+            Ok(TransportEvent::Frame(frame)) => assert!(
+                !frame.contains("kill_child"),
+                "the chord does not kill a child: {frame}"
+            ),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
 }

@@ -4,6 +4,7 @@
 //! (or Enter inside a child's L1 detail) opens the full teammate transcript
 //! view.
 
+use crate::agent_message::ClientCommand;
 use crate::state::App;
 use crate::view::agents_pane::rows::{AgentRow, pane_rows};
 
@@ -18,6 +19,14 @@ enum RowTarget {
     },
     /// A delegatable type's detail.
     Type { subagent_type: String },
+}
+
+/// The running child the action keys act on. foreground says whether the
+/// caller still waits on it inline, so a hand-over is still the help it
+/// offers; a detached child has none left to give.
+struct RunningTarget {
+    child_sid: String,
+    foreground: bool,
 }
 
 impl App {
@@ -94,6 +103,76 @@ impl App {
         }) = self.selected_agent_target()
         {
             self.enter_teammate_view_for_sid(&child_sid, needs_fetch);
+        }
+    }
+
+    /// The running child the pane cursor points at, with its row data: only a
+    /// running child has anything for the action keys to act on. A type row
+    /// and a returned delegation are not live processes. The cursor clamps
+    /// the same way the draw and Enter clamp it, so the key acts on the row
+    /// the user sees after a shrinking list.
+    fn selected_running_agent(&self) -> Option<RunningTarget> {
+        let rows = pane_rows(self);
+        let selected = self
+            .ui
+            .agents_pane
+            .cursor()
+            .min(rows.len().saturating_sub(1));
+        match rows.get(selected) {
+            Some(AgentRow::Running(entry)) => Some(RunningTarget {
+                child_sid: entry.agent_id.clone(),
+                foreground: entry.foreground,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Hand the selected running child to the background. A child already
+    /// detached has no inline waiter to release, so the key is a no-op with a
+    /// line saying why rather than a command the host would ignore.
+    pub(crate) fn background_agent_row(&mut self) {
+        let Some(target) = self.selected_running_agent() else {
+            self.system_line("agents: no running child selected");
+            return;
+        };
+        if !target.foreground {
+            self.system_line("agents: already in the background");
+            return;
+        }
+        if let Err(e) = self.enqueue(ClientCommand::BackgroundChild {
+            child_sid: target.child_sid.clone(),
+        }) {
+            self.system_line(App::enqueue_failure_line("background", e));
+            return;
+        }
+        // The host confirms through the next status frame; flipping the row
+        // here just keeps the hint from offering a key already pressed while
+        // the child finishes its current turn. A frame that reports the child
+        // still inline puts the answer back.
+        if let Some(entry) = self
+            .sessions
+            .current
+            .capabilities
+            .fleet
+            .entries
+            .iter_mut()
+            .find(|e| e.agent_id == target.child_sid)
+        {
+            entry.foreground = false;
+        }
+    }
+
+    /// Stop the selected running child's current turn, the same way the strip
+    /// does for its highlighted row.
+    pub(crate) fn kill_agent_row(&mut self) {
+        let Some(target) = self.selected_running_agent() else {
+            self.system_line("agents: no running child selected");
+            return;
+        };
+        if let Err(e) = self.enqueue(ClientCommand::KillChild {
+            child_sid: target.child_sid,
+        }) {
+            self.system_line(App::enqueue_failure_line("kill", e));
         }
     }
 }

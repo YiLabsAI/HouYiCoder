@@ -1149,6 +1149,7 @@ fn test_fleet_click_selects() {
                 completed_at: None,
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
     }
     drop(render_text(&app, 80, 24));

@@ -298,6 +298,7 @@ fn test_search_ignores_fleet_click() {
                 completed_at: None,
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
     }
     let _working = render_text(&app, 80, 24);

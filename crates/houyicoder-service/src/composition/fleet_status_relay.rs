@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use houyicoder_async::bus::MessageBus;
 use houyicoder_core::agent::multi_agent::bus_types::{
-    AgentBus, BusMessage, global_completed_topic, global_progress_topic, spawned_topic,
+    AgentBus, BusMessage, ChildRunMode, global_completed_topic, global_progress_topic,
+    spawned_topic,
 };
 use houyicoder_protocol::frontend::completion::CompletionStatus;
 use houyicoder_protocol::frontend::event::FrontendEvent;
@@ -39,6 +40,7 @@ pub fn spawn(
                         let snap = Snapshot {
                             description: child.description.clone(),
                             backend: child.backend.clone(),
+                            foreground: child.run_mode == ChildRunMode::Foreground,
                             ..Snapshot::default()
                         };
                         emit(&event_sequencer, &child.agent_id, &child.agent_type, &snap);
@@ -64,6 +66,7 @@ pub fn spawn(
                         entry.1 = Snapshot {
                             description: if child.description.is_empty() { known } else { child.description.clone() },
                             backend: child.backend.clone(),
+                            foreground: child.run_mode == ChildRunMode::Foreground,
                             turn,
                             tokens,
                             tool_uses,
@@ -82,6 +85,7 @@ pub fn spawn(
                             .remove(&child.agent_id)
                             .map_or_else(Snapshot::default, |(_, snap)| snap);
                         snap.backend = child.backend.clone();
+                        snap.foreground = child.run_mode == ChildRunMode::Foreground;
                         snap.completed = Some(status);
                         snap.last_activity = Some(summary);
                         emit(&event_sequencer, &child.agent_id, &child.agent_type, &snap);
@@ -109,6 +113,10 @@ struct Snapshot {
     /// The external program the child runs behind, carried so the badge
     /// survives every snapshot of the row.
     backend: Option<String>,
+    /// Whether a caller still waits on this child inline. A hand-over flips
+    /// the child's run mode, so the next status of any kind carries the new
+    /// answer and the client's key hint follows within a turn boundary.
+    foreground: bool,
 }
 
 fn emit(event_sequencer: &EventSequencer, agent_id: &str, subagent_type: &str, snap: &Snapshot) {
@@ -122,6 +130,7 @@ fn emit(event_sequencer: &EventSequencer, agent_id: &str, subagent_type: &str, s
         tool_uses: snap.tool_uses,
         last_activity: snap.last_activity.clone(),
         completed: snap.completed.clone(),
+        foreground: snap.foreground,
     });
 }
 

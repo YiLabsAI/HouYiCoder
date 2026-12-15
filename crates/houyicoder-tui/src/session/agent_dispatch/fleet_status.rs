@@ -16,22 +16,16 @@ impl App {
     /// Apply one child status snapshot to the fleet footer, the teammate
     /// view's live refetch, and the transcript trace.
     pub(super) fn apply_agent_status(&mut self, status: AgentStatusSnapshot) {
-        let AgentStatusSnapshot {
-            agent_id,
-            subagent_type,
-            description,
-            backend,
-            turn,
-            tokens,
-            tool_uses,
-            last_activity,
-            completed,
-        } = status;
+        let agent_id = status.agent_id.clone();
+        let turn = status.turn;
         // The completion is parsed once here and every reader below takes it in
         // that form: the footer row, the teammate view's auto-exit, and the
         // transcript trace all answer "how did this child end", so they read
         // one typed value rather than each interpreting the host's word.
-        let completion = completed.map(SubagentOutcome::from_completion);
+        let completion = status
+            .completed
+            .clone()
+            .map(SubagentOutcome::from_completion);
         // A running child drives the live refetch below.
         let is_running = completion.is_none();
         // Auto-exit the teammate view only when the viewed child is
@@ -50,74 +44,16 @@ impl App {
         {
             self.exit_teammate_view();
         }
-        let mut finished: Option<SubagentFinished> = None;
         // A terminal word for a child the transcript already records is an
         // echo of a completion the fleet already showed and dropped, not news.
         // Reading the frame log once keeps the echo from opening a fresh
         // ended row in the footer that has no trace of its own to match.
         let traced = completion.is_some() && self.transcript_has_trace(&agent_id);
-        {
-            let entries = &mut self.sessions.current.capabilities.fleet.entries;
-            if let Some(entry) = entries.iter_mut().find(|e| e.agent_id == agent_id) {
-                entry.turn = turn;
-                entry.tokens = tokens;
-                if backend.is_some() {
-                    entry.backend = backend.clone();
-                }
-                entry.tool_uses = tool_uses;
-                entry.last_activity = last_activity;
-                // A status that carries no summary does not blank the one
-                // already held: the row's only label would disappear mid-run.
-                if !description.is_empty() {
-                    entry.description = description.clone();
-                }
-                // Record the terminal moment the first time a completion
-                // arrives so the footer grace window starts then; a later
-                // status echoing the same completion does not reset it. The
-                // same first arrival is the one that leaves a trace in the
-                // transcript.
-                if let Some(outcome) = completion.filter(|_| entry.outcome.is_none()) {
-                    entry.completed_at = Some(Instant::now());
-                    finished = Some(SubagentFinished {
-                        child_sid: agent_id.clone(),
-                        subagent_type: entry.subagent_type.clone(),
-                        description: entry.description.clone(),
-                        outcome,
-                        duration_ms: entry.started_at.map(|t| t.elapsed().as_millis() as u64),
-                        tool_uses: entry.tool_uses,
-                    });
-                }
-                entry.outcome = completion;
-            } else if !traced {
-                // The first word about a child can already be its last. A
-                // child first seen finished was never watched running, so it
-                // holds no start moment: its trace row shows no duration
-                // rather than a run of zero length.
-                entries.push(FleetEntry {
-                    agent_id: agent_id.clone(),
-                    subagent_type: subagent_type.clone(),
-                    description: description.clone(),
-                    backend,
-                    turn,
-                    tokens,
-                    tool_uses,
-                    last_activity,
-                    completed_at: completion.map(|_| Instant::now()),
-                    started_at: completion.is_none().then(Instant::now),
-                    outcome: completion,
-                });
-                if let Some(outcome) = completion {
-                    finished = Some(SubagentFinished {
-                        child_sid: agent_id.clone(),
-                        subagent_type,
-                        description,
-                        outcome,
-                        duration_ms: None,
-                        tool_uses,
-                    });
-                }
-            }
-        }
+        let finished = Self::apply_status_to_entries(
+            &mut self.sessions.current.capabilities.fleet.entries,
+            status,
+            traced,
+        );
         // The scan above already answers this: a trace raised here would be
         // the first frame for this child, so the log held none when the
         // status was applied.
@@ -149,6 +85,92 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Fold one snapshot into the fleet rows and report the trace a fresh
+    /// completion leaves. A child the fleet already knows updates in place;
+    /// a child first seen here gets a row unless its trace is already in the
+    /// frame log from an entry that aged out of the fleet.
+    fn apply_status_to_entries(
+        entries: &mut Vec<FleetEntry>,
+        status: AgentStatusSnapshot,
+        traced: bool,
+    ) -> Option<SubagentFinished> {
+        let AgentStatusSnapshot {
+            agent_id,
+            subagent_type,
+            description,
+            backend,
+            turn,
+            tokens,
+            tool_uses,
+            last_activity,
+            completed,
+            foreground,
+        } = status;
+        let completion = completed.map(SubagentOutcome::from_completion);
+        let mut finished = None;
+        if let Some(entry) = entries.iter_mut().find(|e| e.agent_id == agent_id) {
+            entry.turn = turn;
+            entry.tokens = tokens;
+            if backend.is_some() {
+                entry.backend = backend.clone();
+            }
+            entry.tool_uses = tool_uses;
+            entry.last_activity = last_activity;
+            entry.foreground = foreground;
+            // A status that carries no summary does not blank the one already
+            // held: the row's only label would disappear mid-run.
+            if !description.is_empty() {
+                entry.description = description.clone();
+            }
+            // Record the terminal moment the first time a completion arrives
+            // so the footer grace window starts then; a later status echoing
+            // the same completion does not reset it. The same first arrival is
+            // the one that leaves a trace in the transcript.
+            if let Some(outcome) = completion.filter(|_| entry.outcome.is_none()) {
+                entry.completed_at = Some(Instant::now());
+                finished = Some(SubagentFinished {
+                    child_sid: agent_id.clone(),
+                    subagent_type: entry.subagent_type.clone(),
+                    description: entry.description.clone(),
+                    outcome,
+                    duration_ms: entry.started_at.map(|t| t.elapsed().as_millis() as u64),
+                    tool_uses: entry.tool_uses,
+                });
+            }
+            entry.outcome = completion;
+        } else if !traced {
+            // The first word about a child can already be its last. A child
+            // first seen finished was never watched running, so it holds no
+            // start moment: its trace row shows no duration rather than a run
+            // of zero length.
+            entries.push(FleetEntry {
+                agent_id: agent_id.clone(),
+                subagent_type: subagent_type.clone(),
+                description: description.clone(),
+                backend,
+                turn,
+                tokens,
+                tool_uses,
+                last_activity,
+                completed_at: completion.map(|_| Instant::now()),
+                started_at: completion.is_none().then(Instant::now),
+                outcome: completion,
+                foreground,
+            });
+            if let Some(outcome) = completion {
+                finished = Some(SubagentFinished {
+                    child_sid: agent_id.clone(),
+                    subagent_type,
+                    description,
+                    outcome,
+                    duration_ms: None,
+                    tool_uses,
+                });
+            }
+        }
+        finished
     }
 
     /// Whether the transcript already holds a trace for this child.

@@ -1,5 +1,104 @@
 use super::*;
 
+#[test]
+fn test_task_list_body_lines() {
+    let out = serde_json::json!({
+        "tasks": [
+            {"task_id": "c1", "subagent_type": "explore", "description": "map auth", "status": "running"},
+            {"task_id": "c2", "subagent_type": "verify", "description": "", "status": "finished"},
+        ]
+    })
+    .to_string();
+    assert_eq!(
+        extract_body("task_list", &out),
+        "c1 · explore · running · map auth\nc2 · verify · finished"
+    );
+}
+
+#[test]
+fn test_child_output_body_headers() {
+    let out = serde_json::json!({
+        "task_id": "c1",
+        "status": "running",
+        "summary": "half way",
+        "output": "line one",
+        "more": true,
+    })
+    .to_string();
+    assert_eq!(
+        extract_body("task_output", &out),
+        "running · half way · more text available\nline one"
+    );
+}
+
+#[test]
+fn test_message_body_shows_reply() {
+    let out = serde_json::json!({
+        "task_id": "c1",
+        "delivered": "resumed",
+        "status": "completed",
+        "result": "the answer",
+        "note": "the child continued and its reply is in this result",
+    })
+    .to_string();
+    assert_eq!(
+        extract_body("send_message", &out),
+        "delivered to c1 (resumed)\nthe answer\nthe child continued and its reply is in this result"
+    );
+}
+
+#[test]
+fn test_stop_body_reports_note() {
+    let stopped = serde_json::json!({"task_id": "#4", "stopped": true}).to_string();
+    assert_eq!(extract_body("task_stop", &stopped), "stopped #4");
+    let ended = serde_json::json!({
+        "task_id": "#4",
+        "stopped": false,
+        "note": "the background command already ended",
+    })
+    .to_string();
+    assert_eq!(
+        extract_body("task_stop", &ended),
+        "the background command already ended"
+    );
+}
+
+/// An empty board says why in the note rather than rendering a blank body.
+#[test]
+fn test_task_list_empty_note() {
+    let out = serde_json::json!({"tasks": [], "note": "no delegated tasks"}).to_string();
+    assert_eq!(extract_body("task_list", &out), "no delegated tasks");
+}
+
+/// A blocked task_output on a background command answers with status and the
+/// command's stdout instead of a child output window, so it takes the task
+/// prose path rather than the plain shell one.
+#[test]
+fn test_task_output_stdout() {
+    let out = serde_json::json!({
+        "status": "running",
+        "timed_out": true,
+        "stdout": "line one"
+    })
+    .to_string();
+    assert_eq!(
+        extract_body("task_output", &out),
+        "running · wait timed out\nline one"
+    );
+}
+
+/// The task prose keys on result fields any tool could return, so only the
+/// task tools get it. Another tool's result carrying a tasks array keeps its
+/// own body rather than being rewritten as the board.
+#[test]
+fn test_task_prose_needs_tool() {
+    let out = serde_json::json!({"tasks": [{"task_id": "c1", "status": "running"}]}).to_string();
+    assert!(
+        !extract_body("mcp__board__list", &out).contains("c1 · "),
+        "a foreign tool keeps its own body"
+    );
+}
+
 /// A glob result (files_with_matches shape) renders the matched file list
 /// as the expand body, not a value_brief JSON glimpse. The
 /// verbose view shows this list below the Found N files summary.
@@ -10,7 +109,7 @@ fn test_extract_body_glob_filenames() {
         "num_files": 2,
     })
     .to_string();
-    assert_eq!(extract_body(&out), "src/a.rs\nsrc/b.rs");
+    assert_eq!(extract_body("", &out), "src/a.rs\nsrc/b.rs");
 }
 
 /// A grep files_with_matches result renders the file list as the body.
@@ -23,7 +122,7 @@ fn test_extract_body_grep_files() {
         "content": "",
     })
     .to_string();
-    assert_eq!(extract_body(&out), "a.rs\nb.rs\nc.rs");
+    assert_eq!(extract_body("", &out), "a.rs\nb.rs\nc.rs");
 }
 
 /// grep content mode keeps its matched lines in the content field.
@@ -36,7 +135,7 @@ fn test_extract_body_grep_content() {
         "num_lines": 2,
     })
     .to_string();
-    assert_eq!(extract_body(&out), "a.rs:1:match\na.rs:3:match");
+    assert_eq!(extract_body("", &out), "a.rs:1:match\na.rs:3:match");
 }
 
 /// A call the host answered without running it renders its cause as plain
@@ -51,7 +150,7 @@ fn test_extract_body_skipped_check() {
     .to_string();
 
     assert_eq!(
-        extract_body(&out),
+        extract_body("", &out),
         "skipped: the file edit before it had not completed"
     );
 }
@@ -69,7 +168,7 @@ fn test_not_run_reports_cause() {
     ] {
         let out = serde_json::json!({"error": cause, "not_run": true}).to_string();
 
-        assert_eq!(extract_body(&out), cause);
+        assert_eq!(extract_body("", &out), cause);
     }
 }
 
@@ -78,7 +177,7 @@ fn test_not_run_reports_cause() {
 #[test]
 fn test_extract_body_empty() {
     let out = serde_json::json!({"filenames": [], "num_files": 0}).to_string();
-    assert!(extract_body(&out).is_empty());
+    assert!(extract_body("", &out).is_empty());
 }
 
 /// A field-level marker: the largest top-level string field (content for
@@ -100,7 +199,7 @@ fn test_extract_body_nested_marker() {
         "color": "red",
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(
         body.contains("the child explored src/auth"),
         "field preview surfaces: {body}"
@@ -130,7 +229,7 @@ fn test_extract_body_block_ref() {
         "hint": "large output compacted; search the conversation to read it",
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(
         body.contains("src/auth/login.rs:42: fn login()"),
         "preview content must surface, got: {body}"
@@ -162,7 +261,7 @@ fn test_marker_size_not_write() {
         "hint": "large output compacted; search the conversation to read it",
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(
         body.contains("src/auth/login.rs:42: fn login()"),
         "preview content must surface, got: {body}"
@@ -188,7 +287,7 @@ fn test_extract_body_empty_block() {
         "hint": "large output compacted; search the conversation to read it",
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(
         body.contains("search the conversation"),
         "hint surfaces when preview is empty, got: {body}"
@@ -247,7 +346,7 @@ fn test_bash_error_exit_stderr() {
         "success": false,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(
         body.contains("Exit code 1"),
         "exit code must surface: {body}"
@@ -274,7 +373,7 @@ fn test_bash_error_stdout_exit() {
         "success": false,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     let ec_pos = body.find("Exit code 128").unwrap();
     let err_pos = body.find("fatal: bad ref").unwrap();
     let stdout_pos = body.find("partial output").unwrap();
@@ -294,7 +393,7 @@ fn test_bash_signal_surfaces() {
         "success": false,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(body.contains("Exit code 137"), "exit code surfaces: {body}");
     assert!(
         body.contains("Killed by signal 9"),
@@ -313,7 +412,7 @@ fn test_bash_success_no_exit() {
         "success": true,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert_eq!(body, "hello");
     assert!(!body.contains("Exit code"), "no exit code for success");
 }
@@ -329,7 +428,7 @@ fn test_bash_stopped_renders_notice() {
         "timed_out": true,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert!(
         body.contains("bash: stopped, wall-clock 120s exceeded"),
         "the stop explains itself: {body}"
@@ -355,7 +454,7 @@ fn test_bash_error_exit_only() {
         "success": false,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     assert_eq!(body, "Exit code 2");
 }
 

@@ -46,6 +46,11 @@ pub fn tool_invocation(tool: &str, input: &Value) -> String {
         | "memory_demote" | "save_memory" | "delete_memory" | "promote_memory"
         | "demote_memory" | "show_memory" => "key",
         "memory_search" | "search_memory" => "query",
+        // A task call names the child or command it addresses; the message
+        // tool names its recipient, and the list takes no argument at all.
+        "task_output" | "task_stop" => "task_id",
+        "send_message" => "to",
+        "task_list" => return String::new(),
         _ => return canonical_json(input),
     };
     match input.get(field).and_then(|v| v.as_str()) {

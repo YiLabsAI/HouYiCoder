@@ -131,14 +131,21 @@ pub(crate) fn types_text(app: &App) -> bool {
 }
 
 /// True when the plain-letter child actions (kill, background, confirm kill
-/// all) have a running child to act on. A held action key must fire once, so
-/// the key filter refuses its repeat under this state rather than killing one
-/// child after another.
+/// all) have a running child to act on and the strip holds the keyboard. A
+/// held action key must fire once, so the key filter refuses its repeat under
+/// this state rather than killing one child after another.
+///
+/// The focus test is what keeps the first typed letter out of the actions:
+/// a fleet with any running child keeps a selection (the strip marks it), and
+/// without this guard a user typing a draft that starts with b or k would
+/// stop a child instead of entering the letter. The strip takes the keyboard
+/// only once the user moves into it with shift+up/down.
 pub(crate) fn child_action_pending(app: &App) -> bool {
     app.ui.navigation.pane == Pane::Transcript
         && app.ui.navigation.viewport == ViewportMode::Working
         && app.ui.input.editor.is_empty()
         && app.ui.teammate_view.is_none()
+        && app.ui.fleet.is_focused()
         && app
             .sessions
             .current

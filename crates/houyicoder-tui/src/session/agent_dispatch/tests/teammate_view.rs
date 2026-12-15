@@ -350,6 +350,7 @@ fn test_agent_status_updates_fleet() {
         last_activity: Some("grep".into()),
         completed: None,
         backend: None,
+        foreground: false,
     }));
     assert_eq!(app.sessions.current.capabilities.fleet.entries.len(), 1);
     assert_eq!(
@@ -373,6 +374,7 @@ fn test_agent_status_updates_fleet() {
         last_activity: Some("edit".into()),
         completed: Some(CompletionStatus::Completed),
         backend: None,
+        foreground: false,
     }));
     assert_eq!(
         app.sessions.current.capabilities.fleet.entries.len(),
@@ -408,6 +410,7 @@ fn test_teammate_view_auto_exit() {
         last_activity: None,
         completed: Some(CompletionStatus::Completed),
         backend: None,
+        foreground: false,
     }));
     assert!(app.ui.teammate_view.is_some(), "completed stays for review");
     // A failure: the view auto-exits back to the parent.
@@ -421,6 +424,7 @@ fn test_teammate_view_auto_exit() {
         last_activity: None,
         completed: Some(CompletionStatus::Failed),
         backend: None,
+        foreground: false,
     }));
     assert!(
         app.ui.teammate_view.is_none(),
@@ -441,6 +445,7 @@ fn test_teammate_view_auto_exit() {
         last_activity: None,
         completed: Some(CompletionStatus::Failed),
         backend: None,
+        foreground: false,
     }));
     assert!(
         app.ui.teammate_view.is_some(),
@@ -457,6 +462,7 @@ fn test_teammate_view_auto_exit() {
         last_activity: None,
         completed: Some(CompletionStatus::TurnLimit),
         backend: None,
+        foreground: false,
     }));
     assert!(
         app.ui.teammate_view.is_some(),
@@ -485,6 +491,7 @@ fn test_teammate_live_refetch() {
         last_activity: None,
         completed: None,
         backend: None,
+        foreground: false,
     }));
     assert_eq!(
         app.ui
@@ -508,6 +515,7 @@ fn test_teammate_live_refetch() {
         last_activity: None,
         completed: None,
         backend: None,
+        foreground: false,
     }));
     assert_eq!(
         app.ui
@@ -527,6 +535,7 @@ fn test_teammate_live_refetch() {
         last_activity: None,
         completed: None,
         backend: None,
+        foreground: false,
     }));
     assert_eq!(
         app.ui
@@ -555,6 +564,7 @@ fn test_description_reaches_row() {
         last_activity: Some("grep".into()),
         completed: None,
         backend: None,
+        foreground: false,
     }));
     let out = render_text(&app, 100, 30);
     assert!(
@@ -580,6 +590,7 @@ fn test_blank_keeps_label() {
             last_activity: Some("grep".into()),
             completed: None,
             backend: None,
+            foreground: false,
         })
     };
     app.handle_agent_message(frame("map the auth path", 1));

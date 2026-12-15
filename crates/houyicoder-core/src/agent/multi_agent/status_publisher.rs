@@ -147,6 +147,17 @@ impl ChildStatusPublisher {
         self.cut_reason.as_ref().and_then(|slot| recorded_cut(slot))
     }
 
+    /// The descriptor to publish: the mode is read live, so a child the
+    /// reader handed to the background reports itself as detached from its
+    /// next turn boundary on, and a client offering the hand-over key stops.
+    fn publishable_child(&self) -> ChildDescriptor {
+        let mut child = self.child.clone();
+        if self.completion_route.notifies_parent() {
+            child.run_mode = ChildRunMode::Background;
+        }
+        child
+    }
+
     /// What the child had said when it stopped: its last assistant text, or
     /// the outcome's own summary when no transcript reader is installed, the
     /// agent id names no session, or the child produced no text.
@@ -174,7 +185,7 @@ impl EventHandler<RunLifecycleEvent> for ChildStatusPublisher {
                 last_activity,
             } => {
                 let message = BusMessage::Progress {
-                    child: self.child.clone(),
+                    child: self.publishable_child(),
                     turn,
                     tokens: cumulative_tokens,
                     tool_uses,

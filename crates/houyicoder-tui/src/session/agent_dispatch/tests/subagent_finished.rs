@@ -39,6 +39,7 @@ fn status(completed: Option<CompletionStatus>, tool_uses: u32) -> SessionMessage
         last_activity: None,
         completed,
         backend: None,
+        foreground: false,
     })
 }
 

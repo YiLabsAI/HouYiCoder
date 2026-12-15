@@ -212,7 +212,25 @@ fn agents_hint(app: &App) -> Option<String> {
     Some(match app.ui.frame.layout.fleet_granted.get() {
         0 => format!("{label} · /agents"),
         1 if n > 1 => format!("{label} · /agents to manage"),
-        _ => format!("{label} · shift+\u{2191} to select"),
+        _ => {
+            // While the strip holds the keyboard, the row says what the
+            // action keys would do on the highlighted child instead of how
+            // to reach it. A detached child offers only the stop key, since
+            // it has no inline waiter left to hand over.
+            let selected = app
+                .ui
+                .fleet
+                .selected()
+                .and_then(|i| entries.get(i))
+                .filter(|e| e.outcome.is_none());
+            match selected {
+                Some(entry) if app.ui.fleet.is_focused() && entry.foreground => {
+                    format!("{label} · b to background · k to kill")
+                }
+                Some(_) if app.ui.fleet.is_focused() => format!("{label} · k to kill"),
+                _ => format!("{label} · shift+\u{2191} to select"),
+            }
+        }
     })
 }
 

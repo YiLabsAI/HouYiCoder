@@ -191,6 +191,20 @@ fn test_bash_brief_is_command() {
     assert_eq!(tool_call_brief("bash", &input), "ls -la");
 }
 
+/// The task tools name their target on the call row instead of dumping the
+/// argument object. The list takes no argument, so its chip stays empty and
+/// the row shows the tool name alone.
+#[test]
+fn test_task_briefs_name_target() {
+    let output = serde_json::json!({"task_id": "#4", "block": true});
+    assert_eq!(tool_call_brief("task_output", &output), "#4");
+    let stop = serde_json::json!({"task_id": "0f1e2d3c-child"});
+    assert_eq!(tool_call_brief("task_stop", &stop), "0f1e2d3c-child");
+    let send = serde_json::json!({"to": "c1", "message": "keep going"});
+    assert_eq!(tool_call_brief("send_message", &send), "c1");
+    assert_eq!(tool_call_brief("task_list", &serde_json::json!({})), "");
+}
+
 #[test]
 fn test_value_brief_multibyte() {
     // A long string whose byte boundary at 57 lands inside a multi-byte

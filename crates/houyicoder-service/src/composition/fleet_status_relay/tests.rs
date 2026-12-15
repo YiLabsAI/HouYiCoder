@@ -22,12 +22,13 @@ fn test_emit_submits_reliable_status() {
             last_activity: Some("read".into()),
             completed: None,
             backend: None,
+            foreground: true,
         },
     );
     let frames = sequencer.sequence_pending_for_test();
     assert!(matches!(
         &frames[0].payload,
-        FrontendEvent::AgentStatus { agent_id, turn: 2, .. } if agent_id == "c1"
+        FrontendEvent::AgentStatus { agent_id, turn: 2, foreground: true, .. } if agent_id == "c1"
     ));
     assert_eq!(sequencer.reliable_after(None).len(), 1);
 }

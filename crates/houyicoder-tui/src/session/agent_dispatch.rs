@@ -247,6 +247,7 @@ impl App {
                 tool_uses,
                 last_activity,
                 completed,
+                foreground,
             } => self.apply_agent_status(AgentStatusSnapshot {
                 agent_id,
                 subagent_type,
@@ -257,6 +258,7 @@ impl App {
                 tool_uses,
                 last_activity,
                 completed,
+                foreground,
             }),
             // The count is the wake signal the idle drain reads; nothing here
             // renders, because a pending ending is the child's row to report

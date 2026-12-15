@@ -373,6 +373,7 @@ async fn test_drive_translates_agent_status() {
         subagent_type: "explore".into(),
         description: String::new(),
         backend: None,
+        foreground: false,
         turn: 2,
         tokens: 150,
         tool_uses: 3,

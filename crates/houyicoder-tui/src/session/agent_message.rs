@@ -109,6 +109,9 @@ pub(crate) struct AgentStatusSnapshot {
     pub tool_uses: u32,
     pub last_activity: Option<String>,
     pub completed: Option<CompletionStatus>,
+    /// Whether a caller still waits on this child inline, as the host
+    /// reported it; a detached child offers only the stop key.
+    pub foreground: bool,
 }
 
 /// Server-originated events: the event direction of the session protocol.
@@ -177,6 +180,9 @@ pub enum ServerEvent {
         tool_uses: u32,
         last_activity: Option<String>,
         completed: Option<CompletionStatus>,
+        /// Whether a caller still waits on this child inline, as relayed
+        /// from the host. See AgentStatusSnapshot.
+        foreground: bool,
     },
     /// How many completion notifications now wait for the parent model. An
     /// idle session reads this as the wake signal: the client may send the

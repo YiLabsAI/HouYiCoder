@@ -241,3 +241,30 @@ fn test_old_status_frame_decodes() {
     assert_eq!(completed, Some(CompletionStatus::TurnLimit));
     assert_eq!(description, "", "a frame without the field decodes empty");
 }
+
+/// A status frame from a host that predates the foreground flag reads as
+/// detached: a newer client then hides the hand-over key on a host that
+/// supports it, which costs one gesture rather than offering a key whose
+/// command the old host would not carry.
+#[test]
+fn test_status_defaults_detached() {
+    let payload = serde_json::json!({
+        "AgentStatus": {
+            "agent_id": "child-1",
+            "subagent_type": "explore",
+            "turn": 2,
+            "tokens": 42,
+            "tool_uses": 3,
+            "last_activity": null,
+            "completed": null
+        }
+    });
+    let decoded: FrontendEvent = serde_json::from_value(payload).expect("old payload decodes");
+    assert!(matches!(
+        decoded,
+        FrontendEvent::AgentStatus {
+            foreground: false,
+            ..
+        }
+    ));
+}

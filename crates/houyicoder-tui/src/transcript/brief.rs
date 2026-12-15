@@ -43,7 +43,8 @@ pub(crate) fn tool_call_brief(tool: &str, input: &Value) -> String {
         "bash" | "read" | "write" | "edit" | "multiedit" | "grep" | "glob" | "memory_write"
         | "memory_read" | "memory_search" | "memory_delete" | "memory_archive"
         | "memory_promote" | "memory_demote" | "save_memory" | "delete_memory"
-        | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" => {
+        | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" | "task_output"
+        | "task_stop" | "task_list" | "send_message" => {
             truncate_call_arg(&strip_ansi(&tool_invocation(tool, input)))
         }
         "agent" => {

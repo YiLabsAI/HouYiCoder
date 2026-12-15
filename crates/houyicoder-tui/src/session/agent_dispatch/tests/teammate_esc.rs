@@ -102,6 +102,7 @@ fn test_steer_completed_surfaces_notice() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.spawn_run("steer this".into());
     // The completed child's inbox is closed, so the steer exits the teammate
@@ -229,6 +230,7 @@ fn test_child_transcript_no_row() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(21),
@@ -323,6 +325,7 @@ fn test_view_fleet_type_fallback() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.enter_teammate_view_for_sid("c1", true);
     let view = app
@@ -374,6 +377,7 @@ fn test_view_fold_row_wins() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.enter_teammate_view_for_sid("c1", true);
     let view = app.ui.teammate_view.as_ref().expect("view opens");
@@ -417,6 +421,7 @@ fn test_running_child_starting() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(23),
@@ -467,6 +472,7 @@ fn test_completed_child_unavailable() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(24),
@@ -537,6 +543,7 @@ fn test_ctrl_x_cancels_child() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.kill_viewed_child();
     assert!(
@@ -572,6 +579,7 @@ fn test_ctrl_x_idle_noop() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.kill_viewed_child();
     assert!(

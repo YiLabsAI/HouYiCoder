@@ -7,6 +7,7 @@
 use super::*;
 use crate::app::handle_key;
 use crate::test_harness::{live_session, wait_for_notification};
+use std::time::{Duration, Instant};
 
 /// A connected working app holding one running child, selected in the strip.
 /// The connection is real so a key that enqueues a command can be observed on
@@ -32,6 +33,7 @@ fn child_app() -> (App, std::sync::mpsc::Receiver<TransportEvent>) {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: true,
         });
     app.ui.fleet.focus(0);
     (app, events)
@@ -150,6 +152,63 @@ fn test_bare_b_backgrounds() {
         Some("child-0"),
         "the selected child is the one named"
     );
+}
+
+/// A child selected but the strip not holding the keyboard: a typed b belongs
+/// to the draft. Selection alone used to claim the letter, so the first
+/// character of a message could hand a child to the background instead of
+/// being typed.
+#[test]
+fn test_letter_types_before_focus() {
+    let (mut app, events) = child_app();
+    app.ui.fleet.clear_focus();
+    app.ui.input.editor.clear();
+    handle_key(&mut app, key(KeyCode::Char('b')));
+    assert_eq!(
+        app.ui.input.editor.value(),
+        "b",
+        "with the strip idle the letter reaches the draft"
+    );
+    let window = Duration::from_millis(200);
+    let deadline = Instant::now() + window;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match events.recv_timeout(remaining) {
+            Ok(TransportEvent::Frame(frame)) => assert!(
+                !frame.contains("background_child"),
+                "an unselected strip steers no child: {frame}"
+            ),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// A detached child takes no hand-over: the strip holds focus, but b has
+/// nothing left to release, so the letter goes to the draft instead of
+/// sending a command the host discards.
+#[test]
+fn test_detached_b_types() {
+    let (mut app, events) = child_app();
+    app.sessions.current.capabilities.fleet.entries[0].foreground = false;
+    app.ui.input.editor.clear();
+    handle_key(&mut app, key(KeyCode::Char('b')));
+    assert_eq!(
+        app.ui.input.editor.value(),
+        "b",
+        "a detached child leaves the letter to the draft"
+    );
+    let window = Duration::from_millis(200);
+    let deadline = Instant::now() + window;
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+        match events.recv_timeout(remaining) {
+            Ok(TransportEvent::Frame(frame)) => assert!(
+                !frame.contains("background_child"),
+                "a detached child is not handed over: {frame}"
+            ),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
 }
 
 /// Ctrl+B belongs to the draft, not to the hand-over gesture. The hand-over

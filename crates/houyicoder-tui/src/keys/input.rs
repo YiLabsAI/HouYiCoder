@@ -286,6 +286,24 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         {
             app.open_agent_transcript();
         }
+        // The action keys act on the highlighted running child, the same keys
+        // the focused footer strip uses. A letter reaches here only with an
+        // empty box and no modifier chord, so neither a draft nor Ctrl+K's
+        // kill-to-line-end is read as a child action.
+        KeyCode::Char('b')
+            if app.ui.navigation.pane == Pane::Agents
+                && app.ui.input.editor.is_empty()
+                && k.modifiers.is_empty() =>
+        {
+            app.background_agent_row();
+        }
+        KeyCode::Char('k')
+            if app.ui.navigation.pane == Pane::Agents
+                && app.ui.input.editor.is_empty()
+                && k.modifiers.is_empty() =>
+        {
+            app.kill_agent_row();
+        }
         // Shift+Tab moves the /model pane's setting focus (the pane owns Tab while
         // it is on top); everywhere else it cycles the permission mode:
         // default, auto, bypass, default.

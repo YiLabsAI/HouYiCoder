@@ -37,16 +37,18 @@ pub(crate) fn write_result_body(output: &Value, call_input: Option<&Value>) -> S
 /// by the diff body. Bash results carry stdout (stderr appended when non-empty).
 /// Search results (grep files_with_matches/count, glob) carry the matched file
 /// list; grep content mode carries its matched lines in content. Write results
-/// carry a byte count. Errors surface as an error: line. Anything else falls
-/// back to a brief JSON glimpse so nothing is silently dropped.
-pub fn extract_body(output: &str) -> String {
-    strip_ansi(&raw_body(output))
+/// carry a byte count. Errors surface as an error: line. The task tools render
+/// as prose, gated on the tool name because their result keys (tasks, output,
+/// delivered, stopped) are ordinary words any other result may carry. Anything
+/// else falls back to a brief JSON glimpse so nothing is silently dropped.
+pub fn extract_body(tool_name: &str, output: &str) -> String {
+    strip_ansi(&raw_body(tool_name, output))
 }
 
 /// The body before terminal control sequences are removed. Kept separate so
 /// the sanitiser is one wrapper over every return path rather than a call at
 /// each of them.
-fn raw_body(output: &str) -> String {
+fn raw_body(tool_name: &str, output: &str) -> String {
     let Ok(v) = serde_json::from_str::<Value>(output) else {
         // Not JSON (a plain-string result from a stub) — show it verbatim.
         return output.to_string();
@@ -73,6 +75,15 @@ fn raw_body(output: &str) -> String {
             return format!("error: {m}");
         }
         return format!("error: {err}");
+    }
+    // The task tools answer with prose about children and their output, so
+    // they are read before the shell shape: a blocked task_output on a
+    // background command returns status plus stdout, which the shell branch
+    // would render as a bare command result with no child context.
+    if TASK_TOOLS.contains(&tool_name)
+        && let Some(body) = task_body(&v)
+    {
+        return body;
     }
     if let Some(stdout) = v.get("stdout").and_then(|s| s.as_str()) {
         // A failed bash command surfaces its exit code, a signal note when
@@ -168,6 +179,114 @@ fn raw_body(output: &str) -> String {
         return format!("wrote {path} ({bytes} bytes)");
     }
     value_brief(&v)
+}
+
+/// The built-in task tools, whose results render as prose rather than JSON.
+const TASK_TOOLS: [&str; 4] = ["task_list", "task_output", "task_stop", "send_message"];
+
+/// The header line above a task output body: the child's status, the summary
+/// when the host gave one, and the two ways a window can end short.
+fn task_header(v: &Value) -> String {
+    let mut header = str_field(v, "status");
+    let summary = str_field(v, "summary");
+    if !summary.is_empty() {
+        header.push_str(" · ");
+        header.push_str(&summary);
+    }
+    if v.get("more").and_then(Value::as_bool) == Some(true) {
+        header.push_str(" · more text available");
+    }
+    if v.get("timed_out").and_then(Value::as_bool) == Some(true) {
+        header.push_str(" · wait timed out");
+    }
+    header
+}
+
+/// The expand body for the task tools: a list of children, one child's output
+/// window, a message result, or a stop verdict. Each is prose about what the
+/// call found or did; the raw JSON the model exchanged is unreadable at a
+/// glance and says nothing a reader cannot get from these lines.
+fn task_body(v: &Value) -> Option<String> {
+    if let Some(tasks) = v.get("tasks").and_then(|t| t.as_array()) {
+        let lines: Vec<String> = tasks
+            .iter()
+            .map(|task| {
+                let description = str_field(task, "description");
+                let mut line = format!(
+                    "{} · {} · {}",
+                    str_field(task, "task_id"),
+                    str_field(task, "subagent_type"),
+                    str_field(task, "status"),
+                );
+                if !description.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&description);
+                }
+                line
+            })
+            .collect();
+        // An empty board carries its reason in the note; joining no lines
+        // would render a blank body under a chip that already says nothing
+        // is running.
+        if lines.is_empty() {
+            return Some(str_field(v, "note"));
+        }
+        return Some(lines.join("\n"));
+    }
+    // A child's output window: the status and summary header, then the text.
+    // A long read is paged, so the header says more text remains instead of
+    // leaving the reader to wonder why the output stops mid-sentence.
+    if let Some(output) = v.get("output").and_then(|o| o.as_str()) {
+        let header = task_header(v);
+        if output.is_empty() {
+            return Some(header);
+        }
+        return Some(format!("{header}\n{output}"));
+    }
+    // A background command's output window: the same header over the command
+    // text, keyed apart from the shell shape by the task tool gate above.
+    if let Some(stdout) = v.get("stdout").and_then(|s| s.as_str()) {
+        let header = task_header(v);
+        if stdout.is_empty() {
+            return Some(header);
+        }
+        return Some(format!("{header}\n{stdout}"));
+    }
+    // A message result: where it went, the reply when the child answered in
+    // this call, and the host's note about when the reply arrives otherwise.
+    if let Some(delivered) = v.get("delivered").and_then(|d| d.as_str()) {
+        let mut parts = vec![format!(
+            "delivered to {} ({delivered})",
+            str_field(v, "task_id")
+        )];
+        let reply = str_field(v, "result");
+        if !reply.is_empty() {
+            parts.push(reply);
+        }
+        let note = str_field(v, "note");
+        if !note.is_empty() {
+            parts.push(note);
+        }
+        return Some(parts.join("\n"));
+    }
+    let stopped = v.get("stopped").and_then(Value::as_bool)?;
+    let note = str_field(v, "note");
+    if !note.is_empty() {
+        return Some(note);
+    }
+    Some(if stopped {
+        format!("stopped {}", str_field(v, "task_id"))
+    } else {
+        format!("{} was not running", str_field(v, "task_id"))
+    })
+}
+
+/// One string field, or empty when it is absent or not a string.
+fn str_field(v: &Value, key: &str) -> String {
+    v.get(key)
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// The preview + hint body for a field-level marker nested under one of the

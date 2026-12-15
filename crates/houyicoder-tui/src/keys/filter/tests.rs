@@ -289,7 +289,9 @@ fn test_child_action_repeat_blocked() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
+    app.ui.fleet.focus(0);
     for c in ['k', 'K', 'b'] {
         assert!(
             !filter.admit(&app, &key(KeyCode::Char(c), KeyEventKind::Repeat), now),
@@ -322,7 +324,9 @@ fn test_altgr_child_action_blocked() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
+    app.ui.fleet.focus(0);
     let alt_gr_kill = KeyEvent::new_with_kind(
         KeyCode::Char('k'),
         KeyModifiers::CONTROL | KeyModifiers::ALT,

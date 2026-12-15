@@ -72,6 +72,7 @@ fn fleet_app(n: usize, granted: u16) -> App {
                 completed_at: None,
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
     }
     app.ui.frame.layout.fleet_granted.set(granted);
@@ -99,6 +100,22 @@ fn test_agents_hint_ladder() {
         "3 agents · /agents to manage"
     );
     assert_eq!(agents_hint(&fleet_app(3, 0)).unwrap(), "3 agents · /agents");
+}
+
+/// With the strip holding the keyboard the hint names the action keys for the
+/// highlighted child instead of how to reach the strip. A child with an inline
+/// waiter offers both actions; a detached child offers only the stop key.
+#[test]
+fn test_agents_hint_offers_actions() {
+    let mut app = fleet_app(1, 1);
+    app.ui.fleet.focus(0);
+    app.sessions.current.capabilities.fleet.entries[0].foreground = true;
+    assert_eq!(
+        agents_hint(&app).unwrap(),
+        "1 agent · b to background · k to kill"
+    );
+    app.sessions.current.capabilities.fleet.entries[0].foreground = false;
+    assert_eq!(agents_hint(&app).unwrap(), "1 agent · k to kill");
 }
 
 /// The draw publishes the footer budget's grant, so the hint describes
@@ -129,6 +146,7 @@ fn test_hint_follows_drawn_grant() {
                 completed_at: None,
                 started_at: None,
                 backend: None,
+                foreground: false,
             });
     }
     app.ui.frame.layout.fleet_granted.set(0);
@@ -158,6 +176,7 @@ fn test_agents_hint_excludes_completed() {
         completed_at: Some(Instant::now()),
         started_at: None,
         backend: None,
+        foreground: false,
     };
     app.sessions.current.capabilities.fleet.entries.push(done);
     let hint = agents_hint(&app).unwrap();
@@ -236,6 +255,7 @@ fn test_task_count_survives_narrow() {
             completed_at: None,
             started_at: None,
             backend: None,
+            foreground: false,
         });
     app.sessions
         .current

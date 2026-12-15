@@ -502,7 +502,7 @@ fn test_extract_body_edit_diff() {
         "bytes": 20,
     })
     .to_string();
-    let body = extract_body(&out);
+    let body = extract_body("", &out);
     // Summary "Added 1 line, removed 1 line", then the diff body.
     assert!(body.starts_with("Added 1 line, removed 1 line\n"));
     assert!(body.contains("-    1"));
@@ -515,7 +515,7 @@ fn test_body_strips_color() {
         "stdout": "\u{1b}[0;32m\u{2713} All checks passed!\u{1b}[0m\n",
     });
     assert_eq!(
-        extract_body(&coloured.to_string()),
+        extract_body("", &coloured.to_string()),
         "\u{2713} All checks passed!\n",
         "a complete colour sequence leaves no visible characters"
     );
@@ -525,7 +525,7 @@ fn test_body_strips_color() {
         "stdout": "[0;32m\u{2713} All checks passed![0m\n",
     });
     assert_eq!(
-        extract_body(&orphaned.to_string()),
+        extract_body("", &orphaned.to_string()),
         "\u{2713} All checks passed!\n"
     );
     // The same sanitiser guards the one-line chip.
@@ -551,7 +551,7 @@ fn test_body_keeps_index_syntax() {
     // An array index and an attribute in quoted code are text, not colour.
     let output = serde_json::json!({"stdout": "arr[0] = 1\n#[test] fn x() {}\n"});
     assert_eq!(
-        extract_body(&output.to_string()),
+        extract_body("", &output.to_string()),
         "arr[0] = 1\n#[test] fn x() {}\n"
     );
 }
@@ -574,7 +574,7 @@ fn test_shell_diff_detected() {
 #[test]
 fn test_extract_body_bash_stdout() {
     let out = serde_json::json!({"stdout": "hello\nworld"}).to_string();
-    assert_eq!(extract_body(&out), "hello\nworld");
+    assert_eq!(extract_body("", &out), "hello\nworld");
 }
 
 #[test]
@@ -607,19 +607,19 @@ fn test_bash_body_no_dup() {
 #[test]
 fn test_extract_body_read_content() {
     let out = serde_json::json!({"path": "p", "content": "line1\nline2"}).to_string();
-    assert_eq!(extract_body(&out), "line1\nline2");
+    assert_eq!(extract_body("", &out), "line1\nline2");
 }
 
 #[test]
 fn test_extract_body_write_bytes() {
     let out = serde_json::json!({"path": "p", "bytes": 42}).to_string();
-    assert_eq!(extract_body(&out), "wrote p (42 bytes)");
+    assert_eq!(extract_body("", &out), "wrote p (42 bytes)");
 }
 
 #[test]
 fn test_extract_body_error() {
     let out = serde_json::json!({"error": "boom"}).to_string();
-    assert_eq!(extract_body(&out), "error: boom");
+    assert_eq!(extract_body("", &out), "error: boom");
 }
 
 #[test]
@@ -645,7 +645,7 @@ fn test_read_error_surfaces() {
 #[test]
 fn test_extract_body_plain_string() {
     // A non-JSON plain-string result (stub) is shown verbatim.
-    assert_eq!(extract_body("just text"), "just text");
+    assert_eq!(extract_body("", "just text"), "just text");
 }
 
 #[test]
