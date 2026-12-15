@@ -13,6 +13,7 @@ use crate::decision::RiskTier;
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::{DefaultModeGate, ModeGate};
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
+#[cfg(unix)]
 use houyicoder_protocol::config_dir::config_dir_under;
 use serde_json::Value;
 use std::env::temp_dir;

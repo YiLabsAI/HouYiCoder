@@ -93,6 +93,7 @@ fn seed(log: &Arc<dyn SessionLog>, session: SessionId, stdout: &[u8]) {
                 "raw_capture": {"record": {"block_ref": published.record.0}}
             }),
             duration_ms: 3,
+            diff: None,
         },
     );
     pollster::block_on(log.append(result)).expect("the result is logged");
