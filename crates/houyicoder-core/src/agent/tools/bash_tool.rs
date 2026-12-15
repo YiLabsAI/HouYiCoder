@@ -180,14 +180,15 @@ impl Tool for BashTool {
          session's own writable temporary directory. /tmp is writable too but \
          shared with other processes on the host, so use it only where a tool \
          hard-codes it. \
-         Each foreground call has a wall-clock budget of 120 seconds by default \
-         (up to 600000 via timeout_ms). Set run_in_background to true for known \
-         multi-minute commands such as full test suites or remote pushes, or let \
-         a command crossing the foreground budget move to the background \
-         automatically; the call answers with the task number and the ending \
-         arrives as a task notification. If waiting with no other work, end your \
-         reply with no tool calls or call task_output with block=true — never \
-         poll with sleep, echo, or true. Output \
+         A call that outlives the host's foreground budget is handed to the \
+         background and answers with its task number, or keeps waiting in the \
+         foreground when every slot is taken; with no background host wired it \
+         stops at its wall-clock limit instead. A declared timeout_ms \
+         (maximum 600000) keeps it in the foreground that long. Set \
+         run_in_background to true for known multi-minute commands such as \
+         full test suites or remote pushes. If waiting with no other work, end \
+         your reply with no tool calls or call task_output with block=true — \
+         never poll with sleep, echo, or true. Output \
          over 30 KB is cut to its tail: the note above it names where the rest \
          was kept, and conversation_search reads it back in windows."
     }
@@ -200,7 +201,7 @@ impl Tool for BashTool {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_TIMEOUT_MS,
-                    "description": "Foreground wall-clock budget in milliseconds. Omit for the default; set run_in_background for known multi-minute commands instead of polling with sleep."
+                    "description": "Foreground wall-clock budget in milliseconds (maximum 600000). An explicit value keeps the command in the foreground for that long instead of the host's foreground budget handover. Set run_in_background for known multi-minute commands instead of polling with sleep."
                 },
                 "run_in_background": {
                     "type": "boolean",

@@ -85,19 +85,19 @@ fn test_schema_includes_timeout() {
         "the input line names the budget and background flag: {}",
         tool.description()
     );
-    // The prose states the default and the cap in words the model reads as
-    // numbers. Keep them tied to the values the tool enforces, or a raised
-    // default leaves a description that promises a budget it no longer has.
-    let default_secs = ExecConfig::default().wall_timeout_ms / 1000;
-    assert!(
-        tool.description()
-            .contains(&format!("{default_secs} seconds")),
-        "the default budget is stated as enforced: {}",
-        tool.description()
-    );
+    // The prose states the cap in words the model reads as a number. Keep it
+    // tied to the value the tool enforces, or a raised cap leaves a
+    // description that promises a limit it no longer has. The wait before a
+    // handover is the host's setting, so the description names no number for
+    // it.
     assert!(
         tool.description().contains(&MAX_TIMEOUT_MS.to_string()),
         "the cap is stated as enforced: {}",
+        tool.description()
+    );
+    assert!(
+        tool.description().contains("host's foreground budget"),
+        "the handover wait is attributed to the host: {}",
         tool.description()
     );
 }

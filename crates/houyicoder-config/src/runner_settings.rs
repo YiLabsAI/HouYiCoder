@@ -35,7 +35,7 @@ const DEFAULT_MAX_TURNS: u32 = 10_000;
 /// over. Long enough that an ordinary build finishes in place, short enough
 /// that a slow one gives the prompt back; the command keeps running either
 /// way.
-const DEFAULT_BASH_FOREGROUND_BUDGET_MS: u64 = 15_000;
+const DEFAULT_BASH_FOREGROUND_BUDGET_MS: u64 = 60_000;
 
 /// A foreground delegation blocks the parent's turn by default. A caller that
 /// wants a long delegation to release the turn sets this; zero keeps the

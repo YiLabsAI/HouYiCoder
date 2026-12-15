@@ -61,14 +61,14 @@ pub(super) fn resolve_run_budgets(
         };
     }
 
-    if let Some(short_ms) = declared_ms
-        && Duration::from_millis(short_ms) <= budget
-    {
+    if let Some(declared) = declared_ms {
+        // A declared timeout is the caller's statement of how long the
+        // command should run, so the call waits it out in the foreground.
         return RunBudgets {
             explicit_background: false,
-            exec_wall_ms: short_ms,
+            exec_wall_ms: declared,
             handover_budget: None,
-            fallback_foreground_ms: short_ms,
+            fallback_foreground_ms: declared,
         };
     }
 

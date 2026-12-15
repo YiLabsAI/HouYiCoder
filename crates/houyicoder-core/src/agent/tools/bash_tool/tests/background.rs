@@ -1,5 +1,6 @@
 //! Tests for a command that outlives its foreground budget.
 
+use super::super::budget::RunBudgets;
 use super::super::*;
 use houyicoder_api::background::{
     BackgroundCommandLauncher, BackgroundRefusal, LaunchedTask, RunningTaskSummary,
@@ -403,34 +404,37 @@ async fn test_full_slots_keep_foreground() {
     assert!(out.get("background_task").is_none());
 }
 
-/// When all background slots remain occupied past the foreground fallback
-/// ceiling, the tool stops the command and returns a timed-out result rather
-/// than waiting forever.
+/// A declared timeout outranks the foreground budget: the call waits the
+/// command out in place and never hands it to the host, even when a slow
+/// command would have crossed the budget long before its own deadline.
 #[tokio::test]
-async fn test_full_slots_timeout_stops() {
-    let (session, _release) = slow_session();
+async fn test_declared_budget_stays_foreground() {
+    let (session, release) = slow_session();
     let launcher = Arc::new(RecordingLauncher::default());
-    launcher.refuse_with(BackgroundRefusal::CapacityFull {
-        limit: 4,
-        running: Vec::new(),
-    });
-    let tool = BashTool::new(session).with_background_commands(
+    let tool = Arc::new(BashTool::new(session).with_background_commands(
         Arc::clone(&launcher) as Arc<dyn BackgroundCommandLauncher>,
         Duration::from_millis(10),
-    );
-    let out = tool
-        .execute(
-            ToolCtx::new("c1"),
-            serde_json::json!({"command": "cargo test", "timeout_ms": 30}),
-        )
+    ));
+    let handle = {
+        let tool = Arc::clone(&tool);
+        tokio::spawn(async move {
+            tool.execute(
+                ToolCtx::new("c1"),
+                serde_json::json!({"command": "cargo test", "timeout_ms": 5_000}),
+            )
+            .await
+        })
+    };
+    sleep(Duration::from_millis(40)).await;
+    release.notify_one();
+    let out = handle
         .await
-        .expect("fallback ceiling returns timed-out result");
-    assert_eq!(out["timed_out"], serde_json::json!(true));
+        .expect("task joins")
+        .expect("declared timeout keeps the command in the foreground");
+    assert_eq!(out["exit_code"], serde_json::json!(0));
     assert!(
-        out["stderr"]
-            .as_str()
-            .is_some_and(|s| s.contains("background slots were full")),
-        "unexpected stderr: {out}"
+        out.get("background_task").is_none(),
+        "a declared timeout must not hand the command over: {out}"
     );
 }
 
@@ -484,4 +488,47 @@ async fn test_active_spin_wait_refused() {
     assert!(!is_wait_spin_command(
         "for i in 1 2; do sleep 5; cargo test; done"
     ));
+}
+
+/// An undeclared call whose handover is refused because every slot is full
+/// keeps waiting in the foreground until the fallback ceiling, then stops
+/// with a timeout rather than waiting forever. The ceiling is driven directly
+/// because a full call from start to ceiling outlasts any fast test.
+#[tokio::test]
+async fn test_full_slots_ceiling_stops() {
+    let launcher = Arc::new(RecordingLauncher::default());
+    launcher.refuse_with(BackgroundRefusal::CapacityFull {
+        limit: 4,
+        running: Vec::new(),
+    });
+    let policy = BackgroundPolicy {
+        launcher: Arc::clone(&launcher) as Arc<dyn BackgroundCommandLauncher>,
+        budget: Duration::from_millis(10),
+    };
+    let budgets = RunBudgets {
+        explicit_background: false,
+        exec_wall_ms: 60_000,
+        handover_budget: Some(Duration::from_millis(10)),
+        fallback_foreground_ms: 40,
+    };
+    let detached = DetachedCommand {
+        command: "cargo test".into(),
+        started_at: Instant::now(),
+        tail: CommandTail::new(),
+        completion: Box::pin(pending()),
+    };
+    let done = match handover_or_wait(detached, &policy, &budgets, None)
+        .await
+        .expect("a full slot table falls back to the foreground")
+    {
+        HandoverOutcome::Completed(done) => done,
+        HandoverOutcome::Backgrounded(out) => panic!("handover must be refused: {out}"),
+        HandoverOutcome::Interrupted => panic!("nothing cancels this wait"),
+    };
+    assert!(done.timed_out);
+    assert!(
+        done.stderr.contains("background slots were full"),
+        "unexpected stderr: {}",
+        done.stderr
+    );
 }
