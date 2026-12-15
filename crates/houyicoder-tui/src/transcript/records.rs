@@ -492,11 +492,22 @@ impl TranscriptLine {
             return Some(vec![rendered]);
         }
         let max_width = width as usize;
-        let fixed = UnicodeWidthStr::width(prefix.as_str()) + 1;
+        let fixed = UnicodeWidthStr::width(prefix.as_str()) + 1; // +1 for closing )
         let row = if UnicodeWidthStr::width(rendered.as_str()) <= max_width {
             rendered
         } else if max_width > fixed {
-            format!("{prefix}{})", truncate_width(status, max_width - fixed))
+            // Use the untruncated invocation, not the truncated status, so a
+            // wide screen fills the row and a narrow screen truncates to the
+            // real terminal width rather than a magic 160-character cap.
+            let source = if invocation.is_empty() {
+                status
+            } else {
+                invocation
+            };
+            format!(
+                "{prefix}{}",
+                truncate_width(source, max_width.saturating_sub(fixed))
+            )
         } else {
             truncate_width(&rendered, max_width)
         };

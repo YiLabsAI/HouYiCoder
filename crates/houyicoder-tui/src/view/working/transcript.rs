@@ -303,9 +303,18 @@ fn rendered_tool_rows(
     width: u16,
     app: &App,
 ) -> Option<Vec<String>> {
+    let call_expanded = match line {
+        TranscriptLine::Tool { call_id, .. } => app
+            .ui
+            .transcript_view
+            .expanded
+            .results
+            .contains(call_id.as_str()),
+        _ => false,
+    } || app.ui.verbose;
     let full_call = grp
         .is_some_and(|key| app.ui.transcript_view.expanded.fold_groups.contains(key))
-        || app.ui.verbose;
+        || call_expanded;
     let mut rows = line.tool_call_rows(width, full_call)?;
     // A call that outlives a couple of seconds reports under its chip, so a
     // command that is working reads differently from one that is stuck.

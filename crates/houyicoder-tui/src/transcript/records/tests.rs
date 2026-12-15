@@ -300,8 +300,8 @@ fn test_tool_chip_ellipsis() {
         rows
     );
     assert!(
-        rows[0].ends_with(')'),
-        "closing delimiter missing: {:?}",
+        rows[0].ends_with(detect_glyph_set().ellipsis()),
+        "truncated row ends with ellipsis, not closing delimiter: {:?}",
         rows
     );
     assert!(UnicodeWidthStr::width(rows[0].as_str()) <= 24);
