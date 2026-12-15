@@ -241,3 +241,26 @@ async fn test_prepare_reclaims_evicted() {
     );
     remove_dir_all(&ws).ok();
 }
+
+/// System shared temp roots in working_dirs are excluded from snapshots so a
+/// granted temp root never walks unrelated daemon directories, while a subdir
+/// fixture inside temp still snapshots normally.
+#[test]
+fn test_skips_system_temp_root() {
+    let ws = temp_workspace();
+    let store = SnapshotStore::new(&ws).expect("store");
+    let stack = Mutex::new(UndoStack::new());
+    let extra = vec![
+        temp_dir().to_string_lossy().into_owned(),
+        "/tmp".to_string(),
+    ];
+    let session = StubSession {
+        root: ws.clone(),
+        extra,
+    };
+    let result = prepare(&store, &stack, &session);
+    assert_eq!(result.expect("prepare succeeds"), None);
+    let entry = stack.lock().unwrap();
+    assert_eq!(entry.len(), 1);
+    remove_dir_all(&ws).ok();
+}

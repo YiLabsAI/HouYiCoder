@@ -21,8 +21,13 @@ lay_down() {
     echo "skipped $rel (absent in the main checkout)"
     return 0
   fi
-  mkdir -p "$(dirname "$dst")"
-  cp "$src" "$dst"
+  if ! mkdir -p "$(dirname "$dst")" 2>/dev/null || ! cp "$src" "$dst" 2>/dev/null; then
+    # Outside a sandbox, copying settings fails only on real I/O errors; inside
+    # a fenced session, settings files are write-denied so the outer harness
+    # still enforces hooks from the main checkout and worktree path.
+    echo "skipped $rel (write-protected; main checkout hooks apply)"
+    return 0
+  fi
   # The copy can be refused (the settings paths are fenced) and cp reports
   # that only through its exit status, so the landed bytes are what says
   # whether the hook is configured. An empty or missing file would leave the

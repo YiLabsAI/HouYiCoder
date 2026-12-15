@@ -7,6 +7,8 @@
 //! undo exists. A snapshot failure removes that premise, so a real failure
 //! refuses to run the command rather than letting it execute without recovery.
 
+use std::env::temp_dir;
+use std::fs::canonicalize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -61,10 +63,12 @@ pub(crate) fn prepare_with_probe(
     session: &dyn SandboxSession,
     probe: fn(&SnapshotStore) -> std::io::Result<()>,
 ) -> Result<Option<String>, ToolError> {
+    let workspace = store.workspace_root();
     let additional: Vec<PathBuf> = session
         .working_dirs()
         .into_iter()
         .map(PathBuf::from)
+        .filter(|dir| !is_system_temp_root(dir) && !same_path(dir, workspace))
         .collect();
     match probe(store) {
         // Performance skip, not a safety event: undo is possible but
@@ -95,6 +99,25 @@ pub(crate) fn prepare_with_probe(
                  run a destructive command without recovery"
             ))),
         },
+    }
+}
+
+/// Whether path names the OS shared temporary directory itself (rather than
+/// a project fixture directory created inside it). Shared temp roots hold
+/// unrelated daemon-protected directories and are never workspace source.
+fn is_system_temp_root(path: &Path) -> bool {
+    let sys_temp = temp_dir();
+    let candidates: [&Path; 3] = [Path::new("/tmp"), Path::new("/private/tmp"), &sys_temp];
+    candidates.iter().any(|root| same_path(path, root))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (canonicalize(a), canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
     }
 }
 

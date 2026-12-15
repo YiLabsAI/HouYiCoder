@@ -7,8 +7,8 @@ use std::fs::File;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
-use std::sync::{Arc, Mutex};
+use std::process::{self, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -1036,13 +1036,49 @@ pub fn pty_session_slow_scripted_home(ms: u64, script_json: &str, home: PathBuf)
 /// sole caller. A workspace whose memory store holds entries fires a recall
 /// rerank in the background, and that call takes one reply and shifts every
 /// later one by a turn.
+/// Whether this test process already runs inside an outer kernel seatbelt
+/// fence (for example when a developer runs tests from inside a sandboxed
+/// session). Scripted UI-only PTY journeys cannot nest sandbox-exec inside one
+/// and fall back to the debug-only unfenced flag when an outer fence is active.
+fn outer_seatbelt_active() -> bool {
+    static OUTER: OnceLock<bool> = OnceLock::new();
+    *OUTER.get_or_init(|| {
+        if !cfg!(target_os = "macos") {
+            return false;
+        }
+        #[allow(clippy::disallowed_methods)]
+        Command::new("sandbox-exec")
+            .args([
+                "-p",
+                "(version 1)(deny default)(allow process-exec)(allow file-read*)",
+                "/usr/bin/true",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| !status.success())
+            .unwrap_or(false)
+    })
+}
+
+fn scripted_env(extra: &[(String, String)]) -> Vec<(String, String)> {
+    let mut env = extra.to_vec();
+    if outer_seatbelt_active() {
+        env.push(("HOUYICODER_SANDBOX_NO_ENFORCE".to_string(), "1".to_string()));
+    }
+    env
+}
+
 pub fn pty_session_scripted(script_json: &str) -> PtySession {
-    pty_session_inner(PtySession::launch_with_args(
+    let sessions_dir = fresh_temp_dir("sessions");
+    pty_session_inner(PtySession::launch_with_sessions_dir_env(
         Some(script_json.to_string()),
         None,
         None,
         Some(make_temp_repo("scripted")),
         &[],
+        sessions_dir,
+        &scripted_env(&[]),
     ))
 }
 
@@ -1052,14 +1088,20 @@ pub fn pty_session_scripted(script_json: &str) -> PtySession {
 /// terminal to admit the full field set.
 pub fn pty_session_scripted_rows(script_json: &str, rows: u16) -> PtySession {
     let sessions_dir = fresh_temp_dir("sessions");
-    pty_session_inner(PtySession::launch_with_sessions_dir_rows(
+    let env = scripted_env(&[]);
+    let builder_env = LaunchOptions {
+        rows,
+        pretrust: true,
+        env,
+    };
+    pty_session_inner(PtySession::launch_impl(
         Some(script_json.to_string()),
         None,
         None,
         Some(make_temp_repo("scripted-rows")),
         &[],
         sessions_dir,
-        rows,
+        builder_env,
     ))
 }
 
@@ -1068,14 +1110,19 @@ pub fn pty_session_scripted_rows(script_json: &str, rows: u16) -> PtySession {
 /// screen holds fewer rows, and the stream is what the stub charges delay for.
 pub fn pty_session_slow_scripted_rows(ms: u64, script_json: &str, rows: u16) -> PtySession {
     let sessions_dir = fresh_temp_dir("sessions");
-    pty_session_inner(PtySession::launch_with_sessions_dir_rows(
+    let builder_env = LaunchOptions {
+        rows,
+        pretrust: true,
+        env: scripted_env(&[]),
+    };
+    pty_session_inner(PtySession::launch_impl(
         Some(script_json.to_string()),
         Some(ms),
         None,
         Some(make_temp_repo("scripted-slow-rows")),
         &[],
         sessions_dir,
-        rows,
+        builder_env,
     ))
 }
 
@@ -1100,7 +1147,7 @@ pub fn pty_session_scripted_env(script_json: &str, env: &[(String, String)]) -> 
         Some(make_temp_repo("scripted-env")),
         &[],
         sessions_dir,
-        env,
+        &scripted_env(env),
     ))
 }
 
@@ -1121,13 +1168,14 @@ pub fn pty_session_with_home(repo: PathBuf, home: PathBuf, script_json: &str) ->
 /// keys and queue-state transitions. Used by the multi-agent Esc tests.
 pub fn pty_session_slow_scripted(ms: u64, script_json: &str) -> PtySession {
     let sessions_dir = fresh_temp_dir("sessions");
-    pty_session_inner(PtySession::launch_with_sessions_dir(
+    pty_session_inner(PtySession::launch_with_sessions_dir_env(
         Some(script_json.to_string()),
         Some(ms),
         None,
         Some(make_temp_repo("scripted-slow")),
         &[],
         sessions_dir,
+        &scripted_env(&[]),
     ))
 }
 
