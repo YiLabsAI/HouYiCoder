@@ -7,6 +7,7 @@ pub(crate) mod agents;
 pub(crate) mod cas_usage;
 pub(crate) mod checkpoint_view;
 pub(crate) mod compaction;
+mod context_notes;
 pub(crate) mod hooks;
 pub(crate) mod memory_view;
 mod permission_rule;
@@ -609,24 +610,22 @@ pub fn map_acpx_notification(kind: &SessionEvent) -> Option<AcpxNotification> {
         SessionEvent::MetaUser { text } => {
             AcpxNotification::new(ContextMetaUser, serde_json::json!({ "text": text }))
         }
-        SessionEvent::CompactionBoundary {
-            checkpoint,
-            pre_tokens,
-            post_tokens,
+        SessionEvent::CompactionBoundary { .. } | SessionEvent::Summary { .. } => {
+            context_notes::map(kind)?
+        }
+        SessionEvent::RunCompleted {
+            ms,
+            reasoning_ms,
+            completed_at_ms,
+            ..
         } => AcpxNotification::new(
-            ContextCompactionBoundary,
+            ContextRunCompleted,
             serde_json::json!({
-                "checkpoint": checkpoint.to_string(),
-                "preTokens": pre_tokens,
-                "postTokens": post_tokens,
+                "ms": ms,
+                "reasoningMs": reasoning_ms,
+                "completedAtMs": completed_at_ms,
             }),
         ),
-        SessionEvent::Summary { text } => {
-            AcpxNotification::new(ContextSummary, serde_json::json!({ "text": text }))
-        }
-        SessionEvent::RunCompleted { ms, .. } => {
-            AcpxNotification::new(ContextRunCompleted, serde_json::json!({ "ms": ms }))
-        }
         SessionEvent::PermissionDecision {
             call_id,
             tool,

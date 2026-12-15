@@ -39,6 +39,8 @@ use std::process::id;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 impl Runner {
     /// Construct a runner that shares an already-Arced store. The caller keeps
@@ -415,7 +417,7 @@ impl Runner {
     ) {
         let paused =
             matches!(result, Ok(run) if matches!(run.outcome, RunOutcome::Interruption(_)));
-        let ms = {
+        let (ms, reasoning_ms) = {
             let mut turn = self.user_turn.lock().expect("user_turn lock");
             if let Some(leg) = leg {
                 turn.account(leg.elapsed());
@@ -423,9 +425,17 @@ impl Runner {
             if paused {
                 return;
             }
-            turn.take_worked()
-                .map(|worked| worked.as_millis().min(u64::MAX as u128) as u64)
+            (
+                turn.take_worked()
+                    .map(|worked| worked.as_millis().min(u64::MAX as u128) as u64),
+                turn.take_reasoning()
+                    .map(|thought| thought.as_millis().min(u64::MAX as u128) as u64),
+            )
         };
+        let completed_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|elapsed| elapsed.as_millis().min(u64::MAX as u128) as u64);
         let mut outcome = run_completion_status(result);
         if self.turn_limit_wrapped()
             && matches!(result, Ok(run) if matches!(run.outcome, RunOutcome::FinalOutput(_)))
@@ -439,6 +449,8 @@ impl Runner {
                 SessionEvent::RunCompleted {
                     ms,
                     outcome: Some(outcome),
+                    reasoning_ms,
+                    completed_at_ms,
                 },
             ))
             .await

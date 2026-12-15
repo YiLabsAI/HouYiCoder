@@ -509,10 +509,14 @@ fn test_run_completed_maps_duration() {
     let record = SessionEvent::RunCompleted {
         ms: Some(620),
         outcome: None,
+        reasoning_ms: Some(410),
+        completed_at_ms: Some(1_700_000_000_000),
     };
     let n = map_acpx_notification(&record).expect("the record maps");
     assert_eq!(n.method, AcpxMethod::ContextRunCompleted);
     assert_eq!(n.params["ms"], 620);
+    assert_eq!(n.params["reasoningMs"], 410);
+    assert_eq!(n.params["completedAtMs"], 1_700_000_000_000u64);
 }
 
 /// A turn whose loop was never measured still reaches the frontend, and carries
@@ -522,6 +526,8 @@ fn test_run_completed_maps_unmeasured() {
     let record = SessionEvent::RunCompleted {
         ms: None,
         outcome: None,
+        reasoning_ms: None,
+        completed_at_ms: None,
     };
     let n = map_acpx_notification(&record).expect("the record maps");
     assert!(

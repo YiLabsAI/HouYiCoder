@@ -6,6 +6,7 @@ use houyicoder_protocol::llm::{CompletionRequest, LlmEvent};
 use super::{RunError, Runner};
 use crate::agent::append::new_event;
 use std::io::{self, Write};
+use std::time::Duration;
 use std::time::Instant;
 
 /// A sink that counts the bytes a serializer writes without allocating a
@@ -219,6 +220,15 @@ impl Runner {
             Ok(ol) => ol.turn_coords(),
             Err(_) => (0, 0),
         };
+        // The turn's own work is measured where the drive legs run, which
+        // includes the tool calls between steps. Reasoning time is a separate
+        // figure the turn shows beside that work, so it is summed here from the
+        // step that measured it rather than assumed from the leg's length.
+        if let Some(ms) = timing.reasoning_ms
+            && let Ok(mut turn) = self.user_turn.lock()
+        {
+            turn.add_reasoning(Duration::from_millis(ms));
+        }
         self.store
             .append(new_event(
                 session,

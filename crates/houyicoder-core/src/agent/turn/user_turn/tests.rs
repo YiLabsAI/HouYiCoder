@@ -47,3 +47,18 @@ fn test_wait_clamps_to_leg() {
     turn.begin();
     assert_eq!(turn.pending_wait(), Duration::ZERO);
 }
+
+/// Reasoning time sums across the turn's steps and is separate from the work
+/// the legs report, because one is think time and the other is the whole turn.
+#[test]
+fn test_reasoning_sums_across_steps() {
+    let mut turn = UserTurn::default();
+    assert_eq!(turn.take_reasoning(), None, "no step ran, so none is known");
+    turn.add_reasoning(Duration::from_millis(400));
+    turn.add_reasoning(Duration::from_millis(600));
+    assert_eq!(turn.take_reasoning(), Some(Duration::from_secs(1)));
+    assert_eq!(turn.take_reasoning(), None, "taking it leaves none");
+    turn.add_reasoning(Duration::from_millis(250));
+    turn.begin();
+    assert_eq!(turn.take_reasoning(), None, "a new turn starts unmeasured");
+}

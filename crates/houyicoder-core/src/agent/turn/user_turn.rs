@@ -19,6 +19,11 @@ pub(crate) struct UserTurn {
     /// The turn's drive legs added up. None until a leg of this turn ends, so
     /// a turn nobody measured reports no duration rather than a claimed zero.
     worked: Option<Duration>,
+    /// The part of the turn spent inside model calls that streamed reasoning.
+    /// None until a step reports reasoning time: a turn with no reasoning
+    /// step has no think time to show, and the turn's own work is not a
+    /// stand-in for it.
+    reasoned: Option<Duration>,
     /// Part of a running leg spent waiting on a person's answer. The leg's
     /// elapsed time carries the wait, so accounting that leg takes it off.
     awaited: Duration,
@@ -59,6 +64,7 @@ impl UserTurn {
     pub(crate) fn begin(&mut self) {
         self.calls = 0;
         self.worked = None;
+        self.reasoned = None;
         self.awaited = Duration::ZERO;
         self.wrapping_up = false;
         self.turn_limit_wrapped = false;
@@ -165,6 +171,16 @@ impl UserTurn {
     /// Take the turn's measured work, leaving the turn unmeasured again.
     pub(crate) fn take_worked(&mut self) -> Option<Duration> {
         self.worked.take()
+    }
+
+    /// Add one model step's reasoning time to the turn.
+    pub(crate) fn add_reasoning(&mut self, step: Duration) {
+        self.reasoned = Some(self.reasoned.unwrap_or_default() + step);
+    }
+
+    /// Take the turn's reasoning time, leaving none recorded again.
+    pub(crate) fn take_reasoning(&mut self) -> Option<Duration> {
+        self.reasoned.take()
     }
 }
 
