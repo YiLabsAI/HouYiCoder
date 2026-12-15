@@ -539,6 +539,7 @@ fn push_thought_rows(
         None => None,
     };
     let row_text = line.thought_row_text(hint).unwrap_or_default();
+    let completion = line.completion_row_text();
     // The handle is the row's toggle identity: it is published exactly when
     // the row offers a toggle, so a click consults the row the draw produced
     // instead of re-deriving the row's shape from its text.
@@ -548,6 +549,12 @@ fn push_thought_rows(
             .group(grp_key.clone())
             .turn_id(handle),
     );
+    // The completion row sits directly under the row it completes, before any
+    // expanded reasoning: it is a system line with no toggle of its own, so
+    // Ctrl+O still targets the thought row above it.
+    if let Some(completion) = completion {
+        sink.push(Row::new(TAG_SYSTEM, completion).group(grp_key.clone()));
+    }
     if let Some(r) = reasoning
         && expanded
     {

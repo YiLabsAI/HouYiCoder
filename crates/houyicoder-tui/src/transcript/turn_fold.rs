@@ -24,6 +24,7 @@ use std::ops::Range;
 use houyicoder_protocol::acpx::AcpxMethod;
 use houyicoder_protocol::frontend::session_update::SessionUpdate;
 use houyicoder_protocol::tool::is_user_shell_call_id;
+use serde_json::Value;
 
 use super::SequencedFrame;
 use super::call_rows::tool_renders_chip;
@@ -34,10 +35,26 @@ use crate::row_id::RowId;
 
 pub use checkpoint::TurnCheckpoint;
 
-/// The duration a run-completion record carries. A record without a readable
-/// one closes the turn with no duration rather than a claimed zero.
-fn recorded_ms(params: &serde_json::Value) -> Option<u64> {
-    params.get("ms").and_then(|v| v.as_u64())
+/// What the record that closed a turn reported: the work the turn took, the
+/// part of it spent reasoning, and when it ended. A field the record does not
+/// carry stays None rather than being filled from another figure, because the
+/// renderer chooses what those absences mean.
+#[derive(Default, Clone, Copy)]
+pub(super) struct TurnCompletion {
+    worked_ms: Option<u64>,
+    reasoning_ms: Option<u64>,
+    completed_at_ms: Option<u64>,
+}
+
+impl TurnCompletion {
+    /// Read the three figures off a completion record's payload.
+    fn from_params(params: &Value) -> Self {
+        Self {
+            worked_ms: params.get("ms").and_then(Value::as_u64),
+            reasoning_ms: params.get("reasoningMs").and_then(Value::as_u64),
+            completed_at_ms: params.get("completedAtMs").and_then(Value::as_u64),
+        }
+    }
 }
 
 /// Whether a frame moves where the open turn currently ends — the position
@@ -465,7 +482,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
                 let closed = if self.delivered_into_turn(abs) {
                     None
                 } else {
-                    self.close(None)
+                    self.close(TurnCompletion::default())
                 };
                 if !self.state.is_open() {
                     self.state.open(self.names.name_at(abs));
@@ -475,7 +492,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
             }
             TranscriptFrame::Acpx(n) if n.method == AcpxMethod::ContextRunCompleted => {
                 self.state.moved_to(self.names.name_at(abs));
-                return self.close(recorded_ms(&n.params));
+                return self.close(TurnCompletion::from_params(&n.params));
             }
             // A background notification seen while no turn is open woke one:
             // the notice opens it in place of the message a prompt would
@@ -537,7 +554,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
     /// Close the open turn and return its row with its identity: None when no
     /// turn is open, or when the turn has nothing to summarize. A plain reply
     /// renders no row whose expand affordance would lead to nothing.
-    pub(super) fn close(&mut self, ms: Option<u64>) -> Option<(TranscriptLine, RowId)> {
+    pub(super) fn close(&mut self, done: TurnCompletion) -> Option<(TranscriptLine, RowId)> {
         if !self.state.is_open() {
             return None;
         }
@@ -554,15 +571,28 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
             .reasoning_chars
             .saturating_sub(text.chars().count() as u64);
         let tool_summary = self.tool_summary();
+        // The label spans the model's reasoning time. A record from before
+        // that figure existed falls back to the turn's whole work when no
+        // tool ran, because for a pure answer that work is the thinking. A
+        // newer record without reasoning streamed none, so it gets no span,
+        // and a turn that ran tools never borrows its total as think time.
+        let label_ms = match done.reasoning_ms {
+            Some(ms) => Some(ms),
+            None if done.completed_at_ms.is_some() => None,
+            None if tool_summary.is_none() => done.worked_ms,
+            None => None,
+        };
         self.state.close();
         if text.is_empty() && earlier == 0 && tool_summary.is_none() {
             return None;
         }
         Some((
             TranscriptLine::ThoughtFor {
-                ms,
+                ms: label_ms,
                 reasoning: reasoning_body(earlier, text),
                 tool_summary,
+                turn_ms: done.worked_ms,
+                completed_at_ms: done.completed_at_ms,
                 turn_id: id.clone(),
             },
             id,

@@ -361,6 +361,8 @@ fn thought_label(ms: Option<u64>) -> String {
         ms,
         reasoning: Some("considered the options".into()),
         tool_summary: None,
+        turn_ms: None,
+        completed_at_ms: None,
         turn_id: "f1".into(),
     };
     line.thought_row_text(Some(ToggleHint::Expand))
@@ -569,35 +571,81 @@ fn test_flat_render_skips_blank() {
     );
 }
 
-/// A turn that ran tools reports the work it did, not the reasoning alone:
-/// the recorded span covers reasoning plus tool time, so the verb names the
-/// wider span and the summary names the tools.
+/// A turn that ran tools without streamed reasoning claims no think time:
+/// the label names the tools and leaves the span out rather than report the
+/// turn's whole work as thinking.
 #[test]
-fn test_worked_row_names_tools() {
+fn test_tool_row_omits_span() {
     let line = TranscriptLine::ThoughtFor {
-        ms: Some(12_000),
+        ms: None,
         reasoning: Some("considered the options".into()),
         tool_summary: Some("ran 3 bash".into()),
+        turn_ms: None,
+        completed_at_ms: None,
         turn_id: "f1".into(),
     };
     assert_eq!(
         line.thought_row_text(Some(ToggleHint::Expand)),
         Some(format!(
-            "{} Worked for 12s, ran 3 bash (ctrl+o to expand)",
+            "{} Thought, ran 3 bash (ctrl+o to expand)",
             notice_marker()
         ))
     );
-    let bare = TranscriptLine::ThoughtFor {
-        ms: None,
+    assert_eq!(
+        line.completion_row_text(),
+        None,
+        "a short turn draws no completion row"
+    );
+}
+
+/// A long turn draws one plain line under its thought row: the work it took
+/// and, when the record carries it, the local time it finished.
+#[test]
+fn test_long_turn_draws_completion() {
+    let line = TranscriptLine::ThoughtFor {
+        ms: Some(33_000),
         reasoning: Some("considered the options".into()),
-        tool_summary: Some("ran 1 bash".into()),
+        tool_summary: Some("ran 4 tools".into()),
+        turn_ms: Some(2_650_000),
+        completed_at_ms: Some(1_700_000_000_000),
+        turn_id: "f1".into(),
+    };
+    let text = line
+        .completion_row_text()
+        .expect("a long turn draws a completion row");
+    assert!(
+        text.contains("Worked for 44m 10s"),
+        "the row reports the whole turn's work: {text}"
+    );
+    assert!(text.contains(" done "), "the row names its finish: {text}");
+    assert!(
+        text.starts_with(notice_marker()),
+        "the row leads with the marker: {text}"
+    );
+    assert_eq!(
+        line.thought_row_text(Some(ToggleHint::Expand)),
+        Some(format!(
+            "{} Thought for 33s, ran 4 tools (ctrl+o to expand)",
+            notice_marker()
+        )),
+        "the thought row keeps its own reasoning span beside the tools"
+    );
+}
+
+/// A record written before the finish time was stored still draws the span and
+/// leaves the clock out instead of inventing one.
+#[test]
+fn test_completion_without_clock() {
+    let line = TranscriptLine::ThoughtFor {
+        ms: None,
+        reasoning: None,
+        tool_summary: None,
+        turn_ms: Some(44_000),
+        completed_at_ms: None,
         turn_id: "f1".into(),
     };
     assert_eq!(
-        bare.thought_row_text(Some(ToggleHint::Expand)),
-        Some(format!(
-            "{} Worked, ran 1 bash (ctrl+o to expand)",
-            notice_marker()
-        ))
+        line.completion_row_text(),
+        Some(format!("{} Worked for 44s", notice_marker()))
     );
 }

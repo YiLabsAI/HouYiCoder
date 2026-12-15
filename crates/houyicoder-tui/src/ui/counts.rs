@@ -38,6 +38,9 @@ impl App {
                 reasoning, turn_id, ..
             } => {
                 let mut n = 1; // header row + expanded reasoning (width-wrapped)
+                if line.completion_row_text().is_some() {
+                    n += 1;
+                }
                 if let Some(r) = reasoning
                     && (self.ui.transcript_view.expanded.thinking.contains(turn_id)
                         || self.ui.verbose)

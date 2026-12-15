@@ -19,12 +19,13 @@ mod subagent;
 pub use subagent::{ChildUnseenBaseline, SubagentFinished, SubagentOutcome};
 pub(crate) use subagent::{child_activity_lines, child_agent_messages};
 
+mod thought;
+
 use crate::row_id::RowId;
 use crate::scroll::TranscriptScroll;
 use crate::toggle_hint::ToggleHint;
 use crate::transcript::shell_result::ShellStorage;
 use crate::view::context_view::context_grid_text;
-use crate::view::relative_time::turn_span_label;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// The Esc-abort notice, gutter included. Dim, one line, welded under the
@@ -156,18 +157,26 @@ pub enum TranscriptLine {
     /// derives this row from the turn's own frames, so the live turn and the
     /// same turn replayed from the log render the same row.
     ThoughtFor {
-        /// How long the turn's drive legs ran, summed: the time the agent
-        /// spent working, not the wall clock the turn was open for. A wait for
-        /// an approval between legs is excluded, so a wait for the user does
-        /// not read as thinking time. None when the log carries no completion
-        /// record for that turn and the row reads as a bare "Thought"; a
-        /// measured span always prints its number, however short.
+        /// How long the model spent thinking: the reasoning time its steps
+        /// reported, summed. Absent for a newer record whose turn streamed no
+        /// reasoning, and the row then says "Thought" with no number rather
+        /// than pass off other time as thinking. A record from before the
+        /// figure existed falls back to the turn's whole work when the turn
+        /// ran no tools, where that work is the thinking. A measured span
+        /// always prints its number, however short.
         ms: Option<u64>,
         reasoning: Option<String>,
         /// One-line tool-call summary for this turn ("ran 3 bash" for one
         /// kind of tool, "ran 3 tools (2 bash, 1 grep)" for mixed kinds);
         /// None when the turn ran no tools.
         tool_summary: Option<String>,
+        /// The whole turn's working time, when the record measured it. A
+        /// long turn draws a second row from this; a turn under the
+        /// milestone threshold draws none.
+        turn_ms: Option<u64>,
+        /// When the turn ended, in Unix epoch milliseconds, so the milestone
+        /// row can name the clock time it finished. None in older records.
+        completed_at_ms: Option<u64>,
         /// Identity of THIS turn's row: the log entry that ended the turn when
         /// the frames carry one, else the absolute frame position that ended
         /// it. The same entry names the same row in every read, live or from
@@ -435,33 +444,6 @@ impl TranscriptLine {
             Self::Tool { name, .. } => name != "result",
             _ => true,
         }
-    }
-
-    /// The thought-row label for a given expand affordance, built here so the
-    /// flat render, the search text, and the row emitter agree on the index.
-    /// hint is the toggle the caller offers, None when nothing can expand or
-    /// an enclosing block owns it. None for any other line.
-    pub(crate) fn thought_row_text(&self, hint: Option<ToggleHint>) -> Option<String> {
-        let Self::ThoughtFor {
-            ms, tool_summary, ..
-        } = self
-        else {
-            return None;
-        };
-        let mut text = match (ms, tool_summary.is_some()) {
-            (None, false) => "Thought".to_string(),
-            (Some(ms), false) => format!("Thought for {}", turn_span_label(*ms)),
-            (None, true) => "Worked".to_string(),
-            (Some(ms), true) => format!("Worked for {}", turn_span_label(*ms)),
-        };
-        if let Some(summary) = tool_summary {
-            text.push_str(", ");
-            text.push_str(summary);
-        }
-        if let Some(action) = hint {
-            text.push_str(action.suffix());
-        }
-        Some(format!("{} {text}", detect_glyph_set().notice_marker()))
     }
 
     /// The rows a recap notice draws, or None for a line that is not one. The

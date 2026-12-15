@@ -613,6 +613,8 @@ fn test_thought_expand_wraps_narrow() {
             ms: Some(3_000),
             reasoning: Some(reasoning.into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         },
     ]
@@ -730,6 +732,8 @@ fn test_verbose_count_matches() {
             ms: Some(5_000),
             reasoning: Some(reasoning),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         },
         TranscriptLine::Tool {
@@ -831,6 +835,8 @@ fn test_count_matches_render() {
             ms: Some(3_000),
             reasoning: Some(reasoning.into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         },
         TranscriptLine::Tool {

@@ -244,6 +244,8 @@ fn test_ctrl_o_expands_child() {
                     ms: Some(59),
                     reasoning: Some("CHILDTHINK weighing options".into()),
                     tool_summary: None,
+                    turn_ms: None,
+                    completed_at_ms: None,
                     turn_id: "f3".into(),
                 },
                 TranscriptLine::Agent("child result".into()),

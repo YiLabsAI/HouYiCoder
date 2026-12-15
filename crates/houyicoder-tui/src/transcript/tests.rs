@@ -710,10 +710,67 @@ fn test_thought_chunk_becomes_thinking() {
 }
 
 fn run_completed(ms: Option<u64>) -> TranscriptFrame {
+    run_completed_with(ms, None, None)
+}
+
+fn run_completed_with(
+    ms: Option<u64>,
+    reasoning_ms: Option<u64>,
+    completed_at_ms: Option<u64>,
+) -> TranscriptFrame {
     TranscriptFrame::Acpx(AcpxNotification::new(
         AcpxMethod::ContextRunCompleted,
-        serde_json::json!({ "ms": ms }),
+        serde_json::json!({
+            "ms": ms,
+            "reasoningMs": reasoning_ms,
+            "completedAtMs": completed_at_ms,
+        }),
     ))
+}
+
+/// The thought row's span is the model's reasoning time, not the turn's whole
+/// work, and the turn's work travels beside it for the milestone line.
+#[test]
+fn test_reasoning_span_labels_thought() {
+    let frames = vec![
+        user_msg("go"),
+        thought("weighing"),
+        tool_call("c1", "bash", Value::Null),
+        run_completed_with(Some(2_650_000), Some(33_000), Some(1_700_000_000_000)),
+    ];
+    let lines = transcript_from_frames(&frames, 0..frames.len(), false);
+    let row = thought_row(&lines).expect("a row");
+    assert_eq!(row.ms, Some(33_000), "the label spans the reasoning time");
+    assert_eq!(row.turn_ms, Some(2_650_000), "the milestone spans the turn");
+}
+
+/// A newer record whose turn streamed no reasoning reports no think time: the
+/// answer took the time, and the row must not claim it as thinking.
+#[test]
+fn test_unmeasured_turn_no_span() {
+    let frames = vec![
+        user_msg("go"),
+        thought("weighing"),
+        run_completed_with(Some(40_000), None, Some(1_700_000_000_000)),
+    ];
+    let lines = transcript_from_frames(&frames, 0..frames.len(), false);
+    let row = thought_row(&lines).expect("a row");
+    assert_eq!(row.ms, None, "an unmeasured turn shows no think time");
+    assert_eq!(row.turn_ms, Some(40_000), "its work is still on record");
+}
+
+/// A record from before the reasoning figure existed keeps the span it always
+/// had when the turn ran no tools: its work was the thinking.
+#[test]
+fn test_old_turn_keeps_span() {
+    let frames = vec![
+        user_msg("go"),
+        thought("weighing"),
+        run_completed(Some(9_000)),
+    ];
+    let lines = transcript_from_frames(&frames, 0..frames.len(), false);
+    let row = thought_row(&lines).expect("a row");
+    assert_eq!(row.ms, Some(9_000), "an old tool-free turn keeps its span");
 }
 
 /// A message the user sent while the turn was running, as the fold
@@ -757,6 +814,7 @@ struct RowFacts {
     ms: Option<u64>,
     reasoning: Option<String>,
     tool_summary: Option<String>,
+    turn_ms: Option<u64>,
     turn_id: RowId,
 }
 
@@ -766,11 +824,14 @@ fn thought_row(lines: &[TranscriptLine]) -> Option<RowFacts> {
             ms,
             reasoning,
             tool_summary,
+            turn_ms,
             turn_id,
+            ..
         } => Some(RowFacts {
             ms: *ms,
             reasoning: reasoning.clone(),
             tool_summary: tool_summary.clone(),
+            turn_ms: *turn_ms,
             turn_id: turn_id.clone(),
         }),
         _ => None,
@@ -1024,7 +1085,12 @@ fn test_record_spans_mid_turn() {
         .count();
     assert_eq!(rows, 1, "one row for the one turn: {lines:?}");
     let row = thought_row(&lines).expect("a row");
-    assert_eq!(row.ms, Some(3_000));
+    assert_eq!(row.ms, None, "the turn streams no reasoning time to label");
+    assert_eq!(
+        row.turn_ms,
+        Some(3_000),
+        "the record still carries its work"
+    );
     assert_eq!(row.reasoning.as_deref(), Some("first half second half"));
     assert_eq!(row.tool_summary.as_deref(), Some("ran 1 bash"));
     assert_eq!(row.turn_id, RowId::local(6));
@@ -1093,11 +1159,14 @@ fn thought_rows(lines: &[TranscriptLine]) -> Vec<RowFacts> {
                 ms,
                 reasoning,
                 tool_summary,
+                turn_ms,
                 turn_id,
+                ..
             } => Some(RowFacts {
                 ms: *ms,
                 reasoning: reasoning.clone(),
                 tool_summary: tool_summary.clone(),
+                turn_ms: *turn_ms,
                 turn_id: turn_id.clone(),
             }),
             _ => None,
@@ -1131,7 +1200,11 @@ fn test_notice_opens_idle_turn() {
     let rows = thought_rows(&lines);
     assert_eq!(rows.len(), 2, "one row per turn: {lines:?}");
     let woke = &rows[1];
-    assert_eq!(woke.ms, Some(2_500), "the woken turn carries its duration");
+    assert_eq!(
+        woke.ms, None,
+        "a turn without streamed reasoning claims no think time"
+    );
+    assert_eq!(woke.turn_ms, Some(2_500), "the woken turn carries its work");
     assert_eq!(
         woke.reasoning.as_deref(),
         Some("synthesizing"),
@@ -1340,7 +1413,8 @@ fn test_window_record_only() {
     let row = thought_row(&lines).expect("a row for the turn the record ends");
     assert_eq!(row.reasoning.as_deref(), Some("half "));
     assert_eq!(row.tool_summary.as_deref(), Some("ran 1 bash"));
-    assert_eq!(row.ms, Some(5_000));
+    assert_eq!(row.ms, None);
+    assert_eq!(row.turn_ms, Some(5_000));
     assert_eq!(row.turn_id, RowId::local(3));
 }
 
@@ -1376,7 +1450,8 @@ fn test_drained_turn_closes() {
         "one turn, one name, whichever frames a read still holds"
     );
     assert_eq!(row.turn_id, RowId::local(4), "the record names the row");
-    assert_eq!(row.ms, Some(2_000));
+    assert_eq!(row.ms, None);
+    assert_eq!(row.turn_ms, Some(2_000));
     assert_eq!(row.tool_summary.as_deref(), Some("ran 1 bash"));
     assert_eq!(
         row.reasoning.as_deref(),

@@ -1033,6 +1033,8 @@ fn test_child_rows_hide_handles() {
                     ms: Some(4_000),
                     reasoning: Some("child reasoning".into()),
                     tool_summary: None,
+                    turn_ms: None,
+                    completed_at_ms: None,
                     turn_id: "child-turn".into(),
                 },
                 TranscriptLine::Agent("child answer".into()),
@@ -1270,6 +1272,8 @@ fn test_thought_row_subsecond_draw() {
             ms: Some(620),
             reasoning: Some("a turn that ran under a second".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         },
     ]

@@ -31,6 +31,8 @@ fn test_ctrl_o_expands_latest() {
             ms: Some(19_000),
             reasoning: Some("a long train of reasoning".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         });
     assert!(app.ui.selection.transcript.anchor.is_none(), "no cursor");
@@ -233,6 +235,8 @@ fn test_ctrl_o_follows_cursor() {
             ms: Some(19_000),
             reasoning: Some("a long train of reasoning".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         });
     app.sessions
@@ -301,6 +305,8 @@ fn test_result_expands_at_cursor() {
             ms: Some(9_000),
             reasoning: Some("a train of reasoning".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         },
     ]
@@ -362,6 +368,8 @@ fn test_tail_beats_checklist() {
             ms: Some(9_000),
             reasoning: Some("a train of reasoning".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         });
     assert!(!app.sessions.current.todos.expanded);

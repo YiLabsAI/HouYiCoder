@@ -60,6 +60,7 @@ use tool_updates::{PendingUpdate, ToolRegistry, collect_tool_updates};
 use turn_fold::{RowNames, TurnFold};
 
 pub use turn_fold::TurnCheckpoint;
+use turn_fold::TurnCompletion;
 
 use crate::brief::tool_user_facing_name;
 use crate::records::subagent_line;
@@ -353,7 +354,7 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
     fn close_trailing_turn(&mut self) {
         if !self.newest_open
             && self.at_end
-            && let Some((row, id)) = self.fold.close(None)
+            && let Some((row, id)) = self.fold.close(TurnCompletion::default())
         {
             self.out.push(row);
             self.ids.push(id);

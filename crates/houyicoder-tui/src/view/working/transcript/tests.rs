@@ -693,6 +693,35 @@ fn test_diff_row_expanded_subagent() {
         "rendered buffer contains the subagent diff row"
     );
 }
+/// A long turn renders its completion line in the buffer, directly under the
+/// thought row, and the row above keeps the expand affordance.
+#[test]
+fn test_long_turn_renders_milestone() {
+    let mut app = working_app();
+    app.sessions
+        .current
+        .transcript
+        .push(TranscriptLine::ThoughtFor {
+            ms: Some(33_000),
+            reasoning: Some("weighing the change".into()),
+            tool_summary: Some("ran 4 tools".into()),
+            turn_ms: Some(2_650_000),
+            completed_at_ms: None,
+            turn_id: "t1".into(),
+        });
+    let text = render_text(&app, 100, 30);
+    let thought = text
+        .find("Thought for 33s")
+        .unwrap_or_else(|| panic!("the thought row renders: {text}"));
+    let milestone = text
+        .find("Worked for 44m 10s")
+        .unwrap_or_else(|| panic!("the milestone renders: {text}"));
+    assert!(
+        thought < milestone,
+        "the milestone sits under its thought row: {text}"
+    );
+}
+
 /// The lines the split-versus-whole test renders: a finished turn before the
 /// boundary (a collapsed tool group, a memory notice, and a thought row with a
 /// turn id) and a running turn after it (a hanging bash, a plain agent line, a
@@ -709,6 +738,8 @@ fn split_corpus() -> Vec<TranscriptLine> {
             ms: Some(800),
             reasoning: Some("first turn work".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t1".into(),
         },
         TranscriptLine::User("second turn".into()),
@@ -719,6 +750,8 @@ fn split_corpus() -> Vec<TranscriptLine> {
             ms: Some(1_200),
             reasoning: Some("checked the split".into()),
             tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
             turn_id: "t2".into(),
         },
         TranscriptLine::SubagentFinished(SubagentFinished {
