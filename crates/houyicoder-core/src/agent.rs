@@ -36,6 +36,7 @@ pub(crate) use skill::{
 };
 pub(crate) use status::{obs_wire, redundancy};
 pub(crate) use tools::{diff, registry as tool};
+pub(crate) use turn::incomplete_tasks::ChecklistReminder;
 pub(crate) use turn::{
     call, direct_shell, fallback, incomplete_tasks, input_queue, outcome_counts, resolve, result,
     step, thinking, truncation, user_turn, verify,
@@ -529,6 +530,7 @@ impl Runner {
     ) -> Result<RunResult, RunError> {
         let mut next_step = NextStep::RunAgain;
         let mut todo_continuations = 0u32;
+        let mut reminder = ChecklistReminder::new();
         loop {
             match next_step {
                 NextStep::RunAgain => {
@@ -588,6 +590,8 @@ impl Runner {
                             return self.interrupted_at_boundary(session, turn, usage).await;
                         }
                         append::emit_turn_progress(&self.events, &response, turn, &usage);
+                        self.maybe_remind_checklist(session, turn, &mut reminder, &response)
+                            .await?;
                     }
                 }
                 NextStep::FinalOutput(text) => {
