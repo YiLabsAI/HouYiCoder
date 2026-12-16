@@ -126,6 +126,7 @@ pub fn render_agent_text(
     // span and drop both.
     let opts = Options::ENABLE_TABLES.union(Options::ENABLE_TASKLISTS);
     let text = normalize::prose(text);
+    let text = math::normalize_math(text.as_ref());
     let parser = Parser::new_ext(text.as_ref(), opts);
     let mut styled: Vec<Line<'static>> = Vec::new();
     let mut plain: Vec<String> = Vec::new();
@@ -359,8 +360,7 @@ pub fn render_agent_text(
                 let t = if in_code_block {
                     Cow::Borrowed(t.as_ref())
                 } else {
-                    let stripped = normalize::without_anchor(&t);
-                    Cow::Owned(math::to_ascii(stripped.as_ref()).into_owned())
+                    normalize::without_anchor(&t)
                 };
                 let t = if in_heading { t.trim() } else { t.as_ref() };
                 if in_table {

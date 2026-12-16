@@ -409,6 +409,10 @@ async fn test_child_command_stays_foreground() {
     };
     sleep(Duration::from_millis(50)).await;
     assert!(
+        launcher.row_detach.lock().unwrap().is_none(),
+        "a child's command must not register a foreground row"
+    );
+    assert!(
         launcher.take().is_empty(),
         "a child's command must not be handed to the session while it runs"
     );

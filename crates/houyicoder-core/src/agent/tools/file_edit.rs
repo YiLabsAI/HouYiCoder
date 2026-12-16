@@ -34,12 +34,38 @@ pub fn apply_one(content: &str, old: &str, new: &str, replace_all: bool) -> Resu
         return Err(not_found_message(content, old));
     }
     if n > 1 && !replace_all {
-        // The multi-match error: state the count, give the two recovery
-        // paths, and echo the offending old_string so the model can see
-        // exactly what it sent (catch whitespace/escape mismatches) and
-        // recover on retry.
+        let mut line_numbers: Vec<usize> = Vec::new();
+        let mut current_line = 1usize;
+        let mut last_offset = 0usize;
+        for (offset, _) in content.match_indices(old) {
+            current_line += content[last_offset..offset]
+                .bytes()
+                .filter(|&b| b == b'\n')
+                .count();
+            last_offset = offset;
+            line_numbers.push(current_line);
+        }
+        line_numbers.dedup();
+        let loc = if line_numbers.len() == 1 {
+            format!("at line {}", line_numbers[0])
+        } else {
+            let listed = line_numbers
+                .iter()
+                .take(5)
+                .map(|l| l.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = if line_numbers.len() > 5 {
+                format!(", and {} more", line_numbers.len() - 5)
+            } else {
+                String::new()
+            };
+            format!("at lines {listed}{more}")
+        };
+        // The multi-match error: state the count, give the line numbers where
+        // they occur, give the recovery paths, and echo the offending old_string.
         return Err(format!(
-            "Found {n} matches of the string to replace, but replace_all is false. \
+            "Found {n} matches of the string to replace ({loc}), but replace_all is false. \
              To replace all occurrences, set replace_all to true. To replace only one \
              occurrence, please provide more context to uniquely identify the instance.\n\
              String: {old}"

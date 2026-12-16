@@ -85,7 +85,7 @@ pub(super) fn without_anchor(text: &str) -> Cow<'_, str> {
 
 /// A fence opening line: up to three spaces of indent, then three or more
 /// backticks or tildes.
-fn fence_marker(line: &str) -> Option<(char, usize)> {
+pub(super) fn fence_marker(line: &str) -> Option<(char, usize)> {
     let body = line.trim_start_matches(' ');
     if line.len() - body.len() > 3 {
         return None;
@@ -101,7 +101,7 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
 /// Whether a line closes the fence it is read inside. A closing fence carries
 /// the opening marker and at least as many of them, and nothing else that
 /// matters.
-fn closes_fence(line: &str, marker: char, length: usize) -> bool {
+pub(super) fn closes_fence(line: &str, marker: char, length: usize) -> bool {
     let body = line.trim_start_matches(' ');
     if line.len() - body.len() > 3 {
         return false;

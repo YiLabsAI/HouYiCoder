@@ -31,9 +31,13 @@ fn test_apply_one_refuses_ambiguous() {
     // The multi-match error: states the count, gives the two recovery
     // paths, and echoes the offending old_string.
     assert!(err.contains("Found 3 matches"), "{err}");
+    assert!(err.contains("at line 1"), "{err}");
     assert!(err.contains("replace_all"), "{err}");
     assert!(err.contains("more context"), "{err}");
     assert!(err.contains("String: a"), "must echo the old_string: {err}");
+
+    let multi = apply_one("a\nb\na\nc\na", "a", "b", false).unwrap_err();
+    assert!(multi.contains("at lines 1, 3, 5"), "{multi}");
 }
 
 /// A stale old string fails with the file text around the closest matching

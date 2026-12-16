@@ -330,10 +330,11 @@ async fn execute_command(
     // A row exists only while this wait does, and the guard removes it on
     // every exit path: completion, cancel, and the move to the background.
     // An explicit background call launches without waiting, so it takes no
-    // foreground row and lets try_launch assign its single number.
+    // foreground row and lets try_launch assign its single number. A child
+    // command never registers into the parent session's background tasks.
     let foreground = background
         .as_ref()
-        .filter(|_| !budgets.explicit_background)
+        .filter(|_| !budgets.explicit_background && !in_child)
         .and_then(|policy| {
             policy
                 .launcher

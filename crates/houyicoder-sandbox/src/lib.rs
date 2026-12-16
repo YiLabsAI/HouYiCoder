@@ -63,6 +63,7 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::WindowsJobSession;
 
+#[cfg(debug_assertions)]
 use std::env::var;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -76,8 +77,17 @@ pub fn set_unfenced(unfenced: bool) {
 /// Whether the sandbox operates without the operating system kernel fence
 /// (via the --no-sandbox CLI flag or the HOUYICODER_SANDBOX_NO_ENFORCE environment variable).
 pub fn is_unfenced() -> bool {
-    UNFENCED_OVERRIDE.load(Ordering::Relaxed)
-        || var("HOUYICODER_SANDBOX_NO_ENFORCE").is_ok_and(|v| v == "1")
+    if UNFENCED_OVERRIDE.load(Ordering::Relaxed) {
+        return true;
+    }
+    #[cfg(debug_assertions)]
+    {
+        var("HOUYICODER_SANDBOX_NO_ENFORCE").is_ok_and(|v| v == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
 }
 
 /// The native sandbox session for the host platform. Each backend implements

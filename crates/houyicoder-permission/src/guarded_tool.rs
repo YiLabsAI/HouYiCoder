@@ -62,6 +62,9 @@ impl<T: Tool + ?Sized> Tool for GuardedTool<T> {
     fn is_concurrency_safe(&self) -> bool {
         self.inner.is_concurrency_safe()
     }
+    fn can_run_concurrently(&self, input: &Value) -> bool {
+        self.inner.can_run_concurrently(input)
+    }
     fn is_read_only(&self) -> bool {
         self.inner.is_read_only()
     }

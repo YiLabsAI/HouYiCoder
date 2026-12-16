@@ -8,6 +8,8 @@
 
 use std::borrow::Cow;
 
+use super::normalize::{closes_fence, fence_marker};
+
 /// Known commands, longest first so a prefix never shadows a longer name
 /// (the alternatives are tried in order and the first match wins).
 const COMMANDS: &[(&str, &str)] = &[
@@ -36,13 +38,60 @@ const COMMANDS: &[(&str, &str)] = &[
     ("\\!", ""),
 ];
 
+/// Normalize math formulas across markdown prose before parsing. Fenced code
+/// blocks are preserved verbatim so code containing formulas stays whole.
+pub(super) fn normalize_math(doc: &str) -> Cow<'_, str> {
+    if !doc.contains(['$', '\\']) {
+        return Cow::Borrowed(doc);
+    }
+    let mut out = String::with_capacity(doc.len());
+    let mut fence: Option<(char, usize)> = None;
+    let mut changed = false;
+    for line in doc.split_inclusive('\n') {
+        if let Some((marker, length)) = fence {
+            if closes_fence(line, marker, length) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
+        }
+        if let Some((marker, length)) = fence_marker(line) {
+            fence = Some((marker, length));
+            out.push_str(line);
+            continue;
+        }
+        let normalized = to_ascii(line);
+        if let Cow::Owned(_) = normalized {
+            changed = true;
+        }
+        out.push_str(normalized.as_ref());
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(doc)
+    }
+}
+
 /// Rewrite math spans in a line of prose. Returns the input untouched when it
 /// carries no delimiter or no known math command inside one.
 pub(super) fn to_ascii(text: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut changed = false;
-    while let Some(start) = rest.find(['$', '\\']) {
+    while let Some(start) = rest.find(['$', '\\', '`']) {
+        if rest.as_bytes()[start] == b'`' {
+            let run = rest[start..].chars().take_while(|&c| c == '`').count();
+            if let Some(close_pos) = rest[start + run..].find(&rest[start..start + run]) {
+                let end = start + run + close_pos + run;
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            } else {
+                out.push_str(&rest[..=start]);
+                rest = &rest[start + 1..];
+            }
+            continue;
+        }
         let Some((open, close)) = delimiter_at(&rest[start..]) else {
             out.push_str(&rest[..=start]);
             rest = &rest[start + 1..];

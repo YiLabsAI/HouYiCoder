@@ -58,6 +58,29 @@ fn test_math_renders_ascii() {
     assert!(joined.contains("width m * n cells"), "{joined:?}");
 }
 
+#[test]
+fn test_math_delimiters_and_subscripts() {
+    let (_, plain) = render_agent_text(
+        "●",
+        r"maps \(x \to y\) and \[a \pm b\] and $a_1 \times b_2$",
+        80,
+    );
+    let joined = plain.join("\n");
+    assert!(
+        joined.contains("maps x -> y and a +- b and a_1 * b_2"),
+        "{joined:?}"
+    );
+}
+
+#[test]
+fn test_math_code_spans_kept() {
+    let code = "code `\\(x \\to y\\)` kept\n```text\n$a \\times b$\n```";
+    let (_, plain) = render_agent_text("●", code, 80);
+    let joined = plain.join("\n");
+    assert!(joined.contains(r"\(x \to y\)"), "{joined:?}");
+    assert!(joined.contains(r"$a \times b$"), "{joined:?}");
+}
+
 /// Rendering the same fenced block twice returns the same styled rows, so a
 /// redraw or resize repaints what the block cache already holds.
 #[test]
