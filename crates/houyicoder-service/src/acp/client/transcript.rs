@@ -4,6 +4,8 @@
 
 use std::mem::take;
 use std::sync::Arc;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use houyicoder_api::session::SessionLog;
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
@@ -112,7 +114,10 @@ impl TranscriptFold {
         let entry = SessionLogEntry {
             id: EventId::new(),
             session: self.session,
-            ts: 0,
+            ts: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
             prev_hash: None,
             event,
         };

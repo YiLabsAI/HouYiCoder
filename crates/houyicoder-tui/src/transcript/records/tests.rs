@@ -736,3 +736,28 @@ fn test_agent_call_status() {
     );
     assert!(call.tool_call_truncates(40));
 }
+
+/// A fully visible task output chip is not reported as truncated even though
+/// its short display form is shorter than the full task id.
+#[test]
+fn test_task_call_fits_wide() {
+    let call = TranscriptLine::Tool {
+        name: "Task output".into(),
+        tool: "task_output".into(),
+        status: "00256184".into(),
+        invocation: "00256184-afe4-494a-93f2-2934264b8d67".into(),
+        outcome: ToolOutcome::Success,
+        call_id: "t1".into(),
+        background_task: None,
+        body: String::new(),
+        is_diff: false,
+    };
+    let rows = call.tool_call_rows(200, false).expect("call rows");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].contains("00256184"), "{rows:?}");
+    assert!(rows[0].ends_with(')'), "{rows:?}");
+    assert!(
+        !call.tool_call_truncates(200),
+        "a complete chip at this width is not truncated"
+    );
+}

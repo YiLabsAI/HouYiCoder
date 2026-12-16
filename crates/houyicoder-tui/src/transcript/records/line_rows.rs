@@ -6,6 +6,7 @@ use super::TranscriptLine;
 use super::capitalize;
 use super::recap_marker;
 use crate::brief::collapse_call_arg;
+use crate::brief::tool_brief_is_preview;
 use crate::view::line_wrap::truncate_width;
 use crate::view::line_wrap::wrap_plain_block;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
@@ -95,6 +96,7 @@ impl TranscriptLine {
     pub(crate) fn tool_call_truncates(&self, width: u16) -> bool {
         let Self::Tool {
             name,
+            tool,
             status,
             invocation,
             ..
@@ -113,7 +115,9 @@ impl TranscriptLine {
         } else {
             status
         };
-        if collapse_call_arg(invocation).chars().count() > collapse_call_arg(source).chars().count()
+        if tool_brief_is_preview(tool)
+            && collapse_call_arg(invocation).chars().count()
+                > collapse_call_arg(source).chars().count()
         {
             return true;
         }

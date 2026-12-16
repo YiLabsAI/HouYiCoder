@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use houyicoder_config::AppPaths;
 use tokio::task::JoinHandle;
@@ -272,7 +274,10 @@ async fn record_delegation(
     let entry = SessionLogEntry {
         id: EventId::new(),
         session: log_session,
-        ts: 0,
+        ts: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
         prev_hash: None,
         event,
     };

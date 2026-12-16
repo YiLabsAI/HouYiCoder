@@ -39,16 +39,24 @@ pub(crate) fn value_brief(v: &Value) -> String {
 /// schemas (which use path, not file_path) so a Write/Edit call chip shows
 /// the path, not the entire input JSON (which embeds the file content).
 pub(crate) fn tool_call_brief(tool: &str, input: &Value) -> String {
+    tool_call_brief_with_preview(tool, input).0
+}
+
+/// The call brief and whether it is only a short preview of a larger raw
+/// argument: an unknown tool falls back to a sixty-character glimpse of its
+/// JSON input, which the full argument can still expand.
+pub(crate) fn tool_call_brief_with_preview(tool: &str, input: &Value) -> (String, bool) {
     match tool {
         "bash" | "read" | "write" | "edit" | "multiedit" | "grep" | "glob" | "memory_write"
         | "memory_read" | "memory_search" | "memory_delete" | "memory_archive"
         | "memory_promote" | "memory_demote" | "save_memory" | "delete_memory"
-        | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" => {
-            collapse_call_arg(&strip_ansi(&tool_invocation(tool, input)))
-        }
+        | "promote_memory" | "demote_memory" | "show_memory" | "search_memory" => (
+            collapse_call_arg(&strip_ansi(&tool_invocation(tool, input))),
+            false,
+        ),
         "task_output" | "task_stop" => {
             let target = strip_ansi(&tool_invocation(tool, input));
-            collapse_call_arg(short_task_ref(&target))
+            (collapse_call_arg(short_task_ref(&target)), false)
         }
         "send_message" => {
             let to = input.get("to").and_then(|v| v.as_str()).unwrap_or("");
@@ -59,20 +67,24 @@ pub(crate) fn tool_call_brief(tool: &str, input: &Value) -> String {
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .unwrap_or("");
-            if msg.is_empty() {
+            let brief = if msg.is_empty() {
                 collapse_call_arg(short)
             } else {
                 collapse_call_arg(&format!("{short} · {}", strip_ansi(msg)))
-            }
+            };
+            (brief, false)
         }
-        "task_list" => String::new(),
+        "task_list" => (String::new(), false),
         "WebFetch"
         | "webfetch"
         | "skill"
         | "enter_worktree"
         | "exit_worktree"
         | "conversation_search"
-        | "lsp" => collapse_call_arg(&strip_ansi(&tool_invocation(tool, input))),
+        | "lsp" => (
+            collapse_call_arg(&strip_ansi(&tool_invocation(tool, input))),
+            false,
+        ),
         "agent" => {
             let st = input
                 .get("subagent_type")
@@ -100,14 +112,20 @@ pub(crate) fn tool_call_brief(tool: &str, input: &Value) -> String {
             } else {
                 st.to_string()
             };
-            if description.is_empty() {
+            let brief = if description.is_empty() {
                 format!("→ {capped}")
             } else {
                 format!("→ {capped}: {description}")
-            }
+            };
+            (brief, false)
         }
-        _ => value_brief(input),
+        _ => (value_brief(input), true),
     }
+}
+
+/// Whether a tool's call brief is only a short preview of its raw argument.
+pub(crate) fn tool_brief_is_preview(tool: &str) -> bool {
+    tool_call_brief_with_preview(tool, &Value::Null).1
 }
 
 /// User-facing chip name for a tool call. Edit renders as

@@ -7,13 +7,22 @@ use houyicoder_api::launcher::{
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::spawn::{SpawnArgs, SpawnHandle};
 use houyicoder_api::tool::ToolCtx;
+use houyicoder_context::SessionDescriptorStore;
+use houyicoder_context::SessionEvent;
+use houyicoder_context::SessionProvenance;
+use houyicoder_context::session_class::SessionClass;
+use houyicoder_context::session_class::scan_sessions;
 use houyicoder_core::agent::multi_agent::registry::{
     AgentBackend, AgentDefinition, ExternalAcpSpec,
 };
+use houyicoder_memory::FileDescriptorStore;
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_memory::LocalFileBackend;
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
+use std::fs::create_dir_all;
+use std::fs::remove_dir_all;
 use std::io::Cursor;
 use std::io::Write;
 use std::io::sink;
@@ -257,6 +266,72 @@ async fn test_external_spawn_turn_fails() {
         "{:?}",
         outcome.summary
     );
+}
+
+/// An external child writes its delegation record before any child output and
+/// its descriptor carries SpawnedBy provenance, so the session store classifies
+/// the child as a sub-agent rather than a user session.
+#[tokio::test]
+async fn test_external_child_records_lineage() {
+    let root = temp_dir().join(format!("houyi-ext-lineage-{}", SessionId::new()));
+    create_dir_all(&root).expect("session root");
+    let store = Arc::new(SessionStore::new(Box::new(
+        LocalFileBackend::new(root.clone()).with_sync_policy(SyncPolicy::None),
+    )));
+    let descriptors: Arc<dyn SessionDescriptorStore> =
+        Arc::new(FileDescriptorStore::new(root.clone()));
+    let registry: Arc<dyn AgentRegistry> =
+        Arc::new(BuiltInRegistry::from_agents(vec![external_definition(
+            "canned",
+        )]));
+    let provider: Arc<dyn ModelProvider> = Arc::new(FakeProvider::text("unused"));
+    let runtime = MultiAgentRuntime::new(MultiAgentDeps {
+        registry,
+        store: store.clone(),
+        provider,
+        tools: ToolRegistry::new(),
+        config: RunnerConfig::default(),
+        worktree_controller: None,
+        workspace: Some(temp_dir()),
+        bus: None,
+        descriptor_store: Some(descriptors.clone()),
+        skill_registry: None,
+        conditional: None,
+        hooks: None,
+        launcher: Arc::new(CannedAcpLauncher),
+        mode_gate: None,
+        mcp: None,
+    });
+    let ctx = ToolCtx::new("c1").with_session(SessionId::new());
+    let args = SpawnArgs::new("review", "review the diff", "review");
+    let outcome = runtime.spawn(&ctx, args).await.expect("spawn");
+    let child_sid =
+        SessionId::from_display_string(&outcome.child_session_id).expect("child session id");
+    let entries = store.replay(child_sid).await.expect("child log replays");
+    let first = entries.first().expect("the child log has an entry");
+    assert!(
+        matches!(
+            &first.event,
+            SessionEvent::ChildDelegated { subagent_type, .. } if subagent_type == "review"
+        ),
+        "first event is the delegation record: {:?}",
+        first.event
+    );
+    assert!(first.ts > 0, "delegation carries a clock timestamp");
+    let descriptor = descriptors
+        .read_descriptor(child_sid)
+        .expect("the child descriptor is written");
+    assert!(
+        matches!(descriptor.provenance, SessionProvenance::SpawnedBy { .. }),
+        "descriptor carries SpawnedBy provenance: {:?}",
+        descriptor.provenance
+    );
+    let entry = scan_sessions(&root)
+        .into_iter()
+        .find(|entry| entry.sid == child_sid)
+        .expect("the child shows in a store scan");
+    assert_eq!(entry.class, SessionClass::SubAgent);
+    drop(remove_dir_all(&root));
 }
 
 /// A background request for an external child is refused rather than run

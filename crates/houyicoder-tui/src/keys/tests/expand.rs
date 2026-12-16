@@ -494,3 +494,45 @@ fn test_ctrl_o_opens_todos() {
         "the chord opens the checklist from its own summary row"
     );
 }
+
+/// A complete task output call row does not claim Ctrl+O at a wide width,
+/// so the chord expands the reasoning block above it instead of a row that
+/// is already fully visible.
+#[test]
+fn test_ctrl_o_skips_whole() {
+    let mut app = working_app();
+    app.sessions.current.transcript = vec![
+        TranscriptLine::ThoughtFor {
+            ms: Some(2_000),
+            reasoning: Some("a long train of reasoning".into()),
+            tool_summary: None,
+            turn_ms: None,
+            completed_at_ms: None,
+            turn_id: "t1".into(),
+        },
+        TranscriptLine::Tool {
+            name: "Task output".into(),
+            tool: "task_output".into(),
+            status: "00256184".into(),
+            invocation: "00256184-afe4-494a-93f2-2934264b8d67".into(),
+            outcome: ToolOutcome::Success,
+            call_id: "t1-call".into(),
+            background_task: None,
+            body: String::new(),
+            is_diff: false,
+        },
+    ]
+    .into();
+    let out = render_text(&app, 200, 24);
+    assert!(out.contains("Task output(00256184)"), "{out}");
+    handle_ctrl_o(&mut app);
+    assert!(
+        app.ui
+            .transcript_view
+            .expanded
+            .thinking
+            .contains(&"t1".into()),
+        "the reasoning block expands: {:?}",
+        app.ui.transcript_view.expanded.thinking
+    );
+}
