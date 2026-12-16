@@ -620,8 +620,8 @@ impl App {
     }
 
     /// Re-derive view caches from newly appended frames. Verdicts accumulate;
-    /// todo-write applies last-write-wins only when a new checklist frame
-    /// arrives, so an unrelated user boundary cannot clear active work.
+    /// the checklist observes committed results as frames arrive, so an
+    /// unrelated user boundary cannot clear active work.
     fn accumulate_wire_state(&mut self) {
         // Verdicts are append-only (audit trail). Rewind and clear truncate
         // frames below the cursor, so the cache resets and re-parses from zero
@@ -648,11 +648,6 @@ impl App {
             }
         }
         permission.verdict_cursor = self.sessions.current.transcript.abs_frame_count();
-        self.sessions.current.todos.update(
-            self.sessions.current.transcript.frames(),
-            self.sessions.current.transcript.frame_window_start(),
-            self.agent_busy(),
-        );
     }
 }
 

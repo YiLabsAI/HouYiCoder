@@ -324,7 +324,6 @@ fn test_clear_resets_session() {
     app.workflow.stage = Stage::Implementing;
     app.ui.navigation.pane = Pane::Diff;
     app.workflow.spec_ctx.step = "implementing".to_string();
-    app.sessions.current.todos.set_cursor(4);
     app.sessions.current.loaded_from_frame.set(0);
     app.sessions.current.todos.items.push(TodoView {
         content: "stale".into(),
@@ -339,12 +338,7 @@ fn test_clear_resets_session() {
     // The scrollback boundary names frames of the cleared log, so it returns to
     // the frame cap rather than holding the window the old session had loaded.
     assert_eq!(app.sessions.current.loaded_from_frame.get(), usize::MAX);
-    // The checklist cursor restarts on the cleared log rather than keeping
-    // the stale 4, so it stands where the reset left the log it reads.
-    assert_eq!(
-        app.sessions.current.todos.cursor(),
-        app.sessions.current.transcript.abs_frame_count()
-    );
+    // The clear drops the checklist with the rest of the session state.
     assert!(app.sessions.current.todos.items.is_empty());
 }
 
@@ -1515,7 +1509,7 @@ fn test_click_header_folds() {
         .last_transcript_rows
         .borrow()
         .iter()
-        .position(|(_, text)| text.contains("tasks ("))
+        .position(|(_, text)| text.contains("Checklist ("))
         .expect("the header row is on screen");
     let rect = app.ui.frame.layout.transcript_rect.get();
     let down = MouseEvent {

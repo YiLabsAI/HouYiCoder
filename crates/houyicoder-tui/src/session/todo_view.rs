@@ -1,31 +1,29 @@
-//! Checklist view model accumulated from the wire stream. The agent's
-//! todo-write tool calls ride the transcript as ordinary tool calls whose
-//! input carries the new task list; this module parses that wire payload
-//! into a typed view model the render layer reads. The data is already on
-//! the wire (the transcript renders tool calls from the same input), so
-//! this is client-side view derivation, not engine-state coupling.
-//!
-//! Last-write-wins: the tool posts the full list each call, so the most
-//! recent todo-write frame determines the current checklist. The accumulator
-//! advances an append-only frame cursor; unrelated user boundaries retain the
-//! last checklist instead of clearing it. A cold replay, idle replay or
-//! rewind, is restored history rather than a live event: it records no
-//! completion timestamps, and an all-completed list clears on the spot
-//! instead of installing.
+//! Checklist view model derived from committed tool results. A todo_write
+//! call updates the checklist only when its result arrives and succeeds; the
+//! result is the single source of truth the host records in the session log.
+//! An older host result without the checklist field falls back to the legacy
+//! todos list, and a legacy all-completed clear falls back to the paired call
+//! input. The state observes frames as they arrive rather than tracking a
+//! frame cursor, so evicting old rows never drops the checklist.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use houyicoder_protocol::frontend::session_update::{SessionUpdate, ToolCall};
+use houyicoder_protocol::frontend::session_update::{SessionUpdate, ToolCallStatus};
+use houyicoder_protocol::todo::{
+    TodoEntry, TodoListResult, TodoStatus as WireTodoStatus, is_todo_result,
+};
+use serde_json::Value;
 
-use crate::state::EventCursor;
 use crate::transcript::frame::TranscriptFrame;
 
 /// Time a completed task remains visible before clearing from the transcript.
 pub(crate) const RECENT_COMPLETION_TTL: Duration = Duration::from_secs(30);
 const COMPLETED_LIST_TTL: Duration = Duration::from_secs(5);
 
-/// Checklist status, including the paused state used for resumed idle work.
+const TODO_TOOL: &str = "todo_write";
+
+/// Checklist status, including the paused state derived for idle work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TodoStatus {
     Pending,
@@ -35,9 +33,9 @@ pub enum TodoStatus {
 }
 
 impl TodoStatus {
-    /// Parse the snake-case status string the tool input carries. Unknown
-    /// values degrade to Pending so a forward-incompatible payload never hides
-    /// a task from the view.
+    /// Parse the snake-case status string a legacy tool input carries.
+    /// Unknown values degrade to Pending so a forward-compatible payload
+    /// never hides a task from the view.
     pub fn from_snake(s: &str) -> Self {
         match s {
             "in_progress" => Self::InProgress,
@@ -45,16 +43,36 @@ impl TodoStatus {
             _ => Self::Pending,
         }
     }
+
+    fn from_wire(status: WireTodoStatus) -> Self {
+        match status {
+            WireTodoStatus::Pending => Self::Pending,
+            WireTodoStatus::InProgress => Self::InProgress,
+            WireTodoStatus::Completed => Self::Completed,
+        }
+    }
 }
 
 /// One checklist entry: the content line, its status, and the optional
-/// active-form label shown for the in-progress task (a short verb phrase
-/// describing the work underway, e.g. running tests for a run-tests task).
+/// active-form label shown for the in-progress task.
 #[derive(Debug, Clone)]
 pub struct TodoView {
     pub content: String,
     pub status: TodoStatus,
     pub active_form: Option<String>,
+}
+
+impl TodoView {
+    /// The status shown to the reader: an in-progress item on an idle agent
+    /// reads as paused, while a live run resumes it. The stored item keeps
+    /// only the committed status.
+    pub(crate) fn display_status(&self, agent_busy: bool) -> TodoStatus {
+        if self.status == TodoStatus::InProgress && !agent_busy {
+            TodoStatus::Paused
+        } else {
+            self.status
+        }
+    }
 }
 
 /// Derived checklist state and its completion visibility lifecycle.
@@ -63,84 +81,99 @@ pub struct TodoState {
     pub(crate) items: Vec<TodoView>,
     pub(crate) expanded: bool,
     pub(crate) completion_at: HashMap<String, Instant>,
-    cursor: Option<EventCursor>,
+    pending_inputs: HashMap<String, Option<Value>>,
     /// True while restored history (a resume replay or a rewind) is being
     /// re-fed into the accumulator. Every appended frame during that phase is
-    /// a snapshot restore, not a live transition, so no completion timestamp
-    /// records and an all-completed list clears on the spot.
+    /// a snapshot restore rather than a live transition, so no completion
+    /// timestamp records and an all-completed list clears on the spot.
     replaying_history: bool,
 }
 
 impl TodoState {
-    /// Apply newly appended todo-write frames using last-write-wins semantics.
-    /// The cursor is an absolute frame boundary and abs_base is the absolute
-    /// index of frames[0], so a front drain shifts neither: the scan resumes
-    /// where it left off instead of re-deriving from a moved front and clearing
-    /// a checklist whose only todo-write frame was drained.
-    pub(crate) fn update<F: AsRef<TranscriptFrame>>(
-        &mut self,
-        frames: &[F],
-        abs_base: usize,
-        run_active: bool,
-    ) {
-        let abs_count = abs_base + frames.len();
-        let (start, reset) = match &self.cursor {
-            None => (0, false),
-            Some(EventCursor::Local(n)) => {
-                let n = *n as usize;
-                if n > abs_count {
-                    (0, true)
-                } else {
-                    (n.saturating_sub(abs_base), false)
+    /// Observe one wire update. Only a result whose call id matches a recorded
+    /// todo_write call can commit a checklist; a failed call changes nothing.
+    pub(crate) fn observe(&mut self, update: &SessionUpdate) {
+        match update {
+            SessionUpdate::ToolCall(call) if call.title == TODO_TOOL => {
+                self.pending_inputs
+                    .insert(call.tool_call_id.0.clone(), call.raw_input.clone());
+            }
+            SessionUpdate::ToolCallUpdate(update) => {
+                let call_id = &update.tool_call_id.0;
+                if !self.pending_inputs.contains_key(call_id) {
+                    return;
                 }
+                if matches!(update.fields.status, Some(ToolCallStatus::Failed)) {
+                    self.pending_inputs.remove(call_id);
+                    return;
+                }
+                let Some(output) = update.fields.raw_output.as_ref() else {
+                    return;
+                };
+                if !is_todo_result(output) {
+                    if matches!(update.fields.status, Some(ToolCallStatus::Completed)) {
+                        self.pending_inputs.remove(call_id);
+                    }
+                    return;
+                }
+                let known_input = self.pending_inputs.remove(call_id).flatten();
+                let Ok(result) = serde_json::from_value::<TodoListResult>(output.clone()) else {
+                    return;
+                };
+                let views = if let Some(entries) = result.committed_entries() {
+                    views_from_entries(entries)
+                } else if result.cleared {
+                    known_input
+                        .as_ref()
+                        .map(views_from_legacy_input)
+                        .unwrap_or_default()
+                } else {
+                    return;
+                };
+                self.apply_views(views);
             }
-            // The generic slice carries no row identity; re-derive.
-            Some(EventCursor::Durable(_)) => (0, true),
-        };
-        if reset {
-            self.items.clear();
-            self.completion_at.clear();
+            _ => {}
         }
-        let mut latest = None;
-        for frame in frames.iter().skip(start) {
-            if let TranscriptFrame::Session(update) = frame.as_ref()
-                && let Some(parsed) = from_tool_call(update)
-            {
-                latest = Some(parsed);
+    }
+
+    /// Rebuild the checklist from a truncated transcript, for example after a
+    /// rewind. The replay is cold, so an all-completed list clears instead of
+    /// recording a completion timestamp. When the remaining resident frames
+    /// carry no todo result, the committed state is kept because eviction may
+    /// have dropped the frame that produced it.
+    pub(crate) fn rebuild_from_frames<F: AsRef<TranscriptFrame>>(&mut self, frames: &[F]) {
+        let previous_items = self.items.clone();
+        let previous_completion = self.completion_at.clone();
+        let previous_expanded = self.expanded;
+        self.items.clear();
+        self.completion_at.clear();
+        self.pending_inputs.clear();
+        self.expanded = false;
+        self.replaying_history = true;
+        let mut saw_todo = false;
+        for frame in frames {
+            if let TranscriptFrame::Session(update) = frame.as_ref() {
+                saw_todo |= carries_todo_result(update);
+                self.observe(update);
             }
         }
-        self.cursor = Some(EventCursor::Local(abs_count as u64));
-        if !run_active {
-            pause_inactive(&mut self.items);
-        } else {
-            // A new run resumes a checklist that a previous run paused. The pause
-            // is real: an interrupted turn leaves its in-progress item paused
-            // until the next turn lands one, and a paused item on a run that
-            // is going reads as work stopped when nothing is stopped.
-            resume_paused(&mut self.items);
+        self.replaying_history = false;
+        if !saw_todo {
+            self.items = previous_items;
+            self.completion_at = previous_completion;
+            self.expanded = previous_expanded;
+        } else if !self.items.is_empty() {
+            self.expanded = previous_expanded;
         }
-        let Some(mut items) = latest else {
-            return;
-        };
-        if !run_active {
-            pause_inactive(&mut items);
-        }
-        // Cold is identified, not inferred: the App marks the replay phase
-        // while restored history or a rewind is re-fed into the accumulator.
-        // Such frames restore a snapshot rather than transitioning live, so
-        // they record no completion timestamps and an all-completed list
-        // clears on the spot. The phase persists across every replayed frame,
-        // so a list that finishes on a later frame still reads as cold.
+    }
+
+    fn apply_views(&mut self, items: Vec<TodoView>) {
         if self.replaying_history
             && !items.is_empty()
             && items
                 .iter()
                 .all(|item| item.status == TodoStatus::Completed)
         {
-            // A restored all-completed list is finished history; clear it
-            // on the spot instead of installing items for the next prune.
-            // A late replayed frame must also drop the partial list an
-            // earlier frame installed, so clear rather than merely return.
             self.items.clear();
             self.completion_at.clear();
             self.expanded = false;
@@ -165,8 +198,6 @@ impl TodoState {
             .filter(|item| item.status == TodoStatus::Completed)
             .map(|item| item.content.clone())
             .collect();
-        // Drop timestamps for content the new list no longer shows as
-        // completed.
         self.completion_at
             .retain(|content, _| completed.contains(content));
         if !self.replaying_history
@@ -187,8 +218,7 @@ impl TodoState {
 
     /// Hide the whole checklist after every item has remained completed for
     /// the completion visibility window. An untimestamped completed list also
-    /// clears as a defensive fallback; cold replays normally clear in
-    /// update before installing any items.
+    /// clears as a defensive fallback; cold replays clear on arrival.
     pub(crate) fn prune(&mut self, now: Instant) -> bool {
         if self.items.is_empty()
             || self
@@ -211,9 +241,6 @@ impl TodoState {
 
     /// How long until the completed list clears itself, or None when the list
     /// is not waiting on that timer.
-    ///
-    /// The run loop schedules a wake from this so a session with nothing else
-    /// live still hides a finished checklist on time.
     pub(crate) fn clear_delay(&self, now: Instant) -> Option<Duration> {
         if self.items.is_empty()
             || self
@@ -227,103 +254,71 @@ impl TodoState {
         Some(COMPLETED_LIST_TTL.saturating_sub(now.saturating_duration_since(*latest)))
     }
 
-    /// Reset checklist content, expansion, timestamps, and frame cursor.
+    /// Reset checklist content, expansion, and timestamps.
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }
 
     /// Mark the replay phase as begun or ended. The App sets this while
     /// restored history or a rewind is re-fed into the accumulator and clears
-    /// it when a live run starts.
+    /// it when the replay finishes.
     pub(crate) fn set_replaying_history(&mut self, replaying_history: bool) {
         self.replaying_history = replaying_history;
     }
-
-    #[cfg(test)]
-    pub(crate) fn cursor(&self) -> usize {
-        match &self.cursor {
-            Some(EventCursor::Local(n)) => *n as usize,
-            _ => 0,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_cursor(&mut self, cursor: usize) {
-        self.cursor = Some(EventCursor::Local(cursor as u64));
-    }
 }
 
-fn pause_inactive(items: &mut [TodoView]) {
-    for item in items {
-        if item.status == TodoStatus::InProgress {
-            item.status = TodoStatus::Paused;
-        }
-    }
+fn carries_todo_result(update: &SessionUpdate) -> bool {
+    matches!(
+        update,
+        SessionUpdate::ToolCallUpdate(update)
+            if !matches!(update.fields.status, Some(ToolCallStatus::Failed))
+                && update
+                    .fields
+                    .raw_output
+                    .as_ref()
+                    .is_some_and(is_todo_result)
+    )
 }
 
-/// Bring a paused checklist back to in progress when a run starts again.
-///
-/// A run that ends without completing its checklist leaves the active item
-/// paused, which is accurate while nothing is running. The next run works that
-/// same item, so leaving it paused reads as a task stopped while the run that
-/// would finish it is going.
-fn resume_paused(items: &mut [TodoView]) {
-    for item in items {
-        if item.status == TodoStatus::Paused {
-            item.status = TodoStatus::InProgress;
-        }
-    }
-}
-
-/// Parse a todo-write tool call's input into the view list. The input shape
-/// matches what the tool itself parses on the engine side: a todos array
-/// whose items carry content, status, and an optional activeForm. Returns
-/// None when the frame is not a valid todo-write update; Some(vec) when it is.
-/// An explicit empty todos array clears the checklist, while malformed input
-/// leaves the last valid state intact.
-pub fn from_tool_call(update: &SessionUpdate) -> Option<Vec<TodoView>> {
-    let SessionUpdate::ToolCall(ToolCall {
-        title, raw_input, ..
-    }) = update
-    else {
-        return None;
-    };
-    if title != "todo_write" {
-        return None;
-    }
-    let arr = raw_input
-        .as_ref()
-        .and_then(|v| v.get("todos"))
-        .and_then(|v| v.as_array());
-    let Some(arr) = arr else {
-        tracing::warn!("ignored todo-write frame without a todos array");
-        return None;
-    };
-    let views = arr
+fn views_from_entries(entries: &[TodoEntry]) -> Vec<TodoView> {
+    entries
         .iter()
-        .filter_map(|item| {
-            let content = item.get("content")?.as_str()?.to_string();
-            if content.is_empty() {
-                return None;
-            }
-            let status = item
-                .get("status")
-                .and_then(|v| v.as_str())
-                .map(TodoStatus::from_snake)
-                .unwrap_or(TodoStatus::Pending);
-            let active_form = item
-                .get("activeForm")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .map(String::from);
-            Some(TodoView {
-                content,
-                status,
-                active_form,
-            })
+        .map(|entry| TodoView {
+            content: entry.content.clone(),
+            status: TodoStatus::from_wire(entry.status),
+            active_form: entry.active_form.clone(),
         })
-        .collect();
-    Some(views)
+        .collect()
+}
+
+fn views_from_legacy_input(input: &Value) -> Vec<TodoView> {
+    input
+        .get("todos")
+        .and_then(Value::as_array)
+        .map(|todos| {
+            todos
+                .iter()
+                .filter_map(|item| {
+                    let content = item.get("content")?.as_str()?.to_string();
+                    let status = item
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .map(TodoStatus::from_snake)
+                        .unwrap_or(TodoStatus::Pending);
+                    let active_form = item
+                        .get("activeForm")
+                        .or_else(|| item.get("active_form"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    Some(TodoView {
+                        content,
+                        status,
+                        active_form,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

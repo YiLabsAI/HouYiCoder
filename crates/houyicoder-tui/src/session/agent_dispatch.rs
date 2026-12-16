@@ -322,16 +322,13 @@ impl App {
                 let status = &mut self.sessions.current.capabilities.status;
                 sync_terminal_title(&snapshot, &mut self.ui.last_title);
                 status.record_snapshot(*snapshot);
+                self.sessions.current.todos.set_replaying_history(false);
             }
             ServerResponse::Trajectory { entries, redundant } => {
                 self.system_line(render_trajectory_wire(&entries, &redundant));
             }
-            ServerResponse::Context { breakdown } => {
-                self.apply_context_breakdown(*breakdown);
-            }
-            ServerResponse::Compact { reply } => {
-                self.apply_compact(reply);
-            }
+            ServerResponse::Context { breakdown } => self.apply_context_breakdown(*breakdown),
+            ServerResponse::Compact { reply } => self.apply_compact(reply),
             ServerResponse::PermissionMode { mode } => self.apply_permission_mode(mode),
             ServerResponse::PermissionRules { rules } => self.apply_permission_rules(rules),
             ServerResponse::PermissionDirs { dirs } => {

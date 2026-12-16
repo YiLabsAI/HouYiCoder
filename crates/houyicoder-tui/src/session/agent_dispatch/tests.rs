@@ -1,6 +1,7 @@
 use super::inbound::frame_log_msg;
 use crate::agent_message::{ServerEvent, ServerResponse, SessionMessage};
 use crate::records::TranscriptLine;
+use crate::state::App;
 use crate::state::Pane;
 use crate::state::enums::LiveBlock;
 use crate::test_harness::{live_session, wait_for_request};
@@ -89,14 +90,39 @@ fn done_msg_for(req: &RequestId) -> SessionMessage {
     }
 }
 
+fn todo_call_frame() -> TranscriptFrame {
+    let mut call = ToolCall::new("todo_1", "todo_write");
+    call.raw_input = Some(serde_json::json!({"todos": []}));
+    TranscriptFrame::Session(SessionUpdate::ToolCall(call))
+}
+
 fn todo_frame(items: &[(&str, &str)]) -> TranscriptFrame {
-    let todos: Vec<serde_json::Value> = items
+    let entries: Vec<serde_json::Value> = items
         .iter()
-        .map(|(content, status)| serde_json::json!({"content": content, "status": status}))
+        .enumerate()
+        .map(|(i, (content, status))| {
+            serde_json::json!({"id": (i + 1).to_string(), "content": content, "status": status})
+        })
         .collect();
-    TranscriptFrame::Session(SessionUpdate::ToolCall(
-        ToolCall::new("todo_1", "todo_write").raw_input(serde_json::json!({"todos": todos})),
-    ))
+    let all_done = items.iter().all(|(_, status)| *status == "completed");
+    let result = serde_json::json!({
+        "todos": if all_done { Vec::new() } else { entries.clone() },
+        "old_todos": [],
+        "checklist": entries,
+        "cleared": all_done,
+    });
+    TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        "todo_1",
+        ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .raw_output(result),
+    )))
+}
+
+fn pump_todo_frames(app: &mut App, items: &[(&str, &str)]) {
+    for frame in [todo_call_frame(), todo_frame(items)] {
+        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(frame.into())));
+    }
 }
 
 /// A memory-change broadcast while the /memory pane is open refreshes the list

@@ -4,11 +4,16 @@
 //! outranks the wake.
 
 use super::super::*;
-use crate::agent_message::{ServerEvent, SessionMessage};
+use crate::agent_message::{ServerEvent, ServerResponse, SessionMessage};
 use crate::records::TranscriptLine;
-use crate::test_harness::live_app;
+use crate::test_harness::{live_app, test_handoff};
+use crate::transcript::frame::TranscriptFrame;
 use crate::ui::switch_state::{MAX_AUTO_WAKE_TURNS, WAKE_BUDGET_COOLDOWN};
 use houyicoder_protocol::envelope::RequestId;
+use houyicoder_protocol::frontend::session_update::{
+    SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+};
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use std::time::{Duration, Instant};
 
 /// Deliver a pending-notification report the way the driver would.
@@ -59,6 +64,58 @@ fn test_wake_debounces() {
         "the first report must not wake within the debounce window"
     );
     assert_eq!(app.ui.notification_wake.pending_at_window, Some(1));
+}
+
+/// A notification wake after a session switch is live history, not replay:
+/// a checklist result arriving during the wake records its completion
+/// timestamp instead of reading as a cold restore.
+#[test]
+fn test_auto_run_records_done() {
+    let mut app = live_app();
+    let (bundle, _) = test_handoff();
+    app.switch_session(bundle);
+    app.sessions.current.last_run_final = true;
+    report_pending(&mut app, 1);
+    age_past_debounce(&mut app);
+    let mut dirty = false;
+    app.idle_drain(None, &mut dirty);
+    assert!(
+        app.sessions.current.run.is_active(),
+        "the wake started a run"
+    );
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(9),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot::default()),
+        },
+    });
+    let mut call = ToolCall::new("todo_1", "todo_write");
+    call.raw_input = Some(serde_json::json!({"todos": []}));
+    let result = serde_json::json!({
+        "todos": [],
+        "old_todos": [],
+        "checklist": [{"id": "1", "content": "done", "status": "completed"}],
+        "cleared": true
+    });
+    for frame in [
+        TranscriptFrame::Session(SessionUpdate::ToolCall(call)),
+        TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "todo_1",
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .raw_output(result),
+        ))),
+    ] {
+        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(frame.into())));
+    }
+    assert!(
+        app.sessions
+            .current
+            .todos
+            .completion_at
+            .contains_key("done"),
+        "a live wake result records completion timestamps"
+    );
 }
 
 /// A count that changes mid-window restarts the window on the new figure,

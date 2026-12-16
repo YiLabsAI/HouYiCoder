@@ -858,6 +858,7 @@ fn test_todo_count_matches_render() {
 fn test_todo_rows_are_selectable() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
+    app.start_run_for_test(1);
     app.sessions.current.transcript = vec![TranscriptLine::User("go".to_string())].into();
     app.sessions.current.todos.items = vec![
         TodoView {

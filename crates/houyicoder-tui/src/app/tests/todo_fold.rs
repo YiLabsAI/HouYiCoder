@@ -139,7 +139,7 @@ fn test_click_unexpandable_header() {
         .last_transcript_rows
         .borrow()
         .iter()
-        .position(|(_, text)| text.contains("tasks ("))
+        .position(|(_, text)| text.contains("Checklist ("))
         .expect("the header row is on screen");
     let rect = app.ui.frame.layout.transcript_rect.get();
     let down = MouseEvent {

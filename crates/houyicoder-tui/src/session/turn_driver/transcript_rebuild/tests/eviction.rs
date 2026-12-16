@@ -811,19 +811,78 @@ fn test_loaded_rows_drop_marker() {
     );
 }
 
-/// A checklist whose todo-write frame was drained keeps its items: the cursor
-/// is an absolute frame index, so eviction neither resets the accumulator nor
-/// makes it re-read a frame that is gone.
+/// A rewind after the frame holding the checklist result was evicted keeps
+/// the committed checklist instead of rebuilding an empty list from the
+/// resident window.
+#[test]
+fn test_checklist_survives_rewind() {
+    let mut app = fresh_app();
+    app.ui.navigation.screen = Screen::Working;
+    app.transcript_mut().set_resident_byte_budget(1024);
+    pump_todo(&mut app, "t1", &[("ship the window", "in_progress")]);
+    let text = "x".repeat(100);
+    for i in 0..900 {
+        pump(&mut app, user_msg(&format!("{i} {text}")));
+    }
+    assert!(
+        app.transcript().frame_window_start() > 0,
+        "the todo-write frame was drained"
+    );
+    pump(&mut app, user_msg("later"));
+    app.rewind_to_last_user_input();
+    assert!(
+        app.sessions
+            .current
+            .todos
+            .items
+            .iter()
+            .any(|t| t.content == "ship the window"),
+        "the committed checklist survives rewind after eviction"
+    );
+}
+
+/// Removing a frontend notice frame shortens the frame log, which used to read
+/// as a rewind and clear the checklist. The checklist is observed on arrival,
+/// so the notice drop leaves it intact.
+#[test]
+fn test_checklist_survives_notice() {
+    let mut app = fresh_app();
+    app.ui.navigation.screen = Screen::Working;
+    app.transcript_mut().set_resident_byte_budget(1024);
+    pump_todo(&mut app, "t1", &[("ship the window", "in_progress")]);
+    app.transcript_mut()
+        .push_frame(TranscriptFrame::Frontend(FrontendRow::System(
+            "compact: compacting...".into(),
+        )));
+    let text = "x".repeat(100);
+    for i in 0..900 {
+        pump(&mut app, user_msg(&format!("{i} {text}")));
+    }
+    assert!(
+        app.transcript().frame_window_start() > 0,
+        "the todo-write frame was drained"
+    );
+    app.drop_compacting_notice();
+    assert!(
+        app.sessions
+            .current
+            .todos
+            .items
+            .iter()
+            .any(|t| t.content == "ship the window"),
+        "the checklist survives the notice removal"
+    );
+}
+
+/// A checklist whose result frame was drained keeps its items because the
+/// state is updated as frames arrive rather than rescanned from the window.
 #[test]
 fn test_todo_survives_eviction() {
     let mut app = fresh_app();
     app.ui.navigation.screen = Screen::Working;
     app.transcript_mut().set_resident_byte_budget(1024);
     let text = "x".repeat(100);
-    pump(
-        &mut app,
-        todo_write_frame("t1", &[("ship the window", "in_progress")]),
-    );
+    pump_todo(&mut app, "t1", &[("ship the window", "in_progress")]);
     for i in 0..900 {
         pump(&mut app, user_msg(&format!("{i} {text}")));
     }

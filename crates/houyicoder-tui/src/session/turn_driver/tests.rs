@@ -14,6 +14,7 @@ use crate::state::enums::LiveBlock;
 use crate::test_harness::connect_session;
 use crate::test_harness::pair_server;
 use crate::test_harness::render_text;
+use crate::transcript::SequencedFrame;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_core::SessionId;
@@ -36,7 +37,10 @@ use houyicoder_protocol::frontend::run::DelegationSource;
 use houyicoder_protocol::frontend::run::StopReason;
 use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalRequest, ApprovalScope};
 use houyicoder_protocol::frontend::run::{ContentBlock, RunError, RunOutcome, RunResult};
-use houyicoder_protocol::frontend::session_update::{ContentChunk, SessionUpdate};
+use houyicoder_protocol::frontend::session_update::{
+    ContentChunk, SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+};
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::frontend::trust::TrustPrompt;
 use houyicoder_protocol::llm::Usage;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem};
@@ -1261,6 +1265,162 @@ fn test_startup_handshake_applies_frames() {
 /// A batch hands a run back as soon as the frames it holds reach the bound, and
 /// the run it handed back leaves the count at zero, so the frames that follow
 /// it are measured on their own rather than added to a run already applied.
+fn todo_call_frame(id: &str, items: &[(&str, &str)]) -> TranscriptFrame {
+    let todos: Vec<serde_json::Value> = items
+        .iter()
+        .map(|(content, status)| serde_json::json!({"content": content, "status": status}))
+        .collect();
+    let mut call = ToolCall::new(id, "todo_write");
+    call.raw_input = Some(serde_json::json!({"todos": todos}));
+    TranscriptFrame::Session(SessionUpdate::ToolCall(call))
+}
+
+fn todo_result_frame(id: &str, items: &[(&str, &str)], all_done: bool) -> TranscriptFrame {
+    let entries: Vec<serde_json::Value> = items
+        .iter()
+        .enumerate()
+        .map(
+            |(i, (c, s))| serde_json::json!({"id": (i + 1).to_string(), "content": c, "status": s}),
+        )
+        .collect();
+    let output = serde_json::json!({
+        "todos": if all_done { Vec::new() } else { entries.clone() },
+        "old_todos": [],
+        "checklist": entries,
+        "cleared": all_done,
+    });
+    TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        id,
+        ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .raw_output(output),
+    )))
+}
+
+/// A replay split across startup batches stays cold across the split and ends
+/// live: the later all-completed batch clears the partial list, and a live
+/// result after the drain records its completion timestamp.
+#[test]
+fn test_startup_replay_flag() {
+    let (tx, rx) = mpsc::channel::<SessionMessage>();
+    let mut app = composition::app();
+    app.sessions.current.transcript.reset();
+    app.sessions.current.connection = Some(SessionConnection::from_receiver(rx));
+    let open_call: SequencedFrame =
+        todo_call_frame("c1", &[("one", "in_progress"), ("two", "pending")]).into();
+    let open_result: SequencedFrame =
+        todo_result_frame("c1", &[("one", "in_progress"), ("two", "pending")], false).into();
+    let bound = open_call.estimated_bytes() + open_result.estimated_bytes();
+    tx.send(SessionMessage::Event(ServerEvent::Frame(open_call)))
+        .expect("connection alive");
+    tx.send(SessionMessage::Event(ServerEvent::Frame(open_result)))
+        .expect("connection alive");
+    tx.send(SessionMessage::Event(ServerEvent::Frame(
+        user_msg("split").into(),
+    )))
+    .expect("connection alive");
+    tx.send(SessionMessage::Event(ServerEvent::Frame(
+        todo_call_frame("c2", &[("one", "completed"), ("two", "completed")]).into(),
+    )))
+    .expect("connection alive");
+    tx.send(SessionMessage::Event(ServerEvent::Frame(
+        todo_result_frame("c2", &[("one", "completed"), ("two", "completed")], true).into(),
+    )))
+    .expect("connection alive");
+    tx.send(SessionMessage::Response {
+        request: RequestId(7),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot::default()),
+        },
+    })
+    .expect("connection alive");
+    app.drain_startup(Duration::from_secs(2), bound);
+    assert!(
+        app.sessions.current.todos.items.is_empty(),
+        "the replayed all-completed result cleared the partial list"
+    );
+    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
+        todo_call_frame("c3", &[("one", "completed"), ("two", "completed")]).into(),
+    )));
+    let live = todo_result_frame("c3", &[("one", "completed"), ("two", "completed")], true);
+    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(live.into())));
+    assert!(
+        app.sessions.current.todos.completion_at.contains_key("two"),
+        "the replay flag is off after the status reply"
+    );
+}
+
+/// Trust gate before replay: the flag stays set after the drain breaks on the
+/// trust card, so history arriving after consent still clears cold.
+#[test]
+fn test_startup_trust_replay() {
+    let (tx, rx) = mpsc::channel::<SessionMessage>();
+    let mut app = composition::app();
+    app.sessions.current.transcript.reset();
+    app.sessions.current.connection = Some(SessionConnection::from_receiver(rx));
+    tx.send(SessionMessage::Request {
+        request: RequestId(7),
+        payload: ServerRequest::Trust {
+            prompt: TrustPrompt {
+                project_path: "/proj".into(),
+                risks: Vec::new(),
+            },
+        },
+    })
+    .expect("connection alive");
+    app.drain_startup(Duration::from_secs(2), usize::MAX);
+    assert!(app.pending_trust().is_some());
+    for frame in [
+        todo_call_frame("c1", &[("done", "completed")]),
+        todo_result_frame("c1", &[("done", "completed")], true),
+    ] {
+        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(frame.into())));
+    }
+    assert!(
+        app.sessions.current.todos.items.is_empty(),
+        "history after trust stays cold"
+    );
+    assert!(app.sessions.current.todos.completion_at.is_empty());
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(8),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot::default()),
+        },
+    });
+    for frame in [
+        todo_call_frame("c2", &[("done", "completed")]),
+        todo_result_frame("c2", &[("done", "completed")], true),
+    ] {
+        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(frame.into())));
+    }
+    assert!(
+        app.sessions
+            .current
+            .todos
+            .completion_at
+            .contains_key("done")
+    );
+}
+
+/// Drain timeout before replay: delayed history frames still read cold until
+/// the status boundary arrives.
+#[test]
+fn test_startup_timeout_replay() {
+    let (_tx, rx) = mpsc::channel::<SessionMessage>();
+    let mut app = composition::app();
+    app.sessions.current.transcript.reset();
+    app.sessions.current.connection = Some(SessionConnection::from_receiver(rx));
+    app.drain_startup(Duration::from_millis(10), usize::MAX);
+    for frame in [
+        todo_call_frame("c1", &[("done", "completed")]),
+        todo_result_frame("c1", &[("done", "completed")], true),
+    ] {
+        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(frame.into())));
+    }
+    assert!(app.sessions.current.todos.items.is_empty());
+    assert!(app.sessions.current.todos.completion_at.is_empty());
+}
+
 #[test]
 fn test_startup_batch_hands_back() {
     let frames: Vec<SequencedFrame> = ["first", "second", "third"]

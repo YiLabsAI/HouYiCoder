@@ -63,16 +63,41 @@ fn tool_result(id: &str) -> TranscriptFrame {
             .raw_output(json!({"ok": true})),
     )))
 }
-fn todo_write_frame(id: &str, todos: &[(&str, &str)]) -> TranscriptFrame {
-    let arr = todos
+fn todo_write_frames(id: &str, todos: &[(&str, &str)]) -> Vec<TranscriptFrame> {
+    let input: Vec<serde_json::Value> = todos
         .iter()
         .map(|(c, s)| json!({"content": c, "status": s}))
-        .collect::<Vec<_>>();
-    TranscriptFrame::Session(SessionUpdate::ToolCall(
-        ToolCall::new(id, "todo_write")
-            .raw_input(json!({"todos": arr}))
-            .status(ToolCallStatus::InProgress),
-    ))
+        .collect();
+    let entries: Vec<serde_json::Value> = todos
+        .iter()
+        .enumerate()
+        .map(|(i, (c, s))| json!({"id": (i + 1).to_string(), "content": c, "status": s}))
+        .collect();
+    let all_done = todos.iter().all(|(_, s)| *s == "completed");
+    let result = json!({
+        "todos": if all_done { Vec::new() } else { entries.clone() },
+        "old_todos": [],
+        "checklist": entries,
+        "cleared": all_done,
+    });
+    vec![
+        TranscriptFrame::Session(SessionUpdate::ToolCall(
+            ToolCall::new(id, "todo_write")
+                .raw_input(json!({"todos": input}))
+                .status(ToolCallStatus::InProgress),
+        )),
+        TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            id,
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .raw_output(result),
+        ))),
+    ]
+}
+fn pump_todo(app: &mut App, id: &str, todos: &[(&str, &str)]) {
+    for frame in todo_write_frames(id, todos) {
+        pump(app, frame);
+    }
 }
 /// Return an App with empty transcript state and a test connection so the
 /// history read dispatches to a background task the test then pumps.

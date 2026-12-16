@@ -44,6 +44,7 @@ fn test_collapsed_renders_active_footer() {
         ("docs c", TodoStatus::Pending),
     ]);
     let mut app = working_app();
+    app.start_run_for_test(1);
     app.sessions.current.todos.items = todos;
     // A fresh completion timestamp keeps the done item visible (30s TTL).
     app.sessions
@@ -72,6 +73,24 @@ fn test_collapsed_renders_active_footer() {
         out.contains("ctrl+o to expand"),
         "the footer names the expand chord:\n{out}"
     );
+}
+
+/// Paused is derived at render time: an idle run reads an in-progress item as
+/// paused, and starting a run without rebuilding the transcript flips it back
+/// to in progress on the same cells.
+#[test]
+fn test_paused_resumes_on_start() {
+    let mut app = working_app();
+    app.sessions.current.todos.items = seeded_todos(&[("unfinished", TodoStatus::InProgress)]);
+    let idle = render_text(&app, 80, 24);
+    assert!(idle.contains("1 paused"), "idle header:\n{idle}");
+    assert!(idle.contains("Ⅱ"), "paused glyph:\n{idle}");
+
+    app.start_run_for_test(1);
+    let live = render_text(&app, 80, 24);
+    assert!(live.contains("1 in progress"), "live header:\n{live}");
+    assert!(live.contains("◼"), "active glyph:\n{live}");
+    assert!(!live.contains("paused"), "no paused marker:\n{live}");
 }
 
 #[test]
@@ -138,7 +157,7 @@ fn test_done_tasks_clear() {
     let out = render_text(&app, 80, 24);
 
     assert!(
-        !out.contains("tasks ("),
+        !out.contains("Checklist ("),
         "completed block must clear:\n{out}"
     );
     assert!(
@@ -173,6 +192,7 @@ fn test_done_stays_open() {
 fn test_status_shows_session_tasks() {
     let todos = seeded_todos(&[("run tests", TodoStatus::InProgress)]);
     let mut app = working_app();
+    app.start_run_for_test(1);
     app.sessions.current.todos.items = todos;
     app.run_command(SlashCommand::Status);
     // /status opens a pane (the shared Pane template), not a transcript dump;
@@ -193,7 +213,7 @@ fn test_status_shows_session_tasks() {
         .unwrap_or_else(|| panic!("no key hint:\n{out}"));
     let body: Vec<&str> = lines[tab..hint].to_vec();
     assert!(
-        !body.iter().any(|l| l.contains("tasks (")),
+        !body.iter().any(|l| l.contains("Checklist (")),
         "the pane does not repeat the checklist:\n{out}"
     );
     assert!(
@@ -239,7 +259,7 @@ fn test_footer_uses_header_words() {
     let out = render_text(&app, 80, 24);
     let header = out
         .lines()
-        .find(|l| l.contains("tasks ("))
+        .find(|l| l.contains("Checklist ("))
         .unwrap_or_else(|| panic!("no header:\n{out}"));
     let footer = out
         .lines()
@@ -287,7 +307,7 @@ fn test_expanded_header_hints() {
     let out = render_text(&app, 100, 30);
     let header = out
         .lines()
-        .find(|l| l.contains("tasks ("))
+        .find(|l| l.contains("Checklist ("))
         .unwrap_or_else(|| panic!("no header:\n{out}"));
     assert!(
         header.contains("ctrl+o to collapse"),
@@ -308,7 +328,7 @@ fn test_unexpandable_header_quiet() {
     let out = render_text(&app, 100, 30);
     let header = out
         .lines()
-        .find(|l| l.contains("tasks ("))
+        .find(|l| l.contains("Checklist ("))
         .unwrap_or_else(|| panic!("no header:\n{out}"));
     assert!(
         !header.contains("collapse"),
@@ -326,7 +346,7 @@ fn test_collapsed_header_quiet() {
     let out = render_text(&app, 100, 30);
     let header = out
         .lines()
-        .find(|l| l.contains("tasks ("))
+        .find(|l| l.contains("Checklist ("))
         .unwrap_or_else(|| panic!("no header:\n{out}"));
     assert!(
         !header.contains("collapse"),

@@ -63,20 +63,24 @@ impl App {
     /// run of frames is applied at is what the drain's own tests drive, so they
     /// can take a history past it without queueing megabytes of frames.
     pub(super) fn drain_startup(&mut self, timeout: Duration, batch_bound: usize) {
+        let mut status_query_sent = false;
         if let Some(session) = self.sessions.current.connection.as_ref() {
             match session.next_request_id() {
                 Ok(req_id) => {
                     if session
                         .enqueue(ClientCommand::StatusQuery { req_id })
-                        .is_err()
+                        .is_ok()
                     {
-                        // Closed: the ConnectionLost event announces the loss.
+                        status_query_sent = true;
                     }
                 }
                 Err(_) => self.note_request_id_exhausted(),
             }
         }
         let deadline = Instant::now() + timeout;
+        if status_query_sent {
+            self.sessions.current.todos.set_replaying_history(true);
+        }
         // A resumed session ships its whole history as a run of frames ahead of
         // the status reply. Applying them one at a time would rebuild the
         // transcript once per frame, so the cost grows with the square of the

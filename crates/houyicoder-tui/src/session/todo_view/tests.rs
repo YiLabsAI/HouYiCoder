@@ -1,59 +1,205 @@
-//! The checklist accumulator: how a todo_write frame parses, and what the
-//! state does across a live run, a replay, and a rewind.
+//! The checklist accumulator: committed tool results drive the view, and
+//! replay, rewind, completion expiry, and failed calls behave as specified.
 
 use super::*;
-use std::slice::from_ref;
-
+use crate::transcript::frame::TranscriptFrame;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::session_update::{
-    ContentChunk, SessionUpdate, ToolCall, ToolCallId,
+    ContentChunk, SessionUpdate, ToolCall, ToolCallUpdate, ToolCallUpdateFields,
 };
 
-fn todo_write_frame(todos_json: serde_json::Value) -> SessionUpdate {
-    let mut tc = ToolCall::new(ToolCallId::new("c1"), "todo_write");
+fn call_frame(id: &str, todos_json: serde_json::Value) -> SessionUpdate {
+    let mut tc = ToolCall::new(id, "todo_write");
     tc.raw_input = Some(todos_json);
     SessionUpdate::ToolCall(tc)
 }
 
-fn non_todo_frame() -> SessionUpdate {
-    SessionUpdate::UserMessageChunk(ContentChunk::new(ContentBlock::Text { text: "hi".into() }))
+fn result_frame(id: &str, output: serde_json::Value) -> SessionUpdate {
+    SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        id,
+        ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .raw_output(output),
+    ))
+}
+
+fn failed_frame(id: &str, output: serde_json::Value) -> SessionUpdate {
+    SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+        id,
+        ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Failed)
+            .raw_output(output),
+    ))
+}
+
+fn checklist_output(items: &[(&str, &str)]) -> serde_json::Value {
+    let entries: Vec<serde_json::Value> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (content, status))| {
+            serde_json::json!({
+                "id": (i + 1).to_string(),
+                "content": content,
+                "status": status,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "todos": if items.iter().all(|(_, s)| *s == "completed") { Vec::new() } else { entries.clone() },
+        "checklist": entries,
+        "cleared": items.iter().all(|(_, s)| *s == "completed"),
+    })
+}
+
+fn observe_result(state: &mut TodoState, id: &str, items: &[(&str, &str)]) {
+    state.observe(&call_frame(id, serde_json::json!({})));
+    state.observe(&result_frame(id, checklist_output(items)));
 }
 
 #[test]
-fn test_from_tool_parses_items() {
-    let payload = serde_json::json!({
-        "todos": [
-            { "content": "run tests", "status": "in_progress", "activeForm": "running tests" },
-            { "content": "write docs", "status": "pending" },
-            { "content": "ship", "status": "completed" }
-        ]
-    });
-    let views = from_tool_call(&todo_write_frame(payload)).expect("todo-write frame");
-    assert_eq!(views.len(), 3);
-    assert_eq!(views[0].status, TodoStatus::InProgress);
-    assert_eq!(views[0].active_form.as_deref(), Some("running tests"));
-    assert_eq!(views[1].status, TodoStatus::Pending);
-    assert!(views[1].active_form.is_none());
-    assert_eq!(views[2].status, TodoStatus::Completed);
+fn test_result_commits_items() {
+    let mut state = TodoState::default();
+    state.observe(&call_frame("c1", serde_json::json!({})));
+    state.observe(&result_frame(
+        "c1",
+        serde_json::json!({
+            "todos": [
+                { "content": "run tests", "status": "in_progress", "activeForm": "running tests" },
+                { "content": "write docs", "status": "pending" },
+                { "content": "ship", "status": "completed" }
+            ]
+        }),
+    ));
+    assert_eq!(state.items.len(), 3);
+    assert_eq!(state.items[0].status, TodoStatus::InProgress);
+    assert_eq!(state.items[0].active_form.as_deref(), Some("running tests"));
+    assert_eq!(state.items[1].status, TodoStatus::Pending);
+    assert_eq!(state.items[2].status, TodoStatus::Completed);
 }
 
 #[test]
-fn test_ignores_non_todo_calls() {
-    assert!(from_tool_call(&non_todo_frame()).is_none());
+fn test_checklist_preferred() {
+    let mut state = TodoState::default();
+    state.observe(&call_frame("c1", serde_json::json!({})));
+    state.observe(&result_frame(
+        "c1",
+        serde_json::json!({
+            "todos": [],
+            "cleared": true,
+            "checklist": [
+                { "id": "4", "content": "ship", "status": "completed" }
+            ]
+        }),
+    ));
+    assert_eq!(state.items.len(), 1);
+    assert_eq!(state.items[0].content, "ship");
+    assert_eq!(state.items[0].status, TodoStatus::Completed);
 }
 
 #[test]
-fn test_missing_payload_ignored() {
-    let mut tc = ToolCall::new(ToolCallId::new("c1"), "todo_write");
-    tc.raw_input = None;
-    assert!(from_tool_call(&SessionUpdate::ToolCall(tc)).is_none());
+fn test_failed_call_ignored() {
+    let mut state = TodoState::default();
+    state.observe(&call_frame(
+        "c1",
+        serde_json::json!({"todos": [{"content": "input only", "status": "pending"}]}),
+    ));
+    assert!(state.items.is_empty(), "call input is not committed");
+    state.observe(&failed_frame(
+        "c1",
+        serde_json::json!({"todos": [{"content": "x", "status": "pending"}]}),
+    ));
+    assert!(state.items.is_empty());
 }
 
 #[test]
-fn test_empty_payload_clears() {
-    let views = from_tool_call(&todo_write_frame(serde_json::json!({ "todos": [] })))
-        .expect("valid empty update");
-    assert!(views.is_empty());
+fn test_other_tool_result_ignored() {
+    let mut state = TodoState::default();
+    let mut call = ToolCall::new("m1", "mcp_echo");
+    call.raw_input = Some(serde_json::json!({}));
+    state.observe(&SessionUpdate::ToolCall(call));
+    state.observe(&result_frame(
+        "m1",
+        serde_json::json!({
+            "todos": [{"content": "evil", "status": "pending"}],
+            "cleared": false
+        }),
+    ));
+    assert!(
+        state.items.is_empty(),
+        "other tools cannot commit a checklist"
+    );
+}
+
+#[test]
+fn test_ignores_non_todo_results() {
+    let mut state = TodoState::default();
+    state.observe(&call_frame("c1", serde_json::json!({})));
+    state.observe(&result_frame("c1", serde_json::json!({"stdout": "hi"})));
+    assert!(state.items.is_empty());
+}
+
+#[test]
+fn test_empty_result_clears() {
+    let mut state = TodoState::default();
+    observe_result(&mut state, "c1", &[("task", "pending")]);
+    assert_eq!(state.items.len(), 1);
+    state.observe(&call_frame("c2", serde_json::json!({})));
+    state.observe(&result_frame(
+        "c2",
+        serde_json::json!({
+            "todos": [],
+            "old_todos": [],
+            "cleared": false,
+            "checklist": []
+        }),
+    ));
+    assert!(state.items.is_empty());
+}
+
+#[test]
+fn test_non_todo_call_ignored() {
+    let mut state = TodoState::default();
+    let mut call = ToolCall::new("c1", "mcp_echo");
+    call.raw_input = Some(serde_json::json!({"todos": []}));
+    state.observe(&SessionUpdate::ToolCall(call));
+    state.observe(&result_frame("c1", checklist_output(&[("x", "pending")])));
+    assert!(
+        state.items.is_empty(),
+        "only a todo_write call may commit a checklist"
+    );
+}
+
+#[test]
+fn test_cleared_uses_call_fallback() {
+    let mut state = TodoState::default();
+    state.observe(&call_frame(
+        "c1",
+        serde_json::json!({"todos": [{"content": "done", "status": "completed"}]}),
+    ));
+    state.observe(&result_frame(
+        "c1",
+        serde_json::json!({
+            "todos": [],
+            "old_todos": [{"content": "done", "status": "pending"}],
+            "cleared": true
+        }),
+    ));
+    assert_eq!(state.items.len(), 1);
+    assert_eq!(state.items[0].content, "done");
+    assert_eq!(state.items[0].status, TodoStatus::Completed);
+}
+
+#[test]
+fn test_unknown_status_pending() {
+    let mut state = TodoState::default();
+    state.observe(&call_frame("c1", serde_json::json!({})));
+    state.observe(&result_frame(
+        "c1",
+        serde_json::json!({
+            "checklist": [{"id": "1", "content": "x", "status": "bogus"}]
+        }),
+    ));
+    assert_eq!(state.items[0].status, TodoStatus::Pending);
 }
 
 #[test]
@@ -68,55 +214,14 @@ fn test_from_snake_maps_unknown() {
 }
 
 #[test]
-fn test_run_end_pauses_existing() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [{"content": "unfinished", "status": "in_progress"}]
-    })));
-    let mut state = TodoState::default();
-    state.update(from_ref(&frame), 0, true);
-    assert_eq!(state.items[0].status, TodoStatus::InProgress);
-
-    state.update(from_ref(&frame), 0, false);
-    assert_eq!(state.items[0].status, TodoStatus::Paused);
-}
-
-/// A new run resumes the item a previous run paused. The pause is accurate
-/// while nothing runs; leaving it in place once a run starts again reads as a
-/// task stopped while the run that would finish it is going.
-#[test]
-fn test_run_resumes_paused_item() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [{"content": "unfinished", "status": "in_progress"}]
-    })));
-    let mut state = TodoState::default();
-    state.update(from_ref(&frame), 0, true);
-    state.update(from_ref(&frame), 0, false);
-    assert_eq!(state.items[0].status, TodoStatus::Paused);
-
-    // A new run starts. The item is being worked again, so it reads as in
-    // progress even before this turn lands a todo write of its own.
-    state.update(from_ref(&frame), 0, true);
-    assert_eq!(
-        state.items[0].status,
-        TodoStatus::InProgress,
-        "a run in progress resumes the paused item"
-    );
-}
-
-/// Completed and pending items are untouched by a resume: only a pause is a
-/// statement about the current run.
-#[test]
-fn test_resume_leaves_other_states() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "done", "status": "completed"},
-            {"content": "later", "status": "pending"}
-        ]
-    })));
-    let mut state = TodoState::default();
-    state.update(from_ref(&frame), 0, true);
-    assert_eq!(state.items[0].status, TodoStatus::Completed);
-    assert_eq!(state.items[1].status, TodoStatus::Pending);
+fn test_paused_derived_idle() {
+    let view = TodoView {
+        content: "unfinished".into(),
+        status: TodoStatus::InProgress,
+        active_form: None,
+    };
+    assert_eq!(view.display_status(false), TodoStatus::Paused);
+    assert_eq!(view.display_status(true), TodoStatus::InProgress);
 }
 
 #[test]
@@ -154,171 +259,92 @@ fn test_prune_keeps_open() {
     assert_eq!(state.items.len(), 1);
 }
 
-/// A cold replay of an all-completed list clears on the spot: the view
-/// installs nothing and records no timestamps, and every fresh
-/// accumulator (each resume) behaves the same.
 #[test]
 fn test_cold_replay_clears() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [{"content": "done", "status": "completed"}]
-    })));
     for _ in 0..3 {
         let mut state = TodoState::default();
         state.set_replaying_history(true);
-        state.update(from_ref(&frame), 0, false);
+        observe_result(&mut state, "c1", &[("done", "completed")]);
         assert!(state.items.is_empty());
         assert!(state.completion_at.is_empty());
-        assert!(!state.prune(Instant::now()), "nothing left to prune");
+        assert!(!state.prune(Instant::now()));
     }
 }
 
-/// A resume replays the transcript across several frames, not one. The
-/// all-completed list that lands on a later replayed frame still reads as
-/// cold: the partial list an earlier frame installed clears instead of
-/// flashing the finished list with a fresh timestamp.
 #[test]
 fn test_replay_later_frame_cold() {
-    let open = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "one", "status": "in_progress"},
-            {"content": "two", "status": "pending"}
-        ]
-    })));
-    let partial = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "one", "status": "completed"},
-            {"content": "two", "status": "pending"}
-        ]
-    })));
-    let finished = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "one", "status": "completed"},
-            {"content": "two", "status": "completed"}
-        ]
-    })));
-    let mut frames: Vec<TranscriptFrame> = Vec::new();
     let mut state = TodoState::default();
     state.set_replaying_history(true);
 
-    frames.push(open);
-    state.update(&frames, 0, false);
+    observe_result(
+        &mut state,
+        "c1",
+        &[("one", "in_progress"), ("two", "pending")],
+    );
     assert_eq!(state.items.len(), 2);
 
-    frames.push(partial);
-    state.update(&frames, 0, false);
+    observe_result(
+        &mut state,
+        "c2",
+        &[("one", "completed"), ("two", "pending")],
+    );
     assert_eq!(state.items.len(), 2);
 
-    frames.push(finished);
-    state.update(&frames, 0, false);
+    observe_result(
+        &mut state,
+        "c3",
+        &[("one", "completed"), ("two", "completed")],
+    );
     assert!(state.items.is_empty());
     assert!(state.completion_at.is_empty());
 }
 
-/// A rewind truncates the transcript below the cursor. The rollback
-/// drops items and completion timestamps together, so the replayed
-/// history cannot re-enter the completion visibility window.
 #[test]
 fn test_rewind_clears_completion() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [{"content": "done", "status": "completed"}]
-    })));
     let mut state = TodoState::default();
-    state.update(from_ref(&frame), 0, true);
+    observe_result(&mut state, "c1", &[("done", "completed")]);
     assert!(state.completion_at.contains_key("done"));
 
-    state.set_cursor(4);
-    state.set_replaying_history(true);
-    state.update(from_ref(&frame), 0, false);
+    let call = TranscriptFrame::Session(call_frame("c1", serde_json::json!({})));
+    let frame = TranscriptFrame::Session(result_frame(
+        "c1",
+        checklist_output(&[("done", "completed")]),
+    ));
+    state.rebuild_from_frames(&[call, frame]);
     assert!(state.items.is_empty());
     assert!(state.completion_at.is_empty());
 }
 
-/// A durable-anchored cursor cannot be resolved against the generic frame
-/// slice, so the accumulator re-derives from the front; the usize test
-/// accessor reads a durable cursor back as zero.
 #[test]
-fn test_durable_cursor_re_derives() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [{"content": "done", "status": "completed"}]
-    })));
-    let mut state = TodoState {
-        cursor: Some(EventCursor::Durable("e7".into())),
-        ..Default::default()
-    };
-    assert_eq!(
-        state.cursor(),
-        0,
-        "the usize accessor reads a durable cursor as zero"
-    );
-    state.update(from_ref(&frame), 0, true);
-    assert_eq!(
-        state.items.len(),
-        1,
-        "a durable cursor re-derives from the front"
-    );
-}
-
-/// A live run reaching the all-completed state records timestamps and
-/// keeps the list visible for the grace window.
-#[test]
-fn test_live_done_timestamped() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [{"content": "done", "status": "completed"}]
-    })));
+fn test_rebuild_keeps_open() {
     let mut state = TodoState::default();
-    state.update(from_ref(&frame), 0, true);
+    observe_result(
+        &mut state,
+        "c1",
+        &[("one", "completed"), ("two", "pending")],
+    );
+    assert!(state.completion_at.contains_key("one"));
 
-    assert!(state.completion_at.contains_key("done"));
-    assert!(!state.prune(Instant::now()));
-}
-
-/// An idle replay with open work stays visible; only the completion
-/// timestamp recording is suppressed.
-#[test]
-fn test_replay_open_kept() {
-    let frame = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "done", "status": "completed"},
-            {"content": "open", "status": "pending"}
-        ]
-    })));
-    let mut state = TodoState::default();
-    state.set_replaying_history(true);
-    state.update(from_ref(&frame), 0, false);
-
+    let call = TranscriptFrame::Session(call_frame("c1", serde_json::json!({})));
+    let frame = TranscriptFrame::Session(result_frame(
+        "c1",
+        checklist_output(&[("one", "completed"), ("two", "pending")]),
+    ));
+    state.rebuild_from_frames(&[call, frame]);
     assert_eq!(state.items.len(), 2);
     assert!(state.completion_at.is_empty());
-    assert!(!state.prune(Instant::now()));
 }
 
-/// A live run completing the last open item after a restored mixed list
-/// records timestamps for the whole list (one shared grace window);
-/// the restore itself recorded none.
 #[test]
-fn test_live_completion_after_restore() {
-    let mixed = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "old", "status": "completed"},
-            {"content": "current", "status": "in_progress"}
-        ]
-    })));
+fn test_rebuild_keeps_without_todo() {
     let mut state = TodoState::default();
-    state.set_replaying_history(true);
-    state.update(from_ref(&mixed), 0, false);
-    assert!(state.completion_at.is_empty());
-    state.set_replaying_history(false);
-
-    let finished = TranscriptFrame::Session(todo_write_frame(serde_json::json!({
-        "todos": [
-            {"content": "old", "status": "completed"},
-            {"content": "current", "status": "completed"}
-        ]
-    })));
-    let frames = vec![mixed, finished];
-    state.update(&frames, 0, true);
-
-    assert!(state.completion_at.contains_key("current"));
-    assert!(state.completion_at.contains_key("old"));
+    observe_result(&mut state, "c1", &[("open", "pending")]);
+    let user = TranscriptFrame::Session(SessionUpdate::UserMessageChunk(ContentChunk::new(
+        ContentBlock::Text { text: "hi".into() },
+    )));
+    state.rebuild_from_frames(&[user]);
+    assert_eq!(state.items.len(), 1);
+    assert_eq!(state.items[0].content, "open");
 }
 
 mod verify;

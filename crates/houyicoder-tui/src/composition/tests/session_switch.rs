@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::agent_message::{ServerEvent, ServerResponse, SessionMessage};
 use crate::fold::DisplaySlot;
 use crate::fold::display_slots;
 use crate::input::queue::InputItem;
@@ -20,8 +21,10 @@ use crate::transcript::frame::TranscriptFrame;
 use houyicoder_protocol::envelope::DurableEventId;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::run::ContentBlock;
-use houyicoder_protocol::frontend::session_update::ContentChunk;
-use houyicoder_protocol::frontend::session_update::SessionUpdate;
+use houyicoder_protocol::frontend::session_update::{
+    ContentChunk, SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+};
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::lsp::{LspConfigScope, LspServerState, LspServerStatusView};
 use houyicoder_protocol::mcp::{McpConfigScope, McpConnectionState, McpServerStatusView};
 use std::sync::atomic::Ordering;
@@ -51,6 +54,71 @@ fn enqueue_resume_target(app: &mut App, target: &str) {
 fn test_app() -> App {
     let (bundle, startup) = test_handoff();
     build_app(bundle, startup)
+}
+
+fn push_todo_done(app: &mut App, id: &str) {
+    let mut call = ToolCall::new(id, "todo_write");
+    call.raw_input = Some(serde_json::json!({"todos": []}));
+    let result = serde_json::json!({
+        "todos": [],
+        "old_todos": [],
+        "checklist": [{"id": "1", "content": "done", "status": "completed"}],
+        "cleared": true,
+    });
+    for frame in [
+        TranscriptFrame::Session(SessionUpdate::ToolCall(call)),
+        TranscriptFrame::Session(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            id,
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Completed)
+                .raw_output(result),
+        ))),
+    ] {
+        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(frame.into())));
+    }
+}
+
+fn send_status(app: &mut App) {
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(11),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot::default()),
+        },
+    });
+}
+
+#[test]
+fn test_switch_history_cold() {
+    let mut app = test_app();
+    let (new_bundle, _) = test_handoff();
+    app.switch_session(new_bundle);
+    push_todo_done(&mut app, "todo_1");
+    assert!(app.sessions.current.todos.items.is_empty());
+    assert!(app.sessions.current.todos.completion_at.is_empty());
+}
+
+#[test]
+fn test_switch_queued_replay() {
+    let mut app = test_app();
+    let (new_bundle, _) = test_handoff();
+    app.switch_session(new_bundle);
+    assert!(app.spawn_run("go".into()));
+    push_todo_done(&mut app, "todo_1");
+    assert!(
+        app.sessions.current.todos.items.is_empty(),
+        "replayed history after a queued live send stays cold"
+    );
+    assert!(app.sessions.current.todos.completion_at.is_empty());
+    send_status(&mut app);
+    push_todo_done(&mut app, "todo_2");
+    assert!(
+        app.sessions
+            .current
+            .todos
+            .completion_at
+            .contains_key("done"),
+        "a live result after the status boundary records completion"
+    );
 }
 
 #[test]

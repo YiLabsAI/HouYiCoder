@@ -248,7 +248,7 @@ fn test_batch_keeps_single() {
 fn test_todo_skips_chip() {
     let mut app = fresh_app();
     pump(&mut app, user_msg("go"));
-    pump(&mut app, todo_write_frame("c1", &[("task one", "pending")]));
+    pump_todo(&mut app, "c1", &[("task one", "pending")]);
     let has_tool_row = app
         .transcript()
         .iter()
@@ -268,10 +268,7 @@ fn test_todo_survives_user() {
     let mut app = fresh_app();
     app.start_run_for_test(0);
     pump(&mut app, user_msg("go"));
-    pump(
-        &mut app,
-        todo_write_frame("c1", &[("task one", "in_progress")]),
-    );
+    pump_todo(&mut app, "c1", &[("task one", "in_progress")]);
     assert_eq!(app.sessions.current.todos.items.len(), 1);
 
     pump(&mut app, user_msg("mid-turn note"));
@@ -283,33 +280,27 @@ fn test_todo_survives_user() {
 #[test]
 fn test_resumed_todo_paused() {
     let mut app = fresh_app();
+    app.ui.navigation.screen = Screen::Working;
     pump(&mut app, user_msg("old run"));
-    pump(
-        &mut app,
-        todo_write_frame("c1", &[("unfinished", "in_progress")]),
-    );
+    pump_todo(&mut app, "c1", &[("unfinished", "in_progress")]);
 
     assert_eq!(
         app.sessions.current.todos.items[0].status,
-        TodoStatus::Paused
+        TodoStatus::InProgress
     );
+    let out = render_text(&app, 100, 24);
+    assert!(out.contains("paused"), "idle checklist shows paused: {out}");
 }
 
 #[test]
 fn test_resumed_batches_paused() {
     let mut app = fresh_app();
-    pump(
-        &mut app,
-        todo_write_frame("c1", &[("unfinished", "pending")]),
-    );
-    pump(
-        &mut app,
-        todo_write_frame("c2", &[("unfinished", "in_progress")]),
-    );
+    pump_todo(&mut app, "c1", &[("unfinished", "pending")]);
+    pump_todo(&mut app, "c2", &[("unfinished", "in_progress")]);
 
     assert_eq!(
         app.sessions.current.todos.items[0].status,
-        TodoStatus::Paused
+        TodoStatus::InProgress
     );
 }
 
@@ -320,14 +311,8 @@ fn test_resumed_batches_paused() {
 fn test_rewind_clears_completed() {
     let mut app = fresh_app();
     pump(&mut app, user_msg("go"));
-    pump(
-        &mut app,
-        todo_write_frame("c1", &[("task one", "in_progress")]),
-    );
-    pump(
-        &mut app,
-        todo_write_frame("c2", &[("task one", "completed")]),
-    );
+    pump_todo(&mut app, "c1", &[("task one", "in_progress")]);
+    pump_todo(&mut app, "c2", &[("task one", "completed")]);
     assert!(
         app.sessions
             .current
@@ -350,16 +335,15 @@ fn test_rewind_clears_completed() {
 fn test_rewind_keeps_open() {
     let mut app = fresh_app();
     pump(&mut app, user_msg("go"));
-    pump(
+    pump_todo(
         &mut app,
-        todo_write_frame(
-            "c1",
-            &[("task one", "in_progress"), ("task two", "pending")],
-        ),
+        "c1",
+        &[("task one", "in_progress"), ("task two", "pending")],
     );
-    pump(
+    pump_todo(
         &mut app,
-        todo_write_frame("c2", &[("task one", "completed"), ("task two", "pending")]),
+        "c2",
+        &[("task one", "completed"), ("task two", "pending")],
     );
     assert!(
         app.sessions

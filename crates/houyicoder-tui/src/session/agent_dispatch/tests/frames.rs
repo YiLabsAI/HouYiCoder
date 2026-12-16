@@ -199,9 +199,10 @@ fn test_completed_list_timestamped() {
     // does not. The distinction drives the footer grace window.
     let mut app = composition::app();
     app.start_run_for_test(1);
-    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-        todo_frame(&[("old work", "completed"), ("current", "in_progress")]).into(),
-    )));
+    pump_todo_frames(
+        &mut app,
+        &[("old work", "completed"), ("current", "in_progress")],
+    );
     app.handle_agent_message(done_msg());
     assert!(
         app.sessions
@@ -223,9 +224,10 @@ fn test_completed_list_timestamped() {
     // Completing the whole list timestamps every item for one shared
     // clearing.
     app.start_run_for_test(1);
-    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-        todo_frame(&[("old work", "completed"), ("current", "completed")]).into(),
-    )));
+    pump_todo_frames(
+        &mut app,
+        &[("old work", "completed"), ("current", "completed")],
+    );
     app.handle_agent_message(done_msg());
     assert!(
         app.sessions
@@ -253,9 +255,10 @@ fn test_replayed_done_clears() {
         let mut app = composition::app();
         app.ui.navigation.screen = Screen::Working;
         app.sessions.current.todos.set_replaying_history(true);
-        app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-            todo_frame(&[("old work", "completed"), ("current", "completed")]).into(),
-        )));
+        pump_todo_frames(
+            &mut app,
+            &[("old work", "completed"), ("current", "completed")],
+        );
         app.start_run_for_test(1);
         app.handle_agent_message(done_msg());
         assert!(app.sessions.current.todos.items.is_empty());
@@ -278,15 +281,9 @@ fn test_replayed_later_frame_clears() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.sessions.current.todos.set_replaying_history(true);
-    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-        todo_frame(&[("one", "in_progress"), ("two", "pending")]).into(),
-    )));
-    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-        todo_frame(&[("one", "completed"), ("two", "pending")]).into(),
-    )));
-    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-        todo_frame(&[("one", "completed"), ("two", "completed")]).into(),
-    )));
+    pump_todo_frames(&mut app, &[("one", "in_progress"), ("two", "pending")]);
+    pump_todo_frames(&mut app, &[("one", "completed"), ("two", "pending")]);
+    pump_todo_frames(&mut app, &[("one", "completed"), ("two", "completed")]);
     app.start_run_for_test(1);
     app.handle_agent_message(done_msg());
     assert!(app.sessions.current.todos.items.is_empty());
@@ -305,9 +302,10 @@ fn test_replayed_open_renders() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.sessions.current.todos.set_replaying_history(true);
-    app.handle_agent_message(SessionMessage::Event(ServerEvent::Frame(
-        todo_frame(&[("old work", "completed"), ("open task", "pending")]).into(),
-    )));
+    pump_todo_frames(
+        &mut app,
+        &[("old work", "completed"), ("open task", "pending")],
+    );
     app.start_run_for_test(1);
     app.handle_agent_message(done_msg());
     let out = render_text(&app, 100, 24);

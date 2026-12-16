@@ -2,7 +2,7 @@
 //! transcript while a run is in flight or idle. The items render as plain,
 //! selectable transcript rows so a drag can lift them into the clipboard like
 //! any other content. The data is a wire-side view model the accumulator
-//! parses from each todo-write tool call; this module only reads and renders
+//! derives from committed tool results; this module only reads and renders
 //! it.
 //!
 //! Collapsed (default): at most three visible items plus a one-line hidden
@@ -236,12 +236,30 @@ fn hidden_summary(
     (body, line)
 }
 
+/// The checklist rows with the paused status derived from run activity. Every
+/// render path reads this projection, so the title counts, foldability, and
+/// transcript rows always agree about which in-progress item is paused.
+fn display_items(app: &App) -> Vec<TodoView> {
+    let agent_busy = app.agent_busy();
+    app.sessions
+        .current
+        .todos
+        .items
+        .iter()
+        .map(|item| TodoView {
+            content: item.content.clone(),
+            status: item.display_status(agent_busy),
+            active_form: item.active_form.clone(),
+        })
+        .collect()
+}
+
 /// Render the checklist as selectable transcript rows: one (plain text, styled
 /// line) pair per row. The plain text drives selection and copy; the styled
 /// line keeps the glyph colors and strikethrough on screen. Empty when there
 /// is no checklist, so the caller adds no rows.
 pub fn render_rows(app: &App, width: u16) -> Vec<(String, Line<'static>)> {
-    let todos = &app.sessions.current.todos.items;
+    let todos = display_items(app);
     if todos.is_empty() {
         return Vec::new();
     }
@@ -252,10 +270,10 @@ pub fn render_rows(app: &App, width: u16) -> Vec<(String, Line<'static>)> {
     let is_expanded = app.sessions.current.todos.expanded && is_expandable(app);
 
     // Header counts the whole list while recent completion rows remain visible.
-    let done = count_by_status(todos, TodoStatus::Completed);
-    let active = count_by_status(todos, TodoStatus::InProgress);
-    let paused = count_by_status(todos, TodoStatus::Paused);
-    let open = count_by_status(todos, TodoStatus::Pending);
+    let done = count_by_status(&todos, TodoStatus::Completed);
+    let active = count_by_status(&todos, TodoStatus::InProgress);
+    let paused = count_by_status(&todos, TodoStatus::Paused);
+    let open = count_by_status(&todos, TodoStatus::Pending);
     // A state nobody is in is left out: a zero beside a count the reader is
     // checking makes the line longer without adding a fact. The order is the
     // one the list below is grouped by, and the footer uses the same names.
@@ -276,9 +294,9 @@ pub fn render_rows(app: &App, width: u16) -> Vec<(String, Line<'static>)> {
     // opening gesture traps the reader: the checklist can fill the screen, and
     // the row that opened it no longer says it can close again.
     let h = if parts.is_empty() {
-        format!("{} tasks", todos.len())
+        "Checklist".to_string()
     } else {
-        format!("{} tasks ({})", todos.len(), parts.join(", "))
+        format!("Checklist ({})", parts.join(", "))
     };
     let h = if is_expanded {
         format!("{h} ({COLLAPSE_HINT})")
@@ -295,10 +313,10 @@ pub fn render_rows(app: &App, width: u16) -> Vec<(String, Line<'static>)> {
         Line::from(Span::styled(h_drawn, Style::default().fg(Color::DarkGray))),
     )];
     let body = if is_expanded {
-        render_expanded(todos, term_rows, width)
+        render_expanded(&todos, term_rows, width)
     } else {
         render_collapsed(
-            todos,
+            &todos,
             &app.sessions.current.todos.completion_at,
             term_rows,
             width,
@@ -418,13 +436,13 @@ fn collapsed_max(term_rows: u16) -> usize {
 /// can still hide rows (one active item plus two pending ones shows two and
 /// hides one), and a hint offered for a row nothing can reveal is a lie.
 pub(crate) fn is_expandable(app: &App) -> bool {
-    let todos = &app.sessions.current.todos.items;
+    let todos = display_items(app);
     if todos.is_empty() {
         return false;
     }
     let term_rows = app.ui.frame.feedback.terminal_rows.get();
     let visible = visible_collapsed(
-        todos,
+        &todos,
         &app.sessions.current.todos.completion_at,
         collapsed_max(term_rows),
     );

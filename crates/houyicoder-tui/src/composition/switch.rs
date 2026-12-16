@@ -279,7 +279,22 @@ impl App {
         self.ui.quit = false;
         self.ui.input.reset_composer_for_session_switch();
 
-        self.sessions.current.todos.set_replaying_history(true);
+        // Ask for a status reply after the replay and keep the replay flag
+        // set until that reply lands, so restored frames stay cold.
+        let status_sent = self
+            .sessions
+            .current
+            .connection
+            .as_ref()
+            .is_some_and(|conn| {
+                conn.next_request_id().ok().is_some_and(|req_id| {
+                    conn.enqueue(ClientCommand::StatusQuery { req_id }).is_ok()
+                })
+            });
+        if status_sent {
+            self.sessions.current.todos.set_replaying_history(true);
+            self.sessions.current.capabilities.status.mark_poll_sent();
+        }
         self.bump_transcript_version();
         parked.park_session(leaving, leaving_view);
         if let Some(state) = parked.take_session(&self.sessions.current.identity.session_id) {

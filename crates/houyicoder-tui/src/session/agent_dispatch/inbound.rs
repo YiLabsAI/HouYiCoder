@@ -45,6 +45,9 @@ impl App {
                 transcript.drop_trailing_echo(chunk_text(chunk));
             }
             self.track_running_tool(frame);
+            if let TranscriptFrame::Session(update) = frame {
+                self.sessions.current.todos.observe(update);
+            }
             self.sessions.current.transcript.push_frame(sequenced);
             any = true;
         }
