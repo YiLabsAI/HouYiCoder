@@ -1050,3 +1050,9 @@ fn test_worktree_git_config_escaped() {
         "the sibling worktrees subpath is escaped too:\n{p}"
     );
 }
+
+#[test]
+fn test_mac_backend_label() {
+    let s = MacSeatbeltSession::new().expect("session");
+    assert_eq!(s.backend_label(), "mac-seatbelt");
+}

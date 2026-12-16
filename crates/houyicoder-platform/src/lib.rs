@@ -18,6 +18,35 @@ pub mod tls;
 use std::env::var_os;
 use std::path::PathBuf;
 
+/// The operating system family this build targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOs {
+    MacOs,
+    Linux,
+    Windows,
+    Other,
+}
+
+/// Returns the operating system family this build targets.
+pub const fn host_os() -> HostOs {
+    #[cfg(target_os = "macos")]
+    {
+        HostOs::MacOs
+    }
+    #[cfg(target_os = "linux")]
+    {
+        HostOs::Linux
+    }
+    #[cfg(target_os = "windows")]
+    {
+        HostOs::Windows
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    {
+        HostOs::Other
+    }
+}
+
 /// The system-managed configuration directory for this platform: the
 /// administrator-installed skills and plugins root. Package managers place
 /// files here once for every user on the machine.

@@ -8,7 +8,6 @@ use super::*;
 
 use crate::agent_message::ClientCommand;
 use crate::input::queue::resume_command_target;
-use std::env::var;
 use std::mem::take;
 use std::time::Instant;
 
@@ -260,15 +259,10 @@ impl App {
         self.sessions.catalog = session_catalog;
 
         // Apply the session-scoped bundle data against the new session. The
-        // sandbox is re-set to the attached-runner label (a swap always attaches a
-        // real runner); the applied model is committed beside it; and the run
+        // sandbox starts at the platform label until the host status reply
+        // arrives; the applied model is committed beside it; and the run
         // outcome is carried from the pre-switch read above.
-        self.sessions.current.sandbox =
-            if var("HOUYICODER_SANDBOX_NO_ENFORCE").is_ok_and(|v| v == "1") {
-                "off (no-sandbox)".to_string()
-            } else {
-                "mac-seatbelt".to_string()
-            };
+        self.sessions.current.sandbox = default_sandbox_label().to_string();
         self.sessions.current.last_run_final = carried_last_run_final;
         self.sessions.current.capabilities.model.catalog.applied.id = model;
         // A swap is always initiated from the working screen (the user is on

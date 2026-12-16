@@ -62,10 +62,10 @@ pub(crate) struct Session {
     /// The live connection, present while connected and None in the bare
     /// or not-yet-connected path.
     pub(crate) connection: Option<SessionConnection>,
-    /// The sandbox the session runs under, as a display label. Client-local:
-    /// the runner does not report it, so the composition root writes it where
-    /// the session is wired ("mac-seatbelt"), the local login writes its own,
-    /// and a bare session is "off".
+    /// The sandbox the session runs under, as a display label. The host
+    /// status snapshot updates it while connected; the composition root seeds
+    /// the platform default before the first reply, the local login writes
+    /// its own on a bare session, and an unconnected session starts at off.
     pub(crate) sandbox: String,
     /// The run lifecycle state machine: idle, running, waiting, or
     /// cancelling. The session owns it so a run resolves on the session

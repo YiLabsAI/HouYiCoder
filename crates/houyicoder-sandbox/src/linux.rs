@@ -21,6 +21,7 @@ use houyicoder_api::sandbox::{
 use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::text::OutputEncoding;
+use houyicoder_protocol::frontend::status::SANDBOX_LABEL_LINUX_LANDLOCK;
 use houyicoder_resilience::resource_breaker::ResourceBreaker;
 use nix::sys::signal::Signal;
 use nix::sys::signal::kill;
@@ -423,6 +424,10 @@ fn probe_fence(_workspace: &Path) -> FenceStatus {
 impl SandboxSession for LinuxLandlockSession {
     fn fence_status(&self) -> FenceStatus {
         self.fence.clone()
+    }
+
+    fn backend_label(&self) -> &'static str {
+        SANDBOX_LABEL_LINUX_LANDLOCK
     }
 
     fn as_containment(&self) -> Option<&dyn Containment> {

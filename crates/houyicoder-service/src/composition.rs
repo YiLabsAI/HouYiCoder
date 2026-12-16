@@ -30,6 +30,8 @@ pub use session_descriptor::{disk_descriptor_store, disk_descriptor_store_at};
 mod skill;
 pub use skill::SkillRegistryImpl;
 mod startup_warnings;
+#[cfg(test)]
+pub(crate) mod test_state;
 mod tool_registration;
 mod worktree;
 

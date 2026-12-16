@@ -924,6 +924,29 @@ fn test_login_local_skips_console() {
 }
 
 #[test]
+fn test_local_login_clears_sandbox() {
+    let mut app = composition::app();
+    app.sessions.current.sandbox = "mac-seatbelt".into();
+    handle_login(&mut app, key(KeyCode::Char('3')));
+    assert_eq!(
+        app.sessions.current.sandbox, "off (local)",
+        "a bare session is local and has no host sandbox"
+    );
+}
+
+#[test]
+fn test_local_login_keeps_sandbox() {
+    let mut app = composition::app();
+    connect_session(&mut app);
+    app.sessions.current.sandbox = "mac-seatbelt".into();
+    handle_login(&mut app, key(KeyCode::Char('3')));
+    assert_eq!(
+        app.sessions.current.sandbox, "mac-seatbelt",
+        "a connected session keeps the label the host reported"
+    );
+}
+
+#[test]
 fn test_login_lands_clean() {
     // Landing on Working leaves the transcript empty (placeholder hint only).
     let mut app = composition::app();

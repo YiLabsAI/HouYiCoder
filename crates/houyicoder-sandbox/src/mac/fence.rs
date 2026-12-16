@@ -13,6 +13,7 @@ use houyicoder_api::sandbox::{
 };
 use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
+use houyicoder_protocol::frontend::status::SANDBOX_LABEL_MAC_SEATBELT;
 
 use super::MacSeatbeltSession;
 use super::worktree;
@@ -107,6 +108,10 @@ impl SandboxSession for MacSeatbeltSession {
     /// assert kernel-level denials skip instead of running unfenced.
     fn fence_status(&self) -> FenceStatus {
         fence_status_for(crate::is_unfenced())
+    }
+
+    fn backend_label(&self) -> &'static str {
+        SANDBOX_LABEL_MAC_SEATBELT
     }
 
     fn as_containment(&self) -> Option<&dyn Containment> {

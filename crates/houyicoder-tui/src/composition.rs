@@ -39,16 +39,30 @@ use crate::transcript::snapshot::TranscriptSnapshot;
 use crate::view::export_log::ExportLog;
 use crate::view::trajectory_pane::TrajectoryLog;
 use houyicoder_client::Client;
+use houyicoder_platform::{HostOs, host_os};
 use houyicoder_protocol::frontend::LoginMode;
 use houyicoder_protocol::frontend::SessionId;
+use houyicoder_protocol::frontend::status::{
+    SANDBOX_LABEL_LINUX_LANDLOCK, SANDBOX_LABEL_MAC_SEATBELT, SANDBOX_LABEL_OFF,
+    SANDBOX_LABEL_WINDOWS_JOB,
+};
 use std::env::current_dir;
-use std::env::var;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::mpsc;
 use tokio::runtime::{Builder, Runtime};
+
+/// The platform sandbox label shown until the first status reply arrives.
+pub(crate) fn default_sandbox_label() -> &'static str {
+    match host_os() {
+        HostOs::MacOs => SANDBOX_LABEL_MAC_SEATBELT,
+        HostOs::Linux => SANDBOX_LABEL_LINUX_LANDLOCK,
+        HostOs::Windows => SANDBOX_LABEL_WINDOWS_JOB,
+        HostOs::Other => SANDBOX_LABEL_OFF,
+    }
+}
 
 /// The session handoff the composition root (the CLI bin, or a test
 /// pairing helper) builds and hands to the TUI: the protocol client the driver
@@ -152,11 +166,7 @@ pub fn build_app(bundle: SessionHandoff, startup: FrontendStartup) -> App {
     let driver_agent_tx = agent_tx.clone();
     let live_session =
         SessionConnection::spawn(client, driver_agent_tx, agent_rx, &shared_runtime());
-    app.sessions.current.sandbox = if var("HOUYICODER_SANDBOX_NO_ENFORCE").is_ok_and(|v| v == "1") {
-        "off (no-sandbox)".to_string()
-    } else {
-        "mac-seatbelt".to_string()
-    };
+    app.sessions.current.sandbox = default_sandbox_label().to_string();
     app.sessions.current.capabilities.model.catalog.applied.id = model;
     app.sessions.current.identity.session_id = session_id;
     app.sessions.current.connection = Some(live_session);

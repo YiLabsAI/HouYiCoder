@@ -9,6 +9,11 @@ fn test_trait_is_object_safe() {
     let _session: Box<dyn SandboxSession> = Box::new(Stub);
 }
 
+#[test]
+fn test_default_backend_label_off() {
+    assert_eq!(Stub.backend_label(), "off");
+}
+
 /// Default working-dir impls: a backend that does not override them
 /// returns Unsupported on add, no-ops on remove, and an empty list.
 /// Backends with a mutable fence override all three.

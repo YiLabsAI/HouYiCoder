@@ -6,6 +6,7 @@
 //! Everything the root merely wires up is tested next to the thing it wires:
 //! memory, worktree, containment and resume each own their peer tests.
 use super::BuildRunnerOptions;
+use super::test_state::UnfencedGuard;
 use super::*;
 use crate::lifecycle::SessionLeaseStore;
 use crate::server::recap::RecapSession;
@@ -384,9 +385,9 @@ fn test_build_runner_no_sandbox() {
         home: Some(home.clone()),
         ..Default::default()
     };
+    let _guard = UnfencedGuard::hold();
     let _assembled = super::build_runner(options);
     assert!(houyicoder_sandbox::is_unfenced());
-    houyicoder_sandbox::set_unfenced(false);
     drop(remove_dir_all(&home));
 }
 

@@ -3,6 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use houyicoder_protocol::frontend::LoginMode;
+use houyicoder_protocol::frontend::status::SANDBOX_LABEL_LOCAL;
 
 use crate::state::{App, Screen};
 
@@ -22,7 +23,9 @@ pub fn handle_login(app: &mut App, k: KeyEvent) {
         }
         KeyCode::Char('3') | KeyCode::Char('l') => {
             app.ui.navigation.login_mode = Some(LoginMode::Local);
-            app.sessions.current.sandbox = "off (local)".to_string();
+            if app.sessions.current.connection.is_none() {
+                app.sessions.current.sandbox = SANDBOX_LABEL_LOCAL.to_string();
+            }
             land_on_working(app);
         }
         KeyCode::Esc | KeyCode::Char('q') => app.ui.quit = true,

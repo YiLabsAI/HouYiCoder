@@ -49,3 +49,28 @@ fn test_refusal_count_backward_compatible() {
     let round_trip: StatusSnapshot = serde_json::from_str(&encoded).expect("decode");
     assert_eq!(round_trip.tool_refused, 1);
 }
+
+/// The sandbox label travels only when a server knows one, and a payload
+/// from an older server still decodes with no label supplied.
+#[test]
+fn test_sandbox_field_optional() {
+    let current = StatusSnapshot {
+        sandbox: Some("mac-seatbelt".into()),
+        ..Default::default()
+    };
+    let payload = serde_json::to_value(&current).expect("encode");
+    assert_eq!(
+        payload.get("sandbox").and_then(|v| v.as_str()),
+        Some("mac-seatbelt")
+    );
+    let decoded: StatusSnapshot = serde_json::from_value(payload).expect("decode");
+    assert_eq!(decoded.sandbox.as_deref(), Some("mac-seatbelt"));
+
+    let mut legacy = serde_json::to_value(StatusSnapshot::default()).expect("encode");
+    legacy
+        .as_object_mut()
+        .expect("a status payload is an object")
+        .remove("sandbox");
+    let absent: StatusSnapshot = serde_json::from_value(legacy).expect("decode");
+    assert_eq!(absent.sandbox, None);
+}

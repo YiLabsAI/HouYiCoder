@@ -12,6 +12,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::llm::{Usage, UsageProvenance};
 
+/// Display label for the macOS seatbelt backend while its fence is enforced.
+pub const SANDBOX_LABEL_MAC_SEATBELT: &str = "mac-seatbelt";
+/// Display label for the Linux Landlock backend while its fence is enforced.
+pub const SANDBOX_LABEL_LINUX_LANDLOCK: &str = "linux-landlock";
+/// Display label for the Windows job object backend while its fence is enforced.
+pub const SANDBOX_LABEL_WINDOWS_JOB: &str = "windows-job";
+/// Default label for a backend without a dedicated display name.
+pub const SANDBOX_LABEL_OFF: &str = "off";
+/// Label for a host whose sandbox fence is not enforced.
+pub const SANDBOX_LABEL_NO_SANDBOX: &str = "off (no-sandbox)";
+/// Label for a frontend-local session with no host connection.
+pub const SANDBOX_LABEL_LOCAL: &str = "off (local)";
+
 /// A runner status snapshot, wire form. Owned + serde so it crosses any
 /// carrier. The TUI renders this directly; it never sees the engine
 /// StatusSnapshot or the resilience breaker type behind breaker_state.
@@ -57,6 +70,12 @@ pub struct StatusSnapshot {
     /// so a payload from a server that predates the count still decodes.
     #[serde(default)]
     pub tool_refused: u32,
+    /// The resolved sandbox display label the host reports: a backend name
+    /// while its fence is enforced, otherwise the disabled label. None when
+    /// the server has no sandbox state to report, so a frontend keeps its
+    /// own placeholder or a previous label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<String>,
     /// The session identity fields attached by the server, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub descriptor: Option<SessionDescriptorSummary>,

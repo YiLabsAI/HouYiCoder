@@ -201,3 +201,9 @@ fn test_output_maps_result() {
     assert_eq!(result.stderr, "err");
     assert_eq!(result.exit_code, Some(3));
 }
+
+#[test]
+fn test_linux_backend_label() {
+    let session = LinuxLandlockSession::new().expect("session");
+    assert_eq!(session.backend_label(), "linux-landlock");
+}

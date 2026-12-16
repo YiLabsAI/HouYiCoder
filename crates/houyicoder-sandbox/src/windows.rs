@@ -22,6 +22,7 @@ use houyicoder_platform::host::process::{
     NativeChild, build_cmd_line, build_command_line, spawn_fenced, spawn_unfenced,
 };
 use houyicoder_platform::host::text::{decode_complete_report, output_encoding_for_shell};
+use houyicoder_protocol::frontend::status::SANDBOX_LABEL_WINDOWS_JOB;
 use houyicoder_resilience::resource_breaker::ResourceBreaker;
 use std::env::temp_dir;
 use std::fs::{create_dir_all, remove_dir_all};
@@ -307,6 +308,10 @@ impl SandboxSession for WindowsJobSession {
 
     fn fence_status(&self) -> FenceStatus {
         self.fence.clone()
+    }
+
+    fn backend_label(&self) -> &'static str {
+        SANDBOX_LABEL_WINDOWS_JOB
     }
 
     fn exec_with_config(

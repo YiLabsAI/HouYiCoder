@@ -19,6 +19,7 @@ use houyicoder_async::PFut;
 use houyicoder_context::{DirEntry, ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::fs::write_no_follow;
 use houyicoder_platform::host::text::{OutputEncoding, output_encoding_for_shell};
+use houyicoder_protocol::frontend::status::SANDBOX_LABEL_OFF;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -422,6 +423,12 @@ pub trait SandboxSession: Send + Sync {
     /// not override (the stub).
     fn fence_status(&self) -> FenceStatus {
         FenceStatus::Unavailable
+    }
+
+    /// The backend label the host reports when its fence is enforced. A
+    /// session without a kernel fence keeps the default label.
+    fn backend_label(&self) -> &'static str {
+        SANDBOX_LABEL_OFF
     }
 
     /// Downcast to the Containment query interface when the backend has a

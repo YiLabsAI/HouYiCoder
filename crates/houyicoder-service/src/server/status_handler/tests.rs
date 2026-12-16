@@ -1,10 +1,13 @@
 //! Tests for the status snapshot's carried fields.
 
 use super::*;
+use crate::composition::test_state::UnfencedGuard;
+use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_async::PFut;
 use houyicoder_context::{
-    EventId, NameSource, PermissionVerdict, PromptCoverage, PromptRecord, RecapSource, RecapUsage,
-    RunCompletionStatus, SessionDescriptor, SessionDescriptorStore, SessionEvent, SessionId,
-    SessionLogEntry, SessionProvenance,
+    EventId, ExecConfig, ExecResult, NameSource, PermissionVerdict, PromptCoverage, PromptRecord,
+    RecapSource, RecapUsage, RunCompletionStatus, SandboxError, SessionDescriptor,
+    SessionDescriptorStore, SessionEvent, SessionId, SessionLogEntry, SessionProvenance,
 };
 use houyicoder_core::agent::Runner;
 use houyicoder_core::agent::ToolRegistry;
@@ -13,10 +16,12 @@ use houyicoder_memory::{InMemoryBackend, InMemoryDescriptorStore};
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_provider::FakeProvider;
 use houyicoder_provider::ProviderFacts;
+use houyicoder_sandbox::is_unfenced;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
+use std::path::{Path, PathBuf};
 use std::process::id;
 use std::sync::Arc;
 
@@ -95,6 +100,112 @@ fn runner_over(log: Arc<SessionStore>) -> Arc<Runner> {
             ..RunnerConfig::default()
         },
     ))
+}
+
+/// A sandbox session with a fixed fence state and backend label, so status
+/// tests read the label path without depending on the host platform.
+struct LabelSandbox {
+    status: FenceStatus,
+    label: &'static str,
+}
+
+impl SandboxSession for LabelSandbox {
+    fn exec_with_config(
+        &self,
+        _command: &str,
+        _config: ExecConfig,
+    ) -> PFut<'_, Result<ExecResult, SandboxError>> {
+        Box::pin(async move {
+            Err(SandboxError::Unsupported(
+                "no execution in this stub".into(),
+            ))
+        })
+    }
+
+    fn workspace_root(&self) -> Arc<Path> {
+        Arc::from(PathBuf::from("/work/repo"))
+    }
+
+    fn fence_status(&self) -> FenceStatus {
+        self.status.clone()
+    }
+
+    fn backend_label(&self) -> &'static str {
+        self.label
+    }
+}
+
+#[test]
+fn test_snapshot_reports_enforced_sandbox() {
+    let _guard = UnfencedGuard::hold();
+    let log = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let server = Server::new(
+        runner_over(log),
+        SessionId::new(),
+        Arc::new(DefaultModeGate::new()),
+    )
+    .with_session(Arc::new(LabelSandbox {
+        status: FenceStatus::Enforced,
+        label: "linux-landlock",
+    }));
+    assert_eq!(
+        server.build_status_snapshot().sandbox.as_deref(),
+        Some("linux-landlock"),
+        "an enforced fence reports its backend label"
+    );
+}
+
+#[test]
+fn test_snapshot_reports_disabled_sandbox() {
+    let _guard = UnfencedGuard::hold();
+    let log = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let server = Server::new(
+        runner_over(log),
+        SessionId::new(),
+        Arc::new(DefaultModeGate::new()),
+    )
+    .with_session(Arc::new(LabelSandbox {
+        status: FenceStatus::NotEnforced,
+        label: "mac-seatbelt",
+    }));
+    assert_eq!(
+        server.build_status_snapshot().sandbox.as_deref(),
+        Some("off (no-sandbox)"),
+        "a fence that is not enforced reports the disabled label"
+    );
+}
+
+#[test]
+fn test_snapshot_reports_unfenced_global() {
+    let _guard = UnfencedGuard::set(true);
+    let log = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let server = Server::new(
+        runner_over(log),
+        SessionId::new(),
+        Arc::new(DefaultModeGate::new()),
+    );
+    assert_eq!(
+        server.build_status_snapshot().sandbox.as_deref(),
+        Some("off (no-sandbox)"),
+        "the global unfenced switch reports the disabled label"
+    );
+}
+
+#[test]
+fn test_snapshot_omits_absent_sandbox() {
+    let _guard = UnfencedGuard::hold();
+    let expected = is_unfenced().then_some("off (no-sandbox)");
+    let log = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let server = Server::new(
+        runner_over(log),
+        SessionId::new(),
+        Arc::new(DefaultModeGate::new()),
+    );
+    assert_eq!(
+        server.build_status_snapshot().sandbox.as_deref(),
+        expected,
+        "a server with no sandbox state leaves the frontend label alone unless the global switch is set"
+    );
 }
 
 async fn append_input(log: &SessionStore, session: SessionId, text: &str) {

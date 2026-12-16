@@ -24,6 +24,7 @@ use houyicoder_protocol::frontend::memory::MemorySummaryEntry;
 use houyicoder_protocol::frontend::memory::ToggleState;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::session_update::ContentChunk;
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::frontend::trajectory::RedundantCallEntry;
 
 /// A working-screen app holding one memory-change notice: the shape every
@@ -312,6 +313,43 @@ fn test_replayed_open_renders() {
     assert!(
         out.contains("open task"),
         "resumed open work must render: {out}"
+    );
+}
+
+/// A status reply carries the host's sandbox label into the session.
+#[test]
+fn test_status_updates_sandbox_label() {
+    let mut app = composition::app();
+    app.sessions.current.sandbox = "mac-seatbelt".into();
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(7),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot {
+                sandbox: Some("off (no-sandbox)".into()),
+                ..Default::default()
+            }),
+        },
+    });
+    assert_eq!(
+        app.sessions.current.sandbox, "off (no-sandbox)",
+        "the status reply carries the host's real sandbox label"
+    );
+}
+
+/// A status reply without a sandbox label leaves the placeholder alone.
+#[test]
+fn test_status_keeps_sandbox_label() {
+    let mut app = composition::app();
+    app.sessions.current.sandbox = "mac-seatbelt".into();
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(8),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot::default()),
+        },
+    });
+    assert_eq!(
+        app.sessions.current.sandbox, "mac-seatbelt",
+        "a status reply without a sandbox label leaves the placeholder alone"
     );
 }
 

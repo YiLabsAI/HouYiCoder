@@ -5,6 +5,7 @@ use houyicoder_protocol::envelope::ClientFrame;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::FrontendRequest;
 use houyicoder_protocol::frontend::memory::ToggleState;
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::llm::EffortLevel;
 
 use super::*;
@@ -60,6 +61,24 @@ fn test_config_tab_has_knobs() {
         !s.contains("breaker:"),
         "a closed breaker gets no row of its own: {s}"
     );
+}
+
+/// A host status reply renders its sandbox label in the Config tab.
+#[test]
+fn test_status_reply_renders_sandbox() {
+    let mut app = working_app();
+    app.sessions.current.sandbox = "mac-seatbelt".into();
+    app.handle_agent_message(SessionMessage::Response {
+        request: RequestId(7),
+        response: ServerResponse::Status {
+            snapshot: Box::new(StatusSnapshot {
+                sandbox: Some("off (no-sandbox)".into()),
+                ..Default::default()
+            }),
+        },
+    });
+    let s = config_text(&app);
+    assert!(s.contains("off (no-sandbox)"), "sandbox label: {s}");
 }
 
 /// The Config tab renders the toggle state from the snapshot, so a snap

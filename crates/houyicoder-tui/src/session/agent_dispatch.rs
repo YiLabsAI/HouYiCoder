@@ -22,6 +22,7 @@ use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::SessionId as FrontendSessionId;
 use houyicoder_protocol::frontend::compact::CompactReply;
 use houyicoder_protocol::frontend::context::ContextBreakdown;
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::lsp::LspServerStatusView;
 use houyicoder_protocol::mcp::McpServerStatusView;
 
@@ -314,16 +315,7 @@ impl App {
             ServerResponse::Ack => {
                 self.sessions.current.shell.complete(request);
             }
-            ServerResponse::Status { snapshot } => {
-                // Cache the snapshot for the status bar + /status pane. NOTE:
-                // rename's reply rides this variant (a racing /status is swallowed).
-                // Sync the terminal tab title (OSC 0/2) on change only (not
-                // unconditionally every status update).
-                let status = &mut self.sessions.current.capabilities.status;
-                sync_terminal_title(&snapshot, &mut self.ui.last_title);
-                status.record_snapshot(*snapshot);
-                self.sessions.current.todos.set_replaying_history(false);
-            }
+            ServerResponse::Status { snapshot } => self.apply_status_snapshot(*snapshot),
             ServerResponse::Trajectory { entries, redundant } => {
                 self.system_line(render_trajectory_wire(&entries, &redundant));
             }
@@ -423,6 +415,19 @@ impl App {
         if let Some(receipt) = self.ui.lsp_pane.apply_status(request, servers) {
             self.system_line(receipt.line());
         }
+    }
+
+    /// Cache the snapshot for the status bar and status pane. Rename's reply
+    /// rides this variant, so a racing status request is swallowed. Sync the
+    /// terminal tab title on change only, not on every status update.
+    fn apply_status_snapshot(&mut self, snapshot: StatusSnapshot) {
+        if let Some(label) = snapshot.sandbox.as_deref() {
+            self.sessions.current.sandbox = label.to_string();
+        }
+        let status = &mut self.sessions.current.capabilities.status;
+        sync_terminal_title(&snapshot, &mut self.ui.last_title);
+        status.record_snapshot(snapshot);
+        self.sessions.current.todos.set_replaying_history(false);
     }
 
     /// Route a per-request protocol error: the active run's own error

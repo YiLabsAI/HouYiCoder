@@ -1,5 +1,6 @@
 //! Status snapshot assembly and session rename.
 
+use houyicoder_api::sandbox::FenceStatus;
 use houyicoder_protocol::envelope::{RequestId, ResponsePayload};
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::SessionId;
@@ -11,7 +12,7 @@ use crate::protocol_adapter as pa;
 use houyicoder_context::DescriptorUpdate;
 use houyicoder_context::NameSource;
 use houyicoder_context::session_intent::display_title;
-use houyicoder_protocol::frontend::status::StatusSnapshot;
+use houyicoder_protocol::frontend::status::{SANDBOX_LABEL_NO_SANDBOX, StatusSnapshot};
 use houyicoder_provider::ProviderFacts;
 
 impl Server {
@@ -144,6 +145,18 @@ impl Server {
             snapshot.descriptor = Some(pa::map_session_descriptor(&descriptor));
         }
         snapshot.version = env!("CARGO_PKG_VERSION").to_string();
+        let sandbox = self
+            .runner
+            .sandbox_session()
+            .or_else(|| self.sandbox_session.clone());
+        snapshot.sandbox = match sandbox {
+            Some(session) if matches!(session.fence_status(), FenceStatus::Enforced) => {
+                Some(session.backend_label().to_string())
+            }
+            Some(_) => Some(SANDBOX_LABEL_NO_SANDBOX.to_string()),
+            None if houyicoder_sandbox::is_unfenced() => Some(SANDBOX_LABEL_NO_SANDBOX.to_string()),
+            None => None,
+        };
         // The facts the provider was built from, carried here rather than
         // re-resolved: a resolver that reads only the environment returns a
         // different endpoint whenever the settings file pins one, so /status

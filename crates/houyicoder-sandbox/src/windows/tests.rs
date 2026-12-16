@@ -112,3 +112,10 @@ fn test_unfenced_reports_not_enforced() {
     assert!(matches!(session.fence_status(), FenceStatus::NotEnforced));
     crate::set_unfenced(false);
 }
+
+#[cfg(target_os = "windows")]
+#[test]
+fn test_windows_backend_label() {
+    let session = WindowsJobSession::new().expect("session");
+    assert_eq!(session.backend_label(), "windows-job");
+}
