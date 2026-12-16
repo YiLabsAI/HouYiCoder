@@ -289,7 +289,6 @@ fn test_ctrl_o_fallthrough() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(3_000),
             reasoning: Some("pondered the task".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),

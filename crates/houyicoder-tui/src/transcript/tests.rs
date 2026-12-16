@@ -122,9 +122,9 @@ fn test_frames_map_to_transcript() {
         tool_result("c1", serde_json::json!({"stdout": "file.txt"})),
     ];
     let lines = transcript_from_frames(&frames, 0..frames.len(), false);
-    // Four frame lines plus the turn's summary row, which the fold
-    // derives from the same frames and places where the turn ended.
-    assert_eq!(lines.len(), 5);
+    // Four frame lines, and no receipt row because the short turn neither
+    // reasoned nor measured its work.
+    assert_eq!(lines.len(), 4);
     assert!(matches!(lines[0], TranscriptLine::User(ref s) if s == "hi"));
     assert!(matches!(
         lines[1],
@@ -815,7 +815,6 @@ fn interrupted_notice(text: &str) -> [TranscriptFrame; 2] {
 struct RowFacts {
     ms: Option<u64>,
     reasoning: Option<String>,
-    tool_summary: Option<String>,
     turn_ms: Option<u64>,
     turn_id: RowId,
 }
@@ -825,14 +824,12 @@ fn thought_row(lines: &[TranscriptLine]) -> Option<RowFacts> {
         TranscriptLine::ThoughtFor {
             ms,
             reasoning,
-            tool_summary,
             turn_ms,
             turn_id,
             ..
         } => Some(RowFacts {
             ms: *ms,
             reasoning: reasoning.clone(),
-            tool_summary: tool_summary.clone(),
             turn_ms: *turn_ms,
             turn_id: turn_id.clone(),
         }),
@@ -919,55 +916,61 @@ fn test_turn_row_folds_reasoning() {
 }
 
 #[test]
-fn test_turn_row_counts_tools() {
-    // The summary counts the turn's own calls, grouped by tool with the
-    // most-used first. A call from the turn before stays out.
+fn test_tool_turn_no_row() {
+    // A short turn that only called tools has no thought and no long work to
+    // report; the call cards above already carry its activity.
     let frames = vec![
-        tool_call("c0", "bash", Value::Null),
         user_msg("go"),
         tool_call("c1", "bash", Value::Null),
         tool_call("c2", "grep", Value::Null),
     ];
     let lines = transcript_from_frames(&frames, 0..frames.len(), false);
-    let row = thought_row(&lines).expect("a row for the turn");
-    assert_eq!(
-        row.tool_summary.as_deref(),
-        Some("ran 2 tools (1 bash, 1 grep)")
-    );
+    assert!(thought_row(&lines).is_none(), "got {lines:?}");
 }
 
 #[test]
-fn test_turn_row_one_kind() {
-    // One kind of tool reads as its own count: the breakdown paren would only
-    // repeat the total it sits behind, so "ran 3 bash", never "ran 3 tools
-    // (3 bash)".
+fn test_long_work_turn_row() {
+    // A long turn without reasoning still gets a receipt naming its work.
     let frames = vec![
         user_msg("go"),
         tool_call("c1", "bash", Value::Null),
-        tool_call("c2", "bash", Value::Null),
-        tool_call("c3", "bash", Value::Null),
+        run_completed_with(Some(45_000), None, Some(1_700_000_000_000)),
     ];
     let lines = transcript_from_frames(&frames, 0..frames.len(), false);
-    let row = thought_row(&lines).expect("a row for the turn");
-    assert_eq!(row.tool_summary.as_deref(), Some("ran 3 bash"));
+    let row = thought_row(&lines).expect("a row for the long turn");
+    assert_eq!(row.ms, None);
+    assert_eq!(row.reasoning, None);
+    assert_eq!(row.turn_ms, Some(45_000));
 }
 
 #[test]
-fn test_turn_row_two_kinds() {
-    // Two kinds keep the breakdown even when one kind dominates: the count of
-    // the other kind has nowhere else to show.
+fn test_long_thought_turn_row() {
+    // A long turn with reasoning carries both the thought span and the work.
     let frames = vec![
         user_msg("go"),
-        tool_call("c1", "bash", Value::Null),
-        tool_call("c2", "bash", Value::Null),
-        tool_call("c3", "read", Value::Null),
+        thought("weighing"),
+        run_completed_with(Some(34_000), Some(5_000), Some(1_700_000_000_000)),
     ];
     let lines = transcript_from_frames(&frames, 0..frames.len(), false);
-    let row = thought_row(&lines).expect("a row for the turn");
-    assert_eq!(
-        row.tool_summary.as_deref(),
-        Some("ran 3 tools (2 bash, 1 read)")
-    );
+    let row = thought_row(&lines).expect("a row for the long turn");
+    assert_eq!(row.ms, Some(5_000));
+    assert_eq!(row.turn_ms, Some(34_000));
+    assert_eq!(row.reasoning.as_deref(), Some("weighing"));
+}
+
+#[test]
+fn test_short_thought_turn_row() {
+    // A short turn with reasoning keeps the thought-only receipt.
+    let frames = vec![
+        user_msg("go"),
+        thought("weighing"),
+        run_completed_with(Some(4_000), Some(4_000), Some(1_700_000_000_000)),
+    ];
+    let lines = transcript_from_frames(&frames, 0..frames.len(), false);
+    let row = thought_row(&lines).expect("a row for the thought turn");
+    assert_eq!(row.ms, Some(4_000));
+    assert_eq!(row.turn_ms, Some(4_000));
+    assert_eq!(row.reasoning.as_deref(), Some("weighing"));
 }
 
 #[test]
@@ -1094,7 +1097,6 @@ fn test_record_spans_mid_turn() {
         "the record still carries its work"
     );
     assert_eq!(row.reasoning.as_deref(), Some("first half second half"));
-    assert_eq!(row.tool_summary.as_deref(), Some("ran 1 bash"));
     assert_eq!(row.turn_id, RowId::local(6));
 }
 
@@ -1160,14 +1162,12 @@ fn thought_rows(lines: &[TranscriptLine]) -> Vec<RowFacts> {
             TranscriptLine::ThoughtFor {
                 ms,
                 reasoning,
-                tool_summary,
                 turn_ms,
                 turn_id,
                 ..
             } => Some(RowFacts {
                 ms: *ms,
                 reasoning: reasoning.clone(),
-                tool_summary: tool_summary.clone(),
                 turn_ms: *turn_ms,
                 turn_id: turn_id.clone(),
             }),
@@ -1212,11 +1212,6 @@ fn test_notice_opens_idle_turn() {
         Some("synthesizing"),
         "the woken turn carries its reasoning"
     );
-    assert_eq!(
-        woke.tool_summary.as_deref(),
-        Some("ran 1 read"),
-        "the woken turn carries its tool summary"
-    );
 }
 
 /// A window cut inside a turn a notification woke derives the same row the
@@ -1246,10 +1241,6 @@ fn test_notice_turn_window_matches() {
     );
     assert_eq!(tail_row.ms, woke.ms, "the duration agrees");
     assert_eq!(tail_row.reasoning, woke.reasoning, "the reasoning agrees");
-    assert_eq!(
-        tail_row.tool_summary, woke.tool_summary,
-        "the tool summary agrees"
-    );
 }
 
 /// A notification is not a turn boundary by itself. The turn a notification
@@ -1414,7 +1405,6 @@ fn test_window_record_only() {
     let lines = transcript_from_frames(&frames, 3..4, false);
     let row = thought_row(&lines).expect("a row for the turn the record ends");
     assert_eq!(row.reasoning.as_deref(), Some("half "));
-    assert_eq!(row.tool_summary.as_deref(), Some("ran 1 bash"));
     assert_eq!(row.ms, None);
     assert_eq!(row.turn_ms, Some(5_000));
     assert_eq!(row.turn_id, RowId::local(3));
@@ -1454,7 +1444,6 @@ fn test_drained_turn_closes() {
     assert_eq!(row.turn_id, RowId::local(4), "the record names the row");
     assert_eq!(row.ms, None);
     assert_eq!(row.turn_ms, Some(2_000));
-    assert_eq!(row.tool_summary.as_deref(), Some("ran 1 bash"));
     assert_eq!(
         row.reasoning.as_deref(),
         Some("(11 characters of this turn's reasoning are earlier in the transcript)\nrest")

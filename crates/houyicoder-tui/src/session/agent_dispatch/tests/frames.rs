@@ -815,7 +815,6 @@ fn test_thought_keep_affordance() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(42_000),
             reasoning: Some("a train of thought that expands inline".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),

@@ -4,25 +4,18 @@
 //! window other than the one holding the turn's earlier facts: the log a read
 //! is handed may open past the frame that opened the turn, and the frames
 //! between may have been drained. The state here is what survives that
-//! boundary — identities, counts, and totals, and never a frame's text — so
+//! boundary — identities, reasoning size, and flags, and never a frame's text — so
 //! a window can finish a turn it did not open. The one thing here that a
 //! frame supplied is a tool name or call id, and each is kept only below a
 //! length bound, so nothing here grows with what a frame said.
 
 use crate::row_id::RowId;
 
-/// How many tools a turn's summary lists individually. Past the bound the rest
-/// fold into one bucket, because this state has to stay the same size however
-/// many distinct tools a turn called: a turn that outruns the bound reports
-/// its remainder as a single count while the total stays exact.
-const NAMED_TOOLS: usize = 8;
-
 /// The longest tool name the state keeps. A tool name reaches the fold from a
 /// frame, and what a frame carries is not this state's to size: a name past
-/// this length is counted without being kept, so the count stays exact and the
-/// row that would name it reads as a call the state cannot name. The bound is
-/// generous rather than tight because a provider declares the name and nothing
-/// bounds what it declares.
+/// this length is not kept, so the call is still closed without a name. The
+/// bound is generous rather than tight because a provider declares the name
+/// and nothing bounds what it declares.
 const MAX_TOOL_NAME: usize = 128;
 
 /// The longest call id the state keeps. Same reasoning as the tool name: the
@@ -30,48 +23,6 @@ const MAX_TOOL_NAME: usize = 128;
 /// in the state rather than sizing the state, and the result that answers it
 /// still renders a row.
 const MAX_CALL_ID: usize = 128;
-
-/// Tool calls counted by tool: the named tools with their counts, and one
-/// bucket for every tool past the bound. The bucket keeps the total honest
-/// when the names no longer fit, whether a name did not fit because the turn
-/// called more tools than the state names or because the name itself is longer
-/// than the state keeps.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ToolCounts {
-    named: Vec<(String, u32)>,
-    other: u32,
-}
-
-impl ToolCounts {
-    /// Count one call of this tool.
-    pub(super) fn add(&mut self, tool: &str) {
-        if let Some(slot) = self.named.iter_mut().find(|(name, _)| name == tool) {
-            slot.1 += 1;
-            return;
-        }
-        if self.named.len() < NAMED_TOOLS && tool.len() <= MAX_TOOL_NAME {
-            self.named.push((tool.to_string(), 1));
-        } else {
-            self.other += 1;
-        }
-    }
-
-    /// The named tools, each with its count.
-    pub(super) fn named(&self) -> &[(String, u32)] {
-        &self.named
-    }
-
-    /// Calls of tools past the named bound.
-    pub(super) fn other(&self) -> u32 {
-        self.other
-    }
-
-    /// Drop every count, for a new turn.
-    pub(super) fn clear(&mut self) {
-        self.named.clear();
-        self.other = 0;
-    }
-}
 
 /// How many calls a turn may hold unanswered at once. The bound caps the state,
 /// not the turn: a turn that leaves more calls unanswered than this reports the
@@ -154,9 +105,10 @@ pub struct TurnCheckpoint {
     /// than kept, so a window holding none of that text can still report how
     /// much of it left.
     pub(super) reasoning_chars: u64,
-    pub(super) tool_counts: ToolCounts,
-    /// Tool calls the turn made, the total the named counts add up to.
-    pub(super) calls: u32,
+    /// Whether the turn called any agent tool. Older records without finish
+    /// times use this to decide whether their whole work time can stand in
+    /// for the thinking time of a pure answer.
+    pub(super) had_tool_calls: bool,
     /// Calls the turn made whose result has not arrived.
     pub(super) pending_calls: PendingCalls,
     /// Identity of the frame that decides how the message this window ends on
@@ -193,8 +145,7 @@ impl TurnCheckpoint {
         self.opened_at = Some(at.clone());
         self.newest_fact = Some(at);
         self.reasoning_chars = 0;
-        self.tool_counts.clear();
-        self.calls = 0;
+        self.had_tool_calls = false;
         self.pending_calls.clear();
     }
 
@@ -203,8 +154,7 @@ impl TurnCheckpoint {
         self.opened_at = None;
         self.newest_fact = None;
         self.reasoning_chars = 0;
-        self.tool_counts.clear();
-        self.calls = 0;
+        self.had_tool_calls = false;
         self.pending_calls.clear();
     }
 

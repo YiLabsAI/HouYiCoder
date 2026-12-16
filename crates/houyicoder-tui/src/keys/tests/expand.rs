@@ -30,7 +30,6 @@ fn test_ctrl_o_expands_latest() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(19_000),
             reasoning: Some("a long train of reasoning".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -234,7 +233,6 @@ fn test_ctrl_o_follows_cursor() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(19_000),
             reasoning: Some("a long train of reasoning".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -304,7 +302,6 @@ fn test_result_expands_at_cursor() {
         TranscriptLine::ThoughtFor {
             ms: Some(9_000),
             reasoning: Some("a train of reasoning".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -367,7 +364,6 @@ fn test_tail_beats_checklist() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(9_000),
             reasoning: Some("a train of reasoning".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -505,7 +501,6 @@ fn test_ctrl_o_skips_whole() {
         TranscriptLine::ThoughtFor {
             ms: Some(2_000),
             reasoning: Some("a long train of reasoning".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),

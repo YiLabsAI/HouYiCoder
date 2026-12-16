@@ -1,6 +1,6 @@
 //! Engine-to-protocol boundary adapter. Pure mapping from engine types to
-//! protocol types — no I/O, no state — so the server loop stays decoupled
-//! from serialization.
+//! protocol types, with no I/O; the one piece of state is the entry mapper
+//! that reconstructs a turn's reasoning total across older log records.
 
 mod acp_permission;
 pub(crate) mod agents;
@@ -8,6 +8,7 @@ pub(crate) mod cas_usage;
 pub(crate) mod checkpoint_view;
 pub(crate) mod compaction;
 mod context_notes;
+mod entry_notifications;
 pub(crate) mod hooks;
 pub(crate) mod memory_view;
 mod permission_rule;
@@ -17,6 +18,8 @@ pub(crate) mod skills;
 mod tool_meta;
 mod trajectory_row;
 pub(crate) mod worktree_view;
+pub use entry_notifications::EntryNotificationMapper;
+use entry_notifications::run_completed_notification;
 use trajectory_row::{event_name, hex_short};
 
 use houyicoder_core::agent::RunOutcome as EngineOutcome;
@@ -619,14 +622,7 @@ pub fn map_acpx_notification(kind: &SessionEvent) -> Option<AcpxNotification> {
             reasoning_ms,
             completed_at_ms,
             ..
-        } => AcpxNotification::new(
-            ContextRunCompleted,
-            serde_json::json!({
-                "ms": ms,
-                "reasoningMs": reasoning_ms,
-                "completedAtMs": completed_at_ms,
-            }),
-        ),
+        } => run_completed_notification(*ms, *reasoning_ms, *completed_at_ms),
         SessionEvent::PermissionDecision {
             call_id,
             tool,

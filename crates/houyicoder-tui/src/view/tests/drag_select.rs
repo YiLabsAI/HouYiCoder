@@ -509,7 +509,6 @@ fn test_click_thoughtfor_expands_one() {
         TranscriptLine::ThoughtFor {
             ms: Some(2_000),
             reasoning: Some(r1.clone()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -519,7 +518,6 @@ fn test_click_thoughtfor_expands_one() {
         TranscriptLine::ThoughtFor {
             ms: Some(5_000),
             reasoning: Some(r2.clone()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t2".into(),
@@ -586,7 +584,6 @@ fn test_click_thoughtfor_none_reasoning() {
         TranscriptLine::ThoughtFor {
             ms: Some(3_000),
             reasoning: None,
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -597,7 +594,6 @@ fn test_click_thoughtfor_none_reasoning() {
         TranscriptLine::ThoughtFor {
             ms: Some(5_000),
             reasoning: Some("real reasoning for turn two".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t2".into(),
@@ -656,7 +652,6 @@ fn test_click_thought_no_duration() {
         TranscriptLine::ThoughtFor {
             ms: None,
             reasoning: Some("a turn whose duration was never measured".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -664,7 +659,6 @@ fn test_click_thought_no_duration() {
         TranscriptLine::ThoughtFor {
             ms: Some(4_000),
             reasoning: None,
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t2".into(),
@@ -747,7 +741,6 @@ fn test_click_thoughtfor_scrolled_off() {
         TranscriptLine::ThoughtFor {
             ms: Some(2_000),
             reasoning: Some("off-screen reasoning turn one".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -762,7 +755,6 @@ fn test_click_thoughtfor_scrolled_off() {
     transcript.push(TranscriptLine::ThoughtFor {
         ms: Some(5_000),
         reasoning: Some("visible reasoning turn two".into()),
-        tool_summary: None,
         turn_ms: None,
         completed_at_ms: None,
         turn_id: "t2".into(),
@@ -825,7 +817,6 @@ fn test_same_reason_thoughts_independent() {
         TranscriptLine::ThoughtFor {
             ms: Some(2_000),
             reasoning: Some(shared.clone()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -835,7 +826,6 @@ fn test_same_reason_thoughts_independent() {
         TranscriptLine::ThoughtFor {
             ms: Some(5_000),
             reasoning: Some(shared.clone()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t2".into(),

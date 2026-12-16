@@ -18,7 +18,9 @@ use crate::consent::disclose_directory_grants;
 use crate::diagnostics::handle;
 use crate::lifecycle::LifecycleError;
 use crate::lifecycle::{LifecycleState, PendingPermission, PendingTurn};
-use crate::protocol_adapter::{build_approval_request, parse_approval_decision};
+use crate::protocol_adapter::{
+    EntryNotificationMapper, build_approval_request, parse_approval_decision,
+};
 use crate::server::recap::RecapSession;
 use crate::server::turn_loop::OnClose;
 use crate::server::{EventSequencer, FrameCarrier, Server};
@@ -51,6 +53,7 @@ impl Server {
             runner,
             session,
             event_sequencer,
+            entry_notifications: EntryNotificationMapper::default(),
             replay_after: None,
             next_req_id: 0,
             gate,

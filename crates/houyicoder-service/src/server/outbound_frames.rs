@@ -1,7 +1,7 @@
 //! The outbound frame path of one server connection: durable events mapped
 //! to sequenced frames, responses, and protocol errors sent to the client.
 
-use crate::protocol_adapter::{map_acpx_notification, map_session_update};
+use crate::protocol_adapter::{EntryNotificationMapper, map_session_update};
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::session::TrajectoryPages;
 use houyicoder_api::session::TrajectoryPosition;
@@ -34,12 +34,15 @@ const OVERSIZED_EVENT_NOTICE: &str =
 const DURABLE_BATCH_RECORDS: usize = 2048;
 
 impl Server {
-    fn map_turn_event(event: &SessionLogEntry) -> EntryPayloads {
+    fn map_turn_event(
+        mapper: &mut EntryNotificationMapper,
+        event: &SessionLogEntry,
+    ) -> EntryPayloads {
         let mut payloads = Vec::with_capacity(3);
         if let Some(update) = map_session_update(&event.event) {
             payloads.push(FrontendEvent::SessionUpdate { update });
         }
-        if let Some(notification) = map_acpx_notification(&event.event) {
+        if let Some(notification) = mapper.map_entry(event) {
             payloads.push(FrontendEvent::Acpx { notification });
         }
         if let SessionEvent::MidTurnInput {
@@ -74,10 +77,12 @@ impl Server {
         let runner = self.runner.clone();
         let session = self.session;
         let sequencer = self.event_sequencer.clone();
+        let mapper = &mut self.entry_notifications;
         loop {
             let loader = runner.clone();
+            let mapper = &mut *mapper;
             let (frames, walk_finished) = sequencer.sequence_available(move |from| {
-                Self::load_entries(loader.store().as_ref(), session, from)
+                Self::load_entries(loader.store().as_ref(), session, from, mapper)
             });
             for frame in frames {
                 Self::send_event_frame(io, frame).await?;
@@ -106,10 +111,12 @@ impl Server {
             None => Self::replay_start_for_attach(runner.store().as_ref(), session),
         };
         let mut plan = sequencer.begin_replay(self.replay_after, replay_start);
+        let mapper = &mut self.entry_notifications;
         loop {
             let loader = runner.clone();
+            let mapper = &mut *mapper;
             let (frames, complete) = sequencer.next_replay_batch(&mut plan, move |from| {
-                Self::load_entries(loader.store().as_ref(), session, from)
+                Self::load_entries(loader.store().as_ref(), session, from, mapper)
             });
             for frame in frames {
                 Self::send_event_frame(io, frame).await?;
@@ -148,6 +155,7 @@ impl Server {
         store: &dyn SessionLog,
         session: SessionId,
         from: TrajectoryPosition,
+        mapper: &mut EntryNotificationMapper,
     ) -> DurableBatch {
         let mut pages = TrajectoryPages::new(store, session, from);
         let mut entries = Vec::new();
@@ -170,7 +178,9 @@ impl Server {
                 }
                 Some(Ok(page)) => {
                     next = page.next;
-                    entries.extend(page.events.iter().map(Self::map_turn_event));
+                    for event in &page.events {
+                        entries.push(Self::map_turn_event(mapper, event));
+                    }
                     if entries.len() >= DURABLE_BATCH_RECORDS {
                         break;
                     }
@@ -226,11 +236,12 @@ impl Server {
         };
         let events = self.runner.store().replay(sid).await.unwrap_or_default();
         let mut frames = Vec::with_capacity(events.len());
+        let mut mapper = EntryNotificationMapper::default();
         for event in &events {
             if let Some(update) = map_session_update(&event.event) {
                 frames.push(ChildTranscriptFrame::Session(update));
             }
-            if let Some(notification) = map_acpx_notification(&event.event) {
+            if let Some(notification) = mapper.map_entry(event) {
                 frames.push(ChildTranscriptFrame::Acpx(notification));
             }
         }

@@ -1,13 +1,15 @@
-//! The reasoning row for a ThoughtFor line and the optional expanded text
-//! under it. The row's label fits the pane while keeping its toggle hint.
+//! The receipt row for a ThoughtFor line and the expanded reasoning rows
+//! under it. The receipt stays on one row at every width, dropping its finish
+//! time and working-time segments before it falls back to a safe truncation.
 
-use crate::records::TranscriptLine;
+use crate::records::{DONE_SEGMENT, TranscriptLine, WORKED_SEGMENT};
 use crate::rows::row_set::{Row, RowSet};
 use crate::selection::TAG_SYSTEM;
 use crate::state::App;
 use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::fit_line_with_suffix;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use unicode_width::UnicodeWidthStr;
 
 /// Emit the reasoning row for a ThoughtFor line and, when the reasoning is
 /// expanded, its text below. Inside a delegation the row is shown but not
@@ -35,10 +37,36 @@ pub(super) fn push_thought_rows(
     };
     let base = line.thought_row_text(None).unwrap_or_default();
     let prefix = format!("{} ", detect_glyph_set().notice_marker());
-    let body = base.strip_prefix(&prefix).unwrap_or(base.as_str());
+    let mut body = base
+        .strip_prefix(&prefix)
+        .unwrap_or(base.as_str())
+        .to_string();
     let suffix = hint.map(ToggleHint::suffix).unwrap_or("");
-    let row_text = fit_line_with_suffix(&prefix, body, suffix, width);
-    let completion = line.completion_row_text();
+    if width > 0 {
+        let fits = |body: &str| {
+            UnicodeWidthStr::width(prefix.as_str())
+                + UnicodeWidthStr::width(body)
+                + UnicodeWidthStr::width(suffix)
+                <= width as usize
+        };
+        if !fits(&body) {
+            let stripped = body
+                .split_once(DONE_SEGMENT)
+                .map(|(head, _)| head.to_string());
+            if let Some(head) = stripped {
+                body = head;
+            }
+        }
+        if !fits(&body) {
+            let stripped = body
+                .split_once(WORKED_SEGMENT)
+                .map(|(head, _)| head.to_string());
+            if let Some(head) = stripped {
+                body = head;
+            }
+        }
+    }
+    let row_text = fit_line_with_suffix(&prefix, &body, suffix, width);
     // The handle is the row's toggle identity: it is published exactly when
     // the row offers a toggle, so a click consults the row the draw produced
     // instead of re-deriving the row's shape from its text.
@@ -48,12 +76,6 @@ pub(super) fn push_thought_rows(
             .group(grp_key.clone())
             .turn_id(handle),
     );
-    // The completion row sits directly under the row it completes, before any
-    // expanded reasoning: it is a system line with no toggle of its own, so
-    // Ctrl+O still targets the thought row above it.
-    if let Some(completion) = completion {
-        sink.push(Row::new(TAG_SYSTEM, completion).group(grp_key.clone()));
-    }
     if let Some(r) = reasoning
         && expanded
     {

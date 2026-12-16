@@ -10,8 +10,7 @@ use std::time::Instant;
 use super::AcpServer;
 use crate::acp::transport::SessionTransport;
 use crate::protocol_adapter::{
-    map_acpx_notification, map_notice, map_session_update, map_stream_event, map_tool_progress,
-    tool_title,
+    map_notice, map_session_update, map_stream_event, map_tool_progress, tool_title,
 };
 use crate::turn_events::{TurnEventSubscriber, TurnStreamEvent};
 use houyicoder_api::agent_event::{ResponseStreamEvent, ToolExecutionEvent, UserNoticeEvent};
@@ -299,6 +298,7 @@ impl AcpServer {
         io: &mut SessionTransport,
         ev: &SessionLogEntry,
     ) -> Result<(), ProtocolError> {
+        let notification = self.entry_notifications.map_entry(ev);
         if matches!(ev.event, SessionEvent::UserInput { .. }) {
             return Ok(());
         }
@@ -335,7 +335,7 @@ impl AcpServer {
         // client that negotiated acpx gets them after the standard record.
         // One that did not is not sent a frame it cannot decode.
         if self.client_acpx
-            && let Some(notification) = map_acpx_notification(&ev.event)
+            && let Some(notification) = notification
         {
             self.send_typed(io, &notification).await?;
         }

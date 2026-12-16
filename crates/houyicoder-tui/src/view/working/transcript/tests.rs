@@ -21,6 +21,7 @@ use crate::records::{
 };
 use crate::rows::row_set::{PreRendered, RowSet};
 use crate::scroll::ScrollAnchor;
+use crate::state::App;
 use crate::test_harness::{connect_session, render_buffer, render_text, working_app};
 use crate::transcript::frame::TranscriptFrame;
 use crate::view::SUCCESS_GREEN;
@@ -696,8 +697,93 @@ fn test_diff_row_expanded_subagent() {
         "rendered buffer contains the subagent diff row"
     );
 }
-/// A long turn renders its completion line in the buffer, directly under the
-/// thought row, and the row above keeps the expand affordance.
+fn receipt_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<String> {
+    let mut sink = RowSet::default();
+    assert!(push_line_rows(line, None, width, app, &mut sink));
+    sink.rows().iter().map(|row| row.1.to_string()).collect()
+}
+
+/// A receipt row sheds whole trailing segments before truncation, and keeps
+/// exactly one rendered row at every width.
+#[test]
+fn test_receipt_sheds_segments() {
+    let app = working_app();
+    let line = TranscriptLine::ThoughtFor {
+        ms: Some(5_000),
+        reasoning: Some("weighing".into()),
+        turn_ms: Some(34_000),
+        completed_at_ms: Some(1_700_000_000_000),
+        turn_id: "t1".into(),
+    };
+    let full = receipt_rows(&app, &line, 80);
+    assert_eq!(full.len(), 1);
+    assert!(full[0].contains("done "), "full row: {:?}", full[0]);
+    let no_done = receipt_rows(&app, &line, 54);
+    assert_eq!(no_done.len(), 1);
+    assert!(no_done[0].contains("worked for 34s"), "{:?}", no_done[0]);
+    assert!(!no_done[0].contains("done "), "{:?}", no_done[0]);
+    assert!(no_done[0].contains("ctrl+o to expand"), "{:?}", no_done[0]);
+    let thought_only = receipt_rows(&app, &line, 44);
+    assert_eq!(thought_only.len(), 1);
+    assert!(
+        thought_only[0].contains("Thought for 5s"),
+        "{:?}",
+        thought_only[0]
+    );
+    assert!(
+        !thought_only[0].contains("worked for"),
+        "{:?}",
+        thought_only[0]
+    );
+    assert!(
+        thought_only[0].contains("ctrl+o to expand"),
+        "{:?}",
+        thought_only[0]
+    );
+    let no_suffix = receipt_rows(&app, &line, 28);
+    assert_eq!(no_suffix.len(), 1);
+    assert!(
+        no_suffix[0].contains("Thought for 5s"),
+        "{:?}",
+        no_suffix[0]
+    );
+    assert!(
+        !no_suffix[0].contains("ctrl+o to expand"),
+        "{:?}",
+        no_suffix[0]
+    );
+    let truncated = receipt_rows(&app, &line, 10);
+    assert_eq!(truncated.len(), 1);
+    assert!(
+        UnicodeWidthStr::width(truncated[0].as_str()) <= 10,
+        "narrow row fits: {:?}",
+        truncated[0]
+    );
+}
+
+/// A work-only receipt sheds its finish time first and keeps the work phrase.
+#[test]
+fn test_work_row_keeps_work() {
+    let app = working_app();
+    let line = TranscriptLine::ThoughtFor {
+        ms: None,
+        reasoning: None,
+        turn_ms: Some(45_000),
+        completed_at_ms: Some(1_700_000_000_000),
+        turn_id: "t1".into(),
+    };
+    let wide = receipt_rows(&app, &line, 80);
+    assert_eq!(wide.len(), 1);
+    assert!(wide[0].contains("Worked for 45s"), "{:?}", wide[0]);
+    assert!(wide[0].contains("done "), "{:?}", wide[0]);
+    let narrow = receipt_rows(&app, &line, 20);
+    assert_eq!(narrow.len(), 1);
+    assert!(narrow[0].contains("Worked for 45s"), "{:?}", narrow[0]);
+    assert!(!narrow[0].contains("done "), "{:?}", narrow[0]);
+}
+
+/// A long turn renders one receipt row carrying thought, work, and finish
+/// time in that order, with the expand suffix on the same row.
 #[test]
 fn test_long_turn_renders_milestone() {
     let mut app = working_app();
@@ -707,7 +793,6 @@ fn test_long_turn_renders_milestone() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(33_000),
             reasoning: Some("weighing the change".into()),
-            tool_summary: Some("ran 4 tools".into()),
             turn_ms: Some(2_650_000),
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -716,12 +801,14 @@ fn test_long_turn_renders_milestone() {
     let thought = text
         .find("Thought for 33s")
         .unwrap_or_else(|| panic!("the thought row renders: {text}"));
-    let milestone = text
-        .find("Worked for 44m 10s")
-        .unwrap_or_else(|| panic!("the milestone renders: {text}"));
+    let work = text
+        .find("worked for 44m 10s")
+        .unwrap_or_else(|| panic!("the work renders on the same row: {text}"));
+    assert!(thought < work, "the work follows its thought label: {text}");
     assert!(
-        thought < milestone,
-        "the milestone sits under its thought row: {text}"
+        text.lines()
+            .any(|line| line.contains("Thought for 33s") && line.contains("ctrl+o to expand")),
+        "the receipt keeps its expand suffix: {text}"
     );
 }
 
@@ -740,7 +827,6 @@ fn split_corpus() -> Vec<TranscriptLine> {
         TranscriptLine::ThoughtFor {
             ms: Some(800),
             reasoning: Some("first turn work".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),
@@ -752,7 +838,6 @@ fn split_corpus() -> Vec<TranscriptLine> {
         TranscriptLine::ThoughtFor {
             ms: Some(1_200),
             reasoning: Some("checked the split".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t2".into(),

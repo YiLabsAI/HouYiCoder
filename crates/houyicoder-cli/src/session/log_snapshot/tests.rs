@@ -15,6 +15,7 @@ use houyicoder_context::{
     session_class::{INDEX_FILE, LOG_FILE},
 };
 use houyicoder_memory::{LocalFileBackend, SyncPolicy};
+use houyicoder_platform::clock::clock_label;
 use houyicoder_protocol::envelope::{DurableEventId, EventSeq};
 use houyicoder_session::SessionStore;
 use houyicoder_tui::records::TranscriptLine;
@@ -40,6 +41,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::runtime::Runtime;
+
+mod receipt;
 
 fn ev(event: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {
@@ -181,7 +184,8 @@ fn test_named_frames_slot_sequence() {
             },
         ),
     ];
-    let (_frames, names) = SessionLogSnapshot::named_frames(events.iter());
+    let mut mapper = EntryNotificationMapper::default();
+    let (_frames, names) = SessionLogSnapshot::named_frames(events.iter(), &mut mapper);
     let entry = |id: EventId, slot: u8| RowId::Durable {
         event: DurableEventId(id.to_string()),
         slot,

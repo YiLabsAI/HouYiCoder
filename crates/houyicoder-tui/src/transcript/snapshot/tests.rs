@@ -443,7 +443,6 @@ fn test_flat_count_matches_render() {
             ms: Some(3_000),
             turn_id: "t1".into(),
             reasoning: Some(long_reason),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
         },

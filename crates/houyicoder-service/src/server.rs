@@ -27,7 +27,7 @@ use tokio::sync::Notify;
 
 use crate::composition::SessionHost;
 use crate::composition::background_tasks::BackgroundTasks;
-use crate::protocol_adapter::{map_run_error, map_run_result};
+use crate::protocol_adapter::{EntryNotificationMapper, map_run_error, map_run_result};
 use houyicoder_provider::ProviderFacts;
 
 use houyicoder_context::SessionId;
@@ -129,6 +129,7 @@ pub struct Server {
     runner: Arc<Runner>,
     session: SessionId,
     event_sequencer: EventSequencer,
+    entry_notifications: EntryNotificationMapper,
     replay_after: Option<EventSeq>,
     next_req_id: u64,
     gate: Arc<dyn houyicoder_permission::ModeGate>,
@@ -185,6 +186,7 @@ impl Server {
             runner,
             session,
             event_sequencer,
+            entry_notifications: EntryNotificationMapper::default(),
             replay_after: None,
             next_req_id: 0,
             gate,

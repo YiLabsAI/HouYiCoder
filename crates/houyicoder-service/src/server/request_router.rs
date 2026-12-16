@@ -551,6 +551,7 @@ impl Server {
         self.runner.clear_input_queue();
         self.runner.clear_notifications();
         self.event_sequencer.reset_sequencer();
+        self.entry_notifications.reset();
         self.send_response(io, req_id, ResponsePayload::Ack).await
     }
 

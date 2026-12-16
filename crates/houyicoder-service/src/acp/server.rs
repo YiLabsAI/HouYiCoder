@@ -31,7 +31,7 @@ use crate::acp::transport::InboundFrame;
 use crate::acp::transport::SessionTransport;
 use crate::consent::{ConsentPolicy, DelegatedAskReceiver};
 use crate::lifecycle::{CLOSE_DRAIN_BUDGET, complete_on_disconnect};
-use crate::protocol_adapter::{map_run_error, map_run_result};
+use crate::protocol_adapter::{EntryNotificationMapper, map_run_error, map_run_result};
 use crate::turn_events::TurnEventSubscriber;
 use futures::future::Either;
 use houyicoder_api::session::TrajectoryPosition;
@@ -84,6 +84,9 @@ pub struct AcpServer {
     /// before it was sent. An absolute ordinal of the session's own history,
     /// so it survives the log state dropping its oldest rows.
     pushed_through: TrajectoryPosition,
+    /// Maps durable entries to acpx notifications while carrying the pending
+    /// reasoning total across a turn's timing records.
+    entry_notifications: EntryNotificationMapper,
     /// The run's live events, when the composition root subscribed this
     /// connection to them. None when the runner has no stream installed; the
     /// serve loop sends only the durable events then.
@@ -175,6 +178,7 @@ impl AcpServer {
             bus: None,
             child_perm_rx: Arc::new(DelegatedAskReceiver::default()),
             pushed_through: TrajectoryPosition::start(),
+            entry_notifications: EntryNotificationMapper::default(),
             events: None,
             progress: ToolProgressThrottle::new(),
             streamed_text: AtomicBool::new(false),

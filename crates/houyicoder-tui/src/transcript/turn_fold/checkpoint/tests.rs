@@ -1,6 +1,6 @@
-//! The state a window hands on holds what a turn's summary needs and nothing
-//! whose size a frame decides: the tests here hold it to that ceiling, for the
-//! names at their bounds and for the ones past them.
+//! The state a window hands on holds what a turn's pending calls need and
+//! nothing whose size a frame decides: the tests here hold it to that ceiling,
+//! for the names at their bounds and for the ones past them.
 
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::session_update::{
@@ -8,14 +8,13 @@ use houyicoder_protocol::frontend::session_update::{
 };
 
 use super::super::{RowNames, TurnFold};
-use super::{MAX_CALL_ID, MAX_TOOL_NAME, NAMED_TOOLS, PENDING_CALLS, TurnCheckpoint};
+use super::{MAX_CALL_ID, MAX_TOOL_NAME, PENDING_CALLS, TurnCheckpoint};
 use crate::transcript::frame::TranscriptFrame;
 
-/// The most the state holds of what a frame carried: the names it keeps, which
-/// are the tool names and call ids a frame supplied. The identities it holds
-/// are the host's own stamps, so they are not part of this ceiling.
-const CARRIED_CEILING: usize =
-    NAMED_TOOLS * MAX_TOOL_NAME + PENDING_CALLS * (MAX_CALL_ID + MAX_TOOL_NAME);
+/// The most the state holds of what a frame carried: the tool names and call
+/// ids of the pending calls. Those ids come from the host, so they are not
+/// part of this ceiling.
+const CARRIED_CEILING: usize = PENDING_CALLS * (MAX_CALL_ID + MAX_TOOL_NAME);
 
 /// A string of exactly this length, distinct per index, standing in for a tool
 /// name or a call id a frame supplies.
@@ -60,26 +59,22 @@ fn state_of(frames: &[TranscriptFrame]) -> TurnCheckpoint {
 
 /// The bytes the state holds of what a frame carried.
 fn carried_bytes(state: &TurnCheckpoint) -> usize {
-    let names: usize = state.tool_counts.named().iter().map(|(n, _)| n.len()).sum();
-    let calls: usize = state
+    state
         .pending_calls
         .calls
         .iter()
         .map(|(id, tool)| id.len() + tool.len())
-        .sum();
-    names + calls
+        .sum()
 }
 
 #[test]
 fn test_checkpoint_size_stays_bounded() {
     let mut frames = vec![user_msg("go")];
     for at in 0..PENDING_CALLS {
-        let tool = if at < NAMED_TOOLS {
-            sized("t", MAX_TOOL_NAME, at)
-        } else {
-            sized("u", MAX_TOOL_NAME, at)
-        };
-        frames.push(tool_call(&sized("c", MAX_CALL_ID, at), &tool));
+        frames.push(tool_call(
+            &sized("c", MAX_CALL_ID, at),
+            &sized("t", MAX_TOOL_NAME, at),
+        ));
     }
     let state = state_of(&frames);
     assert_eq!(
@@ -87,28 +82,18 @@ fn test_checkpoint_size_stays_bounded() {
         PENDING_CALLS,
         "every call within the bound is kept"
     );
-    assert_eq!(
-        state.tool_counts.named().len(),
-        NAMED_TOOLS,
-        "the state names as many tools as it will name"
-    );
-    assert_eq!(state.calls, PENDING_CALLS as u32, "the total stays exact");
-    assert_eq!(
-        state.tool_counts.other(),
-        (PENDING_CALLS - NAMED_TOOLS) as u32,
-        "the tools past the named bound count without being named"
+    assert!(
+        state.had_tool_calls,
+        "the turn records that it called an agent tool"
     );
     assert_eq!(
         carried_bytes(&state),
         CARRIED_CEILING,
         "a turn that fills every bound holds exactly the ceiling"
     );
-    // The bounds as the state declares them, written out: the composition
-    // above follows a changed bound silently, so the absolute number is what
-    // makes growing one a decision rather than a side effect.
     assert_eq!(
-        CARRIED_CEILING, 9_216,
-        "the ceiling is the two bounds filled"
+        CARRIED_CEILING, 8_192,
+        "the ceiling is the pending call bound filled"
     );
 }
 
@@ -124,18 +109,12 @@ fn test_checkpoint_rejects_long_names() {
     ];
     let state = state_of(&frames);
     assert!(
-        state.tool_counts.named().is_empty(),
-        "a name longer than the state keeps is not kept"
-    );
-    assert_eq!(
-        state.tool_counts.other(),
-        1,
-        "the call still counts toward the turn"
-    );
-    assert_eq!(state.calls, 1, "the call still counts toward the summary");
-    assert!(
         state.pending_calls.tool("c1").is_none(),
         "the call is not kept, so a window that reads on cannot name it"
+    );
+    assert!(
+        state.had_tool_calls,
+        "the call still marks the turn as one that called an agent tool"
     );
     assert_eq!(
         state.reasoning_chars, 200_000,
@@ -146,25 +125,23 @@ fn test_checkpoint_rejects_long_names() {
 
 #[test]
 fn test_checkpoint_rejects_long_id() {
-    // The tool name here is short enough to be named and kept, so an unkept
-    // call can only be the id's doing.
+    // The tool name here is short enough to be kept, so an unkept call can
+    // only be the id's doing.
     let long_id = sized("c", 5_000, 0);
     let frames = vec![user_msg("go"), tool_call(&long_id, "read")];
     let state = state_of(&frames);
-    assert_eq!(
-        state.tool_counts.named(),
-        [("read".to_string(), 1)],
-        "the tool is named even though the call is not kept"
-    );
-    assert_eq!(state.calls, 1, "the call still counts toward the summary");
     assert!(
         state.pending_calls.tool(&long_id).is_none(),
         "an id past the bound leaves the call unkept"
     );
+    assert!(
+        state.had_tool_calls,
+        "the call still marks the turn as one that called an agent tool"
+    );
     assert_eq!(
         carried_bytes(&state),
-        "read".len(),
-        "the id is not held; only the short tool name is"
+        0,
+        "the long id and its unkept call are not held"
     );
 }
 
@@ -180,10 +157,9 @@ fn test_checkpoint_limits_pending_calls() {
         PENDING_CALLS,
         "the state keeps as many calls as it keeps"
     );
-    assert_eq!(
-        state.calls,
-        (PENDING_CALLS + 1) as u32,
-        "the call past the bound still counts toward the summary"
+    assert!(
+        state.had_tool_calls,
+        "calls past the bound still mark the turn as one that called an agent tool"
     );
     assert!(
         state

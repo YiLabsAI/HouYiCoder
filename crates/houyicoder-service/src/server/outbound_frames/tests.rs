@@ -29,6 +29,11 @@ fn entry(event: SessionEvent) -> SessionLogEntry {
     }
 }
 
+fn map_event(event: SessionEvent) -> EntryPayloads {
+    let mut mapper = EntryNotificationMapper::default();
+    Server::map_turn_event(&mut mapper, &entry(event))
+}
+
 /// The method of the first mark frame in the event, or None when the event
 /// carries no mark at all. The mark does not always sit second: a frame that
 /// accompanies a message follows it, while one that stands alone leads.
@@ -41,10 +46,10 @@ fn mark_method(frames: &[FrontendEvent]) -> Option<AcpxMethod> {
 
 #[test]
 fn test_mid_turn_input_marked() {
-    let mapped = Server::map_turn_event(&entry(SessionEvent::MidTurnInput {
+    let mapped = map_event(SessionEvent::MidTurnInput {
         text: "steer here".into(),
         pending_input_id: None,
-    }));
+    });
     let frames = &mapped.payloads;
     assert!(
         matches!(frames.first(), Some(FrontendEvent::SessionUpdate { .. })),
@@ -59,14 +64,14 @@ fn test_mid_turn_input_marked() {
 
 #[test]
 fn test_child_notice_marked() {
-    let mapped = Server::map_turn_event(&entry(SessionEvent::NotificationInjected {
+    let mapped = map_event(SessionEvent::NotificationInjected {
         child_session_id: "child-1".into(),
         turn: 1,
         order: 0,
         topic: "done".into(),
         summary: "found it".into(),
         capture: None,
-    }));
+    });
     assert_eq!(
         mark_method(&mapped.payloads),
         Some(AcpxMethod::ContextChildCompleted),
@@ -88,9 +93,9 @@ fn test_interrupt_notice_marked() {
     // The notice a regenerate leaves behind belongs to the turn it interrupts.
     // Read as a message that opens a turn, it ends the running turn and starts
     // another, so one turn's work renders as two summary rows.
-    let mapped = Server::map_turn_event(&entry(SessionEvent::TurnAborted {
+    let mapped = map_event(SessionEvent::TurnAborted {
         reason: "interrupted by user".into(),
-    }));
+    });
     let frames = &mapped.payloads;
     assert!(
         matches!(frames.first(), Some(FrontendEvent::SessionUpdate { .. })),
@@ -105,7 +110,7 @@ fn test_interrupt_notice_marked() {
 
 #[test]
 fn test_prompt_unmarked() {
-    let mapped = Server::map_turn_event(&entry(SessionEvent::UserInput { text: "go".into() }));
+    let mapped = map_event(SessionEvent::UserInput { text: "go".into() });
     let frames = &mapped.payloads;
     assert_eq!(frames.len(), 1, "a prompt carries no mark: {frames:?}");
     assert!(matches!(frames[0], FrontendEvent::SessionUpdate { .. }));
@@ -117,7 +122,8 @@ fn test_entry_payloads_carry_identity() {
     // in transport form, so a reconnect that reshuffles sequence numbers
     // still lands on the same durable rows.
     let entry = entry(SessionEvent::UserInput { text: "go".into() });
-    let mapped = Server::map_turn_event(&entry);
+    let mut mapper = EntryNotificationMapper::default();
+    let mapped = Server::map_turn_event(&mut mapper, &entry);
     assert_eq!(mapped.event_id.0, entry.id.to_string());
 }
 
@@ -206,9 +212,10 @@ async fn test_history_walk_batches_capped() {
     let mut read: Vec<String> = Vec::new();
     let mut rounds = 0;
     let mut finished = false;
+    let mut mapper = EntryNotificationMapper::default();
     while rounds < 16 {
         rounds += 1;
-        let batch = Server::load_entries(log, session, from);
+        let batch = Server::load_entries(log, session, from, &mut mapper);
         if !batch.walk_finished {
             assert!(
                 batch.entries.len() >= DURABLE_BATCH_RECORDS,

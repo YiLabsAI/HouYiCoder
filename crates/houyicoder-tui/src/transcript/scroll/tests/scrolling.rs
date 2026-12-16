@@ -171,7 +171,6 @@ fn test_thinking_expand_pins() {
     app.push_transcript_line(TranscriptLine::ThoughtFor {
         ms: Some(19_000),
         reasoning: Some("a long train of reasoning".into()),
-        tool_summary: None,
         turn_ms: None,
         completed_at_ms: None,
         turn_id: "t1".into(),

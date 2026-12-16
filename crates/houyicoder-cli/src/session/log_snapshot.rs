@@ -8,8 +8,8 @@
 //! one row in every read, whatever window it started from.
 //!
 //! The mappings are the service layer's map_session_update and
-//! map_acpx_notification, the same two the live push uses. A local copy would
-//! drift, as one already did when it left out the interruption notice.
+//! EntryNotificationMapper, the same two the live push uses. A local copy
+//! would drift, as one already did when it left out the interruption notice.
 //!
 //! Run state is what the two paths cannot share: this one reads a log written
 //! by another process, so a turn that no record closes stays open here.
@@ -27,7 +27,9 @@ use houyicoder_api::session::SessionLog;
 use houyicoder_context::SessionId;
 use houyicoder_context::{ContextError, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::envelope::DurableEventId;
-use houyicoder_service::protocol_adapter::{map_acpx_notification, map_session_update};
+use houyicoder_service::protocol_adapter::{
+    EntryNotificationMapper, map_acpx_notification, map_session_update,
+};
 use houyicoder_tui::row_id::RowId;
 use houyicoder_tui::transcript::rows::NamedRows;
 use houyicoder_tui::transcript::snapshot::{
@@ -64,8 +66,8 @@ impl SessionLogSnapshot {
         Self { history }
     }
 
-    /// Map a durable event to the frames the fold reads, through the same two
-    /// functions the live push uses: the session/update stream and the acpx
+    /// Map a durable event to the frames the fold reads, for the boundary
+    /// probe only: the session/update stream and the stateless acpx
     /// notifications it has no variant for. Both are needed — a run completion
     /// record arrives as a notification, and it is what tells the fold where a
     /// turn ended.
@@ -86,12 +88,17 @@ impl SessionLogSnapshot {
     /// cannot drift apart.
     fn named_frames<'a>(
         events: impl IntoIterator<Item = &'a SessionLogEntry>,
+        mapper: &mut EntryNotificationMapper,
     ) -> (Vec<TranscriptFrame>, Vec<RowId>) {
         let mut frames = Vec::new();
         let mut names = Vec::new();
         for event in events {
             let id = DurableEventId(event.id.to_string());
-            for frame in Self::frames_of(&event.event).into_iter().flatten() {
+            let mapped = [
+                map_session_update(&event.event).map(TranscriptFrame::Session),
+                mapper.map_entry(event).map(TranscriptFrame::Acpx),
+            ];
+            for frame in mapped.into_iter().flatten() {
                 // Both functions yield log categories, so every frame here
                 // comes from the entry and the position argument is never
                 // read: no frontend-raised frame reaches this loop.
@@ -108,7 +115,8 @@ impl SessionLogSnapshot {
     /// record for is left open: the snapshot never claims a turn ended that
     /// the log does not record as ended.
     fn render_named<'a>(events: impl IntoIterator<Item = &'a SessionLogEntry>) -> NamedRows {
-        let (frames, names) = Self::named_frames(events);
+        let mut mapper = EntryNotificationMapper::default();
+        let (frames, names) = Self::named_frames(events, &mut mapper);
         transcript_from_named_frames(&frames, &names, 0..frames.len(), true, None).0
     }
 
@@ -136,10 +144,12 @@ impl SessionLogSnapshot {
         } else {
             Vec::new()
         };
-        let (mut frames, mut names) = Self::named_frames(ahead.iter().map(|e| &e.entry));
+        let mut mapper = EntryNotificationMapper::default();
+        let (mut frames, mut names) =
+            Self::named_frames(ahead.iter().map(|e| &e.entry), &mut mapper);
         let start = frames.len();
         let (window_frames, window_names) =
-            Self::named_frames(window.events.iter().map(|e| &e.entry));
+            Self::named_frames(window.events.iter().map(|e| &e.entry), &mut mapper);
         frames.extend(window_frames);
         names.extend(window_names);
         let rows = transcript_from_named_frames(&frames, &names, start..frames.len(), true, None).0;

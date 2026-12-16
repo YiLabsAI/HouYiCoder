@@ -63,7 +63,6 @@ fn test_ctrl_o_tail_first() {
         .push(TranscriptLine::ThoughtFor {
             ms: Some(9_000),
             reasoning: Some("a train of reasoning".into()),
-            tool_summary: None,
             turn_ms: None,
             completed_at_ms: None,
             turn_id: "t1".into(),

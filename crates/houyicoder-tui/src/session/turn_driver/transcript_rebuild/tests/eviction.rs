@@ -477,29 +477,20 @@ fn test_drain_keeps_turn_summary() {
         app.transcript().frame_window_start()
     );
     app.rebuild_transcript();
-    let (reasoning, tools) = app
+    let reasoning = app
         .transcript()
         .lines()
         .iter()
         .find_map(|line| match line {
-            TranscriptLine::ThoughtFor {
-                reasoning,
-                tool_summary,
-                ..
-            } => Some((reasoning.clone(), tool_summary.clone())),
+            TranscriptLine::ThoughtFor { reasoning, .. } => Some(reasoning.clone()),
             _ => None,
         })
-        .expect("the drained turn keeps its summary row");
+        .expect("the drained turn keeps its receipt row");
     assert!(
         reasoning
             .as_deref()
             .is_some_and(|text| text.contains("300 characters")),
-        "the summary counts the reasoning the drain took: {reasoning:?}"
-    );
-    assert_eq!(
-        tools.as_deref(),
-        Some("ran 1 bash"),
-        "the summary counts the call the drain took"
+        "the receipt keeps the reasoning the drain took: {reasoning:?}"
     );
 }
 

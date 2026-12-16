@@ -536,6 +536,251 @@ fn test_run_completed_maps_unmeasured() {
     );
 }
 
+/// Older completion records omit the reasoning total and finish time; the
+/// mapper rebuilds both from the turn's step timings and the entry timestamp
+/// while steering inside the turn leaves the earlier sum intact.
+#[test]
+fn test_entry_mapper_backfills_legacy() {
+    let entry = |ts, event| SessionLogEntry {
+        id: EventId::new(),
+        session: SessionId::new(),
+        ts,
+        prev_hash: None,
+        event,
+    };
+    let step = |number, reasoning_ms| {
+        entry(
+            0,
+            SessionEvent::ModelStepTiming {
+                turn: 1,
+                step: number,
+                total_ms: 1000,
+                ttft_ms: Some(200),
+                decode_ms: Some(800),
+                reasoning_ms: Some(reasoning_ms),
+                response_ms: None,
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
+            },
+        )
+    };
+    let mut mapper = EntryNotificationMapper::default();
+    assert!(
+        mapper
+            .map_entry(&entry(0, SessionEvent::UserInput { text: "go".into() }))
+            .is_none()
+    );
+    assert!(mapper.map_entry(&step(1, 2000)).is_none());
+    let steer = entry(
+        0,
+        SessionEvent::MidTurnInput {
+            text: "more".into(),
+            pending_input_id: None,
+        },
+    );
+    assert!(mapper.map_entry(&steer).is_some());
+    assert!(mapper.map_entry(&step(2, 3000)).is_none());
+    let done = entry(
+        1_700_000_000_000,
+        SessionEvent::RunCompleted {
+            ms: Some(34_000),
+            outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
+        },
+    );
+    let notification = mapper.map_entry(&done).expect("the record maps");
+    assert_eq!(notification.params["reasoningMs"], 5000);
+    assert_eq!(notification.params["completedAtMs"], 1_700_000_000_000u64);
+}
+
+/// A new prompt clears any unfinished timing left from the previous turn, so
+/// an interrupted step cannot be counted into the next turn's reasoning total.
+#[test]
+fn test_entry_mapper_resets() {
+    let entry = |event| SessionLogEntry {
+        id: EventId::new(),
+        session: SessionId::new(),
+        ts: 0,
+        prev_hash: None,
+        event,
+    };
+    let mut mapper = EntryNotificationMapper::default();
+    assert!(
+        mapper
+            .map_entry(&entry(SessionEvent::UserInput {
+                text: "first".into()
+            }))
+            .is_none()
+    );
+    let stale = entry(SessionEvent::ModelStepTiming {
+        turn: 1,
+        step: 1,
+        total_ms: 500,
+        ttft_ms: None,
+        decode_ms: None,
+        reasoning_ms: Some(9000),
+        response_ms: None,
+        prepare_ms: None,
+        headers_ms: None,
+        request_bytes: None,
+    });
+    assert!(mapper.map_entry(&stale).is_none());
+    assert!(
+        mapper
+            .map_entry(&entry(SessionEvent::UserInput {
+                text: "next".into()
+            }))
+            .is_none()
+    );
+    let fresh = entry(SessionEvent::ModelStepTiming {
+        turn: 2,
+        step: 1,
+        total_ms: 500,
+        ttft_ms: None,
+        decode_ms: None,
+        reasoning_ms: Some(700),
+        response_ms: None,
+        prepare_ms: None,
+        headers_ms: None,
+        request_bytes: None,
+    });
+    assert!(mapper.map_entry(&fresh).is_none());
+    let done = entry(SessionEvent::RunCompleted {
+        ms: Some(1200),
+        outcome: None,
+        reasoning_ms: None,
+        completed_at_ms: None,
+    });
+    let notification = mapper.map_entry(&done).expect("the record maps");
+    assert_eq!(
+        notification.params["reasoningMs"], 700,
+        "the interrupted turn's timing must not leak into the next turn"
+    );
+}
+
+/// A completion record that already carries the figures keeps them rather
+/// than replacing them with the mapper's derived values.
+#[test]
+fn test_mapper_keeps_reported() {
+    let entry = |event| SessionLogEntry {
+        id: EventId::new(),
+        session: SessionId::new(),
+        ts: 1_700_000_000_000,
+        prev_hash: None,
+        event,
+    };
+    let mut mapper = EntryNotificationMapper::default();
+    let done = entry(SessionEvent::RunCompleted {
+        ms: Some(900),
+        outcome: None,
+        reasoning_ms: Some(250),
+        completed_at_ms: Some(1_700_000_000_900),
+    });
+    let notification = mapper.map_entry(&done).expect("the record maps");
+    assert_eq!(notification.params["reasoningMs"], 250);
+    assert_eq!(notification.params["completedAtMs"], 1_700_000_000_900u64);
+}
+
+/// A walk that opens in the middle of a turn has not seen the turn's opening,
+/// so it never reports the steps it did read as the turn's reasoning total,
+/// and it trusts the next turn once a completion record marked the boundary.
+#[test]
+fn test_entry_mapper_cold_start() {
+    let entry = |ts, event| SessionLogEntry {
+        id: EventId::new(),
+        session: SessionId::new(),
+        ts,
+        prev_hash: None,
+        event,
+    };
+    let step = |number, reasoning_ms| {
+        entry(
+            0,
+            SessionEvent::ModelStepTiming {
+                turn: 1,
+                step: number,
+                total_ms: 1000,
+                ttft_ms: None,
+                decode_ms: None,
+                reasoning_ms: Some(reasoning_ms),
+                response_ms: None,
+                prepare_ms: None,
+                headers_ms: None,
+                request_bytes: None,
+            },
+        )
+    };
+    let mut mapper = EntryNotificationMapper::default();
+    assert!(mapper.map_entry(&step(1, 3000)).is_none());
+    let done = entry(
+        1_700_000_000_000,
+        SessionEvent::RunCompleted {
+            ms: Some(34_000),
+            outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
+        },
+    );
+    let notification = mapper.map_entry(&done).expect("the record maps");
+    assert!(
+        notification.params["reasoningMs"].is_null(),
+        "a partial sum is not the turn's total"
+    );
+    assert!(
+        notification.params["completedAtMs"].is_null(),
+        "no finish time is derived without a restored total"
+    );
+    assert!(mapper.map_entry(&step(2, 700)).is_none());
+    let next = entry(
+        1_700_000_001_000,
+        SessionEvent::RunCompleted {
+            ms: Some(1000),
+            outcome: None,
+            reasoning_ms: None,
+            completed_at_ms: None,
+        },
+    );
+    let notification = mapper.map_entry(&next).expect("the record maps");
+    assert_eq!(notification.params["reasoningMs"], 700);
+    assert_eq!(notification.params["completedAtMs"], 1_700_000_001_000u64);
+}
+
+/// A legacy turn with no recorded step timing stays in its old shape: the
+/// reader still labels it from the turn's whole work when no tool ran.
+#[test]
+fn test_entry_mapper_legacy_shape() {
+    let entry = |event| SessionLogEntry {
+        id: EventId::new(),
+        session: SessionId::new(),
+        ts: 1_700_000_000_000,
+        prev_hash: None,
+        event,
+    };
+    let mut mapper = EntryNotificationMapper::default();
+    assert!(
+        mapper
+            .map_entry(&entry(SessionEvent::UserInput { text: "go".into() }))
+            .is_none()
+    );
+    let done = entry(SessionEvent::RunCompleted {
+        ms: Some(9_000),
+        outcome: None,
+        reasoning_ms: None,
+        completed_at_ms: None,
+    });
+    let notification = mapper.map_entry(&done).expect("the record maps");
+    assert!(
+        notification.params["reasoningMs"].is_null(),
+        "no step timing was recorded for this turn"
+    );
+    assert!(
+        notification.params["completedAtMs"].is_null(),
+        "a derived finish time would suppress the legacy fallback"
+    );
+}
+
 #[test]
 fn test_approval_maps_acp_permission() {
     let req = ApprovalRequest::new(

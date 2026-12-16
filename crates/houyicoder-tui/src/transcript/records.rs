@@ -21,6 +21,7 @@ pub use subagent::{ChildUnseenBaseline, SubagentFinished, SubagentOutcome};
 pub(crate) use subagent::{child_activity_lines, child_agent_messages};
 
 mod thought;
+pub(crate) use thought::{DONE_SEGMENT, LONG_TURN_MS, WORKED_SEGMENT};
 
 use crate::row_id::RowId;
 use crate::scroll::TranscriptScroll;
@@ -151,32 +152,26 @@ pub enum TranscriptLine {
     /// the ThoughtFor line below the answer, expandable via
     /// Ctrl+O). search_text returns the full text so /search can find it.
     Thinking { text: String },
-    /// The per-turn "thought for" line, carrying the turn's reasoning text
-    /// so Ctrl+O can expand it inline below the answer (the
-    /// "Thought for 2s (ctrl+o to expand)" shape). reasoning is None when the
-    /// turn emitted no reasoning (no hint, no expand). The frame fold
-    /// derives this row from the turn's own frames, so the live turn and the
-    /// same turn replayed from the log render the same row.
+    /// The per-turn receipt line, carrying the turn's reasoning text so Ctrl+O
+    /// can expand it inline below the answer. reasoning is None when the turn
+    /// emitted no reasoning, so the row has no hint and no expand. The frame
+    /// fold derives this row from the turn's own frames, so the live turn and
+    /// the same turn replayed from the log render the same row.
     ThoughtFor {
         /// How long the model spent thinking: the reasoning time its steps
         /// reported, summed. Absent for a newer record whose turn streamed no
-        /// reasoning, and the row then says "Thought" with no number rather
-        /// than pass off other time as thinking. A record from before the
-        /// figure existed falls back to the turn's whole work when the turn
-        /// ran no tools, where that work is the thinking. A measured span
-        /// always prints its number, however short.
+        /// reasoning; a record from before the figure existed falls back to the
+        /// turn's whole work when the turn ran no tools and predates finish
+        /// times, where that work is the thinking. A long turn with no
+        /// reasoning keeps this None and reports its total in the same row.
         ms: Option<u64>,
         reasoning: Option<String>,
-        /// One-line tool-call summary for this turn ("ran 3 bash" for one
-        /// kind of tool, "ran 3 tools (2 bash, 1 grep)" for mixed kinds);
-        /// None when the turn ran no tools.
-        tool_summary: Option<String>,
-        /// The whole turn's working time, when the record measured it. A
-        /// long turn draws a second row from this; a turn under the
-        /// milestone threshold draws none.
+        /// The whole turn's working time, when the record measured it. A long
+        /// turn includes it in the receipt row with its finish time.
         turn_ms: Option<u64>,
-        /// When the turn ended, in Unix epoch milliseconds, so the milestone
-        /// row can name the clock time it finished. None in older records.
+        /// When the turn ended, in Unix epoch milliseconds, so a long turn's
+        /// receipt can name the clock time it finished. None in older logs
+        /// whose host did not backfill the entry timestamp.
         completed_at_ms: Option<u64>,
         /// Identity of THIS turn's row: the log entry that ended the turn when
         /// the frames carry one, else the absolute frame position that ended

@@ -17,7 +17,6 @@
 
 mod checkpoint;
 
-use std::cmp::Reverse;
 use std::mem::take;
 use std::ops::Range;
 
@@ -30,7 +29,7 @@ use super::SequencedFrame;
 use super::call_rows::tool_renders_chip;
 use super::frame::TranscriptFrame;
 use super::frame::payload::chunk_text;
-use crate::records::TranscriptLine;
+use crate::records::{LONG_TURN_MS, TranscriptLine};
 use crate::row_id::RowId;
 
 pub use checkpoint::TurnCheckpoint;
@@ -535,16 +534,15 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
             }
             TranscriptFrame::Session(SessionUpdate::ToolCall(call)) => {
                 // Every call's name is kept for the window that renders its
-                // result; only the calls that draw a row of their own count
-                // toward the turn's summary.
+                // result; a call that draws its own row marks the turn as one
+                // that called an agent tool.
                 self.state
                     .pending_calls
                     .add(&call.tool_call_id.0, &call.title);
                 // A command the user ran is not work the turn did, so it
-                // never counts toward the summary of what the agent ran.
+                // never marks the turn as one that called an agent tool.
                 if tool_renders_chip(&call.title) && !is_user_shell_call_id(&call.tool_call_id.0) {
-                    self.state.tool_counts.add(&call.title);
-                    self.state.calls += 1;
+                    self.state.had_tool_calls = true;
                 }
             }
             _ => {}
@@ -570,7 +568,6 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
             .state
             .reasoning_chars
             .saturating_sub(text.chars().count() as u64);
-        let tool_summary = self.tool_summary();
         // The label spans the model's reasoning time. A record from before
         // that figure existed falls back to the turn's whole work when no
         // tool ran, because for a pure answer that work is the thinking. A
@@ -579,18 +576,19 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
         let label_ms = match done.reasoning_ms {
             Some(ms) => Some(ms),
             None if done.completed_at_ms.is_some() => None,
-            None if tool_summary.is_none() => done.worked_ms,
+            None if !self.state.had_tool_calls => done.worked_ms,
             None => None,
         };
+        let reasoning = reasoning_body(earlier, text);
+        let long_turn = done.worked_ms.is_some_and(|ms| ms >= LONG_TURN_MS);
         self.state.close();
-        if text.is_empty() && earlier == 0 && tool_summary.is_none() {
+        if reasoning.is_none() && label_ms.is_none() && !long_turn {
             return None;
         }
         Some((
             TranscriptLine::ThoughtFor {
                 ms: label_ms,
-                reasoning: reasoning_body(earlier, text),
-                tool_summary,
+                reasoning,
                 turn_ms: done.worked_ms,
                 completed_at_ms: done.completed_at_ms,
                 turn_id: id.clone(),
@@ -603,35 +601,6 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
     /// the walk that emits them beside the fold that names the turns.
     pub(super) fn name_at(&self, at: usize) -> RowId {
         self.names.name_at(at)
-    }
-
-    /// The one-line tool summary, grouped by tool with the most-used first.
-    /// A turn that called one tool reads as its own count; several keep the
-    /// breakdown.
-    fn tool_summary(&self) -> Option<String> {
-        if self.state.calls == 0 {
-            return None;
-        }
-        let mut named = self.state.tool_counts.named().to_vec();
-        named.sort_by_key(|(_, count)| Reverse(*count));
-        let other = self.state.tool_counts.other();
-        if other == 0
-            && let [(tool, count)] = named.as_slice()
-        {
-            return Some(format!("ran {count} {tool}"));
-        }
-        let mut parts: Vec<String> = named
-            .iter()
-            .map(|(tool, count)| format!("{count} {tool}"))
-            .collect();
-        if other > 0 {
-            parts.push(format!("{other} other"));
-        }
-        Some(format!(
-            "ran {} tools ({})",
-            self.state.calls,
-            parts.join(", ")
-        ))
     }
 }
 
