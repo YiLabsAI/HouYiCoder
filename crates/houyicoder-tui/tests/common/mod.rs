@@ -75,6 +75,10 @@ struct LaunchOptions {
     /// the config crate names it, so a journey passes that name rather than
     /// spelling it here.
     env: Vec<(String, String)>,
+    /// Clear any inherited debug fence bypass so the child runs with its real
+    /// kernel fence. A caller that cannot nest a fence inside an outer seatbelt
+    /// must skip before launching; this flag only keeps the launch path fenced.
+    requires_kernel_fence: bool,
 }
 
 impl PtySession {
@@ -106,6 +110,28 @@ impl PtySession {
         Self::launch_inner(None, None, Some(home), None)
     }
 
+    /// Run a scripted session with a caller-owned home and any inherited debug
+    /// fence bypass removed. Callers must skip when an outer seatbelt prevents
+    /// a nested fence.
+    #[cfg(target_os = "macos")]
+    pub fn launch_fenced_with_home(home: PathBuf, repo: PathBuf, script_json: &str) -> Self {
+        let sessions_dir = fresh_temp_dir("sessions");
+        Self::launch_impl(
+            Some(script_json.to_string()),
+            None,
+            Some(home),
+            Some(repo),
+            &[],
+            sessions_dir,
+            LaunchOptions {
+                rows: ROWS,
+                pretrust: true,
+                env: Vec::new(),
+                requires_kernel_fence: true,
+            },
+        )
+    }
+
     /// Launch without pre-trusting the workspace so startup trust UX can be tested.
     pub fn launch_untrusted(home: PathBuf, cwd: PathBuf) -> Self {
         let sessions_dir = fresh_temp_dir("sessions");
@@ -120,6 +146,7 @@ impl PtySession {
                 rows: ROWS,
                 pretrust: false,
                 env: Vec::new(),
+                requires_kernel_fence: false,
             },
         )
     }
@@ -127,6 +154,27 @@ impl PtySession {
     /// Run a scripted session in a caller-owned repository fixture.
     pub fn launch_in_repo_with_script(repo: PathBuf, script_json: &str) -> Self {
         Self::launch_inner(Some(script_json.to_string()), None, None, Some(repo))
+    }
+
+    /// Run a scripted session in a repository fixture with any inherited debug
+    /// fence bypass removed. Callers must skip when an outer seatbelt prevents
+    /// a nested fence.
+    pub fn launch_fenced_in_repo(repo: PathBuf, script_json: &str) -> Self {
+        let sessions_dir = fresh_temp_dir("sessions");
+        Self::launch_impl(
+            Some(script_json.to_string()),
+            None,
+            None,
+            Some(repo),
+            &[],
+            sessions_dir,
+            LaunchOptions {
+                rows: ROWS,
+                pretrust: true,
+                env: Vec::new(),
+                requires_kernel_fence: true,
+            },
+        )
     }
 
     fn launch_inner(
@@ -191,6 +239,7 @@ impl PtySession {
                 rows: ROWS,
                 pretrust: true,
                 env: env.to_vec(),
+                requires_kernel_fence: false,
             },
         )
     }
@@ -216,6 +265,7 @@ impl PtySession {
                 rows,
                 pretrust: true,
                 env: Vec::new(),
+                requires_kernel_fence: false,
             },
         )
     }
@@ -276,7 +326,9 @@ impl PtySession {
                 ms.to_string(),
             );
         }
-        if outer_seatbelt_active() {
+        if options.requires_kernel_fence {
+            cmd.env_remove("HOUYICODER_SANDBOX_NO_ENFORCE");
+        } else if outer_seatbelt_active() {
             cmd.env("HOUYICODER_SANDBOX_NO_ENFORCE", "1");
         }
         for (key, value) in &options.env {
@@ -1043,7 +1095,7 @@ pub fn pty_session_slow_scripted_home(ms: u64, script_json: &str, home: PathBuf)
 /// fence (for example when a developer runs tests from inside a sandboxed
 /// session). Scripted UI-only PTY journeys cannot nest sandbox-exec inside one
 /// and fall back to the debug-only unfenced flag when an outer fence is active.
-fn outer_seatbelt_active() -> bool {
+pub fn outer_seatbelt_active() -> bool {
     static OUTER: OnceLock<bool> = OnceLock::new();
     *OUTER.get_or_init(|| {
         if !cfg!(target_os = "macos") {
@@ -1086,6 +1138,7 @@ pub fn pty_session_scripted_rows(script_json: &str, rows: u16) -> PtySession {
         rows,
         pretrust: true,
         env: Vec::new(),
+        requires_kernel_fence: false,
     };
     pty_session_inner(PtySession::launch_impl(
         Some(script_json.to_string()),
@@ -1107,6 +1160,7 @@ pub fn pty_session_slow_scripted_rows(ms: u64, script_json: &str, rows: u16) -> 
         rows,
         pretrust: true,
         env: Vec::new(),
+        requires_kernel_fence: false,
     };
     pty_session_inner(PtySession::launch_impl(
         Some(script_json.to_string()),
@@ -1126,6 +1180,12 @@ pub fn pty_session_slow_scripted_rows(ms: u64, script_json: &str, rows: u16) -> 
 /// one commit + a workspace manifest) before launching.
 pub fn pty_session_in_repo(repo: PathBuf, script_json: &str) -> PtySession {
     pty_session_inner(PtySession::launch_in_repo_with_script(repo, script_json))
+}
+
+/// Like pty_session_in_repo, but removes any inherited debug fence bypass.
+/// Callers must skip when an outer seatbelt prevents a nested fence.
+pub fn pty_session_fenced_in_repo(repo: PathBuf, script_json: &str) -> PtySession {
+    pty_session_inner(PtySession::launch_fenced_in_repo(repo, script_json))
 }
 
 /// Like pty_session_scripted, but the child starts with extra environment, for
@@ -1154,6 +1214,13 @@ pub fn pty_session_with_home(repo: PathBuf, home: PathBuf, script_json: &str) ->
         Some(repo),
         &[],
     ))
+}
+
+/// Like pty_session_with_home, but removes any inherited debug fence bypass.
+/// Callers must skip when an outer seatbelt prevents a nested fence.
+#[cfg(target_os = "macos")]
+pub fn pty_session_fenced_with_home(repo: PathBuf, home: PathBuf, script_json: &str) -> PtySession {
+    pty_session_inner(PtySession::launch_fenced_with_home(home, repo, script_json))
 }
 
 /// Like pty_session_scripted, but the stub streams with an

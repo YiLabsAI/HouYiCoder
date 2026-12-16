@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::common::{Key, pty_session_with_home};
+use crate::common::{Key, outer_seatbelt_active, pty_session_fenced_with_home};
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::read_to_string;
@@ -107,13 +107,20 @@ fn has_words(haystack: &str, needle: &str) -> bool {
 #[test]
 #[ignore = "spawns binary + PTY + clang; macOS seatbelt only"]
 fn test_entitlement_yes_grants() {
+    if outer_seatbelt_active() {
+        eprintln!(
+            "skipping test_entitlement_yes_grants: an outer seatbelt blocks the nested kernel fence"
+        );
+        return;
+    }
     let repo = make_temp_repo(1);
     let home = make_temp_home(1);
     let Some(helper) = compile_helper(&repo) else {
         eprintln!("skipping: clang unavailable");
         return;
     };
-    let mut s = pty_session_with_home(repo.clone(), home.clone(), &entitlement_script(&helper));
+    let mut s =
+        pty_session_fenced_with_home(repo.clone(), home.clone(), &entitlement_script(&helper));
     s.send_str("run it");
     s.send_key(&Key::Enter);
     // Wait for the card title — the deny-log scan takes seconds.
@@ -187,13 +194,20 @@ fn test_entitlement_yes_grants() {
 #[test]
 #[ignore = "spawns binary + PTY + clang; macOS seatbelt only"]
 fn test_entitlement_no_declines() {
+    if outer_seatbelt_active() {
+        eprintln!(
+            "skipping test_entitlement_no_declines: an outer seatbelt blocks the nested kernel fence"
+        );
+        return;
+    }
     let repo = make_temp_repo(2);
     let home = make_temp_home(2);
     let Some(helper) = compile_helper(&repo) else {
         eprintln!("skipping: clang unavailable");
         return;
     };
-    let mut s = pty_session_with_home(repo.clone(), home.clone(), &entitlement_script(&helper));
+    let mut s =
+        pty_session_fenced_with_home(repo.clone(), home.clone(), &entitlement_script(&helper));
     s.send_str("run it");
     s.send_key(&Key::Enter);
     assert!(

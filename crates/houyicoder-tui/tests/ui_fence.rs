@@ -15,7 +15,9 @@
 
 #![allow(clippy::unwrap_in_result)]
 
-use crate::common::{Key, pty_session, pty_session_in_repo};
+use crate::common::{
+    Key, outer_seatbelt_active, pty_session, pty_session_fenced_in_repo, pty_session_in_repo,
+};
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::read_to_string;
@@ -66,6 +68,12 @@ fn make_temp_repo(slug: u64) -> PathBuf {
 #[test]
 #[ignore]
 fn test_worktree_refuses_tree_write() {
+    if outer_seatbelt_active() {
+        eprintln!(
+            "skipping test_worktree_refuses_tree_write: an outer seatbelt blocks the nested kernel fence"
+        );
+        return;
+    }
     let repo = make_temp_repo(1);
     let main_file = repo.join("main_only.txt");
     // Built with serde_json rather than format!: a path interpolated into a
@@ -79,7 +87,7 @@ fn test_worktree_refuses_tree_write() {
         [{"type":"Text","text":"done"}]
     ])
     .to_string();
-    let mut s = pty_session_in_repo(repo.clone(), &script);
+    let mut s = pty_session_fenced_in_repo(repo.clone(), &script);
     s.send_str("go");
     s.send_key(&Key::Enter);
     // enter runs, then the destructive append raises the approval card.
