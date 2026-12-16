@@ -487,7 +487,7 @@ fn build_base_tools(
     let session_log: Arc<dyn SessionLog> = store.clone();
     let catalog: Arc<dyn ResultCatalog> =
         Arc::new(SessionResultCatalog::new(Arc::clone(&session_log)));
-    tools.register(Arc::new(TodoWriteTool::new()));
+    tools.register(Arc::new(TodoWriteTool::new(Arc::clone(&session_log))));
     tools.register(Arc::new(
         ConversationSearchTool::new(session_log, Arc::clone(recall_meter))
             .with_catalog(Arc::clone(&catalog)),

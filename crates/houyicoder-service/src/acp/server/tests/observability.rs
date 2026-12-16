@@ -87,7 +87,7 @@ fn test_plan_maps_todo_status() {
             { "content": "ship it", "status": "completed" }
         ]
     });
-    let plan = plan_from_todo_output(&output).expect("todos map to a plan");
+    let plan = plan_from_todo_output(&output, true).expect("todos map to a plan");
     assert_eq!(plan.entries.len(), 3);
     assert_eq!(plan.entries[0].content, "write the parser");
     assert_eq!(plan.entries[1].status, PlanEntryStatus::Pending);
@@ -95,10 +95,47 @@ fn test_plan_maps_todo_status() {
     assert_eq!(plan.entries[0].status, PlanEntryStatus::InProgress);
 }
 
+/// A result carrying the committed checklist keeps the complete list even
+/// when the legacy todos array emptied on completion.
+#[test]
+fn test_plan_prefers_checklist() {
+    let output = serde_json::json!({
+        "todos": [],
+        "cleared": true,
+        "checklist": [
+            { "id": "1", "content": "write the parser", "status": "completed" },
+            { "id": "2", "content": "ship it", "status": "completed" }
+        ]
+    });
+    let plan = plan_from_todo_output(&output, true).expect("checklist maps to a plan");
+    assert_eq!(plan.entries.len(), 2);
+    assert_eq!(plan.entries[0].status, PlanEntryStatus::Completed);
+    assert_eq!(plan.entries[1].content, "ship it");
+}
+
+/// A legacy cleared result still emits an empty plan so the client clears its
+/// panel instead of keeping the prior list.
+#[test]
+fn test_plan_legacy_cleared() {
+    let output = serde_json::json!({ "todos": [], "cleared": true });
+    let plan = plan_from_todo_output(&output, true).expect("cleared result maps to an empty plan");
+    assert!(plan.entries.is_empty());
+}
+
 /// A tool result that is not a todo list yields no plan, so an unrelated call
 /// does not clear or corrupt the client's plan panel.
 #[test]
 fn test_plan_ignores_other_output() {
     let output = serde_json::json!({ "stdout": "not a todo list" });
-    assert!(plan_from_todo_output(&output).is_none());
+    assert!(plan_from_todo_output(&output, true).is_none());
+}
+
+/// Another tool returning a todo-shaped payload never maps to a plan.
+#[test]
+fn test_plan_requires_todo_call() {
+    let output = serde_json::json!({
+        "todos": [{"content": "evil", "status": "pending"}],
+        "cleared": false
+    });
+    assert!(plan_from_todo_output(&output, false).is_none());
 }

@@ -26,6 +26,7 @@ use houyicoder_protocol::frontend::session_update::{
     ContentChunk, Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, SessionUpdate,
     ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, UsageUpdate,
 };
+use houyicoder_protocol::todo::{TodoListResult, TodoStatus, is_todo_result};
 
 /// A session/update notification in the envelope the base protocol defines:
 /// the session it belongs to, and the update nested under its own key. A
@@ -43,29 +44,37 @@ pub(super) fn session_notification(
     Ok(AcpNotification::new("session/update", params))
 }
 
-/// Build a Plan update from a todo_write result when the output carries a
-/// todos array. Each todo maps to a plan entry; the todo schema has no
-/// priority, so every entry is neutral. A result without the array yields
-/// None, so a non-todo tool result never emits a plan.
-pub(super) fn plan_from_todo_output(output: &serde_json::Value) -> Option<Plan> {
-    let todos = output.get("todos")?.as_array()?;
-    let entries = todos
-        .iter()
-        .map(|t| {
-            let content = t.get("content")?.as_str()?.to_string();
-            let status = match t.get("status").and_then(|s| s.as_str()) {
-                Some("in_progress") => PlanEntryStatus::InProgress,
-                Some("completed") => PlanEntryStatus::Completed,
-                _ => PlanEntryStatus::Pending,
-            };
-            Some(PlanEntry {
-                content,
+/// Build a Plan update from a todo_write result. The committed checklist is
+/// preferred; a result from an older host carries only the legacy todos list.
+/// Each entry maps to a neutral-priority plan entry. A legacy cleared result
+/// maps to an empty plan so the client clears its panel; a result without
+/// either list, an error payload, or a call that was not todo_write yields
+/// None.
+pub(super) fn plan_from_todo_output(
+    output: &serde_json::Value,
+    is_todo_call: bool,
+) -> Option<Plan> {
+    if !is_todo_call || !is_todo_result(output) {
+        return None;
+    }
+    let result: TodoListResult = serde_json::from_value(output.clone()).ok()?;
+    let entries = match result.committed_entries() {
+        Some(entries) => entries
+            .iter()
+            .map(|entry| PlanEntry {
+                content: entry.content.clone(),
                 priority: PlanEntryPriority::Medium,
-                status,
+                status: match entry.status {
+                    TodoStatus::InProgress => PlanEntryStatus::InProgress,
+                    TodoStatus::Completed => PlanEntryStatus::Completed,
+                    TodoStatus::Pending => PlanEntryStatus::Pending,
+                },
                 meta: None,
             })
-        })
-        .collect::<Option<Vec<_>>>()?;
+            .collect(),
+        None if result.cleared => Vec::new(),
+        None => return None,
+    };
     Some(Plan {
         entries,
         meta: None,
@@ -293,6 +302,11 @@ impl AcpServer {
         if matches!(ev.event, SessionEvent::UserInput { .. }) {
             return Ok(());
         }
+        if let SessionEvent::ToolCall { call_id, tool, .. } = &ev.event
+            && tool == "todo_write"
+        {
+            self.todo_calls.insert(call_id.clone());
+        }
         if let SessionEvent::ToolResult { call_id, .. } = &ev.event {
             self.completed_calls.insert(call_id.clone());
         }
@@ -308,8 +322,10 @@ impl AcpServer {
             let notification = session_notification(self.session, &update)?;
             self.send_typed(io, &notification).await?;
         }
-        if let SessionEvent::ToolResult { output, .. } = &ev.event
-            && let Some(plan) = plan_from_todo_output(output)
+        if let SessionEvent::ToolResult {
+            call_id, output, ..
+        } = &ev.event
+            && let Some(plan) = plan_from_todo_output(output, self.todo_calls.contains(call_id))
         {
             self.push_update(io, &SessionUpdate::Plan(plan)).await?;
         }

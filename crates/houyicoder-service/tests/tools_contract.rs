@@ -30,7 +30,7 @@ fn stub_runner() -> (Arc<Runner>, SessionId) {
     let mut tools = ToolRegistry::new();
     // The checklist tool needs no sandbox, so it registers in a plain
     // server-contract test without a seatbelt.
-    tools.register(Arc::new(TodoWriteTool::new()));
+    tools.register(Arc::new(TodoWriteTool::new(store.clone())));
     let runner = Runner::new(
         store,
         provider,

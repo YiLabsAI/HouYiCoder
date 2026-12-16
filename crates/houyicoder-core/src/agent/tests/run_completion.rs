@@ -631,7 +631,9 @@ async fn test_incomplete_todos_continue() {
     };
 
     let mut tools = ToolRegistry::new();
-    tools.register(Arc::new(TodoWriteTool::new()));
+    let todo_log: Arc<dyn SessionLog> =
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    tools.register(Arc::new(TodoWriteTool::new(todo_log)));
     let runner = runner_with(
         Arc::new(FakeProvider::new(vec![resp1, resp2, resp3, resp4])),
         tools,

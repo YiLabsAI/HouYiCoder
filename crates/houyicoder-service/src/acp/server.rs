@@ -103,6 +103,9 @@ pub struct AcpServer {
     /// progress snapshot that arrives after that must not overwrite the
     /// completed status with a running one.
     completed_calls: HashSet<String>,
+    /// Call ids of todo_write tool calls seen on this connection, so only
+    /// their results map to plan updates.
+    todo_calls: HashSet<String>,
     /// The model ids the client may switch to through session/set_config_option.
     /// Empty when the composition root supplied no catalog; a switch is then
     /// rejected rather than silently accepted for an unknown id.
@@ -177,6 +180,7 @@ impl AcpServer {
             streamed_text: AtomicBool::new(false),
             stream_lossy: false,
             completed_calls: HashSet::new(),
+            todo_calls: HashSet::new(),
             model_options: Vec::new(),
             cancel_requested: AtomicBool::new(false),
             active_prompt: None,
@@ -374,6 +378,7 @@ impl AcpServer {
         }
         self.stream_lossy = false;
         self.completed_calls.clear();
+        self.todo_calls.clear();
         // The engine run takes plain text plus an inline expansion: a linked
         // text file through the sandbox, or a block the client embedded. Both
         // enter under untrusted framing. A block the agent cannot turn into
