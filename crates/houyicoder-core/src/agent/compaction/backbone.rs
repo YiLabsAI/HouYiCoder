@@ -7,7 +7,7 @@
 //! Three-layer derivation (log > watermarked workspace > non-rederivable):
 //! (a) Log-rederivable (preferred, never drifts): the file-touch set is read
 //!     off edit/read/write tool calls; test results off bash tool results; the
-//!     todo snapshot off the last todo_write call. The append-only log never
+//!     todo snapshot off the newest successful todo_write result. The log never
 //!     mutates, so re-deriving from the same log yields the same backbone
 //!     (the log_rederivable_no_staleness invariant).
 //! (b) Workspace-rederivable (next-best, watermarked): the git revision + a
@@ -30,6 +30,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
+use houyicoder_protocol::todo::{TodoEntry, TodoListResult, TodoStatus, is_todo_result};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -129,9 +130,11 @@ pub struct CompactBackbone {
     pub file_touch_set: Vec<String>,
     /// Test runs detected from bash commands + their results.
     pub test_results: Vec<TestResult>,
-    /// The last todo_write snapshot re-derived from the folded span, or None
-    /// when no todo_write fired in the folded span.
+    /// The last todo_write snapshot re-derived from the log up to the last
+    /// folded event, or None when no successful todo_write fired by then.
     pub todo_snapshot: Option<Vec<TodoLine>>,
+    /// The event the todo snapshot was read from, when one is present.
+    pub todo_snapshot_event: Option<EventId>,
     /// The derivation watermark: the last folded event id (log anchor) + the
     /// workspace revision + dirty-tree hash (point-in-time, mutable source).
     pub derivation: BackboneDerivation,
@@ -162,11 +165,13 @@ pub enum TestOutcome {
     Unknown,
 }
 
-/// One todo line re-derived from the last todo_write in the folded span.
+/// One todo line re-derived from the newest successful todo_write result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TodoLine {
+    pub id: String,
     pub content: String,
     pub status: String,
+    pub active_form: Option<String>,
 }
 
 /// Derive the backbone from the folded (Summarized) events. A pure function of
@@ -186,7 +191,7 @@ pub fn derive_backbone(
 
     let mut file_touch_set: Vec<String> = Vec::new();
     let mut test_results: Vec<TestResult> = Vec::new();
-    let mut last_todo: Option<Vec<TodoLine>> = None;
+    let (last_todo, todo_snapshot_event) = latest_todo_snapshot(events, folded_ids);
 
     // Pair ToolCall ↔ ToolResult by call_id so a bash test run can read its
     // own exit code + stdout.
@@ -229,17 +234,6 @@ pub fn derive_backbone(
                     });
                 }
             }
-            "todo_write" => {
-                // Prefer the matching ToolResult's todos (captures the
-                // all-done-clears state); fall back to the call's input.
-                let todos = results_by_call
-                    .get(call_id.as_str())
-                    .and_then(|r| todos_from_result(r))
-                    .or_else(|| todos_from_call(input));
-                if let Some(todos) = todos {
-                    last_todo = Some(todos);
-                }
-            }
             _ => {}
         }
     }
@@ -277,6 +271,7 @@ pub fn derive_backbone(
         file_touch_set,
         test_results,
         todo_snapshot: last_todo,
+        todo_snapshot_event,
         derivation: BackboneDerivation {
             last_folded_event_id,
             workspace_revision,
@@ -310,9 +305,25 @@ pub fn render_backbone_block(b: &CompactBackbone) -> String {
         }
     }
     if let Some(todos) = &b.todo_snapshot {
-        out.push_str("Todo snapshot:\n");
+        match b.todo_snapshot_event {
+            Some(id) => out.push_str(&format!("Todo snapshot: as of event {id}\n")),
+            None => out.push_str("Todo snapshot:\n"),
+        }
         for line in todos {
-            out.push_str(&format!("- [{}] {}\n", line.status, line.content));
+            let id = if line.id.is_empty() {
+                String::new()
+            } else {
+                format!("(id {}) ", line.id)
+            };
+            let active = line
+                .active_form
+                .as_ref()
+                .map(|form| format!(" · {form}"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "- [{}] {}{}{}\n",
+                line.status, id, line.content, active
+            ));
         }
         if todos
             .iter()
@@ -438,34 +449,104 @@ fn test_outcome(result: &SessionLogEntry) -> TestOutcome {
     }
 }
 
-/// Read the todos array from a todo_write ToolResult output (captures the
-/// all-done-clears state the call input does not).
-fn todos_from_result(result: &SessionLogEntry) -> Option<Vec<TodoLine>> {
-    let SessionEvent::ToolResult { output, .. } = &result.event else {
-        return None;
+/// The newest successful checklist up to the last folded event, plus the
+/// event it came from. The todo write may sit before the folded span; the
+/// snapshot reads the whole log up to the compaction boundary rather than
+/// only the folded events.
+fn latest_todo_snapshot(
+    events: &[SessionLogEntry],
+    folded_ids: &HashSet<EventId>,
+) -> (Option<Vec<TodoLine>>, Option<EventId>) {
+    let boundary = events
+        .iter()
+        .rposition(|entry| folded_ids.contains(&entry.id));
+    let Some(boundary) = boundary else {
+        return (None, None);
     };
-    let todos = output.get("todos")?.as_array()?;
-    parse_todos(todos)
-}
-
-/// Read the todos array from a todo_write ToolCall input.
-fn todos_from_call(input: &serde_json::Value) -> Option<Vec<TodoLine>> {
-    let todos = input.get("todos")?.as_array()?;
-    parse_todos(todos)
-}
-
-fn parse_todos(todos: &[serde_json::Value]) -> Option<Vec<TodoLine>> {
-    let mut out = Vec::with_capacity(todos.len());
-    for t in todos {
-        let content = t.get("content").and_then(|v| v.as_str())?.to_string();
-        let status = t
-            .get("status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("pending")
-            .to_string();
-        out.push(TodoLine { content, status });
+    let mut inputs: HashMap<&str, &serde_json::Value> = HashMap::new();
+    let mut snapshot: Option<(Vec<TodoLine>, EventId)> = None;
+    for entry in &events[..=boundary] {
+        match &entry.event {
+            SessionEvent::ToolCall {
+                call_id,
+                tool,
+                input,
+            } if tool == "todo_write" => {
+                inputs.insert(call_id.as_str(), input);
+            }
+            SessionEvent::ToolResult {
+                call_id, output, ..
+            } => {
+                let Some(input) = inputs.get(call_id.as_str()).copied() else {
+                    continue;
+                };
+                if !is_todo_result(output) {
+                    continue;
+                }
+                let Ok(result) = serde_json::from_value::<TodoListResult>(output.clone()) else {
+                    continue;
+                };
+                let entries = match result.committed_entries() {
+                    Some(entries) if !entries.is_empty() => entries.to_vec(),
+                    Some(_) => {
+                        snapshot = Some((Vec::new(), entry.id));
+                        continue;
+                    }
+                    None => legacy_entries_from_input(input),
+                };
+                let lines: Vec<TodoLine> = entries.iter().map(todo_line).collect();
+                if lines.is_empty() {
+                    snapshot = None;
+                } else {
+                    snapshot = Some((lines, entry.id));
+                }
+            }
+            _ => {}
+        }
     }
-    if out.is_empty() { None } else { Some(out) }
+    match snapshot {
+        Some((lines, id)) if !lines.is_empty() => (Some(lines), Some(id)),
+        _ => (None, None),
+    }
+}
+
+fn todo_line(entry: &TodoEntry) -> TodoLine {
+    TodoLine {
+        id: entry.id.clone(),
+        content: entry.content.clone(),
+        status: entry.status.as_str().to_string(),
+        active_form: entry.active_form.clone(),
+    }
+}
+
+fn legacy_entries_from_input(input: &serde_json::Value) -> Vec<TodoEntry> {
+    let Some(items) = input.get("todos").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let content = item.get("content").and_then(|v| v.as_str())?.to_string();
+            Some(TodoEntry {
+                id: item
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                content,
+                status: item
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .map(TodoStatus::from_snake)
+                    .unwrap_or_default(),
+                active_form: item
+                    .get("activeForm")
+                    .or_else(|| item.get("active_form"))
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            })
+        })
+        .collect()
 }
 
 /// Extract file-path-like tokens from free text: runs of word/dash/dot/slash

@@ -161,6 +161,7 @@ fn test_merge_appends_backbone_llm() {
         file_touch_set: vec!["real.rs".into()],
         test_results: vec![],
         todo_snapshot: None,
+        todo_snapshot_event: None,
         derivation: BackboneDerivation {
             last_folded_event_id: EventId::new(),
             workspace_revision: None,
@@ -188,6 +189,7 @@ fn test_merge_flags_fabricated_path() {
         file_touch_set: vec!["real.rs".into()],
         test_results: vec![],
         todo_snapshot: None,
+        todo_snapshot_event: None,
         derivation: BackboneDerivation {
             last_folded_event_id: EventId::new(),
             workspace_revision: None,
@@ -223,6 +225,7 @@ fn test_merge_path_no_conflict() {
         file_touch_set: vec!["real.rs".into()],
         test_results: vec![],
         todo_snapshot: None,
+        todo_snapshot_event: None,
         derivation: BackboneDerivation {
             last_folded_event_id: EventId::new(),
             workspace_revision: None,
@@ -244,14 +247,19 @@ fn test_backbone_continuation() {
         test_results: vec![],
         todo_snapshot: Some(vec![
             TodoLine {
+                id: "1".into(),
                 content: "first item".into(),
                 status: "completed".into(),
+                active_form: None,
             },
             TodoLine {
+                id: "2".into(),
                 content: "second item".into(),
                 status: "pending".into(),
+                active_form: None,
             },
         ]),
+        todo_snapshot_event: None,
         derivation: BackboneDerivation {
             last_folded_event_id: EventId::new(),
             workspace_revision: None,
@@ -266,12 +274,16 @@ fn test_backbone_continuation() {
 
     backbone.todo_snapshot = Some(vec![
         TodoLine {
+            id: "1".into(),
             content: "first item".into(),
             status: "completed".into(),
+            active_form: None,
         },
         TodoLine {
+            id: "2".into(),
             content: "second item".into(),
             status: "completed".into(),
+            active_form: None,
         },
     ]);
     let all_done_rendered = render_backbone_block(&backbone);
@@ -295,4 +307,125 @@ fn test_derive_caps_rendered_files() {
     assert_eq!(conflict.llm_fabrications, 0);
     let rendered = render_backbone_block(&b);
     assert!(rendered.contains("... and 10 more files"));
+}
+
+/// The snapshot reads the whole log up to the compaction boundary, so a todo
+/// write before the folded span still appears, with its id and activeForm,
+/// and repeated derivation is identical.
+#[test]
+fn test_todo_snapshot_older() {
+    let todo_call = tool_call(
+        "c1",
+        "todo_write",
+        json!({"todos": [{"id": "7", "content": "build", "status": "in_progress", "activeForm": "building"}]}),
+    );
+    let todo_result = tool_result(
+        "c1",
+        json!({
+            "todos": [{"id": "7", "content": "build", "status": "in_progress", "activeForm": "building"}],
+            "checklist": [{"id": "7", "content": "build", "status": "in_progress", "activeForm": "building"}],
+            "cleared": false,
+            "old_todos": []
+        }),
+    );
+    let later_call = tool_call("c2", "bash", json!({"command": "echo hi"}));
+    let later_result = tool_result(
+        "c2",
+        json!({"stdout": "hi", "exit_code": 0, "success": true}),
+    );
+    let events = vec![
+        todo_call,
+        todo_result,
+        later_call.clone(),
+        later_result.clone(),
+    ];
+    let folded: HashSet<EventId> = [later_call.id, later_result.id].into_iter().collect();
+    let first = derive_backbone(&events, &folded, None);
+    let second = derive_backbone(&events, &folded, None);
+    let snapshot = first.todo_snapshot.as_ref().expect("snapshot survives");
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].id, "7");
+    assert_eq!(snapshot[0].active_form.as_deref(), Some("building"));
+    assert!(first.todo_snapshot_event.is_some());
+    assert_eq!(first, second);
+    let rendered = render_backbone_block(&first);
+    assert!(rendered.contains("(id 7) build"), "{rendered}");
+    assert!(rendered.contains("· building"), "{rendered}");
+}
+
+#[test]
+fn test_todo_legacy_clear_fallback() {
+    let call = tool_call(
+        "c1",
+        "todo_write",
+        json!({"todos": [{"content": "old", "status": "completed", "active_form": "finishing"}]}),
+    );
+    let result = tool_result(
+        "c1",
+        json!({
+            "todos": [],
+            "old_todos": [{"content": "old", "status": "pending"}],
+            "cleared": true
+        }),
+    );
+    let events = vec![call, result];
+    let ids = folded_ids(&events);
+    let backbone = derive_backbone(&events, &ids, None);
+    let snapshot = backbone
+        .todo_snapshot
+        .as_ref()
+        .expect("legacy input fallback");
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].content, "old");
+    assert_eq!(snapshot[0].active_form.as_deref(), Some("finishing"));
+    let rendered = render_backbone_block(&backbone);
+    assert!(
+        rendered.contains("[completed] old · finishing"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("(id "), "{rendered}");
+}
+
+#[test]
+fn test_todo_clear_without_input() {
+    let first_call = tool_call(
+        "c1",
+        "todo_write",
+        json!({"todos": [{"content": "old", "status": "pending"}]}),
+    );
+    let first_result = tool_result(
+        "c1",
+        json!({"todos": [{"content": "old", "status": "pending"}], "cleared": false}),
+    );
+    let clear_call = tool_call("c2", "todo_write", json!({"unexpected": true}));
+    let cleared = tool_result("c2", json!({"todos": [], "old_todos": [], "cleared": true}));
+    let events = vec![first_call, first_result, clear_call, cleared];
+    let ids = folded_ids(&events);
+    let backbone = derive_backbone(&events, &ids, None);
+    assert!(
+        backbone.todo_snapshot.is_none(),
+        "a legacy clear without todo input clears the snapshot"
+    );
+}
+
+#[test]
+fn test_ignores_other_result() {
+    let first_call = tool_call(
+        "c1",
+        "todo_write",
+        json!({"todos": [{"content": "old", "status": "pending"}]}),
+    );
+    let first_result = tool_result(
+        "c1",
+        json!({"todos": [{"content": "old", "status": "pending"}], "cleared": false}),
+    );
+    let other_call = tool_call("c2", "mcp_echo", json!({}));
+    let other_result = tool_result("c2", json!({"todos": [], "cleared": true}));
+    let events = vec![first_call, first_result, other_call, other_result];
+    let ids = folded_ids(&events);
+    let backbone = derive_backbone(&events, &ids, None);
+    let snapshot = backbone
+        .todo_snapshot
+        .expect("snapshot survives other tool");
+    assert_eq!(snapshot[0].content, "old");
 }
