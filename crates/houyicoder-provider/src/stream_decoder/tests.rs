@@ -202,6 +202,53 @@ fn test_tool_delta_opens_input() {
     ));
 }
 
+/// A tool-call reply closes the reasoning span before the first tool input
+/// event, so the argument stream is timed as output rather than as thinking.
+#[test]
+fn test_tool_calls_close_reasoning() {
+    let mut decoder = StreamDecoder::default();
+    let mut out = Vec::new();
+
+    let ready = json!({
+        "choices": [{
+            "index": 0,
+            "delta": {"reasoning_content": "weighing the call"}
+        }]
+    });
+    decoder.handle_chunk(&ready, &mut out);
+    assert!(matches!(out[0], LlmEvent::ReasoningStart { .. }));
+    assert!(matches!(out[1], LlmEvent::ReasoningDelta { .. }));
+
+    out.clear();
+    let call = json!({
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "tool_calls": [{
+                    "index": 0,
+                    "id": "tc1",
+                    "function": {"name": "write_file", "arguments": "{\"path\":"}
+                }]
+            }
+        }]
+    });
+    decoder.handle_chunk(&call, &mut out);
+    let kinds: Vec<&str> = out
+        .iter()
+        .map(|e| match e {
+            LlmEvent::ReasoningEnd { .. } => "reasoning-end",
+            LlmEvent::ToolInputStart { .. } => "start",
+            LlmEvent::ToolInputDelta { .. } => "delta",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["reasoning-end", "start", "delta"],
+        "tool input begins after the reasoning span closes: {out:?}"
+    );
+}
+
 /// A fragment that carries arguments before the call is named publishes
 /// nothing of its own: the events name the call they belong to, and a name
 /// that has not arrived yet cannot open it. The fragment that names the call

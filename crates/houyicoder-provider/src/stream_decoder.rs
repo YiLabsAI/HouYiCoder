@@ -117,6 +117,12 @@ impl StreamDecoder {
         }
 
         if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+            if !tcs.is_empty() && self.reasoning_started {
+                self.reasoning_started = false;
+                out.push(LlmEvent::ReasoningEnd {
+                    id: "reason-0".into(),
+                });
+            }
             for tc in tcs {
                 self.note_tool_fragment(tc, out);
             }

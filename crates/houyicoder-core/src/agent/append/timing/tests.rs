@@ -281,6 +281,46 @@ fn test_spans_sum_closed_blocks() {
     );
 }
 
+/// A stream that switches from thinking to a tool call closes the reasoning
+/// span before the tool input begins, so streaming the arguments counts as
+/// output time rather than thinking time.
+#[test]
+fn test_reasoning_span_ends() {
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+    let mut spans = BlockSpans::default();
+    spans.note_at(&LlmEvent::ReasoningStart { id: "r".into() }, at(0));
+    spans.note_at(&LlmEvent::ReasoningEnd { id: "r".into() }, at(10));
+    spans.note_at(
+        &LlmEvent::ToolInputStart {
+            id: "c".into(),
+            name: "write_file".into(),
+        },
+        at(10),
+    );
+    spans.note_at(
+        &LlmEvent::ToolInputDelta {
+            id: "c".into(),
+            name: "write_file".into(),
+            text: "{\"path\":".into(),
+        },
+        at(20),
+    );
+    spans.note_at(
+        &LlmEvent::ToolInputEnd {
+            id: "c".into(),
+            name: "write_file".into(),
+        },
+        at(40),
+    );
+    assert_eq!(spans.reasoning_ms(), Some(10), "only the reasoning block");
+    assert_eq!(
+        spans.response_ms(),
+        Some(30),
+        "the tool argument stream is output time"
+    );
+}
+
 /// A stream that ended inside a block reports neither span: an unfinished span
 /// is unknown, and zero would claim the model thought for no time.
 #[test]
