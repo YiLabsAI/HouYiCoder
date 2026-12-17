@@ -1,5 +1,13 @@
 use super::*;
 
+/// A tool result with no dedicated renderer reads its human message field
+/// rather than printing the raw JSON object.
+#[test]
+fn test_fallback_reads_message() {
+    let out = serde_json::json!({"message": "Removed worktree", "code": 0}).to_string();
+    assert_eq!(extract_body("exit_worktree", &out), "Removed worktree");
+}
+
 #[test]
 fn test_task_list_body_lines() {
     let out = serde_json::json!({

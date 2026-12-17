@@ -193,6 +193,10 @@ fn fallback_body(v: &Value) -> String {
     if !summary.is_empty() {
         return summary;
     }
+    let message = str_field(v, "message");
+    if !message.is_empty() {
+        return message;
+    }
     if let Some(s) = v.as_str() {
         return s.to_string();
     }

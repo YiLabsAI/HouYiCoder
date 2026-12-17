@@ -235,11 +235,11 @@ fn test_background_row_reports_ending() {
     );
 }
 
-/// A row restored from the log whose task the host no longer holds reads as
-/// released once the listing arrives, rather than claiming the command still
-/// runs. Before the listing, a missing task means nothing was observed yet.
+/// A row restored from the log whose task the host no longer holds keeps the
+/// logged handover text, so a reopened session still says where the command
+/// went instead of overwriting it.
 #[test]
-fn test_released_task_reads_gone() {
+fn test_missing_task_keeps_body() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.sessions.current.transcript = vec![
@@ -264,8 +264,44 @@ fn test_released_task_reads_gone() {
         .tasks
         .replace_all(Vec::new());
     let out = render_text(&app, 80, 24);
-    assert!(out.contains("task #3 is no longer tracked"), "{out}");
-    assert!(!out.contains("Running in background"), "{out}");
+    assert!(
+        out.contains("Running in background (task #3"),
+        "a released task keeps the logged handover: {out}"
+    );
+    assert!(!out.contains("is no longer tracked"), "{out}");
+}
+
+/// Past five seconds a running foreground command adds the task-list hint
+/// after its elapsed time; at the threshold it stays quiet.
+#[test]
+fn test_running_row_guides_tasks() {
+    let app = app_with_tick(
+        "make check",
+        BashProgress {
+            elapsed_secs: 5,
+            timeout_secs: None,
+            ..Default::default()
+        },
+    );
+    let out = render_text(&app, 80, 24);
+    assert!(
+        !out.contains("/tasks to manage"),
+        "five seconds is not past the guide threshold: {out}"
+    );
+
+    let app = app_with_tick(
+        "make check",
+        BashProgress {
+            elapsed_secs: 6,
+            timeout_secs: None,
+            ..Default::default()
+        },
+    );
+    let out = render_text(&app, 80, 24);
+    assert!(
+        out.contains("\u{00b7} /tasks to manage"),
+        "the long running row points at the task list: {out}"
+    );
 }
 
 // --- ToolProgress dispatch ---

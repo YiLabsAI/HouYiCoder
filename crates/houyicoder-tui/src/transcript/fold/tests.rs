@@ -26,8 +26,8 @@ fn test_classify_bash_read() {
 #[test]
 fn test_classify_bash_list() {
     assert_eq!(classify_bash("ls -la"), BashKind::List);
-    assert_eq!(classify_bash("find . -type f"), BashKind::List);
     assert_eq!(classify_bash("tree src/"), BashKind::List);
+    assert_eq!(classify_bash("find . -type f"), BashKind::Search);
 }
 
 #[test]
@@ -38,11 +38,48 @@ fn test_classify_bash_plain() {
 
 #[test]
 fn test_classify_bash_pipeline_first() {
-    // find . -type f | wc -l: find is a list; wc is not a keyword, so the
-    // first matching token (find) wins -> List.
-    assert_eq!(classify_bash("find . -type f | wc -l"), BashKind::List);
-    // grep ... | head: grep matches first -> Search.
+    // A search piped into a reader is still a search: every segment is on
+    // the allowlist and search outranks read.
+    assert_eq!(classify_bash("find . -type f | wc -l"), BashKind::Search);
     assert_eq!(classify_bash("grep foo bar | head"), BashKind::Search);
+}
+
+#[test]
+fn test_classify_bash_whitelist() {
+    assert_eq!(
+        classify_bash("pwd; git branch --show-current; git status --short | head -10"),
+        BashKind::Bash
+    );
+    assert_eq!(
+        classify_bash("python3 - <<'PY'\nrg foo\nPY"),
+        BashKind::Bash
+    );
+    assert_eq!(classify_bash("cargo fmt --all && ls"), BashKind::Bash);
+    assert_eq!(classify_bash("rg foo crates | head -20"), BashKind::Search);
+    assert_eq!(classify_bash("ls a && echo --- && ls b"), BashKind::List);
+    assert_eq!(classify_bash("cat a | head -5"), BashKind::Read);
+    assert_eq!(classify_bash("cat a > out.txt"), BashKind::Bash);
+    assert_eq!(classify_bash("ls a 2>/dev/null"), BashKind::List);
+    assert_eq!(classify_bash("echo hi"), BashKind::Bash);
+    assert_eq!(classify_bash("ls & rm -rf out"), BashKind::Bash);
+    assert_eq!(
+        classify_bash("find . -name '*.tmp' -delete"),
+        BashKind::Bash
+    );
+    assert_eq!(classify_bash("find . -exec rm {} +"), BashKind::Bash);
+    assert_eq!(classify_bash("sort -o out in"), BashKind::Bash);
+    assert_eq!(classify_bash("awk '{print > \"out\"}' in"), BashKind::Bash);
+    assert_eq!(classify_bash("cat <(rm x)"), BashKind::Bash);
+    assert_eq!(classify_bash("awk '{print $1}' in"), BashKind::Read);
+    assert_eq!(classify_bash("sort in"), BashKind::Read);
+}
+
+/// Task lookups fold into the process line; their failure still renders
+/// alone through the outcome rule, so an error message stays visible.
+#[test]
+fn test_task_lookups_fold() {
+    assert!(is_foldable("task_output"));
+    assert!(is_foldable("task_list"));
 }
 
 #[test]

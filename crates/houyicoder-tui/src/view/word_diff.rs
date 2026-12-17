@@ -31,8 +31,14 @@ pub fn word_diff(old: &str, new: &str) -> Vec<WordDiffPart> {
     let diff = TextDiff::from_slices(&old_tokens, &new_tokens);
     let mut old_gone = vec![false; old_tokens.len()];
     let mut new_gone = vec![false; new_tokens.len()];
+    let mut old_peer = vec![None; old_tokens.len()];
+    let mut new_peer = vec![None; new_tokens.len()];
     for op in diff.ops() {
         if op.tag() == DiffTag::Equal {
+            for (i, j) in op.old_range().zip(op.new_range()) {
+                old_peer[i] = Some(j);
+                new_peer[j] = Some(i);
+            }
             continue;
         }
         for i in op.old_range() {
@@ -42,8 +48,9 @@ pub fn word_diff(old: &str, new: &str) -> Vec<WordDiffPart> {
             new_gone[i] = true;
         }
     }
-    tune_to_code_boundaries(&old_tokens, &mut old_gone);
-    tune_to_code_boundaries(&new_tokens, &mut new_gone);
+    tune_to_code_boundaries(&old_tokens, &mut old_gone, &old_peer);
+    tune_to_code_boundaries(&new_tokens, &mut new_gone, &new_peer);
+    synchronize_pairs(&mut old_gone, &old_peer, &mut new_gone);
     assemble(&old_tokens, &old_gone, &new_tokens, &new_gone)
 }
 
@@ -106,7 +113,7 @@ fn bracket_step(token: &str) -> i32 {
 /// kept tokens into the marked run, so the unchanged text would stop adding up
 /// to the line. Every trim moves a token back to the kept side, and the kept
 /// side plus the marked side still reconstructs the original exactly.
-fn tune_to_code_boundaries(tokens: &[&str], gone: &mut [bool]) {
+fn tune_to_code_boundaries(tokens: &[&str], gone: &mut [bool], peer: &[Option<usize>]) {
     let mut i = 0;
     while i < tokens.len() {
         if !gone[i] {
@@ -117,8 +124,25 @@ fn tune_to_code_boundaries(tokens: &[&str], gone: &mut [bool]) {
         while end < tokens.len() && gone[end] {
             end += 1;
         }
-        trim_run(tokens, gone, i, end);
+        trim_run(tokens, gone, peer, i, end);
         i = end;
+    }
+}
+
+/// Keep every equal token pair on the same side after both tuning passes.
+///
+/// Widening one side's marked run can reach tokens the other side still keeps,
+/// which breaks the walk in assemble: it assumes the unmarked tokens on both
+/// sides correspond one to one in order. Marking or unmarking each pair
+/// together restores that correspondence, so the parts still rebuild both
+/// lines exactly.
+fn synchronize_pairs(old_gone: &mut [bool], old_peer: &[Option<usize>], new_gone: &mut [bool]) {
+    for (i, peer) in old_peer.iter().enumerate() {
+        if let Some(j) = *peer {
+            let changed = old_gone[i] || new_gone[j];
+            old_gone[i] = changed;
+            new_gone[j] = changed;
+        }
     }
 }
 
@@ -129,13 +153,15 @@ fn tune_to_code_boundaries(tokens: &[&str], gone: &mut [bool]) {
 /// began inside one call and ended inside another. The corrections below are
 /// applied in the order the text is read, so each one fixes the end that
 /// actually dangles.
-fn trim_run(tokens: &[&str], gone: &mut [bool], start: usize, end: usize) {
+fn trim_run(tokens: &[&str], gone: &mut [bool], peer: &[Option<usize>], start: usize, end: usize) {
     let mut start = start;
     let mut end = end;
     // A trailing opener has no closer inside the run, so it belongs to the
     // text after it. Dropping it first means the left correction below sees
-    // the run the reader will actually read.
-    while end > start + 1 && bracket_step(tokens[end - 1]) > 0 {
+    // the run the reader will actually read. Only a token shared with the
+    // other side can be handed back: a token only this side carries stays
+    // marked so no text vanishes from either rebuilt line.
+    while end > start + 1 && bracket_step(tokens[end - 1]) > 0 && peer[end - 1].is_some() {
         gone[end - 1] = false;
         end -= 1;
     }
@@ -168,6 +194,8 @@ fn trim_run(tokens: &[&str], gone: &mut [bool], start: usize, end: usize) {
         && tokens[end - 1]
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_')
+        && peer[end - 1].is_some()
+        && peer[end - 2].is_some()
     {
         gone[end - 1] = false;
         gone[end - 2] = false;

@@ -59,47 +59,17 @@ impl ToolStats {
     }
 }
 
-/// The bucket a bash command falls into, so find . | wc -l reads as a list
-/// plus a generic shell step, not two generic commands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BashKind {
-    Search,
-    Read,
-    List,
-    Bash,
-}
-
-const SEARCH_TOKENS: &[&str] = &["grep", "rg", "ag", "ack", "fgrep", "egrep"];
-const READ_TOKENS: &[&str] = &["cat", "head", "tail", "less", "more", "bat"];
-const LIST_TOKENS: &[&str] = &["ls", "tree", "find", "du", "df", "lsof", "ps"];
-
-/// Classify one bash command into a single bucket by its leading
-/// sub-commands (split on &&/;/|, first matching token wins).
-pub(crate) fn classify_bash(command: &str) -> BashKind {
-    for raw in command.split(['&', ';', '|']) {
-        let first = raw.split_whitespace().next().unwrap_or("");
-        if first.is_empty() {
-            continue;
-        }
-        if SEARCH_TOKENS.contains(&first) {
-            return BashKind::Search;
-        }
-        if READ_TOKENS.contains(&first) {
-            return BashKind::Read;
-        }
-        if LIST_TOKENS.contains(&first) {
-            return BashKind::List;
-        }
-    }
-    BashKind::Bash
-}
+mod classify;
+pub(crate) use classify::{BashKind, classify_bash};
 
 /// Whether a tool call folds into a turn-summary group. The collapsible
-/// set: search/read/list bash commands, grep, glob, read, WebFetch, and
-/// memory writes are collapsible; edit, multiedit, write, todo_write, and
-/// other tools render individual (each its own message) so their content
-/// stays visible by default — these stay as individual messages, not
-/// folded into a cross-tool summary.
+/// set: search/read/list bash commands, grep, glob, read, WebFetch, task
+/// output and list lookups, and memory writes are collapsible; edit,
+/// multiedit, write, todo_write, and other tools render individual (each
+/// its own message) so their content stays visible by default — these stay
+/// as individual messages, not folded into a cross-tool summary. A failed
+/// task lookup renders alone through its outcome, so its error stays
+/// visible while a successful lookup folds into the turn's process line.
 fn is_foldable(tool_name: &str) -> bool {
     matches!(
         tool_name,
@@ -108,6 +78,8 @@ fn is_foldable(tool_name: &str) -> bool {
             | "glob"
             | "read"
             | "WebFetch"
+            | "task_output"
+            | "task_list"
             | "memory_write"
             | "memory_read"
             | "memory_search"

@@ -1,6 +1,7 @@
 use super::*;
 use crate::records::ToolOutcome;
 use crate::selection::diff_gutter_skip;
+use crate::view::word_diff::word_diff;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use ratatui::style::Color;
 use unicode_width::UnicodeWidthStr;
@@ -599,6 +600,28 @@ fn test_diff_wraps_long_line() {
     // At a wide width the same body does NOT wrap (1 add row).
     let wide = plan_diff_body(body, 200).expect("parses");
     assert_eq!(wide.len(), 2); // summary + 1 add row, no wrap
+}
+
+/// A word-diff row whose parts once lost a shared token still pads its green
+/// bar out to the right edge: the padding is measured on the spans actually
+/// drawn, not on the unparsed source row.
+#[test]
+fn test_diff_row_fills_width() {
+    let old = "use houyicoder_context::{SessionEvent, SessionLogEntry};";
+    let new = "use houyicoder_context::SessionEvent;";
+    let parts = word_diff(old, new);
+    let row = format!(" 1 + {new}");
+    let line = diff_row(&row, TAG_DIFF_ADD, 80, Some(&parts), None);
+    let drawn: usize = line
+        .spans
+        .iter()
+        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+        .sum();
+    assert_eq!(drawn, 80, "the add bar reaches the panel edge");
+    assert_eq!(
+        line.spans.last().expect("a padding span").style.bg,
+        Some(Color::Rgb(28, 38, 32))
+    );
 }
 
 #[test]

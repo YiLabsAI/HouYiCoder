@@ -555,8 +555,11 @@ fn diff_row_with(
     // Pad to the pane width with bg-styled spaces so the bar fills the row
     // (only add/remove carry a background; context + the gap stay bare).
     if let Some(bg) = style.bg {
-        let content_w = UnicodeWidthStr::width(row) as u16;
-        if let Some(pad) = (width as usize).checked_sub(content_w as usize)
+        let content_w: usize = spans
+            .iter()
+            .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+            .sum();
+        if let Some(pad) = (width as usize).checked_sub(content_w)
             && pad > 0
         {
             spans.push(Span::styled(" ".repeat(pad), Style::new().bg(bg)));

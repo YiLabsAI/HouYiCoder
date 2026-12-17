@@ -506,10 +506,10 @@ fn test_ctrl_o_skips_whole() {
             turn_id: "t1".into(),
         },
         TranscriptLine::Tool {
-            name: "Task output".into(),
-            tool: "task_output".into(),
+            name: "Edit".into(),
+            tool: "edit".into(),
             status: "00256184".into(),
-            invocation: "00256184-afe4-494a-93f2-2934264b8d67".into(),
+            invocation: "src/main.rs".into(),
             outcome: ToolOutcome::Success,
             call_id: "t1-call".into(),
             background_task: None,
@@ -519,7 +519,7 @@ fn test_ctrl_o_skips_whole() {
     ]
     .into();
     let out = render_text(&app, 200, 24);
-    assert!(out.contains("Task output(00256184)"), "{out}");
+    assert!(out.contains("Edit(00256184)"), "{out}");
     handle_ctrl_o(&mut app);
     assert!(
         app.ui

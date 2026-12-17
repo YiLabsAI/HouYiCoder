@@ -13,6 +13,10 @@ use crate::view::line_wrap::truncate_width;
 use crate::view::relative_time::format_span_secs;
 use crate::view::relative_time::summary_span_label;
 
+/// Seconds a foreground command runs before its progress row mentions the
+/// task list, so a long quiet wait has a way forward without adding a key.
+const RUNNING_TASK_HINT_AFTER_SECS: u64 = 5;
+
 /// The rows under a call chip that is still running in the foreground: the
 /// elapsed time with the call's own limit, then the tail of its output. Empty
 /// for any line that is not a running chip, and for a call younger than the
@@ -39,7 +43,7 @@ pub(crate) fn running_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<
     };
     let elapsed = format_span_secs(elapsed_secs);
     let set = detect_glyph_set();
-    let head = match timeout_secs {
+    let mut head = match timeout_secs {
         Some(limit) => format!(
             "  {}  Running{} ({elapsed} \u{00b7} timeout {})",
             set.result_gutter(),
@@ -52,6 +56,9 @@ pub(crate) fn running_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<
             set.ellipsis()
         ),
     };
+    if elapsed_secs > RUNNING_TASK_HINT_AFTER_SECS {
+        head.push_str(" \u{00b7} /tasks to manage");
+    }
     let mut rows = vec![truncate_width(&head, width as usize)];
     for line in &preview {
         let row = format!("     {}", line);
@@ -64,8 +71,8 @@ pub(crate) fn running_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<
 /// ended, or None while the task runs (the built row already names it) and
 /// for any line that is not such a result. The row keeps the ending, the
 /// measured run time, and the exit status the host reported. A task the
-/// listing no longer holds was ended and released by the host, so the row
-/// says that instead of claiming the command is still running.
+/// listing no longer holds keeps the logged handover text: the log is the
+/// only surviving record of a session reopened after the host released it.
 pub(crate) fn ended_body(app: &App, line: &TranscriptLine) -> Option<String> {
     let TranscriptLine::Tool {
         name,
@@ -78,12 +85,7 @@ pub(crate) fn ended_body(app: &App, line: &TranscriptLine) -> Option<String> {
     if name != "result" {
         return None;
     }
-    let tasks = &app.sessions.current.capabilities.tasks;
-    let Some(task) = tasks.get(*id) else {
-        return tasks
-            .listed()
-            .then(|| format!("task {} is no longer tracked", id.label()));
-    };
+    let task = app.sessions.current.capabilities.tasks.get(*id)?;
     if !task.status.is_terminal() {
         return None;
     }
