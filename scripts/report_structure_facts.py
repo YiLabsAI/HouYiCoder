@@ -22,6 +22,11 @@ Detectors (all grep/regex-based, read-only):
      #[expect] cannot replace them (cfg-sensitive). The ratchet blocks new
      ones; the L3 report lists the files so deep review asks "still needed?"
      when a file is touched.
+  8. Test health census: test fn count, assertion-free test fns (no assert
+     macro or call, panic, expect, or unwrap in the body; compile-only tests
+     without an assertion are expected), local copies of shared helper
+     declarations, and test bodies that call sleep directly. Printed as
+     facts without a trigger.
 
 Trigger conditions (any hit -> print the review checklist so the
 reviewer spends 10 min on known facts, not 30 min digging):
@@ -49,6 +54,7 @@ from rules.identifiers import (  # noqa: E402
     strip_comments_and_strings,
 )
 from rules.paths import TEST_IGNORE_GLOBS, is_test_file, rs_source_files  # noqa: E402
+from rules.test_helpers import helper_copies_in, owns_shared_helpers  # noqa: E402
 from rules.vocabulary import CANON_WORDS  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
@@ -410,6 +416,69 @@ def new_word_introductions() -> dict:
     }
 
 
+_ASSERTION_RE = re.compile(
+    r"\bassert(?:_\w+)?\s*!|\bassert_\w+\s*\(|\bpanic!|\bunreachable!"
+    r"|\.expect(?:_err)?\s*\(|\.unwrap\s*\("
+)
+_SLEEP_RE = re.compile(r"\bsleep\s*\(")
+
+
+def _brace_body(text: str, start: int) -> str | None:
+    """Return the braced body at or after start, or None without one."""
+    open_at = text.find("{", start)
+    if open_at < 0:
+        return None
+    semi = text.find(";", start)
+    if 0 <= semi < open_at:
+        return None
+    depth = 0
+    for i in range(open_at, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_at : i + 1]
+    return None
+
+
+def test_health_census() -> dict:
+    """Count test fns, assertion-free bodies, helper copies, and sleeps."""
+    files = 0
+    tests = 0
+    assertion_free = []
+    sleeping = []
+    helper_copies = []
+    for path in rs_source_files(REPO):
+        rel = path.relative_to(REPO).as_posix()
+        if not is_test_file(rel):
+            continue
+        files += 1
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        stripped = strip_comments_and_strings(raw)
+        for match in re.finditer(r"\bfn\s+(test_\w+)\s*\(", stripped):
+            body = _brace_body(stripped, match.end())
+            if body is None:
+                continue
+            tests += 1
+            line = stripped.count("\n", 0, match.start()) + 1
+            where = f"{rel}:{line}"
+            if not _ASSERTION_RE.search(body):
+                assertion_free.append(where)
+            if _SLEEP_RE.search(body):
+                sleeping.append(where)
+        if not owns_shared_helpers(rel):
+            for name, _signature in helper_copies_in(raw):
+                helper_copies.append(f"{rel} ({name})")
+    return {
+        "files": files,
+        "tests": tests,
+        "assertion_free": assertion_free,
+        "sleeping": sleeping,
+        "helper_copies": helper_copies,
+    }
+
+
 def main() -> int:
     sup = suppression_inventory()
     enums = enum_match_sites()
@@ -418,6 +487,7 @@ def main() -> int:
     clones = clone_ratchet()
     new_words = new_word_introductions()
     mod_dead = module_dead_code_ratchet()
+    health = test_health_census()
 
     print("=== Structure Facts (report-only) ===")
     print()
@@ -492,6 +562,23 @@ def main() -> int:
         print(f"  {f}")
     print()
 
+    # 8. Test health census
+    print("[Test Health]")
+    print(
+        f"  files={health['files']} tests={health['tests']} "
+        f"assertion-free={len(health['assertion_free'])} "
+        f"helper-copies={len(health['helper_copies'])} "
+        f"sleeping={len(health['sleeping'])}"
+    )
+    for label, key_name in (
+        ("assertion-free", "assertion_free"),
+        ("helper copy", "helper_copies"),
+        ("sleep", "sleeping"),
+    ):
+        for item in health[key_name][:6]:
+            print(f"    {label}: {item}")
+    print()
+
     # Trigger conditions + review checklist
     triggers = []
     for enum, files in enums.items():
@@ -512,6 +599,9 @@ def main() -> int:
         triggers.append(f"restricted naming words: {len(new_words['restricted'])}")
     if mod_dead["delta"] > 0:
         triggers.append(f"module dead_code increase: +{mod_dead['delta']}")
+    # The test health census is printed as facts without a trigger: compile
+    # only tests are legitimately assertion-free, and the helper copies list
+    # is a migration backlog rather than a per-change checklist item.
 
     print("=== Triggers ===")
     if triggers:

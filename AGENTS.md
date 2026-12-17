@@ -480,6 +480,23 @@ Choosing the delivery destination is a design decision, not a matter of taste:
   `tests/common/mod.rs` as a helper module (not a separate test binary).
 - Do not copy-paste a helper into a second binary; promote it to common
   when the second caller appears.
+- Unit-test helpers shared across several modules live in the crate's one
+  support module: `crates/houyicoder-service/src/server/test_support.rs`
+  owns the stub runner, frame decode, and yield-until wait, and
+  `crates/houyicoder-tui/src/test_harness.rs` owns the key constructors and
+  the shared pane navigation check. Import from there. A new local copy of
+  `stub_runner`, `recv_frame`, or the `KeyCode`-to-`KeyEvent` `key` helper
+  is refused at write time in test files (scripts/hook_rust.py via
+  scripts/rules/test_helpers.py); comments, strings, production files, and
+  declarations already on disk are left alone, so an old copy migrates
+  when touched.
+- A test that runs a path and asserts nothing is a smoke test, not a
+  contract test: record the port call or the rendered change and assert it.
+  Test files that approach the 2,000-line hard cap split by behavior domain
+  into `tests/<domain>.rs` submodules beside the parent.
+  `scripts/report_structure_facts.py` prints the test health census:
+  assertion-free test bodies, local copies of shared helpers, and test
+  bodies that call sleep directly.
 
 ### Naming
 - Test fn pattern: `test_<subject>_<behavior>[_<condition>]`. Name what the

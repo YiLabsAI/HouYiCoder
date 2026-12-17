@@ -31,6 +31,10 @@ from rules.identifiers import (  # noqa: E402
     strip_comments_and_strings,
 )
 from rules.imports import inline_use_violations, repeated_deep_paths  # noqa: E402
+from rules.test_helpers import (  # noqa: E402
+    duplicate_helper_violations,
+    shared_helper_signatures,
+)
 from rules.naming import (  # noqa: E402
     ALLOWED_MOD_RS,
     ALLOWED_TOP_MODULES,
@@ -264,7 +268,9 @@ _REWRITE_HINT = (
 )
 
 
-def _rust_violations(path, chunk, existing_lines, existing_paths):
+def _rust_violations(
+    path, chunk, existing_lines, existing_paths, existing_signatures=None
+):
     """Yield (rule, detail) for one chunk of rust source being written.
 
     The disk sets (existing_lines, existing_paths) carry over violations the
@@ -305,6 +311,10 @@ def _rust_violations(path, chunk, existing_lines, existing_paths):
             "nesting :: chains",
             chain,
         )
+    for message, declaration in duplicate_helper_violations(
+        path, chunk, existing_signatures
+    ):
+        yield message, declaration
 
 
 # A heredoc opener that writes a .rs file: cat/tee with a redirect to a .rs
@@ -476,14 +486,16 @@ def main():
         for rs_path, body in targets:
             existing_lines = set()
             existing_paths = set()
+            existing_signatures = set()
             try:
                 disk_text = Path(rs_path).read_text(encoding="utf-8")
                 existing_lines = {line.strip() for line in disk_text.splitlines()}
                 existing_paths = set(repeated_deep_paths(disk_text))
+                existing_signatures = shared_helper_signatures(disk_text)
             except OSError:
                 pass
             for rule, detail in _rust_violations(
-                rs_path, body, existing_lines, existing_paths
+                rs_path, body, existing_lines, existing_paths, existing_signatures
             ):
                 key = (rule, detail)
                 if key in seen:
@@ -539,16 +551,18 @@ def main():
     # not reported as a new one.
     existing_lines = set()
     existing_paths = set()
+    existing_signatures = set()
     try:
         disk_text = Path(path).read_text(encoding="utf-8")
         existing_lines = {line.strip() for line in disk_text.splitlines()}
         existing_paths = set(repeated_deep_paths(disk_text))
+        existing_signatures = shared_helper_signatures(disk_text)
     except OSError:
         pass
     for chunk in chunks:
         if is_rs:
             for rule, detail in _rust_violations(
-                path, chunk, existing_lines, existing_paths
+                path, chunk, existing_lines, existing_paths, existing_signatures
             ):
                 key = (rule, detail)
                 if key in seen:

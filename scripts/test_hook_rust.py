@@ -434,6 +434,224 @@ def main() -> int:
     if clean_decl_code != 0:
         failures.append("a clean canonical declaration was blocked")
 
+    # Local copies of shared test helpers are refused at write time; comments,
+    # strings, production files, methods, and declarations already on disk
+    # stay allowed.
+    shadow_payloads = [
+        (
+            "stub_runner",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/probe.rs",
+                    "content": "fn stub_runner() -> Arc<Runner> { unimplemented!() }\n",
+                },
+            },
+        ),
+        (
+            "stub_runner",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/wrapped.rs",
+                    "content": "fn stub_runner\n() -> Runner { unimplemented!() }\n",
+                },
+            },
+        ),
+        (
+            "recv_frame",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/frames.rs",
+                    "content": (
+                        "async fn recv_frame(rx: &mut mpsc::Receiver<String>) "
+                        "-> ServerFrame { unimplemented!() }\n"
+                    ),
+                },
+            },
+        ),
+        (
+            "key",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/keys.rs",
+                    "content": (
+                        "fn key(code: KeyCode) -> KeyEvent "
+                        "{ KeyEvent::new(code, KeyModifiers::NONE) }\n"
+                    ),
+                },
+            },
+        ),
+        (
+            "key",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/wrapped_key.rs",
+                    "content": (
+                        "fn key(code: KeyCode)\n    -> KeyEvent "
+                        "{ KeyEvent::new(code, KeyModifiers::NONE) }\n"
+                    ),
+                },
+            },
+        ),
+        (
+            "key",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/mods_key.rs",
+                    "content": (
+                        "fn key(code: KeyCode, mods: KeyModifiers) -> KeyEvent "
+                        "{ KeyEvent::new(code, mods) }\n"
+                    ),
+                },
+            },
+        ),
+        (
+            "key",
+            {
+                "tool_name": "edit",
+                "input": {
+                    "path": "crates/x/tests/edited.rs",
+                    "old_string": "fn placeholder() {}\n",
+                    "new_string": (
+                        "fn key(code: KeyCode) -> KeyEvent "
+                        "{ KeyEvent::new(code, KeyModifiers::NONE) }\n"
+                    ),
+                },
+            },
+        ),
+        (
+            "recv_frame",
+            {
+                "tool_name": "multiedit",
+                "input": {
+                    "path": "crates/x/tests/batched.rs",
+                    "edits": [
+                        {
+                            "old_string": "fn placeholder() {}\n",
+                            "new_string": (
+                                "async fn recv_frame(rx: &mut mpsc::Receiver<String>) "
+                                "-> ServerFrame { unimplemented!() }\n"
+                            ),
+                        }
+                    ],
+                },
+            },
+        ),
+        (
+            "stub_runner",
+            {
+                "tool_name": "bash",
+                "input": {
+                    "command": (
+                        "cat >> crates/x/tests/heredoc.rs <<'EOF'\n"
+                        "fn stub_runner() -> Arc<Runner> { unimplemented!() }\n"
+                        "EOF"
+                    ),
+                },
+            },
+        ),
+    ]
+    for helper, payload in shadow_payloads:
+        code, err = _run_hook_full(payload)
+        if code != 2:
+            failures.append(
+                f"duplicate helper {helper} must exit 2, got {code} ({payload['tool_name']})"
+            )
+        if f"duplicate test helper '{helper}'" not in err:
+            failures.append(
+                f"refusal should name the shared helper {helper}, got {err!r}"
+            )
+
+    allowed_payloads = [
+        {
+            "tool_name": "write",
+            "input": {
+                "path": "crates/x/tests/comment.rs",
+                "content": "// import fn stub_runner() from the support module\n",
+            },
+        },
+        {
+            "tool_name": "write",
+            "input": {
+                "path": "crates/x/tests/text.rs",
+                "content": 'const MSG: &str = "fn stub_runner()";\n',
+            },
+        },
+        {
+            "tool_name": "write",
+            "input": {
+                "path": "crates/houyicoder-client/src/new_transport.rs",
+                "content": (
+                    "impl Transport for Fake { fn recv_frame(&mut self) "
+                    "-> ServerFrame { unimplemented!() } }\n"
+                ),
+            },
+        },
+        {
+            "tool_name": "write",
+            "input": {
+                "path": "crates/x/tests/fake_transport.rs",
+                "content": (
+                    "impl Transport for Fake { fn recv_frame(&mut self) "
+                    "-> ServerFrame { unimplemented!() } }\n"
+                ),
+            },
+        },
+        {
+            "tool_name": "write",
+            "input": {
+                "path": "crates/houyicoder-tui/src/test_harness.rs",
+                "content": (
+                    "pub(crate) fn key(code: KeyCode) -> KeyEvent "
+                    "{ KeyEvent::new(code, KeyModifiers::NONE) }\n"
+                ),
+            },
+        },
+        {
+            "tool_name": "write",
+            "input": {
+                "path": "crates/x/tests/input.rs",
+                "content": (
+                    "fn key(c: char) -> KeyEvent "
+                    "{ KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE) }\n"
+                ),
+            },
+        },
+    ]
+    for payload in allowed_payloads:
+        code, err = _run_hook_full(payload)
+        if code != 0:
+            failures.append(
+                f"allowed write blocked ({payload['input']['path']}): {err!r}"
+            )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        probe = Path(tmpdir) / "crates" / "x" / "tests" / "probe.rs"
+        probe.parent.mkdir(parents=True)
+        helper_line = (
+            "fn key(code: KeyCode) -> KeyEvent "
+            "{ KeyEvent::new(code, KeyModifiers::NONE) }"
+        )
+        probe.write_text(helper_line + "\n")
+        code, err = _run_hook_full(
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": str(probe),
+                    "content": helper_line + "\n// keeps the local helper\n",
+                },
+            }
+        )
+        if code != 0:
+            failures.append(
+                f"pre-existing local helper should not block edits: {err!r}"
+            )
+
     if failures:
         for f in failures:
             print(f"FAIL: {f}", file=sys.stderr)
