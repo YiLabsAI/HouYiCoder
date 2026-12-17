@@ -66,11 +66,13 @@ fn test_check_breaker_allows_closed() {
 #[test]
 fn test_span_guard_records_end() {
     // The guard pairs Start with End on the normal path: finish() sets the
-    // measured outcome, Drop records End. Three exceeded budgets trip the consecutive-fail breaker (per-cmd threshold = 3 by default). pgid 0 makes tree_cpu_secs a no-op (returns 0) so no ps is spawned here.
+    // measured outcome, Drop records End. Three exceeded budgets trip the
+    // consecutive-fail breaker (per-cmd threshold = 3 by default). The test
+    // passes zero CPU directly, so no ps is spawned here.
     let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig::default()));
     for _ in 0..3 {
         breaker.record(SpawnEvent::Start { proc_count: 1 });
-        let mut g = BreakerSpanGuard::new(breaker.clone(), 0, None);
+        let mut g = BreakerSpanGuard::new(breaker.clone(), None);
         g.finish(0, true);
         drop(g); // records End{exceeded:true}
     }
@@ -107,7 +109,7 @@ fn test_span_guard_carries_probe() {
     assert!(generation.is_some(), "a probe permit carries a generation");
     breaker.record(SpawnEvent::Start { proc_count: 1 });
     {
-        let mut g = BreakerSpanGuard::new(breaker.clone(), 0, generation);
+        let mut g = BreakerSpanGuard::new(breaker.clone(), generation);
         g.finish(0, false);
     }
     assert_eq!(
@@ -119,9 +121,9 @@ fn test_span_guard_carries_probe() {
 
 #[test]
 fn test_span_guard_end() {
-    // The cancel path: finish() is NOT called, so Drop measures CPU itself
-    // (pgid 0 -> tree_cpu_secs 0) and records Cancel, which carries no
-    // verdict and so does not bump the consecutive counter.
+    // The cancel path: finish() is NOT called, so Drop records Cancel with
+    // zero CPU (no ps spawn), which carries no verdict and so does not bump
+    // the consecutive counter.
     let breaker = Arc::new(ResourceBreaker::new(ResourceBreakerConfig {
         per_cmd_fail_threshold: 2,
         ..ResourceBreakerConfig::default()
@@ -129,14 +131,14 @@ fn test_span_guard_end() {
     // Two exceeded finishes would trip; one only arms the counter.
     breaker.record(SpawnEvent::Start { proc_count: 1 });
     {
-        let mut g = BreakerSpanGuard::new(breaker.clone(), 0, None);
+        let mut g = BreakerSpanGuard::new(breaker.clone(), None);
         g.finish(0, true);
     }
     assert_eq!(breaker.state(), BreakerState::Closed);
     // A cancel-style drop (no finish) records Cancel -> no failure counted.
     breaker.record(SpawnEvent::Start { proc_count: 1 });
     {
-        let _g = BreakerSpanGuard::new(breaker.clone(), 0, None);
+        let _g = BreakerSpanGuard::new(breaker.clone(), None);
     }
     assert_eq!(breaker.state(), BreakerState::Closed);
 }

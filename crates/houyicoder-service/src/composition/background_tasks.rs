@@ -7,9 +7,13 @@
 //! reports the outcome to the model through the runner's notification queue,
 //! which delivers it at the next turn boundary.
 
+use std::mem::take;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use futures::FutureExt;
+use futures::future::join_all;
 use houyicoder_api::background::{
     BackgroundCommandLauncher, BackgroundOutputWait, BackgroundRefusal, BackgroundTaskControl,
     BackgroundTaskSnapshotView, BackgroundTaskStopOutcome, CommandCompletion, CommandTail,
@@ -17,21 +21,29 @@ use houyicoder_api::background::{
 };
 use houyicoder_async::CancellationToken;
 use houyicoder_async::PFut;
-use houyicoder_context::{NotificationTopic, SessionId};
+use houyicoder_context::SessionId;
 use houyicoder_core::agent::Runner;
 use houyicoder_protocol::frontend::FrontendEvent;
 use houyicoder_protocol::frontend::tasks::{
     BackgroundTaskDetail, BackgroundTaskId, BackgroundTaskSnapshot, BackgroundTaskStatus,
 };
-use houyicoder_protocol::tool::bash_exit_succeeded;
 use serde_json::Value;
-use tokio::sync::Notify;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{Instant as TokioInstant, sleep_until};
 
 use crate::server::EventSequencer;
 
+/// Default time shutdown gives a watcher to drop its run future and end the
+/// command's process group before the session releases its lock.
+pub const SHUTDOWN_WATCHER_BUDGET: Duration = Duration::from_millis(300);
+
 mod admission;
 use admission::{judge_launch, normalize_command};
+mod finish;
+use finish::{completion_status, finish_run, prune_finished, release_row};
+mod text;
+use text::{bounded_command, first_line};
 
 /// Finished commands kept for the tasks list. A session that runs many
 /// commands keeps its newest endings; older ones are released so the list
@@ -146,6 +158,21 @@ impl CommandReport {
     }
 }
 
+/// A running command's watcher task, kept until its process cleanup ran.
+struct PendingRun {
+    id: BackgroundTaskId,
+    cancel: CancellationToken,
+    completion: PFut<'static, CommandCompletion>,
+    command: String,
+    tail: CommandTail,
+}
+
+#[derive(Default)]
+struct Watchers {
+    closing: bool,
+    handles: Vec<JoinHandle<()>>,
+}
+
 /// The session's background command registry.
 ///
 /// The tools pass a run through the launcher port; the frontend reads the
@@ -165,6 +192,13 @@ pub struct BackgroundTasks {
     /// The session's runner, held weakly so a finishing command never keeps a
     /// released session alive.
     runner: Mutex<Weak<Runner>>,
+    /// Running watcher tasks plus the closing flag. Launch paths hold this
+    /// lock across record insertion and watcher registration, so shutdown
+    /// observes every run admitted before it set the flag.
+    watchers: Mutex<Watchers>,
+    /// Serializes concurrent shutdown callers so a second waiter does not
+    /// return while the first is still joining watchers.
+    shutdown_lock: AsyncMutex<()>,
 }
 
 impl Default for BackgroundTasks {
@@ -191,6 +225,8 @@ impl BackgroundTasks {
             session: None,
             sequencer: Mutex::new(None),
             runner: Mutex::new(Weak::new()),
+            watchers: Mutex::new(Watchers::default()),
+            shutdown_lock: AsyncMutex::new(()),
         }
     }
 
@@ -259,7 +295,36 @@ impl BackgroundTasks {
     /// runner, so a session that ends while one of them still holds a handle
     /// would leave its commands running with nobody left to read them.
     pub fn shutdown(&self) {
+        self.watchers
+            .lock()
+            .expect("background task watchers")
+            .closing = true;
         self.inner.shutdown.cancel();
+    }
+
+    /// End every running command and wait up to the budget for their
+    /// completion watchers to finish.
+    ///
+    /// Cancelling the registry token makes each watcher drop the run future,
+    /// which kills the command's process group. Waiting for the watchers
+    /// confirms that cleanup ran instead of being left to process teardown. A
+    /// watcher still running at the deadline is aborted and awaited so its
+    /// drop completes before this returns.
+    pub async fn shutdown_and_wait(&self, budget: Duration) {
+        let _serial = self.shutdown_lock.lock().await;
+        let handles = {
+            let mut watchers = self.watchers.lock().expect("background task watchers");
+            watchers.closing = true;
+            take(&mut watchers.handles)
+        };
+        self.inner.shutdown.cancel();
+        let deadline = TokioInstant::now() + budget;
+        let waits = handles.into_iter().map(|handle| WatcherWait {
+            watchers: &self.watchers,
+            handle: Some(handle),
+            deadline,
+        });
+        join_all(waits.map(wait_watcher)).await;
     }
 
     /// Stop one running command. Returns false when the number names no task
@@ -323,25 +388,6 @@ impl BackgroundTasks {
             }
         }
     }
-
-    /// Publish one task's current state to the frontend.
-    fn publish(&self, id: BackgroundTaskId) {
-        let sequencer = self.sequencer.lock().expect("sequencer slot").clone();
-        let Some(sequencer) = sequencer else {
-            return;
-        };
-        let snapshot = {
-            let table = self.inner.table.lock().expect("background tasks lock");
-            table
-                .tasks
-                .iter()
-                .find(|task| task.id == id)
-                .map(snapshot_of)
-        };
-        if let Some(task) = snapshot {
-            sequencer.enqueue_reliable(FrontendEvent::BackgroundTaskChanged { task });
-        }
-    }
 }
 
 impl Drop for BackgroundTasks {
@@ -354,10 +400,12 @@ impl Drop for BackgroundTasks {
 }
 
 impl BackgroundTasks {
-    /// Register an already-admitted command record under a locked table and
-    /// start its background completion watcher.
-    fn insert_and_watch(
+    /// Insert an admitted command into the table while holding the watcher
+    /// lock and start its watcher. When shutdown already began, the completion
+    /// is dropped before returning and the row ends as killed.
+    fn insert_watched(
         &self,
+        watchers: &mut Watchers,
         table: &mut TaskTable,
         command: DetachedCommand,
     ) -> BackgroundTaskId {
@@ -370,9 +418,10 @@ impl BackgroundTasks {
         let id = BackgroundTaskId(table.next_id);
         table.next_id = table.next_id.saturating_add(1);
         let cancel = self.inner.shutdown.child_token();
+        let label = first_line(&command);
         table.tasks.push(TaskRecord {
             id,
-            command: first_line(&command),
+            command: label.clone(),
             full_command: bounded_command(&command),
             signature: normalize_command(&command),
             started: started_at,
@@ -385,239 +434,191 @@ impl BackgroundTasks {
             cancel: cancel.clone(),
             detach: None,
         });
-        tracing::debug!(task = id.0, command = %first_line(&command), "background task started");
-        self.watch(id, cancel, completion, command, tail);
+        let sequencer = self.sequencer.lock().expect("sequencer slot").clone();
+        if watchers.closing {
+            drop(completion);
+            if let Some(record) = table.tasks.iter_mut().find(|task| task.id == id) {
+                record.status = BackgroundTaskStatus::Killed;
+                record.signature.clear();
+                record.ended_at = Some(Instant::now());
+            }
+            prune_finished(table);
+            publish_snapshot(table, sequencer.as_ref(), id);
+            self.inner.changed.notify_waiters();
+            tracing::debug!(
+                task = id.0,
+                command = %label,
+                "background task killed on launch during shutdown"
+            );
+            return id;
+        }
+        publish_snapshot(table, sequencer.as_ref(), id);
+        tracing::debug!(task = id.0, command = %label, "background task started");
+        let runner = self.runner.lock().expect("runner slot").clone();
+        self.start_watcher(
+            watchers,
+            PendingRun {
+                id,
+                cancel,
+                completion,
+                command,
+                tail,
+            },
+            sequencer,
+            runner,
+        );
         id
     }
 
-    /// Wait for one run to end and record how it did, on behalf of either a
-    /// fresh launch or a foreground row that moved to the background.
-    fn watch(
-        &self,
-        id: BackgroundTaskId,
-        cancel: CancellationToken,
-        completion: PFut<'static, CommandCompletion>,
-        command: String,
-        tail: CommandTail,
-    ) {
-        tokio::spawn(finish_run(
-            Arc::clone(&self.inner),
-            self.sequencer.lock().expect("sequencer slot").clone(),
-            self.runner.lock().expect("runner slot").clone(),
+    /// Register a watcher for a running row while holding the watcher lock.
+    /// A run arriving after shutdown began drops its completion and ends the
+    /// row as killed without spawning, so no watcher outlives the wait.
+    fn attach_watcher(&self, watchers: &mut Watchers, run: PendingRun) {
+        let sequencer = self.sequencer.lock().expect("sequencer slot").clone();
+        let runner = self.runner.lock().expect("runner slot").clone();
+        let PendingRun {
             id,
             cancel,
             completion,
             command,
             tail,
-        ));
+        } = run;
+        if watchers.closing {
+            drop(completion);
+            {
+                let mut table = self.inner.table.lock().expect("background tasks lock");
+                if let Some(record) = table.tasks.iter_mut().find(|task| task.id == id) {
+                    record.status = BackgroundTaskStatus::Killed;
+                    record.signature.clear();
+                    record.ended_at = Some(Instant::now());
+                    record.exit_code = None;
+                    record.stdout.clear();
+                    record.stderr.clear();
+                }
+                prune_finished(&mut table);
+                publish_snapshot(&table, sequencer.as_ref(), id);
+            }
+            self.inner.changed.notify_waiters();
+            tracing::debug!(
+                task = id.0,
+                command = %first_line(&command),
+                "background task killed on launch during shutdown"
+            );
+            return;
+        }
+        {
+            let table = self.inner.table.lock().expect("background tasks lock");
+            publish_snapshot(&table, sequencer.as_ref(), id);
+        }
+        self.start_watcher(
+            watchers,
+            PendingRun {
+                id,
+                cancel,
+                completion,
+                command,
+                tail,
+            },
+            sequencer,
+            runner,
+        );
+    }
+
+    fn start_watcher(
+        &self,
+        watchers: &mut Watchers,
+        run: PendingRun,
+        sequencer: Option<EventSequencer>,
+        runner: Weak<Runner>,
+    ) {
+        let PendingRun {
+            id,
+            cancel,
+            completion,
+            command,
+            tail,
+        } = run;
+        let inner = Arc::clone(&self.inner);
+        watchers.handles.retain(|handle| !handle.is_finished());
+        let handle = tokio::spawn(async move {
+            let run = AssertUnwindSafe(finish_run(
+                inner, sequencer, runner, id, cancel, completion, command, tail,
+            ));
+            if let Err(panic) = run.catch_unwind().await {
+                tracing::warn!(panic = ?panic, "background task watcher panicked");
+            }
+        });
+        watchers.handles.push(handle);
+    }
+}
+
+fn publish_snapshot(table: &TaskTable, sequencer: Option<&EventSequencer>, id: BackgroundTaskId) {
+    let Some(sequencer) = sequencer else {
+        return;
+    };
+    if let Some(task) = table
+        .tasks
+        .iter()
+        .find(|task| task.id == id)
+        .map(snapshot_of)
+    {
+        sequencer.enqueue_reliable(FrontendEvent::BackgroundTaskChanged { task });
+    }
+}
+
+/// A watcher join that preserves the handle if the shutdown future is
+/// dropped, aborting it and returning it to the shared list for the next
+/// shutdown caller.
+struct WatcherWait<'a> {
+    watchers: &'a Mutex<Watchers>,
+    handle: Option<JoinHandle<()>>,
+    deadline: TokioInstant,
+}
+
+impl Drop for WatcherWait<'_> {
+    fn drop(&mut self) {
+        let Some(handle) = self.handle.take() else {
+            return;
+        };
+        handle.abort();
+        let mut watchers = self
+            .watchers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        watchers.handles.push(handle);
+    }
+}
+
+async fn wait_watcher(mut wait: WatcherWait<'_>) {
+    let deadline = wait.deadline;
+    let Some(handle) = wait.handle.as_mut() else {
+        return;
+    };
+    let outcome = tokio::select! {
+        result = &mut *handle => Some(result),
+        _ = sleep_until(deadline) => None,
+    };
+    let result = match outcome {
+        Some(result) => result,
+        None => {
+            tracing::warn!("background task watcher missed the shutdown budget; aborting");
+            handle.abort();
+            (&mut *handle).await
+        }
+    };
+    wait.handle = None;
+    report_watcher_join(result);
+}
+
+fn report_watcher_join(result: Result<(), JoinError>) {
+    if let Err(error) = result
+        && error.is_panic()
+    {
+        tracing::warn!(%error, "background task watcher panicked during shutdown");
     }
 }
 
 mod ports;
-
-/// Wait for one background run to end, record how it ended, then publish the
-/// final state and tell the model.
-///
-/// The completion is offered first: a command that already ended has an
-/// answer, and a cancel that arrived in the same instant must not discard the
-/// output it produced. A cancel that arrives while the command still runs
-/// drops the completion future, which ends the command; the run then reports
-/// Killed without waiting for a process that no longer has a reader.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the inputs are the run as frozen at launch"
-)]
-async fn finish_run(
-    inner: Arc<Inner>,
-    sequencer: Option<EventSequencer>,
-    runner: Weak<Runner>,
-    id: BackgroundTaskId,
-    cancel: CancellationToken,
-    completion: PFut<'static, CommandCompletion>,
-    command: String,
-    tail: CommandTail,
-) {
-    let outcome = tokio::select! {
-        biased;
-        completion = completion => CommandOutcome::Completed(completion),
-        _ = cancel.cancelled() => CommandOutcome::Killed,
-    };
-    let report = CommandReport::of(&command, outcome);
-    let status = report.status.clone();
-    let killed = status == BackgroundTaskStatus::Killed;
-    let exit_code = report.exit_code;
-    tracing::debug!(
-        task = id.0,
-        status = %status.as_str(),
-        exit_code = ?exit_code,
-        "background task ended"
-    );
-    let text = notification_text(id, &first_line(&command), &report, &tail.snapshot());
-    let snapshot = {
-        let mut table = inner.table.lock().expect("background tasks lock");
-        let snapshot = table
-            .tasks
-            .iter_mut()
-            .find(|task| task.id == id)
-            .map(|record| {
-                record.status = status;
-                record.signature.clear();
-                record.ended_at = Some(Instant::now());
-                record.exit_code = exit_code;
-                record.stdout = report.stdout;
-                record.stderr = report.stderr;
-                snapshot_of(record)
-            });
-        prune_finished(&mut table);
-        snapshot
-    };
-    inner.changed.notify_waiters();
-    if let (Some(sequencer), Some(task)) = (sequencer, snapshot) {
-        sequencer.enqueue_reliable(FrontendEvent::BackgroundTaskChanged { task });
-    }
-    let Some(runner) = runner.upgrade() else {
-        // The session that would read the outcome is gone, so the notification
-        // has no reader; the diagnostic log is the only place left to name it.
-        tracing::debug!(task = id.0, "background task ended after its session");
-        return;
-    };
-    // A stopped command was stopped on purpose, from the tasks pane or by the
-    // model's own stop call, so its outcome is not news worth a turn of its
-    // own. It still reaches the model with whatever turn comes next.
-    if killed {
-        runner.enqueue_passive_notification(
-            task_source_id(id),
-            NotificationTopic::Task,
-            text,
-            report.capture,
-        );
-    } else {
-        runner.enqueue_notification(
-            task_source_id(id),
-            NotificationTopic::Task,
-            text,
-            report.capture,
-        );
-    }
-}
-
-/// The state a finished run reports. A run that never produced a normal
-/// result is a failure whatever its exit status; a run that reached its own
-/// wall-clock budget is a timeout; otherwise the exit status decides, read by
-/// the same rule a tool result uses, so a search that finds nothing is not
-/// reported as a failed task.
-fn completion_status(command: &str, completion: &CommandCompletion) -> BackgroundTaskStatus {
-    if completion.error.is_some() {
-        BackgroundTaskStatus::Failed
-    } else if completion.timed_out {
-        BackgroundTaskStatus::TimedOut
-    } else if completion
-        .exit_code
-        .is_some_and(|code| bash_exit_succeeded(command, i64::from(code), &completion.stderr))
-    {
-        BackgroundTaskStatus::Finished
-    } else {
-        BackgroundTaskStatus::Failed
-    }
-}
-
-/// Remove a foreground row whose call ended. A row that already moved to the
-/// background is left for its completion watcher to finish.
-fn release_row(inner: &Inner, id: BackgroundTaskId) {
-    let mut table = inner.table.lock().expect("background tasks lock");
-    let Some(index) = table.tasks.iter().position(|task| task.id == id) else {
-        return;
-    };
-    if table.tasks[index].status == BackgroundTaskStatus::Foreground {
-        table.tasks.remove(index);
-        drop(table);
-        inner.changed.notify_waiters();
-    }
-}
-
-/// Drop the oldest finished records once the retained count is over its cap.
-/// Running records are never dropped, so a list under pressure loses history
-/// rather than a task the user can still see working.
-fn prune_finished(table: &mut TaskTable) {
-    let mut excess = table
-        .tasks
-        .iter()
-        .filter(|task| task.status.is_terminal())
-        .count()
-        .saturating_sub(RETAINED_FINISHED);
-    if excess == 0 {
-        return;
-    }
-    table.tasks.retain(|task| {
-        if excess > 0 && task.status.is_terminal() {
-            excess -= 1;
-            false
-        } else {
-            true
-        }
-    });
-}
-
-/// The text the model reads at the next turn boundary: which task, how it
-/// ended, what it ran, and the output it printed. The output is the bounded
-/// copy the foreground answer would have carried, so a command that ends
-/// after the background move still gives the model something to act on.
-fn notification_text(
-    id: BackgroundTaskId,
-    command: &str,
-    report: &CommandReport,
-    tail: &[String],
-) -> String {
-    let mut text = format!(
-        "<task-notification id=\"task-{}\" status=\"{}\"",
-        id.0,
-        report.status.as_str()
-    );
-    if let Some(code) = report.exit_code {
-        text.push_str(&format!(" exit_code=\"{code}\""));
-    }
-    text.push_str(">\ncommand:");
-    push_quoted(&mut text, command);
-    if let Some(error) = report.error.as_deref() {
-        text.push_str("\nerror:");
-        push_quoted(&mut text, error);
-    }
-    if !report.stdout.is_empty() {
-        text.push_str("\nstdout:");
-        push_quoted(&mut text, &report.stdout);
-    }
-    if !report.stderr.is_empty() {
-        text.push_str("\nstderr:");
-        push_quoted(&mut text, &report.stderr);
-    }
-    // A killed command produced no bounded answer, so the live window is the
-    // only thing it printed; a finished one already carries its output above.
-    if report.stdout.is_empty() && report.stderr.is_empty() && !tail.is_empty() {
-        text.push_str("\nlast output:");
-        push_quoted(&mut text, &tail.join("\n"));
-    }
-    text.push_str("\n</task-notification>");
-    text
-}
-
-/// Add a body as quoted lines under the field that names it.
-///
-/// Every line carries the marker, so no line the command printed can stand
-/// alone as part of the block: a line equal to the closing tag would end the
-/// block early, and whatever followed it would read as a statement in its
-/// own right rather than as output.
-fn push_quoted(text: &mut String, body: &str) {
-    for line in body.lines() {
-        text.push('\n');
-        text.push_str("| ");
-        text.push_str(line);
-    }
-}
-
-/// The id the durable notification records for this task.
-fn task_source_id(id: BackgroundTaskId) -> String {
-    format!("task-{}", id.0)
-}
 
 fn snapshot_of(record: &TaskRecord) -> BackgroundTaskSnapshot {
     BackgroundTaskSnapshot {
@@ -634,25 +635,6 @@ fn snapshot_of(record: &TaskRecord) -> BackgroundTaskSnapshot {
 fn elapsed_ms(record: &TaskRecord) -> u64 {
     let end = record.ended_at.unwrap_or_else(Instant::now);
     u64::try_from(end.saturating_duration_since(record.started).as_millis()).unwrap_or(u64::MAX)
-}
-
-/// The command's first line, bounded, as the task row shows it.
-fn first_line(command: &str) -> String {
-    let line = command.lines().next().unwrap_or_default();
-    line.chars().take(COMMAND_LINE_CHARS).collect()
-}
-
-/// The whole command for the detail view, bounded on a character boundary.
-/// Newlines are kept so a multi-line command reads line for line; only a
-/// command past the detail cap is clipped, outcome in an ellipsis so the cut
-/// is visible rather than silent.
-fn bounded_command(command: &str) -> String {
-    if command.chars().count() <= DETAIL_COMMAND_CHARS {
-        return command.to_string();
-    }
-    let mut bounded: String = command.chars().take(DETAIL_COMMAND_CHARS).collect();
-    bounded.push('\u{2026}');
-    bounded
 }
 
 #[cfg(test)]

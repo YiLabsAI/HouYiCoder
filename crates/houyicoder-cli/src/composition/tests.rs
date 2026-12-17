@@ -3,13 +3,17 @@
 
 use std::env::temp_dir;
 use std::fs::{create_dir_all, remove_dir_all};
+use std::future::pending;
 use std::path::{Path, PathBuf};
 use std::process::id as process_id;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use houyicoder_api::agent_event::{EventHandler, RunCompletionStatus, RunLifecycleEvent};
+use houyicoder_api::background::{
+    BackgroundCommandLauncher, CommandCompletion, CommandTail, DetachedCommand,
+};
 use houyicoder_async::bus::MessageBus;
 use houyicoder_client::Client;
 use houyicoder_context::{
@@ -543,4 +547,41 @@ fn test_rename_preserves_prompt() {
     drop(runner);
     drop(host);
     remove_dir_all(&root).ok();
+}
+
+struct DropFlagGuard(Arc<AtomicBool>);
+
+impl Drop for DropFlagGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The shared teardown helper awaits each background watcher before it
+/// returns, so the run future dropped its process guard before the session
+/// lock is released.
+#[tokio::test]
+async fn test_stop_waits_for_watcher() {
+    let tasks = BackgroundTasks::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = DropFlagGuard(Arc::clone(&dropped));
+    tasks.launch(DetachedCommand {
+        command: "sleep 30".into(),
+        started_at: Instant::now(),
+        tail: CommandTail::new(),
+        completion: Box::pin(async move {
+            let _flag = flag;
+            pending::<CommandCompletion>().await
+        }),
+    });
+    let started = Instant::now();
+    stop_background_tasks(&tasks).await;
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "the watcher dropped its run before the helper returned"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "the shared budget bounds the wait"
+    );
 }

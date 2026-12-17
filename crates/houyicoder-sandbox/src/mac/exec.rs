@@ -146,11 +146,11 @@ impl MacSeatbeltSession {
         // Count one in-flight proc + arm an RAII guard that records the
         // matching End on EVERY exit path, including future-drop/cancel
         // (Ctrl-C). Without it, a cancel between Start and the End call
-        // would leak the in-flight count and skip the burned-CPU
-        // accounting, false-tripping the breaker after enough cancels.
+        // would leak the in-flight count and skip the cancel accounting,
+        // false-tripping the breaker after enough cancels.
         let mut breaker_guard = if let Some(b) = &breaker {
             b.record(SpawnEvent::Start { proc_count: 1 });
-            Some(BreakerSpanGuard::new(b.clone(), pgid, probe))
+            Some(BreakerSpanGuard::new(b.clone(), probe))
         } else {
             None
         };
@@ -174,11 +174,11 @@ impl MacSeatbeltSession {
         )
         .await;
         // Measure the tree's CPU while _tree_guard still holds the group
-        // alive. Drop order is reverse declaration: breaker_guard drops
-        // BEFORE _tree_guard, so on the cancel path the tree is still
-        // live when the guard measures. On a wall-timeout the spinning
-        // descendants are still visible to ps; on a clean exit they were
-        // already reaped and this reads ~0.
+        // alive. A cancelled future never reaches this line; its guard drops
+        // without measuring and records Cancel with zero CPU, so exit does not
+        // spawn ps. On a wall-timeout the spinning descendants are still
+        // visible to ps; on a clean exit they were already reaped and this
+        // reads ~0.
         let cpu_secs = breaker.as_ref().map(|_| tree_cpu_secs(pgid)).unwrap_or(0);
         let mut result = match outcome {
             Ok(Ok(output)) => Ok(ExecResult {
@@ -196,10 +196,10 @@ impl MacSeatbeltSession {
             annotate_fence_refusal(exec, &self.effective_workspace(), &self.tmpdir);
         }
         // Feed the measured outcome to the guard; its Drop records End on
-        // this path AND on the cancel path (where it measures CPU itself).
+        // this path and Cancel with zero CPU on the cancel path.
         // A user cancel is not a budget exceed (only Timeout /
         // ResourceLimitExceeded are) — it does not bump the consecutive
-        // counter, though its burned CPU still lands in the aggregate.
+        // counter, and a cancel reports zero CPU instead of spawning ps.
         if let Some(g) = breaker_guard.as_mut() {
             let exceeded_budget = matches!(
                 &result,
@@ -208,8 +208,8 @@ impl MacSeatbeltSession {
             g.finish(cpu_secs, exceeded_budget);
         }
         result
-        // Locals drop in reverse order: breaker_guard (records End) then
-        // _tree_guard (killpg). On cancel, breaker_guard measures CPU
-        // while the tree is still live, then _tree_guard reaps it.
+        // Locals drop in reverse order: breaker_guard records End here or
+        // Cancel with zero CPU on future drop, then _tree_guard kills the
+        // group without spawning ps on the cancel path.
     }
 }

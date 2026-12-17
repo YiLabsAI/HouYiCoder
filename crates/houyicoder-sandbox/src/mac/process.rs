@@ -106,15 +106,15 @@ impl Drop for TreeKillGuard {
 /// Closes a breaker span that was opened when the process started, so the
 /// matching end lands on every exit path, a cancelled future included. A
 /// cancellation between the start and the finish would otherwise leave the
-/// span open: the active count never returns to zero and the burned CPU goes
-/// unrecorded, which trips the breaker on cancellations alone.
+/// span open: the active count never returns to zero, which trips the breaker
+/// on cancellations alone. The cancel still records the span closed without
+/// measuring CPU.
 ///
-/// On the normal path finish() hands over the measured CPU; on the cancel path
-/// Drop measures the tree itself. The tree is still alive at that point
-/// because the kill guard is declared after this one and drops later.
+/// On the normal path finish() hands over the measured CPU. On the cancel path
+/// Drop records the cancel without spawning ps, because a synchronous external
+/// process during shutdown would block the exit path.
 pub(super) struct BreakerSpanGuard {
     breaker: Arc<ResourceBreaker>,
-    pgid: i32,
     /// The probe generation when this span is the single HalfOpen recovery
     /// probe, else None. The breaker reads an End or Cancel as the probe
     /// result only when the generation matches the live probe.
@@ -123,17 +123,17 @@ pub(super) struct BreakerSpanGuard {
     /// command ran. The breaker prorates CPU by it, so a long build killed by
     /// hand does not dump its lifetime total into the last window.
     started_at: Instant,
-    /// None until finish() sets it. None at Drop means the cancel path, so
-    /// the tree CPU is measured now, while the tree is still alive.
+    /// None until finish() sets it. None at Drop means the cancel path,
+    /// which reports zero CPU rather than spawning a process to measure the
+    /// tree.
     cpu_secs: Option<u64>,
     exceeded_budget: bool,
 }
 
 impl BreakerSpanGuard {
-    pub(super) fn new(breaker: Arc<ResourceBreaker>, pgid: i32, probe: Option<u64>) -> Self {
+    pub(super) fn new(breaker: Arc<ResourceBreaker>, probe: Option<u64>) -> Self {
         Self {
             breaker,
-            pgid,
             probe,
             started_at: Instant::now(),
             cpu_secs: None,
@@ -161,10 +161,11 @@ impl Drop for BreakerSpanGuard {
                 probe: self.probe,
             }),
             // No finish means the future was dropped mid-run: the user
-            // cancelled, which carries no verdict. The burned CPU only files as
-            // a backstop while Closed, but a cancel never counts as failure.
+            // cancelled, which carries no verdict. Measuring the tree here
+            // would spawn ps synchronously on the exit path, so the cancel
+            // reports zero CPU; the wall clock still reaches the breaker.
             None => self.breaker.record(SpawnEvent::Cancel {
-                cpu_secs: tree_cpu_secs(self.pgid),
+                cpu_secs: 0,
                 proc_count: 1,
                 wall_elapsed,
                 probe: self.probe,

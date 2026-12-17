@@ -4,6 +4,7 @@ use super::test_support::wait_until;
 use super::*;
 use houyicoder_api::background::{BackgroundCommandLauncher, BackgroundOutputWait};
 use houyicoder_api::tool::{Tool, ToolCtx};
+use houyicoder_context::NotificationTopic;
 use houyicoder_core::agent::TaskStopTool;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::runner_config::RunnerConfig;
@@ -11,11 +12,18 @@ use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::envelope::EventEnvelope;
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
+use std::env::temp_dir;
+use std::fs::{File, read_to_string, remove_file};
 use std::future::pending;
+use std::process::id;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 use tokio::task::yield_now;
+use tokio::time::timeout;
+use tracing::Level;
+use tracing::subscriber::with_default;
 
 fn completion(exit_code: Option<i32>, timed_out: bool) -> CommandCompletion {
     CommandCompletion {
@@ -597,6 +605,246 @@ async fn test_shutdown_ends_running_task() {
             .is_some_and(|detail| detail.status.is_terminal())
     })
     .await;
+}
+
+struct DropFlagGuard(Arc<AtomicBool>);
+
+impl Drop for DropFlagGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+fn stuck_watcher(tasks: &BackgroundTasks, dropped: Arc<AtomicBool>, command: &str) {
+    let flag = DropFlagGuard(dropped);
+    let mut watchers = tasks.watchers.lock().expect("background task watchers");
+    tasks.attach_watcher(
+        &mut watchers,
+        PendingRun {
+            id: BackgroundTaskId(99),
+            cancel: CancellationToken::new(),
+            completion: Box::pin(async move {
+                let _flag = flag;
+                pending::<CommandCompletion>().await
+            }),
+            command: command.into(),
+            tail: CommandTail::new(),
+        },
+    );
+}
+
+/// A watcher that ignores the registry cancel is aborted at the budget and
+/// awaited, so its run future drops and the process cleanup runs before
+/// shutdown returns.
+#[tokio::test]
+async fn test_shutdown_aborts_stuck_watcher() {
+    let tasks = BackgroundTasks::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    stuck_watcher(&tasks, Arc::clone(&dropped), "sleep 30");
+    let start = Instant::now();
+    tasks.shutdown_and_wait(Duration::from_millis(10)).await;
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "the aborted watcher dropped its run"
+    );
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+/// A second shutdown caller waits for the shutdown in flight instead of seeing
+/// an emptied handle list and returning while cleanup still runs.
+#[tokio::test]
+async fn test_shutdown_waiters_share_wait() {
+    let tasks = BackgroundTasks::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    stuck_watcher(&tasks, Arc::clone(&dropped), "sleep 30");
+    let first = tasks.shutdown_and_wait(Duration::from_millis(10));
+    let second = async {
+        yield_now().await;
+        tasks.shutdown_and_wait(Duration::from_millis(10)).await;
+        dropped.load(Ordering::SeqCst)
+    };
+    let (_, observed) = tokio::join!(first, second);
+    assert!(observed, "the second waiter saw the shutdown finish");
+}
+
+/// Dropping a shutdown wait that is still awaiting a watcher returns that
+/// watcher to the list, so the next caller finishes the cleanup.
+#[tokio::test]
+async fn test_shutdown_drop_requeues_watcher() {
+    let tasks = BackgroundTasks::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    stuck_watcher(&tasks, Arc::clone(&dropped), "sleep 30");
+    let mut pending = Box::pin(tasks.shutdown_and_wait(Duration::from_millis(100)));
+    let _ = timeout(Duration::from_millis(1), pending.as_mut()).await;
+    drop(pending);
+    assert_eq!(
+        tasks
+            .watchers
+            .lock()
+            .expect("background task watchers")
+            .handles
+            .len(),
+        1,
+        "the dropped wait returns its aborted watcher"
+    );
+    tasks.shutdown_and_wait(Duration::from_millis(20)).await;
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "the next waiter finishes the dropped watcher"
+    );
+}
+
+/// A launch through the public path after shutdown closed the watcher list
+/// drops its completion, publishes one killed frame, and spawns no watcher.
+#[tokio::test]
+async fn test_launch_after_shutdown_kills() {
+    let tasks = BackgroundTasks::new();
+    let sequencer = EventSequencer::new();
+    let runner = bare_runner();
+    tasks.attach(Some(sequencer.clone()), &runner);
+    tasks.shutdown();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = DropFlagGuard(Arc::clone(&dropped));
+    let id = tasks.launch(detached(
+        "sleep 30",
+        CommandTail::new(),
+        Box::pin(async move {
+            let _flag = flag;
+            pending::<CommandCompletion>().await
+        }),
+    ));
+    assert!(dropped.load(Ordering::SeqCst), "the completion dropped");
+    assert!(
+        tasks.watchers.lock().expect("watchers").handles.is_empty(),
+        "no watcher spawned after shutdown"
+    );
+    let frames = sequencer.sequence_pending_for_test();
+    assert_eq!(task_states(&frames), vec![BackgroundTaskStatus::Killed]);
+    assert_eq!(
+        tasks.detail(id).expect("row kept").status,
+        BackgroundTaskStatus::Killed
+    );
+}
+
+/// A foreground row promoted after shutdown closed the watcher list takes
+/// the same killed branch and publishes one terminal frame.
+#[tokio::test]
+async fn test_detach_after_shutdown_kills() {
+    let tasks = BackgroundTasks::new();
+    let sequencer = EventSequencer::new();
+    let runner = bare_runner();
+    tasks.attach(Some(sequencer.clone()), &runner);
+    let guard = tasks
+        .register_foreground("sleep 30".into(), Instant::now(), CommandTail::new())
+        .expect("foreground row");
+    let id = guard.id;
+    tasks.watchers.lock().expect("watchers").closing = true;
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = DropFlagGuard(Arc::clone(&dropped));
+    let moved = tasks
+        .detach_foreground(
+            id,
+            detached(
+                "sleep 30",
+                CommandTail::new(),
+                Box::pin(async move {
+                    let _flag = flag;
+                    pending::<CommandCompletion>().await
+                }),
+            ),
+        )
+        .expect("the row promotes");
+    assert_eq!(moved, id);
+    assert!(dropped.load(Ordering::SeqCst), "the completion dropped");
+    assert!(
+        tasks.watchers.lock().expect("watchers").handles.is_empty(),
+        "no watcher spawned after shutdown"
+    );
+    let frames = sequencer.sequence_pending_for_test();
+    assert_eq!(task_states(&frames), vec![BackgroundTaskStatus::Killed]);
+}
+
+/// A panicking completion is caught in the watcher, logged, and the finished
+/// handle is pruned when the next watcher registers.
+#[test]
+fn test_panicking_watcher_prunes() {
+    let path = temp_dir().join(format!("hy-bg-panic-{}.log", id()));
+    let file = File::create(&path).expect("log file");
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Mutex::new(file))
+        .with_max_level(Level::WARN)
+        .finish();
+    let tasks = BackgroundTasks::new();
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    with_default(subscriber, || {
+        runtime.block_on(async {
+            let panicked: PFut<'static, CommandCompletion> =
+                Box::pin(async { panic!("completion exploded") });
+            tasks.launch(detached("cargo test", CommandTail::new(), panicked));
+            wait_until(|| {
+                tasks
+                    .watchers
+                    .lock()
+                    .expect("watchers")
+                    .handles
+                    .first()
+                    .is_some_and(JoinHandle::is_finished)
+            })
+            .await;
+            tasks.launch(detached(
+                "cargo check",
+                CommandTail::new(),
+                never_finishes(),
+            ));
+            assert_eq!(
+                tasks.watchers.lock().expect("watchers").handles.len(),
+                1,
+                "the finished handle is pruned before the next push"
+            );
+        });
+    });
+    let body = read_to_string(&path).unwrap_or_default();
+    drop(remove_file(&path));
+    assert!(
+        body.contains("background task watcher panicked"),
+        "the panic is logged: {body}"
+    );
+}
+
+/// A launch admitted after shutdown closed the watcher list ends its
+/// completion before returning and records the row as killed.
+#[tokio::test]
+async fn test_launch_during_shutdown_kills() {
+    let tasks = BackgroundTasks::new();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = DropFlagGuard(Arc::clone(&dropped));
+    let mut watchers = tasks.watchers.lock().expect("background task watchers");
+    watchers.closing = true;
+    let id = {
+        let mut table = tasks.inner.table.lock().expect("background tasks lock");
+        tasks.insert_watched(
+            &mut watchers,
+            &mut table,
+            DetachedCommand {
+                command: "sleep 30".into(),
+                started_at: Instant::now(),
+                tail: CommandTail::new(),
+                completion: Box::pin(async move {
+                    let _flag = flag;
+                    pending::<CommandCompletion>().await
+                }),
+            },
+        )
+    };
+    drop(watchers);
+    assert!(dropped.load(Ordering::SeqCst), "the completion dropped");
+    assert_eq!(
+        tasks.detail(id).expect("row kept").status,
+        BackgroundTaskStatus::Killed
+    );
 }
 
 /// Active running slots are capped at the default of eight; a ninth run is

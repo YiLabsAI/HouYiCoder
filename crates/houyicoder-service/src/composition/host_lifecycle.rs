@@ -11,6 +11,8 @@ use tokio::time::Instant;
 use tokio::time::sleep_until;
 
 use super::background_tasks::BackgroundTasks;
+#[cfg(not(test))]
+use super::background_tasks::SHUTDOWN_WATCHER_BUDGET;
 
 /// The production budget a stuck task gets before the reaper aborts it.
 #[cfg(not(test))]
@@ -20,6 +22,13 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// not the full production wait.
 #[cfg(test)]
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(20);
+
+/// Time the host gives background command watchers to drop their run futures
+/// and kill the command's process group before the session lock is released.
+#[cfg(not(test))]
+const BACKGROUND_SHUTDOWN_BUDGET: Duration = SHUTDOWN_WATCHER_BUDGET;
+#[cfg(test)]
+const BACKGROUND_SHUTDOWN_BUDGET: Duration = Duration::from_millis(20);
 
 /// How one tracked task resolved during shutdown. The owner observes this
 /// instead of a void result so a panicked writer is reported to tracing,
@@ -131,14 +140,18 @@ impl HostLifecycle {
     /// so the lock owner can hold the guard until every writer has actually
     /// stopped.
     pub fn begin_shutdown(self) -> impl Future<Output = ShutdownReport> + Send {
-        self.cancel.cancel();
-        if let Some(background) = &self.background {
+        let HostLifecycle {
+            cancel,
+            tasks,
+            background,
+        } = self;
+        cancel.cancel();
+        if let Some(background) = &background {
             background.shutdown();
         }
-        let tasks = self.tasks;
         async move {
             let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-            let outcomes = join_all(tasks.into_iter().map(|mut task| async move {
+            let joined = join_all(tasks.into_iter().map(|mut task| async move {
                 tokio::select! {
                     result = &mut task => match result {
                         Ok(()) => TaskOutcome::Joined,
@@ -153,8 +166,15 @@ impl HostLifecycle {
                         }
                     }
                 }
-            }))
-            .await;
+            }));
+            let background_shutdown = async move {
+                if let Some(background) = background {
+                    background
+                        .shutdown_and_wait(BACKGROUND_SHUTDOWN_BUDGET)
+                        .await;
+                }
+            };
+            let (outcomes, ()) = tokio::join!(joined, background_shutdown);
             ShutdownReport { outcomes }
         }
     }

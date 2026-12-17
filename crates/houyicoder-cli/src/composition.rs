@@ -22,6 +22,7 @@ use houyicoder_import::import_transcript;
 use houyicoder_permission::{FileRuleStore, ModeGate};
 use houyicoder_protocol::frontend::SessionId as WireSessionId;
 use houyicoder_service::composition::BuildRunnerOptions;
+use houyicoder_service::composition::background_tasks::{BackgroundTasks, SHUTDOWN_WATCHER_BUDGET};
 use houyicoder_service::composition::host_lifecycle::HostLifecycle;
 use houyicoder_service::composition::{
     AssembledRunner, ProviderFacts, ProviderResolution, build_runner,
@@ -481,4 +482,11 @@ pub(crate) fn run_import(
         summary.events, summary.session_id
     );
     Ok(())
+}
+
+/// Cancel a session's background commands and wait within the shared budget
+/// for their watchers to drop the run futures and end each process group.
+pub(crate) async fn stop_background_tasks(tasks: &BackgroundTasks) {
+    tasks.shutdown();
+    tasks.shutdown_and_wait(SHUTDOWN_WATCHER_BUDGET).await;
 }

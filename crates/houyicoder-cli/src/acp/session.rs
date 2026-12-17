@@ -35,6 +35,7 @@ use houyicoder_service::mcp::McpConnections;
 use houyicoder_service::turn_events::TurnEvents;
 use tokio::runtime::Handle;
 
+use crate::composition::stop_background_tasks;
 use crate::production_runner;
 use crate::session::lock::SessionLock;
 use crate::session::lock::StoreIdentity;
@@ -289,7 +290,8 @@ pub(crate) fn client_servers(request: &AcpRequest) -> Result<Vec<ScopedMcpServer
 pub(crate) async fn shutdown_parts(parts: AcpSessionParts) {
     parts.runner.abort();
     parts.runner.shutdown_memory();
-    parts.background_tasks.shutdown();
+    let background_tasks = Arc::clone(&parts.background_tasks);
+    let stop_background = async move { stop_background_tasks(&background_tasks).await };
     let children_runner = Arc::clone(&parts.runner);
     let dreams_runner = Arc::clone(&parts.runner);
     let join_children = async move { children_runner.join_children().await };
@@ -304,7 +306,13 @@ pub(crate) async fn shutdown_parts(parts: AcpSessionParts) {
             manager.shutdown().await;
         }
     };
-    tokio::join!(join_children, join_dreams, mcp_shutdown, lsp_shutdown);
+    tokio::join!(
+        stop_background,
+        join_children,
+        join_dreams,
+        mcp_shutdown,
+        lsp_shutdown
+    );
     drop(parts.lease);
 }
 

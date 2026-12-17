@@ -10,6 +10,8 @@ mod common;
 mod acp_contract;
 #[path = "ask_deadlock.rs"]
 mod ask_deadlock;
+#[path = "background_shutdown.rs"]
+mod background_shutdown;
 #[path = "client_server_contract.rs"]
 mod client_server_contract;
 #[path = "composition_isolation.rs"]

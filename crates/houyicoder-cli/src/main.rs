@@ -61,6 +61,7 @@ pub(crate) use composition::{
 use houyicoder_config::AppPaths;
 pub(crate) use local_host::{HostLease, HostLeaseScope, HostLeaseSlot, LeaseScopeGuard};
 
+use crate::composition::stop_background_tasks;
 use crate::session::admission::{admit_existing_sid, continue_target, unavailable_lines};
 use crate::session::cleanup::run_cleanup;
 use crate::session::housekeeping::fire_after_bundle;
@@ -482,7 +483,7 @@ struct DetachedTail {
 async fn teardown_detached(runner: &Runner, background: &BackgroundTasks, tail: DetachedTail) {
     runner.abort();
     runner.shutdown_memory();
-    background.shutdown();
+    let background_shutdown = stop_background_tasks(background);
     let relay = async {
         if let Some(handle) = tail.relay_handle {
             drop(handle.await);
@@ -504,6 +505,7 @@ async fn teardown_detached(runner: &Runner, background: &BackgroundTasks, tail: 
         }
     };
     tokio::join!(
+        background_shutdown,
         relay,
         drain,
         runner.join_children(),

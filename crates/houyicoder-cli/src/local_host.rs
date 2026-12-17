@@ -22,7 +22,7 @@ use tokio::time::sleep;
 use crate::session::lock::SessionLock;
 use crate::session::lock::StoreIdentity;
 use std::mem::take;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A host lifecycle owner holding the session's exclusive lock. The
 /// lock outlives every writer the host owns: releasing the lease joins
@@ -138,18 +138,30 @@ impl HostLease {
             // concurrently: each cancels its own set of tasks and waits
             // independently, so a slow member does not block the rest.
             let dream_runner = children.clone();
-            let (report, _, _) = tokio::join!(
-                shutdown,
+            let ((report, host_shutdown), children_join, dreams_join) = tokio::join!(
                 async {
-                    if let Some(runner) = children.as_ref() {
-                        runner.join_children().await;
-                    }
+                    let started = Instant::now();
+                    let report = shutdown.await;
+                    (report, started.elapsed())
                 },
                 async {
-                    if let Some(runner) = dream_runner.as_ref() {
-                        runner.join_dreams(Duration::from_millis(500)).await;
-                    }
+                    let runner = children.as_ref()?;
+                    let started = Instant::now();
+                    runner.join_children().await;
+                    Some(started.elapsed())
                 },
+                async {
+                    let runner = dream_runner.as_ref()?;
+                    let started = Instant::now();
+                    runner.join_dreams(Duration::from_millis(500)).await;
+                    Some(started.elapsed())
+                },
+            );
+            tracing::debug!(
+                host_shutdown_ms = duration_ms(host_shutdown),
+                children_join_ms = children_join.map(duration_ms),
+                dreams_join_ms = dreams_join.map(duration_ms),
+                "session release stages finished"
             );
             drop(lock);
             report
@@ -255,6 +267,11 @@ pub(crate) fn release_all(host_slot: &HostLeaseSlot) {
             }
         }
     });
+}
+
+/// Truncate a stage duration to whole milliseconds for the release log.
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Log the outcome of each release task: a panicked writer is reported,

@@ -73,6 +73,7 @@ impl BackgroundCommandLauncher for BackgroundTasks {
         command: DetachedCommand,
         reject_duplicate: bool,
     ) -> Result<LaunchedTask, (DetachedCommand, BackgroundRefusal)> {
+        let mut watchers = self.watchers.lock().expect("background task watchers");
         let outcome = {
             let mut table = self.inner.table.lock().expect("background tasks lock");
             match judge_launch(
@@ -82,28 +83,30 @@ impl BackgroundCommandLauncher for BackgroundTasks {
                 reject_duplicate,
             ) {
                 Ok(advisories) => {
-                    let id = self.insert_and_watch(&mut table, command);
-                    Ok(LaunchedTask {
-                        id,
-                        duplicate: advisories.duplicate,
-                        build_lock_sibling: advisories.build_lock_sibling,
-                    })
+                    let id = self.insert_watched(&mut watchers, &mut table, command);
+                    Ok((id, advisories))
                 }
                 Err(refusal) => Err((command, refusal)),
             }
         };
-        if let Ok(launched) = &outcome {
-            self.publish(launched.id);
+        drop(watchers);
+        match outcome {
+            Ok((id, advisories)) => Ok(LaunchedTask {
+                id,
+                duplicate: advisories.duplicate,
+                build_lock_sibling: advisories.build_lock_sibling,
+            }),
+            Err(refused) => Err(refused),
         }
-        outcome
     }
 
     fn launch(&self, command: DetachedCommand) -> BackgroundTaskId {
+        let mut watchers = self.watchers.lock().expect("background task watchers");
         let id = {
             let mut table = self.inner.table.lock().expect("background tasks lock");
-            self.insert_and_watch(&mut table, command)
+            self.insert_watched(&mut watchers, &mut table, command)
         };
-        self.publish(id);
+        drop(watchers);
         id
     }
 
@@ -156,11 +159,13 @@ impl BackgroundCommandLauncher for BackgroundTasks {
         let tail = command.tail.clone();
         let completion = command.completion;
         let started_at = command.started_at;
+        let mut watchers = self.watchers.lock().expect("background task watchers");
         let moved = {
             let mut table = self.inner.table.lock().expect("background tasks lock");
             promote_foreground(&mut table, id, &text, started_at, &tail, &cancel)
         };
         if !moved {
+            drop(watchers);
             return Err(DetachedCommand {
                 command: text,
                 started_at,
@@ -168,8 +173,17 @@ impl BackgroundCommandLauncher for BackgroundTasks {
                 completion,
             });
         }
-        self.watch(id, cancel, completion, text, tail);
-        self.publish(id);
+        self.attach_watcher(
+            &mut watchers,
+            PendingRun {
+                id,
+                cancel,
+                completion,
+                command: text,
+                tail,
+            },
+        );
+        drop(watchers);
         Ok(id)
     }
 
@@ -183,6 +197,7 @@ impl BackgroundCommandLauncher for BackgroundTasks {
         let tail = command.tail.clone();
         let completion = command.completion;
         let started_at = command.started_at;
+        let mut watchers = self.watchers.lock().expect("background task watchers");
         let outcome = {
             let mut table = self.inner.table.lock().expect("background tasks lock");
             match judge_launch(&table.tasks, self.max_running, &text, false) {
@@ -200,23 +215,35 @@ impl BackgroundCommandLauncher for BackgroundTasks {
         };
         match outcome {
             Ok(advisories) => {
-                self.watch(id, cancel, completion, text, tail);
-                self.publish(id);
+                self.attach_watcher(
+                    &mut watchers,
+                    PendingRun {
+                        id,
+                        cancel,
+                        completion,
+                        command: text,
+                        tail,
+                    },
+                );
+                drop(watchers);
                 Ok(LaunchedTask {
                     id,
                     duplicate: advisories.duplicate,
                     build_lock_sibling: advisories.build_lock_sibling,
                 })
             }
-            Err(refusal) => Err((
-                DetachedCommand {
-                    command: text,
-                    started_at,
-                    tail,
-                    completion,
-                },
-                refusal,
-            )),
+            Err(refusal) => {
+                drop(watchers);
+                Err((
+                    DetachedCommand {
+                        command: text,
+                        started_at,
+                        tail,
+                        completion,
+                    },
+                    refusal,
+                ))
+            }
         }
     }
 }
