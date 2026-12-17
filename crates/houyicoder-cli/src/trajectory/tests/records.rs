@@ -218,7 +218,7 @@ fn test_memory_recall_is_record() {
             },
         ),
         ev(
-            110,
+            150,
             SessionEvent::MemoryRecall {
                 text: "remembered".into(),
                 keys: vec!["commit-flow".into(), "gate-decide".into()],
@@ -259,6 +259,10 @@ fn test_memory_recall_is_record() {
     assert_eq!(
         memory.duration_ms, 12,
         "the measured recall time is the row's duration"
+    );
+    assert_eq!(
+        memory.start_ms, 38,
+        "the bar starts before the event timestamp by the measured time"
     );
 }
 

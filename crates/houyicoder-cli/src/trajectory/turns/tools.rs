@@ -346,7 +346,7 @@ fn read_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) 
     let noun = if lines == 1 { "line" } else { "lines" };
     format!(
         "{base} · {lines} {noun}, {}",
-        fmt_bytes(content.len() as u32)
+        fmt_bytes(u32::try_from(content.len()).unwrap_or(u32::MAX))
     )
 }
 
@@ -368,7 +368,7 @@ fn write_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str)
         if !detail.is_empty() {
             detail.push_str(", ");
         }
-        detail.push_str(&fmt_bytes(bytes as u32));
+        detail.push_str(&fmt_bytes(u32::try_from(bytes).unwrap_or(u32::MAX)));
     }
     if detail.is_empty() {
         base.to_string()

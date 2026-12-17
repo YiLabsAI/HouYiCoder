@@ -27,7 +27,7 @@ use std::time::Instant;
 use crate::served_models::write_cache;
 use crate::{
     http_error::{classify_with_body, map_reqwest_err, parse_retry_after},
-    stream_decoder::{ChunkAction, StreamDecoder},
+    stream_decoder::StreamDecoder,
     usage::parse_usage,
 };
 use futures::StreamExt;
@@ -53,7 +53,7 @@ mod proxy;
 mod sse;
 
 use proxy::HttpTransport;
-use sse::decode_complete_lines;
+use sse::{decode_complete_lines, feed_sse_line, flush_trailing_line};
 
 /// An OpenAI-compatible chat/completions provider. Configure with base_url
 /// (e.g. https://api.openai.com/v1) and api_key; the model is per-request.
@@ -215,6 +215,7 @@ impl ModelProvider for OpenAiCompatibleProvider {
             let mut byte_stream = resp.bytes_stream();
             let mut decoder = StreamDecoder::default();
             let mut out_events = Vec::new();
+            let mut ended = false;
             'stream: while let Some(chunk) = byte_stream.next().await {
                 let bytes = match chunk {
                     Ok(b) => b,
@@ -225,25 +226,24 @@ impl ModelProvider for OpenAiCompatibleProvider {
                 };
                 raw_buf.extend_from_slice(&bytes);
                 for raw_line in decode_complete_lines(&mut raw_buf) {
-                    let line = raw_line.trim();
-                    if line.is_empty() || !line.starts_with("data: ") {
-                        continue;
-                    }
-                    let data = &line[6..];
-                    if data == "[DONE]" {
-                        break 'stream;
-                    }
-                    let Ok(json) = serde_json::from_str::<Value>(data) else {
-                        continue;
-                    };
-                    out_events.clear();
-                    let action = decoder.handle_chunk(&json, &mut out_events);
+                    let stop = feed_sse_line(&raw_line, &mut decoder, &mut out_events);
                     for ev in out_events.drain(..) {
                         yield Ok(ev);
                     }
-                    if action == ChunkAction::BreakStream {
+                    if stop {
+                        ended = true;
                         break 'stream;
                     }
+                }
+            }
+            // A gateway that closes without a final newline leaves the last
+            // data line in the buffer; frame it once the stream is over.
+            if !ended
+                && let Some(raw_line) = flush_trailing_line(&mut raw_buf)
+            {
+                feed_sse_line(&raw_line, &mut decoder, &mut out_events);
+                for ev in out_events.drain(..) {
+                    yield Ok(ev);
                 }
             }
             for ev in decoder.finish_events() {

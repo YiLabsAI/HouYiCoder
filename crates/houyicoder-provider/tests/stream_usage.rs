@@ -77,3 +77,30 @@ async fn test_usage_after_finish_reason() {
     assert_eq!(usage.reasoning_tokens, 10, "reasoning tokens preserved");
     assert_eq!(usage.input_tokens, 16095, "prompt tokens preserved");
 }
+
+/// A gateway that closes the response without a newline after the final data
+/// line still delivers that line's content.
+#[tokio::test]
+async fn test_trailing_line_without_newline() {
+    let server = MockServer::start().await;
+    let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tail\"}}]}".to_string();
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(body),
+        )
+        .mount(&server)
+        .await;
+
+    let provider = OpenAiCompatibleProvider::new(server.uri(), "test-key".into());
+    let mut stream = provider.stream(request());
+    let mut text = String::new();
+    while let Some(ev) = stream.next().await {
+        if let Ok(LlmEvent::TextDelta { text: delta, .. }) = ev {
+            text.push_str(&delta);
+        }
+    }
+    assert_eq!(text, "tail", "the unterminated final line is decoded");
+}

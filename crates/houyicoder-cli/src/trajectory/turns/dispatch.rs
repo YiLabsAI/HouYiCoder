@@ -304,6 +304,7 @@ fn push_memory_recall(
     };
     let mut record = builder.record(TrajectoryRecordKind::Memory, None, summary, ts);
     if let Some(ms) = duration_ms {
+        record.start_ms = builder.offset(ts.saturating_sub(ms));
         record.duration_ms = ms;
     }
     let index = builder.push(record);

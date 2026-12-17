@@ -74,10 +74,10 @@ fn test_classify_bash_whitelist() {
     assert_eq!(classify_bash("sort in"), BashKind::Read);
 }
 
-/// Task lookups fold into the process line; their failure still renders
+/// Task lookups collapse into the process line; their failure still renders
 /// alone through the outcome rule, so an error message stays visible.
 #[test]
-fn test_task_lookups_fold() {
+fn test_task_lookups_collapse() {
     assert!(is_foldable("task_output"));
     assert!(is_foldable("task_list"));
 }

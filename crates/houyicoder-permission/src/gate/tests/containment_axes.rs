@@ -14,6 +14,7 @@ use houyicoder_api::sandbox::{
 use std::env::temp_dir;
 use std::path::Path;
 use std::path::PathBuf;
+use std::process;
 use std::sync::Arc;
 
 /// A fence whose path rules cover the session but confine only reads.
@@ -222,12 +223,12 @@ struct TempRootsFence {
 
 impl TempRootsFence {
     fn new() -> Self {
-        let shared = normalize_tool_path(&temp_dir()).unwrap_or_else(temp_dir);
-        let root = shared.join("houyi-temp-roots-ws");
+        let temp = normalize_tool_path(&temp_dir()).unwrap_or_else(temp_dir);
+        let base = temp.join(format!("houyi-temp-roots-{}", process::id()));
         Self {
-            scratch: root.join("scratch"),
-            root,
-            shared,
+            root: base.join("ws"),
+            scratch: base.join("scratch"),
+            shared: base.join("shared"),
         }
     }
 }

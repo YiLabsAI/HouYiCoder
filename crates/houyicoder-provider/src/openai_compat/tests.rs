@@ -1548,3 +1548,50 @@ fn test_sse_split_utf8() {
         "no replacement mark reaches the model"
     );
 }
+
+/// A stream whose final data line arrives without a trailing newline still
+/// decodes that line when the connection closes.
+#[test]
+fn test_sse_trailing_line_flushed() {
+    let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"tail\"}}]}".to_string();
+    let mut raw_buf = payload.into_bytes();
+    let lines = decode_complete_lines(&mut raw_buf);
+    assert!(lines.is_empty(), "no newline means no complete line yet");
+    let tail = flush_trailing_line(&mut raw_buf).expect("the trailing line");
+    assert!(raw_buf.is_empty(), "the buffer is drained by the flush");
+    let data = tail.trim().strip_prefix("data: ").expect("data line");
+    let json: Value = serde_json::from_str(data).expect("chunk parses");
+    let mut decoder = StreamDecoder::default();
+    let mut events = Vec::new();
+    decoder.handle_chunk(&json, &mut events);
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            LlmEvent::TextDelta { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "tail");
+}
+
+/// A line that ends the stream is reported as stopping, whether it is the
+/// terminal marker or a chunk that completes the response with usage; a
+/// non-data line and a plain content chunk continue.
+#[test]
+fn test_feed_sse_line_stops() {
+    let mut decoder = StreamDecoder::default();
+    let mut events = Vec::new();
+    assert!(!feed_sse_line("", &mut decoder, &mut events));
+    assert!(!feed_sse_line("event: ping", &mut decoder, &mut events));
+    assert!(events.is_empty());
+    let content = r#"data: {"choices":[{"index":0,"delta":{"content":"x"}}]}"#;
+    assert!(!feed_sse_line(content, &mut decoder, &mut events));
+    assert!(
+        events
+            .iter()
+            .any(|ev| matches!(ev, LlmEvent::TextDelta { .. }))
+    );
+    assert!(feed_sse_line("data: [DONE]", &mut decoder, &mut events));
+    let closing = r#"data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#;
+    assert!(feed_sse_line(closing, &mut decoder, &mut events));
+}
