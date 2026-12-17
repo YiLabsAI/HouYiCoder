@@ -7,6 +7,7 @@ use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use crate::app::handle_mouse;
 use crate::test_harness::{render_text, working_app};
 use crate::todo_view::{TodoStatus, TodoView};
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// A narrow terminal clips the summary line, and the clipped row still opens
 /// the list, because the row keeps its whole wording for the tail to find.
@@ -161,8 +162,14 @@ fn test_click_unexpandable_header() {
         "clicking a 3-item checklist header must not expand it"
     );
     let out = render_text(&app, 80, 24);
+    let header = out
+        .lines()
+        .find(|line| line.contains("Checklist ("))
+        .expect("the header row stays on screen");
     assert!(
-        !out.contains("ctrl+o to collapse"),
-        "the 3-item header must not show collapse hint: {out}"
+        !header
+            .trim_end()
+            .ends_with(detect_glyph_set().collapse_mark()),
+        "the 3-item header must not show collapse hint: {header}"
     );
 }

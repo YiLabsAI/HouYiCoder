@@ -2,8 +2,9 @@
 //! plus the buffer-dump invariant suite and the pane/drag selection suites.
 
 use crate::composition;
+use crate::records::TranscriptLine;
 use crate::state::Screen;
-use crate::test_harness::render_text;
+use crate::test_harness::{live_app, render_text};
 
 use super::badge_color;
 use ratatui::style::Color;
@@ -22,6 +23,33 @@ fn test_badge_color_known() {
 fn test_badge_color_unknown() {
     assert_eq!(badge_color("chartreuse"), None);
     assert_eq!(badge_color(""), None);
+}
+
+/// The status bar names the toggle chord while a toggleable row is on view,
+/// and stays quiet when nothing on screen can answer it.
+#[test]
+fn test_status_bar_names_chord() {
+    let empty = live_app();
+    let quiet = render_text(&empty, 100, 24);
+    assert!(
+        !quiet.contains("ctrl+o expand/collapse"),
+        "an empty transcript stays quiet:\n{quiet}"
+    );
+    let mut app = live_app();
+    app.sessions.current.transcript = vec![TranscriptLine::ThoughtFor {
+        ms: Some(4_000),
+        reasoning: Some("a thought".into()),
+        turn_ms: None,
+        completed_at_ms: None,
+        turn_id: "t1".into(),
+    }]
+    .into();
+    let out = render_text(&app, 100, 24);
+    assert!(out.contains("Thought for"), "the receipt renders:\n{out}");
+    assert!(
+        out.contains("ctrl+o expand/collapse"),
+        "the bar names the chord while a block is on view:\n{out}"
+    );
 }
 
 #[test]

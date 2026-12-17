@@ -210,9 +210,11 @@ pub(crate) fn handle_trust(app: &mut App, k: KeyEvent) {
 }
 
 /// Expand or collapse one block. Each block owner is offered the cursor's row
-/// in turn and declines a row that is not its own; only when none claims the
-/// row does the key fall back to the tail-most block. An owner that answers
-/// for rows it does not own makes every later check here unreachable.
+/// in turn and declines a row that is not its own; with no cursor on the
+/// transcript the chord takes the bottom-most toggleable block among the
+/// visible rows, and only when none is visible does it fall back to the
+/// tail-most block. An owner that answers for rows it does not own makes
+/// every later check here unreachable.
 pub(crate) fn handle_ctrl_o(app: &mut App) {
     // A pending approval card owns this chord while it is on screen: its
     // argument block is bounded so the question and the options keep their
@@ -249,6 +251,9 @@ pub(crate) fn handle_ctrl_o(app: &mut App) {
     // transcript could not be opened once a checklist or a newer block was on
     // screen.
     if app.toggle_result_at_anchor() {
+        return;
+    }
+    if app.anchor_visible_row().is_none() && app.toggle_visible_block() {
         return;
     }
     if app.toggle_tail_expand() {

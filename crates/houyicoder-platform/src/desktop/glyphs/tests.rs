@@ -32,6 +32,8 @@ fn test_safe_glyphs_ascii() {
         safe.warning_marker(),
         safe.info_marker(),
         safe.paused(),
+        safe.expand_mark(),
+        safe.collapse_mark(),
     ];
     for glyph in all {
         assert!(glyph.is_ascii(), "a Safe glyph must be ASCII: {glyph:?}");
@@ -89,6 +91,8 @@ fn test_marker_glyphs_one_column() {
             set.toggle_off(),
             set.toggle_pending(),
             set.paused(),
+            set.expand_mark(),
+            set.collapse_mark(),
         ] {
             assert_eq!(
                 UnicodeWidthStr::width(mark),

@@ -718,12 +718,16 @@ fn test_receipt_sheds_segments() {
     let full = receipt_rows(&app, &line, 80);
     assert_eq!(full.len(), 1);
     assert!(full[0].contains("done "), "full row: {:?}", full[0]);
-    let no_done = receipt_rows(&app, &line, 54);
+    let no_done = receipt_rows(&app, &line, 44);
     assert_eq!(no_done.len(), 1);
     assert!(no_done[0].contains("worked for 34s"), "{:?}", no_done[0]);
     assert!(!no_done[0].contains("done "), "{:?}", no_done[0]);
-    assert!(no_done[0].contains("ctrl+o to expand"), "{:?}", no_done[0]);
-    let thought_only = receipt_rows(&app, &line, 44);
+    assert!(
+        no_done[0].contains(detect_glyph_set().expand_mark()),
+        "{:?}",
+        no_done[0]
+    );
+    let thought_only = receipt_rows(&app, &line, 30);
     assert_eq!(thought_only.len(), 1);
     assert!(
         thought_only[0].contains("Thought for 5s"),
@@ -736,11 +740,11 @@ fn test_receipt_sheds_segments() {
         thought_only[0]
     );
     assert!(
-        thought_only[0].contains("ctrl+o to expand"),
+        thought_only[0].contains(detect_glyph_set().expand_mark()),
         "{:?}",
         thought_only[0]
     );
-    let no_suffix = receipt_rows(&app, &line, 28);
+    let no_suffix = receipt_rows(&app, &line, 17);
     assert_eq!(no_suffix.len(), 1);
     assert!(
         no_suffix[0].contains("Thought for 5s"),
@@ -748,7 +752,7 @@ fn test_receipt_sheds_segments() {
         no_suffix[0]
     );
     assert!(
-        !no_suffix[0].contains("ctrl+o to expand"),
+        !no_suffix[0].contains(detect_glyph_set().expand_mark()),
         "{:?}",
         no_suffix[0]
     );
@@ -806,8 +810,9 @@ fn test_long_turn_renders_milestone() {
         .unwrap_or_else(|| panic!("the work renders on the same row: {text}"));
     assert!(thought < work, "the work follows its thought label: {text}");
     assert!(
-        text.lines()
-            .any(|line| line.contains("Thought for 33s") && line.contains("ctrl+o to expand")),
+        text.lines().any(|line| {
+            line.contains("Thought for 33s") && line.contains(detect_glyph_set().expand_mark())
+        }),
         "the receipt keeps its expand suffix: {text}"
     );
 }

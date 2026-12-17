@@ -12,6 +12,7 @@ use crate::scroll::{
 };
 use crate::state::{App, EventCursor};
 use crate::transcript::frame::{FrontendRow, TranscriptFrame};
+use crate::ui::rows::snapshot::IdRows;
 use crate::view::working::history_window::window_rows;
 use crate::view::working::transcript::ensure_cached_slots;
 use houyicoder_protocol::acpx::{AcpxMethod, AcpxNotification};
@@ -176,11 +177,7 @@ impl App {
         let was_following = self.active_scroll().is_following_tail();
         self.ensure_rows_published();
         self.park_at_row(row);
-        if self.ui.teammate_view.is_some() {
-            self.snapshot_child_scroll_away(was_following);
-        } else {
-            self.snapshot_scroll_away(was_following);
-        }
+        self.snapshot_scroll_break(was_following);
     }
 
     /// Step the byte-window view, which keeps no scroll-away snapshot and
@@ -334,16 +331,11 @@ impl App {
     pub fn scroll_transcript_up(&mut self) {
         self.ensure_rows_published();
         let total = self.transcript_display_rows();
-        let viewing_child = self.ui.teammate_view.is_some();
         let before = self.active_scroll().top_offset();
         let was_following = self.active_scroll().is_following_tail();
         let cap = self.active_scroll().effective_cap();
         self.step_scroll_to(before.saturating_sub(cap));
-        if viewing_child {
-            self.snapshot_child_scroll_away(was_following);
-        } else {
-            self.snapshot_scroll_away(was_following);
-        }
+        self.snapshot_scroll_break(was_following);
         let after = self.active_scroll().top_offset();
         self.debug_scroll("up", total, before, after);
     }
@@ -443,6 +435,32 @@ impl App {
         let was_following = self.active_scroll().is_following_tail();
         let top = self.active_scroll().top_offset();
         self.park_at_row(top);
+        self.snapshot_scroll_break(was_following);
+    }
+
+    /// Bring a row to the top of the viewport by identity, so the next draw
+    /// resolves the held position after the rows moved.
+    pub(crate) fn keep_row_at_top(&mut self, row: RowId) {
+        let was_following = self.active_scroll().is_following_tail();
+        self.active_scroll_mut().park(ScrollAnchor {
+            row,
+            char_offset: 0,
+        });
+        self.snapshot_scroll_break(was_following);
+    }
+
+    /// Whether the row an identity names sits above the current top of the
+    /// viewport in the rows the last frame drew.
+    pub(crate) fn row_above_viewport_top(&self, id: &RowId) -> bool {
+        let top = self.active_scroll().top_offset();
+        let ids = self.ui.frame.layout.last_all_ids.borrow();
+        let position =
+            (0..ids.id_len()).find(|&i| ids.id_at(i).is_some_and(|r| r.as_ref() == Some(id)));
+        position.is_some_and(|pos| pos < top)
+    }
+
+    /// Record a scroll that leaves the tail on the view the reader is watching.
+    fn snapshot_scroll_break(&mut self, was_following: bool) {
         if self.ui.teammate_view.is_some() {
             self.snapshot_child_scroll_away(was_following);
         } else {
@@ -661,15 +679,10 @@ impl App {
     pub fn scroll_transcript_line_up(&mut self, n: usize) {
         self.ensure_rows_published();
         let total = self.transcript_display_rows();
-        let viewing_child = self.ui.teammate_view.is_some();
         let before = self.active_scroll().top_offset();
         let was_following = self.active_scroll().is_following_tail();
         self.step_scroll_to(before.saturating_sub(n));
-        if viewing_child {
-            self.snapshot_child_scroll_away(was_following);
-        } else {
-            self.snapshot_scroll_away(was_following);
-        }
+        self.snapshot_scroll_break(was_following);
         let after = self.active_scroll().top_offset();
         self.debug_scroll("line-up", total, before, after);
     }

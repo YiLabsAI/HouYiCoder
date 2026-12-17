@@ -482,7 +482,7 @@ fn test_edit_diff_not_folded() {
     assert!(out.contains("let a = ONE;"), "added line visible: {out}");
     assert!(out.contains("let a = 1;"), "removed line visible: {out}");
     assert!(
-        !out.contains("ctrl+o to expand") && !out.contains("Edited"),
+        !out.contains("Edited"),
         "edit diff was folded (hidden behind summary): {out}"
     );
 }

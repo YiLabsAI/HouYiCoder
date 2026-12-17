@@ -168,15 +168,11 @@ impl PointerGestures<'_> {
         }
         let rect = self.app.ui.frame.layout.transcript_rect.get();
         if in_rect(rect, m.column, m.row) {
-            // Byte-window browsing does not share transcript selection
-            // coordinates, so clicks do not start a drag.
-            if !self.app.window_browsing() {
-                let intent = TranscriptRegion {
-                    view: self.app.region_view(),
-                }
-                .handle_down(m.column, m.row);
-                self.app.apply_region_intent(intent);
+            let intent = TranscriptRegion {
+                view: self.app.region_view(),
             }
+            .handle_down(m.column, m.row);
+            self.app.apply_region_intent(intent);
         } else {
             self.app.ui.selection.transcript.clear();
             self.app.ui.selection.pane.clear();

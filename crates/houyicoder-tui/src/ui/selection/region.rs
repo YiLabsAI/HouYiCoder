@@ -30,6 +30,7 @@ use crate::selection::{
 };
 use crate::selections::Selections;
 use crate::state::App;
+use crate::transcript::parked_view_states::ExpandedKeys;
 
 // ---- shared free functions (pure: no App) -------------------------------
 
@@ -197,6 +198,7 @@ pub(crate) struct RegionView<'a> {
     pub scroll_top: usize,
     pub clipboard: &'a dyn ClipboardWriter,
     pub copy_results: &'a CopyResultQueue,
+    pub expanded: &'a ExpandedKeys,
 }
 
 /// What a gesture asks the router to do beyond the shared mechanics. The leaf
@@ -455,9 +457,16 @@ impl Region for TranscriptRegion<'_> {
                     keys.fold_key_at(ri),
                     keys.turn_id_at(ri),
                     keys.trace_child_at(ri),
+                    keys.expanded_group_at(ri)
+                        .is_some_and(|k| self.view.expanded.block_is_open(&k)),
                 )
             });
-            if let Some((ri, tag, fold_key, turn_id, trace_child)) = target {
+            if let Some((ri, tag, fold_key, turn_id, trace_child, open_block)) = target {
+                // A clean click anywhere in an expanded block closes it, the
+                // header row included, through one uniform road.
+                if open_block {
+                    return RegionIntent::CollapseUnderAnchor;
+                }
                 let call_id = self.view.frame.keys.borrow().callid_at(ri);
                 if tag == selection::TAG_FOLD {
                     return RegionIntent::ToggleFold(ri);

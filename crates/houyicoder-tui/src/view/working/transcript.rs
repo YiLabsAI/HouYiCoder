@@ -27,6 +27,7 @@ use crate::selection::{
 };
 use crate::state::App;
 use crate::state::enums::LiveBlock;
+use crate::transcript::parked_view_states::result_block_key;
 use crate::transcript::row_id::RowId;
 use crate::ui::render_cache::{ToolCacheKey, resolve_pre};
 use crate::view::context_view;
@@ -209,8 +210,6 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
     let dim = Style::new().fg(Color::DarkGray);
     let keys = app.ui.frame.keys.borrow();
     let exp_grp = keys.expanded_group();
-    let exp_groups = &app.ui.transcript_view.expanded.fold_groups;
-    let subagents = &app.ui.transcript_view.expanded.subagents;
     let (spin_elapsed, spin_intensity, tool_active) = compute_spinner_params(app);
     let lines: Vec<Line> = visible
         .rows()
@@ -227,13 +226,13 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
                 .is_some_and(|rng| rng.start <= row && row < rng.end);
             // A row inside an expanded block carries that block's key here;
             // the gray background makes the whole region read as one
-            // collapsible affordance. Both expand sets are consulted -- a
-            // delegation keys into its own.
+            // collapsible affordance. The key is resolved against every
+            // expansion set, so a reasoning block and a tool result shade
+            // the same way a fold group or a delegation does.
             let in_expanded = exp_grp
                 .get(idx)
                 .and_then(|f| f.as_ref())
-                .map(|k| exp_groups.contains(k) || subagents.contains(k))
-                .unwrap_or(false);
+                .is_some_and(|k| app.ui.transcript_view.block_is_open(k));
             // Resolve the row's styled line. A deferred diff row colours its
             // block on first reach here (once per block, then cached), so the
             // expensive grammar pass runs only for diff rows the viewport
@@ -415,6 +414,9 @@ pub(crate) fn push_line_rows(
         // line and style by tag.
         let block_key = ToolCacheKey::new(&body, call_id, outcome, expanded, is_diff, width);
         let lang_owned = lang.map(str::to_string);
+        let block_group = grp_key
+            .clone()
+            .or_else(|| expanded.then(|| result_block_key(call_id)));
         let mut diff_index: u32 = 0;
         for (tag, text, oc, cid, _word) in rows {
             let cid = if sink.in_subagent() { None } else { cid };
@@ -422,7 +424,7 @@ pub(crate) fn push_line_rows(
             let row = Row::new(tag, text)
                 .outcome(oc)
                 .callid(cid)
-                .group(grp_key.clone());
+                .group(block_group.clone());
             let row = if is_diff_row {
                 let row = row.pre_diff(block_key, lang_owned.clone(), diff_index);
                 diff_index += 1;
@@ -515,13 +517,28 @@ pub(crate) fn push_line_rows(
     }
     if let Some(rows) = rendered_tool_rows(line, grp, width, app) {
         let expand_id = call_expand_id(line, grp, width, app, sink.in_subagent());
+        let call_expanded = match line {
+            TranscriptLine::Tool { call_id, .. } => app
+                .ui
+                .transcript_view
+                .expanded
+                .results
+                .contains(call_id.as_str()),
+            _ => false,
+        } || app.ui.verbose;
+        let block_group = grp_key.clone().or_else(|| match line {
+            TranscriptLine::Tool { call_id, .. } if call_expanded => {
+                Some(result_block_key(call_id))
+            }
+            _ => None,
+        });
         for (idx, row) in rows.into_iter().enumerate() {
             let row_outcome = if idx == 0 { outcome } else { None };
             sink.push(
                 Row::new(tag, row)
                     .outcome(row_outcome)
                     .callid(expand_id.clone())
-                    .group(grp_key.clone()),
+                    .group(block_group.clone()),
             );
         }
         return true;

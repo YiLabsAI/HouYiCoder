@@ -1,9 +1,9 @@
 use super::*;
 
 /// Every effective toggle bumps the presentation revision once; a toggle
-/// that lands where the set already was (close_fold on a closed group)
-/// does not. The revision is the render cache's input, so a missed bump
-/// is a stale frame and a false bump is a wasted recompute.
+/// that lands where the set already was (closing a closed group) does not.
+/// The revision is the render cache's input, so a missed bump is a stale
+/// frame and a false bump is a wasted recompute.
 #[test]
 fn test_toggle_bumps_presentation() {
     let mut view = TranscriptViewState::default();
@@ -16,13 +16,13 @@ fn test_toggle_bumps_presentation() {
         before + 2,
         "the same fold closes"
     );
-    view.close_fold("group-b");
+    view.close_block("group-b");
     assert_eq!(
         view.presentation_revision(),
         before + 2,
         "closing a closed group is not a presentation change"
     );
-    assert!(!view.fold_is_open("group-a"), "the toggle closed it");
+    assert!(!view.block_is_open("group-a"), "the toggle closed it");
 }
 
 /// A park or restore bumps only when the visible open rows actually

@@ -9,8 +9,10 @@ use crate::agent_message::ClientCommand;
 use crate::fold::is_memory_notice;
 use crate::fold::{DisplaySlot, display_slots};
 use crate::records::TranscriptLine;
+use crate::row_id::RowId;
 use crate::state::App;
-use crate::ui::selection::anchor_row;
+use crate::transcript::parked_view_states::{result_block_call, thought_block_turn};
+use crate::ui::selection::{TAG_FOLD, TAG_PLAIN, anchor_row};
 use crate::view::markers::{collapse_limit, trim_blank_edge_lines};
 use crate::view::todo_list::{TODO_FOLD_KEY, is_expandable};
 use houyicoder_protocol::frontend::SessionId;
@@ -534,14 +536,17 @@ impl App {
         self.ui.transcript_view.toggle_fold(key);
     }
 
-    /// Collapse the expanded fold group under the selection anchor, if the
+    /// Collapse the expanded block under the selection anchor, if the
     /// anchor row sits inside an expanded block. Used by the mouse-up handler:
     /// a clean click (no drag motion, no word/line span) anywhere in an
-    /// expanded block collapses that block. Returns true when a group was
-    /// collapsed (the caller skips the drag-finish/copy path); false otherwise
-    /// (the caller falls through to finish_drag). Drag-select inside an
-    /// expanded block is preserved because a real drag never reaches here
-    /// (is_click_only gates the call site).
+    /// expanded block collapses that block, whatever kind of block holds it.
+    /// When the block's head row has scrolled above the viewport top, the
+    /// viewport returns to that head row so the reader keeps the anchor the
+    /// click was aimed at. Returns true when a block was collapsed (the
+    /// caller skips the drag-finish/copy path); false otherwise (the caller
+    /// falls through to finish_drag). Drag-select inside an expanded block is
+    /// preserved because a real drag never reaches here (is_click_only gates
+    /// the call site).
     pub(crate) fn collapse_expanded_under_anchor(&mut self) -> bool {
         let Some(ri) = self.anchor_visible_row() else {
             return false;
@@ -552,13 +557,132 @@ impl App {
             .keys
             .borrow()
             .expanded_group_at(ri)
-            .filter(|k| self.ui.transcript_view.fold_is_open(k));
+            .filter(|k| self.ui.transcript_view.block_is_open(k));
         let Some(key) = key else {
             return false;
         };
-        self.ui.transcript_view.close_fold(&key);
+        let header = self.block_header_row(&key);
+        let header_above = header
+            .as_ref()
+            .is_some_and(|id| self.row_above_viewport_top(id));
+        self.ui.transcript_view.close_block(&key);
+        if header_above && let Some(id) = header {
+            self.keep_row_at_top(id);
+        }
         self.ui.selection.transcript.clear();
         true
+    }
+
+    /// Toggle the bottom-most toggleable block among the visible rows, for
+    /// the expand chord pressed with no selection anchor on the transcript.
+    /// The visible rows are the ones the reader can see, so the chord acts
+    /// where their eyes are rather than on a block past the viewport edge.
+    /// Returns false when no visible row offers a toggle, so the caller can
+    /// fall back to the transcript tail.
+    pub(crate) fn toggle_visible_block(&mut self) -> bool {
+        let rows = self.ui.frame.keys.borrow().expanded_group().len();
+        for ri in (0..rows).rev() {
+            if self.toggle_visible_row(ri) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Offer one visible row to the toggle targets in the same order a click
+    /// does: an open block first, then the fold handle, reasoning handle,
+    /// and tool result handle. Returns false when the row offers none.
+    fn toggle_visible_row(&mut self, ri: usize) -> bool {
+        let (open_block, fold_key, turn_id, call_id, tag) = {
+            let keys = self.ui.frame.keys.borrow();
+            let open_block = keys
+                .expanded_group_at(ri)
+                .filter(|k| self.ui.transcript_view.block_is_open(k));
+            let tag = self
+                .ui
+                .frame
+                .layout
+                .last_transcript_rows
+                .borrow()
+                .get(ri)
+                .map(|(t, _)| *t)
+                .unwrap_or(TAG_PLAIN);
+            (
+                open_block,
+                keys.fold_key_at(ri),
+                keys.turn_id_at(ri),
+                keys.callid_at(ri),
+                tag,
+            )
+        };
+        if let Some(key) = open_block {
+            return self.ui.transcript_view.close_block(&key);
+        }
+        if let Some(key) = fold_key {
+            if key == TODO_FOLD_KEY {
+                if is_expandable(self) {
+                    self.sessions.current.todos.expanded = !self.sessions.current.todos.expanded;
+                    return true;
+                }
+                return false;
+            }
+            if tag == TAG_FOLD {
+                self.ui.transcript_view.toggle_fold(key);
+                return true;
+            }
+            return self.toggle_subagent_expand_at_row(ri);
+        }
+        if turn_id.is_some() {
+            return self.toggle_thinking_expand_at_row(ri);
+        }
+        if let Some(id) = call_id {
+            self.ui.transcript_view.toggle_result(id);
+            return true;
+        }
+        false
+    }
+
+    /// The identity of the row that heads the block a group key names, so a
+    /// collapse can bring the head back into view when the block's body had
+    /// scrolled it off the top. None when the key names nothing visible in
+    /// the active transcript.
+    fn block_header_row(&self, key: &str) -> Option<RowId> {
+        let lines = self.transcript().lines();
+        if let Some(rest) = thought_block_turn(key) {
+            let idx = lines.iter().position(|line| {
+                matches!(line, TranscriptLine::ThoughtFor { turn_id, .. } if turn_id.to_string() == rest)
+            })?;
+            return Some(self.line_identity(idx));
+        }
+        if let Some(rest) = result_block_call(key) {
+            let idx = lines.iter().position(|line| {
+                matches!(line, TranscriptLine::Tool { call_id, .. } if call_id.as_str() == rest)
+            })?;
+            return Some(self.line_identity(idx));
+        }
+        if let Some(idx) = lines.iter().position(
+            |line| matches!(line, TranscriptLine::Compaction { key: k, .. } if k.as_str() == key),
+        ) {
+            return Some(self.line_identity(idx));
+        }
+        let groups = self.active_fold_groups();
+        if let Some(g) = groups.iter().find(|g| g.key == key) {
+            return Some(self.line_identity(g.start));
+        }
+        let expanded = &self.ui.transcript_view.expanded.fold_groups;
+        let slots = display_slots(lines, groups.as_ref(), expanded, self.ui.verbose);
+        for slot in slots {
+            match slot {
+                DisplaySlot::NoticeCollapsed { key: k, idx }
+                | DisplaySlot::NoticeExpanded { key: k, idx }
+                    if k == key =>
+                {
+                    return Some(self.line_identity(idx));
+                }
+                _ => {}
+            }
+        }
+        None
     }
 }
 

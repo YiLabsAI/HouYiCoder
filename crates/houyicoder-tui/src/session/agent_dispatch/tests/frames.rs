@@ -821,7 +821,7 @@ fn test_thought_keep_affordance() {
         });
     let out = render_text(&app, 100, 24);
     assert!(
-        out.contains("Thought for 42s") && out.contains("(ctrl+o to expand)"),
+        out.contains("Thought for 42s") && out.contains(detect_glyph_set().expand_mark()),
         "a reasoning thought advertises its expand affordance: {out}"
     );
     let _rendered = render_text(&app, 100, 24);
@@ -855,7 +855,7 @@ fn test_notice_hint_matches_state() {
     );
     let out = render_text(&app, 100, 24);
     assert!(
-        out.contains("(ctrl+o to expand)"),
+        out.contains(detect_glyph_set().expand_mark()),
         "the collapsed summary offers the expand toggle: {out}"
     );
     app.ui.transcript_view.toggle_fold("mg#0".into());
@@ -868,11 +868,11 @@ fn test_notice_hint_matches_state() {
         "the opened notice shows its key: {out}"
     );
     assert!(
-        out.contains("(ctrl+o to collapse)"),
+        out.contains(detect_glyph_set().collapse_mark()),
         "the opened summary offers the collapse toggle: {out}"
     );
     assert!(
-        !out.contains("(ctrl+o to expand)"),
+        !out.contains(detect_glyph_set().expand_mark()),
         "an open notice does not still offer to expand: {out}"
     );
 }

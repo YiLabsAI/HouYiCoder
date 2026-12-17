@@ -200,6 +200,7 @@ impl App {
             scroll_top,
             clipboard: self.ui.clipboard.as_ref(),
             copy_results: &self.ui.notifications.copy_receipts,
+            expanded: &self.ui.transcript_view.expanded,
         }
     }
 

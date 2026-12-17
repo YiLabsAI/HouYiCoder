@@ -376,6 +376,10 @@ fn notice_marker() -> &'static str {
     detect_glyph_set().notice_marker()
 }
 
+fn expand_mark() -> &'static str {
+    detect_glyph_set().expand_mark()
+}
+
 /// A turn that recorded a span under a second states it in milliseconds.
 /// Whole seconds are the row's step, and rounding a measured span down to
 /// that step would print a turn that took time as one that took none.
@@ -384,15 +388,15 @@ fn test_thought_row_millisecond_span() {
     let m = notice_marker();
     assert_eq!(
         thought_label(Some(620)),
-        format!("{m} Thought for 620ms (ctrl+o to expand)")
+        format!("{m} Thought for 620ms{}", expand_mark())
     );
     assert_eq!(
         thought_label(Some(999)),
-        format!("{m} Thought for 999ms (ctrl+o to expand)")
+        format!("{m} Thought for 999ms{}", expand_mark())
     );
     assert_eq!(
         thought_label(Some(0)),
-        format!("{m} Thought for 0ms (ctrl+o to expand)")
+        format!("{m} Thought for 0ms{}", expand_mark())
     );
 }
 
@@ -402,7 +406,7 @@ fn test_thought_row_millisecond_span() {
 fn test_thought_row_no_duration() {
     assert_eq!(
         thought_label(None),
-        format!("{} Thought (ctrl+o to expand)", notice_marker())
+        format!("{} Thought{}", notice_marker(), expand_mark())
     );
 }
 
@@ -414,15 +418,15 @@ fn test_thought_row_keeps_secs() {
     let m = notice_marker();
     assert_eq!(
         thought_label(Some(1_000)),
-        format!("{m} Thought for 1s (ctrl+o to expand)")
+        format!("{m} Thought for 1s{}", expand_mark())
     );
     assert_eq!(
         thought_label(Some(1_499)),
-        format!("{m} Thought for 1s (ctrl+o to expand)")
+        format!("{m} Thought for 1s{}", expand_mark())
     );
     assert_eq!(
         thought_label(Some(1_500)),
-        format!("{m} Thought for 2s (ctrl+o to expand)")
+        format!("{m} Thought for 2s{}", expand_mark())
     );
 }
 
@@ -587,8 +591,9 @@ fn test_long_turn_draws_receipt() {
     assert_eq!(
         line.thought_row_text(Some(ToggleHint::Expand)),
         Some(format!(
-            "{} Thought for 5s \u{00b7} worked for 34s \u{00b7} done {done} (ctrl+o to expand)",
-            notice_marker()
+            "{} Thought for 5s \u{00b7} worked for 34s \u{00b7} done {done}{}",
+            notice_marker(),
+            expand_mark()
         ))
     );
 }

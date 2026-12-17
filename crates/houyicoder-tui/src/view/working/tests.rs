@@ -244,7 +244,7 @@ fn test_fold_collapse_expand_toggle() {
         "collapsed should hide tool calls: {out}"
     );
     assert!(
-        out.contains("ctrl+o to expand"),
+        out.contains(detect_glyph_set().expand_mark()),
         "collapsed summary offers expand: {out}"
     );
     // Settled collapsed summary indents two spaces without a leading marker,
@@ -302,11 +302,11 @@ fn test_fold_collapse_expand_toggle() {
         "expanded keeps the summary as a collapse-handle header: {out}"
     );
     assert!(
-        out.contains("ctrl+o to collapse"),
+        out.contains(detect_glyph_set().collapse_mark()),
         "expanded summary offers collapse: {out}"
     );
     assert!(
-        !out.contains("ctrl+o to expand"),
+        !out.contains(detect_glyph_set().expand_mark()),
         "expanded summary no longer offers expand: {out}"
     );
 
@@ -1045,7 +1045,11 @@ fn test_child_rows_hide_handles() {
     let out = render_text(&app, 80, 24);
     assert!(out.contains("child answer"), "child rows render: {out}");
     assert_eq!(
-        out.matches("ctrl+o").count(),
+        out.lines()
+            .filter(|line| line
+                .trim_end()
+                .ends_with(detect_glyph_set().collapse_mark()))
+            .count(),
         1,
         "only the delegation head advertises a toggle: {out}"
     );
@@ -1120,6 +1124,83 @@ fn test_expanded_subagent_shaded() {
         cell.style().bg,
         Some(shade),
         "child rows are shaded as part of the block"
+    );
+}
+
+/// An expanded reasoning block and an expanded tool result shade their own
+/// rows the way an expanded fold group does, so the reader sees the block's
+/// extent before a click collapses it.
+#[test]
+fn test_expanded_thought_result_shade() {
+    let shade = Color::Indexed(238);
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    let long_body = (0..20)
+        .map(|i| format!("alpha output line {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.sessions.current.transcript = vec![
+        TranscriptLine::User("go".into()),
+        TranscriptLine::ThoughtFor {
+            ms: Some(4_000),
+            reasoning: Some("first reasoning line\nsecond reasoning line".into()),
+            turn_ms: None,
+            completed_at_ms: None,
+            turn_id: "t1".into(),
+        },
+        TranscriptLine::Tool {
+            name: "edit".into(),
+            tool: "edit".into(),
+            status: "probe".into(),
+            invocation: "probe".into(),
+            outcome: ToolOutcome::Success,
+            call_id: "c1".into(),
+            background_task: None,
+            body: String::new(),
+            is_diff: false,
+        },
+        TranscriptLine::Tool {
+            name: "result".into(),
+            tool: "result".into(),
+            status: String::new(),
+            invocation: String::new(),
+            outcome: ToolOutcome::Success,
+            call_id: "c1".into(),
+            background_task: None,
+            body: long_body,
+            is_diff: false,
+        },
+    ]
+    .into();
+    app.ui.transcript_view.toggle_thinking("t1".into());
+    app.ui.transcript_view.toggle_result("c1".into());
+    app.bump_transcript_version();
+    let buf = render_buffer(&app, 80, 40);
+    let row_bg = |needle: &str| -> Option<Color> {
+        let width = buf.area().width;
+        (0..buf.area().height).find_map(|y| {
+            let text: String = (0..width)
+                .map(|x| {
+                    buf.cell((x, y))
+                        .map_or(" ".to_string(), |c| c.symbol().to_string())
+                })
+                .collect();
+            if text.contains(needle) {
+                buf.cell((1, y)).expect("cell").style().bg
+            } else {
+                None
+            }
+        })
+    };
+    assert_eq!(
+        row_bg("first reasoning line"),
+        Some(shade),
+        "expanded reasoning rows are shaded"
+    );
+    assert_eq!(
+        row_bg("alpha output line 03"),
+        Some(shade),
+        "expanded result rows are shaded"
     );
 }
 

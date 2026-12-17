@@ -30,7 +30,7 @@ fn test_long_summary_keeps_hint() {
         .find(|line| line.contains("verify"))
         .unwrap_or_else(|| panic!("no delegation head:\n{out}"));
     assert!(
-        head.contains("(ctrl+o to expand)"),
+        head.contains(detect_glyph_set().expand_mark()),
         "the whole chord is on the row: {head:?}"
     );
     assert!(
@@ -88,7 +88,7 @@ fn test_hint_survives_narrow_row() {
         .find(|line| line.contains("verify"))
         .unwrap_or_else(|| panic!("no delegation head:\n{out}"));
     assert!(
-        head.contains("(ctrl+o to expand)"),
+        head.contains(detect_glyph_set().expand_mark()),
         "the whole chord is drawn on a thirty-column row: {head:?}"
     );
 }
@@ -115,10 +115,12 @@ fn test_chord_never_truncated() {
             .lines()
             .find(|line| line.contains("verify"))
             .unwrap_or_else(|| panic!("no delegation head at {width}:\n{out}"));
-        if head.contains("ctrl+") {
+        let expand = detect_glyph_set().expand_mark();
+        let collapse = detect_glyph_set().collapse_mark();
+        if head.contains(expand) || head.contains(collapse) {
             assert!(
-                head.contains("(ctrl+o to expand)") || head.contains("(ctrl+o to collapse)"),
-                "a chord that appears is whole at width {width}: {head:?}"
+                head.ends_with(expand) || head.ends_with(collapse),
+                "a marker that appears is whole at width {width}: {head:?}"
             );
         }
     }
@@ -147,7 +149,7 @@ fn test_expanded_row_names_collapse() {
         .find(|line| line.contains("verify"))
         .unwrap_or_else(|| panic!("no delegation head:\n{out}"));
     assert!(
-        head.contains("(ctrl+o to collapse)"),
+        head.contains(detect_glyph_set().collapse_mark()),
         "the expanded row names the key that closes it: {head:?}"
     );
 }
@@ -176,7 +178,7 @@ fn test_wide_summary_still_fits() {
         .find(|line| line.contains("verify"))
         .unwrap_or_else(|| panic!("no delegation head:\n{out}"));
     assert!(
-        head.contains("(ctrl+o to expand)"),
+        head.contains(detect_glyph_set().expand_mark()),
         "the chord survives a wide-glyph summary: {head:?}"
     );
 }
@@ -213,7 +215,7 @@ fn test_nested_row_full_width() {
         color: None,
     }]
     .into();
-    let out = render_text(&app, 60, 24);
+    let out = render_text(&app, 51, 24);
     let row = |kind: &str| -> String {
         out.lines()
             .find(|line| line.contains(kind))
@@ -232,7 +234,8 @@ fn test_nested_row_full_width() {
         "the hint-less row keeps the summary whole: {nested:?}"
     );
     assert!(
-        !nested.contains("ctrl+o"),
+        !nested.contains(detect_glyph_set().expand_mark())
+            && !nested.contains(detect_glyph_set().collapse_mark()),
         "and offers no chord it cannot honour: {nested:?}"
     );
 }
@@ -259,7 +262,7 @@ fn test_long_type_keeps_identity() {
         .find(|line| line.contains("a-very-long"))
         .unwrap_or_else(|| panic!("no head:\n{out}"));
     assert!(
-        head.contains("(ctrl+o to expand)"),
+        head.contains(detect_glyph_set().expand_mark()),
         "the chord fits alongside a long type: {head:?}"
     );
 }

@@ -309,6 +309,10 @@ pub(super) struct TurnFold<'a, F: AsRef<TranscriptFrame>> {
     /// the state passed on is counted there rather than repeated here, so a
     /// window holds only the text its own frames brought.
     reasoning: String,
+    /// Whether a non-thought frame arrived after the reasoning held so far, so
+    /// the next thought chunk starts a fresh paragraph instead of running on
+    /// in the middle of a sentence.
+    needs_thought_break: bool,
     /// The open turn's facts, including those the window that opened it
     /// handed on.
     state: TurnCheckpoint,
@@ -366,6 +370,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
             names,
             ends_at: window.end,
             reasoning: String::new(),
+            needs_thought_break: false,
             state: TurnCheckpoint::default(),
             renders,
         };
@@ -486,6 +491,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
                 if !self.state.is_open() {
                     self.state.open(self.names.name_at(abs));
                     self.reasoning.clear();
+                    self.needs_thought_break = false;
                 }
                 return closed;
             }
@@ -502,6 +508,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
                 if !self.state.is_open() {
                     self.state.open(self.names.name_at(abs));
                     self.reasoning.clear();
+                    self.needs_thought_break = false;
                 }
                 return None;
             }
@@ -529,10 +536,24 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
                 let text = chunk_text(chunk);
                 self.state.reasoning_chars += text.chars().count() as u64;
                 if self.renders {
+                    if self.needs_thought_break {
+                        let keep = self.reasoning.trim_end().len();
+                        self.reasoning.truncate(keep);
+                        if !self.reasoning.is_empty() {
+                            self.reasoning.push_str("\n\n");
+                        }
+                        self.needs_thought_break = false;
+                    }
                     self.reasoning.push_str(text);
                 }
             }
             TranscriptFrame::Session(SessionUpdate::ToolCall(call)) => {
+                // A thought that paused for a tool call resumes in a new
+                // paragraph, so the resumed text does not append onto the
+                // line the call interrupted.
+                if self.renders && !self.reasoning.is_empty() {
+                    self.needs_thought_break = true;
+                }
                 // Every call's name is kept for the window that renders its
                 // result; a call that draws its own row marks the turn as one
                 // that called an agent tool.
@@ -544,6 +565,14 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
                 if tool_renders_chip(&call.title) && !is_user_shell_call_id(&call.tool_call_id.0) {
                     self.state.had_tool_calls = true;
                 }
+            }
+            // The reply interrupted the reasoning, so a later thought chunk
+            // starts its own paragraph rather than joining the text the reply
+            // broke away from.
+            TranscriptFrame::Session(SessionUpdate::AgentMessageChunk(_))
+                if self.renders && !self.reasoning.is_empty() =>
+            {
+                self.needs_thought_break = true;
             }
             _ => {}
         }
@@ -564,6 +593,7 @@ impl<'a, F: AsRef<TranscriptFrame>> TurnFold<'a, F> {
         // that opened it, and every fact since moves the name on.
         let id = self.state.newest_fact.clone()?;
         let text = take(&mut self.reasoning);
+        self.needs_thought_break = false;
         let earlier = self
             .state
             .reasoning_chars

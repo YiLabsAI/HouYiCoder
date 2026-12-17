@@ -12,6 +12,8 @@ mod build_runner;
 mod session_teardown;
 #[path = "ui_approval.rs"]
 mod ui_approval;
+#[path = "ui_block_click.rs"]
+mod ui_block_click;
 #[path = "ui_consent.rs"]
 mod ui_consent;
 #[path = "ui_context.rs"]

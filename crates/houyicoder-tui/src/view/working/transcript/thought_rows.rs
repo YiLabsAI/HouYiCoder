@@ -7,6 +7,7 @@ use crate::rows::row_set::{Row, RowSet};
 use crate::selection::TAG_SYSTEM;
 use crate::state::App;
 use crate::toggle_hint::ToggleHint;
+use crate::transcript::parked_view_states::thought_block_key;
 use crate::view::line_wrap::fit_line_with_suffix;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use unicode_width::UnicodeWidthStr;
@@ -71,16 +72,22 @@ pub(super) fn push_thought_rows(
     // the row offers a toggle, so a click consults the row the draw produced
     // instead of re-deriving the row's shape from its text.
     let handle = hint.map(|_| turn_id.clone());
+    // An expanded reasoning block carries its own group key so the whole
+    // block shades and a click on any body row closes it; inside an
+    // enclosing block the enclosing key already names the open region.
+    let block_group = grp_key
+        .clone()
+        .or_else(|| (expanded && reasoning.is_some()).then(|| thought_block_key(turn_id)));
     sink.push(
         Row::new(TAG_SYSTEM, row_text)
-            .group(grp_key.clone())
+            .group(block_group.clone())
             .turn_id(handle),
     );
     if let Some(r) = reasoning
         && expanded
     {
         for rline in app.ui.renderer.lines.borrow_mut().thought_rows(r, width) {
-            sink.push(Row::new(TAG_SYSTEM, rline).group(grp_key.clone()));
+            sink.push(Row::new(TAG_SYSTEM, rline).group(block_group.clone()));
         }
     }
 }

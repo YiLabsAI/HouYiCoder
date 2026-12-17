@@ -4,6 +4,7 @@
 //! render_invariant_tests so both stay under the size gate.
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::thread;
@@ -16,6 +17,7 @@ use crate::agent_message::SessionMessage;
 use crate::app::{handle_key, handle_mouse};
 use crate::brief::tool_call_brief;
 use crate::records::{ToolOutcome, TranscriptLine};
+use crate::selection::RecordingClipboard;
 use crate::session::SessionConnection;
 use crate::state::App;
 use crate::state::scan_chunk::PendingScanChunk;
@@ -586,11 +588,12 @@ fn test_window_keys_scroll_window() {
 }
 
 /// Wheel scroll in byte-window mode drives window_scroll (not the live
-/// transcript_scroll), and a left-button Down in the window does NOT start a
-/// drag-selection (selection is deferred in window mode so the 5 scroll
-/// consumers stay untouched). Drives the real mouse dispatch.
+/// transcript_scroll), and a left-button Down in the window starts a
+/// selection on the row it lands on; clicks resolve against the window's own
+/// rows instead of being dropped while the search view browses. Drives the
+/// real mouse dispatch.
 #[test]
-fn test_window_scrolls_no_drag() {
+fn test_window_click_selects() {
     let mut app = working();
     app.sessions.persistence.snapshot = Some(Arc::new(MockSnapshot {
         lines: Vec::new(),
@@ -631,19 +634,58 @@ fn test_window_scrolls_no_drag() {
         live_total_before,
         "wheel in window mode does not touch transcript_scroll"
     );
-    // A left-button Down in the window does not start a transcript drag.
+    // A left-button Down in the window starts a transcript selection on the
+    // row it lands on, and a drag copies the window row it spans.
+    let captured: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    app.ui.clipboard = Arc::new(RecordingClipboard {
+        captured: captured.clone(),
+    });
+    let _out = render_text(&app, 80, 24);
+    let ri = app
+        .ui
+        .frame
+        .layout
+        .last_transcript_rows
+        .borrow()
+        .iter()
+        .position(|(_, text)| text.contains("tail"))
+        .expect("the window row is on screen");
+    let y = rect.y + ri as u16;
     handle_mouse(
         &mut app,
         MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 1,
-            row: 1,
+            row: y,
             modifiers: KeyModifiers::NONE,
         },
     );
     assert!(
-        !app.ui.selection.transcript.is_dragging,
-        "drag-select is deferred in window mode"
+        app.ui.selection.transcript.is_dragging,
+        "a click in window mode starts a selection"
+    );
+    handle_mouse(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 6,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    handle_mouse(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: 6,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    let copied = captured.lock().expect("captured").clone();
+    assert!(
+        copied.iter().any(|text| text.contains("tail")),
+        "dragging a window row copies its text: {copied:?}"
     );
 }
 

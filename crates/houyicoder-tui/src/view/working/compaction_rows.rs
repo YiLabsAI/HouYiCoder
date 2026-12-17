@@ -77,13 +77,10 @@ pub(crate) fn push_compaction_rows(
     let head_tag = if foldable { TAG_FOLD } else { TAG_SYSTEM };
     let prefix = format!("{} ", detect_glyph_set().notice_marker());
     let (body, suffix) = match hint {
-        Some(h) if stats.is_empty() => (
-            "Context compacted".to_string(),
-            format!(" ({})", h.action()),
-        ),
+        Some(h) if stats.is_empty() => ("Context compacted".to_string(), h.suffix().to_string()),
         Some(h) => (
-            format!("Context compacted ({stats}"),
-            format!(" \u{00b7} {})", h.action()),
+            format!("Context compacted ({stats})"),
+            h.suffix().to_string(),
         ),
         None if stats.is_empty() => ("Context compacted".to_string(), String::new()),
         None => (format!("Context compacted ({stats})"), String::new()),

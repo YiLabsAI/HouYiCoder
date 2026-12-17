@@ -15,6 +15,32 @@ use crate::row_id::RowId;
 use crate::scroll::TranscriptScroll;
 use crate::state::App;
 
+/// Prefix of the group key an expanded reasoning block's rows carry.
+const THOUGHT_PREFIX: &str = "thought#";
+/// Prefix of the group key an expanded tool result block's rows carry.
+const RESULT_PREFIX: &str = "res#";
+
+/// The group key rows of an expanded reasoning block carry, so the renderer
+/// paints the whole block and a click on any of its rows resolves the block.
+pub(crate) fn thought_block_key(turn_id: &RowId) -> String {
+    format!("{THOUGHT_PREFIX}{turn_id}")
+}
+
+/// The group key rows of an expanded tool result block carry.
+pub(crate) fn result_block_key(call_id: &str) -> String {
+    format!("{RESULT_PREFIX}{call_id}")
+}
+
+/// The turn whose reasoning block a group key names, when it is one.
+pub(crate) fn thought_block_turn(key: &str) -> Option<&str> {
+    key.strip_prefix(THOUGHT_PREFIX)
+}
+
+/// The call whose result block a group key names, when it is one.
+pub(crate) fn result_block_call(key: &str) -> Option<&str> {
+    key.strip_prefix(RESULT_PREFIX)
+}
+
 /// The four expansion sets one view owns.
 #[derive(Debug, Default)]
 pub(crate) struct ExpandedKeys {
@@ -25,6 +51,41 @@ pub(crate) struct ExpandedKeys {
 }
 
 impl ExpandedKeys {
+    /// Whether the block named by a rendered row's group key is open. The
+    /// renderer reads this for the expanded block background, and the click
+    /// path reads it to decide whether a press closes the block it lands in.
+    pub(crate) fn block_is_open(&self, key: &str) -> bool {
+        if let Some(turn) = thought_block_turn(key) {
+            self.thinking.iter().any(|id| id.to_string() == turn)
+        } else if let Some(call) = result_block_call(key) {
+            self.results.contains(call)
+        } else {
+            self.fold_groups.contains(key) || self.subagents.contains(key)
+        }
+    }
+
+    /// Close the open block named by a rendered row's group key, whichever
+    /// set holds it. Returns false when the block was not open.
+    pub(crate) fn close_block(&mut self, key: &str) -> bool {
+        if let Some(turn) = thought_block_turn(key) {
+            let Some(id) = self
+                .thinking
+                .iter()
+                .find(|id| id.to_string() == turn)
+                .cloned()
+            else {
+                return false;
+            };
+            self.thinking.remove(&id)
+        } else if let Some(call) = result_block_call(key) {
+            self.results.remove(call)
+        } else if self.fold_groups.remove(key) {
+            true
+        } else {
+            self.subagents.remove(key)
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.results.is_empty()
             && self.fold_groups.is_empty()

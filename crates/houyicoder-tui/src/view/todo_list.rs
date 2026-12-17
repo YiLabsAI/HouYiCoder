@@ -28,6 +28,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::state::App;
 use crate::todo_view::RECENT_COMPLETION_TTL;
 use crate::todo_view::{TodoStatus, TodoView};
+use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::truncate_width;
 
 /// Glyph and color for each checklist lifecycle state.
@@ -189,18 +190,14 @@ fn hidden_summary_body(
     if parts.is_empty() {
         return String::new();
     }
-    // The key is named here because this line is the only thing telling the
-    // reader there is more to see. It is the shared expand chord, the same one
-    // every other foldable block answers to.
-    format!(" … hidden: {} ({})", parts.join(", "), EXPAND_HINT)
+    // The marker is the shared one every foldable block trails; the
+    // spelled out chord lives in the status bar.
+    format!(
+        " … hidden: {}{}",
+        parts.join(", "),
+        ToggleHint::Expand.suffix()
+    )
 }
-
-/// The chord every foldable block in the transcript answers to, named the way
-/// the footer spells it. The collapse form is a separate constant rather than
-/// a rewrite of this one: the two are read as whole phrases, and building one
-/// from the other by string surgery would break on any wording change.
-const EXPAND_HINT: &str = "ctrl+o to expand";
-const COLLAPSE_HINT: &str = "ctrl+o to collapse";
 
 /// The identity the checklist's summary row publishes for the fold chord and
 /// the click hit-test. Fixed, because the session holds one checklist.
@@ -299,7 +296,7 @@ pub fn render_rows(app: &App, width: u16) -> Vec<(String, Line<'static>)> {
         format!("Checklist ({})", parts.join(", "))
     };
     let h = if is_expanded {
-        format!("{h} ({COLLAPSE_HINT})")
+        format!("{h}{}", ToggleHint::Collapse.suffix())
     } else {
         h
     };

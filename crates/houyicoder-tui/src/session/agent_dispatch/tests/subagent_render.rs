@@ -6,6 +6,7 @@ use crate::state::Screen;
 use crate::test_harness::render_text;
 use crate::todo_view::TodoStatus;
 use crate::todo_view::TodoView;
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// A Subagent delegation line renders inline in the parent flow (no context
 /// switch): collapsed shows the subagent type + summary + an expand hint.
@@ -30,7 +31,10 @@ fn test_subagent_renders_collapsed() {
     assert!(out.contains("explore"), "subagent type renders: {out}");
     assert!(out.contains("found auth module"), "summary renders: {out}");
     assert!(
-        out.contains("found auth module (ctrl+o to expand)"),
+        out.contains(&format!(
+            "found auth module{}",
+            detect_glyph_set().expand_mark()
+        )),
         "collapsed shows the expand hint directly after the summary: {out}"
     );
 }
@@ -57,7 +61,10 @@ fn test_subagent_renders_expanded() {
     app.ui.transcript_view.toggle_subagent("child-1".into());
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("ctrl+o to collapse"),
+        out.contains(&format!(
+            "found auth module{}",
+            detect_glyph_set().collapse_mark()
+        )),
         "expanded shows the collapse hint: {out}"
     );
     assert!(

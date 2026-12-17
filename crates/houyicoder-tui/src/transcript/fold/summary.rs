@@ -1,7 +1,7 @@
 //! Render the collapsed turn-summary line: per-bucket counts (memory ops
 //! lead, then search/read/list/edit/write/todo/bash/other) plus surfaced
-//! git ops, with a "(ctrl+o to expand)" affordance on completed groups.
-//! Present participle when the group is active, past tense when completed.
+//! git ops, with a toggle marker on completed groups. Present participle
+//! when the group is active, past tense when completed.
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use ratatui::style::{Color, Modifier, Style};
@@ -14,10 +14,10 @@ use crate::view::line_wrap::truncate_spans;
 use unicode_width::UnicodeWidthStr;
 
 /// Rendered summary: a styled Line (bold counts + dim verb/noun + a
-/// "(ctrl+o to expand)" affordance suffix on completed groups) plus the
-/// plain text (no styling, no suffix) used for selection/copy and as the
-/// search-highlight fallback. Both come from one walk so they never
-/// disagree. Empty (no spans, empty plain) when no calls were counted.
+/// toggle marker suffix on completed groups) plus the plain text (no styling,
+/// no suffix) used for selection/copy and as the search-highlight fallback.
+/// Both come from one walk so they never disagree. Empty (no spans, empty
+/// plain) when no calls were counted.
 #[derive(Debug)]
 pub(crate) struct SummaryRender {
     pub line: Line<'static>,

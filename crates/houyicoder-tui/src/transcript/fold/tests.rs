@@ -156,11 +156,11 @@ fn test_render_past_tense() {
     );
     assert!(out.plain.contains("read 1 file"), "{:?}", out);
     assert!(out.plain.contains("ran 3 shell commands"), "{:?}", out);
-    // The "(ctrl+o to expand)" affordance lives in the styled line (UI chrome),
-    // not in plain (plain is the selection/copy source — chrome must not copy).
+    // The expand marker lives in the styled line (UI chrome), not in plain
+    // (plain is the selection/copy source, so chrome must not copy).
     let line_text: String = out.line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(
-        line_text.contains("(ctrl+o to expand)"),
+        line_text.contains(detect_glyph_set().expand_mark()),
         "line carries suffix: {:?}",
         out
     );
@@ -172,7 +172,7 @@ fn test_render_past_tense() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        !active_text.contains("(ctrl+o to expand)"),
+        !active_text.contains(detect_glyph_set().expand_mark()),
         "active bare: {:?}",
         active
     );
@@ -739,14 +739,15 @@ fn test_notice_summary_toggle() {
     assert_eq!(
         notice_lines(&text, false, 200),
         vec![format!(
-            "{} {summary} (ctrl+o to expand)",
-            set.notice_marker()
+            "{} {summary}{}",
+            set.notice_marker(),
+            set.expand_mark()
         )]
     );
     assert_eq!(
         notice_lines(&text, true, 200),
         vec![
-            format!("{} {summary} (ctrl+o to collapse)", set.notice_marker()),
+            format!("{} {summary}{}", set.notice_marker(), set.collapse_mark()),
             format!("  {}  updated alpha · scope: auto", set.result_gutter()),
         ]
     );
@@ -911,8 +912,9 @@ fn test_summary_keeps_toggle_hint() {
         .iter()
         .map(|span| span.content.as_ref())
         .collect();
+    let mark = detect_glyph_set().expand_mark();
     assert!(
-        text.ends_with("(ctrl+o to expand)"),
+        text.ends_with(mark),
         "the affordance survives truncation: {text:?}"
     );
     assert!(
@@ -925,7 +927,7 @@ fn test_summary_keeps_toggle_hint() {
         out.plain
     );
     assert!(
-        !out.plain.contains("ctrl+o"),
+        !out.plain.contains(mark),
         "the affordance stays out of the copy text: {:?}",
         out.plain
     );
@@ -939,7 +941,7 @@ fn test_summary_tight_width() {
         search: 2,
         ..Default::default()
     };
-    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 10);
+    let out = render_summary(&s, &[], false, Some(ToggleHint::Expand), 4);
     let text: String = out
         .line
         .spans
@@ -947,10 +949,13 @@ fn test_summary_tight_width() {
         .map(|span| span.content.as_ref())
         .collect();
     assert!(
-        UnicodeWidthStr::width(text.as_str()) <= 10,
+        UnicodeWidthStr::width(text.as_str()) <= 4,
         "the row fits the narrow pane: {text:?}"
     );
-    assert!(!text.contains("ctrl+o"), "no room for the hint: {text:?}");
+    assert!(
+        !text.contains(detect_glyph_set().expand_mark()),
+        "no room for the hint: {text:?}"
+    );
 }
 
 mod groups;

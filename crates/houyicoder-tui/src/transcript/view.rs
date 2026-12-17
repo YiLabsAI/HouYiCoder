@@ -363,21 +363,21 @@ impl TranscriptViewState {
         }
     }
 
-    /// Close one fold group outright (a click inside an expanded block
-    /// collapses it, never expands). Returns true when the key was open.
-    pub(crate) fn close_fold(&mut self, key: &str) -> bool {
-        if self.expanded.fold_groups.remove(key) {
+    /// Whether the expanded block a rendered row's group key names is open.
+    /// The renderer reads this for the expanded block background.
+    pub(crate) fn block_is_open(&self, key: &str) -> bool {
+        self.expanded.block_is_open(key)
+    }
+
+    /// Close the expanded block a rendered row's group key names, whichever
+    /// expansion set holds it. A click inside an open block collapses it.
+    pub(crate) fn close_block(&mut self, key: &str) -> bool {
+        if self.expanded.close_block(key) {
             self.bump_presentation();
             true
         } else {
             false
         }
-    }
-
-    /// Whether a fold group is open. A read for the click paths that pick
-    /// their target from the rendered rows before asking for the change.
-    pub(crate) fn fold_is_open(&self, key: &str) -> bool {
-        self.expanded.fold_groups.contains(key)
     }
 
     /// Swap the whole expanded value (a park or restore) and bump when the

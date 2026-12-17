@@ -172,7 +172,7 @@ fn test_summary_keeps_whole_plain() {
     let drawn: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(UnicodeWidthStr::width(drawn.as_str()) <= 9);
     assert!(
-        plain.contains("hidden:") && plain.contains(EXPAND_HINT),
+        plain.contains("hidden:") && plain.contains(detect_glyph_set().expand_mark()),
         "the plain summary keeps its wording: {plain:?}"
     );
     let rows = vec![(plain, line)];

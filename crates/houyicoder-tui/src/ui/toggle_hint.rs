@@ -3,6 +3,8 @@
 //! reads the suffix from here instead of spelling it again, so the vocabulary
 //! cannot drift row by row.
 
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+
 /// Which way a foldable row's toggle goes, from the state the row is in now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToggleHint {
@@ -24,21 +26,15 @@ impl ToggleHint {
         }
     }
 
-    /// The affordance text appended to a foldable row's label, with the
-    /// separating space so callers concatenate it directly.
-    pub(crate) const fn suffix(self) -> &'static str {
+    /// The marker appended to a foldable row's label, with the separating
+    /// space so callers concatenate it directly. The spelled-out key belongs
+    /// in the status bar, which costs one slot per frame instead of taking
+    /// the width of every foldable row's label.
+    pub(crate) fn suffix(self) -> &'static str {
+        let glyphs = detect_glyph_set();
         match self {
-            Self::Expand => " (ctrl+o to expand)",
-            Self::Collapse => " (ctrl+o to collapse)",
-        }
-    }
-
-    /// The affordance words without parentheses, for a caller that supplies
-    /// its own grouping around them.
-    pub(crate) const fn action(self) -> &'static str {
-        match self {
-            Self::Expand => "ctrl+o to expand",
-            Self::Collapse => "ctrl+o to collapse",
+            Self::Expand => glyphs.expand_mark(),
+            Self::Collapse => glyphs.collapse_mark(),
         }
     }
 }

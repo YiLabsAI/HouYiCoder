@@ -6,6 +6,7 @@
 use super::*;
 
 use crate::records::ToolOutcome;
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// With no cursor, Ctrl+O expands whichever block the transcript holds
 /// latest — here the reasoning summary that arrived after the delegation.
@@ -58,9 +59,9 @@ fn test_ctrl_o_expands_latest() {
 }
 
 /// With no cursor, a completed tool group at the tail answers the chord its
-/// summary row advertises. The group rendered with "(ctrl+o to expand)" while
-/// the key fell through to a result toggle that changed nothing on screen, so
-/// the hint was a promise the key could not keep.
+/// summary row advertises. The group rendered the expand marker while the
+/// key fell through to a result toggle that changed nothing on screen, so
+/// the sign was a promise the key could not keep.
 #[test]
 fn test_ctrl_o_opens_group() {
     let mut app = working_app();
@@ -93,7 +94,10 @@ fn test_ctrl_o_opens_group() {
     .into();
     let folded = render_text(&app, 80, 24);
     assert!(
-        folded.contains("Ran 1 shell command (ctrl+o to expand)"),
+        folded.contains(&format!(
+            "Ran 1 shell command{}",
+            detect_glyph_set().expand_mark()
+        )),
         "the group folds to its summary with the hint: {folded}"
     );
     assert!(
@@ -488,6 +492,84 @@ fn test_ctrl_o_opens_todos() {
     assert!(
         app.sessions.current.todos.expanded,
         "the chord opens the checklist from its own summary row"
+    );
+}
+
+/// With no cursor and the transcript parked above the tail, Ctrl+O expands
+/// the block the reader can see instead of the newest block below the fold.
+#[test]
+fn test_ctrl_o_scopes_visible() {
+    let mut app = working_app();
+    let call = |cid: &str, brief: &str| TranscriptLine::Tool {
+        name: "bash".into(),
+        tool: "bash".into(),
+        status: brief.into(),
+        invocation: brief.into(),
+        outcome: ToolOutcome::Success,
+        call_id: cid.into(),
+        background_task: None,
+        body: String::new(),
+        is_diff: false,
+    };
+    let result = |cid: &str, body: &str| TranscriptLine::Tool {
+        name: "result".into(),
+        tool: "result".into(),
+        status: String::new(),
+        invocation: String::new(),
+        outcome: ToolOutcome::Success,
+        call_id: cid.into(),
+        background_task: None,
+        body: body.into(),
+        is_diff: false,
+    };
+    let mut transcript = vec![
+        call("c1", "ls"),
+        result("c1", "one"),
+        call("c2", "pwd"),
+        result("c2", "two"),
+    ];
+    for i in 0..40 {
+        transcript.push(TranscriptLine::Agent(format!("filler line {i:02}")));
+    }
+    transcript.push(TranscriptLine::ThoughtFor {
+        ms: Some(5_000),
+        reasoning: Some("a long train of reasoning".into()),
+        turn_ms: None,
+        completed_at_ms: None,
+        turn_id: "t1".into(),
+    });
+    app.sessions.current.transcript = transcript.into();
+    let _out = render_text(&app, 80, 24);
+    for _ in 0..5 {
+        app.scroll_transcript_up();
+    }
+    let _out = render_text(&app, 80, 24);
+    assert!(app.ui.selection.transcript.anchor.is_none(), "no cursor");
+    let rows = app.ui.frame.layout.last_transcript_rows.borrow();
+    assert!(
+        rows.iter().any(|(_, t)| t.contains("shell")),
+        "the fold group is visible: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|(_, t)| t.contains("Thought for 5s")),
+        "the reasoning block sits below the fold"
+    );
+    drop(rows);
+    let key = app
+        .active_fold_groups()
+        .first()
+        .expect("a completed group exists")
+        .key
+        .clone();
+    handle_ctrl_o(&mut app);
+    assert!(
+        app.ui.transcript_view.expanded.fold_groups.contains(&key),
+        "the visible fold group expands: {:?}",
+        app.ui.transcript_view.expanded.fold_groups
+    );
+    assert!(
+        app.ui.transcript_view.expanded.thinking.is_empty(),
+        "the off-screen reasoning block is untouched"
     );
 }
 

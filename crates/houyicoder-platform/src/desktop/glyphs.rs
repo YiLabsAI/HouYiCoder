@@ -90,6 +90,26 @@ impl GlyphSet {
         }
     }
 
+    /// The mark a collapsed toggleable row trails, with its leading space.
+    /// Console and rich hosts share the small triangle; the safe grade keeps
+    /// the plain ASCII angle bracket.
+    #[must_use]
+    pub fn expand_mark(&self) -> &'static str {
+        match self {
+            Self::Safe => " >",
+            Self::Console | Self::Rich => " ▸",
+        }
+    }
+
+    /// The mark an expanded toggleable row trails, with its leading space.
+    #[must_use]
+    pub fn collapse_mark(&self) -> &'static str {
+        match self {
+            Self::Safe => " v",
+            Self::Console | Self::Rich => " ▾",
+        }
+    }
+
     /// The marker a toggle in its on state shows.
     #[must_use]
     pub fn toggle_on(&self) -> &'static str {

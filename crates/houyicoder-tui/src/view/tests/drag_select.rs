@@ -20,6 +20,7 @@ use crate::selection::RecordingClipboard;
 use crate::state::App;
 use crate::state::Screen;
 use crate::test_harness::{render_buffer, render_text};
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::envelope::RequestId;
 
 /// App with n numbered system lines, rendered once so rect/rows/scroll cells
@@ -492,8 +493,8 @@ fn test_word_select_follows_collapse() {
 }
 
 /// Regression: clicking ONE ThoughtFor row must expand ONLY that one's
-/// reasoning, not every ThoughtFor in the transcript. The hint text says
-/// "ctrl+o to expand" but a click also toggles (both inputs expand and
+/// reasoning, not every ThoughtFor in the transcript. Each row trails the
+/// expand marker, and a click also toggles (both inputs expand and
 /// collapse), so one click must not expand them all. Two ThoughtFor rows with
 /// distinct reasoning, click the first, and only its reasoning key may land
 /// in the thinking set.
@@ -590,7 +591,7 @@ fn test_click_thoughtfor_none_reasoning() {
         },
         TranscriptLine::User("q2".into()),
         TranscriptLine::Agent("a2".into()),
-        // Has reasoning: renders with "(ctrl+o to expand)".
+        // Has reasoning: renders with the expand marker.
         TranscriptLine::ThoughtFor {
             ms: Some(5_000),
             reasoning: Some("real reasoning for turn two".into()),
@@ -603,10 +604,12 @@ fn test_click_thoughtfor_none_reasoning() {
     let _out = render_text(&app, 80, 24);
     let rect = app.ui.frame.layout.transcript_rect.get();
     let rows = app.ui.frame.layout.last_transcript_rows.borrow();
-    // The Some row's header carries "(ctrl+o to expand)"; the None row does not.
+    // The Some row's header trails the expand marker; the None row does not.
     let ri = rows
         .iter()
-        .position(|(_, t)| t.contains("Thought for 5s") && t.contains("ctrl+o"))
+        .position(|(_, t)| {
+            t.contains("Thought for 5s") && t.contains(detect_glyph_set().expand_mark())
+        })
         .expect("the reasoning=Some ThoughtFor row rendered with a hint");
     drop(rows);
     let y = rect.y + ri as u16;
@@ -674,7 +677,7 @@ fn test_click_thought_no_duration() {
         .last_transcript_rows
         .borrow()
         .iter()
-        .position(|(_, t)| t.contains("Thought (ctrl+o to expand)"))
+        .position(|(_, t)| t.contains("Thought") && t.contains(detect_glyph_set().expand_mark()))
         .expect("the unmeasured summary row rendered with its hint");
     let x = rect.x;
     let y = rect.y + ri as u16;
@@ -766,7 +769,9 @@ fn test_click_thoughtfor_scrolled_off() {
     let rows = app.ui.frame.layout.last_transcript_rows.borrow();
     let ri = rows
         .iter()
-        .position(|(_, t)| t.contains("Thought for 5s") && t.contains("ctrl+o"))
+        .position(|(_, t)| {
+            t.contains("Thought for 5s") && t.contains(detect_glyph_set().expand_mark())
+        })
         .expect("the visible (tail) ThoughtFor t2 rendered with a hint");
     // t1 must NOT be in the visible rows (it scrolled off the top).
     assert!(
@@ -850,8 +855,18 @@ fn test_same_reason_thoughts_independent() {
     // After clicking the FIRST ThoughtFor, only the first should show
     // expanded. Render + assert the second's hint still says "expand".
     let out = render_text(&app, 80, 24);
-    let first_hint = out.matches("Thought for 2s (ctrl+o to collapse)").count();
-    let second_expand_hint = out.matches("Thought for 5s (ctrl+o to expand)").count();
+    let first_hint = out
+        .matches(&format!(
+            "Thought for 2s{}",
+            detect_glyph_set().collapse_mark()
+        ))
+        .count();
+    let second_expand_hint = out
+        .matches(&format!(
+            "Thought for 5s{}",
+            detect_glyph_set().expand_mark()
+        ))
+        .count();
     assert_eq!(
         first_hint, 1,
         "first ThoughtFor should be expanded (collapse hint): {out}"
@@ -860,6 +875,77 @@ fn test_same_reason_thoughts_independent() {
         second_expand_hint, 1,
         "second ThoughtFor must stay collapsed (expand hint), not expand too: {out}"
     );
+}
+
+/// A clean click on a line inside an expanded reasoning block collapses it,
+/// and when the receipt row has scrolled above the viewport the collapse
+/// brings the receipt back to the top.
+#[test]
+fn test_click_thought_body_collapses() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    let reasoning = (0..40)
+        .map(|i| format!("train of thought {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut transcript = vec![
+        TranscriptLine::User("question".into()),
+        TranscriptLine::Agent("answer".into()),
+        TranscriptLine::ThoughtFor {
+            ms: Some(4_000),
+            reasoning: Some(reasoning),
+            turn_ms: None,
+            completed_at_ms: None,
+            turn_id: "t1".into(),
+        },
+    ];
+    for i in 0..12 {
+        transcript.push(TranscriptLine::Agent(format!("after line {i:02}")));
+    }
+    app.sessions.current.transcript = transcript.into();
+    app.ui.transcript_view.toggle_thinking("t1".into());
+    let _out = render_text(&app, 80, 24);
+    let rect = app.ui.frame.layout.transcript_rect.get();
+    app.scroll_transcript_up();
+    let _out = render_text(&app, 80, 24);
+    let rows = app.ui.frame.layout.last_transcript_rows.borrow();
+    assert!(
+        !rows.iter().any(|(_, t)| t.contains("Thought for 4s")),
+        "the receipt row has scrolled above the viewport"
+    );
+    let body_ri = rows
+        .iter()
+        .position(|(_, t)| t.contains("train of thought"))
+        .expect("a reasoning body row is visible");
+    drop(rows);
+    let y = rect.y + body_ri as u16;
+    handle_mouse(
+        &mut app,
+        mouse(MouseEventKind::Down(MouseButton::Left), rect.x + 2, y),
+    );
+    handle_mouse(
+        &mut app,
+        mouse(MouseEventKind::Up(MouseButton::Left), rect.x + 2, y),
+    );
+    assert!(
+        !app.ui
+            .transcript_view
+            .expanded
+            .thinking
+            .contains(&"t1".into()),
+        "a body click collapses the block"
+    );
+    let _out = render_text(&app, 80, 24);
+    let rows = app.ui.frame.layout.last_transcript_rows.borrow();
+    let receipt_ri = rows
+        .iter()
+        .position(|(_, t)| t.contains("Thought for 4s"))
+        .expect("the receipt row is visible again");
+    assert!(
+        receipt_ri <= 1,
+        "the collapse brings the receipt row back to the viewport top: {receipt_ri}"
+    );
+    assert!(!rows.iter().any(|(_, t)| t.contains("train of thought")));
 }
 
 /// Helper: an app whose transcript has a foldable two-call group that

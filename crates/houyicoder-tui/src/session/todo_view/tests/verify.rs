@@ -4,6 +4,7 @@
 //! command dispatch (not pure-fn helpers), with a checklist view model
 //! populated the way the wire accumulator would leave it.
 
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::SlashCommand;
 
 use crate::composition;
@@ -70,7 +71,7 @@ fn test_collapsed_renders_active_footer() {
         "the hidden count uses the header's word:\n{out}"
     );
     assert!(
-        out.contains("ctrl+o to expand"),
+        out.contains(detect_glyph_set().expand_mark()),
         "the footer names the expand chord:\n{out}"
     );
 }
@@ -310,7 +311,7 @@ fn test_expanded_header_hints() {
         .find(|l| l.contains("Checklist ("))
         .unwrap_or_else(|| panic!("no header:\n{out}"));
     assert!(
-        header.contains("ctrl+o to collapse"),
+        header.contains(detect_glyph_set().collapse_mark()),
         "the expanded header names the chord that closes it: {header}"
     );
 }

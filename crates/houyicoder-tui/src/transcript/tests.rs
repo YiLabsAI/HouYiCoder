@@ -1096,7 +1096,7 @@ fn test_record_spans_mid_turn() {
         Some(3_000),
         "the record still carries its work"
     );
-    assert_eq!(row.reasoning.as_deref(), Some("first half second half"));
+    assert_eq!(row.reasoning.as_deref(), Some("first half\n\nsecond half"));
     assert_eq!(row.turn_id, RowId::local(6));
 }
 

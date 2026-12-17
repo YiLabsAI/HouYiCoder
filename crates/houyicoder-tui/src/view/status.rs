@@ -131,6 +131,10 @@ fn draw_agent_status_bar(f: &mut Frame, area: Rect, app: &App) {
         left.push(Span::styled(" · ", dim));
         left.push(Span::styled(hint, dim));
     }
+    if let Some(hint) = blocks_hint(app) {
+        left.push(Span::styled(" · ", dim));
+        left.push(Span::styled(hint, dim));
+    }
     let mut right: Option<Line<'static>> = None;
     if let Some(snap) = app.status_snapshot() {
         if snap.breaker_state.as_deref() == Some("Open") {
@@ -167,6 +171,24 @@ fn draw_agent_status_bar(f: &mut Frame, area: Rect, app: &App) {
         }
         None => f.render_widget(Paragraph::new(Line::from(left)), area),
     }
+}
+
+/// The fold chord's affordance for the status bar: present while the rows on
+/// view hold a block the chord can toggle. The rows carry only the compact
+/// marker, so the spelled-out key lives here, on the one row that never
+/// degrades.
+fn blocks_hint(app: &App) -> Option<String> {
+    let keys = app.ui.frame.keys.borrow();
+    let rows = keys.expanded_group().len();
+    let any = (0..rows).any(|ri| {
+        keys.fold_key_at(ri).is_some()
+            || keys.turn_id_at(ri).is_some()
+            || keys.callid_at(ri).is_some()
+            || keys
+                .expanded_group_at(ri)
+                .is_some_and(|k| app.ui.transcript_view.block_is_open(&k))
+    });
+    any.then(|| "ctrl+o expand/collapse".to_string())
 }
 
 /// The direct shell command the session is running, worded so the row that

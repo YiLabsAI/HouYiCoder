@@ -29,7 +29,7 @@ fn test_compaction_collapsed() {
         "the statistics are kept: {out}"
     );
     assert!(
-        out.contains("ctrl+o to expand"),
+        out.contains(detect_glyph_set().expand_mark()),
         "the row offers the fold: {out}"
     );
     assert!(
@@ -56,7 +56,7 @@ fn test_compaction_expanded() {
         "the digest is readable once expanded: {out}"
     );
     assert!(
-        out.contains("ctrl+o to collapse"),
+        out.contains(detect_glyph_set().collapse_mark()),
         "and the same chord closes it: {out}"
     );
 }
@@ -75,8 +75,11 @@ fn test_compaction_no_stats() {
     let out = render_text(&app, 100, 30);
     assert!(out.contains("Context compacted"), "{out}");
     assert!(
-        out.contains("Context compacted (ctrl+o"),
-        "the fold hint follows the event name directly, with no empty
+        out.contains(&format!(
+            "Context compacted{}",
+            detect_glyph_set().expand_mark()
+        )),
+        "the fold marker follows the event name directly, with no empty
          statistics parenthesis in between: {out}"
     );
 }
@@ -230,12 +233,18 @@ fn test_compaction_label_shape() {
     let row = compaction_row_text("754 turns, 5885 events", Some(ToggleHint::Expand));
     assert_eq!(
         row,
-        format!("{marker} Context compacted (754 turns, 5885 events \u{00b7} ctrl+o to expand)")
+        format!(
+            "{marker} Context compacted (754 turns, 5885 events){}",
+            detect_glyph_set().expand_mark()
+        )
     );
     let bare = compaction_row_text("", Some(ToggleHint::Expand));
     assert_eq!(
         bare,
-        format!("{marker} Context compacted (ctrl+o to expand)")
+        format!(
+            "{marker} Context compacted{}",
+            detect_glyph_set().expand_mark()
+        )
     );
     let unfolded = compaction_row_text("754 turns", None);
     assert_eq!(unfolded, format!("{marker} Context compacted (754 turns)"));
@@ -258,7 +267,7 @@ fn test_compaction_empty_key() {
         "stats render without a hint: {out}"
     );
     assert!(
-        !out.contains("ctrl+o"),
+        !out.contains(detect_glyph_set().expand_mark()),
         "no chord on an unfolded row: {out}"
     );
 }

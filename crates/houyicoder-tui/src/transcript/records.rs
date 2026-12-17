@@ -249,21 +249,16 @@ pub enum TranscriptLine {
 /// advertise a chord that has nothing to toggle. A digest that arrives with no
 /// boundary is the one case, and the row is the only trace of that event.
 pub(crate) fn compaction_row_text(stats: &str, hint: Option<ToggleHint>) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    if !stats.is_empty() {
-        parts.push(stats);
-    }
-    if let Some(hint) = hint {
-        // suffix() is the whole parenthesised affordance for callers that
-        // concatenate it after a label. Here the list owns the parentheses, so
-        // only the words go in.
-        parts.push(hint.action());
-    }
     let marker = detect_glyph_set().notice_marker();
-    if parts.is_empty() {
-        return format!("{marker} Context compacted");
+    let base = if stats.is_empty() {
+        format!("{marker} Context compacted")
+    } else {
+        format!("{marker} Context compacted ({stats})")
+    };
+    match hint {
+        Some(hint) => format!("{base}{}", hint.suffix()),
+        None => base,
     }
-    format!("{marker} Context compacted ({})", parts.join(" \u{00b7} "))
 }
 
 /// Build an inline Subagent fold-group line from an agent-tool result, or
