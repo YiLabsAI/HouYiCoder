@@ -18,8 +18,8 @@ fn test_multi_expand_teammate() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    // Wait for the fold-group hint, not "explore" (the footer strip renders
-    // "explore: ..." at spawn + would match before the child completes).
+    // Wait for the status bar chord so the first frame landed; the run
+    // itself settles at the "done" wait below.
     assert!(
         s.wait_for_plain("ctrl+o", RENDER_TIMEOUT * 2),
         "Subagent fold should appear"
@@ -56,10 +56,11 @@ fn test_multi_expand_teammate() {
     );
     s.clear_output();
     s.send_key(&Key::Ctrl('o'));
+    let expand_mark = detect_glyph_set().expand_mark();
     assert!(
-        s.wait_for_compact("expand)", RENDER_TIMEOUT),
+        s.wait_for_screen_compact(&format!("src/auth{}", expand_mark.trim()), RENDER_TIMEOUT),
         "the head should offer expand again after collapsing:\n{}",
-        s.output()
+        s.screen().contents()
     );
     assert!(
         !s.screen().contents().contains("open the auth module"),
@@ -183,7 +184,7 @@ fn test_foreground_reenter_teammate() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_key(&Key::Esc);
@@ -211,7 +212,7 @@ fn test_teammate_view_child_content() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -235,7 +236,7 @@ fn test_teammate_prompt_surfaces() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -259,7 +260,7 @@ fn test_teammate_banner_plan() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("plan the work");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -285,7 +286,7 @@ fn test_teammate_banner_hint() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -309,7 +310,7 @@ fn test_teammate_chars_route_parent() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_str("parenttext");

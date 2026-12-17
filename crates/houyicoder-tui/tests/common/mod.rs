@@ -509,7 +509,7 @@ impl PtySession {
 
     /// Poll until the compact (whitespace-stripped) output stream contains the
     /// marker, or timeout elapses. The marker itself must be whitespace-free so
-    /// it matches the compacted form (e.g. "ctrl+otoexpand").
+    /// it matches the compacted form (e.g. "ctrl+oexpand/collapse").
     pub fn wait_for_compact(&mut self, marker: &str, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {

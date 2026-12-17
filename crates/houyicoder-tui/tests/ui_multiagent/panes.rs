@@ -57,17 +57,12 @@ fn test_multi_ctrl_o_thought() {
     );
     s.clear_output();
     s.send_key(&Key::Ctrl('o'));
-    // Wait specifically for the ThoughtFor collapse hint to disappear so the
-    // earlier delegation's "(ctrl+o to expand)" cannot satisfy the wait early.
+    // Wait for the reasoning body to leave the standing screen; the byte
+    // stream keeps earlier frames, so only the screen shows the collapse.
     let deadline = Instant::now() + RENDER_TIMEOUT;
-    while Instant::now() < deadline && screen_compact(&s).contains("ctrl+otocollapse") {
+    while Instant::now() < deadline && screen_compact(&s).contains("weighingtheauthoptions") {
         sleep(Duration::from_millis(20));
     }
-    assert!(
-        !screen_compact(&s).contains("ctrl+otocollapse"),
-        "a second Ctrl+O should replace collapse with expand:\n{}",
-        s.screen().contents()
-    );
     assert!(
         !screen_compact(&s).contains("weighingtheauthoptions"),
         "collapsing should drop the reasoning body:\n{}",
@@ -125,7 +120,12 @@ fn test_fold_summary_truncates() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_screen_compact("longchildanalysis", RENDER_TIMEOUT),
+        "summary head should render on the standing screen:\n{}",
+        s.screen().contents()
+    );
     // The standing screen, not the byte stream: the stream writes cells at
     // absolute positions, so concatenating it drops characters wherever the
     // cursor jumped and a substring match there proves nothing about the row.
@@ -162,11 +162,11 @@ fn test_foreground_fold_shows_type() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("plan the work");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     assert!(
-        s.output_compact().contains("plan:"),
+        s.wait_for_screen_compact("plan:", RENDER_TIMEOUT),
         "fold head should show the subagent type:\n{}",
-        s.output()
+        s.screen().contents()
     );
 }
 
@@ -210,11 +210,11 @@ fn test_fold_short_summary_full() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     assert!(
-        s.output_compact().contains("foundit"),
+        s.wait_for_screen_compact("foundit", RENDER_TIMEOUT),
         "short child text should appear fully in the summary:\n{}",
-        s.output()
+        s.screen().contents()
     );
 }
 
@@ -232,7 +232,7 @@ fn test_foreground_parent_after_fold() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     // The delegation head appears when the child's trace lands, before the
     // parent's resumed turn and before the fold's summary text exists, so the
     // two markers are polled rather than read once from the accumulated

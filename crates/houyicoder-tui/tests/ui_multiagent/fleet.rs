@@ -83,7 +83,7 @@ fn test_strip_finished_after_completion() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2),
         "fold should render:\n{}",
         s.output()
     );

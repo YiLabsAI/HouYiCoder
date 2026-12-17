@@ -20,7 +20,7 @@ fn test_esc_exits_idle_view() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -140,13 +140,13 @@ fn test_teammate_esc_fold_survives() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_key(&Key::Esc);
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     assert!(
-        s.output_compact().contains("ctrl+otoexpand"),
+        s.output_compact().contains("ctrl+oexpand/collapse"),
         "fold should persist after exiting the teammate view:\n{}",
         s.output()
     );

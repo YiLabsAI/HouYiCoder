@@ -157,7 +157,7 @@ fn test_foreground_summary_reaches_parent() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2),
         "fold should render collapsed:\n{}",
         s.output()
     );
@@ -184,7 +184,7 @@ fn test_foreground_call_renders_row() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2),
         "fold should render:\n{}",
         s.output()
     );
@@ -266,15 +266,15 @@ fn test_foreground_summary_preserves_lines() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
-    let pc = s.output_compact();
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     assert!(
-        pc.contains("lineone") && pc.contains("linetwo"),
+        s.wait_for_screen_compact("lineone", RENDER_TIMEOUT)
+            && s.wait_for_screen_compact("linetwo", RENDER_TIMEOUT),
         "summary should flatten newlines into one line:\n{}",
-        s.output()
+        s.screen().contents()
     );
     assert!(
-        !pc.contains("\\n"),
+        !s.output_compact().contains("\\n"),
         "summary should not show literal backslash-n:\n{}",
         s.output()
     );
@@ -295,7 +295,7 @@ fn test_foreground_input_echoes_user() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("delegatetheauth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     assert!(
         s.output_compact().contains("delegatetheauth"),
         "user message should echo into the transcript:\n{}",
@@ -322,7 +322,7 @@ fn test_foreground_summary_keeps_unicode() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     assert!(
         s.output_compact().contains("héllo"),
         "summary should show unicode child text:\n{}",
@@ -363,7 +363,7 @@ fn test_foreground_quotes_remain_literal() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     assert!(
         !s.output_compact().contains("\\\""),
         "summary should not show escaped quotes:\n{}",
@@ -390,7 +390,7 @@ fn test_general_agent_runs_foreground() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+otoexpand", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
