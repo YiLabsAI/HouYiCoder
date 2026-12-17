@@ -44,6 +44,9 @@ const MACH_SERVICES: &[&str] = &[
     "com.apple.system.notification_center",
     "com.apple.system.opendirectoryd.libinfo",
     "com.apple.system.opendirectoryd.membership",
+    // Read-only process table queries made by process search and signal
+    // tools; the lookup fails with a missing-service error without it.
+    "com.apple.sysmond",
     "com.apple.bsd.dirhelper",
     "com.apple.securityd.xpc",
     "com.apple.coreservices.launchservicesd",
@@ -416,7 +419,7 @@ pub fn deny_default(tag: &str) -> String {
 
 /// The allow-set: everything sh/dyld needs to start a process under
 /// sandbox-exec — process exec/fork/info/signal, mach-priv-task-port,
-/// mach-lookup of 16 system services, ipc-posix-shm/sem, iokit,
+/// mach-lookup of the named system services, ipc-posix-shm/sem, iokit,
 /// system-socket AF_SYSTEM proto 2, sysctl-read, distributed-notification,
 /// file-ioctl on /dev/null|zero|random|urandom|dtracehelper|tty|ptmx, and
 /// read-write on /dev/null character device. The pseudo-tty allow and the

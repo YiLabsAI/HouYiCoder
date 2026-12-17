@@ -3,6 +3,7 @@ name = "houyicoder-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [[bin]]
 name = "houyi"
@@ -25,6 +26,10 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[[test]]
+name = "cli_all"
+path = "tests/cli_all.rs"
 
 [[test]]
 name = "acp_agent_entry"

@@ -2,13 +2,11 @@
 //! the stored history before its reply, continues the conversation, refuses a
 //! session that is still held, and refuses one with no log.
 
-mod common;
-
-use common::initialize;
-use common::reply_to;
-use common::scratch;
-use common::send;
-use common::spawn_agent;
+use crate::common::initialize;
+use crate::common::reply_to;
+use crate::common::scratch;
+use crate::common::send;
+use crate::common::spawn_agent;
 use serde_json::Value;
 use serde_json::json;
 use std::fs::create_dir_all;

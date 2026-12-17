@@ -4,11 +4,119 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _child_module_dir(file: Path) -> Path:
+    if file.name == "mod.rs":
+        return file.parent
+    return file.parent / file.stem
+
+
+def _module_includes(source: Path, module_dir: Path) -> list[tuple[Path, Path]]:
+    text = source.read_text()
+    children: list[tuple[Path, Path]] = []
+    path_pattern = re.compile(
+        r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*mod\s+[A-Za-z_][A-Za-z0-9_]*\s*;'
+    )
+    for match in path_pattern.finditer(text):
+        child = (source.parent / match.group(1)).resolve()
+        children.append((child, _child_module_dir(child)))
+    remaining = path_pattern.sub("", text)
+    plain_pattern = re.compile(
+        r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"
+    )
+    for match in plain_pattern.finditer(remaining):
+        name = match.group(1)
+        for candidate in (module_dir / f"{name}.rs", module_dir / name / "mod.rs"):
+            resolved = candidate.resolve()
+            if resolved.is_file():
+                children.append((resolved, _child_module_dir(resolved)))
+                break
+    return children
+
+
+def unregistered_test_failures(root: Path) -> list[str]:
+    """Crates that disable test auto-discovery must register every
+    discoverable test file in a [[test]] target or include it from one."""
+    failures: list[str] = []
+    crates_dir = root / "crates"
+    if not crates_dir.is_dir():
+        return failures
+    for manifest in sorted(crates_dir.glob("*/Cargo.toml")):
+        text = manifest.read_text()
+        if not re.search(r"(?m)^\s*autotests\s*=\s*false\s*(?:#.*)?$", text):
+            continue
+        tests_dir = manifest.parent / "tests"
+        if not tests_dir.is_dir():
+            continue
+        roots: list[Path] = []
+        for block in re.finditer(r"\[\[test\]\](.*?)(?=\n\[|\Z)", text, re.S):
+            body = block.group(1)
+            path_match = re.search(r'(?m)^\s*path\s*=\s*"([^"]+)"', body)
+            name_match = re.search(r'(?m)^\s*name\s*=\s*"([^"]+)"', body)
+            if path_match:
+                roots.append((tests_dir.parent / path_match.group(1)).resolve())
+            elif name_match:
+                roots.append((tests_dir / f"{name_match.group(1)}.rs").resolve())
+        reachable: set[Path] = set()
+        queue = [(path, path.parent) for path in roots]
+        while queue:
+            source, module_dir = queue.pop()
+            if source in reachable or not source.is_file():
+                continue
+            reachable.add(source)
+            queue.extend(_module_includes(source, module_dir))
+        candidates = sorted(tests_dir.glob("*.rs"))
+        candidates.extend(sorted(tests_dir.glob("*/main.rs")))
+        for test_file in candidates:
+            if test_file.resolve() not in reachable:
+                relative = test_file.relative_to(tests_dir)
+                failures.append(
+                    f"{manifest.parent.name} disables autotests but tests/{relative} "
+                    "is not registered in a [[test]] target or included by one"
+                )
+    return failures
+
+
+def self_test_registered_gate() -> list[str]:
+    failures: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        crate = root / "crates" / "demo"
+        tests = crate / "tests"
+        tests.mkdir(parents=True)
+        manifest = crate / "Cargo.toml"
+        manifest.write_text(
+            '[package]\nname = "demo"\nautotests = false # inline comment\n\n'
+            '[[test]]\nname = "demo_all"\npath = "tests/demo_all.rs"\n'
+        )
+        (tests / "demo_all.rs").write_text("")
+        (tests / "one.rs").write_text("")
+        if not unregistered_test_failures(root):
+            failures.append("autotests gate missed an unregistered test file")
+        (tests / "demo_all.rs").write_text('#[path = "one.rs"]\nmod one;\n')
+        if unregistered_test_failures(root):
+            failures.append("autotests gate rejected an included test file")
+        (tests / "orphan_all.rs").write_text("")
+        if not unregistered_test_failures(root):
+            failures.append("autotests gate missed an unregistered aggregate file")
+        (tests / "orphan_all.rs").unlink()
+        manifest.write_text(
+            '[package]\nname = "demo"\nautotests = false\n\n'
+            '[[test]]\nname = "demo_all"\npath = "tests/demo_all.rs"\n\n'
+            '[[test]]\nname = "inferred"\n'
+        )
+        (tests / "inferred.rs").write_text("")
+        if unregistered_test_failures(root):
+            failures.append("autotests gate rejected a name-inferred target")
+    return failures
 
 
 def invoke(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -140,6 +248,9 @@ def main() -> int:
     ):
         if f"not(binary(/{binary}/))" not in verify_filter:
             failures.append(f"verify must exclude {binary}")
+
+    failures.extend(unregistered_test_failures(ROOT))
+    failures.extend(self_test_registered_gate())
 
     if failures:
         for failure in failures:

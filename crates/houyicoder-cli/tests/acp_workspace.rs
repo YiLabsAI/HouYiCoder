@@ -3,13 +3,11 @@
 //! the project path in the request, so the launch directory must not decide
 //! where a relative write lands.
 
-mod common;
-
-use common::initialize;
-use common::reply_to;
-use common::scratch;
-use common::send;
-use common::spawn_agent as spawn_agent_with_script;
+use crate::common::initialize;
+use crate::common::reply_to;
+use crate::common::scratch;
+use crate::common::send;
+use crate::common::spawn_agent as spawn_agent_with_script;
 use serde_json::Value;
 use serde_json::json;
 use std::fs::create_dir_all;

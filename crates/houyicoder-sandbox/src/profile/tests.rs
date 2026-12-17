@@ -20,6 +20,7 @@ fn test_allow_set_mach_services() {
     assert!(p.contains("com.apple.system.logger"));
     assert!(p.contains("com.apple.SecurityServer"));
     assert!(p.contains("com.apple.hiservices-xpcservice"));
+    assert!(p.contains("com.apple.sysmond"));
     assert!(p.contains("(allow ipc-posix-shm)"));
     assert!(p.contains("(allow ipc-posix-sem)"));
     assert!(p.contains("(allow iokit-get-properties)"));

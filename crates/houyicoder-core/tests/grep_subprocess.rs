@@ -1,8 +1,11 @@
 //! Subprocess lifecycle tests for GrepTool: cancel-on-interrupt and kill-on-drop.
-//! Runs on Unix platforms where mkfifo and pgrep exist.
+//! Runs on Unix platforms, where mkfifo and nonblocking fifo opens exist.
+
+#![cfg(unix)]
 
 use std::env::temp_dir;
 use std::fs::{create_dir_all, remove_dir_all};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio, id};
 use std::sync::Arc;
@@ -14,8 +17,14 @@ use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use houyicoder_core::agent::GrepTool;
 use serde_json::json;
+use tokio::net::unix::pipe::{OpenOptions, Sender};
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const PROBE_STEP: Duration = Duration::from_millis(5);
+/// Raw error code for ENXIO: a nonblocking fifo writer open with no reader.
+const ENXIO: i32 = 6;
 
 struct StubSession {
     root: PathBuf,
@@ -54,6 +63,53 @@ impl SandboxSession for StubSession {
     }
 }
 
+fn open_fifo_writer(fifo: &Path) -> io::Result<Sender> {
+    OpenOptions::new().open_sender(fifo)
+}
+
+/// Wait until the grep process has opened the fifo read end and is blocked
+/// reading. The open writer is returned and held so the reader never sees EOF.
+async fn wait_for_reader(fifo: &Path) -> Sender {
+    let started = Instant::now();
+    loop {
+        match open_fifo_writer(fifo) {
+            Ok(sender) => return sender,
+            Err(_) if started.elapsed() < PROBE_TIMEOUT => {
+                sleep(PROBE_STEP).await;
+            }
+            Err(err) => panic!("no reader opened {}: {err}", fifo.display()),
+        }
+    }
+}
+
+/// Wait until no process holds the fifo read end. A writer open fails with
+/// ENXIO once the last reader closes its descriptor.
+async fn wait_for_no_reader(fifo: &Path) {
+    let started = Instant::now();
+    loop {
+        match open_fifo_writer(fifo) {
+            Err(err) => {
+                assert_eq!(
+                    err.raw_os_error(),
+                    Some(ENXIO),
+                    "probe on {} failed for another reason: {err}",
+                    fifo.display()
+                );
+                return;
+            }
+            Ok(sender) => {
+                drop(sender);
+                assert!(
+                    started.elapsed() < PROBE_TIMEOUT,
+                    "a reader still holds {}",
+                    fifo.display()
+                );
+                sleep(PROBE_STEP).await;
+            }
+        }
+    }
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "test scaffolding probing rg availability"
@@ -70,7 +126,7 @@ fn rg_available() -> bool {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "test harness probe checking subprocess termination"
+    reason = "test scaffolding creating the fifo the grep process blocks on"
 )]
 #[tokio::test]
 async fn test_grep_cancel_kills_subprocess() {
@@ -92,37 +148,27 @@ async fn test_grep_cancel_kills_subprocess() {
         tool.execute(ctx, json!({"pattern": "match", "path": query_path}))
             .await
     });
-    sleep(Duration::from_millis(300)).await;
+    let _writer = wait_for_reader(&fifo).await;
     let started = Instant::now();
     token.cancel();
-    let res = timeout(Duration::from_secs(2), handle).await;
+    let res = timeout(PROBE_TIMEOUT, handle).await;
     let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < PROBE_TIMEOUT,
         "execute did not resolve promptly after cancel: {elapsed:?}"
     );
-    let inner = res.expect("execute did not resolve within 2s after cancel");
+    let inner = res.expect("execute did not resolve before the timeout");
     let err = inner
         .expect("execute task panicked")
         .expect_err("expected interrupted error");
     assert!(err.to_string().contains("interrupted"), "{err}");
-    sleep(Duration::from_millis(300)).await;
-    let out = Command::new("pgrep")
-        .args(["-f", &fifo_path])
-        .output()
-        .expect("pgrep");
-    assert!(
-        out.stdout.is_empty(),
-        "orphan rg still running for {}: {}",
-        fifo.display(),
-        String::from_utf8_lossy(&out.stdout)
-    );
+    wait_for_no_reader(&fifo).await;
     remove_dir_all(&dir).ok();
 }
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "test harness probe checking subprocess termination"
+    reason = "test scaffolding creating the fifo the grep process blocks on"
 )]
 #[tokio::test]
 async fn test_grep_drop_kills_subprocess() {
@@ -139,41 +185,20 @@ async fn test_grep_drop_kills_subprocess() {
     let session = Arc::new(StubSession { root: dir.clone() });
     let tool = GrepTool::new(session);
     let token = CancellationToken::new();
-    let ctx = ToolCtx::new("c1").with_cancel(token.clone());
+    let ctx = ToolCtx::new("c1").with_cancel(token);
     let handle = tokio::spawn(async move {
         tool.execute(ctx, json!({"pattern": "match", "path": query_path}))
             .await
     });
-
-    // Confirm that rg actually spawned and is actively blocking on the FIFO.
-    let probe_start = Instant::now();
-    let mut spawned = false;
-    while probe_start.elapsed() < Duration::from_secs(2) {
-        let out = Command::new("pgrep")
-            .args(["-f", &fifo_path])
-            .output()
-            .expect("pgrep");
-        if !out.stdout.is_empty() {
-            spawned = true;
-            break;
-        }
-        sleep(Duration::from_millis(20)).await;
-    }
-    assert!(spawned, "rg process did not appear before timeout");
-
-    // Aborting the join handle drops the future mid-execution.
+    let _writer = wait_for_reader(&fifo).await;
     handle.abort();
-
-    sleep(Duration::from_millis(300)).await;
-    let out = Command::new("pgrep")
-        .args(["-f", &fifo_path])
-        .output()
-        .expect("pgrep");
-    assert!(
-        out.stdout.is_empty(),
-        "orphan rg survived future drop for {}: {}",
-        fifo.display(),
-        String::from_utf8_lossy(&out.stdout)
-    );
+    let finished = timeout(PROBE_TIMEOUT, handle)
+        .await
+        .expect("aborted task did not finish before the timeout");
+    match finished {
+        Err(err) => assert!(err.is_cancelled(), "expected cancellation: {err}"),
+        Ok(_) => panic!("an aborted task must not return a result"),
+    }
+    wait_for_no_reader(&fifo).await;
     remove_dir_all(&dir).ok();
 }

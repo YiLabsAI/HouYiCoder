@@ -3,6 +3,11 @@ name = "houyicoder-session"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
+
+[[test]]
+name = "session_all"
+path = "tests/session_all.rs"
 
 [lib]
 path = "src/lib.rs"

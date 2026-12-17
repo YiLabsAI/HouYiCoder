@@ -66,6 +66,41 @@ fn test_bash_constructs_run() {
     }
 }
 
+/// A process search reaches the read-only process table through a system
+/// service; without that service the lookup exits with a service error even
+/// when no process matches.
+#[cfg(target_os = "macos")]
+#[test]
+fn test_pgrep_reports_no_match() {
+    if !super::fence_is_bindable() {
+        eprintln!("skipped: already inside a sandbox, cannot bind another");
+        return;
+    }
+    let f = Fence::new("pgrep-probe");
+    let shell = command_shell();
+    let out = f.probe_via(
+        "pgrep-probe",
+        &shell,
+        "/usr/bin/pgrep -f houyi_nonexistent_probe",
+    );
+    assert_eq!(
+        out.code,
+        Some(1),
+        "pgrep reports no match rather than a service error: {}",
+        out.detail()
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "a clean no-match lookup prints nothing: {}",
+        out.detail()
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "a clean no-match lookup finds no process: {}",
+        out.detail()
+    );
+}
+
 /// The paths the session could not reach: the shared temp root a tool
 /// hard-codes, process substitution through it, and the public CA bundle.
 #[cfg(target_os = "macos")]

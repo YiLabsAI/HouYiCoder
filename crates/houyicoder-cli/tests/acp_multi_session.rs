@@ -2,13 +2,11 @@
 //! two distinct ids, each prompt routes to the session it names, and the two
 //! conversations stay isolated on the one stream.
 
-mod common;
-
-use common::initialize;
-use common::reply_to;
-use common::scratch;
-use common::send;
-use common::spawn_agent;
+use crate::common::initialize;
+use crate::common::reply_to;
+use crate::common::scratch;
+use crate::common::send;
+use crate::common::spawn_agent;
 use serde_json::Value;
 use serde_json::json;
 use std::fs::create_dir_all;
