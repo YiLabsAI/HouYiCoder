@@ -111,6 +111,24 @@ fn test_snapshot_store_location() {
     drop(fs::remove_dir_all(&dir));
 }
 
+/// An explicit home places the store under that home's config directory
+/// rather than the environment's, and still keys it by the workspace slug.
+#[test]
+fn test_snapshot_store_home_joins() {
+    let workspace = temp_dir("home-ws");
+    let home = temp_dir("home-explicit");
+    let root = snapshot_store_root_with_home(&workspace, Some(&home));
+    assert_eq!(
+        root,
+        home.join(".houyicoder")
+            .join("snapshots")
+            .join(workspace_slug(&workspace)),
+        "the explicit home receives the config directory and the workspace slug"
+    );
+    fs::remove_dir_all(&workspace).ok();
+    fs::remove_dir_all(&home).ok();
+}
+
 /// Two workspaces with the same directory name get different stores: the slug
 /// carries a hash of the full path, not just the last component.
 #[test]

@@ -10,7 +10,8 @@
 //! (the caller picks the root through new_at) so the agent's own find and grep
 //! do not walk cloned trees; it falls back to the workspace-local root when the
 //! two paths are on different volumes. The store directory itself is pruned
-//! from the walkdir so a snapshot does not clone prior snapshots
+//! from the walkdir, and so is any directory carrying a store lock marker,
+//! so a snapshot never clones prior or borrowed snapshots
 //! (self-referential explosion).
 
 use std::cmp::Reverse;
@@ -21,7 +22,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::agent::runner_config::DEFAULT_SNAPSHOT_TTL_SECS;
-use std::fs::copy;
 use std::fs::create_dir_all;
 use std::fs::read_dir;
 use std::fs::remove_file;
@@ -49,9 +49,9 @@ use self::staging::publish;
 use self::staging::start_build;
 pub use self::trigger::is_destructive_command;
 
-/// Directories excluded from a snapshot: the snapshot store itself (prevents
-/// self-referential explosion) plus large generated trees.
-const PRUNE_DIRS: &[&str] = &[".houyicoder", ".claude", "target", "node_modules", ".git"];
+/// Sub-tree under a snapshot directory that holds contents copied from the
+/// additional writable roots.
+const EXTRA_ROOTS_DIR: &str = "__extra";
 
 /// One undo entry on the LIFO stack. Bash commands produce a whole-workspace
 /// CoW snapshot (touch-set unknowable); file tools produce a per-file
@@ -61,7 +61,8 @@ pub enum UndoEntry {
     CoWSnapshot {
         store_path: PathBuf,
         /// Additional writable roots snapshotted with the workspace. Restore
-        /// maps the __extra sub-tree back to each root.
+        /// maps the additional-roots sub-tree back to each root; a root
+        /// skipped because it was a snapshot store has no sub-tree.
         extra_roots: Vec<PathBuf>,
         /// The store lease that keeps prune away from this snapshot for as
         /// long as the entry is alive.
@@ -400,9 +401,10 @@ impl SnapshotStore {
                 continue;
             }
             let snap_path = self.store_root.join(name);
-            // Skip additional-roots snapshots: the __extra subtree's
-            // root mapping is not on disk, so restore could not remap.
-            if snap_path.join("__extra").exists() {
+            // Skip additional-roots snapshots: the additional-roots
+            // subtree's root mapping is not on disk, so restore could not
+            // remap.
+            if snap_path.join(EXTRA_ROOTS_DIR).exists() {
                 continue;
             }
             candidates.push((n, name.to_owned(), snap_path));
@@ -494,25 +496,6 @@ impl SnapshotStore {
         })
     }
 
-    /// Total size (bytes) of the prunable workspace tree, excluding the
-    /// snapshot store + PRUNE_DIRS. Used by the ext4 fallback policy: when
-    /// reflink is unavailable and the workspace exceeds the threshold, the
-    /// caller degrades to Ask rather than paying a full copy.
-    pub fn workspace_size(&self) -> u64 {
-        let mut total: u64 = 0;
-        for entry in WalkDir::new(&self.workspace_root)
-            .min_depth(1)
-            .into_iter()
-            .filter_entry(|e| !is_pruned(e.path(), &self.workspace_root, &self.store_root))
-            .flatten()
-        {
-            if entry.file_type().is_file() {
-                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
-            }
-        }
-        total
-    }
-
     /// Check the ext4 fallback policy: if CoW is unavailable AND the workspace
     /// exceeds the threshold, return an error so the caller skips the snapshot
     /// rather than paying a slow full copy. A decline is a performance skip,
@@ -534,8 +517,9 @@ impl SnapshotStore {
     }
 
     /// Snapshot the whole workspace tree (CoW per file) into a new snapshot
-    /// dir, returning the UndoEntry for it. Prunes the store itself + the
-    /// PRUNE_DIRS. Returns the entry; the caller pushes it onto the undo
+    /// dir, returning the UndoEntry for it. Prunes the store itself, other
+    /// directories carrying a snapshot store lock marker, and the generated
+    /// top-level trees. Returns the entry; the caller pushes it onto the undo
     /// stack. Probes the copy-on-write policy first (a decline surfaces as
     /// an error so the caller skips the snapshot rather than paying a slow
     /// full copy). Callers that have already probed (and got Ok) call
@@ -557,7 +541,7 @@ impl SnapshotStore {
         // process can observe it as a snapshot until it is published whole.
         let staged = start_build(&self.store_root)?;
         pause_at_build_barrier("staged");
-        if let Err(error) = self.snapshot_walk(staged.path(), additional) {
+        if let Err(error) = self.copy_roots(staged.path(), additional) {
             staged.discard();
             return Err(error);
         }
@@ -572,129 +556,6 @@ impl SnapshotStore {
             a.snapshot_created(&entry);
         }
         Ok(entry)
-    }
-
-    fn snapshot_walk(&self, snap_dir: &Path, additional: &[PathBuf]) -> std::io::Result<()> {
-        // The workspace root maps to snap_dir/<rel>. Each additional writable
-        // root (user-added working dir, outside the workspace) maps to
-        // snap_dir/__extra/<i>/<rel> so restore can route it back to its
-        // original root via the extra_roots vec stored on the entry.
-        self.walk_root_into(snap_dir, &self.workspace_root, true)?;
-        for (i, root) in additional.iter().enumerate() {
-            let extra_dir = snap_dir.join("__extra").join(i.to_string());
-            create_dir_all(&extra_dir)?;
-            self.walk_root_into(&extra_dir, root, false)?;
-        }
-        Ok(())
-    }
-
-    /// Walk a single root (the workspace or one additional dir) and CoW-copy
-    /// its contents into dst preserving the root-relative layout. PRUNE_DIRS
-    /// and the snapshot store itself are skipped so a snapshot does not clone
-    /// generated trees or prior snapshots. The workspace pass stops once
-    /// after its first copied file when a test build barrier is armed.
-    fn walk_root_into(&self, dst: &Path, root: &Path, first_root: bool) -> std::io::Result<()> {
-        let mut announced = !first_root;
-        for entry in WalkDir::new(root)
-            .min_depth(1)
-            .into_iter()
-            .filter_entry(|e| !is_pruned(e.path(), root, &self.store_root))
-        {
-            let entry = entry?;
-            let rel = entry.path().strip_prefix(root).unwrap_or(entry.path());
-            let dst_path = dst.join(rel);
-            if entry.file_type().is_dir() {
-                create_dir_all(&dst_path)?;
-            } else if entry.file_type().is_file() {
-                if let Some(parent) = dst_path.parent() {
-                    create_dir_all(parent)?;
-                }
-                reflink_copy::reflink_or_copy(entry.path(), &dst_path)?;
-                if !announced {
-                    announced = true;
-                    pause_at_build_barrier("first-file");
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Restore the workspace from an undo entry. Full CoW restore with no
-    /// conflict check.
-    pub fn restore(&self, entry: &UndoEntry) -> std::io::Result<()> {
-        let result = self.restore_inner(entry);
-        if result.is_ok()
-            && let Some(a) = &self.audit
-        {
-            a.undo_applied(entry);
-        }
-        result
-    }
-
-    fn restore_inner(&self, entry: &UndoEntry) -> std::io::Result<()> {
-        match entry {
-            UndoEntry::CoWSnapshot {
-                store_path,
-                extra_roots,
-                ..
-            } => {
-                // Restore the workspace tree: entries directly under store_path
-                // map back to workspace_root. The __extra/<i>/ subtree maps to
-                // extra_roots[i] (the additional writable roots snapshotted
-                // alongside). Skip the __extra subtree in the workspace pass.
-                self.restore_root_from(store_path, &self.workspace_root, true)?;
-                for (i, root) in extra_roots.iter().enumerate() {
-                    let extra_dir = store_path.join("__extra").join(i.to_string());
-                    if extra_dir.exists() {
-                        self.restore_root_from(&extra_dir, root, false)?;
-                    }
-                }
-                Ok(())
-            }
-            UndoEntry::BeforeImage { path, before } => match before {
-                Some(bytes) => write(path, bytes),
-                None => remove_file(path).or_else(|e| {
-                    if e.kind() == ErrorKind::NotFound {
-                        Ok(())
-                    } else {
-                        Err(e)
-                    }
-                }),
-            },
-        }
-    }
-
-    /// Restore one root from its snapshot sub-tree.
-    fn restore_root_from(
-        &self,
-        snap_src: &Path,
-        dest_root: &Path,
-        skip_extra: bool,
-    ) -> std::io::Result<()> {
-        for entry in WalkDir::new(snap_src).min_depth(1).into_iter() {
-            let entry = entry?;
-            let rel = entry.path().strip_prefix(snap_src).unwrap_or(entry.path());
-            // Skip the __extra subtree in the workspace-restore pass: it belongs
-            // to additional roots and is restored separately.
-            if skip_extra
-                && rel
-                    .components()
-                    .next()
-                    .is_some_and(|c| c.as_os_str() == "__extra")
-            {
-                continue;
-            }
-            let dst = dest_root.join(rel);
-            if entry.file_type().is_dir() {
-                create_dir_all(&dst)?;
-            } else if entry.file_type().is_file() {
-                if let Some(parent) = dst.parent() {
-                    create_dir_all(parent)?;
-                }
-                copy(entry.path(), &dst)?;
-            }
-        }
-        Ok(())
     }
 
     /// Prune expired snapshots and enforce a size cap. Older-than-TTL
@@ -752,23 +613,7 @@ fn reflink_policy(can_reflink: bool, workspace_size: u64) -> std::io::Result<()>
     Ok(())
 }
 
-/// True if the path is a pruned directory: the snapshot store itself (under
-/// <workspace>/the snapshot store) or one of the PRUNE_DIRS at the
-/// workspace root's top level.
-fn is_pruned(path: &Path, workspace_root: &Path, store_root: &Path) -> bool {
-    if path.starts_with(store_root) {
-        return true;
-    }
-    let rel = path.strip_prefix(workspace_root).unwrap_or(path);
-    if let Some(first) = rel.iter().next() {
-        let name = first.to_string_lossy();
-        if PRUNE_DIRS.contains(&name.as_ref()) || name.starts_with("target-") {
-            return true;
-        }
-    }
-    false
-}
-
+mod capture;
 mod lease;
 mod migrate;
 mod prune;

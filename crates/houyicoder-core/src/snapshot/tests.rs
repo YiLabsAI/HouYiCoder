@@ -151,7 +151,7 @@ fn test_relink_skips_junk_entries() {
     create_dir_all(store_dir.join("snap-abc")).unwrap();
     // A snapshot of additional writable roots (skip: the root mapping is not
     // on disk, so restore could not remap the subtree).
-    create_dir_all(store_dir.join("snap-98").join("__extra")).unwrap();
+    create_dir_all(store_dir.join("snap-98").join(EXTRA_ROOTS_DIR)).unwrap();
     // Re-link from a fresh store (simulates restart).
     let resumed = SnapshotStore::new(&tmp).expect("resumed");
     let entries = resumed.relink_undo_entries();

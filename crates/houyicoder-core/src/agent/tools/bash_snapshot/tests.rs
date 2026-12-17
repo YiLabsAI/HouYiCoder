@@ -103,7 +103,7 @@ fn test_prepare_walk_failure_refuses() {
     let store = SnapshotStore::new(&ws).expect("store");
     let stack = Mutex::new(UndoStack::new());
     // An additional root that does not exist: WalkDir yields an error on
-    // the first iteration, which walk_root_into propagates. Verify the
+    // the first iteration, which copy_tree propagates. Verify the
     // error surfaces (rather than WalkDir silently yielding nothing)
     // before relying on this path as the failure trigger.
     let bogus = ws.join("does-not-exist-xyz");

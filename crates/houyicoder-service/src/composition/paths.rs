@@ -157,7 +157,7 @@ pub fn snapshot_store_root(workspace: &Path) -> PathBuf {
 /// process never sees (or relinks against) the machine's real snapshots.
 pub fn snapshot_store_root_with_home(workspace: &Path, home: Option<&Path>) -> PathBuf {
     let home_store = home
-        .map(Path::to_path_buf)
+        .map(|h| h.join(".houyicoder"))
         .or_else(|| {
             var(houyicoder_config::ENV_HOUYICODER_CONFIG_HOME)
                 .ok()
