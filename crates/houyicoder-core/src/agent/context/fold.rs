@@ -10,7 +10,7 @@
 //! rewrite. The planner folds every eligible payload at once and records the
 //! decisions, so later assemblies reproduce the same bytes.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// Inline results larger than this (serialized bytes) are worth folding.
 /// Set above the folded form's own size so every fold is a net saving.
@@ -82,18 +82,56 @@ pub(crate) fn folded_result(tool: &str, call_id: &str, bytes: u64, output: &Valu
     })
 }
 
-/// The compact folded form for a call's arguments.
-pub(crate) fn folded_args(tool: &str, call_id: &str, bytes: u64, input: &Value) -> Value {
-    let text = input.to_string();
+/// The size above which one argument field is replaced by its folded note.
+const FOLD_FIELD_MAX_BYTES: usize = 256;
+
+/// The compact folded form for a call's arguments. An object input keeps its
+/// top-level field names and value types so the model sees the real
+/// parameter names and a strict tool schema still serializes; over-long
+/// string values become a note that names the original call, while arrays
+/// and nested objects keep their shape with long string leaves folded. A
+/// non-object input falls back to one hint field.
+pub(crate) fn folded_args(call_id: &str, bytes: u64, input: &Value) -> Value {
+    let note = |bytes: usize| {
+        format!(
+            "[folded {bytes} bytes; read original via conversation_search with call_id {call_id}]"
+        )
+    };
+    if let Some(object) = input.as_object() {
+        let mut out = Map::new();
+        for (name, value) in object {
+            out.insert(name.clone(), fold_value(value, &note));
+        }
+        return Value::Object(out);
+    }
     serde_json::json!({
-        "folded": true,
-        "tool": tool,
-        "call_id": call_id,
-        "bytes": bytes,
-        "head": edge(&text, false),
-        "tail": edge(&text, true),
-        "hint": "folded out of the request to save room; read them again with conversation_search using this call_id",
+        "hint": note(bytes as usize),
     })
+}
+
+/// Fold one argument value while keeping its JSON type: a long string
+/// becomes the note, and arrays and objects keep their elements with long
+/// string leaves folded.
+fn fold_value(value: &Value, note: &dyn Fn(usize) -> String) -> Value {
+    match value {
+        Value::String(_) => {
+            let size = value.to_string().len();
+            if size > FOLD_FIELD_MAX_BYTES {
+                Value::String(note(size))
+            } else {
+                value.clone()
+            }
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| fold_value(item, note)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), fold_value(item, note)))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
 }
 
 /// The first or last FOLD_EDGE_CHARS of a payload, cut on a character
@@ -115,3 +153,6 @@ fn edge(text: &str, tail: bool) -> String {
         text.chars().take(FOLD_EDGE_CHARS).collect()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -248,9 +248,16 @@ async fn test_fold_plan_folds_args() {
         _ => None,
     });
     let folded = folded.expect("the edit call reaches the request");
-    assert_eq!(
-        folded["folded"], true,
-        "the arguments are a folded form: {folded}"
+    assert_eq!(folded["path"], "src/lib.rs", "the field names survive");
+    let folded_text = folded["old_string"].as_str().expect("the value is a note");
+    assert!(
+        folded_text.starts_with("[folded 1502 bytes; read original via conversation_search"),
+        "the long field names the original call: {folded_text}"
+    );
+    assert_eq!(folded["new_string"], folded["old_string"]);
+    assert!(
+        folded.get("folded").is_none(),
+        "no boolean marker replaces the argument shape: {folded}"
     );
 }
 

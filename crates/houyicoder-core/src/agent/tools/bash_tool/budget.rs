@@ -18,6 +18,15 @@ use super::{BackgroundPolicy, MAX_TIMEOUT_MS, WaitSignals};
 /// processes from living forever.
 pub(super) const BACKGROUND_WALL_TIMEOUT_MS: u64 = 3_600_000;
 
+/// Foreground wait granted to a commit or a full repo gate before it moves
+/// to the background, so a long but expected command is not handed off mid
+/// run before its result is shown.
+const GATE_FOREGROUND_BUDGET: Duration = Duration::from_secs(180);
+
+/// A policy budget shorter than this is kept as configured rather than
+/// raised to the gate budget.
+const GATE_BUDGET_FLOOR: Duration = Duration::from_secs(5);
+
 /// Resolved timing parameters for a single shell invocation.
 pub(super) struct RunBudgets {
     /// Whether the caller asked to detach immediately without waiting.
@@ -71,11 +80,50 @@ pub(super) fn resolve_run_budgets(
         };
     }
 
+    let command = input.get("command").and_then(Value::as_str).unwrap_or("");
+    let budget = if gate_foreground_command(command) && budget >= GATE_BUDGET_FLOOR {
+        budget.max(GATE_FOREGROUND_BUDGET)
+    } else {
+        budget
+    };
     RunBudgets {
         explicit_background: false,
         exec_wall_ms: BACKGROUND_WALL_TIMEOUT_MS,
         background_after: Some(budget),
         fallback_foreground_ms,
+    }
+}
+
+/// Whether the command is a commit or a full repository gate that commonly
+/// takes minutes. Recognized shapes are optional leading cd directory
+/// segments joined with &&, leading NAME=value assignments, git -C before
+/// commit, and bare make check, make check-full, or make verify.
+pub(super) fn gate_foreground_command(command: &str) -> bool {
+    let mut rest = command.trim();
+    while let Some((head, tail)) = rest.split_once("&&") {
+        let head = head.trim();
+        if head.starts_with("cd ") || head == "cd" {
+            rest = tail.trim_start();
+        } else {
+            break;
+        }
+    }
+    let mut words = rest.split_whitespace();
+    let mut first = words.next().unwrap_or("");
+    while first.contains('=') && !first.starts_with('-') {
+        first = words.next().unwrap_or("");
+    }
+    match first {
+        "git" => {
+            let tokens: Vec<&str> = words.collect();
+            let mut index = 0;
+            while tokens.get(index) == Some(&"-C") {
+                index += 2;
+            }
+            tokens.get(index) == Some(&"commit")
+        }
+        "make" => matches!(words.next(), Some("check" | "check-full" | "verify")),
+        _ => false,
     }
 }
 

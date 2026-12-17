@@ -436,7 +436,7 @@ fn gather_tool_calls(
             calls.push(AssistantToolCall {
                 id: call_id.clone(),
                 name: tool.clone(),
-                input: fold_arguments(walk, call_id, tool, input),
+                input: fold_arguments(walk, call_id, input),
             });
         }
         index += 1;
@@ -449,7 +449,6 @@ fn gather_tool_calls(
 fn fold_arguments(
     walk: RetentionWalk<'_>,
     call_id: &str,
-    tool: &str,
     input: &serde_json::Value,
 ) -> serde_json::Value {
     let key = PayloadKind::Arguments.key(call_id);
@@ -465,7 +464,7 @@ fn fold_arguments(
         let bytes = serde_json::to_vec(input)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
-        let value = folded_args(tool, call_id, bytes, input);
+        let value = folded_args(call_id, bytes, input);
         if let Some(cache) = walk.folded_cache
             && let Ok(mut map) = cache.lock()
         {

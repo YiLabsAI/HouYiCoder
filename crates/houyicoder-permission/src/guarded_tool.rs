@@ -71,6 +71,12 @@ impl<T: Tool + ?Sized> Tool for GuardedTool<T> {
     fn resolved_input(&self, input: &Value) -> Option<Value> {
         self.inner.resolved_input(input)
     }
+    fn empty_usable_arguments(&self) -> &'static [&'static str] {
+        self.inner.empty_usable_arguments()
+    }
+    fn invalid_required_arguments(&self, input: &Value) -> Vec<String> {
+        self.inner.invalid_required_arguments(input)
+    }
     fn is_destructive(&self) -> bool {
         self.inner.is_destructive()
     }

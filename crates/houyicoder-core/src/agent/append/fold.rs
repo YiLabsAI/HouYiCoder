@@ -153,7 +153,7 @@ impl Runner {
             }
             let folded = match kind {
                 PayloadKind::Result => folded_result(tool, call_id, bytes, payload),
-                PayloadKind::Arguments => folded_args(tool, call_id, bytes, payload),
+                PayloadKind::Arguments => folded_args(call_id, bytes, payload),
             };
             let folded_bytes = serialized_len(&folded);
             if folded_bytes >= bytes {

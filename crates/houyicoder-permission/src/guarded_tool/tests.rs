@@ -538,6 +538,43 @@ impl Containment for BoundsFence {
     }
 }
 
+/// A tool that accepts an empty string for its required field keeps that
+/// exemption when wrapped, both in the reported list and in validation.
+#[test]
+fn test_wrapper_forwards_empty_field() {
+    struct EmptyOk;
+    impl Tool for EmptyOk {
+        fn name(&self) -> &str {
+            "empty_ok"
+        }
+        fn description(&self) -> &str {
+            ""
+        }
+        fn input_schema(&self) -> Value {
+            json!({
+                "type": "object",
+                "required": ["note"],
+                "properties": {"note": {"type": "string"}},
+            })
+        }
+        fn empty_usable_arguments(&self) -> &'static [&'static str] {
+            &["note"]
+        }
+        fn execute(&self, _ctx: ToolCtx, _input: Value) -> PFut<'_, Result<Value, ToolError>> {
+            Box::pin(async { Ok(Value::Null) })
+        }
+    }
+    let gate = Arc::new(DefaultModeGate::with_mode(PermissionMode::Auto));
+    let wrapped = GuardedTool::new(Arc::new(EmptyOk), gate);
+    assert_eq!(wrapped.empty_usable_arguments(), &["note"]);
+    assert!(
+        wrapped
+            .invalid_required_arguments(&json!({"note": ""}))
+            .is_empty(),
+        "an empty note is usable through the wrapper"
+    );
+}
+
 /// An external adapter's write tool named like a built-in writer must be
 /// judged by the boundary stage rather than run on the adapter defaults: a
 /// target outside the workspace produces the card that names the directory

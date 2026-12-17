@@ -1,5 +1,7 @@
 mod background;
 
+mod budget;
+
 mod cancel;
 
 mod deadline;
