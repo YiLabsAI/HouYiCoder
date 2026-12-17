@@ -132,6 +132,12 @@ pub enum SessionEvent {
         /// runner attaches each turn). Old logs deserialize to 0.
         #[serde(default)]
         bytes: u32,
+        /// How long the recall step took, in milliseconds, measured from the
+        /// start of candidate selection through rendering the payload that is
+        /// appended with this event. Old logs carry none and deserialize to
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
     /// A per-turn listing of model-invocable skills, injected as a user-role
     /// system-reminder attachment at the conversation tail (the same seam as

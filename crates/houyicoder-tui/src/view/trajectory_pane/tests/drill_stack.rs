@@ -168,8 +168,9 @@ fn test_nested_child_drill_renders() {
     assert!(l1.contains("agents 2"), "{l1}");
 
     // Filter to Agents so cursor 0 is child-1, then drill into child-1.
-    handle_working(&mut app, key(KeyCode::Tab));
-    handle_working(&mut app, key(KeyCode::Tab));
+    for _ in 0..3 {
+        handle_working(&mut app, key(KeyCode::Tab));
+    }
     assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Agents);
     handle_working(&mut app, key(KeyCode::Enter));
     let child_screen = render_text(&app, 120, 28);

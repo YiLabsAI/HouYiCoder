@@ -31,6 +31,7 @@ fn recall(keys: &[&str]) -> SessionEvent {
         text: text.into(),
         keys: keys.iter().map(|s| s.to_string()).collect(),
         bytes: text.len() as u32,
+        duration_ms: None,
     }
 }
 
@@ -80,6 +81,7 @@ fn test_scan_log_falls_back() {
             text: text.into(),
             keys: vec!["old".into()],
             bytes: 0,
+            duration_ms: None,
         },
     };
     let (keys, bytes) = injected_key_scan(&[event], None, None);
@@ -288,6 +290,15 @@ async fn test_cjk_query_reaches_recall() {
     assert!(
         has_recall(&store, session).await,
         "a no-space CJK query must reach the provider, not be dropped by a whitespace gate"
+    );
+    let view = store.current_view(session).await.expect("view");
+    let duration = view.events.iter().find_map(|e| match &e.event {
+        SessionEvent::MemoryRecall { duration_ms, .. } => Some(*duration_ms),
+        _ => None,
+    });
+    assert!(
+        matches!(duration, Some(Some(_))),
+        "the appended recall carries its measured time: {duration:?}"
     );
 }
 

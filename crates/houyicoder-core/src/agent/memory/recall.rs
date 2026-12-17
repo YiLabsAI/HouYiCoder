@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use houyicoder_api::memory::{MemoryProvider, MemoryReranker};
 use houyicoder_api::session::SessionLog;
@@ -165,6 +166,7 @@ async fn execute_recall(
     let Some(memory) = provider else {
         return Ok(());
     };
+    let started = Instant::now();
     // The reservation is sampled before the view snapshot. A selection that
     // finishes after this point stays reserved here, and one that finished
     // earlier has its append in the snapshot, so no key escapes both nets.
@@ -173,15 +175,7 @@ async fn execute_recall(
     let (mut injected_keys, injected_key_bytes) =
         injected_key_scan(&view.events, view.manifest.as_ref(), Some(store.backend()));
     if injected_key_bytes >= MAX_SESSION_BYTES {
-        RecallTelemetry {
-            candidate_count: 0,
-            lexical_hits: 0,
-            rerank_triggered: false,
-            selected_keys: Vec::new(),
-            fallback: Some(RecallFallback::ByteCap),
-            injected_bytes: 0,
-        }
-        .log();
+        byte_cap_telemetry().log();
         return Ok(());
     }
     // Candidates a still-running selection holds are treated as already injected,
@@ -229,6 +223,7 @@ async fn execute_recall(
                 lexical_hits,
                 session,
                 cancel,
+                started,
             )
             .await;
         }
@@ -241,6 +236,7 @@ async fn execute_recall(
             lexical_hits,
             session,
             tasks,
+            started,
         );
         return Ok(());
     }
@@ -260,7 +256,7 @@ async fn execute_recall(
             (keys, Some(fallback))
         }
     };
-    let (injected, bytes) = inject_selected(store, memory, session, &keys).await?;
+    let (injected, bytes) = inject_selected(store, memory, session, &keys, started).await?;
     RecallTelemetry {
         candidate_count: scored.len(),
         lexical_hits,
@@ -271,6 +267,19 @@ async fn execute_recall(
     }
     .log();
     Ok(())
+}
+
+/// The telemetry a recall blocked by the session byte cap reports. It selects
+/// nothing and names the cap as its fallback.
+fn byte_cap_telemetry() -> RecallTelemetry {
+    RecallTelemetry {
+        candidate_count: 0,
+        lexical_hits: 0,
+        rerank_triggered: false,
+        selected_keys: Vec::new(),
+        fallback: Some(RecallFallback::ByteCap),
+        injected_bytes: 0,
+    }
 }
 
 #[expect(
@@ -286,6 +295,7 @@ async fn recall_initial_step(
     lexical_hits: usize,
     session: SessionId,
     cancel: Option<&CancellationToken>,
+    started: Instant,
 ) -> Result<(), RunError> {
     let selection = run_semantic_selection(
         Arc::clone(reranker),
@@ -301,7 +311,7 @@ async fn recall_initial_step(
         },
         None => selection.await,
     };
-    let (injected, bytes) = inject_selected(store, memory, session, &keys).await?;
+    let (injected, bytes) = inject_selected(store, memory, session, &keys, started).await?;
     RecallTelemetry {
         candidate_count: scored.len(),
         lexical_hits,
@@ -327,19 +337,21 @@ fn spawn_selection(
     lexical_hits: usize,
     session: SessionId,
     tasks: &RecallTasks,
+    started: Instant,
 ) {
     let candidate_count = scored.len();
     let reserved: HashSet<String> = scored.iter().map(|h| h.key.clone()).collect();
     let handle = tokio::spawn(async move {
         let (keys, fallback) =
             run_semantic_selection(reranker, query, &scored, RERANK_TIMEOUT).await;
-        let (injected, bytes) = match inject_selected(&store, &memory, session, &keys).await {
-            Ok(pair) => pair,
-            Err(error) => {
-                tracing::warn!("background recall injection failed: {error}");
-                (Vec::new(), 0)
-            }
-        };
+        let (injected, bytes) =
+            match inject_selected(&store, &memory, session, &keys, started).await {
+                Ok(pair) => pair,
+                Err(error) => {
+                    tracing::warn!("background recall injection failed: {error}");
+                    (Vec::new(), 0)
+                }
+            };
         RecallTelemetry {
             candidate_count,
             lexical_hits,
@@ -360,6 +372,7 @@ async fn inject_selected(
     memory: &Arc<dyn MemoryProvider>,
     session: SessionId,
     keys: &[String],
+    started: Instant,
 ) -> Result<(Vec<String>, usize), RunError> {
     let entries = materialize(memory.as_ref(), keys, context::MEMORY_RECALL_BUDGET);
     if entries.is_empty() {
@@ -369,6 +382,7 @@ async fn inject_selected(
     let injected: Vec<String> = entries.iter().map(|e| e.key.clone()).collect();
     memory.record_recall_hits(&injected, Some(session.to_string().as_str()));
     let bytes = text.len();
+    let duration_ms = Some(started.elapsed().as_millis() as u64);
     store
         .append(new_event(
             session,
@@ -376,6 +390,7 @@ async fn inject_selected(
                 text,
                 keys: injected.clone(),
                 bytes: bytes as u32,
+                duration_ms,
             },
         ))
         .await?;

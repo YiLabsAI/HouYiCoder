@@ -659,7 +659,7 @@ const TIMELINE_MIN_W: usize = 56;
 /// The widest the Gantt axis may grow. Beyond this the bar stops adding
 /// resolution the eye cannot read and the width goes to the name and summary
 /// columns, which is where the reader looks first.
-pub(crate) const TIMELINE_BAR_MAX_W: usize = 20;
+pub(crate) const TIMELINE_BAR_MAX_W: usize = 44;
 
 /// The width a model name is given in the list and the timeline. Wide enough
 /// for the common vendor-prefixed ids (a 20-column id) so the name is not cut

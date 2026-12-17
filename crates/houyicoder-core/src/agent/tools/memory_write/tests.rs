@@ -625,6 +625,7 @@ async fn test_extraction_rejects_injected_text() {
             text: "Existing memory files: build-gate".to_string(),
             keys: Vec::new(),
             bytes: 0,
+            duration_ms: None,
         },
     };
     let listing = SessionLogEntry {

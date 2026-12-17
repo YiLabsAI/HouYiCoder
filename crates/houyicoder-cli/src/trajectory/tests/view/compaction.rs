@@ -239,7 +239,9 @@ fn test_compaction_states_checkpoint() {
     let first = compactions[0];
     assert_eq!(first.ordinal, 1, "the first fold is compact 1");
     assert!(
-        first.summary.starts_with("408.3k → 3.1k · first pass"),
+        first
+            .summary
+            .starts_with("408.3k → 3.1k (-99.2%) · first pass"),
         "the row states the bracket and the summary: {}",
         first.summary
     );
@@ -341,11 +343,11 @@ fn test_manual_compaction_unnumbered() {
         .find(|r| r.kind == TrajectoryRecordKind::Compaction)
         .expect("the summary folds into a compaction record");
     assert_eq!(record.ordinal, 0, "a manual compaction is not numbered");
-    assert_eq!(record.summary, "300k → 9k · manual pass");
+    assert_eq!(record.summary, "300k → 9k (-97.0%) · manual pass");
     let output = record.output.as_deref().unwrap_or_default();
     assert_eq!(
         output,
-        format!("checkpoint {checkpoint_id} · 300k → 9k\n\nmanual pass")
+        format!("checkpoint {checkpoint_id} · 300k → 9k (-97.0%)\n\nmanual pass")
     );
 }
 
@@ -665,6 +667,85 @@ fn test_split_compactions_stay_apart() {
         separate, 2,
         "a step between the compactions keeps each its own line"
     );
+}
+
+/// A compaction whose boundary measured its own pass draws that span, even
+/// when the log has other events between the last one and the summary.
+#[test]
+fn test_compaction_row_uses_duration() {
+    let checkpoint = CheckpointId::new();
+    let events = vec![
+        ev(1_000, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            2_000,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            90_000,
+            SessionEvent::CompactionBoundary {
+                checkpoint,
+                pre_tokens: 300_000,
+                post_tokens: 9_000,
+                duration_ms: Some(2_500),
+            },
+        ),
+        ev(
+            90_000,
+            SessionEvent::Summary {
+                text: "folded".into(),
+            },
+        ),
+    ];
+    let record = records_of(&events, 1)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .expect("a compaction record");
+    assert_eq!(record.duration_ms, 2_500);
+    assert_eq!(
+        record.start_ms,
+        90_000 - 2_500 - 1_000,
+        "the bar starts at the boundary minus its measured pass, relative to the turn"
+    );
+}
+
+/// A compaction summary row shows its first sentence and only claims a
+/// reclaimed share when the pass actually shrank the context.
+#[test]
+fn test_compaction_row_summary() {
+    let checkpoint = CheckpointId::new();
+    let events = vec![
+        ev(1_000, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            2_000,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            3_000,
+            SessionEvent::CompactionBoundary {
+                checkpoint,
+                pre_tokens: 9_000,
+                post_tokens: 9_000,
+                duration_ms: None,
+            },
+        ),
+        ev(
+            3_000,
+            SessionEvent::Summary {
+                text: "First sentence. Second sentence follows.".into(),
+            },
+        ),
+    ];
+    let record = records_of(&events, 1)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Compaction)
+        .expect("a compaction record");
+    assert_eq!(record.summary, "9k → 9k · First sentence.");
 }
 
 /// A compaction pass takes the time between the last logged event and its

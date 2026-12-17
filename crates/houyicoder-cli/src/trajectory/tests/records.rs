@@ -223,6 +223,7 @@ fn test_memory_recall_is_record() {
                 text: "remembered".into(),
                 keys: vec!["commit-flow".into(), "gate-decide".into()],
                 bytes: 2048,
+                duration_ms: Some(12),
             },
         ),
     ];
@@ -236,7 +237,9 @@ fn test_memory_recall_is_record() {
         .find(|r| r.kind == TrajectoryRecordKind::Memory)
         .expect("the recall is a record");
     assert!(
-        memory.summary.contains("Recall 2 items"),
+        memory
+            .summary
+            .contains("recalled 2 memories (2.0KB) · commit-flow, gate-decide"),
         "the row names the recall and counts its items: {}",
         memory.summary
     );
@@ -252,6 +255,10 @@ fn test_memory_recall_is_record() {
             .unwrap_or("")
             .contains("commit-flow"),
         "the keys are available on drill-down"
+    );
+    assert_eq!(
+        memory.duration_ms, 12,
+        "the measured recall time is the row's duration"
     );
 }
 
@@ -397,6 +404,185 @@ fn test_direct_tool_call_shows() {
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0].name.as_deref(), Some("read"));
     assert_eq!(tools[0].outcome, RecordOutcome::Ok);
+    assert_eq!(
+        tools[0].summary, "a.rs · 1 line, 12B",
+        "the row names the target and what the result reported"
+    );
+}
+
+/// A failed command states its exit and first error line; the row keeps the
+/// command on the left so the reader knows which call failed.
+#[test]
+fn test_bash_row_states_failure() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "run".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::ToolCall {
+                call_id: "b1".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "cargo test"}),
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolResult {
+                call_id: "b1".into(),
+                output: serde_json::json!({"success": false, "exit_code": 101, "stderr": "assertion failed\nmore"}),
+                duration_ms: 40,
+                diff: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let tool = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Tool)
+        .expect("the call is a record");
+    assert_eq!(tool.outcome, RecordOutcome::Failed);
+    assert_eq!(tool.summary, "$ cargo test → exit 101: assertion failed");
+}
+
+/// A model step that only issued calls names the tools on its row instead of
+/// standing empty until the next reply.
+#[test]
+fn test_model_row_lists_tools() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::ToolCall {
+                call_id: "c1".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolCall {
+                call_id: "c2".into(),
+                tool: "read".into(),
+                input: serde_json::json!({"path": "a.rs"}),
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let model = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Model)
+        .expect("the step is a record");
+    assert_eq!(model.summary, "→ bash, read");
+}
+
+/// Reply text that begins with an arrow is reply text, not the tool list the
+/// row writes for a call with no prose.
+#[test]
+fn test_model_row_keeps_arrow() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::AssistantMessage {
+                text: "→ this is the reply".into(),
+                thinking: None,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolCall {
+                call_id: "c1".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let model = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Model)
+        .expect("the step is a record");
+    assert_eq!(model.summary, "→ this is the reply");
+}
+
+/// A write result without reported line or byte counts states only what it
+/// knows instead of claiming zero.
+#[test]
+fn test_write_row_omits_counts() {
+    let events = vec![
+        ev(
+            100,
+            SessionEvent::UserInput {
+                text: "write".into(),
+            },
+        ),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::ToolCall {
+                call_id: "w1".into(),
+                tool: "write".into(),
+                input: serde_json::json!({"path": "note.txt"}),
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolResult {
+                call_id: "w1".into(),
+                output: serde_json::json!({"path": "note.txt"}),
+                duration_ms: 3,
+                diff: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let tool = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Tool)
+        .expect("the call is a record");
+    assert_eq!(tool.summary, "note.txt");
 }
 
 /// A hook verdict that is not a denial did not fail. Rendering an observation or

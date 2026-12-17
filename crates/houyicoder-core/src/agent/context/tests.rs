@@ -444,6 +444,7 @@ fn test_context_partitions_recall_tokens() {
                 text: mem_text.clone(),
                 keys: vec!["build-gate".to_string()],
                 bytes: mem_text.len() as u32,
+                duration_ms: None,
             },
         },
     ];
@@ -1313,6 +1314,7 @@ fn test_recall_not_system_section() {
                 text: recall_text.clone(),
                 keys: vec!["deploy".into()],
                 bytes: recall_text.len() as u32,
+                duration_ms: None,
             },
         },
     ];

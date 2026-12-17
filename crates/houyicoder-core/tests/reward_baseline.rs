@@ -88,6 +88,7 @@ fn test_dry_run_structure() {
             text: "lesson".into(),
             keys: vec!["feedback_dedup_grep".into()],
             bytes: 6,
+            duration_ms: None,
         }),
     ];
     let m = collect_from_events(&events);

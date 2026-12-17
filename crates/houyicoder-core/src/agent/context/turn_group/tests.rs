@@ -177,6 +177,7 @@ fn test_recall_merges_into_user() {
                 text: "<system-reminder>deploy: make deploy</system-reminder>".into(),
                 keys: vec!["deploy".into()],
                 bytes: 0,
+                duration_ms: None,
             },
         },
     ];
@@ -211,6 +212,7 @@ fn recall(text: &str) -> SessionEvent {
         text: text.into(),
         keys: Vec::new(),
         bytes: 0,
+        duration_ms: None,
     }
 }
 

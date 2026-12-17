@@ -793,6 +793,7 @@ fn test_memory_recall_excluded() {
                 text: "remembered: always run tests".into(),
                 keys: vec![],
                 bytes: 42,
+                duration_ms: None,
             },
         ),
     ];
@@ -1211,6 +1212,7 @@ fn test_compaction_boundary_attached() {
             pre_tokens: 0,
             post_tokens: 0,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         }))]
     );
@@ -1813,6 +1815,7 @@ fn test_join_keeps_boundaries() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                duration_ms: None,
                 count: 1,
             })),
             TurnBoundary::ModelSwitch(Box::new(ModelSwitchBoundary {
@@ -1874,6 +1877,7 @@ fn test_join_survives_empty_page() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                duration_ms: None,
                 count: 1,
             })),
             TurnBoundary::Compacted(Box::new(CompactedBoundary {
@@ -1881,6 +1885,7 @@ fn test_join_survives_empty_page() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                duration_ms: None,
                 count: 1,
             })),
         ],

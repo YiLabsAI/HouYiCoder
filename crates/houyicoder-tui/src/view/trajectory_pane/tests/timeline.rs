@@ -263,7 +263,7 @@ fn test_timeline_bar_is_capped() {
     let detail = detail_of(record);
     let app = app();
     let (_, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 200, 20), &app);
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 300, 20), &app);
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -713,6 +713,48 @@ fn test_empty_filter_reports_zero() {
     let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 5, 0, 6);
     let rendered = lines_text(from_ref(&bar));
     assert_eq!(rendered, "0 / 0");
+}
+
+/// A compaction row has its own filter: the label counts it in magenta, the
+/// filter keeps only compaction rows, and Tab reaches it from All.
+#[test]
+fn test_compacted_rows_match_label() {
+    let mut records = vec![record_of(TrajectoryRecordKind::Tool, Some("bash")); 4];
+    records[2].kind = TrajectoryRecordKind::Compaction;
+    records[2].name = None;
+    records[2].summary = "300k → 9k (-97.0%) · first pass".into();
+    let facts = TurnFacts::of(&records);
+    assert_eq!(facts.compacted_rows, 1);
+    assert_eq!(
+        filter::visible_indices(&records, RecordFilter::Compacted, &facts),
+        vec![2]
+    );
+    let (first, cursor) = filter::cycle_filter(&records, RecordFilter::All, 0, true);
+    assert_eq!((first, cursor), (RecordFilter::Compacted, 0));
+
+    let bar = filter::filter_status_line(&records, &facts, RecordFilter::All, 0, 4, 160);
+    let label = bar
+        .spans
+        .iter()
+        .find(|s| s.content.contains("compact 1"))
+        .expect("the compaction label");
+    assert_eq!(label.style.fg, Some(Color::Magenta));
+
+    let mut turn = turn(1, "compact");
+    turn.duration_ms = 1_000;
+    let detail = detail_of_all(records);
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 2, Rect::new(0, 0, 120, 40), &app);
+    let text: String = body
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        text.contains("(-97.0%)"),
+        "the row states the share: {text:?}"
+    );
 }
 
 /// A hook-blocked row reads like the label that counts it: the blocked label

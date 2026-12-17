@@ -38,6 +38,8 @@ pub(crate) struct TurnFacts {
     pub failed_rows: usize,
     /// Rows a policy hook blocked.
     pub blocked_rows: usize,
+    /// Rows for a context compaction.
+    pub compacted_rows: usize,
     /// Rows representing delegated subagent runs.
     pub agent_rows: usize,
     /// Rows at or above the slow threshold.
@@ -53,6 +55,7 @@ impl TurnFacts {
             failures: 0,
             failed_rows: 0,
             blocked_rows: 0,
+            compacted_rows: 0,
             agent_rows: 0,
             slow_rows: 0,
         };
@@ -60,6 +63,7 @@ impl TurnFacts {
             facts.failures += record.failures;
             facts.failed_rows += usize::from(record.failures > 0);
             facts.blocked_rows += usize::from(record.outcome == RecordOutcome::Blocked);
+            facts.compacted_rows += usize::from(record.kind == TrajectoryRecordKind::Compaction);
             facts.agent_rows += usize::from(record.kind == TrajectoryRecordKind::Agent);
             facts.slow_rows += usize::from(is_slow(record, slow_ms));
         }
@@ -78,6 +82,7 @@ fn matches(record: &TrajectoryRecord, filter: RecordFilter, facts: &TurnFacts) -
         RecordFilter::All => true,
         RecordFilter::Failed => record.failures > 0,
         RecordFilter::Blocked => record.outcome == RecordOutcome::Blocked,
+        RecordFilter::Compacted => record.kind == TrajectoryRecordKind::Compaction,
         RecordFilter::Agents => record.kind == TrajectoryRecordKind::Agent,
         RecordFilter::Slow => is_slow(record, facts.slow_ms),
     }
@@ -141,11 +146,14 @@ fn available_filters(facts: &TurnFacts) -> Vec<RecordFilter> {
     if facts.blocked_rows > 0 {
         out.push(RecordFilter::Blocked);
     }
-    if facts.agent_rows > 0 {
-        out.push(RecordFilter::Agents);
+    if facts.compacted_rows > 0 {
+        out.push(RecordFilter::Compacted);
     }
     if facts.slow_rows > 0 {
         out.push(RecordFilter::Slow);
+    }
+    if facts.agent_rows > 0 {
+        out.push(RecordFilter::Agents);
     }
     out
 }
@@ -229,38 +237,69 @@ pub(crate) fn jump_anomaly(
     found.unwrap_or(clamped)
 }
 
+/// Semantic colour of a filter label. Filters that share an overview column
+/// take that column's colour so a tab and its bucket read as one mark; agents
+/// has no overview column of its own.
+fn filter_color(filter: RecordFilter) -> Color {
+    match filter {
+        RecordFilter::All => Color::Gray,
+        RecordFilter::Failed => Color::Red,
+        RecordFilter::Blocked => Color::Yellow,
+        RecordFilter::Compacted => Color::Magenta,
+        RecordFilter::Slow => Color::White,
+        RecordFilter::Agents => Color::LightCyan,
+    }
+}
+
+/// Colour of the active filter's bracketed label: plain all reads cyan so it
+/// stays distinct from the dimmed inactive labels.
+fn active_color(filter: RecordFilter) -> Color {
+    if filter == RecordFilter::All {
+        Color::Cyan
+    } else {
+        filter_color(filter)
+    }
+}
+
 fn filter_labels(records_len: usize, facts: &TurnFacts) -> Vec<(RecordFilter, String, Color)> {
     let mut labels: Vec<(RecordFilter, String, Color)> = vec![(
         RecordFilter::All,
         format!("all {}", format_count(records_len)),
-        Color::Gray,
+        filter_color(RecordFilter::All),
     )];
     if facts.failed_rows > 0 {
         labels.push((
             RecordFilter::Failed,
             format!("fails {}", format_count(facts.failures)),
-            Color::Red,
+            filter_color(RecordFilter::Failed),
         ));
     }
     if facts.blocked_rows > 0 {
         labels.push((
             RecordFilter::Blocked,
             format!("blocked {}", format_count(facts.blocked_rows)),
-            Color::Yellow,
+            filter_color(RecordFilter::Blocked),
         ));
     }
-    if facts.agent_rows > 0 {
+    if facts.compacted_rows > 0 {
         labels.push((
-            RecordFilter::Agents,
-            format!("agents {}", format_count(facts.agent_rows)),
-            Color::Gray,
+            RecordFilter::Compacted,
+            format!("compact {}", format_count(facts.compacted_rows)),
+            filter_color(RecordFilter::Compacted),
         ));
     }
     if facts.slow_rows > 0 {
         labels.push((
             RecordFilter::Slow,
             format!("slow {}", format_count(facts.slow_rows)),
-            Color::Gray,
+            filter_color(RecordFilter::Slow),
+        ));
+    }
+    if facts.agent_rows > 0 {
+        labels.push((
+            RecordFilter::Agents,
+            format!("agents {}", format_count(facts.agent_rows)),
+            filter_color(RecordFilter::Agents),
         ));
     }
     labels
@@ -292,7 +331,7 @@ pub(crate) fn filter_status_line(
             (
                 format!("[{label}]"),
                 Style::default()
-                    .fg(Color::Cyan)
+                    .fg(active_color(filter))
                     .add_modifier(Modifier::BOLD),
             )
         } else {
@@ -318,13 +357,15 @@ pub(crate) fn filter_status_line(
             RecordFilter::All => "[all]",
             RecordFilter::Failed => "[fails]",
             RecordFilter::Blocked => "[blocked]",
+            RecordFilter::Compacted => "[compact]",
             RecordFilter::Agents => "[agents]",
             RecordFilter::Slow => "[slow]",
         };
+        let active_color = active_color(active);
         let label_w = UnicodeWidthStr::width(active_label);
         if label_w + right_w < width {
             return Line::from(vec![
-                sp(active_label, Color::Cyan),
+                sp(active_label, active_color),
                 sp(" ".repeat(width - label_w - right_w), Color::DarkGray),
                 sp(position, Color::Gray),
             ]);

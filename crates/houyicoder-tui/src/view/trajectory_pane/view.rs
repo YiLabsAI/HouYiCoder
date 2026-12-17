@@ -509,6 +509,9 @@ pub struct CompactedBoundary {
     pub pre_tokens: u64,
     pub post_tokens: u64,
     pub at_secs: u64,
+    /// Measured wall time of the compaction pass, when the log recorded it.
+    /// Absent in old logs, where the caller falls back to the timestamp gap.
+    pub duration_ms: Option<u64>,
     /// How many compactions this entry represents. One for a single fold.
     /// More than one when several between-turn compactions merge in one gap.
     pub count: u32,

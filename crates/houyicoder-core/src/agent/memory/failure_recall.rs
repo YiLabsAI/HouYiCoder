@@ -419,7 +419,12 @@ impl MemoryRuntime {
             self.store
                 .append(new_event(
                     session,
-                    SessionEvent::MemoryRecall { text, keys, bytes },
+                    SessionEvent::MemoryRecall {
+                        text,
+                        keys,
+                        bytes,
+                        duration_ms: None,
+                    },
                 ))
                 .await?;
         }

@@ -1426,6 +1426,7 @@ fn test_turn_list_other_boundaries() {
                     pre_tokens: 128_000,
                     post_tokens: 32_000,
                     at_secs: 0,
+                    duration_ms: None,
                     count: 1,
                 })),
             )),
@@ -1480,6 +1481,7 @@ fn test_compaction_without_counts() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 at_secs: 0,
+                duration_ms: None,
                 count: 1,
             })),
         ))])
@@ -1694,6 +1696,7 @@ fn test_detail_header_compactions() {
             pre_tokens: 349_200,
             post_tokens: 10_600,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         },
         CompactedBoundary {
@@ -1701,6 +1704,7 @@ fn test_detail_header_compactions() {
             pre_tokens: 430_000,
             post_tokens: 4_300,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         },
     ];
@@ -1737,6 +1741,7 @@ fn test_compacts_column() {
         pre_tokens: 200_000,
         post_tokens: 8_000,
         at_secs: 0,
+        duration_ms: None,
         count: 1,
     }];
     let view = fixtures::view(vec![
@@ -1836,6 +1841,7 @@ fn test_truncated_detail_keeps_compactions() {
             pre_tokens: 349_200,
             post_tokens: 10_600,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         },
         CompactedBoundary {
@@ -1843,6 +1849,7 @@ fn test_truncated_detail_keeps_compactions() {
             pre_tokens: 430_000,
             post_tokens: 4_300,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         },
     ];
@@ -1869,6 +1876,7 @@ fn test_truncated_detail_keeps_compactions() {
             pre_tokens: 1,
             post_tokens: 0,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         },
         CompactedBoundary {
@@ -1876,6 +1884,7 @@ fn test_truncated_detail_keeps_compactions() {
             pre_tokens: 2,
             post_tokens: 0,
             at_secs: 0,
+            duration_ms: None,
             count: 1,
         },
     ];

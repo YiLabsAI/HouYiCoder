@@ -112,6 +112,7 @@ async fn test_byte_cap_skips_recall() {
             text: "x".repeat(60 * 1024 + 100),
             keys: vec!["saturated".into()],
             bytes: (60 * 1024 + 100) as u32,
+            duration_ms: None,
         },
     ] {
         runner

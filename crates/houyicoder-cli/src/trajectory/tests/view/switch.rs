@@ -102,7 +102,7 @@ fn test_intra_turn_switch_stated() {
     );
     assert!(
         records.iter().any(|r| r.kind == TrajectoryRecordKind::Cache
-            && r.summary.contains("cache break: model-switch")),
+            && r.summary.contains("prefix invalidated: model-switch")),
         "the cache break has no record: {records:#?}"
     );
 }

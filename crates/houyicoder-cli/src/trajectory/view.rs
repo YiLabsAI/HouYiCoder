@@ -73,11 +73,27 @@ pub(super) fn preview(s: &str) -> String {
     out
 }
 
-/// The token bracket a record states, or a question mark when neither count
-/// was recorded. A record names the unknown explicitly where a separator line
-/// omits it.
+/// The token bracket a record states, with the share the fold reclaimed, or a
+/// question mark when neither count was recorded. A record names the unknown
+/// explicitly where a separator line omits it.
 pub(super) fn bracket_text(pre_tokens: u64, post_tokens: u64) -> String {
-    token_bracket(pre_tokens, post_tokens).unwrap_or_else(|| String::from("?"))
+    let Some(bracket) = token_bracket(pre_tokens, post_tokens) else {
+        return String::from("?");
+    };
+    if pre_tokens == 0 || post_tokens >= pre_tokens {
+        return bracket;
+    }
+    let reclaimed = 100.0 * (pre_tokens - post_tokens) as f64 / pre_tokens as f64;
+    format!("{bracket} (-{reclaimed:.1}%)")
+}
+
+/// The first sentence of a compaction summary for the one-line row: the text
+/// up to the first sentence break or line end, bounded like a preview.
+pub(super) fn first_sentence(text: &str) -> String {
+    let trimmed = text.trim();
+    let line = trimmed.split('\n').next().unwrap_or(trimmed);
+    let end = line.find(". ").map_or(line.len(), |i| i + 1);
+    preview(&line[..end])
 }
 
 /// Index every tool call by its call id. Its own pass, because a result and

@@ -46,13 +46,14 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             checkpoint,
             pre_tokens,
             post_tokens,
-            ..
+            duration_ms,
         } => {
             let boundary = CompactedBoundary {
                 checkpoint_id: checkpoint.to_string(),
                 pre_tokens: *pre_tokens,
                 post_tokens: *post_tokens,
                 at_secs: ev.ts / 1000,
+                duration_ms: *duration_ms,
                 count: 1,
             };
             if builder.is_open() && builder.step_active() {
@@ -69,10 +70,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
                 if previous_was_compaction
                     && let Some(TurnBoundary::Compacted(existing)) = pending_boundary.last_mut()
                 {
-                    existing.post_tokens = boundary.post_tokens;
-                    existing.checkpoint_id = boundary.checkpoint_id;
-                    existing.at_secs = boundary.at_secs;
-                    existing.count += 1;
+                    merge_compaction(existing, boundary);
                 } else {
                     pending_boundary.push(TurnBoundary::Compacted(Box::new(boundary)));
                 }
@@ -149,6 +147,20 @@ pub(in crate::trajectory) fn apply_turn_boundary(
     true
 }
 
+/// Fold one between-turn compaction into the separator already holding an
+/// adjacent one: the latest checkpoint and token counts win, the pass count
+/// rises, and measured durations add because both passes ran in this gap.
+fn merge_compaction(existing: &mut CompactedBoundary, boundary: CompactedBoundary) {
+    existing.post_tokens = boundary.post_tokens;
+    existing.checkpoint_id = boundary.checkpoint_id;
+    existing.at_secs = boundary.at_secs;
+    existing.duration_ms = match (existing.duration_ms, boundary.duration_ms) {
+        (Some(total), Some(span)) => Some(total + span),
+        _ => None,
+    };
+    existing.count += 1;
+}
+
 /// Fold an event that belongs to the turn already open.
 pub(in crate::trajectory) fn apply_turn_content(
     builder: &mut TurnBuilder,
@@ -186,7 +198,7 @@ pub(in crate::trajectory) fn apply_turn_content(
             input,
         } => {
             if spawned.contains(call_id) {
-                builder.count_delegation_call(ev.ts);
+                builder.count_delegation_call(tool, ev.ts);
             } else {
                 builder.begin_tool(call_id, tool, input, ev.ts);
             }
@@ -210,9 +222,12 @@ pub(in crate::trajectory) fn apply_turn_content(
             ..
         } => builder.begin_agent(child_session_id, subagent_type, prompt_summary, ev.ts),
         SessionEvent::SubagentReturn { .. } => builder.apply_subagent_return(ev),
-        SessionEvent::MemoryRecall { keys, bytes, .. } => {
-            push_memory_recall(builder, keys, *bytes, ev.ts)
-        }
+        SessionEvent::MemoryRecall {
+            keys,
+            bytes,
+            duration_ms,
+            ..
+        } => push_memory_recall(builder, keys, *bytes, *duration_ms, ev.ts),
         SessionEvent::HookSignal {
             event: HookEventKind::PreToolUse,
             verdict: HookVerdictKind::Deny,
@@ -244,12 +259,8 @@ pub(in crate::trajectory) fn apply_turn_content(
         // prefix, so the turn timeline states it where the drop happened
         // rather than leaving the reader to infer it from the token counts.
         SessionEvent::CacheBreak { cause } => {
-            builder.push_signal(
-                TrajectoryRecordKind::Cache,
-                None,
-                &format!("cache break: {cause}"),
-                ev.ts,
-            );
+            let summary = format!("prefix invalidated: {cause}");
+            builder.push_signal(TrajectoryRecordKind::Cache, None, &summary, ev.ts);
         }
         SessionEvent::RunCompleted { ms, .. } => {
             if let Some(ms) = ms {
@@ -265,16 +276,36 @@ pub(in crate::trajectory) fn apply_turn_content(
     }
 }
 
-/// Append the record for a memory recall: the row names the recall and its
-/// count; the size and the keys themselves belong to the drill-down.
-fn push_memory_recall(builder: &mut TurnBuilder, keys: &[String], bytes: u32, ts: u64) {
+/// Append the record for a memory recall: the row states how many memories
+/// came back, their size, and a preview of the keys; the keys themselves
+/// belong to the drill-down.
+fn push_memory_recall(
+    builder: &mut TurnBuilder,
+    keys: &[String],
+    bytes: u32,
+    duration_ms: Option<u64>,
+    ts: u64,
+) {
     builder.touch(ts);
     let summary = if keys.is_empty() {
-        "Recall".to_string()
+        "recalled 0 memories".to_string()
     } else {
-        format!("Recall {} items", keys.len())
+        let count = keys.len();
+        let noun = if count == 1 { "memory" } else { "memories" };
+        let mut shown = keys.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        if count > 3 {
+            shown.push_str(&format!(", +{} more", count - 3));
+        }
+        if bytes > 0 {
+            format!("recalled {count} {noun} ({}) · {shown}", fmt_bytes(bytes))
+        } else {
+            format!("recalled {count} {noun} · {shown}")
+        }
     };
-    let record = builder.record(TrajectoryRecordKind::Memory, None, summary, ts);
+    let mut record = builder.record(TrajectoryRecordKind::Memory, None, summary, ts);
+    if let Some(ms) = duration_ms {
+        record.duration_ms = ms;
+    }
     let index = builder.push(record);
     // A log written before the size was recorded carries zero, which is an
     // absent measurement rather than an empty recall.

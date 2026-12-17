@@ -246,6 +246,7 @@ fn test_user_reminder_keeps_request() {
             text: "memory: the parser lives in src/parse".into(),
             keys: vec!["parser".into()],
             bytes: 41,
+            duration_ms: None,
         }),
     ];
     // The request sits exactly at the message-limit boundary: a window that

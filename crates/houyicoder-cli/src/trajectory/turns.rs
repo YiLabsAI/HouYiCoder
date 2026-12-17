@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::view::{bracket_text, preview};
+use super::view::{bracket_text, first_sentence, fmt_bytes, preview};
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
@@ -104,6 +104,9 @@ pub(super) struct TurnBuilder {
     success: bool,
     /// Index of the open model record, so its fields attach to one row.
     open_model: Option<usize>,
+    /// Whether the open model record's summary is the tool list this assembly
+    /// wrote, rather than reply or reasoning text that merely starts with one.
+    model_tool_row: bool,
     /// A compaction awaiting its Summary record, paired with whether it ran in-step.
     pub(super) pending_compaction: Option<(CompactedBoundary, bool)>,
     /// The hook that just denied a tool call before it ran, carried to that
@@ -174,6 +177,7 @@ impl TurnBuilder {
             step_active: false,
             success: true,
             open_model: None,
+            model_tool_row: false,
             pending_compaction: None,
             pending_block: None,
             open_tools: HashMap::new(),
@@ -256,6 +260,7 @@ impl TurnBuilder {
         self.step_active = false;
         self.success = true;
         self.open_model = None;
+        self.model_tool_row = false;
         self.pending_compaction = None;
         self.pending_block = None;
         self.open_tools.clear();
@@ -391,6 +396,7 @@ impl TurnBuilder {
         let index = self.push(self.record(TrajectoryRecordKind::Model, name, String::new(), ts));
         self.records[index].ordinal = ordinal;
         self.open_model = Some(index);
+        self.model_tool_row = false;
     }
 
     fn current_model_index(&mut self, ts: u64) -> usize {
@@ -470,9 +476,11 @@ impl TurnBuilder {
         let bracket = pending
             .as_ref()
             .map(|(c, _)| bracket_text(c.pre_tokens, c.post_tokens));
-        let summary = bracket
-            .as_ref()
-            .map_or_else(|| text.to_string(), |b| format!("{b} · {text}"));
+        let recap = first_sentence(text);
+        let summary = match &bracket {
+            Some(b) => format!("{b} · {recap}"),
+            None => recap,
+        };
         let mut record = self.record(
             TrajectoryRecordKind::Compaction,
             None,
@@ -483,7 +491,10 @@ impl TurnBuilder {
             self.compaction_count += 1;
             record.ordinal = self.compaction_count;
         }
-        if pending.is_some() && self.first_ts.is_some_and(|first| first <= started) {
+        if let Some(ms) = pending.as_ref().and_then(|(c, _)| c.duration_ms) {
+            record.start_ms = self.offset(ts.saturating_sub(ms));
+            record.duration_ms = ms;
+        } else if pending.is_some() && self.first_ts.is_some_and(|first| first <= started) {
             record.start_ms = self.offset(started);
             record.duration_ms = ts.saturating_sub(started);
         }

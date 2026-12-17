@@ -86,6 +86,8 @@ pub enum RecordFilter {
     Failed,
     /// Calls and work a policy hook blocked before they ran.
     Blocked,
+    /// Rows for a context compaction.
+    Compacted,
     /// Delegated subagent runs inside the turn.
     Agents,
     /// Rows at or above the turn's slow threshold.

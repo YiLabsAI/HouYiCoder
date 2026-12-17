@@ -612,6 +612,7 @@ fn test_transcript_item_labels() {
                 text: "r".into(),
                 keys: Vec::new(),
                 bytes: 1,
+                duration_ms: None,
             },
             ("Memory", "r"),
         ),

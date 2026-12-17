@@ -15,6 +15,9 @@ impl TurnBuilder {
         self.touch(ts);
         let index = self.current_model_index(ts);
         self.note_span_end(index);
+        if !text.is_empty() {
+            self.model_tool_row = false;
+        }
         let record = &mut self.records[index];
         if !text.is_empty() {
             record.summary = preview(text);
@@ -33,6 +36,7 @@ impl TurnBuilder {
             }
             if record.summary.is_empty() {
                 record.summary = preview(t);
+                self.model_tool_row = false;
             }
         }
     }
@@ -53,6 +57,7 @@ impl TurnBuilder {
         }
         if record.summary.is_empty() {
             record.summary = preview(text);
+            self.model_tool_row = false;
         }
     }
 

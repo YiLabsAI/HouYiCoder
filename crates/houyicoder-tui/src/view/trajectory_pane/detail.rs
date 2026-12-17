@@ -121,10 +121,11 @@ pub(super) fn draw_turn_detail(
     let (kind_w, dur_w) = timeline_column_widths(&detail.records);
     let prefix_w = 2 + kind_w + 1 + TIMELINE_NAME_W;
     let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W + TIMELINE_MARK_W;
-    let bar_area = (area.width as usize)
-        .saturating_sub(prefix_w + suffix_w + TIMELINE_SUMMARY_MIN_W)
-        .clamp(8, TIMELINE_BAR_MAX_W);
-    let summary_w = (area.width as usize).saturating_sub(prefix_w + bar_area + suffix_w);
+    let remaining = (area.width as usize).saturating_sub(prefix_w + suffix_w);
+    let wanted = (remaining / 4).clamp(16, TIMELINE_BAR_MAX_W);
+    let ceiling = remaining.saturating_sub(TIMELINE_SUMMARY_MIN_W).max(8);
+    let bar_area = wanted.min(ceiling);
+    let summary_w = remaining.saturating_sub(bar_area);
 
     if detail.truncated {
         header.push(line(vec![sp(
@@ -572,36 +573,51 @@ fn name_cell(ev: &TrajectoryRecord) -> String {
 /// The measured split of a model call, in the full and compact forms the
 /// summary column may use. A part the log did not record stays absent.
 fn timing_cells(ev: &TrajectoryRecord) -> (String, String) {
-    let Some(t) = ev
-        .timing
-        .as_ref()
-        .filter(|_| ev.kind == TrajectoryRecordKind::Model)
-    else {
+    if ev.kind != TrajectoryRecordKind::Model {
         return (String::new(), String::new());
-    };
+    }
     let mut parts = Vec::new();
     let mut compact = Vec::new();
-    if let Some(ttft) = t.ttft_ms {
-        parts.push(format!("TTFT {}", format_span_ms(ttft)));
-        compact.push(format!("TTFT {}", format_span_ms(ttft)));
+    if let Some(t) = ev.timing.as_ref() {
+        if let Some(ttft) = t.ttft_ms {
+            parts.push(format!("TTFT {}", format_span_ms(ttft)));
+            compact.push(format!("TTFT {}", format_span_ms(ttft)));
+        }
+        if let (Some(decode_ms), Some(out)) =
+            (t.decode_ms, ev.usage.as_ref().and_then(|u| u.output))
+            && decode_ms > 0
+        {
+            let rate = format!("{:.1} tok/s", out as f64 / (decode_ms as f64 / 1000.0));
+            parts.push(rate.clone());
+            compact.push(rate);
+        }
+        // The split the provider's own blocks measured: how long the call spent
+        // thinking and how long it spent producing output. A span the stream
+        // never closed stays absent rather than reading as no time.
+        if let Some(thinking) = t.reasoning_ms {
+            parts.push(format!("reasoning {}", format_span_ms(thinking)));
+        }
+        if let Some(response) = t.response_ms {
+            parts.push(format!("generating {}", format_span_ms(response)));
+        }
     }
-    if let (Some(decode_ms), Some(out)) = (t.decode_ms, ev.usage.as_ref().and_then(|u| u.output))
-        && decode_ms > 0
-    {
-        let rate = format!("{:.1} tok/s", out as f64 / (decode_ms as f64 / 1000.0));
-        parts.push(rate.clone());
-        compact.push(rate);
-    }
-    // The split the provider's own blocks measured: how long the call spent
-    // thinking and how long it spent producing output. A span the stream never
-    // closed stays absent rather than reading as no time.
-    if let Some(reasoning) = t.reasoning_ms {
-        parts.push(format!("reasoning {}", format_span_ms(reasoning)));
-    }
-    if let Some(response) = t.response_ms {
-        parts.push(format!("generating {}", format_span_ms(response)));
+    if let Some(tokens) = token_split(ev) {
+        parts.push(tokens.clone());
+        compact.push(tokens);
     }
     (parts.join(" · "), compact.join(" · "))
+}
+
+/// The input and output token counts of a model call, when both were reported.
+fn token_split(ev: &TrajectoryRecord) -> Option<String> {
+    let usage = ev.usage.as_ref()?;
+    let input = usage.input?;
+    let output = usage.output?;
+    Some(format!(
+        "{} in / {} out",
+        format_tokens(input),
+        format_tokens(output)
+    ))
 }
 
 /// The store tag a row leads with when the tool result kept its output in the
@@ -643,14 +659,21 @@ fn row_summary(ev: &TrajectoryRecord, name: &str, summary_w: usize) -> String {
         String::new()
     };
     let lead = match (switch.is_empty(), timing.is_empty()) {
-        (false, false) => format!("{switch}{timing} · "),
-        (false, true) => switch,
-        (true, false) => format!("{timing} · "),
+        (false, false) => format!("{switch}{timing}"),
+        (false, true) => switch.trim_end().to_string(),
+        (true, false) => timing,
         (true, true) => String::new(),
     };
-    let lead = format!("{tag}{lead}");
-    let room = summary_w.saturating_sub(UnicodeWidthStr::width(lead.as_str()));
-    format!("{}{}", lead, truncate_width(&ev.summary, room))
+    let prefix = format!("{tag}{lead}");
+    let prefix_w = UnicodeWidthStr::width(prefix.as_str());
+    if ev.summary.is_empty() {
+        return truncate_width(&prefix, summary_w);
+    }
+    if prefix.is_empty() {
+        return truncate_width(&ev.summary, summary_w);
+    }
+    let room = summary_w.saturating_sub(prefix_w + 3);
+    format!("{prefix} · {}", truncate_width(&ev.summary, room))
 }
 
 // Helpers

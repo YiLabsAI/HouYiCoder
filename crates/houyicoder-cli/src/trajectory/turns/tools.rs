@@ -4,6 +4,7 @@
 
 use houyicoder_protocol::tool::{is_hook_refusal, tool_result_not_run, tool_result_refused};
 use houyicoder_tui::result_body::extract_body;
+use serde_json::Value;
 
 use super::*;
 
@@ -19,11 +20,13 @@ impl TurnBuilder {
     ) {
         self.touch(ts);
         self.tool_count += 1;
+        self.note_model_tool(tool);
         let ordinal = self.tool_count;
+        let summary = preview(&call_summary(tool, input));
         let index = self.push(self.record(
             TrajectoryRecordKind::Tool,
             Some(tool.to_string()),
-            format!("{tool}({})", preview(&input.to_string())),
+            summary,
             ts,
         ));
         self.records[index].ordinal = ordinal as u32;
@@ -49,9 +52,9 @@ impl TurnBuilder {
         // outside the loaded window has none and takes the generic body.
         let open = self.open_tools.remove(call_id);
         let tool = open
-            .and_then(|i| self.records[i].name.as_deref())
+            .and_then(|i| self.records[i].name.clone())
             .unwrap_or_default();
-        let body = extract_body(tool, &output.to_string());
+        let body = extract_body(&tool, &output.to_string());
         let index = match open {
             Some(index) => index,
             // A result whose call sits outside the loaded window: show the
@@ -61,16 +64,10 @@ impl TurnBuilder {
                 self.push(self.record(TrajectoryRecordKind::Tool, None, preview(&body), ts))
             }
         };
-        let record = &mut self.records[index];
-        record.summary = preview(&body);
-        if self.mode == FoldMode::Records {
-            record.output = Some(body);
-        }
-        record.duration_ms = duration_ms;
         let blocked_by = self.pending_block.take();
         // A call the runner answered without running it neither failed nor
         // succeeded; the words follow the transcript's chip for the same call.
-        record.outcome = if failed {
+        let outcome = if failed {
             RecordOutcome::Failed
         } else if is_hook_refusal(output) {
             RecordOutcome::Blocked
@@ -81,6 +78,15 @@ impl TurnBuilder {
         } else {
             RecordOutcome::Ok
         };
+        let base = self.records[index].summary.clone();
+        let summary = preview(&result_summary(&tool, &base, output, outcome, &body));
+        let record = &mut self.records[index];
+        record.summary = summary;
+        record.outcome = outcome;
+        if self.mode == FoldMode::Records {
+            record.output = Some(body);
+        }
+        record.duration_ms = duration_ms;
         if failed {
             self.tool_fail += 1;
             record.failures = 1;
@@ -105,9 +111,10 @@ impl TurnBuilder {
 
     /// Drop the record a delegation's trigger call opened.
     /// Count a delegation's tool call, whose row is its Agent record.
-    pub(super) fn count_delegation_call(&mut self, ts: u64) {
+    pub(super) fn count_delegation_call(&mut self, tool: &str, ts: u64) {
         self.touch(ts);
         self.tool_count += 1;
+        self.note_model_tool(tool);
     }
 
     pub(in crate::trajectory) fn drop_tool(&mut self, call_id: &str) -> bool {
@@ -151,4 +158,238 @@ impl TurnBuilder {
         }
         true
     }
+
+    /// A model step that issues calls without reply text names them on its
+    /// own row, so the row is never left with an empty summary. Reply text
+    /// that happens to start with an arrow is left alone.
+    fn note_model_tool(&mut self, tool: &str) {
+        let Some(index) = self.open_model else {
+            return;
+        };
+        let record = &mut self.records[index];
+        if !self.model_tool_row {
+            if record.summary.is_empty() {
+                record.summary = format!("→ {tool}");
+                self.model_tool_row = true;
+            }
+            return;
+        }
+        let listed = record.summary.trim_start_matches("→ ").split(", ");
+        if !listed.into_iter().any(|name| name == tool) {
+            record.summary.push_str(", ");
+            record.summary.push_str(tool);
+        }
+    }
+}
+
+/// What a tool call's row reads before its result arrives: the command,
+/// target path, or search pattern the call named.
+fn call_summary(tool: &str, input: &Value) -> String {
+    match tool {
+        "bash" => {
+            let command = input.get("command").and_then(Value::as_str).unwrap_or("");
+            if command.is_empty() {
+                "bash".to_string()
+            } else {
+                format!("$ {}", single_line(command))
+            }
+        }
+        "todo_write" => todo_summary(input)
+            .unwrap_or_else(|| format!("todo_write({})", preview(&input.to_string()))),
+        "read" | "write" | "edit" | "multiedit" | "multi_edit" => input
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or(tool)
+            .to_string(),
+        "grep" | "glob" => input
+            .get("pattern")
+            .and_then(Value::as_str)
+            .unwrap_or(tool)
+            .to_string(),
+        _ => format!("{tool}({})", preview(&input.to_string())),
+    }
+}
+
+/// The one-line form of a tool result: the target the call named, then what
+/// the result reported.
+fn result_summary(
+    tool: &str,
+    base: &str,
+    output: &Value,
+    outcome: RecordOutcome,
+    body: &str,
+) -> String {
+    match tool {
+        "bash" => bash_summary(base, output, outcome, body),
+        "todo_write" => base.to_string(),
+        "read" => read_summary(base, output, outcome, body),
+        "write" => write_summary(base, output, outcome, body),
+        "edit" | "multiedit" | "multi_edit" | "grep" => with_first_line(base, outcome, body),
+        "glob" => glob_summary(base, output, outcome, body),
+        _ => body.to_string(),
+    }
+}
+
+fn single_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+}
+
+fn with_first_line(base: &str, outcome: RecordOutcome, body: &str) -> String {
+    let first = preview(first_line(body));
+    if first.is_empty() {
+        base.to_string()
+    } else if outcome == RecordOutcome::Ok {
+        format!("{base} · {first}")
+    } else {
+        format!("{base} → {first}")
+    }
+}
+
+fn todo_summary(input: &Value) -> Option<String> {
+    let todos = input.get("todos")?.as_array()?;
+    let mut done = 0usize;
+    let mut active = 0usize;
+    let mut open = 0usize;
+    let mut active_title = None;
+    for item in todos {
+        match item
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("pending")
+        {
+            "completed" => done += 1,
+            "in_progress" => {
+                active += 1;
+                if active_title.is_none() {
+                    active_title = item
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                        .map(preview);
+                }
+            }
+            _ => open += 1,
+        }
+    }
+    let mut summary = format!("{done} done, {active} active, {open} open");
+    if let Some(title) = active_title {
+        summary.push_str(" · ");
+        summary.push_str(&title);
+    }
+    Some(summary)
+}
+
+fn bash_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) -> String {
+    if outcome != RecordOutcome::Ok {
+        let reason = bash_failure_label(output, body);
+        return if reason.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base} → {reason}")
+        };
+    }
+    let first = body.trim();
+    if !first.is_empty() && !first.contains('\n') && first.chars().count() <= 60 {
+        return format!("{base} → {first}");
+    }
+    base.to_string()
+}
+
+fn bash_failure_label(output: &Value, body: &str) -> String {
+    if let Some(error) = output.get("error") {
+        let text = error
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| error.to_string());
+        return preview(first_line(&text));
+    }
+    let code = output.get("exit_code").and_then(Value::as_i64);
+    let detail = output
+        .get("stderr")
+        .and_then(Value::as_str)
+        .map(first_line)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            let line = first_line(body);
+            if line.is_empty() {
+                None
+            } else {
+                Some(line.to_string())
+            }
+        });
+    match (code, detail) {
+        (Some(code), Some(detail)) => format!("exit {code}: {}", preview(&detail)),
+        (Some(code), None) => format!("exit {code}"),
+        (None, Some(detail)) => preview(&detail),
+        (None, None) => String::new(),
+    }
+}
+
+fn read_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) -> String {
+    if outcome != RecordOutcome::Ok {
+        return with_first_line(base, outcome, body);
+    }
+    let content = output
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or(body);
+    let lines = content.lines().count();
+    let noun = if lines == 1 { "line" } else { "lines" };
+    format!(
+        "{base} · {lines} {noun}, {}",
+        fmt_bytes(content.len() as u32)
+    )
+}
+
+fn write_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) -> String {
+    if outcome != RecordOutcome::Ok {
+        return with_first_line(base, outcome, body);
+    }
+    if output.get("unchanged").and_then(Value::as_bool) == Some(true) {
+        return format!("{base} · unchanged");
+    }
+    let lines = output.get("lines").and_then(Value::as_u64);
+    let bytes = output.get("bytes").and_then(Value::as_u64);
+    let mut detail = String::new();
+    if let Some(lines) = lines {
+        let noun = if lines == 1 { "line" } else { "lines" };
+        detail.push_str(&format!("wrote {lines} {noun}"));
+    }
+    if let Some(bytes) = bytes {
+        if !detail.is_empty() {
+            detail.push_str(", ");
+        }
+        detail.push_str(&fmt_bytes(bytes as u32));
+    }
+    if detail.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base} · {detail}")
+    }
+}
+
+fn glob_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) -> String {
+    if outcome != RecordOutcome::Ok {
+        return with_first_line(base, outcome, body);
+    }
+    let files = output.get("num_files").and_then(Value::as_u64).or_else(|| {
+        output
+            .get("filenames")
+            .and_then(Value::as_array)
+            .map(|names| names.len() as u64)
+    });
+    let Some(files) = files else {
+        return base.to_string();
+    };
+    let noun = if files == 1 { "file" } else { "files" };
+    format!("{base} · {files} {noun}")
 }
