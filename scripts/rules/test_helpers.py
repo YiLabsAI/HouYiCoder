@@ -33,7 +33,7 @@ SHARED_HELPERS = (
         re.compile(
             r"\bfn\s+(?:r#)?recv_frame\s*\(\s*(?!&?\s*(?:mut\s+)?self\b)"
             r"(?:\w+\s*:\s*)?&mut\s+(?:[\w:]+::)?mpsc::Receiver<String>"
-            r"\s*\)\s*->\s*ServerFrame"
+            r"\s*,?\s*\)\s*->\s*ServerFrame"
         ),
         "crates/houyicoder-service/src/server/test_support.rs",
     ),

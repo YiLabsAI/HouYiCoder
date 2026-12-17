@@ -5,6 +5,29 @@ use super::*;
 use std::path::Path;
 
 #[test]
+fn test_guarded_temp_names() {
+    assert!(guarded_shared_temp(Path::new(
+        "/private/tmp/ssh-agent.sock"
+    )));
+    assert!(guarded_shared_temp(Path::new(
+        "/tmp/com.apple.launchd.sock"
+    )));
+    assert!(guarded_shared_temp(Path::new("/private/tmp/.s.PGSQL.5432")));
+    assert!(
+        !guarded_shared_temp(Path::new("/private/tmp/houyi-session.txt")),
+        "an ordinary temp file stays writable"
+    );
+    assert!(
+        !guarded_shared_temp(Path::new("/private/tmp/foo/ssh-agent.sock")),
+        "only the first entry below the root is a guarded subtree"
+    );
+    assert!(in_shared_temp_root(Path::new("/private/tmp/foo")));
+    assert!(in_shared_temp_root(Path::new("/tmp/foo")));
+    assert!(!in_shared_temp_root(Path::new("/tmpfoo")));
+    assert!(!in_shared_temp_root(Path::new("/private/var/tmp/foo")));
+}
+
+#[test]
 fn test_mandatory_deny_home_paths() {
     let p = mandatory_deny("/Users/alice", "tag-x");
     assert!(p.contains("(subpath \"/Users/alice/.ssh\")"));

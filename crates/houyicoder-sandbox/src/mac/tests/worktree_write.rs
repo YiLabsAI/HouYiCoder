@@ -25,8 +25,9 @@ use std::process::id;
 use std::sync::atomic::Ordering;
 
 /// resolve admits the per-session tmp dir (allow-listed + exported as
-/// TMPDIR) so the Write and Edit tools can write temp files; a literal /tmp
-/// path outside this session's subdir stays rejected.
+/// TMPDIR) and the shared temp root the profile opens, so the structured file
+/// tools reach the same files bash can; a guarded entry another process owns
+/// stays rejected for writes.
 #[test]
 fn test_resolve_admits_session_tmpdir() {
     let s = MacSeatbeltSession::new().unwrap();
@@ -35,8 +36,12 @@ fn test_resolve_admits_session_tmpdir() {
         s.resolve(tmp_file.to_str().unwrap()).is_ok(),
         "resolve must admit the per-session tmp dir"
     );
+    assert!(
+        s.resolve("/tmp/analyze.py").is_ok(),
+        "resolve must admit an ordinary file in the shared temp root"
+    );
     assert!(matches!(
-        s.resolve("/tmp/analyze.py").err().unwrap(),
+        s.resolve_write("/tmp/ssh-agent.sock").err().unwrap(),
         SandboxError::PathTraversal(_)
     ));
 }

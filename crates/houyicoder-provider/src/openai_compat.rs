@@ -50,8 +50,10 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
 mod proxy;
+mod sse;
 
 use proxy::HttpTransport;
+use sse::decode_complete_lines;
 
 /// An OpenAI-compatible chat/completions provider. Configure with base_url
 /// (e.g. https://api.openai.com/v1) and api_key; the model is per-request.
@@ -209,7 +211,7 @@ impl ModelProvider for OpenAiCompatibleProvider {
                 return;
             }
             yield Ok(LlmEvent::StepStart { index: 0 });
-            let mut buf = String::new();
+            let mut raw_buf: Vec<u8> = Vec::new();
             let mut byte_stream = resp.bytes_stream();
             let mut decoder = StreamDecoder::default();
             let mut out_events = Vec::new();
@@ -221,10 +223,9 @@ impl ModelProvider for OpenAiCompatibleProvider {
                         return;
                     }
                 };
-                buf.push_str(&String::from_utf8_lossy(&bytes));
-                while let Some(pos) = buf.find('\n') {
-                    let line = buf[..pos].trim().to_string();
-                    buf = buf[pos + 1..].to_string();
+                raw_buf.extend_from_slice(&bytes);
+                for raw_line in decode_complete_lines(&mut raw_buf) {
+                    let line = raw_line.trim();
                     if line.is_empty() || !line.starts_with("data: ") {
                         continue;
                     }

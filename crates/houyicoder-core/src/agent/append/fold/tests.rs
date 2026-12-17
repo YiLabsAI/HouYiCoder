@@ -563,6 +563,94 @@ async fn test_fold_batch_not_repeated() {
     );
 }
 
+/// The live-cache reclaim floor is the larger of a fixed minimum and a share
+/// of the observed input, so a bigger request demands a bigger reclaim.
+#[test]
+fn test_live_floor_scales() {
+    assert_eq!(
+        super::live_reclaim_floor(120_000),
+        64_000,
+        "a small request uses the fixed floor"
+    );
+    assert_eq!(
+        super::live_reclaim_floor(192_000),
+        64_000,
+        "a share at the floor keeps the floor"
+    );
+    assert_eq!(
+        super::live_reclaim_floor(300_000),
+        100_000,
+        "a large request scales the floor to a third of its input"
+    );
+}
+
+/// Under a live cache, a batch that reclaims less than the request's share
+/// of tokens waits for an open window: the rewrite would invalidate far more
+/// cached suffix than it saves.
+#[tokio::test]
+async fn test_live_fold_defers() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = two_payloads(session, 15);
+    let usage = live_turn(300_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        300_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    runner
+        .cached_prefix()
+        .record_turn(super::now_millis(), 299_000);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert_eq!(
+        fold_records(&runner, session),
+        0,
+        "a small reclaim does not pay for the invalidated suffix"
+    );
+    assert!(
+        !runner.cached_prefix().payload_folded("result:big"),
+        "the aged payload waits for a window or a larger batch"
+    );
+}
+
+/// Under a live cache, a batch that reclaims a share of the observed input
+/// above the floor still runs in place.
+#[tokio::test]
+async fn test_live_fold_runs() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 500_000);
+    let usage = live_turn(300_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        300_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    runner
+        .cached_prefix()
+        .record_turn(super::now_millis(), 299_000);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert_eq!(fold_records(&runner, session), 1, "the large batch records");
+    assert!(
+        runner.cached_prefix().payload_folded("result:big"),
+        "a reclaim above the live floor pays for the rewrite"
+    );
+}
+
 /// A fold clears the last provider-observed input: the shrunken view must
 /// not be floored by the size the request had before the fold.
 #[tokio::test]

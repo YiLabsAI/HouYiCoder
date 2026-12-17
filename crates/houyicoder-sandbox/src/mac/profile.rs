@@ -8,7 +8,7 @@ use houyicoder_api::sandbox::normalize_tool_path;
 use houyicoder_api::sandbox::remap_stale_session_tmpdir;
 use houyicoder_context::SandboxError;
 
-use crate::profile::sbpl_string;
+use crate::profile::{guarded_shared_temp, in_shared_temp_root, sbpl_string};
 use crate::{ProfileSpec, render};
 
 use super::MacSeatbeltSession;
@@ -106,6 +106,15 @@ impl MacSeatbeltSession {
             SandboxError::PathTraversal(format!("path cannot be resolved: {path}"))
         })?;
         if canonical.starts_with(&workspace) || canonical.starts_with(&self.tmpdir) {
+            return Ok(canonical);
+        }
+        // The profile opens the shared temp root to reads and, outside the
+        // guarded entries, to writes. The resolver has to admit the same
+        // paths, or a structured read or write the gate already allowed for
+        // the temp root still fails as a traversal.
+        let shared_temp = in_shared_temp_root(&canonical)
+            && (include_read_only || !guarded_shared_temp(&canonical));
+        if shared_temp {
             return Ok(canonical);
         }
         if self.dirs.allows_write(&canonical) {

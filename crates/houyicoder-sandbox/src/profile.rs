@@ -15,6 +15,7 @@ use self::deny::{
     deny_permission_stores, deny_settings_files, deny_shared_temp_guarded, deny_snapshot_stores,
     mandatory_deny,
 };
+pub(crate) use self::deny::{guarded_shared_temp, in_shared_temp_root};
 use self::network::network_rules;
 use std::env::var;
 

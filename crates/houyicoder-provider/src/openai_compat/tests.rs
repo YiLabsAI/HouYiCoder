@@ -1511,3 +1511,40 @@ fn test_reasoning_content_wire_field() {
         );
     }
 }
+
+/// A multi-byte character split across network chunks survives line framing.
+/// The bytes are fed one per chunk, so every multi-byte character arrives
+/// split across chunk boundaries, and the decoded text must equal the source
+/// with no replacement mark.
+#[test]
+fn test_sse_split_utf8() {
+    let content = "在😀";
+    let payload = format!(
+        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{content}\"}}}}]}}\n\ndata: [DONE]\n"
+    );
+    let mut raw_buf = Vec::new();
+    let mut lines = Vec::new();
+    for byte in payload.as_bytes() {
+        raw_buf.push(*byte);
+        lines.extend(decode_complete_lines(&mut raw_buf));
+    }
+    assert_eq!(lines.len(), 3, "two data lines and the blank separator");
+    assert!(raw_buf.is_empty(), "every byte belongs to a complete line");
+    let data = lines[0].trim().strip_prefix("data: ").expect("data line");
+    let json: Value = serde_json::from_str(data).expect("chunk parses");
+    let mut decoder = StreamDecoder::default();
+    let mut events = Vec::new();
+    decoder.handle_chunk(&json, &mut events);
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            LlmEvent::TextDelta { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, content, "the split characters decode intact");
+    assert!(
+        !text.contains('\u{FFFD}'),
+        "no replacement mark reaches the model"
+    );
+}

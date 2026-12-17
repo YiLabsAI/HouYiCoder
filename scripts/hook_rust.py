@@ -402,6 +402,19 @@ def _shell_segments(command: str):
     return segments
 
 
+# A python write mode is an explicit mode argument to open() or the mode
+# argument of Path.open(); a read-only call has neither, even when a path or
+# a search string inside it happens to start with a letter like w or a.
+_PYTHON_WRITE_OPEN = re.compile(
+    r"open\s*\([^)]*(?:,\s*|\bmode\s*=\s*)['\"][^'\"]*[wax+][^'\"]*['\"]"
+)
+_PYTHON_PATH_WRITE_OPEN = re.compile(r"\.open\s*\(\s*['\"][^'\"]*[wax+][^'\"]*['\"]")
+_PYTHON_RENAME = re.compile(
+    r"\b(?:os\.(?:rename|replace)|shutil\.(?:move|copy|copy2|copyfile))\s*\("
+)
+_PYTHON_WRITE_METHOD = re.compile(r"\.(?:write_text|write_bytes)\s*\(")
+
+
 def _segment_is_scripted_edit(words) -> bool:
     """True when one simple command invokes python/perl/sed in a write mode."""
     cmd = os.path.basename(words[0]) if words else ""
@@ -409,7 +422,12 @@ def _segment_is_scripted_edit(words) -> bool:
         return False
     joined = " ".join(words[1:])
     if cmd in ("python", "python3"):
-        return "write_text" in joined or re.search(r"open\s*\([^)]*['\"][wa]", joined) is not None
+        return (
+            _PYTHON_WRITE_METHOD.search(joined) is not None
+            or _PYTHON_WRITE_OPEN.search(joined) is not None
+            or _PYTHON_PATH_WRITE_OPEN.search(joined) is not None
+            or _PYTHON_RENAME.search(joined) is not None
+        )
     return any(
         w == "-i" or (w.startswith("-") and not w.startswith("--") and "i" in w[1:])
         or w.startswith("--in-place")

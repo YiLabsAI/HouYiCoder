@@ -7,7 +7,9 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_context::SandboxError;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
+use std::fs::read;
 use std::fs::remove_dir_all;
+use std::fs::remove_file;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
@@ -67,4 +69,67 @@ fn test_unresolvable_path_refused() {
         matches!(result, Err(SandboxError::PathTraversal(_))),
         "an unresolvable path must be refused: {result:?}"
     );
+}
+
+/// The profile opens the shared temp root for reads and writes, and the
+/// resolver admits the same paths: a structured read or write under /tmp
+/// reaches the file instead of failing as an escape.
+#[test]
+fn test_shared_temp_admitted() {
+    let scratch = Scratch::new(line!());
+    let session = MacSeatbeltSession::new_in_cwd(&scratch.0).expect("session");
+    let name = format!("houyi-resolve-shared-{}-{}.txt", id(), line!());
+    let path = format!("/tmp/{name}");
+    let read = session.resolve(&path).expect("shared temp read admitted");
+    let write = session
+        .resolve_write(&path)
+        .expect("shared temp write admitted");
+    assert!(
+        read.ends_with(&name),
+        "the resolved path keeps the file name: {}",
+        read.display()
+    );
+    assert_eq!(read, write, "read and write resolve to the same file");
+}
+
+/// Entries in the shared temp root that another process owns stay refused for
+/// writes, matching the kernel profile deny, while remaining readable.
+#[test]
+fn test_guarded_temp_refused() {
+    let scratch = Scratch::new(line!());
+    let session = MacSeatbeltSession::new_in_cwd(&scratch.0).expect("session");
+    let guarded = "/tmp/ssh-agent-probe.sock";
+    let write = session.resolve_write(guarded);
+    assert!(
+        matches!(write, Err(SandboxError::PathTraversal(_))),
+        "a guarded shared temp entry must refuse the write: {write:?}"
+    );
+    assert!(
+        session.resolve(guarded).is_ok(),
+        "the same entry stays addressable for reads"
+    );
+}
+
+/// A file written into the session's own temporary directory resolves and
+/// lands on disk without any grant step: the fence owns that directory.
+#[tokio::test]
+async fn test_session_tmpdir_admitted() {
+    let scratch = Scratch::new(line!());
+    let session = MacSeatbeltSession::new_in_cwd(&scratch.0).expect("session");
+    let name = format!("session-tmp-{}-{}.txt", id(), line!());
+    let target = session.tmpdir().join(&name);
+    let resolved = session
+        .resolve_write(&target.to_string_lossy())
+        .expect("session tmpdir write admitted");
+    assert_eq!(resolved, target, "the session tmpdir path resolves itself");
+    session
+        .write_file(&target.to_string_lossy(), b"ok".to_vec())
+        .await
+        .expect("the write lands in the session tmpdir");
+    assert_eq!(
+        read(&target).expect("the file exists"),
+        b"ok",
+        "the bytes reach the session tmpdir"
+    );
+    remove_file(&target).ok();
 }

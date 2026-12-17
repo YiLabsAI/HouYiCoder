@@ -370,3 +370,30 @@ fn test_empty_field_usable() {
         "empty content writes an empty file"
     );
 }
+
+/// A line-offset read reaches past the former one-megabyte fetch cap: a
+/// window near the end of a file larger than that cap returns its line
+/// instead of an empty body reported as truncated.
+#[tokio::test]
+async fn test_offset_read_past_cap() {
+    let line_count = 16_000usize;
+    let mut content = String::new();
+    for index in 0..line_count {
+        content.push_str(&format!("row {index:05} {}\n", "x".repeat(64)));
+    }
+    assert!(content.len() > 1_048_576, "the fixture crosses the old cap");
+    let session = Arc::new(ContentStubSession::with("big.log", content.as_bytes()));
+    let result = ReadTool::new(session)
+        .execute(
+            ToolCtx::new("c"),
+            json!({"path": "big.log", "offset": line_count, "limit": 1}),
+        )
+        .await
+        .unwrap();
+    let expected = format!("row {:05} {}\n", line_count - 1, "x".repeat(64));
+    assert_eq!(
+        result["content"], expected,
+        "the last line is returned: {result}"
+    );
+    assert_eq!(result["truncated"], false, "the whole file was fetched");
+}

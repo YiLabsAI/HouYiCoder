@@ -2,7 +2,7 @@
 //! decide what the agent is allowed to do.
 
 use houyicoder_api::sandbox::{AuthorityRoots, CREDENTIAL_DIRS, CREDENTIAL_FILES};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use super::sbpl_string;
 
@@ -177,22 +177,62 @@ pub(crate) fn deny_settings_files(roots: &AuthorityRoots, tag: &str) -> String {
 /// sockets, editor IPC endpoints, and postgres sockets. Writing there can break
 /// or hijack a process outside the session, so the shared root is writable and
 /// these prefixes are not.
-const GUARDED_SHARED_TEMP: &[&str] = &[
-    "com\\.apple\\.",
+const GUARDED_SHARED_TEMP_PREFIXES: &[&str] = &[
+    "com.apple.",
     "tmux-",
-    "\\.X11-unix",
-    "\\.ICE-unix",
-    "\\.XIM-unix",
-    "\\.font-unix",
+    ".X11-unix",
+    ".ICE-unix",
+    ".XIM-unix",
+    ".font-unix",
     "ssh-",
-    "\\.vscode-ipc-",
-    "\\.s\\.PGSQL\\.",
+    ".vscode-ipc-",
+    ".s.PGSQL.",
 ];
+
+/// The regex alternation for the guarded shared temp entries, from the same
+/// table the path resolver reads so the kernel rule and the resolver agree.
+fn guarded_shared_temp_alternation() -> String {
+    GUARDED_SHARED_TEMP_PREFIXES
+        .iter()
+        .map(|prefix| prefix.replace('.', "\\."))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// Whether the canonical path lies under a shared temp root the profile opens
+/// for reads and writes. The shorter /tmp spelling is a link to /private/tmp
+/// on macOS, so both are checked.
+pub(crate) fn in_shared_temp_root(path: &Path) -> bool {
+    ["/private/tmp", "/tmp"]
+        .iter()
+        .any(|root| path.starts_with(root))
+}
+
+/// Whether the canonical path names a subtree of the shared temp root that
+/// another process owns. The kernel profile denies writes to these entries,
+/// and the host-process file tools apply the same refusal before resolving.
+pub(crate) fn guarded_shared_temp(path: &Path) -> bool {
+    for root in ["/private/tmp", "/tmp"] {
+        let Ok(rest) = path.strip_prefix(root) else {
+            continue;
+        };
+        let Some(Component::Normal(name)) = rest.components().next() else {
+            return false;
+        };
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        return GUARDED_SHARED_TEMP_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+    }
+    false
+}
 
 /// Deny writes to the guarded subtrees of the shared temp root, in both the
 /// /tmp spelling and the /private/tmp one the kernel resolves to.
 pub(crate) fn deny_shared_temp_guarded(tag: &str) -> String {
-    let alternation = GUARDED_SHARED_TEMP.join("|");
+    let alternation = guarded_shared_temp_alternation();
     let mut out = String::new();
     for root in ["/tmp", "/private/tmp"] {
         out.push_str(&format!(

@@ -20,12 +20,24 @@ use crate::agent::context::retention::RetentionIndex;
 /// Context pressure that lets a fold batch run while the cache is live.
 const FOLD_PRESSURE_INPUT_TOKENS: u64 = 90_000;
 
-/// Tokens a pressure-triggered batch must reclaim to pay for its rewrite.
-const FOLD_PRESSURE_RECLAIM_TOKENS: u64 = 25_000;
+/// Minimum tokens a live-cache batch must reclaim. Rewriting a payload near
+/// the front of the request invalidates every cached token after it, so a
+/// small reclaim costs far more cache than it saves; the batch waits for the
+/// next open window or for a reclaim large enough to pay for the suffix.
+const FOLD_PRESSURE_RECLAIM_TOKENS: u64 = 64_000;
+
+/// Divisor of the observed input a live-cache batch must reclaim: the
+/// invalidated suffix grows with the request, so the floor grows with it.
+const FOLD_PRESSURE_RECLAIM_DIVISOR: u64 = 3;
 
 /// Bytes per estimated token for the reclaim figure: a byte count is an
 /// upper bound on the tokens the same text costs.
 const BYTES_PER_TOKEN: u64 = 4;
+
+/// Tokens a live-cache fold batch must reclaim at the given observed input.
+fn live_reclaim_floor(observed: u64) -> u64 {
+    FOLD_PRESSURE_RECLAIM_TOKENS.max(observed / FOLD_PRESSURE_RECLAIM_DIVISOR)
+}
 
 /// One payload a batch would fold: its decision key and net saved bytes.
 struct FoldPayload {
@@ -194,7 +206,7 @@ impl Runner {
             .iter()
             .map(|payload| payload.saved_bytes)
             .fold(0, u64::saturating_add);
-        savings / BYTES_PER_TOKEN >= FOLD_PRESSURE_RECLAIM_TOKENS
+        savings / BYTES_PER_TOKEN >= live_reclaim_floor(observed)
     }
 }
 

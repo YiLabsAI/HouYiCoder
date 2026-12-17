@@ -276,6 +276,13 @@ def main() -> int:
     script_shapes = {
         "python heredoc with write_text": "python3 - <<'PY'\nPath('crates/a.rs').write_text('x')\nPY",
         "python one-liner with write open": "python3 -c \"open('crates/a.rs','w').write('x')\"",
+        "python heredoc write open": (
+            "python3 - <<'PY'\nopen('crates/a.rs', 'w').write('x')\nPY"
+        ),
+        "python path open write": "python3 -c \"Path('crates/a.rs').open('w')\"",
+        "python rename": (
+            "python3 -c \"import os; os.rename('crates/a.rs', 'crates/b.rs')\""
+        ),
         "sed in place": "sed -i s/a/b/ crates/a.rs",
         "perl in place": "perl -i -pe 's/a/b/' crates/a.rs",
     }
@@ -288,6 +295,17 @@ def main() -> int:
     # fixtures and every legitimate inspection command.
     allowed_shapes = {
         "python read only": "python3 -c \"print(open('crates/a.rs').read())\"",
+        "python read search rust name": (
+            "python3 - <<'PY'\n"
+            "text = open('wiki/review/bug-log.md', encoding='utf-8').read()\n"
+            "print(text.count('test_harness.rs'))\n"
+            "PY"
+        ),
+        "python read explicit mode": "python3 -c \"print(open('notes.md', 'r').read())\"",
+        "python read search write word": (
+            "python3 -c \"print(open('notes.md').read().count('write_text'))\""
+        ),
+        "python path read": "python3 -c \"print(Path('notes.md').open('r').read())\"",
         "sed read only": "sed -n 1,5p crates/a.rs",
         "grep quoted sed pattern": "grep -rn '\"sed\\|sed ' crates/a.rs | grep -i allow",
         "grep sed with -iv": "grep -rn 'sed ' crates/a.rs | grep -iv 'in-place\\|sed -i'",
@@ -467,6 +485,22 @@ def main() -> int:
                     "content": (
                         "async fn recv_frame(rx: &mut mpsc::Receiver<String>) "
                         "-> ServerFrame { unimplemented!() }\n"
+                    ),
+                },
+            },
+        ),
+        (
+            "recv_frame",
+            {
+                "tool_name": "write",
+                "input": {
+                    "path": "crates/x/tests/frames_wrapped.rs",
+                    "content": (
+                        "async fn recv_frame(\n"
+                        "    rx: &mut mpsc::Receiver<String>,\n"
+                        ") -> ServerFrame {\n"
+                        "    unimplemented!()\n"
+                        "}\n"
                     ),
                 },
             },

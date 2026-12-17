@@ -6,8 +6,13 @@
 //! bounds writes without hiding reads has not earned the read waiver.
 
 use super::*;
+use crate::decision::Decision;
 use crate::decision::Outcome;
-use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
+use houyicoder_api::sandbox::{
+    Containment, Coverage, FenceCapability, SideEffect, normalize_tool_path,
+};
+use std::env::temp_dir;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -202,5 +207,73 @@ fn test_withdrawn_fence_asks() {
             Outcome::Ask,
             "no reads axis: {command}"
         );
+    }
+}
+
+/// A fence that reports the session scratch directory and the shared temp
+/// root as its boundary dirs, the way the session adapter does. All three
+/// roots live under the platform temp directory so the test resolves the
+/// same way on every host.
+struct TempRootsFence {
+    root: PathBuf,
+    scratch: PathBuf,
+    shared: PathBuf,
+}
+
+impl TempRootsFence {
+    fn new() -> Self {
+        let shared = normalize_tool_path(&temp_dir()).unwrap_or_else(temp_dir);
+        let root = shared.join("houyi-temp-roots-ws");
+        Self {
+            scratch: root.join("scratch"),
+            root,
+            shared,
+        }
+    }
+}
+
+impl Containment for TempRootsFence {
+    fn coverage(&self) -> Coverage {
+        Coverage::Fenced {
+            writable_roots: vec![self.root.clone(), self.scratch.clone()],
+        }
+    }
+    fn would_block(&self, _effect: SideEffect) -> Option<String> {
+        None
+    }
+    fn boundary_root(&self) -> Option<Arc<Path>> {
+        Some(Arc::from(self.root.as_path()))
+    }
+    fn boundary_dirs(&self) -> Vec<PathBuf> {
+        vec![self.scratch.clone(), self.shared.clone()]
+    }
+}
+
+/// A structured file tool targeting the session scratch directory or a file
+/// under the shared temp root is inside the fence boundary, so the gate never
+/// asks for a directory grant for it.
+#[test]
+fn test_temp_roots_admitted() {
+    let fixture = TempRootsFence::new();
+    let scratch_file = fixture.scratch.join("out.txt");
+    let shared_file = fixture.shared.join("houyi-shared-temp-probe.txt");
+    let fence = fenced_mode(PermissionMode::Auto, Arc::new(fixture));
+    for tool in ["write", "edit", "read"] {
+        for path in [&scratch_file, &shared_file] {
+            let path = path.to_string_lossy();
+            let input = serde_json::json!({"path": path.as_ref(), "content": "x"});
+            let req = ToolRequest {
+                tool_name: tool,
+                input: Some(&input),
+                is_destructive: tool != "read",
+                is_read_only: tool == "read",
+                native_requires_approval: tool != "read",
+            };
+            let decision = fence.decide(&req);
+            assert!(
+                !matches!(&decision, Decision::Ask(reason) if reason.validator == "path-bounds"),
+                "a path inside the fence temp roots never asks for a grant: {tool} {path}: {decision:?}"
+            );
+        }
     }
 }

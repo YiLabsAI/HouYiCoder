@@ -13,6 +13,12 @@ use houyicoder_protocol::extension::ToolError;
 
 use crate::agent::conditional_activation::ConditionalSkillActivator;
 
+/// Byte ceiling for a line-offset read. The session returns a byte prefix,
+/// so a window deep in the file needs the bytes before it to be present: the
+/// former one-megabyte cap made every file larger than that return an empty
+/// window. Sixteen megabytes covers long session logs while bounding the read.
+const OFFSET_FETCH_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// Read a file from the sandbox workspace. Read-only, no approval.
 pub struct ReadTool {
     session: Arc<dyn SandboxSession>,
@@ -78,7 +84,11 @@ impl Tool for ReadTool {
             };
             validate_read_limit(limit)?;
             let skip = offset.unwrap_or(1).saturating_sub(1);
-            let fetch_max = if skip > 0 { max.max(1_048_576) } else { max };
+            let fetch_max = if skip > 0 {
+                max.max(OFFSET_FETCH_MAX_BYTES)
+            } else {
+                max
+            };
             let bytes = session
                 .read_file(path, fetch_max)
                 .await
