@@ -5,7 +5,8 @@
 
 #![cfg(test)]
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 use houyicoder_protocol::frontend::SlashCommand;
 
 use crate::brief::edit_diff_summary;
@@ -238,10 +239,6 @@ fn test_transcript_diff_wraps() {
         green_rows >= 2,
         "long add line must wrap to >=2 green rows, got {green_rows}"
     );
-}
-
-fn key(c: KeyCode) -> KeyEvent {
-    KeyEvent::new(c, KeyModifiers::NONE)
 }
 
 // Focus mode renders the diff pane full-width and hides the input box. The

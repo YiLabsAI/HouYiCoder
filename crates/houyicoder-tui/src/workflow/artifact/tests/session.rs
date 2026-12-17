@@ -7,7 +7,8 @@ use std::env::temp_dir;
 use std::fs::remove_file;
 use std::process::id;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 use houyicoder_protocol::frontend::SlashCommand;
 
 use crate::artifact::ArtifactSession;
@@ -16,10 +17,6 @@ use crate::keys::handle_working;
 use crate::records::TranscriptLine;
 use crate::state::{App, Pane, Screen, ViewportMode};
 use crate::test_harness::render_text;
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 fn working_app() -> App {
     let mut app = composition::app();

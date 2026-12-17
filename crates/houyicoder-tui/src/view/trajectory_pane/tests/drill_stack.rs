@@ -5,18 +5,14 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 use std::sync::Arc;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 
 use super::fixtures::{lines_text, record_of, turn, view_of};
 use super::*;
 use crate::keys::handle_working;
 use crate::state::Pane;
-use crate::test_harness::{render_text, working_app};
+use crate::test_harness::{key, render_text, working_app};
 use crate::view::trajectory_pane::state::RecordFilter;
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 #[derive(Clone)]
 struct LogFixture {

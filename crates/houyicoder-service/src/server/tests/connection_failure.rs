@@ -8,6 +8,7 @@
 
 use super::super::Server;
 use super::super::frame_carrier::FrameCarrier;
+use crate::server::test_support::{recv_frame, stub_runner};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_api::tool::{Tool, ToolCtx};
@@ -40,16 +41,6 @@ use std::time::Duration;
 use tokio::sync::{Notify, oneshot};
 use tokio::time::timeout;
 
-fn stub_runner() -> Arc<Runner> {
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    Arc::new(Runner::new(
-        store,
-        Arc::new(FakeProvider::text("x")),
-        ToolRegistry::new(),
-        RunnerConfig::default(),
-    ))
-}
-
 fn stub_server() -> Server {
     Server::new(
         stub_runner(),
@@ -64,10 +55,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).unwrap();
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.unwrap()).expect("frame decodes")
 }
 
 async fn recv_error(rx: &mut mpsc::Receiver<String>) -> ProtocolError {

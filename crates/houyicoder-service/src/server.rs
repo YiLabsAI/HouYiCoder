@@ -747,4 +747,6 @@ pub(crate) fn log_bad_frame(frame: &str, e: &serde_json::Error) {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support;
+#[cfg(test)]
 mod tests;

@@ -3,7 +3,8 @@
 
 use std::sync::mpsc;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::checkpoint::{
     CheckpointImage, CheckpointListView, CheckpointState, CheckpointView,
@@ -14,10 +15,6 @@ use crate::keys::handle_working;
 use crate::state::{App, Pane};
 use crate::test_harness::{TransportEvent, live_session, render_text};
 use crate::ui::{CheckpointLevel, RestoreFocus, SandboxTab};
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 fn image(present: bool, hash: Option<&str>) -> CheckpointImage {
     CheckpointImage {

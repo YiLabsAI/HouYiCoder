@@ -4,16 +4,13 @@
 //! state machine is exercised directly here: what each key does to the
 //! selection, the question index, and the verdict it produces.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 use serde_json::json;
 
 use super::AskDecision;
 use crate::ask_question_model::AskQuestion;
 use houyicoder_protocol::frontend::run::ApprovalScope;
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 fn card(questions: serde_json::Value) -> AskQuestion {
     AskQuestion::parse("call-1", &json!({ "questions": questions })).expect("parse card")

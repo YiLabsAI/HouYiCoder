@@ -2,6 +2,7 @@
 //! refusal paths, and the fresh list every reply carries. Driven over a real
 //! frame carrier, so the payloads asserted are the ones the wire carries.
 
+use crate::server::test_support::recv_frame;
 use std::env::temp_dir;
 use std::fs;
 use std::path::Path;
@@ -81,10 +82,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).expect("line sends");
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.expect("a frame arrives")).expect("frame decodes")
 }
 
 /// Drive one server through a request and return its single reply payload.

@@ -5,15 +5,13 @@
 #![cfg(test)]
 
 use super::super::*;
+use crate::server::test_support::{recv_frame, stub_runner};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_context::{
     NameSource, SessionDescriptor, SessionDescriptorStore, SessionProvenance,
 };
-use houyicoder_core::agent::Runner;
-use houyicoder_core::agent::ToolRegistry;
-use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_memory::{InMemoryBackend, InMemoryDescriptorStore};
+use houyicoder_memory::InMemoryDescriptorStore;
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::envelope::ResponsePayload;
 use houyicoder_protocol::envelope::{ClientFrame, RequestEnvelope, RequestId, ServerFrame};
@@ -21,22 +19,7 @@ use houyicoder_protocol::error::ErrorCategory;
 use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::FrontendRequest;
 use houyicoder_protocol::handshake::Hello;
-use houyicoder_provider::FakeProvider;
-use houyicoder_session::SessionStore;
 use std::sync::Arc;
-
-fn stub_runner() -> Arc<Runner> {
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    Arc::new(Runner::new(
-        store,
-        Arc::new(FakeProvider::text("x")),
-        ToolRegistry::new(),
-        RunnerConfig {
-            model: "test".into(),
-            ..RunnerConfig::default()
-        },
-    ))
-}
 
 fn seeded_store(session: houyicoder_context::SessionId) -> Arc<dyn SessionDescriptorStore> {
     let store: Arc<dyn SessionDescriptorStore> = Arc::new(InMemoryDescriptorStore::new());
@@ -67,10 +50,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).unwrap();
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.unwrap()).expect("frame decodes")
 }
 
 /// A non-empty name persists name + name_source=User + replies with a Status

@@ -10,12 +10,8 @@ use crate::agent_message::{ServerResponse, SessionMessage};
 use crate::composition;
 use crate::keys::handle_working;
 use crate::state::{App, Pane};
-use crate::test_harness::{TransportEvent, live_session, wait_for_request, worktree_preview};
+use crate::test_harness::{TransportEvent, key, live_session, wait_for_request, worktree_preview};
 use crate::ui::{RemoveFocus, WorktreeLevel};
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 /// An App on the /worktrees pane with three rows, its own connection so the
 /// pane's requests reach a recording transport, and the cursor on the first.

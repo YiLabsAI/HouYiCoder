@@ -4,7 +4,8 @@
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 use houyicoder_protocol::envelope::ClientFrame;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::FrontendRequest;
@@ -19,10 +20,6 @@ use crate::test_harness::{TransportEvent, live_session, render_text, wait_for_re
 
 use super::rows::TaskRow;
 use super::{body_lines, header_line, task_lines};
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 fn snapshot(
     id: u64,

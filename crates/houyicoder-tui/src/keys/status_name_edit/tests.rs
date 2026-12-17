@@ -2,12 +2,9 @@ use super::super::handle_working;
 use crate::input::InputField;
 use crate::state::enums::StatusTab;
 use crate::state::{App, Pane, Screen, ViewportMode};
+use crate::test_harness::key;
 use crate::test_harness::working_app;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
+use crossterm::event::KeyCode;
 
 /// A working app parked on the /status Status tab with an empty input box,
 /// the state the e key opens the editor from.

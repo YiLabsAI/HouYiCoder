@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+use crate::server::test_support::recv_frame;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_context::NotificationTopic;
@@ -37,10 +38,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).expect("send frame");
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.expect("frame arrives")).expect("frame decodes")
 }
 
 fn server_with_session(session: EngineSessionId) -> (Server, Arc<Runner>) {

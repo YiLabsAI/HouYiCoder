@@ -9,14 +9,11 @@ use crate::composition;
 use crate::input::InputMode;
 use crate::state::enums::StatusTab;
 use crate::state::{App, Pane, Screen};
+use crate::test_harness::key;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use houyicoder_protocol::frontend::tasks::{
     BackgroundTaskId, BackgroundTaskSnapshot, BackgroundTaskStatus,
 };
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 /// An app on the working screen with the transcript pane focused.
 fn working_app() -> App {

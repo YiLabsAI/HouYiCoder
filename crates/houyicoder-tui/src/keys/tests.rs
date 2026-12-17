@@ -30,9 +30,8 @@ use houyicoder_protocol::frontend::skills::SkillEntry;
 use houyicoder_protocol::llm::EffortLevel;
 use std::time::{Duration, Instant};
 
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
+use crate::test_harness::key;
+
 fn working_app() -> App {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;

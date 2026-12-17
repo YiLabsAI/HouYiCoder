@@ -10,7 +10,7 @@
 use super::super::*;
 use super::dispatch_response::dispatch_responses;
 use crate::composition::background_tasks::BackgroundTasks;
-use crate::composition::background_tasks::test_support::wait_until;
+use crate::server::test_support::wait_until;
 use houyicoder_api::background::{BackgroundCommandLauncher, CommandTail, DetachedCommand};
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::runner_config::RunnerConfig;

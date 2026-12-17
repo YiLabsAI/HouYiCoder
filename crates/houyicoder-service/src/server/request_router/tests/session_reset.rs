@@ -2,26 +2,12 @@
 //! reasoning sum, so a stale total cannot bleed into the next turn.
 
 use super::super::*;
+use crate::server::test_support::stub_runner;
 use futures::channel::mpsc;
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
-use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_core::agent::{Runner, ToolRegistry};
-use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::frontend::SessionId as FrontendSessionId;
-use houyicoder_provider::FakeProvider;
-use houyicoder_session::SessionStore;
 use std::sync::Arc;
-
-fn stub_runner() -> Arc<Runner> {
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    Arc::new(Runner::new(
-        store,
-        Arc::new(FakeProvider::text("x")),
-        ToolRegistry::new(),
-        RunnerConfig::default(),
-    ))
-}
 
 fn entry(session: SessionId, ts: u64, event: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {

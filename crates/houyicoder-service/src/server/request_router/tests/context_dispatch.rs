@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 use super::super::*;
+use crate::server::test_support::recv_frame;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_context::{
@@ -106,10 +107,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).unwrap();
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.unwrap()).expect("frame decodes")
 }
 
 #[tokio::test]

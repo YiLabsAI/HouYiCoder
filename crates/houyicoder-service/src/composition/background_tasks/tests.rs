@@ -1,7 +1,7 @@
 //! Tests for this module.
 
-use super::test_support::wait_until;
 use super::*;
+use crate::server::test_support::wait_until;
 use houyicoder_api::background::{BackgroundCommandLauncher, BackgroundOutputWait};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_context::NotificationTopic;

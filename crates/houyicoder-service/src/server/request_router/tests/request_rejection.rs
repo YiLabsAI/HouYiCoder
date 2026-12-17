@@ -5,6 +5,7 @@
 #![cfg(test)]
 
 use super::super::*;
+use crate::server::test_support::{recv_frame_within, stub_runner};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_api::sandbox::{SandboxSession, WorktreeFenceGuard};
@@ -15,7 +16,6 @@ use houyicoder_context::{
 };
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_core::agent::{DirectShellError, RunError, Runner, ToolRegistry};
-use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::{
     Decision, DefaultModeGate, ModeError, ModeGate, PermissionMode, Rule, Scope, StoreError,
     ToolRequest,
@@ -35,6 +35,7 @@ use houyicoder_session::SessionStore;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A gate that delegates everything but the mode cycle, which always refuses.
 /// The production gate never fails a cycle, so the dispatch error arm needs
@@ -163,16 +164,6 @@ impl ContextBackend for FailingCheckpoint {
     }
 }
 
-fn stub_runner() -> Arc<Runner> {
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    Arc::new(Runner::new(
-        store,
-        Arc::new(FakeProvider::text("x")),
-        ToolRegistry::new(),
-        RunnerConfig::default(),
-    ))
-}
-
 fn failing_checkpoint_runner() -> Arc<Runner> {
     let store = Arc::new(SessionStore::new(Box::new(FailingCheckpoint)));
     Arc::new(Runner::new(
@@ -191,10 +182,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
     tx.try_send(s).unwrap();
 }
 
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.unwrap()).expect("frame decodes")
-}
-
 /// Drive one request through a full serve loop and return the error reply.
 /// Every test here expects the dispatch to answer with a typed error on the
 /// request id, so the reply extraction is shared.
@@ -210,7 +197,7 @@ async fn error_reply(server: Server, request: FrontendRequest) -> ProtocolError 
         &mut client_tx,
         &ClientFrame::Request(RequestEnvelope::new(RequestId(1), request)),
     );
-    let err = match recv_frame(&mut client_rx).await {
+    let err = match recv_frame_within(&mut client_rx, Duration::from_secs(5)).await {
         ServerFrame::Response(r) => match r.payload {
             ResponsePayload::Error(e) => e,
             other => panic!("expected Error, got {other:?}"),

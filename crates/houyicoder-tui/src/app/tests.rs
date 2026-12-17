@@ -17,8 +17,8 @@ use crate::selection::RecordingClipboard;
 use crate::session::{ConnectionStatus, EnqueueError, PollOutcome, SessionConnection};
 use crate::state::{Pane, Screen, Stage, ViewportMode};
 use crate::test_harness::{
-    FailedHandshakeTransport, dead_session_app, live_session, render_buffer, render_text,
-    wait_for_notification, wait_for_request,
+    FailedHandshakeTransport, ctrl_key, dead_session_app, key, live_session, render_buffer,
+    render_text, wait_for_notification, wait_for_request,
 };
 use crate::todo_view::{TodoStatus, TodoView};
 use crate::ui::selection::ClipboardWriter;
@@ -43,10 +43,6 @@ use std::time::Instant;
 /// comma, a space, then the run a reader would drag. U+4FEE U+590D U+FF0C
 /// occupy columns 0-5, so U+8DDF starts at column 7.
 const WIDE_DRAFT: &str = "\u{4fee}\u{590d}\u{ff0c} \u{8ddf} cc-bck \u{5bf9}\u{6bd4}";
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 fn working_app() -> App {
     let mut app = app();
@@ -352,10 +348,7 @@ fn test_slash_exit_quits() {
 #[test]
 fn test_ctrl_c_idle_noop() {
     let mut app = working_app();
-    handle_key(
-        &mut app,
-        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-    );
+    handle_key(&mut app, ctrl_key('c'));
     assert!(
         !app.ui.quit,
         "ctrl+C idle must not quit (interrupt, not exit)"
@@ -369,10 +362,7 @@ fn test_ctrl_c_idle_noop() {
 fn test_ctrl_c_cancels_shell() {
     let (mut app, _events) = live_session();
     app.sessions.current.shell.begin(RequestId(1));
-    handle_key(
-        &mut app,
-        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-    );
+    handle_key(&mut app, ctrl_key('c'));
     assert!(
         app.sessions.current.shell.is_cancelling(),
         "the running command is asked to stop"
@@ -382,7 +372,7 @@ fn test_ctrl_c_cancels_shell() {
 #[test]
 fn test_ctrl_d_twice_quits() {
     let mut app = working_app();
-    let d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+    let d = ctrl_key('d');
     handle_key(&mut app, d);
     assert!(!app.ui.quit, "a single ctrl+D must not quit");
     assert!(
@@ -1453,10 +1443,7 @@ fn test_chord_collapse_reanchors() {
     drop(render_text(&app, 80, 12));
     let top_before = app.active_scroll().top_offset();
     assert!(top_before > 0, "fixture taller than the viewport");
-    handle_key(
-        &mut app,
-        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
-    );
+    handle_key(&mut app, ctrl_key('o'));
     drop(render_text(&app, 80, 12));
     let first = app
         .ui
@@ -1587,10 +1574,7 @@ fn test_ctrl_c_unselected_noop() {
     });
     app.ui.clipboard = Arc::clone(&clipboard) as Arc<dyn crate::selection::ClipboardWriter>;
     app.ui.input.editor.set("draft content".to_string());
-    handle_key(
-        &mut app,
-        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-    );
+    handle_key(&mut app, ctrl_key('c'));
     let captured = clipboard.captured.lock().unwrap();
     assert!(
         captured.is_empty(),

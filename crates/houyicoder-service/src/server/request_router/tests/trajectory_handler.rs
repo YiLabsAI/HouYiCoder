@@ -1,6 +1,7 @@
 //! Router wiring tests: drive a FrontendRequest through the real Server and
 //! store, then assert the response.
 use super::super::*;
+use crate::server::test_support::stub_runner;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
@@ -24,19 +25,6 @@ use std::env::temp_dir;
 use std::fs::{read_to_string, remove_file};
 use std::process::id;
 use std::sync::Arc;
-
-fn stub_runner() -> Arc<Runner> {
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    Arc::new(Runner::new(
-        store,
-        Arc::new(FakeProvider::text("x")),
-        ToolRegistry::new(),
-        RunnerConfig {
-            model: "test".into(),
-            ..RunnerConfig::default()
-        },
-    ))
-}
 
 /// A runner whose provider delays before its first event, so a parent run
 /// stays in-flight long enough for the test to send a mid-run frame and the

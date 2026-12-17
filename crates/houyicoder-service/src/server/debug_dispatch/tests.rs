@@ -5,12 +5,10 @@
 
 use super::super::*;
 use crate::diagnostics;
+use crate::server::test_support::{recv_frame, stub_runner};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use houyicoder_context::SessionId;
-use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_core::agent::{Runner, ToolRegistry};
-use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::envelope::{
     ClientFrame, RequestEnvelope, RequestId, ResponsePayload, ServerFrame,
@@ -20,19 +18,7 @@ use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::FrontendRequest;
 use houyicoder_protocol::frontend::debug::DebugLevel;
 use houyicoder_protocol::handshake::Hello;
-use houyicoder_provider::FakeProvider;
-use houyicoder_session::SessionStore;
 use std::sync::Arc;
-
-fn stub_runner() -> Arc<Runner> {
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    Arc::new(Runner::new(
-        store,
-        Arc::new(FakeProvider::text("x")),
-        ToolRegistry::new(),
-        RunnerConfig::default(),
-    ))
-}
 
 fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
     let mut s = encode(frame).unwrap();
@@ -40,10 +26,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).unwrap();
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.unwrap()).expect("frame decodes")
 }
 
 /// A /debug request against a server with no sink installed replies with an

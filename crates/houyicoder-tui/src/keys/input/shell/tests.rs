@@ -5,13 +5,9 @@ use super::super::handle_input;
 use crate::composition;
 use crate::input::InputMode;
 use crate::state::{App, Screen};
-use crate::test_harness::{live_session, wait_for_request};
+use crate::test_harness::{key, live_session, wait_for_request};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use houyicoder_protocol::frontend::FrontendRequest;
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 /// An app on the working screen with the transcript pane focused.
 fn working_app() -> App {

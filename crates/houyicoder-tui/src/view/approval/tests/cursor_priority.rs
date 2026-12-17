@@ -5,7 +5,8 @@
 //! per-tool configured default would sit between sticky and YOLO, but no
 //! config schema exists for it yet.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 
 use crate::composition;
 use crate::keys::handle_working;
@@ -15,10 +16,6 @@ use crate::state::Screen;
 use houyicoder_protocol::acp_wire::PermissionOptionKind;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::permission::PermissionMode;
-
-fn key(c: KeyCode) -> KeyEvent {
-    KeyEvent::new(c, KeyModifiers::NONE)
-}
 
 fn approval_at(tool: &str, selected: usize) -> Approval {
     Approval {

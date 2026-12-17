@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use std::io::Error;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_async::PFut;
 use houyicoder_client::{Client, InProcTransport, Transport};
@@ -39,9 +40,10 @@ use crate::agent_message::{ConnectionEvent, SessionMessage};
 use crate::app::apply_selection_overlay;
 use crate::composition::app as composition_app;
 use crate::composition::{FrontendStartup, SessionHandoff, build_app, shared_runtime};
+use crate::keys::handle_working;
 use crate::records::TranscriptLine;
 use crate::session::SessionConnection;
-use crate::state::{App, Screen};
+use crate::state::{App, Pane, Screen};
 use crate::transcript::rows::NamedRows;
 use crate::transcript::snapshot::{
     ReadError, ScanProgress, SnapshotLoad, TranscriptSnapshot, WindowLoad,
@@ -661,4 +663,53 @@ fn test_harness_stops_driver() {
             TransportEvent::Frame(_) => {}
         }
     }
+}
+
+/// A key press with no modifiers.
+pub(crate) fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// A character key press with no modifiers.
+pub(crate) fn char_key(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+}
+
+/// A character key press holding Control.
+pub(crate) fn ctrl_key(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+/// Drive the two-level navigation grammar every list pane shares: Down and
+/// Up move the list cursor, Enter opens the detail with its scroll hints,
+/// Esc steps back to the list, and a second Esc closes the pane and clears
+/// its rows.
+pub(crate) fn assert_pane_navigation_grammar(
+    app: &mut App,
+    cursor: impl Fn(&App) -> usize,
+    level: impl Fn(&App) -> usize,
+    cleared: impl Fn(&App) -> bool,
+    detail_hint: &str,
+) {
+    handle_working(app, key(KeyCode::Down));
+    assert_eq!(cursor(app), 1, "Down moves the cursor");
+    handle_working(app, key(KeyCode::Up));
+    assert_eq!(cursor(app), 0, "Up moves it back");
+    handle_working(app, key(KeyCode::Enter));
+    assert_eq!(level(app), 1, "Enter opens the detail");
+    let out = render_text(app, 80, 24);
+    assert!(out.contains(detail_hint), "the detail's hints show: {out}");
+    handle_working(app, key(KeyCode::Esc));
+    assert_eq!(level(app), 0, "Esc returns to the list");
+    assert!(
+        !cleared(app),
+        "the first Esc keeps the pane open with its rows"
+    );
+    handle_working(app, key(KeyCode::Esc));
+    assert_eq!(
+        app.ui.navigation.pane,
+        Pane::Transcript,
+        "a second Esc closes the pane"
+    );
+    assert!(cleared(app), "closing resets the state");
 }

@@ -7,8 +7,9 @@ use crate::composition::app;
 use crate::keys::handle_working;
 use crate::state::Pane;
 use crate::test_harness::dump_buffer;
+use crate::test_harness::key;
 use crate::view::working;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use std::cell::Cell;
@@ -96,10 +97,6 @@ fn record_app() -> App {
         detail: detail_of_all(vec![record]),
     }));
     app
-}
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
 }
 
 /// Press a key the way the loop does: the frame drawn before it is what the

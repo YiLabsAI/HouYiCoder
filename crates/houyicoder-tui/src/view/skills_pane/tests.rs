@@ -1,6 +1,6 @@
 //! Skills pane rendering tests.
 
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::KeyCode;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::skills::{SkillEntry, SkillUsage};
 
@@ -8,16 +8,12 @@ use crate::composition;
 use crate::keys::handle_working;
 use crate::state::App;
 use crate::state::{Pane, Screen};
+use crate::test_harness::key;
 use crate::test_harness::render_text;
-use crossterm::event::KeyEvent;
 use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
 
 fn render(app: &App, w: u16, h: u16) -> String {
     render_text(app, w, h)
-}
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
 }
 
 /// The list groups through the shared vocabulary, and an origin the

@@ -6,7 +6,8 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::test_harness::key;
+use crossterm::event::KeyCode;
 
 use super::handle;
 use crate::state::{App, Pane, TrajectoryDrill, TrajectoryTurnKey};
@@ -16,10 +17,6 @@ use crate::view::trajectory_pane::{
     RecordOutcome, SessionTiming, TrajectoryDetailState, TrajectoryDetailView, TrajectoryLog,
     TrajectoryRecord, TrajectoryRecordKind, TrajectoryRow, TrajectoryTurn, TrajectoryView,
 };
-
-fn key(code: KeyCode) -> KeyEvent {
-    KeyEvent::new(code, KeyModifiers::NONE)
-}
 
 /// What the pane asked the log to read: which paging intents fired, so a test
 /// proves a page key at the end of the window widened it in the right

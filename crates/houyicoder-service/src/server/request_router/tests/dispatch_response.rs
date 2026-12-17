@@ -7,6 +7,7 @@
 
 use super::super::*;
 use crate::composition::SkillRegistryImpl;
+use crate::server::test_support::recv_frame;
 use crate::server::tests::NoticeLog;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -244,10 +245,6 @@ fn send_line(tx: &mut mpsc::Sender<String>, frame: &impl serde::Serialize) {
         s.push('\n');
     }
     tx.try_send(s).unwrap();
-}
-
-async fn recv_frame(rx: &mut mpsc::Receiver<String>) -> ServerFrame {
-    serde_json::from_str(&rx.next().await.unwrap()).expect("frame decodes")
 }
 
 /// Drive one connection: send every request in order, then collect the
