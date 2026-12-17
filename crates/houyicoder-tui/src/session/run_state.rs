@@ -35,10 +35,39 @@ pub struct RunProgress {
     /// The per-call tool runtime: which calls are running and the bash
     /// ticker with the revision the slot cache keys on.
     pub(crate) tools: ToolRuntime,
-    /// Tokens the transcript held before an automatic compaction began, while
-    /// one is in progress. The spinner reads this to show compaction progress
-    /// instead of a stalled run, and clears it when compaction ends.
-    pub(crate) compacting_tokens: Option<u64>,
+    /// The compaction in progress, if any: when it started and the tokens the
+    /// transcript held before it began. The spinner reads this to show the
+    /// compaction's own elapsed time instead of the whole run's, and clears it
+    /// when compaction ends.
+    pub(crate) compacting: Option<CompactingState>,
+}
+
+/// One in-progress compaction: its own start time and the token count the
+/// transcript held before it began.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CompactingState {
+    /// When the compaction started.
+    pub(crate) started_at: Instant,
+    /// Tokens the transcript held before this compaction began.
+    pub(crate) pre_tokens: u64,
+}
+
+impl RunProgress {
+    /// Record a compaction frame. A repeated active frame keeps the original
+    /// start time so the compaction clock never resets mid-way; an inactive
+    /// frame clears the state.
+    pub(crate) fn note_compacting(&mut self, active: bool, pre_tokens: u64) {
+        if active {
+            if self.compacting.is_none() {
+                self.compacting = Some(CompactingState {
+                    started_at: Instant::now(),
+                    pre_tokens,
+                });
+            }
+        } else {
+            self.compacting = None;
+        }
+    }
 }
 
 impl RunProgress {

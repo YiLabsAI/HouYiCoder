@@ -154,6 +154,34 @@ fn test_expanded_row_names_collapse() {
     );
 }
 
+/// The delegation head leads with the standard result gutter slot, two spaces,
+/// the detected gutter glyph, and two spaces, so the summary lines up with
+/// every other child row.
+#[test]
+fn test_head_uses_result_gutter() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    app.sessions.current.transcript = vec![TranscriptLine::Subagent {
+        child_sid: "child-1".into(),
+        subagent_type: "verify".into(),
+        summary: "run the gate".into(),
+        prompt: "do the work".into(),
+        folded_transcript: Vec::new(),
+        color: None,
+    }]
+    .into();
+    let out = render_text(&app, 80, 24);
+    let head = out
+        .lines()
+        .find(|line| line.contains("run the gate"))
+        .unwrap_or_else(|| panic!("no delegation head:\n{out}"));
+    let expected = format!("  {}  verify: ", detect_glyph_set().result_gutter());
+    assert!(
+        head.starts_with(&expected),
+        "the head opens with the result gutter slot {expected:?}: {head:?}"
+    );
+}
+
 /// A summary in a wide-glyph script takes two columns per character. A fit
 /// that counts characters rather than display columns therefore undercounts by
 /// half, and on a CJK summary the chord is pushed off the right edge again --
@@ -215,7 +243,7 @@ fn test_nested_row_full_width() {
         color: None,
     }]
     .into();
-    let out = render_text(&app, 51, 24);
+    let out = render_text(&app, 54, 24);
     let row = |kind: &str| -> String {
         out.lines()
             .find(|line| line.contains(kind))

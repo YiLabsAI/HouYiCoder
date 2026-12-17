@@ -503,11 +503,18 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
     /// Record the compaction boundary: the event's own row, naming the
     /// statistics the checkpoint reported. The checkpoint id becomes the row's
     /// fold identity, so two compactions in one session fold separately.
-    fn push_compaction_boundary(&mut self, key: String, stats: String, id: RowId) {
+    fn push_compaction_boundary(
+        &mut self,
+        key: String,
+        stats: String,
+        duration_ms: Option<u64>,
+        id: RowId,
+    ) {
         self.open_compactions.push(self.out.len());
         self.out.push(TranscriptLine::Compaction {
             key,
             stats,
+            duration_ms,
             summary: String::new(),
         });
         self.ids.push(id);
@@ -532,6 +539,7 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
         self.out.push(TranscriptLine::Compaction {
             key: String::new(),
             stats: String::new(),
+            duration_ms: None,
             summary,
         });
         self.ids.push(id);
@@ -551,6 +559,7 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
                     self.ids.pop();
                 }
                 let stats = boundary_stats(&n.params);
+                let duration_ms = n.params.get("durationMs").and_then(|v| v.as_u64());
                 // The checkpoint id is the row's fold identity: two
                 // compactions in one session are two blocks, and a shared
                 // constant key would open and close both at once.
@@ -560,7 +569,7 @@ impl<'a, F: AsRef<TranscriptFrame>> LineBuilder<'a, F> {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string();
-                self.push_compaction_boundary(key, stats, id);
+                self.push_compaction_boundary(key, stats, duration_ms, id);
             }
             AcpxMethod::ContextSummary => {
                 let text = n

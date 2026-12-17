@@ -11,14 +11,21 @@ pub(super) fn map(kind: &SessionEvent) -> Option<AcpxNotification> {
             checkpoint,
             pre_tokens,
             post_tokens,
-        } => Some(AcpxNotification::new(
-            AcpxMethod::ContextCompactionBoundary,
-            serde_json::json!({
+            duration_ms,
+        } => {
+            let mut params = serde_json::json!({
                 "checkpoint": checkpoint.to_string(),
                 "preTokens": pre_tokens,
                 "postTokens": post_tokens,
-            }),
-        )),
+            });
+            if let Some(ms) = duration_ms {
+                params["durationMs"] = (*ms).into();
+            }
+            Some(AcpxNotification::new(
+                AcpxMethod::ContextCompactionBoundary,
+                params,
+            ))
+        }
         SessionEvent::Summary { text } => Some(AcpxNotification::new(
             AcpxMethod::ContextSummary,
             serde_json::json!({ "text": text }),

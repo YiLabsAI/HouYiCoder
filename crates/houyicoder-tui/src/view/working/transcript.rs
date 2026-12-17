@@ -173,7 +173,7 @@ pub(crate) fn compute_spinner_params(app: &App) -> (Duration, f32, bool) {
     let tool_active = prog.is_some_and(|p| p.tools.any_running());
     let reasoning_active = prog.is_some_and(|p| p.live_block == LiveBlock::Thinking);
     let last_delta = prog.and_then(|p| p.last_delta_at);
-    let compacting = prog.is_some_and(|p| p.compacting_tokens.is_some());
+    let compacting = prog.is_some_and(|p| p.compacting.is_some());
     let spin_intensity = spinner_intensity(tool_active, compacting, reasoning_active, last_delta);
     (spin_elapsed, spin_intensity, tool_active)
 }
@@ -208,6 +208,7 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
     };
     let user_bg = Style::new().bg(Color::Indexed(238));
     let dim = Style::new().fg(Color::DarkGray);
+    let band_width = inner.width;
     let keys = app.ui.frame.keys.borrow();
     let exp_grp = keys.expanded_group();
     let (spin_elapsed, spin_intensity, tool_active) = compute_spinner_params(app);
@@ -240,7 +241,7 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
             // as a plain pre-rendered line, so search highlighting and the
             // expanded-block background apply to it exactly as before.
             let pre = resolve_pre(&app.ui.renderer.lines, pre);
-            match pre {
+            let mut line = match pre {
                 Some(line) => {
                     let base = if q.is_empty() {
                         line
@@ -284,7 +285,11 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
                         }
                     }
                 },
+            };
+            if in_expanded {
+                pad_expanded_band(&mut line, band_width, user_bg);
             }
+            line
         })
         .collect();
     f.render_widget(
@@ -485,10 +490,11 @@ pub(crate) fn push_line_rows(
     if let TranscriptLine::Compaction {
         key,
         stats,
+        duration_ms,
         summary,
     } = line
     {
-        push_compaction_rows(key, stats, summary, width, app, sink);
+        push_compaction_rows(key, stats, *duration_ms, summary, width, app, sink);
         return true;
     }
     if let TranscriptLine::Agent(text) = line {
@@ -648,6 +654,26 @@ pub(crate) fn user_row(row: &str, query: &str, current: bool, width: u16) -> Lin
             .push(Span::styled(" ", Style::default().bg(Color::Reset)));
     }
     line
+}
+
+/// Extend one expanded block row into a full-width band while leaving the
+/// rightmost column at the default background, the same edge rule a user
+/// message row follows. The band colors only open space past the text, so the
+/// row's copyable text stays as written.
+fn pad_expanded_band(line: &mut Line<'static>, width: u16, band: Style) {
+    if width <= 1 {
+        return;
+    }
+    let used = line.width();
+    let band_cols = usize::from(width - 1);
+    if used < band_cols {
+        line.spans
+            .push(Span::styled(" ".repeat(band_cols - used), band));
+    }
+    if used < usize::from(width) {
+        line.spans
+            .push(Span::styled(" ", Style::default().bg(Color::Reset)));
+    }
 }
 
 /// Refresh writable cells on rows containing wide glyphs.

@@ -561,16 +561,28 @@ impl App {
         let Some(key) = key else {
             return false;
         };
-        let header = self.block_header_row(&key);
+        self.close_block_reanchoring(&key);
+        self.ui.selection.transcript.clear();
+        true
+    }
+
+    /// Close the open block a group key names and bring its head row back to
+    /// the viewport top when the body had scrolled the head above it. Both
+    /// the mouse click and the keyboard chord close through this one path so
+    /// the two gestures leave the viewport in the same place.
+    fn close_block_reanchoring(&mut self, key: &str) -> bool {
+        let header = self.block_header_row(key);
         let header_above = header
             .as_ref()
             .is_some_and(|id| self.row_above_viewport_top(id));
-        self.ui.transcript_view.close_block(&key);
-        if header_above && let Some(id) = header {
+        let closed = self.ui.transcript_view.close_block(key);
+        if closed
+            && header_above
+            && let Some(id) = header
+        {
             self.keep_row_at_top(id);
         }
-        self.ui.selection.transcript.clear();
-        true
+        closed
     }
 
     /// Toggle the bottom-most toggleable block among the visible rows, for
@@ -616,7 +628,7 @@ impl App {
             )
         };
         if let Some(key) = open_block {
-            return self.ui.transcript_view.close_block(&key);
+            return self.close_block_reanchoring(&key);
         }
         if let Some(key) = fold_key {
             if key == TODO_FOLD_KEY {

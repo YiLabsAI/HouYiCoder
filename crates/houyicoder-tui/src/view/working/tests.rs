@@ -1004,7 +1004,7 @@ fn test_subagent_head_dim() {
     let handle = buf
         .content()
         .iter()
-        .find(|c| c.symbol() == "\u{23bf}")
+        .find(|c| c.symbol() == detect_glyph_set().result_gutter())
         .expect("the delegation handle glyph renders");
     assert_eq!(
         handle.style().fg,
@@ -1092,7 +1092,7 @@ fn test_expanded_subagent_shaded() {
     let head_bg = |buf: &Buffer| {
         buf.content()
             .iter()
-            .find(|c| c.symbol() == "\u{23bf}")
+            .find(|c| c.symbol() == detect_glyph_set().result_gutter())
             .expect("the delegation handle glyph renders")
             .style()
             .bg

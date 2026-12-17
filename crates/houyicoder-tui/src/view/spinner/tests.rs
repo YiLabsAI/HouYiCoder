@@ -40,6 +40,25 @@ fn test_compacting_row_shows_progress() {
     );
 }
 
+/// Before the first full second a compaction row shows only the pre-compaction
+/// token count, never a misleading zero-second clock.
+#[test]
+fn test_compacting_first_second() {
+    let row = compacting_row("⠋", Duration::from_millis(400), 433_900, 80);
+    assert!(row.contains("Compacting…"), "verb: {row}");
+    assert!(row.contains("433.9k tokens"), "pre tokens: {row}");
+    assert!(!row.contains("0s"), "no zero-second clock: {row}");
+    assert!(!row.contains('·'), "no duration separator yet: {row}");
+}
+
+/// On a row under thirty columns the first second drops the token count the
+/// way a measured duration drops it, and the row keeps no empty parentheses.
+#[test]
+fn test_compacting_drops_tokens() {
+    let row = compacting_row("⠋", Duration::from_millis(400), 433_900, 25);
+    assert_eq!(row, "⠋ Compacting…");
+}
+
 /// Every spinner frame the detected grade can show is one display column
 /// wide under both the ordinary and the CJK width rules. A glyph that
 /// widened on either would push the verb text on every frame it appeared,

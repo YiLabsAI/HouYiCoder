@@ -57,6 +57,40 @@ fn test_compaction_one_row() {
     );
 }
 
+/// A boundary that carries the compaction's measured duration keeps it on the
+/// row; a boundary without one (an old log) leaves it absent.
+#[test]
+fn test_compaction_duration_carried() {
+    let timed = vec![TranscriptFrame::Acpx(AcpxNotification::new(
+        AcpxMethod::ContextCompactionBoundary,
+        serde_json::json!({
+            "checkpoint": "cp-timed",
+            "preTokens": 433900,
+            "postTokens": 21100,
+            "durationMs": 8000,
+        }),
+    ))];
+    let lines = transcript_from_frames(&timed, 0..timed.len(), false);
+    let TranscriptLine::Compaction {
+        stats, duration_ms, ..
+    } = &lines[0]
+    else {
+        panic!("one compaction row: {lines:?}");
+    };
+    assert!(stats.contains("433.9k -> 21.1k tokens"), "{stats}");
+    assert_eq!(*duration_ms, Some(8000), "the duration reaches the row");
+
+    let old = vec![TranscriptFrame::Acpx(AcpxNotification::new(
+        AcpxMethod::ContextCompactionBoundary,
+        serde_json::json!({ "checkpoint": "cp-old", "preTokens": 90000, "postTokens": 12000 }),
+    ))];
+    let lines = transcript_from_frames(&old, 0..old.len(), false);
+    let TranscriptLine::Compaction { duration_ms, .. } = &lines[0] else {
+        panic!("one compaction row: {lines:?}");
+    };
+    assert_eq!(*duration_ms, None, "an old boundary carries no duration");
+}
+
 /// ATTACK by counterexample: boundary, boundary, summary, summary. Two
 /// compactions in one window is rare but the wire permits it, and the join is
 /// by append order alone. The second summary must not land on the same row as

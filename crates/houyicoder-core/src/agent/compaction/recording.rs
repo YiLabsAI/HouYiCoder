@@ -34,6 +34,7 @@ pub(super) async fn record_compaction(
     manifest: &CheckpointManifest,
     pre_tokens: u64,
     post_tokens: u64,
+    duration_ms: u64,
 ) -> Result<RecordedCompaction, ContextError> {
     let folded_count = manifest
         .plan
@@ -58,6 +59,7 @@ pub(super) async fn record_compaction(
                     checkpoint: manifest.id,
                     pre_tokens,
                     post_tokens,
+                    duration_ms: Some(duration_ms),
                 },
             })
             .await?;

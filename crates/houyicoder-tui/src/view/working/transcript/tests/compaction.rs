@@ -2,9 +2,12 @@
 //! plus the model's whole digest pasted into the transcript.
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use ratatui::style::Color;
+use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::records::compaction_row_text;
+use crate::test_harness::render_buffer;
 use crate::ui::toggle_hint::ToggleHint;
 
 /// Collapsed, a compaction is one dim line naming the event and the chord that
@@ -16,6 +19,7 @@ fn test_compaction_collapsed() {
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: "cp-1".into(),
         stats: "754 turns, 5885 events".into(),
+        duration_ms: None,
         summary: "the model wrote a long digest\nover several lines".into(),
     }]
     .into();
@@ -46,6 +50,7 @@ fn test_compaction_expanded() {
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: "cp-1".into(),
         stats: "754 turns".into(),
+        duration_ms: None,
         summary: "the model wrote a long digest".into(),
     }]
     .into();
@@ -69,6 +74,7 @@ fn test_compaction_no_stats() {
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: "cp-1".into(),
         stats: String::new(),
+        duration_ms: None,
         summary: String::new(),
     }]
     .into();
@@ -94,6 +100,7 @@ fn test_compaction_count_tracks_digest() {
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: "cp-1".into(),
         stats: "900 -> 120 tokens".into(),
+        duration_ms: None,
         summary: "one\n two\n three".into(),
     }]
     .into();
@@ -102,6 +109,7 @@ fn test_compaction_count_tracks_digest() {
     let line = TranscriptLine::Compaction {
         key: "cp-1".into(),
         stats: "900 -> 120 tokens".into(),
+        duration_ms: None,
         summary: "one\n two\n three".into(),
     };
     let collapsed = app.line_display_rows(&line);
@@ -127,6 +135,7 @@ fn test_compaction_digest_capped() {
     let line = TranscriptLine::Compaction {
         key: "cp-cap".into(),
         stats: "900 -> 120 tokens".into(),
+        duration_ms: None,
         summary: long_summary,
     };
     app.sessions.current.transcript = vec![line.clone()].into();
@@ -164,11 +173,13 @@ fn test_digests_stay_apart() {
         TranscriptLine::Compaction {
             key: "cp-1".into(),
             stats: "first".into(),
+            duration_ms: None,
             summary: "digest one".into(),
         },
         TranscriptLine::Compaction {
             key: "cp-2".into(),
             stats: "second".into(),
+            duration_ms: None,
             summary: "digest two".into(),
         },
     ]
@@ -189,6 +200,7 @@ fn test_orphan_no_chord() {
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: String::new(),
         stats: String::new(),
+        duration_ms: None,
         summary: "an orphan digest".into(),
     }]
     .into();
@@ -213,6 +225,7 @@ fn test_verbose_count_matches_render() {
     let line = TranscriptLine::Compaction {
         key: "cp-1".into(),
         stats: "900 -> 120".into(),
+        duration_ms: None,
         summary: "one\n two\n three".into(),
     };
     app.sessions.current.transcript = vec![line.clone()].into();
@@ -230,7 +243,7 @@ fn test_verbose_count_matches_render() {
 #[test]
 fn test_compaction_label_shape() {
     let marker = detect_glyph_set().notice_marker();
-    let row = compaction_row_text("754 turns, 5885 events", Some(ToggleHint::Expand));
+    let row = compaction_row_text("754 turns, 5885 events", None, Some(ToggleHint::Expand));
     assert_eq!(
         row,
         format!(
@@ -238,7 +251,7 @@ fn test_compaction_label_shape() {
             detect_glyph_set().expand_mark()
         )
     );
-    let bare = compaction_row_text("", Some(ToggleHint::Expand));
+    let bare = compaction_row_text("", None, Some(ToggleHint::Expand));
     assert_eq!(
         bare,
         format!(
@@ -246,8 +259,107 @@ fn test_compaction_label_shape() {
             detect_glyph_set().expand_mark()
         )
     );
-    let unfolded = compaction_row_text("754 turns", None);
+    let unfolded = compaction_row_text("754 turns", None, None);
     assert_eq!(unfolded, format!("{marker} Context compacted (754 turns)"));
+}
+
+/// A boundary that reported its duration names the time next to the
+/// statistics; one without keeps the original wording so old logs read the
+/// same.
+#[test]
+fn test_compaction_duration_label() {
+    let marker = detect_glyph_set().notice_marker();
+    let timed = compaction_row_text("433.9k -> 21.1k tokens", Some(8000), None);
+    assert_eq!(
+        timed,
+        format!("{marker} Context compacted in 8s (433.9k -> 21.1k tokens)")
+    );
+    let bare = compaction_row_text("", Some(500), None);
+    assert_eq!(bare, format!("{marker} Context compacted in 500ms"));
+    let old = compaction_row_text("754 turns", None, None);
+    assert_eq!(old, format!("{marker} Context compacted (754 turns)"));
+}
+
+/// A boundary that arrives with a duration renders the elapsed time in the
+/// expanded head row too, not only in the search fallback.
+#[test]
+fn test_compaction_duration_render() {
+    let mut app = working_app();
+    app.sessions.current.transcript = vec![TranscriptLine::Compaction {
+        key: "cp-1".into(),
+        stats: "433.9k -> 21.1k tokens".into(),
+        duration_ms: Some(8000),
+        summary: "digest".into(),
+    }]
+    .into();
+    let out = render_text(&app, 100, 30);
+    assert!(
+        out.contains("Context compacted in 8s (433.9k -> 21.1k tokens)"),
+        "the duration leads the row: {out}"
+    );
+}
+
+/// An expanded compaction digest row joins the full-width gray band: its text
+/// keeps the terminal's normal foreground instead of the collapsed dim gray,
+/// the band fills the row, and the rightmost column stays at the default
+/// background like a user message band.
+#[test]
+fn test_expanded_compaction_band() {
+    let shade = Color::Indexed(238);
+    let mut app = working_app();
+    app.sessions.current.transcript = vec![TranscriptLine::Compaction {
+        key: "cp-band".into(),
+        stats: "433.9k -> 21.1k tokens".into(),
+        duration_ms: Some(8000),
+        summary: "digest alpha\nsecond line".into(),
+    }]
+    .into();
+    app.ui.transcript_view.toggle_fold("cp-band".into());
+    let buf = render_buffer(&app, 60, 20);
+    let area = app.ui.frame.layout.transcript_rect.get();
+    let digest_y = (area.y..area.y + area.height)
+        .find(|y| {
+            (area.x..area.x + area.width)
+                .map(|x| {
+                    buf.cell((x, *y))
+                        .map_or(String::new(), |c| c.symbol().to_string())
+                })
+                .collect::<String>()
+                .contains("digest alpha")
+        })
+        .expect("the digest row renders");
+    let text_x = (area.x..area.x + area.width)
+        .find(|x| buf.cell((*x, digest_y)).is_some_and(|c| c.symbol() == "d"))
+        .expect("the digest text cell");
+    assert_ne!(
+        buf.cell((text_x, digest_y)).expect("text cell").style().fg,
+        Some(Color::DarkGray),
+        "expanded digest text is not the collapsed dim gray"
+    );
+    let gaps: Vec<u16> = (area.x..area.x + area.width - 1)
+        .filter(|x| {
+            let continuation = *x > area.x
+                && buf
+                    .cell((*x - 1, digest_y))
+                    .is_some_and(|c| UnicodeWidthStr::width(c.symbol()) > 1);
+            !continuation
+                && buf
+                    .cell((*x, digest_y))
+                    .is_none_or(|c| c.style().bg != Some(shade))
+        })
+        .collect();
+    assert!(
+        gaps.is_empty(),
+        "the expanded band has gaps at columns {gaps:?}"
+    );
+    let tail = buf
+        .cell((area.x + area.width - 1, digest_y))
+        .expect("band tail");
+    assert_eq!(
+        tail.style().bg,
+        Some(Color::Reset),
+        "the rightmost column stays at the default background"
+    );
 }
 
 /// A compaction with no fold key draws without the chord hint and keeps its
@@ -258,6 +370,7 @@ fn test_compaction_empty_key() {
     app.sessions.current.transcript = vec![TranscriptLine::Compaction {
         key: String::new(),
         stats: "754 turns".into(),
+        duration_ms: None,
         summary: "digest".into(),
     }]
     .into();

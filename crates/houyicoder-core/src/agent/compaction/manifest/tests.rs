@@ -402,6 +402,7 @@ fn test_estimate_counts_each_kind() {
                 checkpoint: CheckpointId::new(),
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             }),
             &tokenizer
         ),

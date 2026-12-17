@@ -20,7 +20,7 @@ pub use summarization::LlmSummarizer;
 use std::collections::HashSet;
 use std::pin::pin;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::select;
 use tokio::time::interval;
@@ -217,6 +217,7 @@ impl Runner {
         manifest: &CheckpointManifest,
         pre_compact_tokens: u64,
         post_compact_tokens: u64,
+        duration_ms: u64,
     ) -> Result<recording::RecordedCompaction, RunError> {
         match record_compaction(
             &*self.store,
@@ -224,6 +225,7 @@ impl Runner {
             manifest,
             pre_compact_tokens,
             post_compact_tokens,
+            duration_ms,
         )
         .await
         {
@@ -266,6 +268,7 @@ impl Runner {
             });
         }
 
+        let compaction_started = Instant::now();
         let _compacting = self.announce_compacting(pre_compact_tokens);
         // Hooks may steer summarization but cannot block overflow recovery.
         let custom_instructions = self
@@ -309,6 +312,7 @@ impl Runner {
                 &manifest,
                 pre_compact_tokens,
                 post_compact_tokens,
+                elapsed_ms(compaction_started),
             )
             .await?;
         // The summarize pass calls an endpoint outside the turn loop. Its
@@ -470,6 +474,10 @@ impl Runner {
             .await;
         let _verdict = combine_verdicts(outcomes.into_iter().map(|o| o.result));
     }
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn folded_event_count(manifest: &CheckpointManifest) -> usize {

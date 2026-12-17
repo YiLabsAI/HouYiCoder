@@ -324,13 +324,16 @@ pub enum SessionEvent {
     /// The token counts bracket the fold: what the selected transcript
     /// measured before it and what it measures after, so a reader can see how
     /// much the compaction actually reclaimed. Old logs carry neither and
-    /// deserialize to zero.
+    /// deserialize to zero. The duration is how long the compaction ran; old
+    /// logs carry none and the field is omitted when serialising.
     CompactionBoundary {
         checkpoint: CheckpointId,
         #[serde(default)]
         pre_tokens: u64,
         #[serde(default)]
         post_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
     /// A compaction summary of the Summarized events (raw events stay in log).
     Summary {

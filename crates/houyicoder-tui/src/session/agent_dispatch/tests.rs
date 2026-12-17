@@ -196,6 +196,46 @@ fn test_open_pane_keeps_notice() {
 
 mod subagent_fetch;
 
+/// Compaction frames stamp the compaction's own start once and clear it when
+/// compaction ends; a repeated active frame keeps the first timestamp.
+#[test]
+fn test_compacting_state_clock() {
+    let (mut app, _events) = live_session();
+    app.start_run_for_test(0);
+    app.handle_agent_message(SessionMessage::Event(ServerEvent::Compacting {
+        active: true,
+        pre_tokens: 433_900,
+    }));
+    let first = app
+        .run_progress()
+        .expect("active run")
+        .compacting
+        .expect("compaction recorded");
+    assert_eq!(first.pre_tokens, 433_900);
+    app.handle_agent_message(SessionMessage::Event(ServerEvent::Compacting {
+        active: true,
+        pre_tokens: 1,
+    }));
+    let repeated = app
+        .run_progress()
+        .expect("active run")
+        .compacting
+        .expect("still compacting");
+    assert_eq!(
+        repeated.started_at, first.started_at,
+        "a repeated active frame keeps the original start"
+    );
+    assert_eq!(repeated.pre_tokens, 433_900);
+    app.handle_agent_message(SessionMessage::Event(ServerEvent::Compacting {
+        active: false,
+        pre_tokens: 0,
+    }));
+    assert!(
+        app.run_progress().expect("active run").compacting.is_none(),
+        "an inactive frame clears the compaction state"
+    );
+}
+
 /// A tool call's arguments stream for as long as the model takes to write
 /// them, which for a large file is many seconds. Each fragment must refresh
 /// the stall clock and count toward the token estimate; without that the row

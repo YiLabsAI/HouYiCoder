@@ -90,6 +90,39 @@ fn test_result_follows_call() {
     );
 }
 
+/// A delegation head sits directly beneath the call row above it, with no
+/// blank spacer, and opens with the standard result gutter slot.
+#[test]
+fn test_delegation_follows_call() {
+    let app = working_app();
+    let mut sink = RowSet::default();
+    assert!(push_line_rows(
+        &bash_call("delegate task"),
+        None,
+        60,
+        &app,
+        &mut sink
+    ));
+    let call_rows = sink.len();
+    let delegation = TranscriptLine::Subagent {
+        child_sid: "c1".into(),
+        subagent_type: "explore".into(),
+        summary: "found auth".into(),
+        prompt: String::new(),
+        folded_transcript: Vec::new(),
+        color: None,
+    };
+    assert!(push_line_rows(&delegation, None, 60, &app, &mut sink));
+    let rows = sink.rows();
+    assert!(
+        rows[call_rows]
+            .1
+            .starts_with(&format!("  {}  ", detect_glyph_set().result_gutter())),
+        "the delegation row comes right after the call row: {:?}",
+        rows.iter().map(|row| row.1.as_str()).collect::<Vec<_>>()
+    );
+}
+
 /// The interrupt notice ends the turn it stopped, so it sits directly against
 /// the message above instead of opening a block of its own.
 #[test]

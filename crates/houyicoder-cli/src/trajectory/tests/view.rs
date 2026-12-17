@@ -1186,6 +1186,7 @@ fn test_compaction_boundary_attached() {
                 checkpoint: ck,
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1268,6 +1269,7 @@ fn test_two_boundaries_kept() {
                 checkpoint: ck,
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1766,6 +1768,7 @@ fn test_join_keeps_boundaries() {
                 checkpoint: ck,
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1835,6 +1838,7 @@ fn test_join_survives_empty_page() {
                 checkpoint: ck,
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
     ];
@@ -1846,6 +1850,7 @@ fn test_join_survives_empty_page() {
             checkpoint: second_ck,
             pre_tokens: 0,
             post_tokens: 0,
+            duration_ms: None,
         },
     )];
     let newer = [ev(200, SessionEvent::UserInput { text: "t2".into() })];

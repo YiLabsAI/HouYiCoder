@@ -960,7 +960,7 @@ fn test_notice_walk_matches_render() {
             folded_transcript: Vec::new(),
             color: None,
         });
-    let _out = render_text(&app, 24, 40);
+    let _out = render_text(&app, 40, 40);
     let head_row = app
         .ui
         .frame

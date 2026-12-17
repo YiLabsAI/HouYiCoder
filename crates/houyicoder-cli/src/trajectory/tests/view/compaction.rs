@@ -30,6 +30,7 @@ fn test_step_compaction_attributed() {
                 checkpoint,
                 pre_tokens,
                 post_tokens,
+                duration_ms: None,
             },
         )
     };
@@ -196,6 +197,7 @@ fn test_compaction_states_checkpoint() {
                 checkpoint: ck1,
                 pre_tokens: 408_300,
                 post_tokens: 3_100,
+                duration_ms: None,
             },
         ),
         ev(
@@ -217,6 +219,7 @@ fn test_compaction_states_checkpoint() {
                 checkpoint: ck2,
                 pre_tokens: 415_200,
                 post_tokens: 3_300,
+                duration_ms: None,
             },
         ),
         ev(
@@ -301,6 +304,7 @@ fn test_manual_compaction_unnumbered() {
             checkpoint,
             pre_tokens: 300_000,
             post_tokens: 9_000,
+            duration_ms: None,
         },
     );
     let events = vec![
@@ -371,6 +375,7 @@ fn test_compaction_unknown_bracket() {
                 checkpoint,
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
         ev(
@@ -412,6 +417,7 @@ fn test_adjacent_compactions_merge() {
                 checkpoint,
                 pre_tokens: pre,
                 post_tokens: post,
+                duration_ms: None,
             },
         )
     };
@@ -508,6 +514,7 @@ fn test_append_merges_manual_compactions() {
                 checkpoint: ck1,
                 pre_tokens: 300_000,
                 post_tokens: 9_000,
+                duration_ms: None,
             },
         ),
         ev(
@@ -524,6 +531,7 @@ fn test_append_merges_manual_compactions() {
                 checkpoint: ck2,
                 pre_tokens: 310_000,
                 post_tokens: 8_000,
+                duration_ms: None,
             },
         ),
         ev(
@@ -590,6 +598,7 @@ fn test_split_compactions_stay_apart() {
                 checkpoint,
                 pre_tokens: pre,
                 post_tokens: post,
+                duration_ms: None,
             },
         )
     };
@@ -678,6 +687,7 @@ fn test_compaction_row_spans_pass() {
                 checkpoint: CheckpointId::new(),
                 pre_tokens: 402_285,
                 post_tokens: 8_902,
+                duration_ms: None,
             },
         ),
         ev(

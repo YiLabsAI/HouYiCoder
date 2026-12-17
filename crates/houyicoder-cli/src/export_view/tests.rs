@@ -155,6 +155,7 @@ fn test_export_collects_checkpoints() {
                 checkpoint: CheckpointId::new(),
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
         ev(

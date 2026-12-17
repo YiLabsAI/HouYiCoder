@@ -1431,6 +1431,48 @@ fn test_exit_target_on_signal() {
     );
 }
 
+/// A keyboard collapse of an expanded block whose head sits above the
+/// viewport brings that head back to the viewport top, the same place a
+/// mouse click on the block leaves it.
+#[test]
+fn test_chord_collapse_reanchors() {
+    let mut app = working_app();
+    let summary = (0..40)
+        .map(|i| format!("digest line {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.sessions.current.transcript = vec![TranscriptLine::Compaction {
+        key: "cp-anchor".into(),
+        stats: "900 -> 120 tokens".into(),
+        duration_ms: None,
+        summary,
+    }]
+    .into();
+    app.ui.transcript_view.toggle_fold("cp-anchor".into());
+    app.bump_transcript_version();
+    drop(render_text(&app, 80, 12));
+    let top_before = app.active_scroll().top_offset();
+    assert!(top_before > 0, "fixture taller than the viewport");
+    handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL),
+    );
+    drop(render_text(&app, 80, 12));
+    let first = app
+        .ui
+        .frame
+        .layout
+        .last_transcript_rows
+        .borrow()
+        .first()
+        .map(|(_, text)| text.clone())
+        .expect("a visible row");
+    assert!(
+        first.contains("Context compacted"),
+        "the collapsed head returns to the viewport top, got {first:?}"
+    );
+}
+
 /// A click that opens the checklist must leave the chord able to close it.
 /// The click parks the selection anchor on the row it hit; if the chord then
 /// reads that anchor and finds a row the expanded list no longer offers, it

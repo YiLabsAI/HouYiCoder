@@ -233,6 +233,33 @@ fn test_recovered_ask_names_dir() {
     assert_eq!(always.scope, Some(ApprovalScope::Workspace));
 }
 
+/// A compaction boundary forwards its measured duration under durationMs when
+/// present; an old boundary without one omits the key.
+#[test]
+fn test_compaction_duration_payload() {
+    let timed = SessionEvent::CompactionBoundary {
+        checkpoint: Default::default(),
+        pre_tokens: 433_900,
+        post_tokens: 21_100,
+        duration_ms: Some(8000),
+    };
+    let notice = map_acpx_notification(&timed).expect("the boundary maps");
+    assert_eq!(notice.params["durationMs"], 8000);
+    assert_eq!(notice.params["preTokens"], 433_900);
+    let old = SessionEvent::CompactionBoundary {
+        checkpoint: Default::default(),
+        pre_tokens: 433_900,
+        post_tokens: 21_100,
+        duration_ms: None,
+    };
+    let notice = map_acpx_notification(&old).expect("the boundary is None");
+    assert!(
+        notice.params.get("durationMs").is_none(),
+        "an absent duration omits the key: {}",
+        notice.params
+    );
+}
+
 /// Every durable turn-event kind maps to a session update, an ACPX
 /// notification, or neither. Streaming deltas are transient runtime events;
 /// their durable mapping is the authoritative AssistantMessage at turn end.
@@ -279,6 +306,7 @@ fn test_every_kind_maps() {
                 checkpoint: Default::default(),
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
             false,
             true,

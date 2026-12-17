@@ -17,6 +17,44 @@ fn event(session: SessionId, id: EventId, kind: SessionEvent) -> SessionLogEntry
     }
 }
 
+/// A boundary with a duration serializes it; one without omits the key, and
+/// an old boundary line carrying no duration still deserializes.
+#[test]
+fn test_compaction_duration_serde() {
+    let timed = SessionEvent::CompactionBoundary {
+        checkpoint: CheckpointId::new(),
+        pre_tokens: 900,
+        post_tokens: 120,
+        duration_ms: Some(2500),
+    };
+    let value = serde_json::to_value(&timed).expect("serialize");
+    assert_eq!(value["duration_ms"], 2500);
+    let back: SessionEvent = serde_json::from_value(value).expect("round trip");
+    assert_eq!(back, timed);
+
+    let untimed = SessionEvent::CompactionBoundary {
+        checkpoint: CheckpointId::new(),
+        pre_tokens: 900,
+        post_tokens: 120,
+        duration_ms: None,
+    };
+    let value = serde_json::to_value(&untimed).expect("serialize");
+    assert!(
+        value.get("duration_ms").is_none(),
+        "no duration key when absent: {value}"
+    );
+    let mut old = serde_json::to_value(&untimed).expect("serialize");
+    old.as_object_mut().expect("object").remove("post_tokens");
+    let old: SessionEvent = serde_json::from_value(old).expect("old line reads");
+    assert!(matches!(
+        old,
+        SessionEvent::CompactionBoundary {
+            duration_ms: None,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn test_event_serde_round_trip() {
     let s = SessionId::new();
@@ -528,6 +566,7 @@ fn test_event_variants_round_trip() {
                 checkpoint: cp,
                 pre_tokens: 0,
                 post_tokens: 0,
+                duration_ms: None,
             },
         ),
         event(

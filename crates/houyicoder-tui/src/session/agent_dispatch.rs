@@ -205,7 +205,7 @@ impl App {
             }
             ServerEvent::Compacting { active, pre_tokens } => {
                 if let Some(p) = self.run_progress_mut() {
-                    p.compacting_tokens = active.then_some(pre_tokens);
+                    p.note_compacting(active, pre_tokens);
                 }
             }
             ServerEvent::BackgroundTaskChanged { task } => {

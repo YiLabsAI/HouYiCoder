@@ -19,7 +19,7 @@ use super::staging::pause_at_build_barrier;
 
 /// Directories excluded from a snapshot: the snapshot store itself (prevents
 /// self-referential explosion) plus large generated trees.
-const PRUNE_DIRS: &[&str] = &[".houyicoder", ".claude", "target", "node_modules", ".git"];
+const EXCLUDED_DIRS: &[&str] = &[".houyicoder", ".claude", "target", "node_modules", ".git"];
 
 /// Which root a copy pass walks: the workspace or one additional root.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ enum RestoreScope {
 impl SnapshotStore {
     /// Total size (bytes) of the prunable workspace tree, excluding the
     /// snapshot store, any directory carrying a store lock marker, and
-    /// PRUNE_DIRS. Used by the ext4 fallback policy: when
+    /// EXCLUDED_DIRS. Used by the ext4 fallback policy: when
     /// reflink is unavailable and the workspace exceeds the threshold, the
     /// caller degrades to Ask rather than paying a full copy.
     pub fn workspace_size(&self) -> u64 {
@@ -83,7 +83,7 @@ impl SnapshotStore {
     }
 
     /// Walk a single root (the workspace or one additional dir) and CoW-copy
-    /// its contents into dst preserving the root-relative layout. PRUNE_DIRS
+    /// its contents into dst preserving the root-relative layout. EXCLUDED_DIRS
     /// and any snapshot store are skipped so a snapshot does not clone
     /// generated trees or prior snapshots. The workspace pass stops once
     /// after its first copied file when a test build barrier is armed.
@@ -193,8 +193,8 @@ impl SnapshotStore {
     }
 }
 
-/// True if the entry is a pruned directory: the store root, any directory
-/// carrying the snapshot store lock marker, or one of the PRUNE_DIRS at the
+/// True if the entry is an excluded directory: the store root, any directory
+/// carrying the snapshot store lock marker, or one of the EXCLUDED_DIRS at the
 /// walked root's top level. The lock marker probe runs only on directories.
 fn should_exclude(entry: &DirEntry, root: &Path, store_root: &Path) -> bool {
     let path = entry.path();
@@ -205,7 +205,7 @@ fn should_exclude(entry: &DirEntry, root: &Path, store_root: &Path) -> bool {
     let rel = path.strip_prefix(root).unwrap_or(path);
     if let Some(first) = rel.iter().next() {
         let name = first.to_string_lossy();
-        if PRUNE_DIRS.contains(&name.as_ref()) || name.starts_with("target-") {
+        if EXCLUDED_DIRS.contains(&name.as_ref()) || name.starts_with("target-") {
             return true;
         }
     }

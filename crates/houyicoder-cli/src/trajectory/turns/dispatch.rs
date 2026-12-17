@@ -46,6 +46,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             checkpoint,
             pre_tokens,
             post_tokens,
+            ..
         } => {
             let boundary = CompactedBoundary {
                 checkpoint_id: checkpoint.to_string(),

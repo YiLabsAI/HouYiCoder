@@ -45,7 +45,7 @@ async fn build_and_record(
     // The counts are the boundary's own evidence, written verbatim, so a
     // distinctive pair proves the wiring without depending on what a
     // summarizer happens to produce.
-    record_compaction(store, session, &manifest, 111, 222)
+    record_compaction(store, session, &manifest, 111, 222, 4321)
         .await
         .unwrap()
 }
@@ -76,21 +76,22 @@ async fn test_record_writes_checkpoint_events() {
     assert_eq!(back.summary, result.manifest.summary);
     assert_eq!(back.plan.len(), result.manifest.plan.len());
     let replay = store.replay(s).await.unwrap();
-    let boundary: Vec<(u64, u64)> = replay
+    let boundary: Vec<(u64, u64, Option<u64>)> = replay
         .iter()
         .filter_map(|e| match &e.event {
             SessionEvent::CompactionBoundary {
                 pre_tokens,
                 post_tokens,
+                duration_ms,
                 ..
-            } => Some((*pre_tokens, *post_tokens)),
+            } => Some((*pre_tokens, *post_tokens, *duration_ms)),
             _ => None,
         })
         .collect();
     assert_eq!(
         boundary,
-        vec![(111, 222)],
-        "one boundary, carrying the fold"
+        vec![(111, 222, Some(4321))],
+        "one boundary, carrying the fold and its duration"
     );
     let summary_count = replay
         .iter()

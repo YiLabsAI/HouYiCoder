@@ -10,7 +10,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use crate::records::compaction_row_text;
+use crate::records::{compaction_label, compaction_row_text};
 use crate::rows::row_set::{Row, RowSet};
 use crate::selection::{TAG_FOLD, TAG_SYSTEM};
 use crate::state::App;
@@ -56,6 +56,7 @@ pub(crate) fn visible_digest_lines(summary: &str) -> Vec<&str> {
 pub(crate) fn push_compaction_rows(
     key: &str,
     stats: &str,
+    duration_ms: Option<u64>,
     summary: &str,
     width: u16,
     app: &App,
@@ -73,19 +74,12 @@ pub(crate) fn push_compaction_rows(
     } else {
         Some(ToggleHint::Expand)
     };
-    let head = compaction_row_text(stats, hint);
+    let head = compaction_row_text(stats, duration_ms, hint);
     let head_tag = if foldable { TAG_FOLD } else { TAG_SYSTEM };
     let prefix = format!("{} ", detect_glyph_set().notice_marker());
-    let (body, suffix) = match hint {
-        Some(h) if stats.is_empty() => ("Context compacted".to_string(), h.suffix().to_string()),
-        Some(h) => (
-            format!("Context compacted ({stats})"),
-            h.suffix().to_string(),
-        ),
-        None if stats.is_empty() => ("Context compacted".to_string(), String::new()),
-        None => (format!("Context compacted ({stats})"), String::new()),
-    };
-    let fitted = fit_line_with_suffix(&prefix, &body, &suffix, width);
+    let body = compaction_label(stats, duration_ms);
+    let suffix = hint.map(ToggleHint::suffix).unwrap_or("");
+    let fitted = fit_line_with_suffix(&prefix, &body, suffix, width);
     let row = Row::new(head_tag, head.clone()).pre(Some(Line::from(Span::styled(
         fitted,
         Style::default().fg(Color::DarkGray),
@@ -110,22 +104,11 @@ pub(crate) fn push_compaction_rows(
                         TAG_SYSTEM,
                         "  └ … and more (searchable via /search)".to_string(),
                     )
-                    .group(Some(key.to_string()))
-                    .pre(Some(Line::from(Span::styled(
-                        "  └ … and more (searchable via /search)",
-                        Style::default().fg(Color::DarkGray),
-                    )))),
+                    .group(Some(key.to_string())),
                 );
                 return;
             }
-            sink.push(
-                Row::new(TAG_SYSTEM, wrapped.to_string())
-                    .group(Some(key.to_string()))
-                    .pre(Some(Line::from(Span::styled(
-                        wrapped.to_string(),
-                        Style::default().fg(Color::DarkGray),
-                    )))),
-            );
+            sink.push(Row::new(TAG_SYSTEM, wrapped.to_string()).group(Some(key.to_string())));
         }
     }
 }

@@ -70,11 +70,9 @@ pub(crate) fn push_delegation_rows(
     // summary takes its share: a summary long enough to fill the row used to
     // push the closing half of the chord past the right edge, leaving the
     // reader with a truncated "(ctrl+" and no way to know the row folds.
-    let (summary, hint) = fit_head(subagent_type, summary, &hint, width);
-    let head = format!(
-        "{} {subagent_type}: {summary}{hint}",
-        detect_glyph_set().result_gutter()
-    );
+    let prefix = delegation_prefix();
+    let (summary, hint) = fit_head(&prefix, subagent_type, summary, &hint, width);
+    let head = format!("{prefix}{subagent_type}: {summary}{hint}");
     // Plain tag so the head stays drag-selectable, plus the child session id
     // as its fold key: the mouse-down fold-key branch runs before selection
     // starts, so a click on the head toggles instead of selecting.
@@ -90,7 +88,13 @@ pub(crate) fn push_delegation_rows(
         Row::new(TAG_PLAIN, head.clone())
             .fold_key(fold_key)
             .group(enclosing.clone())
-            .pre(Some(head_line(subagent_type, &summary, &hint, color))),
+            .pre(Some(head_line(
+                &prefix,
+                subagent_type,
+                &summary,
+                &hint,
+                color,
+            ))),
     );
     if !expanded {
         return;
@@ -212,16 +216,29 @@ fn fit_unnamed(child: &SubagentFinished, width: u16) -> (Option<String>, String)
 /// expandable row rendered as ordinary content, which is why it read as a
 /// message that happened to mention a keybinding. The type keeps its color so
 /// parallel delegations stay distinguishable at a glance.
-fn head_line(subagent_type: &str, summary: &str, hint: &str, color: Option<&str>) -> Line<'static> {
+fn head_line(
+    prefix: &str,
+    subagent_type: &str,
+    summary: &str,
+    hint: &str,
+    color: Option<&str>,
+) -> Line<'static> {
     let dim = Style::default().fg(Color::DarkGray);
     let type_style = color
         .and_then(badge_color)
         .map_or(dim, |c| Style::default().fg(c));
     Line::from(vec![
-        Span::styled("\u{23bf} ".to_string(), dim),
+        Span::styled(prefix.to_string(), dim),
         Span::styled(subagent_type.to_string(), type_style),
         Span::styled(format!(": {summary}{hint}"), dim),
     ])
+}
+
+/// The result gutter a child row leads with: two spaces, the detected gutter
+/// glyph, and two spaces, matching every other tool-result slot so a
+/// delegation summary lines up under the call that spawned it.
+fn delegation_prefix() -> String {
+    format!("  {}  ", detect_glyph_set().result_gutter())
 }
 
 /// Fit the head to one row, in the order the parts matter.
@@ -236,10 +253,16 @@ fn head_line(subagent_type: &str, summary: &str, hint: &str, color: Option<&str>
 /// written in wide characters occupies two columns each, so a character
 /// count undercounts by half and hands the row a line twice its width,
 /// which clips the chord just as the unbounded summary did.
-fn fit_head(subagent_type: &str, summary: &str, hint: &str, width: u16) -> (String, String) {
-    // The marker, the type, and the separator between the type and the
+fn fit_head(
+    prefix: &str,
+    subagent_type: &str,
+    summary: &str,
+    hint: &str,
+    width: u16,
+) -> (String, String) {
+    // The gutter slot, the type, and the separator between the type and the
     // summary: all three are drawn whatever the summary does.
-    let fixed = DISPLAY_WIDTH_OF_MARKER + UnicodeWidthStr::width(subagent_type) + 2;
+    let fixed = UnicodeWidthStr::width(prefix) + UnicodeWidthStr::width(subagent_type) + 2;
     let width = width as usize;
     let hint_width = UnicodeWidthStr::width(hint);
     let (hint, room) = if fixed + hint_width <= width {
@@ -249,6 +272,3 @@ fn fit_head(subagent_type: &str, summary: &str, hint: &str, width: u16) -> (Stri
     };
     (truncate_width(summary, room), hint)
 }
-
-/// Display columns the marker and its trailing space occupy: one each.
-const DISPLAY_WIDTH_OF_MARKER: usize = 2;

@@ -28,6 +28,7 @@ use crate::scroll::TranscriptScroll;
 use crate::toggle_hint::ToggleHint;
 use crate::transcript::shell_result::ShellStorage;
 use crate::view::context_view::context_grid_text;
+use crate::view::relative_time::turn_span_label;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// The Esc-abort notice, gutter included. Dim, one line, welded under the
@@ -205,6 +206,9 @@ pub enum TranscriptLine {
         /// row ("754 turns, 5885 events"). Empty when the boundary carried
         /// none, and the row then shows no parenthesis rather than empty ones.
         stats: String,
+        /// How long the compaction took, when the boundary reported it. Old
+        /// logs carry none and the label keeps its original shape.
+        duration_ms: Option<u64>,
         /// The summary body, shown only when the row is expanded.
         summary: String,
     },
@@ -239,6 +243,22 @@ pub enum TranscriptLine {
     SubagentFinished(SubagentFinished),
 }
 
+/// The compaction event text without a glyph or chord: the duration when the
+/// boundary reported one, then the statistics in parentheses when present. A
+/// boundary without a duration keeps the original wording, so old logs read
+/// exactly as they did.
+pub(crate) fn compaction_label(stats: &str, duration_ms: Option<u64>) -> String {
+    let lead = match duration_ms {
+        Some(ms) => format!("Context compacted in {}", turn_span_label(ms)),
+        None => "Context compacted".to_string(),
+    };
+    if stats.is_empty() {
+        lead
+    } else {
+        format!("{lead} ({stats})")
+    }
+}
+
 /// The one-line label a compaction row shows. The statistics sit in
 /// parentheses only when the boundary reported any, so a checkpoint without
 /// them reads as the bare event rather than as an empty pair of brackets. The
@@ -248,13 +268,13 @@ pub enum TranscriptLine {
 /// A row with no fold group passes None: it is still named, but it must not
 /// advertise a chord that has nothing to toggle. A digest that arrives with no
 /// boundary is the one case, and the row is the only trace of that event.
-pub(crate) fn compaction_row_text(stats: &str, hint: Option<ToggleHint>) -> String {
+pub(crate) fn compaction_row_text(
+    stats: &str,
+    duration_ms: Option<u64>,
+    hint: Option<ToggleHint>,
+) -> String {
     let marker = detect_glyph_set().notice_marker();
-    let base = if stats.is_empty() {
-        format!("{marker} Context compacted")
-    } else {
-        format!("{marker} Context compacted ({stats})")
-    };
+    let base = format!("{marker} {}", compaction_label(stats, duration_ms));
     match hint {
         Some(hint) => format!("{base}{}", hint.suffix()),
         None => base,
@@ -426,12 +446,12 @@ impl TranscriptLine {
     }
 
     /// Whether a blank spacer separates this line from the one above it. The
-    /// interrupt notice and a tool result are children of the line above, so
-    /// they open no block of their own; every renderer and every row-count
-    /// path that mirrors one reads this single answer.
+    /// interrupt notice, a tool result, and a delegation summary are children
+    /// of the line above, so they open no block of their own; every renderer
+    /// and every row-count path that mirrors one reads this single answer.
     pub(crate) fn opens_block(&self) -> bool {
         match self {
-            Self::Interrupted => false,
+            Self::Interrupted | Self::Subagent { .. } => false,
             Self::Tool { name, .. } => name != "result",
             _ => true,
         }
@@ -492,15 +512,21 @@ impl TranscriptLine {
             Self::ContextGrid(view) => context_grid_text(view),
             // A delegation surfaces its summary as the searchable text; the
             // child transcript is fetched on expand, not inlined here.
-            Self::Subagent { summary, .. } => summary.clone(),
+            Self::Subagent {
+                subagent_type,
+                summary,
+                ..
+            } => format!("  {}  {subagent_type}: {summary}", set.result_gutter()),
             // The trace reads the same way here as on its own row, so a
             // search for the ending finds it and the row it lands on agrees.
             Self::SubagentFinished(child) => child.text(),
-            Self::Compaction { stats, .. } => {
+            Self::Compaction {
+                stats, duration_ms, ..
+            } => {
                 // The search fallback carries no affordance: nothing on this
                 // path toggles anything, so only the event and its
                 // statistics belong in the searchable text.
-                compaction_row_text(stats, None)
+                compaction_row_text(stats, *duration_ms, None)
             }
         }
     }

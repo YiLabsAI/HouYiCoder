@@ -200,6 +200,7 @@ async fn test_compaction_reaches_acpx_channel() {
             checkpoint: CheckpointId::new(),
             pre_tokens: 1000,
             post_tokens: 300,
+            duration_ms: None,
         },
     };
     server
@@ -242,6 +243,7 @@ async fn test_compaction_skipped_without_acpx() {
             checkpoint: CheckpointId::new(),
             pre_tokens: 1000,
             post_tokens: 300,
+            duration_ms: None,
         },
     };
     server

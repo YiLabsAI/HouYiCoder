@@ -2,19 +2,47 @@
 
 #![cfg(test)]
 
+use std::time::Duration;
+use std::time::Instant;
+
 use crate::agent_message::{ServerEvent, SessionMessage};
 use crate::composition;
+use crate::run_state::CompactingState;
 use crate::state::App;
 use crate::state::Screen;
 use crate::state::enums::LiveBlock;
 use crate::test_harness::render_buffer;
 use crate::test_harness::render_text;
+use crate::view::spinner::spinner_row_text;
 use ratatui::style::Color;
 
 fn working() -> App {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app
+}
+
+/// The compaction row counts time from the compaction's own start rather than
+/// the whole run's, so a long turn does not show a ninety-minute compaction.
+#[test]
+fn test_compacting_uses_own_clock() {
+    let mut app = working();
+    app.start_run_for_test(0);
+    {
+        let p = app.run_progress_mut().expect("active run");
+        p.compacting = Some(CompactingState {
+            started_at: Instant::now() - Duration::from_secs(6),
+            pre_tokens: 433_900,
+        });
+    }
+    let row = spinner_row_text(&app, Duration::from_secs(4_500), 80);
+    assert!(row.contains("Compacting…"), "verb: {row}");
+    assert!(row.contains("6s"), "the compaction's own clock: {row}");
+    assert!(row.contains("433.9k tokens"), "pre tokens: {row}");
+    assert!(
+        !row.contains("1h") && !row.contains("75m"),
+        "the whole run's elapsed time is not the compaction clock: {row}"
+    );
 }
 
 #[test]

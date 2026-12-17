@@ -31,8 +31,13 @@ fn spinner_glyph(elapsed: Duration) -> &'static str {
 pub fn spinner_row_text(app: &App, elapsed: Duration, width: u16) -> String {
     let glyph = spinner_glyph(elapsed);
     let prog = app.run_progress();
-    if let Some(pre_tokens) = prog.and_then(|p| p.compacting_tokens) {
-        return compacting_row(glyph, elapsed, pre_tokens, width);
+    if let Some(compacting) = prog.and_then(|p| p.compacting) {
+        return compacting_row(
+            glyph,
+            compacting.started_at.elapsed(),
+            compacting.pre_tokens,
+            width,
+        );
     }
     let reasoning_active = prog.is_some_and(|p| p.live_block == LiveBlock::Thinking);
     let thinking_min_active = prog
@@ -181,18 +186,21 @@ pub fn spinner_suffix(elapsed: Duration, tokens: u32) -> String {
     spinner_suffix_gated(elapsed, tokens, 80)
 }
 
-/// Format the compacting suffix: duration plus the pre-compaction token count,
-/// without the down-arrow meter. The arrow marks live output being produced;
+/// Format the compacting suffix: the pre-compaction token count, plus the
+/// compaction's own elapsed duration once it has run a full second, without
+/// the down-arrow meter. The arrow marks live output being produced;
 /// compaction produces none, and the count names the transcript being folded,
 /// so the row reads as work rather than a frozen stream. Width gating mirrors
 /// the live suffix: drop the count first, then the duration, on a narrow row.
 fn compacting_suffix_gated(elapsed: Duration, tokens: u64, width: u16) -> String {
     let secs = elapsed.as_secs();
-    let dur = if secs >= 60 {
-        format!("{}m {}s", secs / 60, secs % 60)
-    } else {
-        format!("{}s", secs)
-    };
+    let dur = (secs >= 1).then(|| {
+        if secs >= 60 {
+            format!("{}m {}s", secs / 60, secs % 60)
+        } else {
+            format!("{secs}s")
+        }
+    });
     let tok = if tokens >= 1000 {
         format!("{:.1}k tokens", tokens as f64 / 1000.0)
     } else {
@@ -201,20 +209,26 @@ fn compacting_suffix_gated(elapsed: Duration, tokens: u64, width: u16) -> String
     if width < 20 {
         String::new()
     } else if width < 30 {
-        dur
+        dur.unwrap_or_default()
     } else {
-        format!("{dur} · {tok}")
+        match dur {
+            Some(dur) => format!("{dur} · {tok}"),
+            None => tok,
+        }
     }
 }
 
 /// Build the compacting spinner row: the glyph and a Compacting verb with the
-/// pre-compaction token count. Split from the render path so the wording is
+/// pre-compaction token count. Empty parentheses are omitted when width
+/// gating drops the suffix. Split from the render path so the wording is
 /// testable without a running session.
 fn compacting_row(glyph: &str, elapsed: Duration, pre_tokens: u64, width: u16) -> String {
-    format!(
-        "{glyph} Compacting… ({})",
-        compacting_suffix_gated(elapsed, pre_tokens, width)
-    )
+    let suffix = compacting_suffix_gated(elapsed, pre_tokens, width);
+    if suffix.is_empty() {
+        format!("{glyph} Compacting…")
+    } else {
+        format!("{glyph} Compacting… ({suffix})")
+    }
 }
 
 /// Shimmer + stall-gradient spinner row. A bright window slides across the
