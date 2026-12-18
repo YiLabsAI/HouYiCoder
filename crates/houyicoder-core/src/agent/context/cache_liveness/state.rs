@@ -80,6 +80,9 @@ struct CacheState {
     /// This assembly intentionally changed the prefix bytes. A reported drop
     /// after it is the expected cost of that change, not a server miss.
     prefix_changed: bool,
+    /// A payload fold was held for the next assembly, which must inherit the
+    /// intentional prefix change once even though it resets the turn flag.
+    fold_intent_pending: bool,
     /// The change above was a retention demotion, not a supersession or a
     /// block re-entering the window. Reported as its own break cause.
     retention_demoted: bool,
@@ -102,6 +105,7 @@ impl CacheState {
             last_assembly: None,
             dirty: false,
             prefix_changed: false,
+            fold_intent_pending: false,
             retention_demoted: false,
             payload_folded_turn: false,
             fold_pending: false,
@@ -167,6 +171,7 @@ impl CachedPrefixState {
             // follows it. A continuation response in the same assembly must
             // not inherit the exemption from its predecessor.
             let prefix_changed = take(&mut state.prefix_changed);
+            state.fold_intent_pending = false;
             if collapsed && (cache_read_tokens == 0 || !prefix_changed) {
                 state.pending = Recompute::All;
                 // A collapse we did not cause ourselves is the free moment
@@ -242,6 +247,7 @@ impl CachedPrefixState {
             state.alive = false;
             state.dirty = false;
             state.prefix_changed = false;
+            state.fold_intent_pending = false;
             state.retention_demoted = false;
             state.payload_folded_turn = false;
             state.fold_pending = true;
@@ -263,6 +269,7 @@ impl CachedPrefixState {
             state.alive = false;
             state.dirty = false;
             state.prefix_changed = false;
+            state.fold_intent_pending = false;
             state.retention_demoted = false;
             state.payload_folded_turn = false;
         }
@@ -291,6 +298,7 @@ impl CachedPrefixState {
         if let Ok(mut state) = self.state.lock() {
             state.folded_payloads.insert(key.to_string());
             state.prefix_changed = true;
+            state.fold_intent_pending = true;
             state.payload_folded_turn = true;
         }
     }
@@ -313,7 +321,7 @@ impl CachedPrefixState {
         };
         if state.last_assembly != Some(assembly_id) {
             state.last_assembly = Some(assembly_id);
-            state.prefix_changed = false;
+            state.prefix_changed = take(&mut state.fold_intent_pending);
             state.retention_demoted = false;
             let floor = assembly_id.saturating_sub(PRUNE_AFTER_ASSEMBLIES);
             let before = state.decisions.len();
@@ -325,8 +333,9 @@ impl CachedPrefixState {
             }
             match replace(&mut state.pending, Recompute::None) {
                 Recompute::All => {
-                    state.prefix_changed = !state.decisions.is_empty();
-                    state.retention_demoted = state.prefix_changed;
+                    let demoted = !state.decisions.is_empty();
+                    state.prefix_changed |= demoted;
+                    state.retention_demoted = demoted;
                     state.decisions.clear();
                     state.dead_band = true;
                 }
@@ -338,8 +347,9 @@ impl CachedPrefixState {
                             && (held.decision != RetentionDecision::Materialize
                                 || held.last_age < materialize_turns_live)
                     });
-                    state.prefix_changed = state.decisions.len() != before;
-                    state.retention_demoted = state.prefix_changed;
+                    let demoted = state.decisions.len() != before;
+                    state.prefix_changed |= demoted;
+                    state.retention_demoted = demoted;
                     state.dead_band = false;
                 }
                 Recompute::None => {}
@@ -630,6 +640,7 @@ impl CachedPrefixState {
             state.alive = false;
             state.dirty = false;
             state.prefix_changed = false;
+            state.fold_intent_pending = false;
             state.retention_demoted = false;
         }
     }
@@ -645,6 +656,7 @@ impl CachedPrefixState {
             state.alive = false;
             state.dirty = false;
             state.prefix_changed = false;
+            state.fold_intent_pending = false;
             state.retention_demoted = false;
             state.fold_pending = false;
         }

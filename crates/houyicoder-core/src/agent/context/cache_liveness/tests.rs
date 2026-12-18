@@ -684,3 +684,118 @@ fn test_switch_keeps_folds() {
         "a compaction reopens the fold window"
     );
 }
+
+/// A payload fold the planner held changes the prefix on purpose, and the
+/// next assembly must inherit that intent through its prefix-change reset. A
+/// partial cache read after the fold then stays the cost of our own change
+/// instead of arming a full recompute and a second fold.
+#[test]
+fn test_fold_intent_survives() {
+    let s = Arc::new(CachedPrefixState::new());
+    s.record_turn(1_000, 100_000);
+    let policy = CacheLivenessRetentionPolicy::new(Arc::clone(&s));
+    assert_eq!(
+        policy.decide(&ctx(0, Some("b1"), 1)),
+        RetentionDecision::Materialize
+    );
+    s.hold_payload_fold("result:big");
+    assert_eq!(
+        policy.decide(&ctx(1, Some("b1"), 2)),
+        RetentionDecision::Materialize
+    );
+    s.record_turn(2_000, 20_000);
+    assert!(
+        !s.take_fold_pending(),
+        "a fold change of our own does not arm another fold batch"
+    );
+    assert_eq!(
+        policy.decide(&ctx(2, Some("b1"), 3)),
+        RetentionDecision::Materialize,
+        "the fold change is not treated as a server collapse"
+    );
+}
+
+/// Without a held fold, the same partial read is a real collapse: the next
+/// assembly clears the block map and arms a fold batch.
+#[test]
+fn test_external_collapse_recomputes() {
+    let s = Arc::new(CachedPrefixState::new());
+    s.record_turn(1_000, 100_000);
+    let policy = CacheLivenessRetentionPolicy::new(Arc::clone(&s));
+    assert_eq!(
+        policy.decide(&ctx(0, Some("b1"), 1)),
+        RetentionDecision::Materialize
+    );
+    s.record_turn(2_000, 20_000);
+    assert!(
+        s.take_fold_pending(),
+        "an external collapse arms a fold batch"
+    );
+    let _ = policy.decide(&ctx(2, Some("b1"), 2));
+    assert!(
+        s.retention_demoted(),
+        "the collapse clears the held block decisions"
+    );
+}
+
+/// A fold held on a turn whose assembly never ran does not exempt a later
+/// unrelated collapse: the intent is cleared when that turn's response is
+/// recorded.
+#[test]
+fn test_fold_intent_clears() {
+    let s = CachedPrefixState::new();
+    s.record_turn(1_000, 100_000);
+    s.hold_payload_fold("result:big");
+    s.record_turn(2_000, 20_000);
+    let _ = s.begin_assembly(1, 6);
+    s.record_turn(3_000, 5_000);
+    assert!(
+        s.take_fold_pending(),
+        "an unrelated collapse after a folded turn still arms a batch"
+    );
+}
+
+/// A continuation retry that holds a fold inside the same assembly also
+/// spends its intent on that response, so the next turn's collapse arms a
+/// batch instead of inheriting an exemption.
+#[test]
+fn test_continuation_clears_fold_intent() {
+    let s = CachedPrefixState::new();
+    s.record_turn(1_000, 100_000);
+    let _ = s.begin_assembly(1, 6);
+    s.hold_payload_fold("result:retry");
+    s.record_turn(2_000, 20_000);
+    let _ = s.begin_assembly(1, 6);
+    let _ = s.begin_assembly(2, 6);
+    s.record_turn(3_000, 5_000);
+    assert!(
+        s.take_fold_pending(),
+        "a retry fold intent does not leak to the next turn"
+    );
+}
+
+/// Every reset path clears a fold intent that has not yet reached an
+/// assembly, so a later collapse is not exempted by a stale intent.
+#[test]
+fn test_reset_clears_fold_intent() {
+    assert_reset_clears_fold_intent("invalidate", |s| s.invalidate());
+    assert_reset_clears_fold_intent("model switch", |s| s.invalidate_for_model_switch());
+    assert_reset_clears_fold_intent("clear block decisions", |s| s.clear_block_decisions());
+    assert_reset_clears_fold_intent("clear decisions", |s| s.clear_decisions());
+}
+
+fn assert_reset_clears_fold_intent(name: &str, reset: impl FnOnce(&CachedPrefixState)) {
+    let s = CachedPrefixState::new();
+    s.record_turn(1_000, 100_000);
+    s.store_decision("b1", RetentionDecision::Materialize, 0, 1);
+    s.hold_payload_fold("result:big");
+    reset(&s);
+    let _ = s.take_fold_pending();
+    s.record_turn(2_000, 100_000);
+    let _ = s.begin_assembly(1, 6);
+    s.record_turn(3_000, 20_000);
+    assert!(
+        s.take_fold_pending(),
+        "{name} clears the pending fold intent"
+    );
+}
