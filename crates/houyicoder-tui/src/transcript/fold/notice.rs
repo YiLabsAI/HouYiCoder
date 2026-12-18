@@ -8,11 +8,18 @@ use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::wrap_line;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
+/// One rendered notice row: its text and whether it belongs to the summary
+/// the reader toggles rather than to the expanded detail below it.
+pub(crate) struct NoticeLine {
+    pub(crate) text: String,
+    pub(crate) summary: bool,
+}
+
 /// The terminal rows a memory-change notice renders to at a width: the
-/// summary row trailing the toggle that matches the state it is in, then,
+/// summary rows trailing the toggle that matches the state it is in, then,
 /// when expanded, one row per changed key. One entry per rendered row, so the
 /// count and the renderer walk the same list and agree at any width.
-pub(crate) fn notice_lines(text: &str, expanded: bool, width: usize) -> Vec<String> {
+pub(crate) fn notice_lines(text: &str, expanded: bool, width: usize) -> Vec<NoticeLine> {
     let action = if expanded {
         ToggleHint::Collapse
     } else {
@@ -20,17 +27,26 @@ pub(crate) fn notice_lines(text: &str, expanded: bool, width: usize) -> Vec<Stri
     };
     let mut logical = text.split('\n');
     let summary = logical.next().unwrap_or("");
-    let mut rows = wrap_line(
+    let mut rows: Vec<NoticeLine> = wrap_line(
         &format!(
             "{} {summary}{}",
             detect_glyph_set().notice_marker(),
             action.suffix()
         ),
         width,
-    );
+    )
+    .into_iter()
+    .map(|text| NoticeLine {
+        text,
+        summary: true,
+    })
+    .collect();
     if expanded {
         for line in logical {
-            rows.extend(wrap_line(line, width));
+            rows.extend(wrap_line(line, width).into_iter().map(|text| NoticeLine {
+                text,
+                summary: false,
+            }));
         }
     }
     rows

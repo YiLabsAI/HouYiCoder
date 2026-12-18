@@ -10,12 +10,13 @@
 use std::cell::Ref;
 use std::sync::Arc;
 
+use crate::selection::RowRole;
 use crate::transcript::row_id::RowId;
 
-/// A random-access view of a row set's text pairs, by index.
+/// A random-access view of a row set's role and text pairs, by index.
 pub(crate) trait TextRows {
-    /// The text pair at this row, or None past the set.
-    fn text_at(&self, index: usize) -> Option<&(u8, String)>;
+    /// The role and text pair at this row, or None past the set.
+    fn text_at(&self, index: usize) -> Option<&(RowRole, String)>;
     /// How many rows the set holds.
     fn text_len(&self) -> usize;
 }
@@ -28,8 +29,8 @@ pub(crate) trait IdRows {
     fn id_len(&self) -> usize;
 }
 
-impl TextRows for [(u8, String)] {
-    fn text_at(&self, index: usize) -> Option<&(u8, String)> {
+impl TextRows for [(RowRole, String)] {
+    fn text_at(&self, index: usize) -> Option<&(RowRole, String)> {
         self.get(index)
     }
     fn text_len(&self) -> usize {
@@ -37,8 +38,8 @@ impl TextRows for [(u8, String)] {
     }
 }
 
-impl TextRows for Vec<(u8, String)> {
-    fn text_at(&self, index: usize) -> Option<&(u8, String)> {
+impl TextRows for Vec<(RowRole, String)> {
+    fn text_at(&self, index: usize) -> Option<&(RowRole, String)> {
         self.as_slice().get(index)
     }
     fn text_len(&self) -> usize {
@@ -67,12 +68,12 @@ impl IdRows for Vec<Option<RowId>> {
 /// The rows a frame drew, stitched from shared segments and the live tail.
 #[derive(Debug, Default)]
 pub(crate) struct SnapshotRows {
-    segments: Vec<Arc<[(u8, String)]>>,
+    segments: Vec<Arc<[(RowRole, String)]>>,
 }
 
 impl SnapshotRows {
     /// Build the view from the segments a frame contributes, in draw order.
-    pub(crate) fn from_segments(segments: Vec<Arc<[(u8, String)]>>) -> Self {
+    pub(crate) fn from_segments(segments: Vec<Arc<[(RowRole, String)]>>) -> Self {
         Self { segments }
     }
 
@@ -88,22 +89,22 @@ impl SnapshotRows {
         self.segments.iter().all(|s| s.is_empty())
     }
 
-    /// Every row's text pair, in draw order.
+    /// Every row's role and text pair, in draw order.
     #[cfg(test)]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &(u8, String)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &(RowRole, String)> {
         self.segments.iter().flat_map(|s| s.iter())
     }
 
     /// Build a one-segment view from owned rows, for a test that only needs a
     /// non-empty snapshot without a draw.
     #[cfg(test)]
-    pub(crate) fn from_rows(rows: Vec<(u8, String)>) -> Self {
+    pub(crate) fn from_rows(rows: Vec<(RowRole, String)>) -> Self {
         Self {
             segments: vec![Arc::from(rows)],
         }
     }
 
-    fn locate(&self, index: usize) -> Option<(&[(u8, String)], usize)> {
+    fn locate(&self, index: usize) -> Option<(&[(RowRole, String)], usize)> {
         let mut base = 0usize;
         for segment in &self.segments {
             if index < base + segment.len() {
@@ -116,7 +117,7 @@ impl SnapshotRows {
 }
 
 impl TextRows for SnapshotRows {
-    fn text_at(&self, index: usize) -> Option<&(u8, String)> {
+    fn text_at(&self, index: usize) -> Option<&(RowRole, String)> {
         let (segment, at) = self.locate(index)?;
         segment.get(at)
     }
@@ -164,7 +165,7 @@ impl IdRows for SnapshotIds {
 /// gesture reads the rows as one TextRows view.
 pub(crate) enum RowsRef<'a> {
     Snapshot(Ref<'a, SnapshotRows>),
-    Vec(Ref<'a, Vec<(u8, String)>>),
+    Vec(Ref<'a, Vec<(RowRole, String)>>),
 }
 
 impl RowsRef<'_> {

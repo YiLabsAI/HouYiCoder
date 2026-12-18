@@ -11,7 +11,7 @@ use super::push_line_rows;
 use crate::fold::{DisplaySlot, FoldGroup, display_slots_in, render_summary};
 use crate::records::TranscriptLine;
 use crate::rows::row_set::{Row, RowSet};
-use crate::selection::TAG_FOLD;
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::truncate_width;
@@ -146,14 +146,14 @@ fn build_range_rows(
                 let toggle = ToggleHint::for_group(g.active, enclosing.is_some());
                 let sr = render_summary(&g.stats, &g.git_operations, g.active, toggle, area.width);
                 sink.push(
-                    Row::new(TAG_FOLD, sr.plain)
+                    Row::new(RowRole::CollapsedSummary, sr.plain)
                         .fold_key(Some(g.key.clone()))
                         .group(enclosing.clone())
                         .pre(Some(sr.line)),
                 );
                 if let Some(hint) = g.hint.as_ref() {
                     sink.push(
-                        Row::new(TAG_FOLD, fold_hint_row(hint, area.width))
+                        Row::new(RowRole::CollapsedPreview, fold_hint_row(hint, area.width))
                             .fold_key(Some(g.key.clone()))
                             .group(enclosing),
                     );
@@ -170,7 +170,8 @@ fn build_range_rows(
             DisplaySlot::Line(i, grp) => {
                 sink.begin_line(app.line_identity(*i));
                 let line = &transcript[*i];
-                push_line_rows(line, grp.as_deref(), area.width, app, &mut sink);
+                let next = transcript.get(*i + 1);
+                push_line_rows(line, next, grp.as_deref(), area.width, app, &mut sink);
             }
         }
     }

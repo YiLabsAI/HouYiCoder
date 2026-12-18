@@ -6,7 +6,7 @@ use crate::composition::suggestions_for;
 use crate::records::ContextDrillDown;
 use crate::records::TranscriptLine;
 use crate::records::{ContextFileEntry, ContextSkillEntry, ContextView};
-use crate::selection::is_non_selectable;
+
 use crate::state::App;
 use crate::state::Screen;
 use crate::test_harness::render_buffer;
@@ -703,7 +703,7 @@ fn test_grid_rows_selectable_plain() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        rows.iter().all(|(t, _)| !is_non_selectable(*t)),
+        rows.iter().all(|(role, _)| role.is_selectable()),
         "no /context row may be a non-selectable widget row"
     );
     assert!(

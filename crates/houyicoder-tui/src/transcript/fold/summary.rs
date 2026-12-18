@@ -4,13 +4,15 @@
 //! when the group is active, past tense when completed.
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use crate::fold::ToolStats;
 use crate::git_operation::{self, GitOperation};
+use crate::selection::Emphasis;
 use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::truncate_spans;
+use crate::view::markers::emphasis_style;
 use unicode_width::UnicodeWidthStr;
 
 /// Rendered summary: a styled Line (bold counts + dim verb/noun + a
@@ -122,10 +124,8 @@ pub(crate) fn render_summary(
     let git_parts = git_operation::git_operation_parts(git_operations);
     let total_parts = git_parts.len() + count_parts.len();
 
-    let dim = Style::new().fg(Color::DarkGray);
-    let bold = Style::new()
-        .fg(Color::DarkGray)
-        .add_modifier(Modifier::BOLD);
+    let dim = emphasis_style(Emphasis::Secondary);
+    let bold = dim.add_modifier(Modifier::BOLD);
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut plain_parts: Vec<String> = Vec::with_capacity(total_parts);
     let mut first = true;

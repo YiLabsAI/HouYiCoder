@@ -9,10 +9,7 @@ use ratatui::layout::Rect;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{
-    Selection, TAG_AGENT_FIRST, TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, diff_gutter_skip,
-    is_non_selectable,
-};
+use super::Selection;
 use crate::rows::snapshot::TextRows;
 
 /// Extract the selected text from a transcript row set indexed by content
@@ -29,10 +26,10 @@ pub(crate) fn extract_text(rows: &dyn TextRows, rect: Rect, sel: &Selection) -> 
     let mut out = String::new();
     let mut wrote = false;
     for ri in start_row..=end_row {
-        let Some((tag, row)) = rows.text_at(ri) else {
+        let Some((role, row)) = rows.text_at(ri) else {
             continue;
         };
-        if is_non_selectable(*tag) {
+        if !role.is_selectable() {
             continue;
         }
         let row_w = UnicodeWidthStr::width(row.as_str());
@@ -50,13 +47,7 @@ pub(crate) fn extract_text(rows: &dyn TextRows, rect: Rect, sel: &Selection) -> 
         if wrote {
             out.push('\n');
         }
-        let glyph_skip = if *tag == TAG_AGENT_FIRST {
-            2
-        } else if matches!(*tag, TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_CTX) {
-            diff_gutter_skip(row)
-        } else {
-            0
-        };
+        let glyph_skip = role.copy_glyph_skip(row);
         // Widen before slicing so a range edge inside a wide glyph takes that
         // glyph whole; the paint path widens the same way, so the highlight and
         // the clipboard cover the same characters.

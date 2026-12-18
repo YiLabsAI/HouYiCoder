@@ -21,6 +21,7 @@ use crate::records::{
 };
 use crate::rows::row_set::{PreRendered, RowSet};
 use crate::scroll::ScrollAnchor;
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::test_harness::{connect_session, render_buffer, render_text, working_app};
 use crate::transcript::frame::TranscriptFrame;
@@ -74,12 +75,13 @@ fn test_result_follows_call() {
     assert!(push_line_rows(
         &bash_call("make check"),
         None,
+        None,
         60,
         &app,
         &mut sink
     ));
     let call_rows = sink.len();
-    assert!(push_line_rows(&result, None, 60, &app, &mut sink));
+    assert!(push_line_rows(&result, None, None, 60, &app, &mut sink));
     let rows = sink.rows();
     assert!(
         rows[call_rows]
@@ -99,6 +101,7 @@ fn test_delegation_follows_call() {
     assert!(push_line_rows(
         &bash_call("delegate task"),
         None,
+        None,
         60,
         &app,
         &mut sink
@@ -112,7 +115,7 @@ fn test_delegation_follows_call() {
         folded_transcript: Vec::new(),
         color: None,
     };
-    assert!(push_line_rows(&delegation, None, 60, &app, &mut sink));
+    assert!(push_line_rows(&delegation, None, None, 60, &app, &mut sink));
     let rows = sink.rows();
     assert!(
         rows[call_rows]
@@ -132,6 +135,7 @@ fn test_interrupt_follows_message() {
     assert!(push_line_rows(
         &TranscriptLine::User("go".into()),
         None,
+        None,
         60,
         &app,
         &mut sink
@@ -139,6 +143,7 @@ fn test_interrupt_follows_message() {
     let message_rows = sink.len();
     assert!(push_line_rows(
         &TranscriptLine::Interrupted,
+        None,
         None,
         60,
         &app,
@@ -593,6 +598,7 @@ fn test_empty_fold_group_skipped() {
 
 mod calls;
 mod compaction;
+mod emphasis;
 mod scrollback;
 
 fn diff_result(call_id: &str, file: &str, body: &str) -> TranscriptLine {
@@ -620,6 +626,7 @@ fn test_diff_rows_defer_highlight() {
     let mut sink = RowSet::default();
     assert!(push_line_rows(
         &diff_result("c1", "src/lib.rs", body),
+        None,
         None,
         60,
         &app,
@@ -732,7 +739,7 @@ fn test_diff_row_expanded_subagent() {
 }
 fn receipt_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<String> {
     let mut sink = RowSet::default();
-    assert!(push_line_rows(line, None, width, app, &mut sink));
+    assert!(push_line_rows(line, None, None, width, app, &mut sink));
     sink.rows().iter().map(|row| row.1.to_string()).collect()
 }
 
@@ -1161,7 +1168,7 @@ fn test_repeat_draw_shares_segments() {
 
     drop(render_text(&app, 80, 24));
     let (prefix_first, _) = app.ui.renderer.slots.segments();
-    let first_rows: Vec<(u8, String)> = app
+    let first_rows: Vec<(RowRole, String)> = app
         .ui
         .frame
         .layout
@@ -1177,7 +1184,7 @@ fn test_repeat_draw_shares_segments() {
         Arc::ptr_eq(&prefix_first.text, &prefix_second.text),
         "an idle repeat draw reuses the same prefix allocation"
     );
-    let second_rows: Vec<(u8, String)> = app
+    let second_rows: Vec<(RowRole, String)> = app
         .ui
         .frame
         .layout
@@ -1202,7 +1209,7 @@ fn test_repeat_draw_shares_segments() {
         p.live_assistant_text = "streaming".into();
     }
     drop(render_text(&app, 80, 24));
-    let live_rows: Vec<(u8, String)> = app
+    let live_rows: Vec<(RowRole, String)> = app
         .ui
         .frame
         .layout
@@ -1240,7 +1247,7 @@ fn test_snapshot_survives_frame_stage() {
     app.sessions.current.transcript.bump_revision();
 
     let _screen = render_text_staged(&mut app, 80, 24);
-    let first_rows: Vec<(u8, String)> = app
+    let first_rows: Vec<(RowRole, String)> = app
         .ui
         .frame
         .layout
@@ -1252,7 +1259,7 @@ fn test_snapshot_survives_frame_stage() {
     assert!(!first_rows.is_empty(), "the staged frame stitched rows");
 
     let _screen = render_text_staged(&mut app, 80, 24);
-    let second_rows: Vec<(u8, String)> = app
+    let second_rows: Vec<(RowRole, String)> = app
         .ui
         .frame
         .layout

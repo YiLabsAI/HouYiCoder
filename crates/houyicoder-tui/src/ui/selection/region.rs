@@ -26,7 +26,7 @@ use ratatui::{
 use crate::renderer::PreparedFrame;
 use crate::rows::snapshot::{RowsRef, TextRows};
 use crate::selection::{
-    self, ClipboardWriter, CopyResultQueue, Selection, anchor_row, extract_text, snap_to_glyphs,
+    ClipboardWriter, CopyResultQueue, RowRole, Selection, anchor_row, extract_text, snap_to_glyphs,
 };
 use crate::selections::Selections;
 use crate::state::App;
@@ -435,7 +435,7 @@ impl Region for TranscriptRegion<'_> {
     /// A clean click (no drag motion) asks for a fold/subagent/thought toggle,
     /// opens the child a trace row stands for, or collapses the expanded block
     /// it lands in; a real drag copies (drag wins over every one of those). The
-    /// leaf only names the effect: the row's tag, fold key, turn handle, and
+    /// leaf only names the effect: the row's role, fold key, turn handle, and
     /// traced child decide which, and the router performs it on the state the
     /// render pass publishes.
     fn handle_up(&mut self) -> RegionIntent {
@@ -444,16 +444,16 @@ impl Region for TranscriptRegion<'_> {
         if clean {
             let layout = &self.view.frame.layout;
             let target = self.anchor_visible_row().map(|ri| {
-                let tag = layout
+                let role = layout
                     .last_transcript_rows
                     .borrow()
                     .get(ri)
-                    .map(|(t, _)| *t)
-                    .unwrap_or(selection::TAG_PLAIN);
+                    .map(|(r, _)| *r)
+                    .unwrap_or(RowRole::Plain);
                 let keys = self.view.frame.keys.borrow();
                 (
                     ri,
-                    tag,
+                    role,
                     keys.fold_key_at(ri),
                     keys.turn_id_at(ri),
                     keys.trace_child_at(ri),
@@ -461,14 +461,14 @@ impl Region for TranscriptRegion<'_> {
                         .is_some_and(|k| self.view.expanded.block_is_open(&k)),
                 )
             });
-            if let Some((ri, tag, fold_key, turn_id, trace_child, open_block)) = target {
+            if let Some((ri, role, fold_key, turn_id, trace_child, open_block)) = target {
                 // A clean click anywhere in an expanded block closes it, the
                 // header row included, through one uniform road.
                 if open_block {
                     return RegionIntent::CollapseUnderAnchor;
                 }
                 let call_id = self.view.frame.keys.borrow().callid_at(ri);
-                if tag == selection::TAG_FOLD {
+                if role.is_fold_summary() {
                     return RegionIntent::ToggleFold(ri);
                 }
                 if fold_key.is_some() {
@@ -594,7 +594,7 @@ impl Region for ApprovalSelection<'_> {
             let rows = layout.last_approval_rows.borrow();
             let card_expanded = rows
                 .iter()
-                .any(|(t, s)| *t == selection::TAG_FOLD && s.contains("Ctrl+O collapse"));
+                .any(|(r, s)| *r == RowRole::ApprovalToggle && s.contains("Ctrl+O collapse"));
             let question_ri = rows
                 .iter()
                 .position(|(_, s)| {
@@ -603,8 +603,8 @@ impl Region for ApprovalSelection<'_> {
                 .unwrap_or(rows.len());
             let is_fold = rows
                 .get(ri)
-                .map(|(t, _)| {
-                    *t == selection::TAG_FOLD || (card_expanded && ri > 0 && ri < question_ri)
+                .map(|(r, _)| {
+                    *r == RowRole::ApprovalToggle || (card_expanded && ri > 0 && ri < question_ri)
                 })
                 .unwrap_or(false);
             drop(rows);

@@ -1,16 +1,13 @@
 //! Styling and row-planning for the transcript's glyph-led tool call rows,
-//! result bodies, and unified diff blocks. styled_row colors a call or
-//! continuation row by outcome; result_body_rows lays out a multi-line result
-//! body with a gutter, continuation indent, and collapse + Ctrl+O expand. For an Edit/MultiEdit
-//! result body the renderer parses the unified diff into structured sections
-//! (consuming the @@ header as metadata, never rendering it) and lays out a
-//! line-numbered green/red gutter with a dim "..." between sections — a
-//! structured-diff section + numbered-line + interspersed-gap shape.
-//! Both result helpers are pure (no App, no Frame) so the layout is unit-
-//! testable in isolation.
+//! result bodies, and unified diff blocks. styled_row colors a row from its
+//! typed role and emphasis level; result_body_rows lays out a multi-line result
+//! body with a gutter, continuation indent, and collapse and expand, and a
+//! structured diff as numbered green and red lines with a dim gap between
+//! sections. Both result helpers are pure (no App, no Frame) so the layout is
+//! unit-testable in isolation.
 
 use crate::records::ToolOutcome;
-use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION, TAG_PLAIN};
+use crate::selection::{Emphasis, RowRole};
 use crate::transcript::markdown::{highlighter_for_path, syn_to_ratatui, syntax_set};
 use crate::view::word_diff::WordDiffPart;
 use crate::view::{ERROR_RED, SUCCESS_GREEN};
@@ -26,12 +23,12 @@ use crate::view::line_wrap::wrap_line;
 use diff_plan::{DiffKind, PlanKind, PlanRow, plan_diff_body};
 use std::mem::take;
 
-/// One planned display row: the selection tag, the row text (gutter + content
-/// for stable width + copy), the per-row outcome (Some on the summary, and on
+/// One planned display row: the row role, the row text (gutter + content for
+/// stable width + copy), the per-row outcome (Some on the summary, and on
 /// error or hook-blocked continuations), the result call_id (for Ctrl+O), and
 /// the word-level diff parts (Some on a paired remove+add below threshold).
 pub(crate) type PlannedRow = (
-    u8,
+    RowRole,
     String,
     Option<ToolOutcome>,
     Option<String>,
@@ -83,87 +80,118 @@ fn pretruncate_lines(blines: &[&str], max_chars: usize) -> (Vec<String>, bool) {
     (out, truncated)
 }
 
-/// Style a glyph-led row (⏺ call or ⎿ continuation/result) with outcome-based
-/// colors: the call glyph ⏺ is colored by the call's resolved outcome (running
-/// cyan, success green, user refusal yellow, error or hook block red) + the
-/// tool name BOLD; the result gutter ⎿ is dim with the body in the default
-/// foreground for success and red for errors and hook blocks, including their
-/// indented continuation lines. An Edit diff summary bolds the counts. Other
-/// rows return None so the caller falls back to highlighted_line.
-pub(crate) fn styled_row(row: &str, outcome: Option<ToolOutcome>) -> Option<Line<'static>> {
-    let cyan = Style::new().fg(Color::Cyan);
-    let bold = Style::new().add_modifier(Modifier::BOLD);
-    let dim = Style::new().fg(Color::DarkGray);
-    let green = Style::new().fg(SUCCESS_GREEN);
-    let red = Style::new().fg(ERROR_RED);
+/// The foreground style one emphasis level draws with. Every row role routes
+/// its color through this one mapping, so the same kind of information keeps
+/// the same visual weight on every render path.
+pub(crate) fn emphasis_style(emphasis: Emphasis) -> Style {
+    match emphasis {
+        Emphasis::Primary => Style::new().fg(Color::Reset),
+        Emphasis::Secondary => Style::new().fg(Color::Gray),
+        Emphasis::Tertiary => Style::new().fg(Color::DarkGray),
+    }
+}
+
+/// Style one row from its role, its text, and its outcome. A tool call header
+/// colors its glyph by outcome and bolds the tool name in the role's weight; a
+/// result body puts the gutter in the dim weight and colors the body by
+/// outcome; an edit summary and a completed background task bold their count
+/// numbers; a notice title and a fold summary take the secondary weight;
+/// previews, truncation notes, and system text take the tertiary weight.
+pub(crate) fn styled_row(role: RowRole, row: &str, outcome: Option<ToolOutcome>) -> Line<'static> {
+    match role {
+        RowRole::ToolCallHeader | RowRole::CompletedTaskCall => call_header_row(role, row, outcome),
+        RowRole::ToolResultBody | RowRole::EditSummary | RowRole::CompletedTaskResult => {
+            result_body_row(role, row, outcome)
+        }
+        RowRole::CollapsedSummary | RowRole::NoticeTitle => {
+            let base = emphasis_style(role.emphasis());
+            Line::from(bold_digit_spans(row, base))
+        }
+        RowRole::System | RowRole::CollapsedPreview | RowRole::TruncationNote => Line::from(
+            Span::styled(row.to_string(), emphasis_style(role.emphasis())),
+        ),
+        _ => Line::from(Span::raw(row.to_string())),
+    }
+}
+
+/// Style a tool call chip: the marker colored by the call's outcome, the tool
+/// name bold in the role's weight, and the arguments in that weight.
+fn call_header_row(role: RowRole, row: &str, outcome: Option<ToolOutcome>) -> Line<'static> {
+    let text_style = emphasis_style(role.emphasis());
+    let set = detect_glyph_set();
+    let tool_prefix = format!("{} ", set.tool_marker());
+    let Some(rest) = row.strip_prefix(tool_prefix.as_str()) else {
+        return Line::from(Span::styled(row.to_string(), text_style));
+    };
     let glyph_style = match outcome {
-        Some(ToolOutcome::Success) => green,
-        Some(ToolOutcome::Error | ToolOutcome::Blocked) => red,
+        Some(ToolOutcome::Success) => Style::new().fg(SUCCESS_GREEN),
+        Some(ToolOutcome::Error | ToolOutcome::Blocked) => Style::new().fg(ERROR_RED),
         // A user refusal is a choice the operator can revisit, so it reads as
         // a warning rather than as a failure or policy violation.
         Some(ToolOutcome::Refused) => Style::new().fg(Color::Yellow),
-        Some(ToolOutcome::NotRun) => dim,
-        Some(ToolOutcome::Running) | None => cyan,
+        Some(ToolOutcome::NotRun) => emphasis_style(Emphasis::Tertiary),
+        Some(ToolOutcome::Running) | None => Style::new().fg(Color::Cyan),
     };
-    let set = detect_glyph_set();
-    let tool_prefix = format!("{} ", set.tool_marker());
-    if let Some(rest) = row.strip_prefix(tool_prefix.as_str()) {
-        // "call Name(args...)" — bold the tool name, glyph by outcome, args
-        // plain. The glyph comes from the same set that generated the row.
-        let (name, args) = match rest.find('(') {
-            Some(i) => (&rest[..i], &rest[i..]),
-            None => (rest, ""),
-        };
-        let mut spans: Vec<Span<'static>> = vec![
-            Span::styled(set.tool_marker(), glyph_style),
-            Span::raw(" "),
-            Span::styled(name.to_string(), bold),
-        ];
-        if !args.is_empty() {
-            spans.push(Span::raw(args.to_string()));
-        }
-        return Some(Line::from(spans));
+    let (name, args) = match rest.find('(') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let mut spans: Vec<Span<'static>> = vec![
+        Span::styled(set.tool_marker(), glyph_style),
+        Span::raw(" "),
+        Span::styled(name.to_string(), text_style.add_modifier(Modifier::BOLD)),
+    ];
+    if !args.is_empty() {
+        spans.push(Span::styled(args.to_string(), text_style));
     }
+    Line::from(spans)
+}
+
+/// Style a result body row: the gutter or continuation indent stays raw, and
+/// the body takes the role's weight, red for errors and hook-blocked output,
+/// or the dim weight for the empty-result placeholder. An edit summary and a
+/// completed background task bold their count numbers.
+fn result_body_row(role: RowRole, row: &str, outcome: Option<ToolOutcome>) -> Line<'static> {
+    let set = detect_glyph_set();
     let gutter_prefix = format!("  {}  ", set.result_gutter());
+    let base = emphasis_style(role.emphasis());
+    let dim = emphasis_style(Emphasis::Tertiary);
+    let error = Style::new().fg(ERROR_RED);
     if let Some(rest) = row.strip_prefix(gutter_prefix.as_str()) {
-        // Result row: the ⎿ gutter is dim. The body uses the default
-        // foreground for success/running/none (stdout is plain text, not a
-        // semantic signal — green-washing it drowns the color channel
-        // reserved for errors), and red only for Error. An Edit diff
-        // summary ("Added N lines, removed M lines") bolds the counts.
-        let body_style = match outcome {
-            Some(ToolOutcome::Error | ToolOutcome::Blocked) => red,
+        let style = match outcome {
+            Some(ToolOutcome::Error | ToolOutcome::Blocked) => error,
             _ if rest == "(no output)" => dim,
-            _ => Style::new().fg(Color::Reset),
-        };
-        let body_spans = if rest.starts_with("Added ") || rest.starts_with("Removed ") {
-            bold_digit_spans(rest, body_style)
-        } else {
-            vec![Span::styled(rest.to_string(), body_style)]
+            _ => base,
         };
         let mut spans = vec![Span::styled(gutter_prefix.clone(), dim)];
-        spans.extend(body_spans);
-        return Some(Line::from(spans));
+        spans.extend(body_spans(role, rest, style));
+        return Line::from(spans);
     }
-    let hidden = format!("     {} +", set.ellipsis());
-    if row.starts_with(hidden.as_str()) && row.ends_with(" lines") {
-        return Some(Line::from(Span::styled(row.to_string(), dim)));
+    let body_style = match outcome {
+        Some(ToolOutcome::Error | ToolOutcome::Blocked) => error,
+        _ => base,
+    };
+    if let Some(rest) = row.strip_prefix("     ") {
+        let mut spans = vec![Span::raw("     ")];
+        spans.extend(body_spans(role, rest, body_style));
+        return Line::from(spans);
     }
-    if matches!(outcome, Some(ToolOutcome::Error | ToolOutcome::Blocked))
-        && let Some(rest) = row.strip_prefix("     ")
-    {
-        return Some(Line::from(vec![
-            Span::raw("     "),
-            Span::styled(rest.to_string(), red),
-        ]));
+    Line::from(body_spans(role, row, body_style))
+}
+
+/// The body spans one result row: digit runs bold when the role emphasizes
+/// counts, otherwise one span in the given style.
+fn body_spans(role: RowRole, text: &str, style: Style) -> Vec<Span<'static>> {
+    match role {
+        RowRole::EditSummary | RowRole::CompletedTaskResult => bold_digit_spans(text, style),
+        _ => vec![Span::styled(text.to_string(), style)],
     }
-    None
 }
 
 /// Split a summary string into spans where digit runs are BOLD (the count
 /// numbers in "Added N lines, removed M lines") and the surrounding text
-/// carries the base style. Bolds the counts in the Edit summary head;
-/// other result summaries pass through as a single span.
+/// carries the base style. Bolds the counts in emphasized summaries; other
+/// bodies pass through as a single span.
 fn bold_digit_spans(text: &str, base: Style) -> Vec<Span<'static>> {
     let bold = base.add_modifier(Modifier::BOLD);
     let mut spans = Vec::new();
@@ -227,7 +255,7 @@ fn trim_collapsed_tail_blanks(wrows: &[String], shown: usize, hidden: usize) -> 
 
 /// Build the display rows for a tool result body (Ctrl+O collapse + gutter +
 /// continuation indent). Pure (no App borrow) so the layout is unit-testable.
-/// Returns one row per visible line as (tag, text, outcome, callid): the
+/// Returns one row per visible line as (role, text, outcome, callid): the
 /// summary row carries the ⎿ gutter + the result's outcome + the call_id (so
 /// Ctrl+O can target it); continuation rows are 5-space indented and carry the
 /// outcome only for error or hook-blocked bodies; a collapsed body ends in a
@@ -245,7 +273,7 @@ pub(crate) fn result_body_rows(
     if is_diff && let Some(plan) = plan_diff_body(body, width) {
         return render_diff_plan(&plan, call_id, outcome, expanded);
     }
-    let plain = TAG_PLAIN;
+    let plain = RowRole::ToolResultBody;
     // Blank lines at either edge are layout noise, not content: a fetched
     // page or a command that ends in a newline would otherwise render an
     // empty summary row, inflate the line count past the collapse threshold,
@@ -368,7 +396,7 @@ pub(crate) fn result_body_rows(
         // the verbose inline hint text is dropped so a long transcript is not
         // littered with "Ctrl+O to expand" on every collapsed result.
         out.push((
-            plain,
+            RowRole::TruncationNote,
             format!("     {} +{hidden} lines", detect_glyph_set().ellipsis()),
             None,
             Some(call_id.to_string()),
@@ -410,7 +438,7 @@ fn render_diff_plan(
                     row.text.clone()
                 };
                 out.push((
-                    TAG_PLAIN,
+                    RowRole::EditSummary,
                     format!("  {}  {first}", detect_glyph_set().result_gutter()),
                     outcome,
                     Some(call_id.to_string()),
@@ -420,7 +448,7 @@ fn render_diff_plan(
             PlanKind::Gap => {
                 // Dim "..." between sections — the intersperse
                 // separator for the omitted unchanged context.
-                out.push((TAG_DIFF_SECTION, "...".to_string(), None, None, None));
+                out.push((RowRole::DiffSection, "...".to_string(), None, None, None));
             }
             PlanKind::Diff(kind) => {
                 let sigil = match kind {
@@ -428,10 +456,10 @@ fn render_diff_plan(
                     DiffKind::Remove => '-',
                     DiffKind::Context => ' ',
                 };
-                let tag = match kind {
-                    DiffKind::Add => TAG_DIFF_ADD,
-                    DiffKind::Remove => TAG_DIFF_DEL,
-                    DiffKind::Context => TAG_DIFF_CTX,
+                let role = match kind {
+                    DiffKind::Add => RowRole::DiffAdd,
+                    DiffKind::Remove => RowRole::DiffDel,
+                    DiffKind::Context => RowRole::DiffContext,
                 };
                 // num=None marks a soft-wrapped continuation row: a blank
                 // gutter (spaces, number suppressed) so the wrap reads as one
@@ -443,7 +471,7 @@ fn render_diff_plan(
                     None => " ".repeat(max_w),
                 };
                 out.push((
-                    tag,
+                    role,
                     format!("{} {} {}", sigil, num_str, row.text),
                     None,
                     None,
@@ -470,7 +498,7 @@ pub(crate) fn result_row_count(body: &str, expanded: bool, is_diff: bool, width:
 }
 
 /// Render a diff row where the marker and line-number gutter are colored by
-/// tag with additions green, removals red, and the inter-diff section gap dim. The
+/// role with additions green, removals red, and the inter-diff section gap dim. The
 /// gutter is found via diff_gutter_skip with sigil at col 0. Additions and
 /// removals also carry a tinted background across the WHOLE pane width
 /// (a trailing run of bg-styled spaces pads the row so a changed line
@@ -482,13 +510,13 @@ pub(crate) fn result_row_count(body: &str, expanded: bool, is_diff: bool, width:
 /// carry to the next row, so a caller rendering a whole block uses diff_rows.
 pub(crate) fn diff_row(
     row: &str,
-    tag: u8,
+    role: RowRole,
     width: u16,
     word: Option<&[WordDiffPart]>,
     lang: Option<&str>,
 ) -> Line<'static> {
     let mut highlighter = lang.and_then(highlighter_for_path);
-    diff_row_with(row, tag, width, word, highlighter.as_mut())
+    diff_row_with(row, role, width, word, highlighter.as_mut())
 }
 
 /// Colour a whole diff block, keeping the grammar's state across its rows. A
@@ -496,21 +524,21 @@ pub(crate) fn diff_row(
 /// after it read, so one highlighter per block is what keeps the colours and
 /// the text agreeing.
 pub(crate) fn diff_rows(
-    rows: &[(u8, String, Option<Vec<WordDiffPart>>)],
+    rows: &[(RowRole, String, Option<Vec<WordDiffPart>>)],
     width: u16,
     lang: Option<&str>,
 ) -> Vec<Line<'static>> {
     let mut highlighter = lang.and_then(highlighter_for_path);
     rows.iter()
-        .map(|(tag, text, word)| {
-            diff_row_with(text, *tag, width, word.as_deref(), highlighter.as_mut())
+        .map(|(role, text, word)| {
+            diff_row_with(text, *role, width, word.as_deref(), highlighter.as_mut())
         })
         .collect()
 }
 
 fn diff_row_with(
     row: &str,
-    tag: u8,
+    role: RowRole,
     width: u16,
     word: Option<&[WordDiffPart]>,
     highlighter: Option<&mut HighlightLines<'static>>,
@@ -527,13 +555,12 @@ fn diff_row_with(
     let word_red = Style::new()
         .fg(Color::Rgb(255, 180, 190))
         .bg(Color::Rgb(120, 50, 56));
-    // TAG_DIFF_SECTION marks the inter-diff section "..." gap (the @@ header is consumed
-    // as metadata by plan_diff_body, never emitted as a row), so it renders
-    // dim rather than the old cyan @@ rendering.
-    let style = match tag {
-        TAG_DIFF_ADD => green,
-        TAG_DIFF_DEL => red,
-        TAG_DIFF_SECTION => dim,
+    // The DiffSection role marks the inter-diff "..." gap (the @@ header is
+    // consumed as metadata by plan_diff_body, never emitted as a row), so it
+    // renders dim rather than the old cyan header rendering.
+    let style = match role {
+        RowRole::DiffAdd => green,
+        RowRole::DiffDel => red,
         _ => dim,
     };
     let content_start = diff_gutter_skip(row).min(row.len());
@@ -545,9 +572,9 @@ fn diff_row_with(
         spans.push(Span::styled(row[..content_start].to_string(), style));
     }
     if let Some(parts) = word
-        && matches!(tag, TAG_DIFF_ADD | TAG_DIFF_DEL)
+        && matches!(role, RowRole::DiffAdd | RowRole::DiffDel)
     {
-        spans.extend(word_diff_spans(parts, tag, style, word_green, word_red));
+        spans.extend(word_diff_spans(parts, role, style, word_green, word_red));
     } else {
         spans.extend(content_spans(&row[content_start..], style, highlighter));
     }
@@ -625,26 +652,27 @@ fn content_spans(
 /// word_red are the darker per-word styles applied to changed words.
 fn word_diff_spans(
     parts: &[WordDiffPart],
-    tag: u8,
+    role: RowRole,
     style: Style,
     word_green: Style,
     word_red: Style,
 ) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     for part in parts {
-        let show = match tag {
-            TAG_DIFF_DEL => !part.added,
-            TAG_DIFF_ADD => !part.removed,
+        let show = match role {
+            RowRole::DiffDel => !part.added,
+            RowRole::DiffAdd => !part.removed,
             _ => false,
         };
         if !show || part.value.is_empty() {
             continue;
         }
-        let changed = (tag == TAG_DIFF_ADD && part.added) || (tag == TAG_DIFF_DEL && part.removed);
+        let changed =
+            (role == RowRole::DiffAdd && part.added) || (role == RowRole::DiffDel && part.removed);
         let ws = if changed {
-            match tag {
-                TAG_DIFF_ADD => word_green,
-                TAG_DIFF_DEL => word_red,
+            match role {
+                RowRole::DiffAdd => word_green,
+                RowRole::DiffDel => word_red,
                 _ => style,
             }
         } else {

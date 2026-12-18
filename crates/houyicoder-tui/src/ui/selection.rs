@@ -17,52 +17,124 @@ use crate::rows::snapshot::TextRows;
 const MULTI_CLICK_TIMEOUT_MS: u128 = 500;
 const MULTI_CLICK_DISTANCE: u16 = 1;
 
-/// Per-row style tag stashed alongside the rendered text so copy can skip
-/// non-content rows (the spinner) — a cheaper stand-in for a per-cell
-/// no-select bitmap, since the engine's only inline chrome is the transient
-/// spinner row at the tail.
-pub const TAG_PLAIN: u8 = 0;
-pub const TAG_USER: u8 = 1;
-pub const TAG_SYSTEM: u8 = 2;
-pub const TAG_SPINNER: u8 = 3;
-/// Diff-body line tags (a colored Edit/MultiEdit result continuation row).
-/// Additions green, removals red, diff section headers cyan; context lines reuse
-/// TAG_PLAIN (dim). All are content rows — copy/selection does not skip them.
-pub const TAG_DIFF_ADD: u8 = 4;
-pub const TAG_DIFF_DEL: u8 = 5;
-pub const TAG_DIFF_SECTION: u8 = 6;
-/// The first line of an agent reply carries the leading glyph prefix
-/// (a circle plus a space, 2 display cols). It is non-content chrome,
-/// so copy skips the first 2 cols of these rows and the glyph is
-/// excluded from the clipboard — a no-select bitmap over the glyph cols.
-/// The glyph is still rendered on screen, just not copied.
-pub const TAG_AGENT_FIRST: u8 = 7;
-/// A collapsed-fold-group summary row or an expanded-group collapse hint. The
-/// summary text is selectable and copyable (a user can drag-select the chip
-/// text); a clean click (press + release with no drag) toggles the group, a
-/// real drag selects the text — decided on release, not press, so a press
-/// always starts a selection like any content row.
-pub const TAG_FOLD: u8 = 8;
-/// Rows painted by an inline widget (the /context usage block): the row
-/// string carries no text, the pixels come from a direct widget draw. Not
-/// selectable and never copied — word-selecting one used to grab a full
-/// line of nothing and clobber the clipboard with whitespace.
-pub const TAG_WIDGET: u8 = 9;
-/// A diff context (unchanged) line in a structured-diff body. Distinct from
-/// TAG_PLAIN so the copy path can strip the line-number gutter from diff
-/// context rows the same way it does add/remove rows (the gutter is wrapped
-/// in a no-select span so fullscreen copy yields clean code).
-pub const TAG_DIFF_CTX: u8 = 10;
+/// What a transcript row is, kept on the row itself so a reader styles, copies,
+/// or acts on the row without decoding its text. The role travels beside the
+/// text through the row set, the frame snapshots, and the pane stashes, so the
+/// renderer, the click router, and the copy path read one typed value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RowRole {
+    /// Ordinary content drawn with the row's own pre-rendered line.
+    Plain,
+    /// A user prompt, drawn as a full-width band.
+    User,
+    /// A system or recap notice, drawn in the muted weight.
+    System,
+    /// The transient activity indicator at the transcript tail.
+    Spinner,
+    /// The first row of an agent reply, whose leading glyph is not copyable.
+    AgentFirst,
+    /// A collapsed fold-group summary or a folded header.
+    CollapsedSummary,
+    /// A fold group's preview row under its summary.
+    CollapsedPreview,
+    /// The head of a compaction or memory-change notice.
+    NoticeTitle,
+    /// The chip row naming a tool call.
+    ToolCallHeader,
+    /// A tool result body row: the summary gutter row or a continuation row.
+    ToolResultBody,
+    /// A file edit result summary whose count numbers are emphasized.
+    EditSummary,
+    /// The trailing row reporting hidden result lines.
+    TruncationNote,
+    /// The call row of a background task that finished successfully.
+    CompletedTaskCall,
+    /// The result row of a background task that finished successfully.
+    CompletedTaskResult,
+    /// An added line in a structured diff.
+    DiffAdd,
+    /// A removed line in a structured diff.
+    DiffDel,
+    /// The omitted-context gap between diff sections.
+    DiffSection,
+    /// An unchanged context line in a structured diff.
+    DiffContext,
+    /// A row painted by an inline widget rather than its own text.
+    Widget,
+    /// The fold toggle row of an approval card's argument block.
+    ApprovalToggle,
+    /// The question row of an approval card.
+    ApprovalQuestion,
+}
 
-/// True when the row tag marks a non-content row such as a spinner,
-/// widget-painted row, or the inter-diff section gap. No selection starts or snaps on
-/// one, and copy drops it. The overlay paints these rows like any other, so
-/// a range that spans one keeps one unbroken highlight. A fold summary
-/// (TAG_FOLD) is NOT here: its text is selectable so a user can copy the
-/// chip summary, and the toggle is dispatched on a clean release instead of
-/// swallowing the press.
-pub fn is_non_selectable(tag: u8) -> bool {
-    tag == TAG_SPINNER || tag == TAG_WIDGET || tag == TAG_DIFF_SECTION
+/// How heavily a row's content reads against its neighbors. The weight follows
+/// the information's importance and is the one place a row's foreground color
+/// is decided; a role maps to exactly one level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emphasis {
+    /// The default foreground: user input, agent text, results, and errors.
+    Primary,
+    /// A muted gray for summaries and completed background work, with key
+    /// numbers carrying the bold weight.
+    Secondary,
+    /// The dimmest weight for previews, truncation notes, and notice text.
+    Tertiary,
+}
+
+impl RowRole {
+    /// The visual weight this kind of row carries.
+    pub fn emphasis(self) -> Emphasis {
+        match self {
+            Self::CollapsedSummary
+            | Self::NoticeTitle
+            | Self::CompletedTaskCall
+            | Self::CompletedTaskResult => Emphasis::Secondary,
+            Self::System
+            | Self::Spinner
+            | Self::CollapsedPreview
+            | Self::TruncationNote
+            | Self::DiffSection => Emphasis::Tertiary,
+            _ => Emphasis::Primary,
+        }
+    }
+
+    /// Whether a row of this kind holds content a reader can select and copy.
+    /// The spinner, widget-painted rows, and the diff section gap are chrome.
+    /// A fold summary stays selectable: its text can be copied, and the toggle
+    /// runs on a clean release rather than swallowing the press.
+    pub fn is_selectable(self) -> bool {
+        !matches!(self, Self::Spinner | Self::Widget | Self::DiffSection)
+    }
+
+    /// Whether the row is a structured-diff content row.
+    pub fn is_diff(self) -> bool {
+        matches!(
+            self,
+            Self::DiffAdd | Self::DiffDel | Self::DiffSection | Self::DiffContext
+        )
+    }
+
+    /// Whether a clean click toggles the fold group this row summarizes. Fold
+    /// summaries, previews, and folded notice titles name a collapsed group;
+    /// every other role carrying a fold key names a delegation instead.
+    pub fn is_fold_summary(self) -> bool {
+        matches!(
+            self,
+            Self::CollapsedSummary | Self::CollapsedPreview | Self::NoticeTitle
+        )
+    }
+
+    /// Leading display columns the copy path skips on this row: the reply
+    /// marker on an agent reply's first row, and the line-number gutter on a
+    /// structured-diff content row. Every other row copies verbatim.
+    pub fn copy_glyph_skip(self, row: &str) -> usize {
+        match self {
+            Self::AgentFirst => 2,
+            Self::DiffAdd | Self::DiffDel | Self::DiffContext => diff_gutter_skip(row),
+            _ => 0,
+        }
+    }
 }
 
 /// The number of leading display columns to skip when copying a structured-
@@ -211,10 +283,10 @@ impl Selection {
         let Some((col, content_row)) = self.anchor else {
             return;
         };
-        let Some((tag, text)) = all_rows.text_at(content_row) else {
+        let Some((role, text)) = all_rows.text_at(content_row) else {
             return;
         };
-        if is_non_selectable(*tag) {
+        if !role.is_selectable() {
             return;
         }
         let c = (col.saturating_sub(rect.x)) as usize;
@@ -297,10 +369,10 @@ impl Selection {
         col: u16,
         content_row: usize,
     ) {
-        let Some((tag, row)) = all_rows.text_at(content_row) else {
+        let Some((role, row)) = all_rows.text_at(content_row) else {
             return;
         };
-        if is_non_selectable(*tag) {
+        if !role.is_selectable() {
             return;
         }
         let (lo, hi) = word_bounds_at(

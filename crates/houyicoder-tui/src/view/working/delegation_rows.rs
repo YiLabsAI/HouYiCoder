@@ -8,8 +8,7 @@ use super::transcript::push_line_rows;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 use crate::rows::row_set::{Row, RowSet};
-use crate::selection::TAG_PLAIN;
-use crate::selection::TAG_SYSTEM;
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::toggle_hint::ToggleHint;
 use crate::transcript::records::{SubagentFinished, SubagentOutcome, TranscriptLine};
@@ -42,7 +41,6 @@ pub(crate) fn push_delegation_rows(
     app: &App,
     sink: &mut RowSet,
 ) {
-    const SYSTEM: u8 = TAG_SYSTEM;
     let Delegation {
         child_sid,
         subagent_type,
@@ -73,7 +71,7 @@ pub(crate) fn push_delegation_rows(
     let prefix = delegation_prefix();
     let (summary, hint) = fit_head(&prefix, subagent_type, summary, &hint, width);
     let head = format!("{prefix}{subagent_type}: {summary}{hint}");
-    // Plain tag so the head stays drag-selectable, plus the child session id
+    // Plain role so the head stays drag-selectable, plus the child session id
     // as its fold key: the mouse-down fold-key branch runs before selection
     // starts, so a click on the head toggles instead of selecting.
     let fold_key = (!nested).then(|| child_sid.to_string());
@@ -85,7 +83,7 @@ pub(crate) fn push_delegation_rows(
         grp_key.clone()
     };
     sink.push(
-        Row::new(TAG_PLAIN, head.clone())
+        Row::new(RowRole::Plain, head.clone())
             .fold_key(fold_key)
             .group(enclosing.clone())
             .pre(Some(head_line(
@@ -100,12 +98,19 @@ pub(crate) fn push_delegation_rows(
         return;
     }
     if folded_transcript.is_empty() {
-        sink.push(Row::new(SYSTEM, "  child transcript not yet loaded").group(enclosing));
+        sink.push(Row::new(RowRole::System, "  child transcript not yet loaded").group(enclosing));
         return;
     }
     sink.within_subagent(|sink| {
-        for child in folded_transcript {
-            push_line_rows(child, Some(child_sid), width, app, sink);
+        for (i, child) in folded_transcript.iter().enumerate() {
+            push_line_rows(
+                child,
+                folded_transcript.get(i + 1),
+                Some(child_sid),
+                width,
+                app,
+                sink,
+            );
         }
     });
 }
@@ -125,7 +130,7 @@ pub(crate) fn push_finished_rows(child: &SubagentFinished, width: u16, sink: &mu
     };
     let mark = detect_glyph_set().tool_marker();
     sink.push(
-        Row::new(TAG_PLAIN, format!("{mark}{rest}"))
+        Row::new(RowRole::Plain, format!("{mark}{rest}"))
             .trace_child(Some(child.child_sid.clone()))
             .pre(Some(Line::from(vec![
                 Span::styled(mark.to_string(), finished_mark_style(child.outcome)),

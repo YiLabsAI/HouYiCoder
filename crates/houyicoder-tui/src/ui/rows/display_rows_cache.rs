@@ -11,6 +11,7 @@ use super::row_set::RowSet;
 use super::slots_key::{ActiveSlotsKey, PrefixSlotsKey, SlotsKey};
 use crate::row_id::RowId;
 use crate::scroll::ScrollAnchor;
+use crate::selection::RowRole;
 use crate::state::App;
 
 /// One half of the stitched snapshot: the rows' text pairs and their
@@ -23,13 +24,13 @@ use crate::state::App;
 /// makes for the large-diff scrollback it targets.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Segment {
-    pub(crate) text: Arc<[(u8, String)]>,
+    pub(crate) text: Arc<[(RowRole, String)]>,
     pub(crate) ids: Arc<[Option<RowId>]>,
 }
 
 impl Segment {
     /// Build the shared slices from a row set's text and identities.
-    fn of(text: Vec<(u8, String)>, ids: Vec<Option<RowId>>) -> Self {
+    fn of(text: Vec<(RowRole, String)>, ids: Vec<Option<RowId>>) -> Self {
         Self {
             text: Arc::from(text),
             ids: Arc::from(ids),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::records::ToolOutcome;
-use crate::selection::diff_gutter_skip;
+use crate::selection::{RowRole, diff_gutter_skip};
 use crate::view::word_diff::word_diff;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use ratatui::style::Color;
@@ -18,7 +18,11 @@ fn gutter_prefix() -> String {
 
 #[test]
 fn test_row_call_styled() {
-    let line = styled_row(&format!("{}Bash(echo hi)", call_prefix()), None).expect("chip");
+    let line = styled_row(
+        RowRole::ToolCallHeader,
+        &format!("{}Bash(echo hi)", call_prefix()),
+        None,
+    );
     // glyph + space + name + args = 4 spans.
     assert_eq!(line.spans.len(), 4);
 }
@@ -27,21 +31,23 @@ fn test_row_call_styled() {
 fn test_row_call_success_green() {
     // Call chip colored by outcome: Success means green glyph.
     let line = styled_row(
+        RowRole::ToolCallHeader,
         &format!("{}Bash(ls)", call_prefix()),
         Some(ToolOutcome::Success),
-    )
-    .expect("chip");
+    );
     assert_eq!(line.spans.len(), 4);
+    assert_eq!(line.spans[0].style.fg, Some(SUCCESS_GREEN));
 }
 
 #[test]
 fn test_row_call_error_red() {
     let line = styled_row(
+        RowRole::ToolCallHeader,
         &format!("{}Bash(rm)", call_prefix()),
         Some(ToolOutcome::Error),
-    )
-    .expect("chip");
+    );
     assert_eq!(line.spans.len(), 4);
+    assert_eq!(line.spans[0].style.fg, Some(ERROR_RED));
 }
 
 /// A refused call reads as a warning rather than as a failure: the decision
@@ -49,20 +55,20 @@ fn test_row_call_error_red() {
 #[test]
 fn test_row_call_refused_yellow() {
     let line = styled_row(
+        RowRole::ToolCallHeader,
         &format!("{}Bash(rm)", call_prefix()),
         Some(ToolOutcome::Refused),
-    )
-    .expect("chip");
+    );
     assert_eq!(line.spans[0].style.fg, Some(Color::Yellow));
 }
 
 #[test]
 fn test_blocked_rows_render_red() {
     let call = styled_row(
+        RowRole::ToolCallHeader,
         &format!("{}Write(src/lib.rs)", call_prefix()),
         Some(ToolOutcome::Blocked),
-    )
-    .expect("call chip");
+    );
     assert_eq!(call.spans[0].style.fg, Some(ERROR_RED));
 
     let body = "blocked by hook: backtick in comment\n  -> /// bad\n\nRewrite: plain English\nline5\nline6";
@@ -72,18 +78,20 @@ fn test_blocked_rows_render_red() {
         6,
         "a 6-line hook block stays open under the 10-line error limit"
     );
-    for (idx, (_, text, oc, _, _)) in rows.iter().enumerate() {
+    for (idx, (role, text, oc, _, _)) in rows.iter().enumerate() {
         assert_eq!(*oc, Some(ToolOutcome::Blocked), "row {idx} keeps Blocked");
-        let styled = styled_row(text, *oc).expect("blocked row styled");
+        let styled = styled_row(*role, text, *oc);
         assert_eq!(
             styled.spans.last().unwrap().style.fg,
             Some(ERROR_RED),
             "row {idx} body renders red: {styled:?}"
         );
     }
-    // Wrapped verbose call continuations pass outcome None and must not turn red.
+    // Wrapped verbose call continuations carry the plain role and stay neutral.
+    let continuation = styled_row(RowRole::Plain, "        src/lib.rs)", None);
+    assert_eq!(continuation.spans.len(), 1);
     assert!(
-        styled_row("        src/lib.rs)", None).is_none(),
+        continuation.spans[0].style.fg.is_none(),
         "plain wrapped call arguments keep default styling"
     );
 
@@ -94,8 +102,13 @@ fn test_blocked_rows_render_red() {
     let collapsed = result_body_rows(&tall, "c2", Some(ToolOutcome::Blocked), false, false, 100);
     assert_eq!(collapsed.len(), ERROR_COLLAPSE_SHOW + 1);
     let hint = collapsed.last().unwrap();
+    assert_eq!(
+        hint.0,
+        RowRole::TruncationNote,
+        "the collapse hint carries its own role"
+    );
     assert_eq!(hint.2, None, "collapse hint stays neutral");
-    let hint_styled = styled_row(&hint.1, hint.2).expect("hint styled");
+    let hint_styled = styled_row(hint.0, &hint.1, hint.2);
     assert_eq!(hint_styled.spans[0].style.fg, Some(Color::DarkGray));
 }
 
@@ -105,10 +118,10 @@ fn test_row_result_success_default() {
     // green — stdout is plain text, not a semantic signal. Green-washing
     // it drowns the color channel reserved for errors.
     let line = styled_row(
+        RowRole::ToolResultBody,
         &format!("{}{{\"success\":true}}", gutter_prefix()),
         Some(ToolOutcome::Success),
-    )
-    .expect("chip");
+    );
     assert_eq!(line.spans.len(), 2);
     // The body span (index 1) must be Reset, not green.
     assert_eq!(line.spans[1].style.fg, Some(Color::Reset));
@@ -117,18 +130,23 @@ fn test_row_result_success_default() {
 #[test]
 fn test_row_result_red() {
     let line = styled_row(
+        RowRole::ToolResultBody,
         &format!("{}{{\"error\":\"boom\"}}", gutter_prefix()),
         Some(ToolOutcome::Error),
-    )
-    .expect("chip");
+    );
     assert_eq!(line.spans.len(), 2);
+    assert_eq!(line.spans[1].style.fg, Some(ERROR_RED));
 }
 
 #[test]
 fn test_row_result_read_neutral() {
     // A Read row carries outcome None and the default body (not green/red),
     // so a file whose content has "error" in it does not miscolor.
-    let line = styled_row(&format!("{}read config.json", gutter_prefix()), None).expect("chip");
+    let line = styled_row(
+        RowRole::ToolResultBody,
+        &format!("{}read config.json", gutter_prefix()),
+        None,
+    );
     assert_eq!(line.spans.len(), 2);
 }
 
@@ -137,10 +155,10 @@ fn test_edit_summary_bolds_counts() {
     // An Edit diff summary bolds the count numbers (bold emphasis on the
     // Added/Removed counts); a non-edit summary does not.
     let line = styled_row(
+        RowRole::EditSummary,
         &format!("{}Added 2 lines, removed 1 line", gutter_prefix()),
         Some(ToolOutcome::Success),
-    )
-    .expect("chip");
+    );
     // gutter + "Added " + "2"(bold) + " lines, removed " + "1"(bold) + " line".
     let bold_count = line
         .spans
@@ -153,17 +171,48 @@ fn test_edit_summary_bolds_counts() {
         joined,
         format!("{}Added 2 lines, removed 1 line", gutter_prefix())
     );
-    // A Read summary does not start with Added/Removed ⇒ single body span.
-    let read = styled_row(&format!("{}Read 3 lines", gutter_prefix()), None).expect("chip");
+    // A plain result body that happens to start with Added stays one body span.
+    let read = styled_row(
+        RowRole::ToolResultBody,
+        &format!("{}Read 3 lines", gutter_prefix()),
+        None,
+    );
     assert_eq!(read.spans.len(), 2);
 }
 
 #[test]
-fn test_row_nonmatch_none() {
-    // A row that leads with a different prefix returns None: the prompt
-    // marker is not a tool marker or a result gutter.
-    assert!(styled_row("> hello", None).is_none());
-    assert!(styled_row("user", None).is_none());
+fn test_completed_task_rows_secondary() {
+    let call = styled_row(
+        RowRole::CompletedTaskCall,
+        &format!("{}Bash(cargo build)", call_prefix()),
+        Some(ToolOutcome::Success),
+    );
+    assert_eq!(call.spans[2].style.fg, Some(Color::Gray));
+    assert_eq!(call.spans[3].style.fg, Some(Color::Gray));
+    let result = styled_row(
+        RowRole::CompletedTaskResult,
+        &format!("{}Succeeded in 1m 12s (exit 0)", gutter_prefix()),
+        Some(ToolOutcome::Success),
+    );
+    let body = &result.spans[1..];
+    let joined: String = body.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(joined, "Succeeded in 1m 12s (exit 0)");
+    assert!(body.iter().all(|s| s.style.fg == Some(Color::Gray)));
+    assert!(
+        body.iter()
+            .any(|s| s.style.add_modifier.contains(Modifier::BOLD) && s.content.contains('1')),
+        "count numbers bold in the secondary result: {:?}",
+        result.spans
+    );
+}
+
+#[test]
+fn test_plain_row_keeps_text() {
+    let line = styled_row(RowRole::Plain, "> hello", None);
+    assert_eq!(line.spans.len(), 1);
+    assert_eq!(line.spans[0].content, "> hello");
+    assert!(line.spans[0].style.fg.is_none());
+    assert!(!line.spans[0].style.add_modifier.contains(Modifier::BOLD));
 }
 
 #[test]
@@ -452,16 +501,16 @@ fn test_diff_rows_numbered() {
         rows[0].1,
         format!("{}Added 1 line, removed 1 line", gutter_prefix())
     );
-    assert_eq!(rows[0].0, TAG_PLAIN);
-    // Context row: marker(space) + sep + num + sep, TAG_DIFF_CTX so the
+    assert_eq!(rows[0].0, RowRole::EditSummary);
+    // Context row: marker(space) + sep + num + sep, RowRole::DiffContext so the
     // copy path strips the gutter (clean-code copy, like add/remove).
-    assert_eq!(rows[1].0, TAG_DIFF_CTX);
+    assert_eq!(rows[1].0, RowRole::DiffContext);
     assert_eq!(rows[1].1, "  2 ctx");
     // Removal: num 3, '-' sigil.
-    assert_eq!(rows[2].0, TAG_DIFF_DEL);
+    assert_eq!(rows[2].0, RowRole::DiffDel);
     assert_eq!(rows[2].1, "- 3 old");
     // Addition: num 3, '+' sigil.
-    assert_eq!(rows[3].0, TAG_DIFF_ADD);
+    assert_eq!(rows[3].0, RowRole::DiffAdd);
     assert_eq!(rows[3].1, "+ 3 new");
 }
 
@@ -497,7 +546,7 @@ fn test_diff_gap_between_hunks() {
     let rows = result_body_rows(body, "c1", None, true, true, 80);
     // summary plus first add row plus gap plus second add row.
     assert_eq!(rows.len(), 4);
-    assert_eq!(rows[2].0, TAG_DIFF_SECTION);
+    assert_eq!(rows[2].0, RowRole::DiffSection);
     assert_eq!(rows[2].1, "..."); // dim gap, not the @@ header
 }
 
@@ -611,7 +660,7 @@ fn test_diff_row_fills_width() {
     let new = "use houyicoder_context::SessionEvent;";
     let parts = word_diff(old, new);
     let row = format!(" 1 + {new}");
-    let line = diff_row(&row, TAG_DIFF_ADD, 80, Some(&parts), None);
+    let line = diff_row(&row, RowRole::DiffAdd, 80, Some(&parts), None);
     let drawn: usize = line
         .spans
         .iter()
@@ -629,7 +678,7 @@ fn test_diff_row_tag_colors() {
     // The rendered text is what the reader sees; how many spans it takes to
     // draw is an implementation detail, so the assertions below are on the
     // text and on the background that fills the bar.
-    let line = diff_row("    1 + new", TAG_DIFF_ADD, 11, None, None);
+    let line = diff_row("    1 + new", RowRole::DiffAdd, 11, None, None);
     let joined: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined, "    1 + new");
     assert!(
@@ -639,14 +688,14 @@ fn test_diff_row_tag_colors() {
         "every span carries the add bar: {:?}",
         line.spans
     );
-    let padded = diff_row("    1 + new", TAG_DIFF_ADD, 20, None, None);
+    let padded = diff_row("    1 + new", RowRole::DiffAdd, 20, None, None);
     let joined: String = padded.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined.len(), 20);
     assert_eq!(
         padded.spans.last().expect("a padding span").style.bg,
         Some(Color::Rgb(28, 38, 32))
     );
-    let del = diff_row("    2 - old", TAG_DIFF_DEL, 11, None, None);
+    let del = diff_row("    2 - old", RowRole::DiffDel, 11, None, None);
     let joined: String = del.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined, "    2 - old");
     assert!(
@@ -682,7 +731,7 @@ fn test_diff_gutter_skip_widths() {
 /// the tag has no bg so no padding span is appended.
 #[test]
 fn test_diff_row_gap_dim() {
-    let line = diff_row("...", TAG_DIFF_SECTION, 20, None, None);
+    let line = diff_row("...", RowRole::DiffSection, 20, None, None);
     let joined: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined, "...");
     assert_eq!(line.spans.len(), 1); // body only, no padding (no bg)
@@ -788,8 +837,8 @@ fn test_unrelated_lines_stay_plain() {
 /// tell a new keyword from a new identifier in one green bar.
 #[test]
 fn test_diff_row_colours_syntax() {
-    let plain = diff_row("    1 + let x = 1;", TAG_DIFF_ADD, 40, None, None);
-    let coloured = diff_row("    1 + let x = 1;", TAG_DIFF_ADD, 40, None, Some("rs"));
+    let plain = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, None);
+    let coloured = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, Some("rs"));
     let fg = |line: &Line<'static>| -> Vec<String> {
         line.spans
             .iter()
@@ -817,10 +866,10 @@ fn test_diff_row_colours_syntax() {
 /// changed.
 #[test]
 fn test_diff_row_unknown_lang() {
-    let plain = diff_row("    1 + let x = 1;", TAG_DIFF_ADD, 40, None, None);
+    let plain = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, None);
     let unknown = diff_row(
         "    1 + let x = 1;",
-        TAG_DIFF_ADD,
+        RowRole::DiffAdd,
         40,
         None,
         Some("notalang"),
@@ -838,7 +887,7 @@ fn test_diff_row_unknown_lang() {
 /// the line stops saying it.
 #[test]
 fn test_diff_sigil_keeps_color() {
-    let line = diff_row("    1 + let x = 1;", TAG_DIFF_ADD, 40, None, Some("rs"));
+    let line = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, Some("rs"));
     let sigil = line
         .spans
         .iter()
@@ -877,17 +926,17 @@ fn test_diff_sigil_keeps_color() {
 #[test]
 fn test_diff_sigil_split() {
     for (text, tag, lang) in [
-        ("    1 +     indented();", TAG_DIFF_ADD, Some("rs")),
-        ("    1 - let s = \"a + b\";", TAG_DIFF_DEL, Some("rs")),
-        ("    1 + 中文注释", TAG_DIFF_ADD, Some("rs")),
-        ("    1 + x", TAG_DIFF_ADD, Some("nosuchlang")),
+        ("    1 +     indented();", RowRole::DiffAdd, Some("rs")),
+        ("    1 - let s = \"a + b\";", RowRole::DiffDel, Some("rs")),
+        ("    1 + 中文注释", RowRole::DiffAdd, Some("rs")),
+        ("    1 + x", RowRole::DiffAdd, Some("nosuchlang")),
     ] {
         let row = diff_row(text, tag, 40, None, lang);
         let joined: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
         let trimmed = joined.trim_end();
         assert_eq!(
             trimmed, text,
-            "the split must not lose or reorder a character, tag={tag} lang={lang:?}"
+            "the split must not lose or reorder a character, tag={tag:?} lang={lang:?}"
         );
     }
 }
@@ -899,9 +948,9 @@ fn test_diff_sigil_split() {
 #[test]
 fn test_diff_comment_spans_lines() {
     let rows = vec![
-        (TAG_DIFF_ADD, "    1 + /* the opener".to_string(), None),
-        (TAG_DIFF_ADD, "    2 + still inside".to_string(), None),
-        (TAG_DIFF_ADD, "    3 + and still */".to_string(), None),
+        (RowRole::DiffAdd, "    1 + /* the opener".to_string(), None),
+        (RowRole::DiffAdd, "    2 + still inside".to_string(), None),
+        (RowRole::DiffAdd, "    3 + and still */".to_string(), None),
     ];
     let lines = diff_rows(&rows, 40, Some("rs"));
     // A comment colour is the same on every line of the comment and differs
@@ -922,7 +971,13 @@ fn test_diff_comment_spans_lines() {
     );
     // The proof that this is the fix and not a coincidence: the same middle
     // row, coloured on its own, reads as code.
-    let alone = diff_row("    2 + still inside", TAG_DIFF_ADD, 40, None, Some("rs"));
+    let alone = diff_row(
+        "    2 + still inside",
+        RowRole::DiffAdd,
+        40,
+        None,
+        Some("rs"),
+    );
     assert_ne!(
         body_colour(&alone),
         middle,
@@ -937,9 +992,13 @@ fn test_diff_comment_spans_lines() {
 #[test]
 fn test_diff_string_spans_lines() {
     let rows = vec![
-        (TAG_DIFF_ADD, "    1 + let q = r#\"".to_string(), None),
-        (TAG_DIFF_ADD, "    2 + SELECT * FROM t".to_string(), None),
-        (TAG_DIFF_ADD, "    3 + \"#;".to_string(), None),
+        (RowRole::DiffAdd, "    1 + let q = r#\"".to_string(), None),
+        (
+            RowRole::DiffAdd,
+            "    2 + SELECT * FROM t".to_string(),
+            None,
+        ),
+        (RowRole::DiffAdd, "    3 + \"#;".to_string(), None),
     ];
     let lines = diff_rows(&rows, 40, Some("rs"));
     let body_colour = |line: &Line<'static>| -> Option<Color> {
@@ -951,7 +1010,7 @@ fn test_diff_string_spans_lines() {
     let quoted = body_colour(&lines[1]).expect("the query is coloured");
     let alone = body_colour(&diff_row(
         "    2 + SELECT * FROM t",
-        TAG_DIFF_ADD,
+        RowRole::DiffAdd,
         40,
         None,
         Some("rs"),
@@ -971,9 +1030,9 @@ fn test_diff_trailing_newline_skipped() {
     let body = "Added 1 line, removed 1 line\n@@ -10,1 +10,1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n";
     let rows = result_body_rows(body, "c1", Some(ToolOutcome::Success), true, true, 80);
     assert_eq!(rows.len(), 3, "summary + remove + add only: {rows:?}");
-    assert_eq!(rows[1].0, TAG_DIFF_DEL);
+    assert_eq!(rows[1].0, RowRole::DiffDel);
     assert_eq!(rows[1].1, "- 10 old");
-    assert_eq!(rows[2].0, TAG_DIFF_ADD);
+    assert_eq!(rows[2].0, RowRole::DiffAdd);
     assert_eq!(rows[2].1, "+ 10 new");
 }
 

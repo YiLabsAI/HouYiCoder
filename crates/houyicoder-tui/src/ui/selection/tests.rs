@@ -6,12 +6,12 @@ fn rect(x: u16, y: u16, w: u16, h: u16) -> Rect {
     Rect::new(x, y, w, h)
 }
 
-fn row(s: &str) -> (u8, String) {
-    (TAG_PLAIN, s.to_string())
+fn row(s: &str) -> (RowRole, String) {
+    (RowRole::Plain, s.to_string())
 }
 
-fn srow(s: &str) -> (u8, String) {
-    (TAG_SPINNER, s.to_string())
+fn srow(s: &str) -> (RowRole, String) {
+    (RowRole::Spinner, s.to_string())
 }
 
 #[test]
@@ -79,10 +79,10 @@ fn test_extract_skips_spinner_row() {
 // and a context row copies the two content lines bare.
 #[test]
 fn test_copy_diff_strips_gutter() {
-    let rows: Vec<(u8, String)> = vec![
-        (TAG_DIFF_ADD, "+ 3 let x = 1;".to_string()),
-        (TAG_DIFF_SECTION, "...".to_string()),
-        (TAG_DIFF_CTX, "  2 fn foo() {".to_string()),
+    let rows: Vec<(RowRole, String)> = vec![
+        (RowRole::DiffAdd, "+ 3 let x = 1;".to_string()),
+        (RowRole::DiffSection, "...".to_string()),
+        (RowRole::DiffContext, "  2 fn foo() {".to_string()),
     ];
     let mut s = Selection::default();
     s.start(0, 0);
@@ -162,8 +162,8 @@ fn test_widget_rows_not_selectable() {
     // never fills with blank lines.
     let rows = vec![
         row("above"),
-        (TAG_WIDGET, String::new()),
-        (TAG_WIDGET, String::new()),
+        (RowRole::Widget, String::new()),
+        (RowRole::Widget, String::new()),
         row("below"),
     ];
     let r = rect(0, 0, 80, 4);
@@ -251,7 +251,7 @@ fn test_extract_full_rows_scrolled() {
     // Content rows are absolute indices into the full row set, so a
     // selection made while the viewport is scrolled needs no offset math
     // at extract time.
-    let all_rows: Vec<(u8, String)> = (0..10).map(|i| row(&format!("line{i}"))).collect();
+    let all_rows: Vec<(RowRole, String)> = (0..10).map(|i| row(&format!("line{i}"))).collect();
     let mut s = Selection::default();
     s.start(0, 5);
     s.update(79, 7);
@@ -333,7 +333,7 @@ fn test_drag_scroll_extends() {
     // content-space endpoints, an edge-scroll only changes what maps to
     // the viewport; the anchor stays at its content row and the focus
     // extends forward, so the selection GROWS (never shrinks).
-    let all_rows: Vec<(u8, String)> = (0..10).map(|i| row(&format!("r{i}"))).collect();
+    let all_rows: Vec<(RowRole, String)> = (0..10).map(|i| row(&format!("r{i}"))).collect();
     let r = rect(0, 0, 80, 5);
     let mut s = Selection::default();
     s.start(0, 0); // anchor content row 0

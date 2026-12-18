@@ -11,12 +11,13 @@ use ratatui::layout::Rect;
 
 use crate::rows::row_set::RowSet;
 use crate::rows::snapshot::{SnapshotIds, SnapshotRows};
+use crate::selection::RowRole;
 
 #[derive(Debug)]
 pub(crate) struct LayoutSnapshot {
     pub(crate) transcript_rect: Cell<Rect>,
     pub(crate) jump_to_bottom_rect: Cell<Rect>,
-    pub(crate) last_transcript_rows: RefCell<Vec<(u8, String)>>,
+    pub(crate) last_transcript_rows: RefCell<Vec<(RowRole, String)>>,
     /// The rows a frame drew, stitched from the slot cache's shared segments
     /// plus the live tail, none of a stored row copied.
     pub(crate) last_all_rows: RefCell<SnapshotRows>,
@@ -36,18 +37,18 @@ pub(crate) struct LayoutSnapshot {
     /// describes the window it replaced.
     pub(crate) window_rows_key: Cell<Option<(u64, u64, u16)>>,
     pub(crate) pane_rect: Cell<Rect>,
-    pub(crate) last_pane_rows: RefCell<Vec<(u8, String)>>,
+    pub(crate) last_pane_rows: RefCell<Vec<(RowRole, String)>>,
     pub(crate) status_rect: Cell<Rect>,
-    pub(crate) last_status_rows: RefCell<Vec<(u8, String)>>,
+    pub(crate) last_status_rows: RefCell<Vec<(RowRole, String)>>,
     pub(crate) approval_rect: Cell<Rect>,
-    pub(crate) last_approval_rows: RefCell<Vec<(u8, String)>>,
+    pub(crate) last_approval_rows: RefCell<Vec<(RowRole, String)>>,
     /// The composer's text area as drawn: the box inside its border, past the
     /// prompt glyph. The layout can shrink the box to make room for an
     /// approval card, so the click path reads the rect the draw produced.
     pub(crate) input_rect: Cell<Rect>,
     /// The composer's wrapped rows, prompt excluded, so a drag over the draft
     /// copies the text and not the glyph that leads it.
-    pub(crate) last_input_rows: RefCell<Vec<(u8, String)>>,
+    pub(crate) last_input_rows: RefCell<Vec<(RowRole, String)>>,
     /// Where the footer fleet strip was drawn this frame, for the mouse
     /// router. Zero when not drawn, so a stale rect cannot swallow clicks.
     pub(crate) fleet_rect: Cell<Rect>,

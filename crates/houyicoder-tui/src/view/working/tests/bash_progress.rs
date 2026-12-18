@@ -177,7 +177,7 @@ fn test_running_rows_count() {
     let line = tcall("c1", "bash", "cargo build", ToolOutcome::Success);
     let counted = app.line_display_rows(&line);
     let mut row_set = RowSet::default();
-    assert!(push_line_rows(&line, None, width, &app, &mut row_set));
+    assert!(push_line_rows(&line, None, None, width, &app, &mut row_set));
     assert_eq!(
         row_set.len(),
         counted,

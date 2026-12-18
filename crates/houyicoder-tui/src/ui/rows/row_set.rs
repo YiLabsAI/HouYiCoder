@@ -24,15 +24,15 @@ use crate::ui::render_cache::ToolCacheKey;
 use crate::records::ToolOutcome;
 use crate::row_id::RowId;
 use crate::scroll::ScrollAnchor;
-use crate::selection::TAG_PLAIN;
+use crate::selection::RowRole;
 
-/// One row: the tag its styling keys on, its plain text, and the tool outcome
+/// One row: the role its styling keys on, its plain text, and the tool outcome
 /// the styled fallback needs when the row carries no pre-rendered line.
-pub(crate) type RowText = (u8, String, Option<ToolOutcome>);
+pub(crate) type RowText = (RowRole, String, Option<ToolOutcome>);
 
 /// A row's text plus the metadata a later click or key resolves by row index.
 pub(crate) struct Row {
-    tag: u8,
+    role: RowRole,
     text: String,
     outcome: Option<ToolOutcome>,
     callid: Option<String>,
@@ -44,7 +44,7 @@ pub(crate) struct Row {
 }
 
 /// How a row's styled line is produced. Most rows carry no pre-rendered line
-/// and are styled by tag at draw. A markdown or shell row carries the line it
+/// and are styled by role at draw. A markdown or shell row carries the line it
 /// was rendered to. A diff row defers its colour to the draw: it names the
 /// cached tool block and its index among that block's diff rows, so a diff
 /// block's expensive syntax colour runs only when a row of it reaches the
@@ -61,9 +61,9 @@ pub(crate) enum PreRendered {
 }
 
 impl Row {
-    pub(crate) fn new(tag: u8, text: impl Into<String>) -> Self {
+    pub(crate) fn new(role: RowRole, text: impl Into<String>) -> Self {
         Self {
-            tag,
+            role,
             text: text.into(),
             outcome: None,
             callid: None,
@@ -76,9 +76,9 @@ impl Row {
     }
 
     /// The blank spacer between sections. Plain by construction: a content
-    /// tag would drag that tag's background across the gap.
+    /// role would drag that role's background across the gap.
     pub(crate) fn spacer() -> Self {
-        Self::new(TAG_PLAIN, String::new())
+        Self::new(RowRole::Plain, String::new())
     }
 
     pub(crate) fn outcome(mut self, outcome: Option<ToolOutcome>) -> Self {
@@ -121,7 +121,7 @@ impl Row {
         self
     }
 
-    /// A styled line, for styling the tag cannot express (markdown, diffs,
+    /// A styled line, for styling the role cannot express (markdown, diffs,
     /// badge colors).
     pub(crate) fn pre(mut self, pre: Option<Line<'static>>) -> Self {
         self.pre = match pre {
@@ -177,7 +177,7 @@ impl RowSet {
     /// cannot arrive without the keys a later click resolves against it, nor
     /// without the identity a parked viewport names it by.
     pub(crate) fn push(&mut self, row: Row) {
-        self.rows.push((row.tag, row.text, row.outcome));
+        self.rows.push((row.role, row.text, row.outcome));
         self.callids.push(row.callid);
         self.fold_keys.push(row.fold_key);
         self.expanded_group.push(row.group);
@@ -234,9 +234,9 @@ impl RowSet {
         self.rows.is_empty()
     }
 
-    /// The rows as plain text pairs, for the copy buffer.
-    pub(crate) fn text_rows(&self) -> Vec<(u8, String)> {
-        self.rows.iter().map(|(t, s, _)| (*t, s.clone())).collect()
+    /// The rows as role and text pairs, for the copy buffer.
+    pub(crate) fn text_rows(&self) -> Vec<(RowRole, String)> {
+        self.rows.iter().map(|(r, s, _)| (*r, s.clone())).collect()
     }
 
     pub(crate) fn rows(&self) -> &[RowText] {

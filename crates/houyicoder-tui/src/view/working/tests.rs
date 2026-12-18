@@ -20,8 +20,7 @@ use crate::keys;
 use crate::pending_prompt::PendingPrompt;
 use crate::records::{Approval, ToolOutcome, TranscriptLine};
 use crate::selection::RecordingClipboard;
-use crate::selection::is_non_selectable;
-use crate::selection::{Selection, extract_text};
+use crate::selection::{RowRole, Selection, extract_text};
 use crate::state::App;
 use crate::state::Pane;
 use crate::state::Screen;
@@ -874,7 +873,7 @@ fn test_todo_rows_are_selectable() {
     ];
     let _out = render_text(&app, 80, 24);
     let rows = app.ui.frame.layout.last_all_rows.borrow();
-    let todo_rows: Vec<&(u8, String)> = rows
+    let todo_rows: Vec<&(RowRole, String)> = rows
         .iter()
         .filter(|(_, s)| s.contains("writing code") || s.contains("ship it"))
         .collect();
@@ -882,10 +881,10 @@ fn test_todo_rows_are_selectable() {
         todo_rows.len() >= 2,
         "checklist items must appear in the selectable row set: {rows:?}"
     );
-    for (tag, text) in todo_rows {
+    for (role, text) in todo_rows {
         assert!(
-            !is_non_selectable(*tag),
-            "checklist row must be selectable, got tag {tag} for {text:?}"
+            role.is_selectable(),
+            "checklist row must be selectable, got role {role:?} for {text:?}"
         );
     }
 }

@@ -5,9 +5,7 @@
 use ratatui::layout::Rect;
 
 use crate::rows::row_set::{Row, RowSet};
-use crate::selection::TAG_FOLD;
-use crate::selection::TAG_PLAIN;
-use crate::selection::TAG_SPINNER;
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::view::spinner::spinner_row_text;
 use crate::view::todo_list::{
@@ -21,9 +19,6 @@ use crate::view::todo_list::{
 /// has_slots flag threads whether the cached slots are non-empty so the first
 /// spacer guard works before any live row exists.
 pub(super) fn build_tail_rows(area: Rect, app: &App, has_slots: bool) -> RowSet {
-    const PLAIN: u8 = TAG_PLAIN;
-    const SPINNER: u8 = TAG_SPINNER;
-
     let mut sink = RowSet::default();
     // Each section is preceded by a spacer when anything sits above it,
     // whether that is the slots cache or an earlier live section.
@@ -53,7 +48,7 @@ pub(super) fn build_tail_rows(area: Rect, app: &App, has_slots: bool) -> RowSet 
             .borrow_mut()
             .live_agent_rows(p.live_assistant_text.as_str(), area.width);
         for (md_line, plain) in md_lines.into_iter().zip(md_plain) {
-            sink.push(Row::new(PLAIN, plain).pre(Some(md_line)));
+            sink.push(Row::new(RowRole::Plain, plain).pre(Some(md_line)));
         }
     }
 
@@ -62,7 +57,7 @@ pub(super) fn build_tail_rows(area: Rect, app: &App, has_slots: bool) -> RowSet 
     {
         spacer_if_needed(&mut sink);
         let text = spinner_row_text(app, start.elapsed(), area.width);
-        sink.push(Row::new(SPINNER, text));
+        sink.push(Row::new(RowRole::Spinner, text));
     }
 
     let todo_rows = render_rows(app, area.width);
@@ -81,15 +76,15 @@ pub(super) fn build_tail_rows(area: Rect, app: &App, has_slots: bool) -> RowSet 
             // answer the gesture. A list whose items all fit hides nothing, so
             // its header stays a plain row and a click on it does nothing.
             //
-            // A fold tag is what the click hit-test reads to decide between
-            // opening a fold and opening a delegation.
+            // A fold-summary role is what the click hit-test reads to decide
+            // between opening a fold and opening a delegation.
             let row = if Some(i) == summary || (i == HEADER_ROW && expandable) {
-                Row::new(TAG_FOLD, plain)
+                Row::new(RowRole::CollapsedSummary, plain)
                     .pre(Some(styled))
                     .fold_key(Some(TODO_FOLD_KEY.to_string()))
                     .group(Some(TODO_FOLD_KEY.to_string()))
             } else {
-                Row::new(PLAIN, plain).pre(Some(styled))
+                Row::new(RowRole::Plain, plain).pre(Some(styled))
             };
             sink.push(row);
         }

@@ -7,7 +7,7 @@
 use crate::fold::notice_lines;
 use crate::records::TranscriptLine;
 use crate::rows::row_set::{Row, RowSet};
-use crate::selection::TAG_FOLD;
+use crate::selection::RowRole;
 use crate::state::App;
 
 /// Render one memory-change notice block into the row buffer. The rows come
@@ -30,8 +30,13 @@ pub(super) fn push_notice_rows(
         return;
     };
     for row in notice_lines(text, expanded, width as usize) {
+        let role = if row.summary {
+            RowRole::NoticeTitle
+        } else {
+            RowRole::System
+        };
         sink.push(
-            Row::new(TAG_FOLD, row)
+            Row::new(role, row.text)
                 .fold_key(Some(key.to_string()))
                 .group(Some(key.to_string())),
         );

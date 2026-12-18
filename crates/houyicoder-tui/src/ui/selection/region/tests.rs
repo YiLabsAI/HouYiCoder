@@ -14,9 +14,7 @@ use crate::records::{ToolOutcome, TranscriptLine};
 use crate::selection::region::{
     RegionIntent, clear_stale_click, edge_scroll_if_at_edge, paint_overlay,
 };
-use crate::selection::{
-    CopyReceipt, CopyReport, Selection, TAG_DIFF_SECTION, TAG_PLAIN, TAG_SPINNER, snap_to_glyphs,
-};
+use crate::selection::{CopyReceipt, CopyReport, RowRole, Selection, snap_to_glyphs};
 use crate::state::App;
 use crate::test_harness::{render_text, working_app};
 
@@ -38,10 +36,10 @@ fn test_overlay_covers_diff() {
     let rect = Rect::new(0, 0, 10, 4);
     let mut buf = Buffer::empty(rect);
     let rows = vec![
-        (TAG_PLAIN, "one".to_string()),
-        (TAG_SPINNER, String::new()),
-        (TAG_DIFF_SECTION, "...".to_string()),
-        (TAG_PLAIN, "two".to_string()),
+        (RowRole::Plain, "one".to_string()),
+        (RowRole::Spinner, String::new()),
+        (RowRole::DiffSection, "...".to_string()),
+        (RowRole::Plain, "two".to_string()),
     ];
     let sel = sel_with((0, 0), (3, 3));
     paint_overlay(&mut buf, rect, &rows, &sel, 0);
@@ -65,7 +63,7 @@ fn test_overlay_covers_wide_glyph() {
     let rect = Rect::new(2, 0, 10, 1);
     let mut buf = Buffer::empty(Rect::new(0, 0, 14, 1));
     // Three wide characters: columns 2-3, 4-5, 6-7.
-    let rows = vec![(TAG_PLAIN, "\u{4e00}\u{4e8c}\u{4e09}".to_string())];
+    let rows = vec![(RowRole::Plain, "\u{4e00}\u{4e8c}\u{4e09}".to_string())];
     // The range starts on the second half of the first glyph and ends on the
     // first half of the third.
     let sel = sel_with((3, 0), (6, 0));

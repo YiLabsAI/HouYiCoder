@@ -5,18 +5,16 @@
 //! digest behind a fold is the point: it is reference material the reader
 //! consults on demand, and printing it in flow spends the screen on it.
 
-use ratatui::{
-    style::{Color, Style},
-    text::{Line, Span},
-};
+use ratatui::text::{Line, Span};
 
 use crate::records::{compaction_label, compaction_row_text};
 use crate::rows::row_set::{Row, RowSet};
-use crate::selection::{TAG_FOLD, TAG_SYSTEM};
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::toggle_hint::ToggleHint;
 use crate::view::line_wrap::fit_line_with_suffix;
 use crate::view::line_wrap::wrap_line;
+use crate::view::markers::emphasis_style;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// Maximum wrapped lines rendered when a compaction digest is expanded inline.
@@ -75,14 +73,18 @@ pub(crate) fn push_compaction_rows(
         Some(ToggleHint::Expand)
     };
     let head = compaction_row_text(stats, duration_ms, hint);
-    let head_tag = if foldable { TAG_FOLD } else { TAG_SYSTEM };
+    let head_role = if foldable {
+        RowRole::NoticeTitle
+    } else {
+        RowRole::System
+    };
     let prefix = format!("{} ", detect_glyph_set().notice_marker());
     let body = compaction_label(stats, duration_ms);
     let suffix = hint.map(ToggleHint::suffix).unwrap_or("");
     let fitted = fit_line_with_suffix(&prefix, &body, suffix, width);
-    let row = Row::new(head_tag, head.clone()).pre(Some(Line::from(Span::styled(
+    let row = Row::new(head_role, head.clone()).pre(Some(Line::from(Span::styled(
         fitted,
-        Style::default().fg(Color::DarkGray),
+        emphasis_style(head_role.emphasis()),
     ))));
     sink.push(if foldable {
         row.fold_key(Some(key.to_string()))
@@ -101,14 +103,14 @@ pub(crate) fn push_compaction_rows(
             if count > MAX_EXPANDED_COMPACTION_ROWS {
                 sink.push(
                     Row::new(
-                        TAG_SYSTEM,
+                        RowRole::System,
                         "  └ … and more (searchable via /search)".to_string(),
                     )
                     .group(Some(key.to_string())),
                 );
                 return;
             }
-            sink.push(Row::new(TAG_SYSTEM, wrapped.to_string()).group(Some(key.to_string())));
+            sink.push(Row::new(RowRole::System, wrapped.to_string()).group(Some(key.to_string())));
         }
     }
 }

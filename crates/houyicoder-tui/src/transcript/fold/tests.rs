@@ -4,6 +4,7 @@
 
 use super::*;
 
+use super::notice::NoticeLine;
 use crate::toggle_hint::ToggleHint;
 
 use crate::view::line_wrap::wrap_line;
@@ -736,8 +737,10 @@ fn test_notice_summary_toggle() {
         "{summary}\n  {}  updated alpha · scope: auto",
         set.result_gutter()
     );
+    let texts =
+        |rows: Vec<NoticeLine>| -> Vec<String> { rows.into_iter().map(|row| row.text).collect() };
     assert_eq!(
-        notice_lines(&text, false, 200),
+        texts(notice_lines(&text, false, 200)),
         vec![format!(
             "{} {summary}{}",
             set.notice_marker(),
@@ -745,7 +748,7 @@ fn test_notice_summary_toggle() {
         )]
     );
     assert_eq!(
-        notice_lines(&text, true, 200),
+        texts(notice_lines(&text, true, 200)),
         vec![
             format!("{} {summary}{}", set.notice_marker(), set.collapse_mark()),
             format!("  {}  updated alpha · scope: auto", set.result_gutter()),
@@ -775,9 +778,10 @@ fn test_notice_rows_fit_width() {
         for width in [16usize, 24, 40, 80] {
             for row in notice_lines(text, expanded, width) {
                 assert_eq!(
-                    wrap_line(&row, width).len(),
+                    wrap_line(&row.text, width).len(),
                     1,
-                    "row {row:?} outgrows width {width}"
+                    "row {:?} outgrows width {width}",
+                    row.text
                 );
             }
         }

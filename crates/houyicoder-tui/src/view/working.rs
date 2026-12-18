@@ -20,7 +20,7 @@ use super::approval::{
 };
 use super::teammate_view::draw_banner;
 use crate::keys::pane_replaces_input;
-use crate::selection::TAG_PLAIN;
+use crate::selection::RowRole;
 use crate::state::{App, Pane, ViewportMode};
 use crate::view::{
     artifact, capability, input_bar, palette, queue_overlay, skill_picker, status, toast,
@@ -177,7 +177,7 @@ fn stash_status_rows(f: &mut Frame, area: Rect, app: &App) {
                 row.push_str(cell.symbol());
             }
         }
-        rows.push((TAG_PLAIN, row.trim_end().to_string()));
+        rows.push((RowRole::Plain, row.trim_end().to_string()));
     }
 }
 

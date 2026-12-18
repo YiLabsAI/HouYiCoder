@@ -15,7 +15,7 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::input::{InputMode, WrappedLine};
-use crate::selection::TAG_PLAIN;
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
@@ -189,7 +189,7 @@ fn publish_text_area(app: &App, inner: Rect, content_cols: usize, wrapped: &[Wra
     });
     let mut rows = app.ui.frame.layout.last_input_rows.borrow_mut();
     rows.clear();
-    rows.extend(wrapped.iter().map(|wl| (TAG_PLAIN, wl.text.clone())));
+    rows.extend(wrapped.iter().map(|wl| (RowRole::Plain, wl.text.clone())));
 }
 
 #[cfg(test)]

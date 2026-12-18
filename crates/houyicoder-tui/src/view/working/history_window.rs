@@ -17,13 +17,11 @@ use std::sync::Arc;
 
 use crate::rows::row_set::RowSet;
 use crate::rows::snapshot::{SnapshotIds, SnapshotRows};
-use crate::selection::{
-    TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION, TAG_SYSTEM, TAG_USER,
-};
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::transcript::row_id::RowId;
 use crate::ui::render_cache::resolve_pre;
-use crate::view::markers::{diff_row, styled_row};
+use crate::view::markers::{diff_row, emphasis_style, styled_row};
 use crate::view::working::transcript::{
     highlighted_line, push_line_rows, refresh_wide_cells, user_row,
 };
@@ -35,9 +33,10 @@ use crate::view::working::transcript::{
 /// every line stays None.
 pub(crate) fn window_rows(app: &App, width: u16) -> RowSet {
     let mut rows = RowSet::default();
-    for (index, line) in app.active_transcript().iter().enumerate() {
+    let transcript = app.active_transcript();
+    for (index, line) in transcript.iter().enumerate() {
         rows.begin_line(app.line_identity(index));
-        push_line_rows(line, None, width, app, &mut rows);
+        push_line_rows(line, transcript.get(index + 1), None, width, app, &mut rows);
     }
     rows
 }
@@ -58,7 +57,7 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
     // shared cache, so its snapshot is one fresh segment rather than a stitch
     // of stored halves. The full set keeps its rows' identities so a step, a
     // rebuild, or the anchor resolution can name the row the window stands on.
-    let window_text: Arc<[(u8, String)]> = Arc::from(sink.text_rows());
+    let window_text: Arc<[(RowRole, String)]> = Arc::from(sink.text_rows());
     let window_ids: Arc<[Option<RowId>]> = Arc::from(sink.row_ids().to_vec());
     *app.ui.frame.layout.last_all_rows.borrow_mut() =
         SnapshotRows::from_segments(vec![window_text]);
@@ -114,13 +113,12 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
     } else {
         None
     };
-    let dim = Style::new().fg(Color::DarkGray);
     let lines: Vec<Line> = visible
         .rows()
         .iter()
         .zip(visible.pre_rendered())
         .enumerate()
-        .map(|(idx, ((tag, r, o), pre))| {
+        .map(|(idx, ((role, r, o), pre))| {
             let row = top + idx;
             let is_current = focused_range
                 .as_ref()
@@ -137,15 +135,18 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
                         highlighted_line(r, &q, is_current)
                     }
                 }
-                None => match *tag {
-                    TAG_USER => user_row(r, &q, is_current, inner.width),
-                    TAG_SYSTEM => highlighted_line(r, &q, is_current).style(dim),
-                    TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_SECTION | TAG_DIFF_CTX => {
-                        diff_row(r, *tag, inner.width, None, None)
+                None => match *role {
+                    RowRole::User => user_row(r, &q, is_current, inner.width),
+                    RowRole::System | RowRole::CollapsedPreview => {
+                        highlighted_line(r, &q, is_current).style(emphasis_style(role.emphasis()))
                     }
+                    RowRole::DiffAdd
+                    | RowRole::DiffDel
+                    | RowRole::DiffSection
+                    | RowRole::DiffContext => diff_row(r, *role, inner.width, None, None),
                     _ => {
                         if q.is_empty() {
-                            styled_row(r, *o).unwrap_or_else(|| highlighted_line(r, &q, is_current))
+                            styled_row(*role, r, *o)
                         } else {
                             highlighted_line(r, &q, is_current)
                         }

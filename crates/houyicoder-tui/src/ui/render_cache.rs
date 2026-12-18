@@ -28,7 +28,6 @@ use ratatui::text::Line;
 
 use crate::markdown::render_agent_text;
 use crate::records::ToolOutcome;
-use crate::selection::{TAG_DIFF_ADD, TAG_DIFF_CTX, TAG_DIFF_DEL, TAG_DIFF_SECTION};
 use crate::ui::rows::row_set::PreRendered;
 use crate::view::line_wrap::wrap_indented_block;
 use crate::view::line_wrap::wrap_plain_block;
@@ -386,13 +385,8 @@ impl RenderCache {
             };
             let diff_input: Vec<_> = rows
                 .iter()
-                .filter(|(tag, ..)| {
-                    matches!(
-                        *tag,
-                        TAG_DIFF_ADD | TAG_DIFF_DEL | TAG_DIFF_SECTION | TAG_DIFF_CTX
-                    )
-                })
-                .map(|(tag, text, _, _, word)| (*tag, text.clone(), word.clone()))
+                .filter(|(role, ..)| role.is_diff())
+                .map(|(role, text, _, _, word)| (*role, text.clone(), word.clone()))
                 .collect();
             *styled_diff = Some((
                 lang.map(str::to_string),

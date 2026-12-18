@@ -12,7 +12,7 @@ use crate::records::TranscriptLine;
 use crate::row_id::RowId;
 use crate::state::App;
 use crate::transcript::parked_view_states::{result_block_call, thought_block_turn};
-use crate::ui::selection::{TAG_FOLD, TAG_PLAIN, anchor_row};
+use crate::ui::selection::{RowRole, anchor_row};
 use crate::view::markers::{collapse_limit, trim_blank_edge_lines};
 use crate::view::todo_list::{TODO_FOLD_KEY, is_expandable};
 use houyicoder_protocol::frontend::SessionId;
@@ -605,26 +605,26 @@ impl App {
     /// does: an open block first, then the fold handle, reasoning handle,
     /// and tool result handle. Returns false when the row offers none.
     fn toggle_visible_row(&mut self, ri: usize) -> bool {
-        let (open_block, fold_key, turn_id, call_id, tag) = {
+        let (open_block, fold_key, turn_id, call_id, role) = {
             let keys = self.ui.frame.keys.borrow();
             let open_block = keys
                 .expanded_group_at(ri)
                 .filter(|k| self.ui.transcript_view.block_is_open(k));
-            let tag = self
+            let role = self
                 .ui
                 .frame
                 .layout
                 .last_transcript_rows
                 .borrow()
                 .get(ri)
-                .map(|(t, _)| *t)
-                .unwrap_or(TAG_PLAIN);
+                .map(|(r, _)| *r)
+                .unwrap_or(RowRole::Plain);
             (
                 open_block,
                 keys.fold_key_at(ri),
                 keys.turn_id_at(ri),
                 keys.callid_at(ri),
-                tag,
+                role,
             )
         };
         if let Some(key) = open_block {
@@ -638,7 +638,7 @@ impl App {
                 }
                 return false;
             }
-            if tag == TAG_FOLD {
+            if role.is_fold_summary() {
                 self.ui.transcript_view.toggle_fold(key);
                 return true;
             }

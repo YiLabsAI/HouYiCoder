@@ -4,7 +4,7 @@
 
 use crate::records::{DONE_SEGMENT, TranscriptLine, WORKED_SEGMENT};
 use crate::rows::row_set::{Row, RowSet};
-use crate::selection::TAG_SYSTEM;
+use crate::selection::RowRole;
 use crate::state::App;
 use crate::toggle_hint::ToggleHint;
 use crate::transcript::parked_view_states::thought_block_key;
@@ -79,7 +79,7 @@ pub(super) fn push_thought_rows(
         .clone()
         .or_else(|| (expanded && reasoning.is_some()).then(|| thought_block_key(turn_id)));
     sink.push(
-        Row::new(TAG_SYSTEM, row_text)
+        Row::new(RowRole::System, row_text)
             .group(block_group.clone())
             .turn_id(handle),
     );
@@ -87,7 +87,7 @@ pub(super) fn push_thought_rows(
         && expanded
     {
         for rline in app.ui.renderer.lines.borrow_mut().thought_rows(r, width) {
-            sink.push(Row::new(TAG_SYSTEM, rline).group(block_group.clone()));
+            sink.push(Row::new(RowRole::System, rline).group(block_group.clone()));
         }
     }
 }

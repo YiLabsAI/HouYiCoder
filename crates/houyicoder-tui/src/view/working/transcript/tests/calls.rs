@@ -144,7 +144,7 @@ fn test_notice_hangs_indent() {
     assert!(out.contains("TAIL"), "the notice renders:\n{out}");
     let width = app.ui.frame.feedback.transcript_width.get();
     let mut sink = RowSet::default();
-    assert!(push_line_rows(&line, None, width, &app, &mut sink));
+    assert!(push_line_rows(&line, None, None, width, &app, &mut sink));
     let rows: Vec<String> = sink.rows().iter().map(|row| row.1.clone()).collect();
     assert!(rows.len() > 1, "the notice wraps: {rows:?}");
     let marker = detect_glyph_set().notice_marker();

@@ -4,14 +4,14 @@ use super::row_set::{Row, RowSet};
 use super::slots_key::SlotsKey;
 use crate::records::TeammateView;
 use crate::row_id::RowId;
-use crate::selection::TAG_PLAIN;
+use crate::selection::RowRole;
 use crate::state::BashProgress;
 use crate::test_harness::working_app;
 
 /// A row whose metadata names the row, so a window that gives a row its
 /// neighbour's keys is visible in the assertion rather than only in length.
 fn tagged_row(i: usize) -> Row {
-    Row::new(TAG_PLAIN, format!("row {i}"))
+    Row::new(RowRole::Plain, format!("row {i}"))
         .callid(Some(format!("call {i}")))
         .fold_key(Some(format!("fold {i}")))
         .group(Some(format!("group {i}")))
@@ -93,11 +93,11 @@ fn test_window_keeps_row_keys() {
 fn test_anchor_names_row() {
     let mut set = RowSet::default();
     set.begin_line(RowId::local(3));
-    set.push(Row::new(TAG_PLAIN, "first line"));
+    set.push(Row::new(RowRole::Plain, "first line"));
     set.push(Row::spacer());
     set.begin_line(RowId::local(4));
-    set.push(Row::new(TAG_PLAIN, "second line"));
-    set.push(Row::new(TAG_PLAIN, "second line wraps"));
+    set.push(Row::new(RowRole::Plain, "second line"));
+    set.push(Row::new(RowRole::Plain, "second line wraps"));
     let held = set.len();
 
     for row in 0..=held + 2 {
