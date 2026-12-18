@@ -41,6 +41,9 @@ const MAX_TURN_ROWS: usize = 40;
 /// Characters of one turn row the listing shows.
 const TURN_ROW_CHARS: usize = 1000;
 
+/// Most characters one row returns when the request names a text window.
+const MAX_TURN_WINDOW_CHARS: usize = 8000;
+
 /// The conversation recall tool. Holds a shared session-log handle (the raw
 /// log and the current manifest) and a shared recall meter the compaction path
 /// reads, plus the catalog it answers stored-result requests from. The handles
@@ -94,10 +97,14 @@ struct SearchInput {
     len: Option<usize>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct TurnRange {
     start: usize,
     end: usize,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    len: Option<usize>,
 }
 
 impl Tool for ConversationSearchTool {
@@ -127,10 +134,12 @@ impl Tool for ConversationSearchTool {
                     "type": "object",
                     "properties": {
                         "start": {"type": "integer", "description": "Start index (inclusive)."},
-                        "end": {"type": "integer", "description": "End index (exclusive)."}
+                        "end": {"type": "integer", "description": "End index (exclusive)."},
+                        "offset": {"type": "integer", "description": "Characters to skip at the start of each row's text."},
+                        "len": {"type": "integer", "description": "Characters of each row's text to return, at most eight thousand."}
                     },
                     "required": ["start", "end"],
-                    "description": "Retrieve text-bearing events by index range."
+                    "description": "Retrieve text-bearing events by index range, or read a text window of them with offset and len."
                 },
                 "stats": {
                     "type": "boolean",
@@ -343,7 +352,7 @@ impl TranscriptScan {
                 self.rows.push(TurnRow {
                     index,
                     role,
-                    text: cut_chars(&text, TURN_ROW_CHARS),
+                    text: turn_row_text(&text, range),
                 });
             } else {
                 self.dropped_rows += 1;
@@ -440,6 +449,32 @@ fn cut_chars(text: &str, limit: usize) -> String {
     out
 }
 
+/// Text one turn row shows, with a note naming the shown range and next offset.
+fn turn_row_text(text: &str, range: &TurnRange) -> String {
+    if range.offset.is_none() && range.len.is_none() {
+        return cut_chars(text, TURN_ROW_CHARS);
+    }
+    let total = text.chars().count();
+    let start = range.offset.unwrap_or(0).min(total);
+    let limit = range
+        .len
+        .unwrap_or(MAX_TURN_WINDOW_CHARS)
+        .clamp(1, MAX_TURN_WINDOW_CHARS);
+    let end = (start + limit).min(total);
+    let mut out: String = text.chars().skip(start).take(end - start).collect();
+    if start > 0 || end < total {
+        let note = if end < total {
+            format!("continue with offset {end}")
+        } else {
+            "end of text".to_string()
+        };
+        out.push_str(&format!(
+            "\n... (showing characters {start} to {end} of {total}; {note})"
+        ));
+    }
+    out
+}
+
 /// One keyword match: its index among the text-bearing events, the label it
 /// renders under, and a context snippet around the hit.
 struct SearchMatch {
@@ -465,6 +500,22 @@ async fn folded_event_ids(store: &Arc<dyn SessionLog>, session: SessionId) -> Ha
         .filter(|g| g.disposition == Disposition::Summarized)
         .flat_map(|g| g.event_ids.iter().cloned())
         .collect()
+}
+
+/// Turn listing row index for an event, or None when it produces no row.
+pub(crate) fn turn_row_index(events: &[SessionLogEntry], target: EventId) -> Option<usize> {
+    let mut index = 0;
+    for entry in events {
+        if transcript_item(entry).is_some() {
+            if entry.id == target {
+                return Some(index);
+            }
+            index += 1;
+        } else if entry.id == target {
+            return None;
+        }
+    }
+    None
 }
 
 /// The label and text one event contributes to the search surface: the label

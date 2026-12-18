@@ -31,6 +31,8 @@ use std::sync::Arc;
 
 use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::todo::{TodoEntry, TodoListResult, TodoStatus, is_todo_result};
+
+use crate::agent::tools::turn_row_index;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -121,9 +123,25 @@ impl WorkspaceProbe for StubWorkspaceProbe {
     }
 }
 
+/// Largest active task request preserved in full. A longer request keeps its
+/// head and tail within the same total budget.
+const ACTIVE_REQUEST_VERBATIM_BYTES: usize = 32_768;
+
+/// Bytes kept from each end of an oversized active task request.
+const ACTIVE_REQUEST_HEAD_BYTES: usize = 16_384;
+
+/// Heading that opens the derived-from-log block in a merged summary.
+const BACKBONE_HEADER: &str = "--- derived-from-log (authoritative) ---";
+
 /// The re-derivable backbone carried alongside the LLM summary.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct CompactBackbone {
+    /// The newest user request when this compaction folds it, preserved so
+    /// the original task stays in the summary block after the folded span is
+    /// replaced. An oversized request keeps its head and tail with a search
+    /// hint naming the omitted middle.
+    pub active_task_request: Option<String>,
     /// File paths touched by read/write/edit/multiedit tool calls in the
     /// folded span, sorted + deduped. Read-only discovery tools (glob/grep)
     /// are excluded; bash command text is not parsed in v1.
@@ -266,8 +284,10 @@ pub fn derive_backbone(
         Some(p) => (p.git_rev(), p.dirty_tree_hash()),
         None => (None, None),
     };
+    let active_task_request = latest_active_request(events, folded_ids);
 
     CompactBackbone {
+        active_task_request,
         file_touch_set,
         test_results,
         todo_snapshot: last_todo,
@@ -280,12 +300,66 @@ pub fn derive_backbone(
     }
 }
 
+/// The newest non-empty user request in the log when this compaction folds
+/// it, clipped to the verbatim budget on UTF-8 boundaries with a hint naming
+/// the omitted middle and the turn window that returns it.
+fn latest_active_request(
+    events: &[SessionLogEntry],
+    folded_ids: &HashSet<EventId>,
+) -> Option<String> {
+    let (position, entry, text) =
+        events
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, entry)| match &entry.event {
+                SessionEvent::UserInput { text } if !text.is_empty() => {
+                    Some((index, entry, text.as_str()))
+                }
+                _ => None,
+            })?;
+    if !folded_ids.contains(&entry.id) {
+        return None;
+    }
+    if text.len() <= ACTIVE_REQUEST_VERBATIM_BYTES {
+        return Some(text.to_string());
+    }
+    let head_end = text.floor_char_boundary(ACTIVE_REQUEST_HEAD_BYTES);
+    let tail_start = text.ceil_char_boundary(text.len() - ACTIVE_REQUEST_HEAD_BYTES);
+    let omitted = text.len() - head_end - (text.len() - tail_start);
+    let head_chars = text[..head_end].chars().count();
+    let hint = match turn_row_index(&events[..=position], entry.id) {
+        Some(row) => format!(
+            "[... {omitted} bytes omitted from the middle of this request; retrieve \
+             them with conversation_search turns start={row} end={} offset={head_chars}]",
+            row + 1
+        ),
+        None => format!(
+            "[... {omitted} bytes omitted from the middle of this request; search \
+             the conversation with conversation_search]"
+        ),
+    };
+    Some(format!(
+        "{}\n\n{hint}\n\n{}",
+        &text[..head_end],
+        &text[tail_start..]
+    ))
+}
+
 /// Render the backbone as a structured text block labeled derived-from-log,
 /// placed after the LLM narrative. The label marks it authoritative on
 /// conflict: a fabricated path in the LLM summary does not appear here.
 pub fn render_backbone_block(b: &CompactBackbone) -> String {
     let mut out = String::new();
-    out.push_str("--- derived-from-log (authoritative) ---\n");
+    out.push_str(BACKBONE_HEADER);
+    out.push('\n');
+    if let Some(request) = &b.active_task_request {
+        out.push_str("Active task request:\n");
+        out.push_str(request);
+        if !request.ends_with('\n') {
+            out.push('\n');
+        }
+    }
     if !b.file_touch_set.is_empty() {
         out.push_str("Files touched:\n");
         for p in b.file_touch_set.iter().take(50) {
@@ -355,6 +429,28 @@ pub struct ConflictRate {
     pub rederivable_files: usize,
     pub llm_fabrications: usize,
     pub rate: f64,
+}
+
+/// Return the narrative part of a summary, dropping a derived-from-log block
+/// appended at the end by an earlier compaction so a merge replaces it instead
+/// of stacking a second copy. Narrative text that only quotes the heading is
+/// kept because a complete block ends on the derivation line.
+pub(super) fn strip_backbone_block(summary: &str) -> &str {
+    let Some(pos) = summary.rfind(BACKBONE_HEADER) else {
+        return summary;
+    };
+    let head = &summary[..pos];
+    let block = &summary[pos..];
+    let separated = head.is_empty() || head.ends_with("\n\n");
+    let complete = block
+        .lines()
+        .last()
+        .is_some_and(|line| line.starts_with("Derivation: "));
+    if separated && complete {
+        head.trim_end()
+    } else {
+        summary
+    }
 }
 
 /// Merge the LLM summary with the backbone block + measure the conflict rate.

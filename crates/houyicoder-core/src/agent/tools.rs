@@ -45,6 +45,7 @@ mod write;
 pub use ask_user_question::AskUserQuestionTool;
 pub use bash_tool::BashTool;
 pub use conversation_search::ConversationSearchTool;
+pub(crate) use conversation_search::turn_row_index;
 pub use delegation::DelegationTool;
 pub use delegation::bound_child_summary;
 pub(crate) use delegation::orphaned_result;

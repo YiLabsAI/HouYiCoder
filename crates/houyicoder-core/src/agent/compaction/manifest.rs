@@ -7,6 +7,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::backbone::strip_backbone_block;
 use super::shared_prefix::SharedSummary;
 use crate::agent::context::Tokenizer;
 use houyicoder_async::PFut;
@@ -270,8 +271,20 @@ pub(super) async fn build_manifest_with_shared_summary(
 
     let mut summary_spend = shared.as_ref().and_then(|s| s.spend.clone());
     let shared_text = shared.and_then(|s| s.text);
+    let has_summary_groups = plan
+        .iter()
+        .any(|group| group.disposition == Disposition::Summarized);
+    let inherited = |prior: &CheckpointManifest| {
+        prior.summary.as_deref().map(|text| {
+            if has_summary_groups {
+                strip_backbone_block(text).to_string()
+            } else {
+                text.to_string()
+            }
+        })
+    };
     let summary = if folded_owned.is_empty() {
-        prev.and_then(|prior| prior.summary.clone())
+        prev.and_then(inherited)
     } else if let Some(text) = shared_text {
         Some(text)
     } else {
@@ -283,7 +296,7 @@ pub(super) async fn build_manifest_with_shared_summary(
                 summary_spend = combine_spend(summary_spend, outcome.spend);
                 Some(outcome.text)
             }
-            Err(SummarizeError::Empty) => prev.and_then(|prior| prior.summary.clone()),
+            Err(SummarizeError::Empty) => prev.and_then(inherited),
             Err(SummarizeError::LlmFailed(_)) => {
                 // Preserve progress when provider summarization fails. A
                 // failed pass reports no usage, so no spend is recorded.
@@ -403,7 +416,9 @@ fn plan_dispositions(
                         session: first.session,
                         ts: first.ts,
                         prev_hash: None,
-                        event: SessionEvent::Summary { text: text.clone() },
+                        event: SessionEvent::Summary {
+                            text: strip_backbone_block(text).to_string(),
+                        },
                     },
                 );
             }

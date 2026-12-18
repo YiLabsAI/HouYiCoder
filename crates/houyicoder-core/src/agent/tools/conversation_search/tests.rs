@@ -831,7 +831,15 @@ fn test_turn_listing_skips_textless() {
     let long = make_event(SessionEvent::Summary {
         text: "s".repeat(1200),
     });
-    let mut scan = TranscriptScan::new(None, HashSet::new(), Some(TurnRange { start: 0, end: 3 }));
+    let mut scan = TranscriptScan::new(
+        None,
+        HashSet::new(),
+        Some(TurnRange {
+            start: 0,
+            end: 3,
+            ..Default::default()
+        }),
+    );
     for event in [&prompt, &spawn, &long] {
         scan.absorb(event);
     }
@@ -888,11 +896,44 @@ fn test_search_counts_dropped_matches() {
     assert!(out.contains("... and 60 more results"), "{out}");
 }
 
+/// A turns window returns characters at the requested offset, so a long row
+/// the default listing clips stays readable from the middle.
+#[tokio::test]
+async fn test_turns_window_reads_middle() {
+    let body = format!("{}MIDDLE-TOKEN{}", "a".repeat(2_000), "b".repeat(2_000));
+    let user = make_event(SessionEvent::UserInput { text: body });
+    let (tool, ctx, _meter) = harness(vec![user], None);
+    let out = tool
+        .execute(
+            ctx,
+            json!({"turns": {"start": 0, "end": 1, "offset": 1990, "len": 100}}),
+        )
+        .await
+        .unwrap();
+    let text = out.to_string();
+    assert!(
+        text.contains("MIDDLE-TOKEN"),
+        "window reaches the middle: {text}"
+    );
+    assert!(
+        text.contains("continue with offset 2090"),
+        "window names the next offset: {text}"
+    );
+}
+
 /// A turn listing over a range longer than it holds reports how many events
 /// it left out, so the range is still visible as a range.
 #[test]
 fn test_turn_listing_counts_dropped() {
-    let mut scan = TranscriptScan::new(None, HashSet::new(), Some(TurnRange { start: 0, end: 45 }));
+    let mut scan = TranscriptScan::new(
+        None,
+        HashSet::new(),
+        Some(TurnRange {
+            start: 0,
+            end: 45,
+            ..Default::default()
+        }),
+    );
     for n in 0..45 {
         scan.absorb(&make_event(SessionEvent::UserInput {
             text: format!("row {n}"),

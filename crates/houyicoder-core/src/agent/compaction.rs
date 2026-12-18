@@ -466,6 +466,10 @@ impl Runner {
             .filter(|group| group.disposition == Disposition::Summarized)
             .flat_map(|group| group.event_ids.iter().copied())
             .collect();
+        if folded_ids.is_empty() {
+            manifest.summary = Some(summary);
+            return None;
+        }
         let backbone = derive_backbone(events, &folded_ids, self.workspace_probe.as_deref());
         let (merged, conflict) = merge_summary(&summary, &backbone);
         manifest.summary = Some(merged);

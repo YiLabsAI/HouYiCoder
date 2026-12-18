@@ -159,6 +159,7 @@ fn test_merge_appends_backbone_llm() {
     // v1 is add-only: the merged text has BOTH the LLM summary + the
     // derived-from-log backbone block.
     let backbone = CompactBackbone {
+        active_task_request: None,
         file_touch_set: vec!["real.rs".into()],
         test_results: vec![],
         todo_snapshot: None,
@@ -187,6 +188,7 @@ fn test_merge_flags_fabricated_path() {
     // conflict rate must reflect it, and the backbone block lists only the
     // real set (backbone wins).
     let backbone = CompactBackbone {
+        active_task_request: None,
         file_touch_set: vec!["real.rs".into()],
         test_results: vec![],
         todo_snapshot: None,
@@ -223,6 +225,7 @@ fn test_merge_flags_fabricated_path() {
 fn test_merge_path_no_conflict() {
     // The LLM mentions a real touched path — no fabrication, zero rate.
     let backbone = CompactBackbone {
+        active_task_request: None,
         file_touch_set: vec!["real.rs".into()],
         test_results: vec![],
         todo_snapshot: None,
@@ -244,6 +247,7 @@ fn test_merge_path_no_conflict() {
 #[test]
 fn test_backbone_continuation() {
     let mut backbone = CompactBackbone {
+        active_task_request: None,
         file_touch_set: vec![],
         test_results: vec![],
         todo_snapshot: Some(vec![
@@ -429,4 +433,161 @@ fn test_ignores_other_result() {
         .todo_snapshot
         .expect("snapshot survives other tool");
     assert_eq!(snapshot[0].content, "old");
+}
+
+/// The opening task request stays verbatim through repeated compactions, in
+/// the backbone text and the merged summary block.
+#[test]
+fn test_active_request_survives_compaction() {
+    let request = "x".repeat(31_700);
+    let user = make_event(SessionEvent::UserInput {
+        text: request.clone(),
+    });
+    let first_step = make_event(SessionEvent::AssistantMessage {
+        text: "step 1".into(),
+        thinking: None,
+    });
+    let second_step = make_event(SessionEvent::AssistantMessage {
+        text: "step 2".into(),
+        thinking: None,
+    });
+    let third_step = make_event(SessionEvent::AssistantMessage {
+        text: "step 3".into(),
+        thinking: None,
+    });
+    let events = vec![user, first_step, second_step, third_step];
+
+    let first_folded: HashSet<EventId> = events[..3].iter().map(|e| e.id).collect();
+    let first = derive_backbone(&events, &first_folded, None);
+    assert_eq!(first.active_task_request.as_deref(), Some(request.as_str()));
+    let first_block = render_backbone_block(&first);
+    assert!(first_block.contains("Active task request:"));
+    assert!(
+        first_block.contains(&request),
+        "the first compaction keeps the request in full"
+    );
+
+    let second_folded: HashSet<EventId> = events.iter().map(|e| e.id).collect();
+    let second = derive_backbone(&events, &second_folded, None);
+    assert_eq!(
+        second.active_task_request.as_deref(),
+        Some(request.as_str())
+    );
+    let (merged, _conflict) = merge_summary("llm narrative", &second);
+    assert!(
+        merged.contains(&request),
+        "the summary block still holds the full request on the next compaction"
+    );
+}
+
+/// An oversized request keeps its head and tail on UTF-8 boundaries with a
+/// search hint naming the omitted bytes and the turns range.
+#[test]
+fn test_active_request_clips() {
+    let head = "é".repeat(8_192);
+    let middle = format!("中{}中", "b".repeat(100));
+    let tail = head.clone();
+    let payload = format!("{head}{middle}{tail}");
+    let user = make_event(SessionEvent::UserInput {
+        text: payload.clone(),
+    });
+    let follow = make_event(SessionEvent::AssistantMessage {
+        text: "step".into(),
+        thinking: None,
+    });
+    let events = vec![user, follow];
+    let ids = folded_ids(&events);
+    let backbone = derive_backbone(&events, &ids, None);
+    let kept = backbone
+        .active_task_request
+        .as_deref()
+        .expect("active request present");
+    assert!(kept.starts_with(&head), "{kept}");
+    assert!(kept.ends_with(&tail), "{kept}");
+    let omitted = payload.len() - head.len() - tail.len();
+    assert!(
+        kept.contains(&format!("{omitted} bytes omitted")),
+        "the hint names the omitted byte count: {kept}"
+    );
+    let head_chars = head.chars().count();
+    assert!(
+        kept.contains(&format!(
+            "conversation_search turns start=0 end=1 offset={head_chars}"
+        )),
+        "the hint names the turns row range and character offset: {kept}"
+    );
+    assert!(
+        !kept.contains(&format!("offset={}", head.len())),
+        "the offset counts characters, not bytes: {kept}"
+    );
+    let rendered = render_backbone_block(&backbone);
+    assert!(rendered.contains("Active task request:"));
+    assert!(rendered.contains("bytes omitted"));
+}
+
+/// A merge keeps narrative that quotes the block heading, and stripping a
+/// trailing derived block returns only the narrative.
+#[test]
+fn test_strip_keeps_narrative() {
+    let marker = "--- derived-from-log (authoritative) ---";
+    let quoted = format!("notes mention {marker} inline, then continue");
+    assert_eq!(strip_backbone_block(&quoted), quoted);
+    let quoted_block = format!("notes\n\n{marker}\nmore narrative");
+    assert_eq!(strip_backbone_block(&quoted_block), quoted_block);
+    let backbone = CompactBackbone {
+        active_task_request: None,
+        file_touch_set: vec!["real.rs".into()],
+        test_results: vec![],
+        todo_snapshot: None,
+        todo_snapshot_event: None,
+        derivation: BackboneDerivation {
+            last_folded_event_id: EventId::new(),
+            workspace_revision: None,
+            dirty_tree_hash: None,
+        },
+    };
+    let (merged, _conflict) = merge_summary(&quoted, &backbone);
+    assert_eq!(strip_backbone_block(&merged), quoted);
+}
+
+/// An empty user input never shadows the real task request.
+#[test]
+fn test_empty_request_skipped() {
+    let task = make_event(SessionEvent::UserInput {
+        text: "the task".into(),
+    });
+    let blank = make_event(SessionEvent::UserInput {
+        text: String::new(),
+    });
+    let events = vec![task, blank];
+    let ids = folded_ids(&events);
+    let backbone = derive_backbone(&events, &ids, None);
+    assert_eq!(backbone.active_task_request.as_deref(), Some("the task"));
+}
+
+/// The request is kept only when it is the latest user input and this
+/// compaction folds it.
+#[test]
+fn test_active_request_needs_fold() {
+    let user = make_event(SessionEvent::UserInput {
+        text: "the task".into(),
+    });
+    let reply = make_event(SessionEvent::AssistantMessage {
+        text: "reply".into(),
+        thinking: None,
+    });
+    let folded: HashSet<EventId> = [reply.id].into_iter().collect();
+    let backbone = derive_backbone(&[user.clone(), reply.clone()], &folded, None);
+    assert!(backbone.active_task_request.is_none());
+    assert!(!render_backbone_block(&backbone).contains("Active task request:"));
+
+    let newer = make_event(SessionEvent::UserInput {
+        text: "newer task".into(),
+    });
+    let older_folded: HashSet<EventId> = [user.id].into_iter().collect();
+    let backbone = derive_backbone(&[user, newer], &older_folded, None);
+    assert!(
+        backbone.active_task_request.is_none(),
+        "an older folded request does not replace the latest unfolded one"
+    );
 }

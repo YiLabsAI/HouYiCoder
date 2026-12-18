@@ -292,6 +292,226 @@ impl Summarizer for FixedSummarizer {
     }
 }
 
+/// A summarizer reporting no events, so a compaction with a prior manifest
+/// inherits the prior summary unchanged.
+struct EmptySummarizer;
+
+impl Summarizer for EmptySummarizer {
+    fn summarize<'a>(
+        &'a self,
+        _events: &'a [SessionLogEntry],
+        _custom: Option<&'a str>,
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
+        Box::pin(async { Err(SummarizeError::Empty) })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Seed a session whose opening user request is followed by more assistant
+/// turns than the default tail, so the first compaction folds the request.
+async fn seed_request_session(request: &str) -> (Arc<SessionStore>, SessionId) {
+    let session = SessionId::new();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let user = SessionLogEntry {
+        id: EventId::new(),
+        session,
+        ts: 0,
+        prev_hash: None,
+        event: SessionEvent::UserInput {
+            text: request.into(),
+        },
+    };
+    store.append(user).await.unwrap();
+    for i in 0..5 {
+        let step = SessionLogEntry {
+            id: EventId::new(),
+            session,
+            ts: i + 1,
+            prev_hash: None,
+            event: SessionEvent::AssistantMessage {
+                text: format!("step {i}"),
+                thinking: None,
+            },
+        };
+        store.append(step).await.unwrap();
+    }
+    (store, session)
+}
+
+/// A 31.7 KB opening request stays in full across two compactions, and a
+/// second compaction that inherits the first summary replaces the derived
+/// block instead of stacking a second copy.
+#[tokio::test]
+async fn test_active_request_survives_compaction() {
+    let request = format!("task spec: {}", "s".repeat(31_680));
+    let (store, session) = seed_request_session(&request).await;
+    let runner = backbone_runner(store.clone(), "first narrative");
+    let outcome = runner.compact(session).await.expect("first compact");
+    let manifest = store
+        .read_checkpoint(outcome.manifest_id)
+        .await
+        .expect("read checkpoint");
+    let summary = manifest.summary.expect("summary present");
+    assert_eq!(summary.matches(&request).count(), 1, "request kept once");
+
+    let next = SessionLogEntry {
+        id: EventId::new(),
+        session,
+        ts: 100,
+        prev_hash: None,
+        event: SessionEvent::AssistantMessage {
+            text: "more".into(),
+            thinking: None,
+        },
+    };
+    store.append(next).await.unwrap();
+    let runner = Runner::new(
+        store.clone(),
+        Arc::new(CannedProvider),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "test".into(),
+            instructions: String::new(),
+            max_turns: 5,
+            ..RunnerConfig::default()
+        },
+    )
+    .with_summarizer(Arc::new(EmptySummarizer));
+    let outcome = runner.compact(session).await.expect("second compact");
+    let manifest = store
+        .read_checkpoint(outcome.manifest_id)
+        .await
+        .expect("read checkpoint");
+    let summary = manifest.summary.expect("summary present");
+    assert_eq!(
+        summary.matches(&request).count(),
+        1,
+        "the request appears once after the second compaction"
+    );
+    assert_eq!(
+        summary.matches("derived-from-log").count(),
+        1,
+        "one derived-from-log block after the second compaction"
+    );
+}
+
+/// A repeated compaction through the heuristic fallback keeps its new note
+/// and still carries one derived block.
+#[tokio::test]
+async fn test_heuristic_keeps_note() {
+    let request = format!("task spec: {}", "s".repeat(31_680));
+    let (store, session) = seed_request_session(&request).await;
+    let runner = backbone_runner(store.clone(), "first narrative");
+    runner.compact(session).await.expect("first compact");
+    let next = SessionLogEntry {
+        id: EventId::new(),
+        session,
+        ts: 100,
+        prev_hash: None,
+        event: SessionEvent::AssistantMessage {
+            text: "more".into(),
+            thinking: None,
+        },
+    };
+    store.append(next).await.unwrap();
+    let runner = Runner::new(
+        store.clone(),
+        Arc::new(CannedProvider),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "test".into(),
+            instructions: String::new(),
+            max_turns: 5,
+            ..RunnerConfig::default()
+        },
+    );
+    let outcome = runner.compact(session).await.expect("second compact");
+    let manifest = store
+        .read_checkpoint(outcome.manifest_id)
+        .await
+        .expect("read checkpoint");
+    let summary = manifest.summary.expect("summary present");
+    assert!(
+        summary.contains("Earlier conversation context"),
+        "heuristic note kept"
+    );
+    assert_eq!(
+        summary.matches("derived-from-log").count(),
+        1,
+        "one derived-from-log block after the heuristic fallback"
+    );
+    assert_eq!(
+        summary.matches(&request).count(),
+        1,
+        "the request appears once after the heuristic fallback"
+    );
+}
+
+/// An oversized request is clipped to head and tail, and the turns window the
+/// summary hint names returns the omitted middle.
+#[tokio::test]
+async fn test_request_hint_reads_middle() {
+    let request = format!(
+        "{}中{}MIDDLE-TOKEN{}中{}",
+        "é".repeat(8_192),
+        "m".repeat(5_000),
+        "n".repeat(5_000),
+        "é".repeat(8_192)
+    );
+    let (store, session) = seed_request_session(&request).await;
+    let runner = backbone_runner(store.clone(), "narrative");
+    let outcome = runner.compact(session).await.expect("compact");
+    let manifest = store
+        .read_checkpoint(outcome.manifest_id)
+        .await
+        .expect("read checkpoint");
+    let summary = manifest.summary.expect("summary present");
+    assert!(summary.contains("bytes omitted"), "summary carries hint");
+    assert!(
+        !summary.contains("MIDDLE-TOKEN"),
+        "the middle stays out of the summary"
+    );
+    let after = summary
+        .split("conversation_search turns start=")
+        .nth(1)
+        .expect("hint names the turns window");
+    let mut numbers = after
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty());
+    let start: usize = numbers.next().unwrap().parse().unwrap();
+    let end: usize = numbers.next().unwrap().parse().unwrap();
+    let offset: usize = numbers.next().unwrap().parse().unwrap();
+    assert_eq!(offset, 8_192, "offset counts characters, not bytes");
+    let tool = ConversationSearchTool::new(log_handle(&store), Arc::new(AtomicU32::new(0)));
+    let plain = tool
+        .execute(
+            ToolCtx::new("call_0").with_session(session),
+            serde_json::json!({"turns": {"start": start, "end": end}}),
+        )
+        .await
+        .expect("plain turns")
+        .to_string();
+    assert!(
+        !plain.contains("MIDDLE-TOKEN"),
+        "the default row clip hides the middle"
+    );
+    let windowed = tool
+        .execute(
+            ToolCtx::new("call_1").with_session(session),
+            serde_json::json!({"turns": {"start": start, "end": end, "offset": offset}}),
+        )
+        .await
+        .expect("windowed turns")
+        .to_string();
+    assert!(
+        windowed.contains("MIDDLE-TOKEN"),
+        "the hinted window returns the omitted middle: {windowed}"
+    );
+}
+
 /// Seed a session with more assistant turns than the default tail_turns (4) so
 /// a compaction folds the older turns, plus an edit tool call touching a known
 /// file early enough to land in the folded (Summarized) span (the last 4
