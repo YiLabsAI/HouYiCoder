@@ -1,0 +1,784 @@
+#!/usr/bin/env python3
+"""Report cache, cost, latency, reuse, and health metrics from session logs.
+
+Reads JSONL session logs and prints five groups measured from the durable
+events: prompt-cache stability and misses, effective input cost, request
+transport and latency buckets, folded-payload reuse and recalls, and task
+health guardrails. With no path, the most recently modified log under
+~/.houyicoder/sessions is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import math
+import os
+import sys
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Any, Iterable
+
+CACHE_PCT_DIVISOR = 10
+MIN_MISS_TOKENS = 4096
+RECALL_WINDOW_STEPS = 10
+BYTES_100K = 100_000
+BYTES_220K = 220_000
+
+# Relative per-token rates: (uncached input, cache read, output). A model
+# family absent from the table uses the default, so every log yields a
+# comparable ratio. Absolute dollars are out of scope; the ratio is the metric.
+DEFAULT_RATES = (1.0, 0.1, 3.0)
+MODEL_RATES = {
+    "flash": (1.0, 0.1, 3.0),
+    "pro": (1.0, 0.1, 5.0),
+    "opus": (1.0, 0.1, 5.0),
+}
+
+MISS_SOURCES = (
+    "new_append",
+    "active_fold",
+    "secondary_invalidation",
+    "compaction_summary",
+    "compaction_first_call",
+    "idle_expired",
+    "prefix_changed",
+    "unknown_cause",
+)
+
+PREFIX_CHANGE_CAUSES = {
+    "model-switch",
+    "tools-changed",
+    "retention-demoted",
+    "system-static-changed",
+    "system-active-rules-changed",
+    "system-memory-index-changed",
+    "system-project-context-changed",
+    "system-agent-directory-changed",
+    "system-mcp-instructions-changed",
+    "system-date-changed",
+    "system-prompt-changed",
+}
+
+
+def load_events(path: str) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            event = record.get("event", record)
+            if not isinstance(event, dict):
+                continue
+            event = dict(event)
+            if event.get("_ts") is None:
+                event["_ts"] = record.get("ts")
+            events.append(event)
+    return events
+
+
+def percentile(values: list[float], pct: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = max(0, math.ceil(pct / 100.0 * len(ordered)) - 1)
+    return ordered[min(index, len(ordered) - 1)]
+
+
+def mean(values: list[float]) -> float | None:
+    return sum(values) / len(values) if values else None
+
+
+def format_ratio(ratio: float | None) -> str:
+    return "n/a" if ratio is None else f"{ratio * 100.0:.2f}%"
+
+
+def format_number(value: float | None, digits: int = 1) -> str:
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
+def model_rates(model: str) -> tuple[float, float, float]:
+    lowered = model.lower()
+    for key, rate in MODEL_RATES.items():
+        if key in lowered:
+            return rate
+    return DEFAULT_RATES
+
+
+def event_timestamp(event: dict[str, Any]) -> Any:
+    timestamp = event.get("_ts")
+    return timestamp if timestamp is not None else event.get("ts")
+
+
+@dataclass
+class UsageStep:
+    index: int
+    event: dict[str, Any]
+    cache_read: int
+    input: int
+    cause: str | None = None
+    after_compaction: bool = False
+
+
+def is_main_usage(event: dict[str, Any]) -> bool:
+    return (
+        event.get("type") == "TurnUsage"
+        and not event.get("recovery")
+        and not event.get("compaction")
+    )
+
+
+def collect_steps(events: list[dict[str, Any]]) -> list[UsageStep]:
+    """Main-loop usage steps in order, with cause and compaction placement.
+
+    A CacheBreak is appended right after the call that re-prefilled, so its
+    cause is attached to the step recorded by the immediately preceding
+    TurnUsage, even when that call itself was skipped (recovery or
+    compaction). The first step after a compaction boundary is tagged so a
+    miss with no cause field is classified into the compaction bucket.
+    """
+    steps: list[UsageStep] = []
+    last_recorded: UsageStep | None = None
+    awaiting_first = False
+    for index, event in enumerate(events):
+        kind = event.get("type")
+        if kind == "CompactionBoundary":
+            awaiting_first = True
+            last_recorded = None
+        elif kind == "TurnUsage":
+            if is_main_usage(event):
+                step = UsageStep(
+                    index=index,
+                    event=event,
+                    input=int(event.get("input_tokens", 0)),
+                    cache_read=int(event.get("cache_read_input_tokens", 0)),
+                    after_compaction=awaiting_first,
+                )
+                steps.append(step)
+                last_recorded = step
+                awaiting_first = False
+            else:
+                last_recorded = None
+        elif kind == "CacheBreak":
+            if last_recorded is not None and last_recorded.cause is None:
+                last_recorded.cause = str(event.get("cause", "unknown"))
+    return steps
+
+
+def classify_miss(
+    step: UsageStep,
+    cause: str | None,
+    turn_already_broke: bool,
+    last_missed: bool,
+) -> str:
+    if cause is None:
+        if step.after_compaction:
+            return "compaction_first_call"
+        if last_missed:
+            return "secondary_invalidation"
+        return "new_append"
+    if cause == "payload-fold":
+        return "secondary_invalidation" if turn_already_broke else "active_fold"
+    if cause == "ttl-expired":
+        return "idle_expired"
+    if cause == "compact":
+        return "compaction_summary"
+    if cause == "unknown":
+        return "secondary_invalidation" if turn_already_broke else "unknown_cause"
+    if cause in PREFIX_CHANGE_CAUSES:
+        return "prefix_changed"
+    return "unknown_cause"
+
+
+def cache_metrics(steps: list[UsageStep]) -> dict[str, Any]:
+    total_input = sum(step.input for step in steps)
+    total_cache = sum(step.cache_read for step in steps)
+    uncached = [float(step.input - step.cache_read) for step in steps]
+    normal_reuse: list[float] = []
+    miss_tokens: Counter[str] = Counter()
+    miss_counts: Counter[str] = Counter()
+    broke_turns: set[Any] = set()
+    prev: UsageStep | None = None
+    last_missed = False
+    for step in steps:
+        turn = step.event.get("turn")
+        cause = step.cause
+        if prev is not None:
+            expected = min(prev.input, step.input)
+            shortfall = max(0, expected - step.cache_read)
+            threshold = max(MIN_MISS_TOKENS, expected // CACHE_PCT_DIVISOR)
+            # A normal step has no recorded break and no compaction in front of
+            # it; only these measure steady-state prefix reuse.
+            if expected > 0 and cause is None and not step.after_compaction:
+                normal_reuse.append(min(1.0, step.cache_read / expected))
+            # An old log without the reported flag says nothing about cache
+            # reads, so it cannot contribute a miss.
+            if step.event.get("cache_read_reported") is True and shortfall > threshold:
+                source = classify_miss(step, cause, turn in broke_turns, last_missed)
+                miss_tokens[source] += shortfall
+                miss_counts[source] += 1
+                if cause == "payload-fold":
+                    broke_turns.add(turn)
+                last_missed = True
+            else:
+                last_missed = False
+        else:
+            last_missed = False
+        prev = step
+    avoidable = (
+        miss_tokens["active_fold"]
+        + miss_tokens["secondary_invalidation"]
+        + miss_tokens["compaction_summary"]
+        + miss_tokens["compaction_first_call"]
+    )
+    return {
+        "steps": len(steps),
+        "total_input": total_input,
+        "total_cache_read": total_cache,
+        "overall_hit_rate": total_cache / total_input if total_input else None,
+        "normal_prefix_reuse_mean": mean(normal_reuse),
+        "normal_prefix_reuse_p50": percentile(normal_reuse, 50),
+        "normal_prefix_reuse_steps": len(normal_reuse),
+        "uncached_p50": percentile(uncached, 50),
+        "uncached_p95": percentile(uncached, 95),
+        "miss_tokens": {k: miss_tokens[k] for k in MISS_SOURCES},
+        "miss_counts": {k: miss_counts[k] for k in MISS_SOURCES},
+        "avoidable_miss_tokens": avoidable,
+    }
+
+
+def cost_metrics(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Effective cost across every billed model call, recovery and compaction included."""
+    per_model: dict[str, dict[str, float]] = defaultdict(
+        lambda: {"input": 0.0, "cache_read": 0.0, "output": 0.0, "cost": 0.0, "baseline": 0.0}
+    )
+    for event in events:
+        if event.get("type") != "TurnUsage":
+            continue
+        model = str(event.get("model", "unknown"))
+        input_rate, cache_rate, output_rate = model_rates(model)
+        input_tokens = float(event.get("input_tokens", 0))
+        cache_read = float(event.get("cache_read_input_tokens", 0))
+        output = float(event.get("output_tokens", 0))
+        bucket = per_model[model]
+        bucket["input"] += input_tokens
+        bucket["cache_read"] += cache_read
+        bucket["output"] += output
+        bucket["cost"] += (
+            max(0.0, input_tokens - cache_read) * input_rate
+            + cache_read * cache_rate
+            + output * output_rate
+        )
+        bucket["baseline"] += input_tokens * input_rate
+    total_cost = sum(values["cost"] for values in per_model.values())
+    total_baseline = sum(values["baseline"] for values in per_model.values())
+    models = {}
+    for model, values in per_model.items():
+        models[model] = {
+            "input": values["input"],
+            "cache_read": values["cache_read"],
+            "output": values["output"],
+            "cost": values["cost"],
+            "baseline": values["baseline"],
+            "ratio": values["cost"] / values["baseline"] if values["baseline"] else None,
+        }
+    return {
+        "models": models,
+        "effective_ratio": total_cost / total_baseline if total_baseline else None,
+    }
+
+
+def latency_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[str, Any]:
+    """Pair each model step timing with the usage record it produced.
+
+    Timing and usage are appended back to back for one model call. A step
+    carrying a recorded cache break is bucketed under cache_break as well as
+    its request-size bucket, using the timing from that same call.
+    """
+    broken_steps = {step.index for step in steps if step.cause is not None}
+    pairs: list[tuple[dict[str, Any], dict[str, Any], bool]] = []
+    pending: dict[str, Any] | None = None
+    for index, event in enumerate(events):
+        kind = event.get("type")
+        if kind == "ModelStepTiming":
+            pending = event
+        elif kind == "TurnUsage" and pending is not None:
+            if is_main_usage(event):
+                pairs.append((pending, event, index in broken_steps))
+            pending = None
+    request_bytes = [
+        float(timing.get("request_bytes", 0)) for timing, _, _ in pairs if timing.get("request_bytes")
+    ]
+    buckets: dict[str, dict[str, list[float]]] = {
+        "<100k": {"ttft": [], "tok_s": []},
+        "100k-220k": {"ttft": [], "tok_s": []},
+        ">220k": {"ttft": [], "tok_s": []},
+        "cache_break": {"ttft": [], "tok_s": []},
+    }
+    for timing, usage, broke in pairs:
+        size = float(timing.get("request_bytes", 0))
+        key = "<100k" if size < BYTES_100K else "100k-220k" if size <= BYTES_220K else ">220k"
+        targets = [key] + (["cache_break"] if broke else [])
+        ttft = timing.get("ttft_ms")
+        decode_ms = timing.get("decode_ms")
+        output = float(usage.get("output_tokens", 0))
+        rate = output / (decode_ms / 1000.0) if decode_ms and decode_ms > 0 else None
+        for target in targets:
+            if ttft is not None:
+                buckets[target]["ttft"].append(float(ttft))
+            if rate is not None:
+                buckets[target]["tok_s"].append(rate)
+    summary = {}
+    for key, values in buckets.items():
+        summary[key] = {
+            "steps": max(len(values["ttft"]), len(values["tok_s"])),
+            "ttft_p50": percentile(values["ttft"], 50),
+            "ttft_p95": percentile(values["ttft"], 95),
+            "tok_s_p50": percentile(values["tok_s"], 50),
+            "tok_s_p95": percentile(values["tok_s"], 95),
+        }
+    return {
+        "request_bytes_total_mb": sum(request_bytes) / (1024.0 * 1024.0),
+        "request_bytes_p50_kb": (
+            percentile(request_bytes, 50) / 1024.0 if request_bytes else None
+        ),
+        "request_bytes_p95_kb": (
+            percentile(request_bytes, 95) / 1024.0 if request_bytes else None
+        ),
+        "buckets": summary,
+    }
+
+
+def fold_entries(events: list[dict[str, Any]]) -> list[tuple[int, Any, str, str, str]]:
+    """Folded payloads as (event index, turn, block ref, call id, payload kind).
+
+    Turn comes from the most recent TurnStarted event, since a fold record
+    carries no turn of its own. Each block ref stands for one folded payload:
+    a call whose arguments and result are both folded yields two entries.
+    """
+    entries: list[tuple[int, Any, str, str, str]] = []
+    seen: set[str] = set()
+    turn: Any = 1
+    for index, event in enumerate(events):
+        kind = event.get("type")
+        if kind == "TurnStarted" and "turn" in event:
+            turn = event["turn"]
+        elif kind == "PayloadFolds":
+            fold_turn = event.get("turn", turn)
+            for fold in event.get("folds", []):
+                if not isinstance(fold, dict) or fold.get("decision") != "fold":
+                    continue
+                ref = str(fold.get("block_ref", ""))
+                if not ref or ref in seen:
+                    continue
+                seen.add(ref)
+                payload_kind, _, call_id = ref.partition(":")
+                if not call_id:
+                    call_id = payload_kind
+                    payload_kind = "result"
+                entries.append((index, fold_turn, ref, call_id, payload_kind))
+    return entries
+
+
+def has_later_call(events: list[dict[str, Any]], start: int, predicate: Any) -> bool:
+    for index in range(start + 1, len(events)):
+        event = events[index]
+        if event.get("type") == "ToolCall" and predicate(event):
+            return True
+    return False
+
+
+def recalled_by_search(events: list[dict[str, Any]], start: int, call_id: str) -> bool:
+    """Whether conversation_search retrieved the folded call by its call id."""
+    return has_later_call(
+        events,
+        start,
+        lambda event: event.get("tool") == "conversation_search"
+        and isinstance(event.get("input"), dict)
+        and event["input"].get("call_id") == call_id,
+    )
+
+
+def estimate_tokens(value: Any) -> int:
+    payload = json.dumps(value, ensure_ascii=False)
+    return max(1, len(payload.encode("utf-8")) // 4)
+
+
+def reuse_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[str, Any]:
+    calls: dict[str, tuple[str, Any]] = {}
+    arg_tokens: dict[str, int] = {}
+    result_tokens: dict[str, int] = {}
+    for event in events:
+        kind = event.get("type")
+        if kind == "ToolCall":
+            call_id = str(event.get("call_id", ""))
+            payload = event.get("input", {})
+            calls[call_id] = (str(event.get("tool", "")), payload)
+            arg_tokens[call_id] = estimate_tokens(payload)
+        elif kind == "ToolResult":
+            call_id = str(event.get("call_id", ""))
+            result_tokens[call_id] = estimate_tokens(event.get("output", ""))
+    last_turn = max((int(step.event.get("turn", 0)) for step in steps), default=0)
+    folded = fold_entries(events)
+    retrieved = 0
+    stale = 0
+    residency = 0
+    folded_tokens = 0
+    for index, fold_turn, _, call_id, payload_kind in folded:
+        recalled = recalled_by_search(events, index, call_id)
+        reran = False
+        original = calls.get(call_id)
+        if original is not None:
+            tool, payload = original
+            reran = has_later_call(
+                events,
+                index,
+                lambda event, tool=tool, payload=payload: event.get("tool") == tool
+                and event.get("input") == payload,
+            )
+        if recalled or reran:
+            retrieved += 1
+        if reran:
+            stale += 1
+        tokens = (arg_tokens if payload_kind == "args" else result_tokens).get(call_id, 0)
+        turn_value = int(fold_turn) if isinstance(fold_turn, int) else 1
+        retained = max(1, last_turn - turn_value + 1) if last_turn else 1
+        folded_tokens += tokens
+        residency += tokens * retained
+    recalls = sum(1 for event in events if event.get("type") == "ContextRecall")
+    boundaries = [i for i, e in enumerate(events) if e.get("type") == "CompactionBoundary"]
+    per_compaction = [0 for _ in boundaries]
+    for index, event in enumerate(events):
+        if event.get("type") != "ContextRecall":
+            continue
+        preceding = [position for position, boundary in enumerate(boundaries) if boundary < index]
+        if not preceding:
+            continue
+        slot = preceding[-1]
+        steps_since = sum(
+            1
+            for inner in events[boundaries[slot] + 1 : index]
+            if is_main_usage(inner)
+        )
+        if steps_since <= RECALL_WINDOW_STEPS:
+            per_compaction[slot] += 1
+    return {
+        "folded_payloads": len(folded),
+        "folded_tokens": folded_tokens if folded else None,
+        "retrieved_folded": retrieved,
+        "retrieval_rate": retrieved / len(folded) if folded else None,
+        "stale_folded": stale,
+        "stale_payload_share": stale / len(folded) if folded else None,
+        "residency_integral": residency if folded else None,
+        "context_recalls": recalls,
+        "compaction_window_recalls": sum(per_compaction),
+        "per_compaction_recalls": per_compaction,
+    }
+
+
+def single_command_words(command: str) -> list[str] | None:
+    """Words of a plain single command, or None for a chain, pipe, or redirect."""
+    if any(token in command for token in ("|", "&", ";", "\n", "<", ">")):
+        return None
+    words = command.split()
+    while words and "=" in words[0] and not words[0].startswith(("-", "=")):
+        name = words[0].split("=", 1)[0]
+        if not name.isidentifier():
+            break
+        words = words[1:]
+    return words or None
+
+
+def git_diff_reports_change(words: list[str]) -> bool:
+    rest = words[1:]
+    position = 0
+    subcommand = None
+    while position < len(rest):
+        word = rest[position]
+        if word in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"):
+            position += 2
+            continue
+        if word.startswith("-"):
+            position += 1
+            continue
+        subcommand = word
+        position += 1
+        break
+    return subcommand == "diff" and any(
+        word in ("--exit-code", "--quiet") for word in rest[position:]
+    )
+
+
+def exit_is_semantic_success(words: list[str], exit_code: int) -> bool:
+    if exit_code != 1 or not words:
+        return False
+    word = words[0]
+    if word in ("grep", "rg", "diff"):
+        return True
+    if word == "git":
+        return git_diff_reports_change(words)
+    return False
+
+
+def last_chain_stage(command: str) -> str | None:
+    if "|" in command or "\n" in command or "\"" in command or "'" in command:
+        return None
+    stages = command.replace(";", "&&").split("&&")
+    if len(stages) < 2:
+        return None
+    tail = stages[-1].strip()
+    if not tail or "&" in tail:
+        return None
+    return tail
+
+
+def bash_command_succeeded(command: str, exit_code: int, stderr_empty: bool) -> bool:
+    """Approximate the canonical bash success rule for semantic exits.
+
+    A plain single command is judged by its own first word. A chain without a
+    pipeline is judged by its trailing stage only when stderr is empty, since
+    an empty stderr is the evidence the earlier stages did not fail. Quoted
+    and redirected commands fall back to the plain failure rule.
+    """
+    plain = single_command_words(command)
+    if plain is not None:
+        return exit_is_semantic_success(plain, exit_code)
+    if not stderr_empty:
+        return False
+    tail = last_chain_stage(command)
+    if tail is None:
+        return False
+    tail_words = single_command_words(tail)
+    return tail_words is not None and exit_is_semantic_success(tail_words, exit_code)
+
+
+def tool_result_failed(output: Any, tool_name: str, call_input: Any) -> bool:
+    """Follow the canonical failure rule, including bash semantic exits.
+
+    A refusal or a not-run marker is never a failure. Otherwise an error key
+    or success false is a failure, except that a bash call exiting 1 from
+    grep, rg, diff, or a git diff reporting a change is the command stating
+    its result. Compound and quoted shell forms that the canonical rule
+    inspects are approximated by the single-command and trailing-stage
+    checks above.
+    """
+    if not isinstance(output, dict):
+        return False
+    if output.get("not_run") is True or output.get("refused") is not None:
+        return False
+    has_error = output.get("error") is not None
+    success_false = output.get("success") is False
+    if not has_error and not success_false:
+        return False
+    if tool_name == "bash" and not has_error:
+        exit_code = output.get("exit_code")
+        command = ""
+        if isinstance(call_input, dict) and isinstance(call_input.get("command"), str):
+            command = call_input["command"]
+        stderr_empty = isinstance(output.get("stderr"), str) and output.get("stderr") == ""
+        if isinstance(exit_code, int) and bash_command_succeeded(command, exit_code, stderr_empty):
+            return False
+    return True
+
+
+def health_metrics(events: list[dict[str, Any]]) -> dict[str, Any]:
+    calls: dict[str, tuple[str, Any]] = {}
+    for event in events:
+        if event.get("type") == "ToolCall":
+            calls[str(event.get("call_id", ""))] = (
+                str(event.get("tool", "")),
+                event.get("input", {}),
+            )
+    model_ms = 0
+    tool_ms = 0
+    compaction_ms = 0
+    tool_calls = 0
+    tool_failures = 0
+    asked: dict[str, Any] = {}
+    permission_wait_ms = 0
+    validators: Counter[str] = Counter()
+    for event in events:
+        kind = event.get("type")
+        if kind == "ModelStepTiming":
+            model_ms += int(event.get("total_ms", 0) or 0)
+        elif kind == "CompactionBoundary":
+            compaction_ms += int(event.get("duration_ms", 0) or 0)
+        elif kind == "ToolResult":
+            tool_calls += 1
+            tool_ms += int(event.get("duration_ms", 0) or 0)
+            tool_name, call_input = calls.get(str(event.get("call_id", "")), ("", None))
+            if tool_result_failed(event.get("output"), tool_name, call_input):
+                tool_failures += 1
+        elif kind == "PermissionAsked":
+            call_id = str(event.get("call_id", ""))
+            if call_id:
+                asked[call_id] = event_timestamp(event)
+        elif kind == "PermissionDecision":
+            validator = str(event.get("validator") or "unknown")
+            validators[validator] += 1
+            start = asked.pop(str(event.get("call_id", "")), None)
+            now = event_timestamp(event)
+            if isinstance(start, (int, float)) and isinstance(now, (int, float)) and now >= start:
+                permission_wait_ms += int(now - start)
+    return {
+        "model_ms": model_ms,
+        "tool_ms": tool_ms,
+        "compaction_ms": compaction_ms,
+        "permission_wait_ms": permission_wait_ms,
+        "tool_calls": tool_calls,
+        "tool_failures": tool_failures,
+        "tool_failure_rate": tool_failures / tool_calls if tool_calls else None,
+        "permission_validators": dict(validators),
+    }
+
+
+def analyze(events: list[dict[str, Any]]) -> dict[str, Any]:
+    steps = collect_steps(events)
+    return {
+        "cache": cache_metrics(steps),
+        "cost": cost_metrics(events),
+        "latency": latency_metrics(events, steps),
+        "reuse": reuse_metrics(events, steps),
+        "health": health_metrics(events),
+    }
+
+
+def default_log_path() -> str | None:
+    candidates = glob.glob(os.path.expanduser("~/.houyicoder/sessions/*/log.jsonl"))
+    if not candidates:
+        return None
+    return max(candidates, key=os.path.getmtime)
+
+
+def format_report(paths: list[str], report: dict[str, Any]) -> str:
+    cache = report["cache"]
+    cost = report["cost"]
+    latency = report["latency"]
+    reuse = report["reuse"]
+    health = report["health"]
+    out: list[str] = []
+    out.append(f"session logs: {len(paths)}")
+    out.append(f"main-loop steps: {cache['steps']}")
+    out.append("")
+    out.append("== 1. Cache stability and hit ==")
+    out.append(
+        f"normal-step prefix reuse: mean {format_ratio(cache['normal_prefix_reuse_mean'])} "
+        f"p50 {format_ratio(cache['normal_prefix_reuse_p50'])} "
+        f"({cache['normal_prefix_reuse_steps']} steps)"
+    )
+    out.append(
+        f"token hit rate: overall {format_ratio(cache['overall_hit_rate'])} "
+        f"({cache['total_cache_read']} / {cache['total_input']} input tokens)"
+    )
+    out.append(
+        f"new uncached tokens per step: p50 {format_number(cache['uncached_p50'], 0)} "
+        f"p95 {format_number(cache['uncached_p95'], 0)}"
+    )
+    out.append("miss sources:")
+    for source in MISS_SOURCES:
+        if cache["miss_counts"][source] == 0:
+            out.append(f"  {source}: n/a")
+        else:
+            out.append(
+                f"  {source}: {cache['miss_tokens'][source]} tokens "
+                f"({cache['miss_counts'][source]} steps)"
+            )
+    if cache["steps"] == 0:
+        out.append("avoidable misses total: n/a")
+    else:
+        out.append(f"avoidable misses total: {cache['avoidable_miss_tokens']} tokens")
+    out.append("")
+    out.append("== 2. Effective cost factor ==")
+    for model, values in sorted(cost["models"].items()):
+        out.append(
+            f"  {model}: ratio {format_number(values['ratio'], 3)} "
+            f"(cost {format_number(values['cost'], 1)} vs uncached-input {format_number(values['baseline'], 1)}, "
+            f"input {int(values['input'])}, output {int(values['output'])})"
+        )
+    out.append(f"overall effective ratio: {format_number(cost['effective_ratio'], 3)}")
+    out.append("")
+    out.append("== 3. Transport and latency buckets ==")
+    out.append(
+        f"request bytes: total {format_number(latency['request_bytes_total_mb'], 1)} MB, "
+        f"p50 {format_number(latency['request_bytes_p50_kb'], 1)} KB, "
+        f"p95 {format_number(latency['request_bytes_p95_kb'], 1)} KB"
+    )
+    for name, bucket in latency["buckets"].items():
+        out.append(
+            f"  {name}: steps {bucket['steps']}, "
+            f"TTFT p50 {format_number(bucket['ttft_p50'], 0)} ms / p95 {format_number(bucket['ttft_p95'], 0)} ms, "
+            f"decode p50 {format_number(bucket['tok_s_p50'], 1)} / p95 {format_number(bucket['tok_s_p95'], 1)} tok/s"
+        )
+    out.append("")
+    out.append("== 4. Context reuse and compaction-window recalls ==")
+    out.append(
+        f"folded payloads: {reuse['folded_payloads']} "
+        f"({format_number(reuse['folded_tokens'], 0)} tokens)"
+    )
+    out.append(
+        f"folded retrieval: rate {format_number(reuse['retrieval_rate'], 3)} "
+        f"({reuse['retrieved_folded']} of {reuse['folded_payloads']})"
+    )
+    out.append(
+        f"stale payload share: {format_number(reuse['stale_payload_share'], 3)} "
+        f"({reuse['stale_folded']} of {reuse['folded_payloads']} rerun unchanged)"
+    )
+    out.append(
+        f"payload retention integral: {format_number(reuse['residency_integral'], 0)} tokens*turns"
+    )
+    out.append(
+        f"context recalls: {reuse['context_recalls']} total, "
+        f"{reuse['compaction_window_recalls']} within {RECALL_WINDOW_STEPS} steps of a compaction "
+        f"{reuse['per_compaction_recalls']}"
+    )
+    out.append("")
+    out.append("== 5. Task health guardrails ==")
+    out.append(
+        f"time: model {health['model_ms']} ms, tool {health['tool_ms']} ms, "
+        f"compaction {health['compaction_ms']} ms, permission wait {health['permission_wait_ms']} ms"
+    )
+    out.append(
+        f"tool failures: {format_number(health['tool_failure_rate'], 4)} "
+        f"({health['tool_failures']} of {health['tool_calls']})"
+    )
+    validators = ", ".join(
+        f"{name} {count}" for name, count in sorted(health["permission_validators"].items())
+    )
+    out.append(f"permission asks by validator: {validators or 'none'}")
+    return "\n".join(out)
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("logs", nargs="*", help="session log.jsonl paths")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    paths = list(args.logs)
+    if not paths:
+        latest = default_log_path()
+        if latest is None:
+            print("no session log found under ~/.houyicoder/sessions", file=sys.stderr)
+            return 1
+        paths = [latest]
+    events: list[dict[str, Any]] = []
+    for path in paths:
+        if not os.path.isfile(path):
+            print(f"missing session log: {path}", file=sys.stderr)
+            return 1
+        events.extend(load_events(path))
+    report = analyze(events)
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(format_report(paths, report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

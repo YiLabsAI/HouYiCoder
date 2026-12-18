@@ -132,6 +132,7 @@ SCRIPT_TESTS=(
   test_orphan_modules.py
   test_pre_push_chain.py
   test_measure_turn_dispatch.py
+  test_context_metrics.py
   test_platform_pal.py
   test_unit_isolation.py
   test_bench_acp.py

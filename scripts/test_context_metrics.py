@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Regression tests for report_context_metrics: each metric group on
+derived logs, plus CLI JSON output, text rendering, and a missing-file error."""
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_context_metrics import (  # noqa: E402
+    analyze,
+    estimate_tokens,
+    format_report,
+    main,
+)
+
+
+def _usage(turn, input_tokens, cache_read, output=100, **extra):
+    event = {
+        "type": "TurnUsage",
+        "turn": turn,
+        "input_tokens": input_tokens,
+        "output_tokens": output,
+        "cache_read_input_tokens": cache_read,
+        "model": "deepseek-v4.1-flash-1214",
+        "recovery": False,
+        "compaction": False,
+        "cache_read_reported": True,
+    }
+    event.update(extra)
+    return event
+
+
+def _write_log(directory, events):
+    path = Path(directory) / "log.jsonl"
+    with open(path, "w", encoding="utf-8") as handle:
+        for index, event in enumerate(events):
+            handle.write(json.dumps({"ts": 1000 + index, "event": event}) + "\n")
+    return str(path)
+
+
+def test_normal_steps_exclude_breaks():
+    events = [
+        _usage(1, 10000, 9000),
+        # Cache read above the previous input clamps to 1.0 instead of
+        # inflating the mean.
+        _usage(2, 12000, 10001),
+        _usage(3, 14000, 2000),
+        {"type": "CacheBreak", "cause": "payload-fold"},
+        _usage(4, 16000, 13000),
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["normal_prefix_reuse_steps"] == 2
+    assert abs(cache["normal_prefix_reuse_mean"] - (1.0 + 13000 / 14000) / 2) < 1e-9
+    assert cache["miss_tokens"]["active_fold"] == 10000
+    assert cache["miss_counts"]["active_fold"] == 1
+    assert cache["avoidable_miss_tokens"] == 10000
+
+
+def test_miss_sources_split():
+    events = [
+        _usage(1, 20000, 19000),
+        _usage(2, 30000, 1000),
+        {"type": "CacheBreak", "cause": "payload-fold"},
+        _usage(2, 31000, 1000),
+        {"type": "CacheBreak", "cause": "unknown"},
+        _usage(3, 32000, 2000),
+        {"type": "CacheBreak", "cause": "ttl-expired"},
+        _usage(4, 20000, 5000),
+        {"type": "CacheBreak", "cause": "compact"},
+        {"type": "CompactionBoundary", "duration_ms": 250},
+        _usage(5, 40000, 5000),
+        _usage(6, 40000, 5000),
+        {"type": "CacheBreak", "cause": "system-prompt-changed"},
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["miss_tokens"]["active_fold"] == 19000
+    assert cache["miss_tokens"]["secondary_invalidation"] == 29000
+    assert cache["miss_tokens"]["idle_expired"] == 29000
+    assert cache["miss_tokens"]["compaction_summary"] == 15000
+    assert cache["miss_tokens"]["compaction_first_call"] == 15000
+    assert cache["miss_tokens"]["prefix_changed"] == 35000
+
+
+def test_recovery_break_not_attached():
+    events = [
+        _usage(1, 10000, 9000),
+        _usage(2, 12000, 10000),
+        _usage(2, 50000, 500, recovery=True),
+        {"type": "CacheBreak", "cause": "payload-fold"},
+        _usage(3, 13000, 12000),
+    ]
+    cache = analyze(events)["cache"]
+    # The main steps stay break-free and contribute to steady-state reuse.
+    assert cache["normal_prefix_reuse_steps"] == 2
+    assert cache["miss_tokens"]["active_fold"] == 0
+
+
+def test_unreported_cache_read_skips_miss():
+    missing_flag = [
+        _usage(1, 20000, 19000),
+        {"type": "TurnUsage", "turn": 2, "input_tokens": 30000, "output_tokens": 10,
+         "cache_read_input_tokens": 0, "model": "x"},
+    ]
+    explicit_false = [
+        _usage(1, 20000, 19000),
+        _usage(2, 30000, 0, cache_read_reported=False),
+    ]
+    assert sum(analyze(missing_flag)["cache"]["miss_tokens"].values()) == 0
+    assert sum(analyze(explicit_false)["cache"]["miss_tokens"].values()) == 0
+
+
+def test_cost_counts_recovery_and_compaction():
+    events = [
+        _usage(1, 100000, 80000, output=1000),
+        _usage(2, 100000, 0, output=1000),
+        _usage(3, 100000, 0, output=1000, recovery=True),
+        _usage(4, 1000, 0, output=100, compaction=True),
+    ]
+    cost = analyze(events)["cost"]
+    # Cached: 20000*1 + 80000*0.1 + 1000*3 = 31000. Uncached: 103000 each.
+    # Compaction: 1000 + 300 = 1300. Total 238300 over input-only 301000.
+    assert abs(cost["models"]["deepseek-v4.1-flash-1214"]["cost"] - (31000 + 103000 + 103000 + 1300)) < 1e-6
+    assert abs(cost["effective_ratio"] - 238300 / 301000) < 1e-6
+
+
+def test_latency_buckets_and_breaks():
+    events = [
+        {"type": "ModelStepTiming", "total_ms": 100, "ttft_ms": 50, "decode_ms": 50, "request_bytes": 50000},
+        _usage(1, 10000, 9000, output=100),
+        {"type": "ModelStepTiming", "total_ms": 200, "ttft_ms": 100, "decode_ms": 100, "request_bytes": 150000},
+        _usage(2, 30000, 5000, output=200),
+        {"type": "CacheBreak", "cause": "ttl-expired"},
+        {"type": "ModelStepTiming", "total_ms": 300, "ttft_ms": 150, "decode_ms": 150, "request_bytes": 300000},
+        _usage(3, 60000, 30000, output=300),
+    ]
+    latency = analyze(events)["latency"]
+    assert latency["request_bytes_total_mb"] == (50000 + 150000 + 300000) / (1024 * 1024)
+    buckets = latency["buckets"]
+    assert buckets["<100k"]["steps"] == 1
+    assert buckets["100k-220k"]["steps"] == 1
+    assert buckets[">220k"]["steps"] == 1
+    # The broken step is step 2, so its own timing (TTFT 100) fills the bucket.
+    assert buckets["cache_break"]["steps"] == 1
+    assert buckets["cache_break"]["ttft_p50"] == 100
+    assert buckets["<100k"]["ttft_p50"] == 50
+    assert buckets["<100k"]["tok_s_p50"] == 2000
+
+
+def test_reuse_counts_recall_rerun_and_args():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        {"type": "ToolCall", "call_id": "a", "tool": "bash", "input": {"command": "ls"}},
+        {"type": "ToolResult", "call_id": "a", "duration_ms": 10, "output": {"stdout": "x" * 400, "success": True}},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "result:a", "decision": "fold"}]},
+        {"type": "TurnStarted", "turn": 2},
+        {"type": "ToolCall", "call_id": "w", "tool": "write", "input": {"path": "f", "content": "y" * 800}},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "args:w", "decision": "fold"}]},
+        {"type": "ToolResult", "call_id": "w", "duration_ms": 10, "output": {"bytes": 10, "success": True}},
+        {"type": "ToolCall", "call_id": "r", "tool": "conversation_search", "input": {"call_id": "a"}},
+        {"type": "TurnStarted", "turn": 3},
+        {"type": "ToolCall", "call_id": "e", "tool": "bash", "input": {"command": "git status"}},
+        {"type": "ToolResult", "call_id": "e", "duration_ms": 10, "output": {"stdout": "z" * 200, "success": True}},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "result:e", "decision": "fold"}]},
+        {"type": "ToolCall", "call_id": "e2", "tool": "bash", "input": {"command": "git status"}},
+        {"type": "CompactionBoundary", "duration_ms": 50},
+        {"type": "ContextRecall"},
+        _usage(3, 10000, 9000),
+    ]
+    reuse = analyze(events)["reuse"]
+    assert reuse["folded_payloads"] == 3
+    expected_tokens = (
+        estimate_tokens({"stdout": "x" * 400, "success": True})
+        + estimate_tokens({"path": "f", "content": "y" * 800})
+        + estimate_tokens({"stdout": "z" * 200, "success": True})
+    )
+    assert reuse["folded_tokens"] == expected_tokens
+    assert reuse["retrieved_folded"] == 2
+    assert reuse["stale_folded"] == 1
+    assert reuse["stale_payload_share"] == 1 / 3
+    # Turns retained through turn 3: a for 3 turns, w for 2, e for 1.
+    assert reuse["residency_integral"] == (
+        estimate_tokens({"stdout": "x" * 400, "success": True}) * 3
+        + estimate_tokens({"path": "f", "content": "y" * 800}) * 2
+        + estimate_tokens({"stdout": "z" * 200, "success": True}) * 1
+    )
+    assert reuse["compaction_window_recalls"] == 1
+    assert reuse["per_compaction_recalls"] == [1]
+
+
+def test_recall_requires_search_call():
+    events = [
+        {"type": "ToolCall", "call_id": "q", "tool": "bash", "input": {"command": "ls"}},
+        {"type": "ToolResult", "call_id": "q", "duration_ms": 1, "output": {"stdout": "x", "success": True}},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "result:q", "decision": "fold"}]},
+        {"type": "ToolCall", "call_id": "other", "tool": "bash", "input": {"command": "echo query"}},
+        {"type": "ToolResult", "call_id": "other", "duration_ms": 1, "output": {"stdout": "query", "success": True}},
+    ]
+    reuse = analyze(events)["reuse"]
+    assert reuse["folded_payloads"] == 1
+    assert reuse["retrieved_folded"] == 0
+    events.append({"type": "ToolCall", "call_id": "s", "tool": "conversation_search", "input": {"call_id": "q"}})
+    assert analyze(events)["reuse"]["retrieved_folded"] == 1
+
+
+def test_legacy_ref_counts_as_result():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        {"type": "ToolCall", "call_id": "legacy", "tool": "bash", "input": {"command": "ls"}},
+        {"type": "ToolResult", "call_id": "legacy", "duration_ms": 1, "output": {"stdout": "data", "success": True}},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "legacy", "decision": "fold"}]},
+    ]
+    reuse = analyze(events)["reuse"]
+    assert reuse["folded_payloads"] == 1
+    assert reuse["folded_tokens"] == estimate_tokens({"stdout": "data", "success": True})
+
+
+def test_health_splits_time_and_failures():
+    events = [
+        {"type": "ModelStepTiming", "total_ms": 500},
+        {"type": "CompactionBoundary", "duration_ms": 250},
+        {"type": "ToolCall", "call_id": "ok", "tool": "bash", "input": {"command": "true"}},
+        {"type": "ToolResult", "call_id": "ok", "duration_ms": 70, "output": {"exit_code": 0, "success": True}},
+        {"type": "ToolCall", "call_id": "grep", "tool": "bash", "input": {"command": "grep needle file"}},
+        {"type": "ToolResult", "call_id": "grep", "duration_ms": 10, "output": {"exit_code": 1, "success": False}},
+        {"type": "ToolCall", "call_id": "quiet", "tool": "bash", "input": {"command": "git -C repo diff --quiet"}},
+        {"type": "ToolResult", "call_id": "quiet", "duration_ms": 10, "output": {"exit_code": 1, "success": False}},
+        {"type": "ToolCall", "call_id": "chain", "tool": "bash", "input": {"command": "cat missing && grep needle missing"}},
+        {"type": "ToolResult", "call_id": "chain", "duration_ms": 10,
+         "output": {"exit_code": 1, "success": False, "stderr": ""}},
+        {"type": "ToolCall", "call_id": "env", "tool": "bash", "input": {"command": "FOO=1 grep absent file"}},
+        {"type": "ToolResult", "call_id": "env", "duration_ms": 10, "output": {"exit_code": 1, "success": False}},
+        {"type": "ToolCall", "call_id": "refused", "tool": "bash", "input": {"command": "rm x"}},
+        {"type": "ToolResult", "call_id": "refused", "duration_ms": 0,
+         "output": {"success": False, "not_run": True}},
+        {"type": "ToolCall", "call_id": "bad", "tool": "bash", "input": {"command": "cat absent"}},
+        {"type": "ToolResult", "call_id": "bad", "duration_ms": 20,
+         "output": {"success": False, "exit_code": 2}},
+        {"ts": 100, "type": "PermissionAsked", "call_id": "p"},
+        {"ts": 175, "type": "PermissionDecision", "call_id": "p", "validator": "protected_path"},
+    ]
+    health = analyze(events)["health"]
+    assert health["model_ms"] == 500
+    assert health["tool_ms"] == 130
+    assert health["compaction_ms"] == 250
+    assert health["permission_wait_ms"] == 75
+    assert health["tool_calls"] == 7
+    assert health["tool_failures"] == 1
+    assert health["tool_failure_rate"] == 1 / 7
+    assert health["permission_validators"] == {"protected_path": 1}
+
+
+def test_text_report_marks_unknown():
+    text = format_report(["empty.jsonl"], analyze([]))
+    assert "main-loop steps: 0" in text
+    assert "new_append: n/a" in text
+    assert "avoidable misses total: n/a" in text
+    assert "folded payloads: 0 (n/a tokens)" in text
+    populated = format_report(
+        ["log.jsonl"],
+        analyze(
+            [
+                _usage(1, 10000, 9000),
+                _usage(2, 30000, 1000),
+                {"type": "CacheBreak", "cause": "system-prompt-changed"},
+            ]
+        ),
+    )
+    assert "prefix_changed: 9000 tokens" in populated
+    assert "compaction-window recalls" in populated
+    assert "tool failures: n/a (0 of 0)" in populated
+
+
+def test_cli_reports_json_and_missing_file():
+    with tempfile.TemporaryDirectory() as directory:
+        path = _write_log(directory, [_usage(1, 10000, 9000), _usage(2, 12000, 10000)])
+        out = Path(directory) / "report.json"
+        with open(out, "w", encoding="utf-8") as handle:
+            saved, sys.stdout = sys.stdout, handle
+            try:
+                code = main([path, "--json"])
+            finally:
+                sys.stdout = saved
+        assert code == 0
+        data = json.loads(out.read_text())
+        assert data["cache"]["steps"] == 2
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            missing = main([str(Path(directory) / "absent.jsonl")])
+        assert missing == 1
+        assert "missing session log" in errors.getvalue()
+
+
+if __name__ == "__main__":
+    from test_runner import run
+
+    sys.exit(run("context-metrics", dict(globals())))
