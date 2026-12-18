@@ -27,9 +27,7 @@ impl ToggleHint {
     }
 
     /// The marker appended to a foldable row's label, with the separating
-    /// space so callers concatenate it directly. The spelled-out key belongs
-    /// in the status bar, which costs one slot per frame instead of taking
-    /// the width of every foldable row's label.
+    /// space so callers concatenate it directly.
     pub(crate) fn suffix(self) -> &'static str {
         let glyphs = detect_glyph_set();
         match self {

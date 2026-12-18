@@ -24,10 +24,10 @@ fn test_teammate_strip_pins_view() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    // The fold-group hint lands once the child completes — not the running
+    // The child summary lands once the child completes — not the running
     // strip text, which renders at spawn and would match before completion.
     assert!(
-        s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("authisinsrc/auth", RENDER_TIMEOUT * 2),
         "Subagent fold-group should appear after delegation:\n{}",
         s.output()
     );
@@ -83,7 +83,7 @@ fn test_strip_finished_after_completion() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
         "fold should render:\n{}",
         s.output()
     );

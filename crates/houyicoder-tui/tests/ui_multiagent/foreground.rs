@@ -1,10 +1,11 @@
 use super::*;
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use std::thread::sleep;
 use std::time::Instant;
 
 /// PTY real-binary foreground delegation full chain. Send a message, the
 /// stub returns an agent-tool call, the foreground spawn runs the child,
-/// the parent resumes, the Subagent fold-group appears, Enter opens the
+/// the parent resumes, the collapsed delegation row appears, Enter opens the
 /// teammate view banner, Shift+Down returns to the parent transcript (Esc
 /// only interrupts the viewed child's turn).
 #[test]
@@ -22,12 +23,12 @@ fn test_foreground_delegation_completes() {
     );
     s.send_str("find the auth module");
     s.send_str("\r");
-    // Wait for the fold-group expand hint, which only renders once the child
-    // completes — NOT "explore"/"explore:", which the footer strip renders at
-    // spawn ("explore: thinking") and would match prematurely.
+    // Wait for the child summary in the delegation group, which only renders
+    // once the child completes — NOT "explore"/"explore:", which the footer
+    // strip renders at spawn ("explore: thinking") and would match prematurely.
     assert!(
-        s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2),
-        "Subagent fold-group should appear after delegation:\n{}",
+        s.wait_for_compact("authisinsrc/auth", RENDER_TIMEOUT * 2),
+        "the delegation group should appear after the child:\n{}",
         s.output()
     );
     // Enter opens the teammate view on the last Subagent.
@@ -59,9 +60,9 @@ fn test_foreground_delegation_completes() {
         s.output()
     );
     assert!(
-        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT),
-        "after exit the parent delegation fold-group should repaint:\n{}",
-        s.output()
+        s.wait_for_screen_compact("explore:authisinsrc/auth", RENDER_TIMEOUT),
+        "after exit the parent delegation row should repaint:\n{}",
+        s.screen().contents()
     );
 }
 
@@ -157,8 +158,8 @@ fn test_foreground_summary_reaches_parent() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2),
-        "fold should render collapsed:\n{}",
+        s.wait_for_compact("authmodulelives", RENDER_TIMEOUT * 2),
+        "the child summary should render collapsed:\n{}",
         s.output()
     );
     assert!(
@@ -184,8 +185,8 @@ fn test_foreground_call_renders_row() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2),
-        "fold should render:\n{}",
+        s.wait_for_compact("Agent(→explore:findauth)", RENDER_TIMEOUT * 2),
+        "the agent call row should render:\n{}",
         s.output()
     );
     assert!(
@@ -221,7 +222,7 @@ fn test_foreground_followup_persists() {
     );
     assert!(
         s.output_compact().contains("childfoundauth"),
-        "fold should persist after follow-up:\n{}",
+        "the child summary should persist after follow-up:\n{}",
         s.output()
     );
 }
@@ -245,10 +246,15 @@ fn test_foreground_empty_output_survives() {
         "parent should resume after an empty child:\n{}",
         s.output()
     );
+    s.clear_output();
+    let expand_mark = detect_glyph_set().expand_mark();
     assert!(
-        s.output_compact().contains("Ctrl+Otoggle"),
-        "fold should still render for an empty child:\n{}",
-        s.output()
+        s.wait_for_screen_compact(
+            &format!("explore:parentresumed{}", expand_mark.trim()),
+            RENDER_TIMEOUT
+        ),
+        "the collapsed delegation row should render for an empty child:\n{}",
+        s.screen().contents()
     );
 }
 
@@ -266,7 +272,11 @@ fn test_foreground_summary_preserves_lines() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("lineone", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     assert!(
         s.wait_for_screen_compact("lineone", RENDER_TIMEOUT)
             && s.wait_for_screen_compact("linetwo", RENDER_TIMEOUT),
@@ -295,7 +305,11 @@ fn test_foreground_input_echoes_user() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("delegatetheauth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("Agent(→explore:findauth)", RENDER_TIMEOUT * 2),
+        "the call row should render:\n{}",
+        s.output()
+    );
     assert!(
         s.output_compact().contains("delegatetheauth"),
         "user message should echo into the transcript:\n{}",
@@ -322,7 +336,11 @@ fn test_foreground_summary_keeps_unicode() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("héllo", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     assert!(
         s.output_compact().contains("héllo"),
         "summary should show unicode child text:\n{}",
@@ -363,7 +381,11 @@ fn test_foreground_quotes_remain_literal() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("ishere", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     assert!(
         !s.output_compact().contains("\\\""),
         "summary should not show escaped quotes:\n{}",
@@ -390,7 +412,11 @@ fn test_general_agent_runs_foreground() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(

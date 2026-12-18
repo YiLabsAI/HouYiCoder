@@ -115,45 +115,22 @@ fn draw_agent_status_bar(f: &mut Frame, area: Rect, app: &App) {
     // transcript tail and the input-border shimmer — not duplicated here.
     let dim = Style::new().fg(Color::DarkGray);
     let mode = app.current_mode();
-    let mut left: Vec<Span<'static>> = vec![Span::raw(" ")];
-    // The live task count leads the line so a narrow terminal clips the model
-    // id and the less urgent hints before it drops the count, matching the
-    // footer budget's rule that an actionable signal outranks identity.
-    if let Some(hint) = tasks_hint(app) {
-        left.push(Span::styled(hint, Style::new().fg(Color::Cyan)));
-        left.push(Span::styled(" · ", dim));
-    }
-    left.push(Span::styled(app.status_bar_model().to_string(), dim));
-    left.push(Span::styled(" · ", dim));
-    left.extend(mode_spans(mode));
-    if let Some(hint) = shell_hint(app) {
-        left.push(Span::styled(" · ", dim));
-        left.push(Span::styled(hint, Style::new().fg(Color::Cyan)));
-    }
-    if let Some(hint) = agents_hint(app) {
-        left.push(Span::styled(" · ", dim));
-        left.push(Span::styled(hint, dim));
-    }
-    if let Some(hint) = blocks_hint(app) {
-        left.push(Span::styled(" · ", dim));
-        left.push(Span::styled(hint, dim));
-    }
-    let mut right: Option<(String, Style)> = None;
-    if let Some(snap) = app.status_snapshot() {
-        if snap.breaker_state.as_deref() == Some("Open") {
-            left.push(Span::styled(" · ", dim));
-            left.push(Span::styled("breaker Open", Style::new().fg(Color::Red)));
-        }
-        // Right-aligned context gauge: one occupancy figure serves the gauge
-        // and the compaction gate. Hidden until a figure exists.
-        right = context_gauge(snap);
-    }
+    let snapshot = app.status_snapshot();
+    // Right-aligned context gauge: one occupancy figure serves the gauge and
+    // the compaction gate. Hidden until a figure exists.
+    let right: Option<(String, Style)> = snapshot.and_then(context_gauge);
+    let right_w = right
+        .as_ref()
+        .map(|(label, _)| UnicodeWidthStr::width(label.as_str()) as u16)
+        .unwrap_or(0);
+    let left_budget = area.width.saturating_sub(right_w);
+    let segments = left_status_segments(app, mode, snapshot, dim);
+    let left = fit_status_segments(segments, left_budget, dim);
     match right {
         Some((label, style)) => {
             // Split the single status row: left fills, right holds the
             // right-aligned gauge sized to its own label so a long label is
             // never truncated to a fixed slot.
-            let right_w = UnicodeWidthStr::width(label.as_str()) as u16;
             let cells = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Min(1), Constraint::Length(right_w)])
@@ -168,22 +145,113 @@ fn draw_agent_status_bar(f: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-/// The fold chord's affordance for the status bar: present while the rows on
-/// view hold a block the chord can toggle. The rows carry only the compact
-/// marker, so the spelled-out key lives here, on the one row that never
-/// degrades.
-fn blocks_hint(app: &App) -> Option<String> {
-    let keys = app.ui.frame.keys.borrow();
-    let rows = keys.expanded_group().len();
-    let any = (0..rows).any(|ri| {
-        keys.fold_key_at(ri).is_some()
-            || keys.turn_id_at(ri).is_some()
-            || keys.callid_at(ri).is_some()
-            || keys
-                .expanded_group_at(ri)
-                .is_some_and(|k| app.ui.transcript_view.block_is_open(&k))
+/// One left-side status segment and the priority that decides when it is
+/// dropped whole as the bar loses width.
+struct StatusSegment {
+    priority: u8,
+    spans: Vec<Span<'static>>,
+}
+
+const PRIORITY_MODEL: u8 = 1;
+const PRIORITY_MODE: u8 = 2;
+const PRIORITY_LIVE: u8 = 3;
+const PRIORITY_BREAKER: u8 = 4;
+
+/// The left-hand status segments in display order. The open breaker warning
+/// outranks live work hints, which outrank the permission mode, which outranks
+/// the model identity; each segment keeps its spans so a width drop removes
+/// whole phrases rather than half a word.
+fn left_status_segments(
+    app: &App,
+    mode: PermissionMode,
+    snapshot: Option<&StatusSnapshot>,
+    dim: Style,
+) -> Vec<StatusSegment> {
+    let mut segments = Vec::new();
+    if let Some(hint) = tasks_hint(app) {
+        segments.push(StatusSegment {
+            priority: PRIORITY_LIVE,
+            spans: vec![Span::styled(hint, Style::new().fg(Color::Cyan))],
+        });
+    }
+    segments.push(StatusSegment {
+        priority: PRIORITY_MODEL,
+        spans: vec![Span::styled(app.status_bar_model().to_string(), dim)],
     });
-    any.then(|| key_hint_text(&[(KeyLabel::CtrlO, ActionLabel::Toggle)]))
+    segments.push(StatusSegment {
+        priority: PRIORITY_MODE,
+        spans: mode_spans(mode).to_vec(),
+    });
+    if let Some(hint) = shell_hint(app) {
+        segments.push(StatusSegment {
+            priority: PRIORITY_LIVE,
+            spans: vec![Span::styled(hint, Style::new().fg(Color::Cyan))],
+        });
+    }
+    if let Some(hint) = agents_hint(app) {
+        segments.push(StatusSegment {
+            priority: PRIORITY_LIVE,
+            spans: vec![Span::styled(hint, dim)],
+        });
+    }
+    if let Some(snap) = snapshot
+        && snap.breaker_state.as_deref() == Some("Open")
+    {
+        segments.push(StatusSegment {
+            priority: PRIORITY_BREAKER,
+            spans: vec![Span::styled("breaker Open", Style::new().fg(Color::Red))],
+        });
+    }
+    segments
+}
+
+/// Drop whole segments by lowest priority until the row fits its budget, then
+/// assemble the surviving segments with the shared separator. Equal priorities
+/// drop the later segment first, so a hint appended after another yields to
+/// it when only one of the two fits.
+fn fit_status_segments(
+    mut segments: Vec<StatusSegment>,
+    budget: u16,
+    dim: Style,
+) -> Vec<Span<'static>> {
+    loop {
+        let width = status_segments_width(&segments);
+        if width <= usize::from(budget) || segments.is_empty() {
+            break;
+        }
+        let mut drop = 0usize;
+        for i in 1..segments.len() {
+            if segments[i].priority <= segments[drop].priority {
+                drop = i;
+            }
+        }
+        segments.remove(drop);
+    }
+    let mut spans = Vec::new();
+    if !segments.is_empty() {
+        spans.push(Span::raw(" "));
+    }
+    for (i, segment) in segments.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" · ", dim));
+        }
+        spans.extend(segment.spans);
+    }
+    spans
+}
+
+/// The display width of the left segments including the leading space and the
+/// separators between segments.
+fn status_segments_width(segments: &[StatusSegment]) -> usize {
+    if segments.is_empty() {
+        return 0;
+    }
+    let content: usize = segments
+        .iter()
+        .flat_map(|segment| segment.spans.iter())
+        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+        .sum();
+    1 + content + 3 * (segments.len() - 1)
 }
 
 /// The direct shell command the session is running, worded so the row that

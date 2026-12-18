@@ -18,15 +18,8 @@ fn test_multi_expand_teammate() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    // Wait for the status bar chord so the first frame landed; the run
+    // Wait for the live agent count so the first frame landed; the run
     // itself settles at the "done" wait below.
-    assert!(
-        s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2),
-        "Subagent fold should appear"
-    );
-    // While the child is live the status bar names it and the keys that act
-    // on it: without this the strip is the one surface whose affordance is
-    // never stated anywhere, and the selection reads as nonexistent.
     assert!(
         s.wait_for_compact("1agent", RENDER_TIMEOUT * 2),
         "the status bar should count the live agent:\n{}",
@@ -110,7 +103,11 @@ fn test_teammate_slash_routes_parent() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authisinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(
         s.wait_for_plain("Viewing", RENDER_TIMEOUT),
@@ -156,7 +153,11 @@ fn test_steer_completed_notice() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authisinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_str("do more analysis");
@@ -184,7 +185,11 @@ fn test_foreground_reenter_teammate() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_key(&Key::Esc);
@@ -212,13 +217,19 @@ fn test_teammate_view_child_content() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authboundaryissrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
+    s.clear_output();
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
-        s.output_compact().contains("authboundaryissrc/auth"),
-        "teammate view body should show the child text:\n{}",
-        s.output()
+        s.wait_for_screen_compact("theauthboundaryissrc/auth", RENDER_TIMEOUT)
+            && !s.screen().contents().contains("→ explore"),
+        "teammate view body should show the child text without the parent transcript:\n{}",
+        s.screen().contents()
     );
 }
 
@@ -236,7 +247,11 @@ fn test_teammate_prompt_surfaces() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -260,7 +275,11 @@ fn test_teammate_banner_plan() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("plan the work");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("planmade", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -286,7 +305,11 @@ fn test_teammate_banner_hint() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -311,7 +334,11 @@ fn test_teammate_chars_route_parent() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_str("parenttext");

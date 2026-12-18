@@ -228,8 +228,8 @@ fn test_status_bar_shows_tasks() {
 }
 
 /// At a narrow width the live task count survives while the model id and the
-/// agents hint clip: the footer budget drops identity before the actionable
-/// signal.
+/// agents hint drop whole: the footer budget drops identity before the
+/// actionable signal.
 #[test]
 fn test_task_count_survives_narrow() {
     let mut app = live_app();
@@ -269,6 +269,149 @@ fn test_task_count_survives_narrow() {
     assert!(
         out.contains("1 background task"),
         "the live count stays at a narrow width: {out}"
+    );
+    assert!(
+        !out.contains("claude-opus"),
+        "the model segment drops whole instead of clipping a half word: {out}"
+    );
+}
+
+/// The permission mode outranks the model name: when only one fits, the mode
+/// segment stays whole and the model drops whole.
+#[test]
+fn test_mode_outranks_model() {
+    let mut app = live_app();
+    app.sessions.current.capabilities.model.catalog.applied.id =
+        "claude-opus-5-5-with-a-long-name".into();
+    let out = render_text(&app, 45, 24);
+    assert!(out.contains("auto mode on"), "{out}");
+    assert!(
+        out.contains("(Shift+Tab)"),
+        "the whole mode segment survives: {out}"
+    );
+    assert!(
+        !out.contains("claude"),
+        "no fragment of the dropped model remains: {out}"
+    );
+}
+
+/// The open breaker warning outranks the live task hint when only one fits.
+#[test]
+fn test_breaker_outranks_task_hint() {
+    let mut app = live_app();
+    app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {
+        breaker_state: Some("Open".into()),
+        ..Default::default()
+    });
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .record(BackgroundTaskSnapshot {
+            id: BackgroundTaskId(1),
+            status: BackgroundTaskStatus::Running,
+            command: "cargo build".into(),
+            elapsed_ms: 4_000,
+            exit_code: None,
+        });
+    let out = render_text(&app, 30, 24);
+    assert!(out.contains("breaker Open"), "{out}");
+    assert!(
+        !out.contains("background task"),
+        "the task hint yields to the open warning: {out}"
+    );
+}
+
+/// A wide model id is measured in display columns, so it drops whole rather
+/// than leaving a partial glyph run beside the mode.
+#[test]
+fn test_mode_outranks_cjk_model() {
+    let mut app = live_app();
+    app.sessions.current.capabilities.model.catalog.applied.id = "模型名称非常长".into();
+    let out = render_text(&app, 34, 24);
+    assert!(out.contains("auto mode on"), "{out}");
+    assert!(!out.contains("模"), "the wide model id drops whole: {out}");
+}
+
+/// A bar too narrow for any single segment renders empty rather than a
+/// clipped word or a panic.
+#[test]
+fn test_tiny_bar_drops_all() {
+    let mut app = live_app();
+    app.sessions.current.capabilities.model.catalog.applied.id = "test-model".into();
+    let backend = TestBackend::new(5, 1);
+    let mut term = Terminal::new(backend).unwrap();
+    term.draw(|f| draw_agent_status_bar(f, f.area(), &app))
+        .unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        text.trim().is_empty(),
+        "every segment drops whole when none fits: {text}"
+    );
+}
+
+/// With the context gauge in the row, the left side drops whole when the
+/// gauge leaves no room for a phrase.
+#[test]
+fn test_gauge_drops_left_segments() {
+    let mut app = app();
+    app.sessions.current.capabilities.model.catalog.applied.id = "test-model".into();
+    app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {
+        model: "test-model".into(),
+        context_used_tokens: Some(180_000),
+        context_window: 200_000,
+        ..Default::default()
+    });
+    let backend = TestBackend::new(44, 3);
+    let mut term = Terminal::new(backend).unwrap();
+    term.draw(|f| draw_agent_status_bar(f, f.area(), &app))
+        .unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(text.contains("/compact"), "the gauge renders: {text}");
+    assert!(
+        !text.contains("auto mode") && !text.contains("test-model"),
+        "the left side drops whole beside the gauge: {text}"
+    );
+}
+
+/// A gauge label wider than the bar itself renders without a panic and
+/// without a clipped left phrase.
+#[test]
+fn test_gauge_wider_than_bar() {
+    let mut app = app();
+    app.sessions.current.capabilities.model.catalog.applied.id = "test-model".into();
+    app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {
+        model: "test-model".into(),
+        context_used_tokens: Some(180_000),
+        context_window: 200_000,
+        ..Default::default()
+    });
+    let backend = TestBackend::new(10, 3);
+    let mut term = Terminal::new(backend).unwrap();
+    term.draw(|f| draw_agent_status_bar(f, f.area(), &app))
+        .unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(
+        !text.contains("auto mode") && !text.contains("test-model"),
+        "no left phrase is clipped into the gauge slot: {text}"
     );
 }
 
@@ -431,7 +574,7 @@ fn test_bar_gauge_needs_measurement() {
     // a known amount full.
     let mut app = app();
     app.sessions.current.capabilities.model.catalog.applied.id = "test-model".into();
-    for width in [48, 80] {
+    for width in [64, 80] {
         let backend = TestBackend::new(width, 3);
         let mut term = Terminal::new(backend).unwrap();
         for (used, expected) in [

@@ -190,8 +190,7 @@ fn hidden_summary_body(
     if parts.is_empty() {
         return String::new();
     }
-    // The marker is the shared one every foldable block trails; the
-    // spelled out chord lives in the status bar.
+    // The marker is the shared one every foldable block trails.
     format!(
         " … hidden: {}{}",
         parts.join(", "),

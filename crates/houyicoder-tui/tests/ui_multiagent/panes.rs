@@ -120,9 +120,8 @@ fn test_fold_summary_truncates() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
-        s.wait_for_screen_compact("longchildanalysis", RENDER_TIMEOUT),
+        s.wait_for_screen_compact("longchildanalysis", RENDER_TIMEOUT * 2),
         "summary head should render on the standing screen:\n{}",
         s.screen().contents()
     );
@@ -162,10 +161,9 @@ fn test_foreground_fold_shows_type() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("plan the work");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
-        s.wait_for_screen_compact("plan:", RENDER_TIMEOUT),
-        "fold head should show the subagent type:\n{}",
+        s.wait_for_screen_compact("plan:planmade", RENDER_TIMEOUT * 2),
+        "the delegation head should show the subagent type:\n{}",
         s.screen().contents()
     );
 }
@@ -210,9 +208,8 @@ fn test_fold_short_summary_full() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
-        s.wait_for_screen_compact("foundit", RENDER_TIMEOUT),
+        s.wait_for_screen_compact("foundit", RENDER_TIMEOUT * 2),
         "short child text should appear fully in the summary:\n{}",
         s.screen().contents()
     );
@@ -232,9 +229,13 @@ fn test_foreground_parent_after_fold() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("childfoundauth", RENDER_TIMEOUT * 2),
+        "child result should render in the delegation row:\n{}",
+        s.output()
+    );
     // The delegation head appears when the child's trace lands, before the
-    // parent's resumed turn and before the fold's summary text exists, so the
+    // parent's resumed turn and before the summary text exists, so the
     // two markers are polled rather than read once from the accumulated
     // stream.
     assert!(
@@ -404,7 +405,11 @@ fn test_exit_to_parent_repaints() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find the auth module");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authisinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.clear_output();

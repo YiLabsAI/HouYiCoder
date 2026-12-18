@@ -20,7 +20,11 @@ fn test_esc_exits_idle_view() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -140,15 +144,19 @@ fn test_teammate_esc_fold_survives() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
+    assert!(
+        s.wait_for_compact("authinsrc/auth", RENDER_TIMEOUT * 2),
+        "the child summary should render:\n{}",
+        s.output()
+    );
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_key(&Key::Esc);
-    assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     assert!(
-        s.output_compact().contains("Ctrl+Otoggle"),
-        "fold should persist after exiting the teammate view:\n{}",
-        s.output()
+        s.wait_for_screen_compact("explore:authinsrc/auth", RENDER_TIMEOUT)
+            && !s.screen().contents().contains("Viewing"),
+        "the collapsed delegation row should return after the key exits the view:\n{}",
+        s.screen().contents()
     );
 }
 

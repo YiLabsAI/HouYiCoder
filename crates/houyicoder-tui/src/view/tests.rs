@@ -25,10 +25,10 @@ fn test_badge_color_unknown() {
     assert_eq!(badge_color(""), None);
 }
 
-/// The status bar names the toggle chord while a toggleable row is on view,
-/// and stays quiet when nothing on screen can answer it.
+/// A toggleable row carries its own compact marker; the status bar omits the
+/// global chord hint even while such a row is on view.
 #[test]
-fn test_status_bar_names_chord() {
+fn test_bar_omits_expand_hint() {
     let empty = live_app();
     let quiet = render_text(&empty, 100, 24);
     assert!(
@@ -47,8 +47,8 @@ fn test_status_bar_names_chord() {
     let out = render_text(&app, 100, 24);
     assert!(out.contains("Thought for"), "the receipt renders:\n{out}");
     assert!(
-        out.contains("Ctrl+O toggle"),
-        "the bar names the chord while a block is on view:\n{out}"
+        !out.contains("Ctrl+O toggle"),
+        "the status bar omits the chord:\n{out}"
     );
 }
 
