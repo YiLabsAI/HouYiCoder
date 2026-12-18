@@ -1113,6 +1113,61 @@ fn test_large_turn_renders_bounded() {
     }
 }
 
+/// A summary column too narrow for the token counts still shows the wait and
+/// the rate, the two figures a model row is scanned for, and keeps them when
+/// the compact split fits exactly.
+#[test]
+fn test_timing_survives_narrow() {
+    let mut record = record_of(TrajectoryRecordKind::Model, Some("deepseek-v4.1-flash"));
+    record.name = Some("deepseek-v4.1-flash".into());
+    record.summary = "first reply".into();
+    record.duration_ms = 900;
+    record.timing = Some(EventTiming {
+        total_ms: 800,
+        ttft_ms: Some(210),
+        decode_ms: Some(100),
+        reasoning_ms: None,
+        response_ms: None,
+    });
+    record.usage = Some(EventUsage {
+        input: Some(200),
+        output: Some(20),
+        cache_read: None,
+        cache_write: None,
+        reasoning: None,
+        provenance: UsageProvenance::ALL_REPORTED,
+    });
+    let detail = detail_of(record);
+    let app = app();
+    let row_at = |width: u16| {
+        let (_, body, _, _) = detail::draw_turn_detail(
+            &turn(1, "ask"),
+            &detail,
+            0,
+            Rect::new(0, 0, width, 20),
+            &app,
+        );
+        lines_text(&body)
+    };
+    let text = row_at(100);
+    assert!(text.contains("TTFT 210ms"), "the wait survives: {text:?}");
+    assert!(text.contains("tok/s"), "the rate survives: {text:?}");
+    assert!(
+        !text.contains(" in / "),
+        "the token counts give way first: {text:?}"
+    );
+    let exact = row_at(97);
+    assert!(
+        exact.contains("TTFT 210ms"),
+        "the compact split fits exactly at this width: {exact:?}"
+    );
+    let wide = row_at(160);
+    assert!(
+        wide.contains("200 in / 20 out"),
+        "the full split keeps the token counts: {wide:?}"
+    );
+}
+
 /// The slow bar is a fixed budget per record kind; kinds that have their own
 /// filter, such as agents and compaction, never count as slow.
 #[test]

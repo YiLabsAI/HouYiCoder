@@ -490,8 +490,7 @@ fn timing_cells(ev: &TrajectoryRecord) -> (String, String) {
         }
     }
     if let Some(tokens) = token_split(ev) {
-        parts.push(tokens.clone());
-        compact.push(tokens);
+        parts.push(tokens);
     }
     (parts.join(" · "), compact.join(" · "))
 }
@@ -531,9 +530,9 @@ fn row_summary(
     // The suffix gives way in tiers: the full split, then the two figures a
     // reader scans for, then nothing. Clearing it outright hid
     // time-to-first-token on every call that also reported reasoning.
-    let timing = if UnicodeWidthStr::width(full.as_str()) < summary_w {
+    let timing = if UnicodeWidthStr::width(full.as_str()) <= summary_w {
         full
-    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) < summary_w {
+    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= summary_w {
         compact
     } else {
         String::new()
