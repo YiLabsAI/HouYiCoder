@@ -798,8 +798,10 @@ fn test_trajectory_switch_visible_narrow() {
 
     s.clear_output();
     s.send_key(&Key::Enter);
+    // The two-fifths summary budget truncates the switch label at this width;
+    // the row keeps the switch marker and the header states the full chain.
     assert!(
-        s.wait_for_screen("-> deepseek-v4.1-flash", RENDER_TIMEOUT),
+        s.wait_for_screen("[switch: deepseek-v4-pro-0813 ->", RENDER_TIMEOUT),
         "the drill must state the switch:\n{}",
         s.screen().contents()
     );

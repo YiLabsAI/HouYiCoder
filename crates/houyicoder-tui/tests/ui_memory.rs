@@ -306,7 +306,7 @@ fn test_notice_label_and_scope() {
         s.output()
     );
     assert!(
-        s.wait_for("1 change", RENDER_TIMEOUT),
+        s.wait_for_screen("1 change", RENDER_TIMEOUT),
         "the summary should name the change count:\n{}",
         s.output()
     );
