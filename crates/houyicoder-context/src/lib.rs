@@ -92,7 +92,7 @@ pub use durable::{WriteError, write_atomic};
 /// record can be).
 mod event;
 pub use event::{
-    CachedBlockDecision, CachedModelView, CachedRead, NotificationTopic, PermissionVerdict,
-    ReadActor, ReadOutcome, RecapSource, RecapUsage, RunCompletionStatus, SessionEvent,
-    SessionLogEntry, ToolDiff, TruncationSignal, ViewForm,
+    CachedBlockDecision, CachedModelView, CachedRead, MemoryRecallOrigin, NotificationTopic,
+    PermissionVerdict, ReadActor, ReadOutcome, RecapSource, RecapUsage, RunCompletionStatus,
+    SessionEvent, SessionLogEntry, ToolDiff, TruncationSignal, ViewForm,
 };

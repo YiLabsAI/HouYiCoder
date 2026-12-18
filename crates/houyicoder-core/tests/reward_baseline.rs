@@ -90,6 +90,7 @@ fn test_dry_run_structure() {
             keys: vec!["feedback_dedup_grep".into()],
             bytes: 6,
             duration_ms: None,
+            origin: None,
         }),
     ];
     let m = collect_from_events(&events);

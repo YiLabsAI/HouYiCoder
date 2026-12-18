@@ -12,16 +12,10 @@ use super::recap::RecapUsage;
 use super::verdicts::PermissionVerdict;
 use super::verdicts::RunCompletionStatus;
 use super::verdicts::TruncationSignal;
+use super::{MemoryRecallOrigin, measured_by_default};
 use crate::hook_types::{HookErrorKind, HookEventKind, HookVerdictKind};
 use crate::ids::AgentId;
 use crate::ids::{CheckpointId, EventId};
-
-/// Default for a measured ledger: a return written before the flag existed
-/// carried the figures its writer measured, so an absent flag reads as
-/// measured rather than as unknown.
-fn measured_by_default() -> bool {
-    true
-}
 
 /// The payload of a SessionLogEntry. Tagged for JSONL. ToolResult carries call_id
 /// linking to the ToolCall it answers — the pair invariant. PermissionDecision
@@ -97,6 +91,9 @@ pub enum SessionEvent {
         /// absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        /// Which recall path wrote the event; older logs carry none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<MemoryRecallOrigin>,
     },
     /// A per-turn listing of model-invocable skills, injected as a user-role
     /// system-reminder attachment at the conversation tail (the same seam as

@@ -247,6 +247,7 @@ fn test_user_reminder_keeps_request() {
             keys: vec!["parser".into()],
             bytes: 41,
             duration_ms: None,
+            origin: None,
         }),
     ];
     // The request sits exactly at the message-limit boundary: a window that

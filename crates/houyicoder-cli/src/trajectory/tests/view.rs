@@ -800,6 +800,7 @@ fn test_memory_recall_excluded() {
                 keys: vec![],
                 bytes: 42,
                 duration_ms: None,
+                origin: None,
             },
         ),
     ];

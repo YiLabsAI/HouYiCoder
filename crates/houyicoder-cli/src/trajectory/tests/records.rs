@@ -224,6 +224,7 @@ fn test_memory_recall_is_record() {
                 keys: vec!["commit-flow".into(), "gate-decide".into()],
                 bytes: 2048,
                 duration_ms: Some(12),
+                origin: None,
             },
         ),
     ];

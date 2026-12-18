@@ -6,11 +6,14 @@ use houyicoder_api::memory::{MemoryWriteOutcome, RerankOutcome};
 use houyicoder_async::PFut;
 use houyicoder_context::{CheckpointId, CheckpointManifest, TurnGroup};
 use houyicoder_context::{
-    Disposition, EventId, MemoryEntry, MemoryError, MemoryScope, MemoryType, SessionId,
+    Disposition, EventId, MemoryEntry, MemoryError, MemoryRecallOrigin, MemoryScope, MemoryType,
+    SessionId,
 };
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_session::SessionStore;
 use serde_json::json;
+use std::collections::HashSet;
+use std::future::pending;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -32,11 +35,29 @@ fn recall(keys: &[&str]) -> SessionEvent {
         keys: keys.iter().map(|s| s.to_string()).collect(),
         bytes: text.len() as u32,
         duration_ms: None,
+        origin: Some(MemoryRecallOrigin::Turn),
     }
+}
+
+fn failure_recall(keys: &[&str]) -> SessionEvent {
+    let mut event = recall(keys);
+    if let SessionEvent::MemoryRecall { origin, .. } = &mut event {
+        *origin = Some(MemoryRecallOrigin::Failure);
+    }
+    event
 }
 
 fn user(text: &str) -> SessionEvent {
     SessionEvent::UserInput { text: text.into() }
+}
+
+fn compaction_boundary() -> SessionEvent {
+    SessionEvent::CompactionBoundary {
+        checkpoint: CheckpointId::new(),
+        pre_tokens: 0,
+        post_tokens: 0,
+        duration_ms: None,
+    }
 }
 
 fn assistant(text: &str) -> SessionEvent {
@@ -82,6 +103,7 @@ fn test_scan_log_falls_back() {
             keys: vec!["old".into()],
             bytes: 0,
             duration_ms: None,
+            origin: None,
         },
     };
     let (keys, bytes) = injected_key_scan(&[event], None, None);
@@ -743,6 +765,433 @@ async fn test_recall_after_compaction_summary() {
         has_recall(&store_todo, session_todo).await,
         "todo section extracted keywords"
     );
+}
+
+/// Keys from the turn's own recall events between the newest user input and
+/// the newest compaction boundary are the reuse set, minus excluded keys.
+#[test]
+fn test_turn_recall_window() {
+    let s = SessionId::new();
+    let ids = ids(7);
+    let events = vec![
+        ev(s, ids[0], user("old")),
+        ev(s, ids[1], recall(&["old-key"])),
+        ev(s, ids[2], user("current")),
+        ev(s, ids[3], recall(&["alpha", "beta"])),
+        ev(s, ids[4], failure_recall(&["lesson"])),
+        ev(s, ids[5], compaction_boundary()),
+        ev(s, ids[6], recall(&["after"])),
+    ];
+    let excluded: HashSet<String> = ["beta".to_string()].into_iter().collect();
+    assert_eq!(
+        turn_recall_keys(&events, &excluded),
+        Some(vec!["alpha".to_string()])
+    );
+    let all_excluded: HashSet<String> = ["alpha".to_string(), "beta".to_string()]
+        .into_iter()
+        .collect();
+    assert_eq!(turn_recall_keys(&events, &all_excluded), None);
+    let no_recall = vec![
+        ev(s, ids[0], user("current")),
+        ev(s, ids[1], compaction_boundary()),
+    ];
+    assert_eq!(turn_recall_keys(&no_recall, &HashSet::new()), None);
+}
+
+/// After compaction the keys recalled earlier in the turn are injected again
+/// with no semantic selection call.
+#[tokio::test]
+async fn test_compaction_reuses_recall() {
+    let (store, session) = session_with_query("continue").await;
+    store
+        .append(new_event(session, recall(&["alpha"])))
+        .await
+        .expect("append recall");
+    store
+        .append(new_event(session, compaction_boundary()))
+        .await
+        .expect("append boundary");
+    let provider: Arc<dyn MemoryProvider> = Arc::new(StubProvider::new(
+        vec![hit("alpha", 3)],
+        vec![body("alpha")],
+    ));
+    let (reranker, calls) = stub_reranker(RerankOutcome::Selected(Vec::new()));
+    let gates = MemoryGates::new(true, false);
+    let tasks = RecallTasks::default();
+    recall_after_compaction(
+        &store,
+        Some(&provider),
+        Some(&reranker),
+        &tasks,
+        &gates,
+        session,
+    )
+    .await
+    .expect("recall after compaction");
+    assert_eq!(call_count(&calls), 0, "reuse never calls the reranker");
+    let view = store.current_view(session).await.expect("view");
+    let recalls: Vec<&Vec<String>> = view
+        .events
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::MemoryRecall { keys, .. } => Some(keys),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        recalls.len(),
+        2,
+        "one reused recall lands after the boundary"
+    );
+    assert_eq!(recalls[1], &vec!["alpha".to_string()]);
+    let duration = view.events.iter().rev().find_map(|e| match &e.event {
+        SessionEvent::MemoryRecall { duration_ms, .. } => Some(*duration_ms),
+        _ => None,
+    });
+    assert!(
+        matches!(duration, Some(Some(_))),
+        "the reused recall carries its measured time: {duration:?}"
+    );
+}
+
+/// A new user input after the compaction still makes the turn recall rerank.
+#[tokio::test]
+async fn test_new_input_reranks() {
+    let (store, session) = session_with_query("old task").await;
+    store
+        .append(new_event(session, recall(&["alpha"])))
+        .await
+        .expect("append recall");
+    store
+        .append(new_event(session, compaction_boundary()))
+        .await
+        .expect("append boundary");
+    let provider: Arc<dyn MemoryProvider> = Arc::new(StubProvider::new(
+        vec![hit("alpha", 3), hit("beta", 0)],
+        vec![body("alpha"), body("beta")],
+    ));
+    let (reranker, calls) = stub_reranker(RerankOutcome::Selected(vec!["beta".into()]));
+    let gates = MemoryGates::new(true, false);
+    let tasks = RecallTasks::default();
+    recall_after_compaction(
+        &store,
+        Some(&provider),
+        Some(&reranker),
+        &tasks,
+        &gates,
+        session,
+    )
+    .await
+    .expect("reuse recall");
+    assert_eq!(call_count(&calls), 0, "the turn recall is reused");
+    store
+        .append(new_event(session, user("new task")))
+        .await
+        .expect("append user");
+    super::recall(
+        &store,
+        Some(&provider),
+        Some(&reranker),
+        &tasks,
+        &gates,
+        session,
+        None,
+    )
+    .await
+    .expect("turn recall");
+    tasks.drain(Duration::from_secs(1)).await;
+    assert_eq!(call_count(&calls), 1, "a new user input reranks");
+    let view = store.current_view(session).await.expect("view");
+    let last = view
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.event {
+            SessionEvent::MemoryRecall { keys, .. } => Some(keys.clone()),
+            _ => None,
+        })
+        .expect("recall event");
+    assert_eq!(last, vec!["beta".to_string()]);
+}
+
+/// Keys this session archived or deleted are not reused.
+#[test]
+fn test_removed_keys_excluded() {
+    let s = SessionId::new();
+    let ids = ids(4);
+    let events = vec![
+        ev(
+            s,
+            ids[0],
+            SessionEvent::ToolCall {
+                call_id: "a".into(),
+                tool: "memory_archive".into(),
+                input: json!({ "key": "gone" }),
+            },
+        ),
+        ev(
+            s,
+            ids[1],
+            SessionEvent::ToolResult {
+                call_id: "a".into(),
+                output: json!({ "ok": true }),
+                duration_ms: 0,
+                started_at_ms: None,
+                diff: None,
+            },
+        ),
+        ev(
+            s,
+            ids[2],
+            SessionEvent::ToolCall {
+                call_id: "b".into(),
+                tool: "memory_delete".into(),
+                input: json!({ "key": "other" }),
+            },
+        ),
+        ev(
+            s,
+            ids[3],
+            SessionEvent::ToolResult {
+                call_id: "b".into(),
+                output: json!({ "error": "not found" }),
+                duration_ms: 0,
+                started_at_ms: None,
+                diff: None,
+            },
+        ),
+    ];
+    let excluded = session_removed_keys(&events);
+    assert!(
+        excluded.contains("gone"),
+        "a successful archive excludes its key"
+    );
+    assert!(
+        !excluded.contains("other"),
+        "a failed delete does not exclude its key"
+    );
+}
+
+/// Reuse keeps the turn's own keys and skips written, removed, and failure
+/// lesson keys.
+#[tokio::test]
+async fn test_reuse_skips_excluded() {
+    let (store, session) = session_with_query("continue").await;
+    store
+        .append(new_event(
+            session,
+            recall(&["alpha", "written", "gone", "reserved"]),
+        ))
+        .await
+        .expect("append recall");
+    for (tool, key) in [("memory_write", "written"), ("memory_archive", "gone")] {
+        store
+            .append(new_event(
+                session,
+                SessionEvent::ToolCall {
+                    call_id: tool.into(),
+                    tool: tool.into(),
+                    input: json!({ "key": key }),
+                },
+            ))
+            .await
+            .expect("append tool call");
+        store
+            .append(new_event(
+                session,
+                SessionEvent::ToolResult {
+                    call_id: tool.into(),
+                    output: json!({ "ok": true }),
+                    duration_ms: 0,
+                    started_at_ms: None,
+                    diff: None,
+                },
+            ))
+            .await
+            .expect("append tool result");
+    }
+    store
+        .append(new_event(session, failure_recall(&["lesson"])))
+        .await
+        .expect("append failure recall");
+    store
+        .append(new_event(session, compaction_boundary()))
+        .await
+        .expect("append boundary");
+    let provider: Arc<dyn MemoryProvider> = Arc::new(StubProvider::new(
+        vec![
+            hit("alpha", 3),
+            hit("written", 3),
+            hit("gone", 3),
+            hit("reserved", 3),
+            hit("lesson", 3),
+        ],
+        vec![
+            body("alpha"),
+            body("written"),
+            body("gone"),
+            body("reserved"),
+            body("lesson"),
+        ],
+    ));
+    let (reranker, calls) = stub_reranker(RerankOutcome::Selected(Vec::new()));
+    let gates = MemoryGates::new(true, false);
+    let tasks = RecallTasks::default();
+    tasks.track(
+        tokio::spawn(pending::<()>()),
+        session,
+        ["reserved".to_string()].into_iter().collect(),
+    );
+    recall_after_compaction(
+        &store,
+        Some(&provider),
+        Some(&reranker),
+        &tasks,
+        &gates,
+        session,
+    )
+    .await
+    .expect("reuse recall");
+    assert_eq!(call_count(&calls), 0, "reuse never calls the reranker");
+    let view = store.current_view(session).await.expect("view");
+    let last = view
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.event {
+            SessionEvent::MemoryRecall { keys, .. } => Some(keys.clone()),
+            _ => None,
+        })
+        .expect("recall event");
+    assert_eq!(
+        last,
+        vec!["alpha".to_string()],
+        "only the unreserved turn key is reused"
+    );
+}
+
+/// Reuse stops when the session already carries the memory byte cap.
+#[tokio::test]
+async fn test_reuse_respects_byte_cap() {
+    let (store, session) = session_with_query("continue").await;
+    let big = "x".repeat(60 * 1024 + 100);
+    store
+        .append(new_event(
+            session,
+            SessionEvent::MemoryRecall {
+                text: big.clone(),
+                keys: vec!["big".into()],
+                bytes: big.len() as u32,
+                duration_ms: None,
+                origin: Some(MemoryRecallOrigin::Turn),
+            },
+        ))
+        .await
+        .expect("append big recall");
+    store
+        .append(new_event(session, recall(&["alpha"])))
+        .await
+        .expect("append recall");
+    store
+        .append(new_event(session, compaction_boundary()))
+        .await
+        .expect("append boundary");
+    let provider: Arc<dyn MemoryProvider> = Arc::new(StubProvider::new(
+        vec![hit("alpha", 3)],
+        vec![body("alpha")],
+    ));
+    let gates = MemoryGates::new(true, false);
+    recall_after_compaction(
+        &store,
+        Some(&provider),
+        None,
+        &RecallTasks::default(),
+        &gates,
+        session,
+    )
+    .await
+    .expect("capped recall");
+    let view = store.current_view(session).await.expect("view");
+    let count = view
+        .events
+        .iter()
+        .filter(|e| matches!(e.event, SessionEvent::MemoryRecall { .. }))
+        .count();
+    assert_eq!(count, 2, "the capped reuse appends no recall");
+}
+
+/// A turn whose recall keys are all excluded still falls back to summary
+/// keywords.
+#[tokio::test]
+async fn test_all_excluded_falls_back() {
+    let (store, session) = session_with_query("continue").await;
+    store
+        .append(new_event(session, recall(&["written"])))
+        .await
+        .expect("append recall");
+    store
+        .append(new_event(
+            session,
+            SessionEvent::ToolCall {
+                call_id: "write".into(),
+                tool: "memory_write".into(),
+                input: json!({ "key": "written" }),
+            },
+        ))
+        .await
+        .expect("append tool call");
+    store
+        .append(new_event(
+            session,
+            SessionEvent::ToolResult {
+                call_id: "write".into(),
+                output: json!({ "ok": true }),
+                duration_ms: 0,
+                started_at_ms: None,
+                diff: None,
+            },
+        ))
+        .await
+        .expect("append tool result");
+    store
+        .append(new_event(session, compaction_boundary()))
+        .await
+        .expect("append boundary");
+    store
+        .append(new_event(
+            session,
+            SessionEvent::Summary {
+                text: "Summary of work:\n- crates/houyicoder-core/src/nightly_prune.rs".into(),
+            },
+        ))
+        .await
+        .expect("append summary");
+    let provider: Arc<dyn MemoryProvider> = Arc::new(StubProvider::new(
+        vec![hit("nightly_prune", 3)],
+        vec![body("nightly_prune")],
+    ));
+    let gates = MemoryGates::new(true, false);
+    recall_after_compaction(
+        &store,
+        Some(&provider),
+        None,
+        &RecallTasks::default(),
+        &gates,
+        session,
+    )
+    .await
+    .expect("fallback recall");
+    let view = store.current_view(session).await.expect("view");
+    let last = view
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match &e.event {
+            SessionEvent::MemoryRecall { keys, .. } => Some(keys.clone()),
+            _ => None,
+        })
+        .expect("recall event");
+    assert_eq!(last, vec!["nightly_prune".to_string()]);
 }
 
 /// Cancelling an initial turn aborts synchronous semantic selection immediately

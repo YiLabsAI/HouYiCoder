@@ -9,9 +9,10 @@
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use houyicoder_api::memory::MemoryProvider;
-use houyicoder_context::{MemoryEntry, SessionEvent, SessionId, tokens_for};
+use houyicoder_context::{MemoryEntry, MemoryRecallOrigin, SessionEvent, SessionId, tokens_for};
 use regex::Regex;
 use serde_json::Value;
 
@@ -398,6 +399,7 @@ impl MemoryRuntime {
                     continue;
                 }
             }
+            let started = Instant::now();
             let view = self.store.current_view(session).await?;
             let (mut injected_keys, injected_bytes) = recall::injected_key_scan(
                 &view.events,
@@ -416,6 +418,7 @@ impl MemoryRuntime {
             let keys: Vec<String> = entries.iter().map(|entry| entry.key.clone()).collect();
             let bytes = text.len() as u32;
             provider.record_recall_hits(&keys, Some(session.to_string().as_str()));
+            let duration_ms = Some(started.elapsed().as_millis() as u64);
             self.store
                 .append(new_event(
                     session,
@@ -423,7 +426,8 @@ impl MemoryRuntime {
                         text,
                         keys,
                         bytes,
-                        duration_ms: None,
+                        duration_ms,
+                        origin: Some(MemoryRecallOrigin::Failure),
                     },
                 ))
                 .await?;

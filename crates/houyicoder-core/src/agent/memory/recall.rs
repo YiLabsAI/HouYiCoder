@@ -14,7 +14,8 @@ use std::time::Instant;
 use houyicoder_api::memory::{MemoryProvider, MemoryReranker};
 use houyicoder_api::session::SessionLog;
 use houyicoder_context::{
-    CheckpointManifest, ContextBackend, MemoryRankHit, SessionEvent, SessionId, SessionLogEntry,
+    CheckpointManifest, ContextBackend, MemoryRankHit, MemoryRecallOrigin, SessionEvent, SessionId,
+    SessionLogEntry,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -32,9 +33,10 @@ use crate::observability::tool_failure_reason;
 /// Maximum memory bytes retained in the active context.
 pub(super) const MAX_SESSION_BYTES: usize = 60 * 1024;
 
-/// Re-inject after compaction, extracting file stems and salient keywords
-/// from the latest summary. This scopes recall to the work that was folded
-/// without flooding the query with template prose or raw summary text.
+/// Re-inject after compaction. When the turn already recalled memories
+/// before the boundary, those same keys are injected again synchronously with
+/// no semantic selection call. A turn with no recall record falls back to
+/// extraction of file stems and salient keywords from the latest summary.
 pub(crate) async fn recall_after_compaction(
     store: &Arc<dyn SessionLog>,
     provider: Option<&Arc<dyn MemoryProvider>>,
@@ -43,7 +45,37 @@ pub(crate) async fn recall_after_compaction(
     gates: &MemoryGates,
     session: SessionId,
 ) -> Result<(), RunError> {
+    if !gates.auto_memory_enabled() {
+        return Ok(());
+    }
+    let Some(memory) = provider else {
+        return Ok(());
+    };
+    let reserved = tasks.pending_keys(session);
+    let started = Instant::now();
     let view = store.current_view(session).await?;
+    let mut excluded = session_written_keys(&view.events);
+    excluded.extend(session_removed_keys(&view.events));
+    excluded.extend(reserved);
+    if let Some(keys) = turn_recall_keys(&view.events, &excluded) {
+        let (_, scanned_bytes) =
+            injected_key_scan(&view.events, view.manifest.as_ref(), Some(store.backend()));
+        if scanned_bytes >= MAX_SESSION_BYTES {
+            byte_cap_telemetry().log();
+            return Ok(());
+        }
+        let (injected, bytes) = inject_selected(store, memory, session, &keys, started).await?;
+        RecallTelemetry {
+            candidate_count: keys.len(),
+            lexical_hits: 0,
+            rerank_triggered: false,
+            selected_keys: injected,
+            fallback: None,
+            injected_bytes: bytes,
+        }
+        .log();
+        return Ok(());
+    }
     let summary_text = view
         .events
         .iter()
@@ -64,6 +96,39 @@ pub(crate) async fn recall_after_compaction(
         None,
     )
     .await
+}
+
+/// Keys from MemoryRecall events written after the newest user input and
+/// before the newest compaction boundary, without excluded keys. None when
+/// no reusable key sits in that window. Older logs carry no origin and are
+/// treated as turn recalls.
+fn turn_recall_keys(events: &[SessionLogEntry], excluded: &HashSet<String>) -> Option<Vec<String>> {
+    let boundary = events
+        .iter()
+        .rposition(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }))?;
+    let window = &events[..boundary];
+    let user = window
+        .iter()
+        .rposition(|entry| matches!(entry.event, SessionEvent::UserInput { .. }))?;
+    let mut keys: Vec<String> = Vec::new();
+    for entry in &window[user + 1..] {
+        if let SessionEvent::MemoryRecall {
+            keys: recalled,
+            origin,
+            ..
+        } = &entry.event
+        {
+            if *origin == Some(MemoryRecallOrigin::Failure) {
+                continue;
+            }
+            for key in recalled {
+                if !excluded.contains(key) && !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
+        }
+    }
+    (!keys.is_empty()).then_some(keys)
 }
 
 /// Extract salient file stems and active todo keywords from summary text.
@@ -391,6 +456,7 @@ async fn inject_selected(
                 keys: injected.clone(),
                 bytes: bytes as u32,
                 duration_ms,
+                origin: Some(MemoryRecallOrigin::Turn),
             },
         ))
         .await?;
@@ -403,10 +469,23 @@ async fn inject_selected(
 /// are recognized so resumed historical sessions correctly detect seen keys.
 const SEEN_KEY_TOOLS: [&str; 4] = ["memory_write", "memory_read", "save_memory", "show_memory"];
 
+/// Memory tools that remove a key from the active store.
+const REMOVED_KEY_TOOLS: [&str; 2] = ["memory_archive", "memory_delete"];
+
 /// Keys this session successfully wrote or read. A call whose result failed
 /// or has not completed yet is excluded, so only completed, successful
 /// tool results count as seen.
 pub(super) fn session_written_keys(events: &[SessionLogEntry]) -> HashSet<String> {
+    successful_tool_keys(events, &SEEN_KEY_TOOLS)
+}
+
+/// Keys this session successfully archived or deleted.
+fn session_removed_keys(events: &[SessionLogEntry]) -> HashSet<String> {
+    successful_tool_keys(events, &REMOVED_KEY_TOOLS)
+}
+
+/// Keys named by successful calls of the tool names given.
+fn successful_tool_keys(events: &[SessionLogEntry], tools: &[&str]) -> HashSet<String> {
     let succeeded: HashSet<&str> = events
         .iter()
         .filter_map(|entry| match &entry.event {
@@ -423,14 +502,10 @@ pub(super) fn session_written_keys(events: &[SessionLogEntry]) -> HashSet<String
                 call_id,
                 tool,
                 input,
-            } if SEEN_KEY_TOOLS.contains(&tool.as_str())
-                && succeeded.contains(call_id.as_str()) =>
-            {
-                input
-                    .get("key")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_string)
-            }
+            } if tools.contains(&tool.as_str()) && succeeded.contains(call_id.as_str()) => input
+                .get("key")
+                .and_then(|value| value.as_str())
+                .map(str::to_string),
             _ => None,
         })
         .collect()

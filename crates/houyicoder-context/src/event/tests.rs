@@ -1104,5 +1104,28 @@ fn test_tool_start_round_trip() {
     assert!(value.get("started_at_ms").is_none(), "no key when unset");
 }
 
+/// Older recall records deserialize without an origin; a failure recall
+/// keeps its origin through a round trip.
+#[test]
+fn test_recall_origin_roundtrip() {
+    let legacy = r#"{"type":"MemoryRecall","text":"m","keys":["a"],"bytes":1}"#;
+    let event: SessionEvent = serde_json::from_str(legacy).expect("legacy recall");
+    assert!(matches!(
+        event,
+        SessionEvent::MemoryRecall { origin: None, .. }
+    ));
+    let failure = SessionEvent::MemoryRecall {
+        text: "m".into(),
+        keys: vec!["a".into()],
+        bytes: 1,
+        duration_ms: Some(1),
+        origin: Some(MemoryRecallOrigin::Failure),
+    };
+    let encoded = serde_json::to_string(&failure).expect("encode");
+    assert!(encoded.contains("\"origin\":\"failure\""), "{encoded}");
+    let decoded: SessionEvent = serde_json::from_str(&encoded).expect("decode");
+    assert_eq!(decoded, failure);
+}
+
 mod cas;
 mod turn_usage;

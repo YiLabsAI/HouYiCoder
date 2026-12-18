@@ -8,10 +8,14 @@ use std::path::PathBuf;
 use std::process::id;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::agent::memory::MemoryGates;
 use houyicoder_api::memory::MemoryProvider;
-use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType};
-use houyicoder_memory::MarkdownMemoryProvider;
+use houyicoder_api::session::SessionLog;
+use houyicoder_context::{MemoryEntry, MemoryScope, MemoryType, SessionEvent, SessionId};
+use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
+use houyicoder_session::SessionStore;
 use serde_json::json;
+use std::sync::Arc;
 
 use super::*;
 
@@ -245,6 +249,57 @@ fn test_ten_negatives_select_nothing() {
         );
     }
     fs::remove_dir_all(&root).ok();
+}
+
+/// A failure recall records how long its selection took.
+#[tokio::test]
+async fn test_failure_recall_records_duration() {
+    let root = temp_root();
+    let provider = MarkdownMemoryProvider::new(root.clone());
+    provider
+        .write_in_scope(
+            MemoryEntry::new(
+                "lesson-shape",
+                "write: content required on io.rs",
+                MemoryType::Feedback,
+            ),
+            MemoryScope::Auto,
+            None,
+        )
+        .expect("seed lesson");
+    let store: Arc<dyn SessionLog> = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runtime = MemoryRuntime::from_parts(
+        store.clone(),
+        Some(Arc::new(provider)),
+        MemoryGates::new(true, true),
+        None,
+        None,
+    );
+    let session = SessionId::new();
+    let failure = FailureSignal {
+        tool: "write".into(),
+        input: json!({ "path": "io.rs" }),
+        output: json!({ "error": "write: content required on io.rs" }),
+    };
+    runtime
+        .recall_after_failures(session, &[failure])
+        .await
+        .expect("failure recall");
+    let view = store.current_view(session).await.expect("view");
+    let durations: Vec<Option<u64>> = view
+        .events
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            SessionEvent::MemoryRecall { duration_ms, .. } => Some(*duration_ms),
+            _ => None,
+        })
+        .collect();
+    let _ = fs::remove_dir_all(&root).ok();
+    assert_eq!(durations.len(), 1, "one failure recall event lands");
+    assert!(
+        durations[0].is_some(),
+        "the failure recall carries its measured time"
+    );
 }
 
 /// The signature ignores order and case, so the same failure reported twice

@@ -627,6 +627,7 @@ async fn test_extraction_rejects_injected_text() {
             keys: Vec::new(),
             bytes: 0,
             duration_ms: None,
+            origin: None,
         },
     };
     let listing = SessionLogEntry {

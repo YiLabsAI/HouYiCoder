@@ -178,6 +178,7 @@ fn test_recall_merges_into_user() {
                 keys: vec!["deploy".into()],
                 bytes: 0,
                 duration_ms: None,
+                origin: None,
             },
         },
     ];
@@ -213,6 +214,7 @@ fn recall(text: &str) -> SessionEvent {
         keys: Vec::new(),
         bytes: 0,
         duration_ms: None,
+        origin: None,
     }
 }
 

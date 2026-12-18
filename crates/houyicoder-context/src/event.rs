@@ -14,6 +14,17 @@ pub use cas::{CachedBlockDecision, CachedModelView, CachedRead, ReadActor, ReadO
 /// Constructors that centralize a record's field set.
 mod construct;
 
+/// Why a memory recall was written: the turn's selection or a failure lesson.
+mod recall_origin;
+pub use recall_origin::MemoryRecallOrigin;
+
+/// Default for a measured ledger: a return written before the flag existed
+/// carried the figures its writer measured, so an absent flag reads as
+/// measured rather than as unknown.
+fn measured_by_default() -> bool {
+    true
+}
+
 /// The whole-file change a write-style tool carried, beside its output.
 mod diff;
 pub use diff::ToolDiff;
