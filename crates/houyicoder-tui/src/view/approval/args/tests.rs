@@ -4,7 +4,10 @@
 use crate::records::Approval;
 use crate::selection::RowRole;
 
-use super::{MAX_APPROVAL_ARGS_ROWS, height, row_cap, view};
+use houyicoder_platform::desktop::glyphs::GlyphSet;
+use houyicoder_protocol::frontend::run::DelegationSource;
+
+use super::{MAX_APPROVAL_ARGS_ROWS, header_label, height, row_cap, view};
 
 const WIDTH: u16 = 80;
 
@@ -144,4 +147,22 @@ fn test_args_budget_bounds_rows() {
     assert_eq!(row_cap(30), 10);
     assert_eq!(row_cap(6), 2);
     assert_eq!(row_cap(2), 1);
+}
+
+/// The title line takes its delegation marker and separator dot from the
+/// grade it is given, so the safe grade never draws the rich glyphs.
+#[test]
+fn test_header_glyphs_follow_grade() {
+    let a = Approval {
+        tool: "bash".into(),
+        delegation: Some(DelegationSource {
+            child_id: "child-1".into(),
+            subagent_type: "verify".into(),
+        }),
+        ..Default::default()
+    };
+    let safe = header_label(&a, GlyphSet::Safe);
+    assert_eq!(safe, " @ verify (subagent) - Bash command");
+    let rich = header_label(&a, GlyphSet::Rich);
+    assert_eq!(rich, " \u{29c9} verify (subagent) \u{b7} Bash command");
 }

@@ -251,6 +251,28 @@ impl GlyphSet {
         }
     }
 
+    /// The horizontal rule character an approval card's separator row repeats.
+    /// The rich grade draws a box rule; the other grades use a plain hyphen so
+    /// legacy console fonts never paint a missing-glyph box.
+    #[must_use]
+    pub fn rule_char(&self) -> char {
+        match self {
+            Self::Safe | Self::Console => '-',
+            Self::Rich => '─',
+        }
+    }
+
+    /// The marker that prefixes a delegated child's approval ask. The rich
+    /// grade draws the stacked-window mark; the other grades keep one ASCII
+    /// column so the header reads the same on every font.
+    #[must_use]
+    pub fn delegation_marker(&self) -> &'static str {
+        match self {
+            Self::Safe | Self::Console => "@",
+            Self::Rich => "\u{29c9}",
+        }
+    }
+
     /// The inline separator between two facts on one line.
     #[must_use]
     pub fn separator_dot(&self) -> &'static str {

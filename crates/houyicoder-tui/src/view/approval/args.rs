@@ -1,9 +1,10 @@
-//! What the approval card shows about the call's arguments, and the rows it
-//! may use for them. A card is the one view the user must be able to answer
-//! on, so the arguments block is bounded and gives its room back to the
-//! question and the options when it cannot hold everything.
+//! What the approval card shows about the call's arguments, the rows it may
+//! use for them, and the title line the card leads with. A card is the one
+//! view the user must be able to answer on, so the arguments block is bounded
+//! and gives its room back to the question and the options when it cannot hold
+//! everything.
 
-use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
 use ratatui::text::Line;
 use ratatui::{
     Frame,
@@ -388,6 +389,46 @@ pub(super) fn diff_preview(tool: &str, input: &Value) -> Option<Vec<Line<'static
         lines.extend(full_lines(Some(old), Some(new)));
     }
     Some(lines)
+}
+
+/// The card's title line: the tool's own label, prefixed with the child agent
+/// type and a delegation marker when the ask was routed up from a child. The
+/// marker has to be unmistakable: several children can be running, and a card
+/// that reads like the parent's own ask makes the user answer for the wrong
+/// agent. Every glyph comes from the given grade.
+pub(super) fn header_label(a: &Approval, glyphs: GlyphSet) -> String {
+    if a.is_entitlement() {
+        return " Sandbox entitlement".to_string();
+    }
+    let title = approval_title(&a.tool);
+    match &a.delegation {
+        Some(d) => format!(
+            " {} {} (subagent) {} {title}",
+            glyphs.delegation_marker(),
+            d.subagent_type,
+            glyphs.separator_dot(),
+        ),
+        None => format!(" {title}"),
+    }
+}
+
+fn approval_title(tool: &str) -> String {
+    let noun = match tool.to_ascii_lowercase().as_str() {
+        "read" => "Read file",
+        "write" => "Write file",
+        "edit" | "multiedit" | "patch" | "str_replace" => "Edit file",
+        _ => return format!("{} command", cap_first(tool)),
+    };
+    noun.to_string()
+}
+
+/// Capitalize the first character of a tool name ("bash" -> "Bash").
+pub(super) fn cap_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
 }
 
 #[cfg(test)]

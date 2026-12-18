@@ -9,8 +9,7 @@ use ratatui::style::Color;
 
 use std::time::{Duration, Instant};
 
-use super::args::{diff_preview, entitlement_detail};
-use super::cap_first;
+use super::args::{cap_first, diff_preview, entitlement_detail};
 use super::tool_question;
 use crate::composition;
 use crate::keys::handle_working;
@@ -138,8 +137,12 @@ fn test_render_separator_and_question() {
         },
     ));
     let out = render_text(&app, 80, 24);
-    // Thin separator line present.
-    assert!(out.contains('─'), "separator line missing:\n{out}");
+    // Thin separator line present, drawn in the active glyph grade.
+    let rule = detect_glyph_set().rule_char();
+    assert!(
+        out.contains(&rule.to_string().repeat(10)),
+        "separator line missing:\n{out}"
+    );
     // The tool's own question is present.
     assert!(
         out.contains("Run this command?"),
@@ -898,7 +901,7 @@ fn test_render_labels_subagent_ask() {
         "the card must name the child that is asking:\n{out}"
     );
     assert!(
-        out.contains('\u{29c9}'),
+        out.contains(detect_glyph_set().delegation_marker()),
         "the marker distinguishes a child ask at a glance:\n{out}"
     );
 }

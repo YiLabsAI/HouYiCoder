@@ -61,7 +61,10 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let mut rows = CardRows::new(area);
 
     if plan.separator {
-        let sep: String = "─".repeat(area.width as usize);
+        let sep: String = detect_glyph_set()
+            .rule_char()
+            .to_string()
+            .repeat(area.width as usize);
         f.render_widget(
             Paragraph::new(sep).style(Style::new().fg(Color::DarkGray)),
             rows.take(1),
@@ -73,18 +76,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     // from the parent's own tool call. An entitlement ask renders its own
     // title — it is not a tool call but a deny-log discovery.
     if plan.header {
-        let base_header = if a.is_entitlement() {
-            " Sandbox entitlement".to_string()
-        } else {
-            let title = approval_title(&a.tool);
-            match &a.delegation {
-                // The marker has to be unmistakable: several children can be
-                // running, and a card that reads like the parent's own ask
-                // makes the user answer for the wrong agent.
-                Some(d) => format!(" \u{29c9} {} (subagent) \u{b7} {title}", d.subagent_type),
-                None => format!(" {title}"),
-            }
-        };
+        let base_header = args::header_label(a, detect_glyph_set());
         f.render_widget(
             Paragraph::new(base_header)
                 .style(Style::new().fg(Color::White).add_modifier(Modifier::BOLD)),
@@ -121,7 +113,10 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     // rather than more text on the question: appended, it pushed the question
     // past the card's width and the whole card drew blank.
     if let Some(secs) = a.auto_approve_secs_left(Instant::now()) {
-        let note = format!(" Auto-approves in {secs}s \u{00b7} any key to pause");
+        let note = format!(
+            " Auto-approves in {secs}s {} any key to pause",
+            detect_glyph_set().separator_dot(),
+        );
         f.render_widget(
             Paragraph::new(note).style(Style::new().fg(Color::DarkGray)),
             rows.take(1),
@@ -664,25 +659,6 @@ fn source_label(a: &Approval) -> &'static str {
         Some(AskSource::ToolNative) => "Tool",
         // The unknown fallback (a future engine source) has no label.
         _ => "",
-    }
-}
-
-fn approval_title(tool: &str) -> String {
-    let noun = match tool.to_ascii_lowercase().as_str() {
-        "read" => "Read file",
-        "write" => "Write file",
-        "edit" | "multiedit" | "patch" | "str_replace" => "Edit file",
-        _ => return format!("{} command", cap_first(tool)),
-    };
-    noun.to_string()
-}
-
-/// Capitalize the first character of a tool name ("bash" -> "Bash").
-fn cap_first(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
     }
 }
 

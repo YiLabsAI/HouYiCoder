@@ -73,10 +73,12 @@ fn test_safe_glyphs_ascii() {
         safe.expand_mark(),
         safe.collapse_mark(),
         safe.timeline_cursor(),
+        safe.delegation_marker(),
     ];
     for glyph in all {
         assert!(glyph.is_ascii(), "a Safe glyph must be ASCII: {glyph:?}");
     }
+    assert!(safe.rule_char().is_ascii(), "a Safe rule must be ASCII");
     assert!(safe.timeline_bar_full().is_ascii());
     assert!(safe.timeline_instant().is_ascii());
     for eighths in 1..8 {
@@ -96,6 +98,51 @@ fn test_safe_glyphs_ascii() {
             "a Safe partial bar mark is distinct from the full bar mark"
         );
     }
+}
+
+/// The approval card's separator rule and delegation marker stay one column
+/// in every grade under the ordinary width table, and the safe and console
+/// grades stay one column under the CJK table too. The safe and console
+/// grades fall back to ASCII so a legacy console font never paints a
+/// missing-glyph box. The rich rule and separator dot are Ambiguous-width
+/// punctuation, the exception the module documents for inline marks.
+#[test]
+fn test_approval_glyph_widths() {
+    for set in [GlyphSet::Safe, GlyphSet::Console, GlyphSet::Rich] {
+        let rule = set.rule_char().to_string();
+        assert_eq!(rule.width(), 1, "the rule is one column in {set:?}");
+        assert_eq!(
+            set.delegation_marker().width(),
+            1,
+            "the delegation marker is one column in {set:?}"
+        );
+        assert_eq!(
+            set.delegation_marker().width_cjk(),
+            1,
+            "the delegation marker is one column under CJK rules in {set:?}"
+        );
+        assert_eq!(
+            set.separator_dot().width(),
+            1,
+            "the separator dot is one column in {set:?}"
+        );
+    }
+    for set in [GlyphSet::Safe, GlyphSet::Console] {
+        assert_eq!(
+            set.rule_char().to_string().width_cjk(),
+            1,
+            "the ASCII rule is one column under CJK rules in {set:?}"
+        );
+        assert_eq!(
+            set.separator_dot().width_cjk(),
+            1,
+            "the ASCII separator dot is one column under CJK rules in {set:?}"
+        );
+    }
+    assert_eq!(GlyphSet::Safe.rule_char(), '-');
+    assert_eq!(GlyphSet::Console.rule_char(), '-');
+    assert_eq!(GlyphSet::Safe.delegation_marker(), "@");
+    assert_eq!(GlyphSet::Console.delegation_marker(), "@");
 }
 
 /// Every glyph a row leads with, across all three grades, is exactly one
