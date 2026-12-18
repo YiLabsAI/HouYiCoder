@@ -44,6 +44,7 @@ pub(super) fn record_of(kind: TrajectoryRecordKind, output: Option<&str>) -> Tra
         summary: "preview".into(),
         start_ms: 0,
         duration_ms: 10,
+        duration_measured: true,
         outcome: RecordOutcome::Ok,
         thinking: None,
         input: None,

@@ -87,7 +87,7 @@ pub(super) fn draw_turn_detail(
     let mut body = Vec::new();
     app.ui.trajectory.set_at_bg(false);
     push_breadcrumbs(&mut header, app, Some(turn.n), area.width);
-    let cache_str = format_turn_cache(turn);
+    let cache_str = format_turn_cache(turn, detail);
     header.push(line(vec![
         sp(
             format!(" T{}  \"{}\"", turn.n, truncate_width(&turn.title, 30)),
@@ -436,10 +436,33 @@ pub(super) fn visible_len(
 /// derived share.
 #[cfg(test)]
 pub(super) fn format_turn_cache_for_test(turn: &TrajectoryTurn) -> String {
-    format_turn_cache(turn)
+    format_turn_cache_share(turn)
 }
 
-fn format_turn_cache(turn: &TrajectoryTurn) -> String {
+fn format_turn_cache(turn: &TrajectoryTurn, detail: &TrajectoryDetailView) -> String {
+    let mut cache_str = format_turn_cache_share(turn);
+    let cache_misses = detail
+        .records
+        .iter()
+        .filter(|r| r.kind == TrajectoryRecordKind::Cache)
+        .count();
+    if cache_misses > 0 {
+        let noun = if cache_misses == 1 {
+            "cache miss"
+        } else {
+            "cache misses"
+        };
+        let count = if detail.truncated {
+            format!("{cache_misses}+")
+        } else {
+            cache_misses.to_string()
+        };
+        cache_str.push_str(&format!(" · {count} {noun}"));
+    }
+    cache_str
+}
+
+fn format_turn_cache_share(turn: &TrajectoryTurn) -> String {
     // A count above zero is named before its share. A measured miss has no
     // count worth naming, so it is stated as the rate alone.
     // The detail and the row it was opened from state one figure, at one

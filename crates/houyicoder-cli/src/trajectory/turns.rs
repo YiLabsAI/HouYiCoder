@@ -135,6 +135,12 @@ pub(super) struct TurnBuilder {
     /// The per-child tool-count baseline, preserved across turns so a resumed
     /// child's later turn counts only the growth since its prior cumulative.
     child_count_baseline: ChildCountBaseline,
+    /// Input and cache-read tokens of the latest two non-compaction calls, so a
+    /// cache-break event written before it carried metrics still names the
+    /// uncached tokens and the previous input.
+    prev_call_input: Option<u64>,
+    last_call_input: Option<u64>,
+    last_call_cache_read: Option<u64>,
 }
 
 impl TurnBuilder {
@@ -194,6 +200,9 @@ impl TurnBuilder {
             stored_reads: Vec::new(),
             stream_blocks: HashMap::new(),
             child_count_baseline,
+            prev_call_input: None,
+            last_call_input: None,
+            last_call_cache_read: None,
         }
     }
 
@@ -278,6 +287,9 @@ impl TurnBuilder {
         self.stored_results.clear();
         self.stored_reads.clear();
         self.stream_blocks.clear();
+        self.prev_call_input = None;
+        self.last_call_input = None;
+        self.last_call_cache_read = None;
     }
 
     /// Whether an event has opened a turn in this builder.
@@ -379,6 +391,7 @@ impl TurnBuilder {
             summary,
             start_ms: self.offset(ts),
             duration_ms: 0,
+            duration_measured: false,
             outcome,
             thinking: None,
             input: None,
@@ -502,9 +515,11 @@ impl TurnBuilder {
         if let Some(ms) = pending.as_ref().and_then(|(c, _)| c.duration_ms) {
             record.start_ms = self.offset(ts.saturating_sub(ms));
             record.duration_ms = ms;
+            record.duration_measured = true;
         } else if pending.is_some() && self.first_ts.is_some_and(|first| first <= started) {
             record.start_ms = self.offset(started);
             record.duration_ms = ts.saturating_sub(started);
+            record.duration_measured = true;
         }
         if self.mode == FoldMode::Records {
             record.output = Some(match (&pending, &bracket) {

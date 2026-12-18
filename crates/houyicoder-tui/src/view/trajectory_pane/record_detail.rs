@@ -117,8 +117,6 @@ pub(super) fn draw_event_detail_resolved(
         RecordBodyRead::Ready(record) => record,
         _ => summary_ev,
     };
-    let mark = ev.outcome.glyph();
-    let mc = outcome_color(ev.outcome);
     // The detail is where the raw identity is checked, so the model is named
     // in full here even when the rows above had to shorten it.
     let name = if ev.kind == TrajectoryRecordKind::Model {
@@ -139,34 +137,15 @@ pub(super) fn draw_event_detail_resolved(
         .map(|(i, _)| i)
         .collect();
     let call_of = model_calls.iter().position(|i| *i == idx).map(|p| p + 1);
-    let mut ev_head = vec![
-        sp(format!(" {}{} ", ev.kind.label(), name), Color::Cyan),
-        sp(truncate_width(&ev.summary, 48), Color::White),
-    ];
-    // An unmeasured span is absent here too: a header that printed 0ms would
-    // state a measurement the log does not have, however the body reads.
-    if ev.duration_ms > 0 {
-        ev_head.push(sp(
-            format!("  {} ", format_span_ms(ev.duration_ms)),
-            Color::Gray,
-        ));
-    }
-    ev_head.push(sp(mark, mc));
-    ev_head.push(sp(
-        format!("  · Record {} of {}", idx + 1, detail.records.len()),
-        Color::DarkGray,
+    header.push(detail_header_line(
+        ev,
+        name.trim_start(),
+        idx,
+        detail,
+        call_of,
+        model_calls.len(),
+        area.width,
     ));
-    if let Some(n) = call_of {
-        // A detail read can stop at a byte budget, so the loaded records may be
-        // the turn's beginning. The total is then a floor, not the count.
-        let total = if detail.truncated {
-            format!("{}+", model_calls.len())
-        } else {
-            model_calls.len().to_string()
-        };
-        ev_head.push(sp(format!(" · model call {n} of {total}"), Color::DarkGray));
-    }
-    header.push(line(ev_head));
     if summary_ev.body_deferred && matches!(fetched, RecordBodyRead::Unavailable) {
         header.push(line(vec![sp(
             "  full record body unavailable",
@@ -189,6 +168,97 @@ pub(super) fn draw_event_detail_resolved(
         ]),
     ];
     (header, body, footer, window)
+}
+
+/// The columns the level-two header keeps free for its summary before the
+/// record's name may take any of them.
+const MIN_SUMMARY_ROOM: usize = 8;
+
+/// The level-two header line: the record's identity, its summary fitted to
+/// what the fixed parts leave on this width, its measured span, its outcome
+/// mark, and its place among the turn's records.
+fn detail_header_line(
+    ev: &TrajectoryRecord,
+    name: &str,
+    idx: usize,
+    detail: &TrajectoryDetailView,
+    call_of: Option<usize>,
+    model_total: usize,
+    width: u16,
+) -> Line<'static> {
+    let duration_label = record_duration_label(ev);
+    let duration_text = if duration_label.is_empty() {
+        String::new()
+    } else {
+        format!("  {duration_label}")
+    };
+    // A context or cache row is a fact with no outcome to grade, so it carries
+    // no status mark; every other mark keeps a leading space so it never
+    // touches the text before it.
+    let show_mark = !matches!(
+        ev.kind,
+        TrajectoryRecordKind::Context | TrajectoryRecordKind::Cache
+    );
+    let mark_text = if show_mark {
+        format!(" {}", ev.outcome.glyph())
+    } else {
+        String::new()
+    };
+    let record_text = format!("  · Record {} of {}", idx + 1, detail.records.len());
+    let model_text = call_of.map(|n| {
+        // A detail read can stop at a byte budget, so the loaded records may be
+        // the turn's beginning. The total is then a floor, not the count.
+        let total = if detail.truncated {
+            format!("{model_total}+")
+        } else {
+            model_total.to_string()
+        };
+        format!(" · model call {n} of {total}")
+    });
+    let suffix_w = UnicodeWidthStr::width(duration_text.as_str())
+        + UnicodeWidthStr::width(mark_text.as_str())
+        + UnicodeWidthStr::width(record_text.as_str())
+        + model_text
+            .as_deref()
+            .map(UnicodeWidthStr::width)
+            .unwrap_or(0);
+    let label = ev.kind.label();
+    // A zero width is the unconstrained test area, which keeps the full name
+    // and the historical summary budget.
+    let (kind_text, summary_room) = if width == 0 {
+        let kind_text = if name.is_empty() {
+            format!(" {label} ")
+        } else {
+            format!(" {label} {name} ")
+        };
+        (kind_text, 48)
+    } else {
+        let base_kind_w = UnicodeWidthStr::width(label) + 2;
+        let name_room =
+            (width as usize).saturating_sub(base_kind_w + suffix_w + MIN_SUMMARY_ROOM + 1);
+        let kind_text = if name.is_empty() || name_room == 0 {
+            format!(" {label} ")
+        } else {
+            format!(" {label} {} ", truncate_width(name, name_room))
+        };
+        let fixed_w = UnicodeWidthStr::width(kind_text.as_str()) + suffix_w;
+        (kind_text, (width as usize).saturating_sub(fixed_w).max(1))
+    };
+    let mut ev_head = vec![
+        sp(kind_text, Color::Cyan),
+        sp(truncate_width(&ev.summary, summary_room), Color::White),
+    ];
+    if !duration_text.is_empty() {
+        ev_head.push(sp(duration_text, Color::Gray));
+    }
+    if !mark_text.is_empty() {
+        ev_head.push(sp(mark_text, outcome_color(ev.outcome)));
+    }
+    ev_head.push(sp(record_text, Color::DarkGray));
+    if let Some(model_text) = model_text {
+        ev_head.push(sp(model_text, Color::DarkGray));
+    }
+    line(ev_head)
 }
 
 fn record_read_status(message: &'static str, color: Color, window: BodyScroll) -> PaneSections {
@@ -237,13 +307,19 @@ fn event_body(ev: &TrajectoryRecord, width: u16) -> Vec<Line<'static>> {
             }
         }
     };
-    let (input_label, output_label) = if ev.kind == TrajectoryRecordKind::Memory {
-        ("injected", "recalled keys")
-    } else {
-        ("input", "output")
+    let (input_label, output_label) = match ev.kind {
+        TrajectoryRecordKind::Memory => ("keys", "content"),
+        TrajectoryRecordKind::Cache => ("tokens", "effect"),
+        _ => ("input", "output"),
     };
     if let Some(prior) = &ev.model_switch_from {
         push_field(&mut body, "switched from", prior, Color::Gray);
+        body.push(blank());
+    }
+    if ev.kind == TrajectoryRecordKind::Cache
+        && let Some(cause) = &ev.name
+    {
+        push_field(&mut body, "cause", cause, Color::Cyan);
         body.push(blank());
     }
     if let Some(input) = &ev.input {
@@ -253,7 +329,6 @@ fn event_body(ev: &TrajectoryRecord, width: u16) -> Vec<Line<'static>> {
     let before_facts = body.len();
     push_storage(&mut body, ev, &push_field);
     push_model_facts(&mut body, ev, &push_field);
-    push_record_span(&mut body, ev);
     // A record whose log carries no measurement is not left with a blank where
     // facts would have been.
     if body.len() > before_facts {
@@ -516,28 +591,5 @@ fn push_model_facts(
             &format!("{} length recovery", ev.retries),
             Color::Gray,
         );
-    }
-}
-
-/// The record's own span and where it started in the turn, read the way the
-/// rest of the pane reads a span. This line belongs with the measurements
-/// above the prose for the same reason they do: below a long body it is off
-/// the pane the moment the reader needs it. An unmeasured value stays absent
-/// rather than reading as a measured zero: a start of 0ms, like a latency of
-/// 0ms, would state a measurement the log does not have.
-fn push_record_span(body: &mut Vec<Line<'static>>, ev: &TrajectoryRecord) {
-    let mut span = Vec::new();
-    if ev.duration_ms > 0 {
-        span.push(sp(" latency: ", Color::DarkGray));
-        span.push(sp(format_span_ms(ev.duration_ms), Color::Gray));
-    }
-    if ev.start_ms > 0 {
-        let lead = if span.is_empty() { " " } else { "  ·  " };
-        span.push(sp(lead, Color::DarkGray));
-        span.push(sp("start: ", Color::DarkGray));
-        span.push(sp(format_span_ms(ev.start_ms), Color::Gray));
-    }
-    if !span.is_empty() {
-        body.push(line(span));
     }
 }

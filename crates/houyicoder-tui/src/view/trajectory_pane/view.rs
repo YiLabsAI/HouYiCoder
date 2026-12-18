@@ -6,6 +6,7 @@
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 use crate::state::TrajectoryTurnKey;
+use crate::view::relative_time::format_span_ms;
 use houyicoder_protocol::llm::UsageProvenance;
 
 /// Identity of a delegated child session run for drilling from a parent
@@ -35,6 +36,10 @@ pub struct TrajectoryRecord {
     /// is visible at a glance — not just duration.
     pub start_ms: u64,
     pub duration_ms: u64,
+    /// True when the log recorded the span as a number. False for an
+    /// unmeasured span and for an instantaneous marker; a measured zero then
+    /// prints as under a millisecond instead of reading as a missing span.
+    pub duration_measured: bool,
     pub outcome: RecordOutcome,
     /// Full text for the Level 2 detail view: the model's thinking, a tool's
     /// input, a tool's result or the model's reply. Held separate from summary
@@ -68,6 +73,18 @@ pub struct TrajectoryRecord {
     /// Delegated child session identity when this record is an Agent run, so
     /// Enter opens the child's own turn timeline when its log is available.
     pub child_delegation: Option<ChildDelegation>,
+}
+
+/// A record's span as the rows and the detail print it: blank when the log
+/// did not measure one, and under a millisecond for a measured zero.
+pub(crate) fn record_duration_label(ev: &TrajectoryRecord) -> String {
+    if !ev.duration_measured {
+        return String::new();
+    }
+    if ev.duration_ms == 0 {
+        return "<1ms".to_string();
+    }
+    format_span_ms(ev.duration_ms)
 }
 
 #[derive(Clone, PartialEq, Debug)]

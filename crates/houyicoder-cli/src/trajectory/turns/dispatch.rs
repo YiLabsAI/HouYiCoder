@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use houyicoder_context::{HookEventKind, HookVerdictKind, SessionEvent, SessionLogEntry};
 use houyicoder_tui::state::TrajectoryTurnKey;
+use houyicoder_tui::view::relative_time::format_span_ms;
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, TrajectoryRecord, TrajectoryRecordKind, TrajectoryTurn,
     TurnBoundary,
@@ -200,11 +201,12 @@ pub(in crate::trajectory) fn apply_turn_content(
         } => builder.begin_agent(child_session_id, subagent_type, prompt_summary, ev.ts),
         SessionEvent::SubagentReturn { .. } => builder.apply_subagent_return(ev),
         SessionEvent::MemoryRecall {
+            text,
             keys,
             bytes,
             duration_ms,
             ..
-        } => push_memory_recall(builder, keys, *bytes, *duration_ms, ev.ts),
+        } => push_memory_recall(builder, text, keys, *bytes, *duration_ms, ev.ts),
         SessionEvent::HookSignal {
             event: HookEventKind::PreToolUse,
             verdict: HookVerdictKind::Deny,
@@ -235,10 +237,27 @@ pub(in crate::trajectory) fn apply_turn_content(
         // a model switch, or an unknown cause. It is a fact about this turn's
         // prefix, so the turn timeline states it where the drop happened
         // rather than leaving the reader to infer it from the token counts.
-        SessionEvent::CacheBreak { cause, .. } => {
-            let summary = format!("prefix invalidated: {cause}");
-            builder.push_signal(TrajectoryRecordKind::Cache, None, &summary, ev.ts);
-        }
+        SessionEvent::CacheBreak {
+            cause,
+            prev_input_tokens,
+            input_tokens,
+            cache_read_tokens,
+            shortfall_tokens,
+            idle_ms,
+            folded_payloads,
+        } => push_cache_break(
+            builder,
+            CacheBreakFacts {
+                cause,
+                prev_input_tokens: *prev_input_tokens,
+                input_tokens: *input_tokens,
+                cache_read_tokens: *cache_read_tokens,
+                shortfall_tokens: *shortfall_tokens,
+                idle_ms: *idle_ms,
+                folded_payloads: *folded_payloads,
+            },
+            ev.ts,
+        ),
         SessionEvent::RunCompleted { ms, .. } => {
             if let Some(ms) = ms {
                 builder.run_completed_ms = *ms;
@@ -301,6 +320,7 @@ fn apply_tool_content(
 /// belong to the drill-down.
 fn push_memory_recall(
     builder: &mut TurnBuilder,
+    text: &str,
     keys: &[String],
     bytes: u32,
     duration_ms: Option<u64>,
@@ -326,14 +346,115 @@ fn push_memory_recall(
     if let Some(ms) = duration_ms {
         record.start_ms = builder.offset(ts.saturating_sub(ms));
         record.duration_ms = ms;
+        record.duration_measured = true;
     }
     let index = builder.push(record);
-    // A log written before the size was recorded carries zero, which is an
-    // absent measurement rather than an empty recall.
-    if bytes > 0 {
-        builder.set_input(index, format!("{} injected", fmt_bytes(bytes)));
+    if !keys.is_empty() {
+        builder.set_input(index, keys.join("\n"));
     }
-    builder.set_output(index, keys.join("\n"));
+    let content = strip_reminder_wrapper(text);
+    if !content.is_empty() {
+        builder.set_output(index, content.to_string());
+    }
+}
+
+/// Strip the outer system-reminder tags a recall payload arrives wrapped in,
+/// so the detail view reads as the recalled content rather than as framing.
+fn strip_reminder_wrapper(text: &str) -> &str {
+    let trimmed = text.trim();
+    let inner = trimmed
+        .strip_prefix("<system-reminder>")
+        .and_then(|rest| rest.strip_suffix("</system-reminder>"));
+    inner.map(str::trim).unwrap_or(trimmed)
+}
+
+/// The durable cache-break fields plus the neighbours' fallback when an older
+/// log wrote the cause alone.
+struct CacheBreakFacts<'a> {
+    cause: &'a str,
+    prev_input_tokens: Option<u64>,
+    input_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    shortfall_tokens: Option<u64>,
+    idle_ms: Option<u64>,
+    folded_payloads: Option<u32>,
+}
+
+/// A cache-break row: the one-line reason, then the measured tokens and the
+/// effect the cause has on the next request.
+fn push_cache_break(builder: &mut TurnBuilder, facts: CacheBreakFacts<'_>, ts: u64) {
+    let prev_input = facts.prev_input_tokens.or(builder.prev_call_input);
+    let input = facts.input_tokens.or(builder.last_call_input);
+    let cache_read = facts.cache_read_tokens.or(builder.last_call_cache_read);
+    let uncached = input.zip(cache_read).map(|(i, c)| i.saturating_sub(c));
+    let cause_label = cache_cause_label(facts.cause);
+    let mut summary = format!("cache miss · {cause_label}");
+    if let Some(uncached) = uncached {
+        summary.push_str(&format!(" · {uncached} uncached"));
+    }
+    match facts.cause {
+        "payload-fold" => {
+            if let (Some(prev), Some(cur)) = (prev_input, input) {
+                summary.push_str(&format!(" · input {prev} -> {cur}"));
+            }
+        }
+        "ttl-expired" => {
+            if let Some(idle) = facts.idle_ms {
+                summary.push_str(&format!(" · {} idle", format_span_ms(idle)));
+            }
+        }
+        _ => {}
+    }
+    let record = builder.record(
+        TrajectoryRecordKind::Cache,
+        Some(cause_label.to_string()),
+        summary,
+        ts,
+    );
+    let mut tokens = Vec::new();
+    if let Some(cur) = input {
+        tokens.push(format!("{cur} input"));
+    }
+    if let Some(cached) = cache_read {
+        let share = input
+            .filter(|i| *i > 0)
+            .map(|i| format!(" ({:.1}%)", 100.0 * cached as f64 / i as f64));
+        tokens.push(format!("{cached} cached{}", share.unwrap_or_default()));
+    }
+    if let Some(uncached) = uncached {
+        tokens.push(format!("{uncached} uncached"));
+    }
+    if let Some(shortfall) = facts.shortfall_tokens {
+        tokens.push(format!("{shortfall} shortfall"));
+    }
+    if let Some(folded) = facts.folded_payloads {
+        tokens.push(format!("{folded} payloads folded"));
+    }
+    let effect = cache_break_effect(facts.cause);
+    let index = builder.push(record);
+    builder.set_input(index, tokens.join(" · "));
+    builder.set_output(index, effect.to_string());
+}
+
+/// A cause token as the row reads it: hyphens become word breaks.
+fn cache_cause_label(cause: &str) -> String {
+    match cause {
+        "compact" => "compaction".to_string(),
+        other => other.replace('-', " "),
+    }
+}
+
+/// What a cache break of this cause means for the request that follows.
+fn cache_break_effect(cause: &str) -> &'static str {
+    match cause {
+        "compact" => "compaction rewrote the prefix; the next request re-sends it",
+        "model-switch" => "the model changed, so its cache does not hold the previous prefix",
+        "payload-fold" => "folded payloads replaced inline content, so the prefix changed once",
+        "ttl-expired" => "the provider cache expired while the session sat idle",
+        "retention-demoted" => "a retention decision dropped part of the cached prefix",
+        "tools-changed" => "the tool schemas changed, so the cached prefix no longer matches",
+        _ => "the provider reused less of the prefix than the previous call",
+    }
 }
 
 /// Fold a hook verdict into the turn.

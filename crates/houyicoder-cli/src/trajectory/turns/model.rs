@@ -85,8 +85,9 @@ impl TurnBuilder {
             response_ms,
         });
         // A model call's own span is the honest bar width for that row.
-        if self.records[index].duration_ms == 0 {
+        if !self.records[index].duration_measured {
             self.records[index].duration_ms = total_ms;
+            self.records[index].duration_measured = true;
         }
     }
 
@@ -116,6 +117,11 @@ impl TurnBuilder {
             return;
         }
         self.touch(ts);
+        if !*compaction && !*recovery {
+            self.prev_call_input = self.last_call_input;
+            self.last_call_input = (*input_reported).then_some(*input_tokens);
+            self.last_call_cache_read = (*cache_read_reported).then_some(*cache_read_input_tokens);
+        }
         let unmeasured_recovery = is_unmeasured_recovery_usage(ev);
         let call_provenance = UsageProvenance {
             input_reported: *input_reported,

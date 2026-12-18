@@ -217,6 +217,7 @@ fn sample_l1_app() -> App {
             summary: format!("cmd {i}"),
             start_ms: (i as u64) * 100,
             duration_ms: if i == 5 { 12_000 } else { 20 },
+            duration_measured: true,
             outcome: if failed {
                 RecordOutcome::Failed
             } else {

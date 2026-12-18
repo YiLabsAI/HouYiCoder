@@ -55,6 +55,8 @@ pub(crate) struct TurnFacts {
     pub blocked_rows: usize,
     /// Rows for a context compaction.
     pub compacted_rows: usize,
+    /// Rows for a prompt-cache break.
+    pub cache_rows: usize,
     /// Rows representing delegated subagent runs.
     pub agent_rows: usize,
     /// Rows at or above the slow threshold.
@@ -69,6 +71,7 @@ impl TurnFacts {
             failed_rows: 0,
             blocked_rows: 0,
             compacted_rows: 0,
+            cache_rows: 0,
             agent_rows: 0,
             slow_rows: 0,
         };
@@ -77,6 +80,7 @@ impl TurnFacts {
             facts.failed_rows += usize::from(record.failures > 0);
             facts.blocked_rows += usize::from(record.outcome == RecordOutcome::Blocked);
             facts.compacted_rows += usize::from(record.kind == TrajectoryRecordKind::Compaction);
+            facts.cache_rows += usize::from(record.kind == TrajectoryRecordKind::Cache);
             facts.agent_rows += usize::from(record.kind == TrajectoryRecordKind::Agent);
             facts.slow_rows += usize::from(is_slow(record));
         }
@@ -91,6 +95,7 @@ fn matches(record: &TrajectoryRecord, filter: RecordFilter) -> bool {
         RecordFilter::Failed => record.failures > 0,
         RecordFilter::Blocked => record.outcome == RecordOutcome::Blocked,
         RecordFilter::Compacted => record.kind == TrajectoryRecordKind::Compaction,
+        RecordFilter::Cache => record.kind == TrajectoryRecordKind::Cache,
         RecordFilter::Agents => record.kind == TrajectoryRecordKind::Agent,
         RecordFilter::Slow => is_slow(record),
     }
@@ -175,6 +180,9 @@ fn available_filters(facts: &TurnFacts) -> Vec<RecordFilter> {
     }
     if facts.compacted_rows > 0 {
         out.push(RecordFilter::Compacted);
+    }
+    if facts.cache_rows > 0 {
+        out.push(RecordFilter::Cache);
     }
     if facts.slow_rows > 0 {
         out.push(RecordFilter::Slow);
@@ -265,6 +273,7 @@ fn filter_color(filter: RecordFilter) -> Color {
         RecordFilter::Failed => Color::Red,
         RecordFilter::Blocked => Color::Yellow,
         RecordFilter::Compacted => Color::Magenta,
+        RecordFilter::Cache => Color::Indexed(208),
         RecordFilter::Slow => Color::White,
         RecordFilter::Agents => Color::LightCyan,
     }
@@ -305,6 +314,13 @@ fn filter_labels(records_len: usize, facts: &TurnFacts) -> Vec<(RecordFilter, St
             RecordFilter::Compacted,
             format!("compact {}", format_count(facts.compacted_rows)),
             filter_color(RecordFilter::Compacted),
+        ));
+    }
+    if facts.cache_rows > 0 {
+        labels.push((
+            RecordFilter::Cache,
+            format!("cache {}", format_count(facts.cache_rows)),
+            filter_color(RecordFilter::Cache),
         ));
     }
     if facts.slow_rows > 0 {
@@ -377,6 +393,7 @@ pub(crate) fn filter_status_line(
             RecordFilter::Failed => "[fails]",
             RecordFilter::Blocked => "[blocked]",
             RecordFilter::Compacted => "[compact]",
+            RecordFilter::Cache => "[cache]",
             RecordFilter::Agents => "[agents]",
             RecordFilter::Slow => "[slow]",
         };
@@ -433,6 +450,11 @@ pub(crate) fn overview_line(
 
     let mut buckets = vec![Bucket::default(); columns];
     for (index, record) in records.iter().enumerate() {
+        // Cache misses carry no span and no outcome, so they stay out of the
+        // latency heatmap's height and colour.
+        if record.kind == TrajectoryRecordKind::Cache {
+            continue;
+        }
         let b = &mut buckets[bucket_of(index)];
         b.longest_ms = b.longest_ms.max(record.duration_ms);
         b.failed |= record.failures > 0;

@@ -85,8 +85,10 @@ impl TurnBuilder {
         let record = &mut self.records[index];
         if record.start_ms < end_ms {
             record.duration_ms = end_ms - record.start_ms;
+            record.duration_measured = true;
         } else if record.duration_ms == 0 && stats.duration_ms > 0 {
             record.duration_ms = stats.duration_ms;
+            record.duration_measured = true;
         }
         // The run itself is one call from the parent's side, so a run that
         // ended without its result is one failure on top of the child's own.

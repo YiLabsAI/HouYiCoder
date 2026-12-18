@@ -57,6 +57,7 @@ use crate::state::App;
 pub use detail::{TrajectoryDetailState, TrajectoryDetailView};
 use ratatui::layout::{Constraint, Direction, Layout};
 use state::RecordFilter;
+pub(crate) use view::record_duration_label;
 pub use view::{
     BlockForm, ChildDelegation, CompactedBoundary, EventTiming, EventUsage, ModelSwitchBoundary,
     ReadActor, ReadOutcome, RecapSpend, RecordOutcome, SessionTiming, StorageFact, StorageRead,

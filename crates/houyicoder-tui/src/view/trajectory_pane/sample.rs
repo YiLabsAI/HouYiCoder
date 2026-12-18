@@ -133,6 +133,7 @@ fn ev(
         summary: summary.into(),
         start_ms,
         duration_ms: ms,
+        duration_measured: ms > 0,
         outcome: if ok {
             RecordOutcome::Ok
         } else {

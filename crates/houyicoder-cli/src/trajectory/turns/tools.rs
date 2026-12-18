@@ -130,6 +130,7 @@ impl TurnBuilder {
             record.output = Some(body);
         }
         record.duration_ms = duration_ms;
+        record.duration_measured = duration_ms > 0;
         if let Some(start_ms) = start_ms {
             record.start_ms = start_ms;
         }

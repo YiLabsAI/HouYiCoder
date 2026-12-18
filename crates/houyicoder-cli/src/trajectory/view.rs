@@ -38,7 +38,7 @@ mod tests;
 /// One line of preview text for an event (truncated so the L1 row stays one
 /// line). The L2 detail carries the full content separately.
 pub(super) fn preview(s: &str) -> String {
-    preview_within(s, 80)
+    preview_within(s, 160)
 }
 
 /// A one-line preview bounded to the given character count, so a caller that

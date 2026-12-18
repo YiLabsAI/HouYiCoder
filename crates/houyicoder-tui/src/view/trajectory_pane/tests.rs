@@ -7,6 +7,7 @@ use super::detail;
 use super::list;
 use super::record_detail;
 
+mod cache;
 mod columns;
 mod drill_stack;
 mod fixtures;
@@ -305,6 +306,7 @@ fn test_level2_renders_record_detail() {
             summary: "preview".into(),
             start_ms: 0,
             duration_ms: 10,
+            duration_measured: true,
             outcome: RecordOutcome::Ok,
             thinking: thinking.map(Into::into),
             input: input.map(Into::into),
@@ -431,6 +433,7 @@ fn test_event_detail_redacts_secrets() {
         summary: "creds".into(),
         start_ms: 0,
         duration_ms: 10,
+        duration_measured: true,
         outcome: RecordOutcome::Ok,
         thinking: None,
         input: None,

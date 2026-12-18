@@ -220,7 +220,7 @@ fn test_memory_recall_is_record() {
         ev(
             150,
             SessionEvent::MemoryRecall {
-                text: "remembered".into(),
+                text: "<system-reminder>remembered fact</system-reminder>".into(),
                 keys: vec!["commit-flow".into(), "gate-decide".into()],
                 bytes: 2048,
                 duration_ms: Some(12),
@@ -244,27 +244,280 @@ fn test_memory_recall_is_record() {
         "the row names the recall and counts its items: {}",
         memory.summary
     );
-    assert!(
-        memory.input.as_deref().unwrap_or("").contains("2.0KB"),
-        "the injected size is on the drill-down: {:?}",
-        memory.input
+    assert_eq!(
+        memory.input.as_deref(),
+        Some("commit-flow\ngate-decide"),
+        "the drill-down lists the recalled keys and no repeated size"
     );
-    assert!(
-        memory
-            .output
-            .as_deref()
-            .unwrap_or("")
-            .contains("commit-flow"),
-        "the keys are available on drill-down"
+    assert_eq!(
+        memory.output.as_deref(),
+        Some("remembered fact"),
+        "the content is the recall text without its reminder wrapper"
     );
     assert_eq!(
         memory.duration_ms, 12,
         "the measured recall time is the row's duration"
     );
+    assert!(memory.duration_measured, "the recall was timed");
     assert_eq!(
         memory.start_ms, 38,
         "the bar starts before the event timestamp by the measured time"
     );
+}
+
+fn turn_usage(ts: u64, input: u64, cache_read: u64) -> SessionLogEntry {
+    ev(
+        ts,
+        SessionEvent::TurnUsage {
+            turn: 1,
+            call_in_turn: 1,
+            input_tokens: input,
+            output_tokens: 10,
+            cache_read_input_tokens: cache_read,
+            cache_write_input_tokens: 0,
+            reasoning_tokens: 0,
+            model: "m".into(),
+            recovery: false,
+            effort: None,
+            input_reported: true,
+            cache_read_reported: true,
+            cache_write_reported: false,
+            cas_recorded: false,
+            compaction: false,
+        },
+    )
+}
+
+/// A cache break names its cause, uncached tokens, and effect from the
+/// durable fields the detector recorded.
+#[test]
+fn test_cache_break_records_metrics() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        turn_usage(110, 1_000, 900),
+        ev(
+            115,
+            SessionEvent::CacheBreak {
+                cause: "ttl-expired".into(),
+                prev_input_tokens: Some(1_000),
+                input_tokens: Some(1_200),
+                cache_read_tokens: Some(100),
+                shortfall_tokens: Some(500),
+                idle_ms: Some(300_000),
+                folded_payloads: Some(2),
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let cache = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Cache)
+        .expect("the cache break is a record");
+    assert_eq!(cache.name.as_deref(), Some("ttl expired"));
+    assert!(
+        cache
+            .summary
+            .contains("cache miss · ttl expired · 1100 uncached · 5m idle"),
+        "{}",
+        cache.summary
+    );
+    let tokens = cache.input.as_deref().unwrap_or("");
+    for part in [
+        "1200 input",
+        "100 cached (8.3%)",
+        "1100 uncached",
+        "500 shortfall",
+        "2 payloads folded",
+    ] {
+        assert!(tokens.contains(part), "missing {part} in {tokens}");
+    }
+    assert!(
+        cache
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("provider cache expired"),
+        "{:?}",
+        cache.output
+    );
+    assert!(!cache.duration_measured, "a cache row has no span");
+}
+
+/// An old cache break without metric fields derives the uncached tokens from
+/// the neighbouring usage rows and still states the cause and effect.
+#[test]
+fn test_cache_break_legacy_fallback() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        turn_usage(110, 1_000, 900),
+        turn_usage(120, 1_200, 100),
+        ev(
+            125,
+            SessionEvent::CacheBreak {
+                cause: "compact".into(),
+                prev_input_tokens: None,
+                input_tokens: None,
+                cache_read_tokens: None,
+                shortfall_tokens: None,
+                idle_ms: None,
+                folded_payloads: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let cache = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Cache)
+        .expect("the cache break is a record");
+    assert!(
+        cache
+            .summary
+            .contains("cache miss · compaction · 1100 uncached"),
+        "{}",
+        cache.summary
+    );
+    let tokens = cache.input.as_deref().unwrap_or("");
+    assert!(
+        tokens.contains("1200 input · 100 cached (8.3%) · 1100 uncached"),
+        "{tokens}"
+    );
+    assert!(
+        cache
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("compaction rewrote the prefix"),
+        "{:?}",
+        cache.output
+    );
+}
+
+/// A legacy cache break beside a call whose cache read was never reported
+/// omits the cached and uncached figures instead of inventing a zero read.
+#[test]
+fn test_cache_break_partial_provenance() {
+    let mut partial = turn_usage(110, 5_000, 900);
+    if let SessionEvent::TurnUsage {
+        input_reported,
+        cache_read_reported,
+        ..
+    } = &mut partial.event
+    {
+        *input_reported = true;
+        *cache_read_reported = false;
+    }
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        turn_usage(108, 1_000, 900),
+        partial,
+        ev(
+            115,
+            SessionEvent::CacheBreak {
+                cause: "compact".into(),
+                prev_input_tokens: None,
+                input_tokens: None,
+                cache_read_tokens: None,
+                shortfall_tokens: None,
+                idle_ms: None,
+                folded_payloads: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let cache = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Cache)
+        .expect("the cache break is a record");
+    assert!(
+        !cache.summary.contains("uncached"),
+        "unknown cache read is not zero: {}",
+        cache.summary
+    );
+    let tokens = cache.input.as_deref().unwrap_or("");
+    assert!(tokens.contains("5000 input"), "{tokens}");
+    assert!(
+        !tokens.contains("cached") && !tokens.contains("uncached"),
+        "{tokens}"
+    );
+}
+
+/// A recall timed at zero is measured and reads under a millisecond; one whose
+/// log carried no timing stays unmeasured.
+#[test]
+fn test_memory_recall_timing_measured() {
+    let base = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+    ];
+    let with_recall = |event: SessionEvent| {
+        let mut events = base.clone();
+        events.push(ev(150, event));
+        let view = build_view(&events, "test", 0);
+        let turn = match &view.rows[0] {
+            TrajectoryRow::Turn(t) => t,
+            _ => unreachable!(),
+        };
+        records_of(&events, turn.n)
+            .into_iter()
+            .find(|r| r.kind == TrajectoryRecordKind::Memory)
+            .expect("a memory record")
+    };
+    let measured = with_recall(SessionEvent::MemoryRecall {
+        text: "fact".into(),
+        keys: vec!["k".into()],
+        bytes: 4,
+        duration_ms: Some(0),
+        origin: None,
+    });
+    assert!(measured.duration_measured);
+    assert_eq!(measured.duration_ms, 0);
+    let legacy = with_recall(
+        serde_json::from_value(serde_json::json!({
+            "type": "MemoryRecall",
+            "text": "fact"
+        }))
+        .expect("an old recall event"),
+    );
+    assert!(!legacy.duration_measured);
 }
 
 /// A model delegation is issued as a tool call. The turn shows one Agent record

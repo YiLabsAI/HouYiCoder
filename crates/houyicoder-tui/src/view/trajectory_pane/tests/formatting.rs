@@ -65,35 +65,41 @@ fn test_fail_count_agrees() {
     assert!(!text.contains("1 fails"), "{text}");
 }
 
-/// A record whose span was never measured states no latency, and one whose
-/// turn offset was never measured states no offset: a 0ms line would claim a
-/// measurement the log does not have.
+/// A record whose span was never measured states no span in its header, and
+/// one with a measured zero says under a millisecond rather than a missing
+/// figure.
 #[test]
 fn test_detail_omits_unmeasured_span() {
     let mut record = record_of(TrajectoryRecordKind::Context, None);
     record.duration_ms = 0;
+    record.duration_measured = false;
     let unmeasured = turn(1, "ask");
     let detail = detail_of(record);
-    let (_, body, _, _) = record_detail::draw_event_detail(&unmeasured, &detail, 0, Rect::ZERO, 0);
-    let text = lines_text(&body);
-    assert!(!text.contains("latency"), "no unmeasured latency: {text}");
+    let (header, body, _, _) =
+        record_detail::draw_event_detail(&unmeasured, &detail, 0, Rect::ZERO, 0);
+    let text = lines_text(&header);
+    assert!(!text.contains("0ms"), "no unmeasured span: {text}");
     assert!(
-        !text.contains("start"),
-        "and no unmeasured offset read as zero: {text}"
+        !lines_text(&body).contains("latency"),
+        "no old latency line"
     );
 
-    // A record that was measured states both: the span it took, and how far
-    // into the turn it began.
-    let mut measured_record = record_of(TrajectoryRecordKind::Tool, None);
-    measured_record.start_ms = 1_310;
-    let detail = detail_of(measured_record);
-    let (_, body, _, _) =
-        record_detail::draw_event_detail(&turn(1, "ask"), &detail, 0, Rect::ZERO, 0);
-    let text = lines_text(&body);
-    assert!(text.contains("latency: 10ms"), "a measured one is: {text}");
+    let big = record_of(TrajectoryRecordKind::Tool, None);
+    let detail = detail_of(big);
+    let (header, _, _, _) =
+        record_detail::draw_event_detail(&unmeasured, &detail, 0, Rect::ZERO, 0);
+    let text = lines_text(&header);
+    assert!(text.contains("10ms"), "a measured one is: {text}");
+
+    let mut instant = record_of(TrajectoryRecordKind::Tool, None);
+    instant.duration_ms = 0;
+    instant.duration_measured = true;
+    let detail = detail_of(instant);
+    let (header, _, _, _) =
+        record_detail::draw_event_detail(&unmeasured, &detail, 0, Rect::ZERO, 0);
     assert!(
-        text.contains("start: 1.3s"),
-        "and the offset reads as a span: {text}"
+        lines_text(&header).contains("<1ms"),
+        "a measured zero reads under a millisecond"
     );
 }
 
@@ -162,18 +168,13 @@ fn test_detail_separates_fields() {
         .iter()
         .position(|l| l.contains("output:"))
         .expect("an output block");
-    let latency = lines
-        .iter()
-        .position(|l| l.contains("latency:"))
-        .expect("the record's own span");
     assert!(lines[input + 1].trim().is_empty(), "{lines:?}");
     assert!(lines[thinking + 1].trim().is_empty(), "{lines:?}");
     assert_eq!(
-        (input, latency, thinking, output),
-        (0, 2, 4, 6),
+        (input, thinking, output),
+        (0, 2, 4),
         "one blank line between the blocks, in the order the record reads: \
-         what it acted on, what it measured, then the thinking, then what it \
-         answered: {lines:?}"
+         what it acted on, then the thinking, then what it answered: {lines:?}"
     );
 }
 
@@ -211,14 +212,9 @@ fn test_detail_timing_first() {
         .iter()
         .position(|l| l.contains("output:"))
         .expect("an output block");
-    let latency = lines
-        .iter()
-        .position(|l| l.contains("latency:"))
-        .expect("the record's own span");
     assert!(
-        timing < latency && latency < thinking && latency < output,
-        "the measurements stay above the prose, the record's own span with \
-         them: {lines:?}"
+        timing < thinking && thinking < output,
+        "the measurements stay above the prose: {lines:?}"
     );
 }
 

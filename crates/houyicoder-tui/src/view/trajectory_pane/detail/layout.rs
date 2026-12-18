@@ -329,18 +329,25 @@ pub(super) fn compact_record_row(
 ) -> Line<'static> {
     let bc = outcome_color(ev.outcome);
     let mark = ev.outcome.glyph();
-    let duration = format_span_ms(ev.duration_ms);
+    let duration = record_duration_label(ev);
+    let instant = duration.is_empty()
+        && !matches!(
+            ev.kind,
+            TrajectoryRecordKind::Tool | TrajectoryRecordKind::Model | TrajectoryRecordKind::Agent
+        );
     let glyphs = detect_glyph_set();
     let cursor = glyphs.timeline_cursor();
     // The tail is what the row is read for, so it is the last thing to give
     // way: the duration goes before the outcome, and the selection before that.
     // A row is never wider than the terminal it is drawn in, however narrow.
-    let tail = if width >= 4 + UnicodeWidthStr::width(duration.as_str()) + 2 {
-        format!(" {duration} {mark}")
+    let glyph_tail = if instant { "" } else { mark };
+    let tail = if !duration.is_empty() && width >= 4 + UnicodeWidthStr::width(duration.as_str()) + 2
+    {
+        format!(" {duration} {glyph_tail}")
     } else if width >= 2 {
-        format!(" {mark}")
+        format!(" {glyph_tail}")
     } else if width >= 1 {
-        mark.to_string()
+        glyph_tail.to_string()
     } else {
         String::new()
     };
@@ -397,11 +404,12 @@ pub(super) fn record_row(
     let glyphs = detect_glyph_set();
     let cursor = glyphs.timeline_cursor();
     let prefix = if selected { cursor } else { "  " };
+    let duration_label = record_duration_label(ev);
     let bar = positioned_bar(ev.start_ms, ev.duration_ms, &layout.axis, layout.bar_area);
     let bc = outcome_color(ev.outcome);
     // An instant is a fact, not a task: it has no span to draw and no outcome
     // to grade, so its row carries neither a duration nor a tick.
-    let instantaneous = ev.duration_ms == 0
+    let instantaneous = duration_label.is_empty()
         && !matches!(
             ev.kind,
             TrajectoryRecordKind::Tool | TrajectoryRecordKind::Model | TrajectoryRecordKind::Agent
@@ -434,7 +442,7 @@ pub(super) fn record_row(
                 if instantaneous {
                     String::new()
                 } else {
-                    truncate_width(&format_span_ms(ev.duration_ms), layout.dur_w)
+                    truncate_width(&duration_label, layout.dur_w)
                 },
                 width = layout.dur_w
             ),

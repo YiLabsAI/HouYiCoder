@@ -89,6 +89,8 @@ pub enum RecordFilter {
     Blocked,
     /// Rows for a context compaction.
     Compacted,
+    /// Rows for a prompt-cache break.
+    Cache,
     /// Delegated subagent runs inside the turn.
     Agents,
     /// Rows at or above their kind's slow threshold.
