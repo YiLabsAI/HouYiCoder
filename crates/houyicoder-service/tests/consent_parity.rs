@@ -283,23 +283,9 @@ impl OptionView {
     }
 
     fn summarize_acp(option: &PermissionOption) -> Self {
-        let name = if option.option_id == "allow_always" {
-            option
-                .name
-                .strip_prefix("Allow always: ")
-                .unwrap_or_else(|| {
-                    panic!(
-                        "acp allow_always option must carry action prefix: {:?}",
-                        option.name
-                    )
-                })
-                .to_string()
-        } else {
-            option.name.clone()
-        };
         Self {
             id: option.option_id.clone(),
-            name,
+            name: option.name.clone(),
             scope: option.scope.map(|s| format!("{s:?}")),
         }
     }

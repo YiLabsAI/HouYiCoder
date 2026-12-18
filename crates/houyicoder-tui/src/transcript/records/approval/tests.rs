@@ -27,6 +27,7 @@ fn card(tier: Option<RiskTier>) -> Approval {
         expanded: false,
         call_id: "c1".into(),
         options: Vec::new(),
+        scroll_offset: 0,
         auto_approve_at: None,
         auto_approve_cancelled: false,
     }

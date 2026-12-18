@@ -201,9 +201,9 @@ fn test_once_asks_after_restart() {
         .find(|o| o["optionId"] == "allow_always")
         .and_then(|o| o["name"].as_str())
         .expect("allow_always option offered");
-    assert!(
-        always_name.starts_with("Allow always: "),
-        "acp allow_always carries action prefix: {always_name}"
+    assert_eq!(
+        always_name, "Yes, and don't ask again for mkdir commands (this workspace)",
+        "acp allow_always names the scope and its lifetime"
     );
     let second = run_bash_turn(&launch, &base, &project, script, "allow_once");
     assert_eq!(second.len(), 1, "allow_once must ask again after restart");

@@ -11,7 +11,10 @@ use houyicoder_api::tool::is_shell_tool;
 use houyicoder_permission::{
     Effect, NETWORK_EGRESS, Rule, RuleContent, Scope, egress_outputs_safe,
 };
-use houyicoder_protocol::acp_wire::{PermissionOption, PermissionOptionKind};
+use houyicoder_protocol::acp_wire::{
+    APPROVAL_NO_LABEL, APPROVAL_YES_LABEL, PermissionOption, PermissionOptionKind,
+    format_remember_label,
+};
 use houyicoder_protocol::frontend::permission::{AskReason, AskSource};
 use houyicoder_protocol::frontend::run::ApprovalScope;
 
@@ -255,36 +258,52 @@ fn directory_label(grants: &[BoundaryGrant]) -> Option<String> {
     }
 }
 
-/// The text the approval card shows after "don't ask again for": the effect
-/// the choice authorizes and the lifetime it lasts. Every directory grant is
-/// named, because the install covers all of them. Naming the lifetime is what
-/// lets the user tell a session-long preference from a workspace-long one
-/// without knowing which store each lands in.
-fn durable_label(grant: &DurableGrant, grants: &[BoundaryGrant]) -> Option<String> {
-    let effect = match grant {
-        DurableGrant::Once => return None,
+/// The human-readable target the remember option names after "don't ask
+/// again for": the program prefix a command rule matches, a skill name, or
+/// the destinations a network grant remembers. Stars and wildcard markers
+/// stay out of the label because the reader sees a sentence, not a rule
+/// pattern.
+fn durable_target(
+    tool_name: &str,
+    grant: &DurableGrant,
+    grants: &[BoundaryGrant],
+) -> Option<String> {
+    match grant {
+        DurableGrant::Once => None,
         DurableGrant::Network(scopes) => match scopes.as_slice() {
-            [] => return None,
-            [one] => format!("{one} *"),
-            [first, second] => format!("{first}, {second} *"),
-            [first, second, rest @ ..] => {
-                format!("{first}, {second} (+{} more) *", rest.len())
-            }
+            [] => None,
+            [one] => Some(one.clone()),
+            [first, second] => Some(format!("{first}, {second}")),
+            [first, second, rest @ ..] => Some(format!("{first}, {second} (+{} more)", rest.len())),
         },
-        DurableGrant::Directories => directory_label(grants)?,
+        DurableGrant::Directories => directory_label(grants),
         DurableGrant::Rule(rule) => match &rule.content {
-            Some(RuleContent::Prefix(prefix)) => format!("{prefix} *"),
-            Some(RuleContent::Exact(value)) => value.clone(),
-            Some(RuleContent::Glob(pattern)) => pattern.clone(),
-            None => rule.action.clone(),
+            Some(RuleContent::Prefix(prefix)) => Some(format!("{prefix} commands")),
+            Some(RuleContent::Exact(value)) => {
+                if tool_name.eq_ignore_ascii_case("skill") {
+                    Some(format!("skill {value}"))
+                } else {
+                    Some(value.clone())
+                }
+            }
+            // A glob pattern reads as rule syntax, not a sentence, so it
+            // yields no target and the remember option is not offered.
+            Some(RuleContent::Glob(_)) => None,
+            None => Some(format!("{} calls", rule.action)),
         },
-    };
-    let lifetime = match grant.scope()? {
-        ApprovalScope::Session => "this session",
-        ApprovalScope::Workspace => "this workspace",
-        ApprovalScope::Once => return None,
-    };
-    Some(format!("{effect} ({lifetime})"))
+    }
+}
+
+/// The full remember label: the named target and the lifetime the grant
+/// lasts, built by the one formatter the card and the ACP wire share.
+fn durable_label(
+    tool_name: &str,
+    grant: &DurableGrant,
+    grants: &[BoundaryGrant],
+) -> Option<String> {
+    let target = durable_target(tool_name, grant, grants)?;
+    let scope = grant.scope()?;
+    Some(format_remember_label(&target, scope))
 }
 
 /// The option id that approves this one call.
@@ -306,13 +325,13 @@ pub(crate) fn approval_options(
 ) -> Vec<PermissionOption> {
     let mut options = vec![PermissionOption {
         option_id: ALLOW_ONCE.into(),
-        name: "Allow once".into(),
+        name: APPROVAL_YES_LABEL.into(),
         kind: PermissionOptionKind::AllowOnce,
         scope: None,
         meta: None,
     }];
     let grant = durable_grant(tool_name, input, reason, sandbox, grants);
-    if let Some(label) = durable_label(&grant, grants) {
+    if let Some(label) = durable_label(tool_name, &grant, grants) {
         options.push(PermissionOption {
             option_id: ALLOW_ALWAYS.into(),
             name: label,
@@ -323,7 +342,7 @@ pub(crate) fn approval_options(
     }
     options.push(PermissionOption {
         option_id: REJECT_ONCE.into(),
-        name: "Reject once".into(),
+        name: APPROVAL_NO_LABEL.into(),
         kind: PermissionOptionKind::RejectOnce,
         scope: None,
         meta: None,

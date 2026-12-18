@@ -111,8 +111,6 @@ pub(crate) enum ActionLabel {
     Restart,
     Reconnect,
     Rework,
-    Expand,
-    Collapse,
     AllWorkspaces,
     ThisWorkspace,
 }
@@ -163,8 +161,6 @@ impl ActionLabel {
             Self::Restart => "restart",
             Self::Reconnect => "reconnect",
             Self::Rework => "rework",
-            Self::Expand => "expand",
-            Self::Collapse => "collapse",
             Self::AllWorkspaces => "switch scope (all workspaces)",
             Self::ThisWorkspace => "switch scope (this workspace)",
         }

@@ -140,7 +140,10 @@ fn test_remember_names_grant_dir() {
         .iter()
         .find(|o| o.option_id == "allow_always")
         .expect("allow_always option present");
-    assert_eq!(always.name, "/data/granted (this workspace)");
+    assert_eq!(
+        always.name,
+        "Yes, and don't ask again for /data/granted (this workspace)"
+    );
     assert_eq!(always.scope, Some(ApprovalScope::Workspace));
 
     // A client's choice can shorten the lifetime the ask offers, never lengthen
@@ -201,7 +204,10 @@ fn test_remember_names_both_dirs() {
         .iter()
         .find(|o| o.option_id == "allow_always")
         .expect("allow_always option present");
-    assert_eq!(always.name, "/data/a, /data/b (this workspace)");
+    assert_eq!(
+        always.name,
+        "Yes, and don't ask again for /data/a, /data/b (this workspace)"
+    );
     assert_eq!(always.scope, Some(ApprovalScope::Workspace));
 }
 
@@ -229,7 +235,10 @@ fn test_recovered_ask_names_dir() {
         .iter()
         .find(|o| o.option_id == "allow_always")
         .expect("the disclosed directory can be remembered");
-    assert_eq!(always.name, "/data/outside (this workspace)");
+    assert_eq!(
+        always.name,
+        "Yes, and don't ask again for /data/outside (this workspace)"
+    );
     assert_eq!(always.scope, Some(ApprovalScope::Workspace));
 }
 
@@ -849,7 +858,7 @@ fn test_approval_maps_acp_permission() {
 }
 
 #[test]
-fn test_acp_prefixes_always_option() {
+fn test_acp_keeps_option_names() {
     let req = ApprovalRequest::new(
         "call_1".into(),
         "bash".into(),
@@ -859,21 +868,21 @@ fn test_acp_prefixes_always_option() {
     let options = vec![
         PermissionOption {
             option_id: "allow_once".into(),
-            name: "Allow once".into(),
+            name: "Yes".into(),
             kind: PermissionOptionKind::AllowOnce,
             scope: None,
             meta: None,
         },
         PermissionOption {
             option_id: "allow_always".into(),
-            name: "cargo test * (this workspace)".into(),
+            name: "Yes, and don't ask again for cargo test commands (this workspace)".into(),
             kind: PermissionOptionKind::AllowAlways,
             scope: Some(ApprovalScope::Workspace),
             meta: None,
         },
         PermissionOption {
             option_id: "reject_once".into(),
-            name: "Reject once".into(),
+            name: "No".into(),
             kind: PermissionOptionKind::RejectOnce,
             scope: None,
             meta: None,
@@ -884,9 +893,9 @@ fn test_acp_prefixes_always_option() {
     assert_eq!(
         names,
         vec![
-            "Allow once",
-            "Allow always: cargo test * (this workspace)",
-            "Reject once",
+            "Yes",
+            "Yes, and don't ask again for cargo test commands (this workspace)",
+            "No",
         ]
     );
 }

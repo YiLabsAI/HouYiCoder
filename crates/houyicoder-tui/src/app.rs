@@ -261,6 +261,7 @@ impl App {
             RegionIntent::ToggleApprovalExpand => {
                 if let Some(card) = self.approval_mut() {
                     card.expanded = !card.expanded;
+                    card.scroll_offset = 0;
                 }
                 self.ui.selection.approval.last_click = None;
                 self.ui.selection.approval.clear();

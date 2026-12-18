@@ -15,6 +15,7 @@ use crate::selection::region::{
     edge_scroll_intent,
 };
 use crate::state::{App, Pane};
+use crate::view::approval::{ScrollDirection, scroll_args};
 use crate::view::working::fleet_strip::{FleetClick, click_route};
 
 /// Route wheel, click, and drag gestures to the active in-app surface.
@@ -35,8 +36,8 @@ pub(crate) fn handle_mouse(app: &mut App, m: MouseEvent) -> bool {
         MouseEventKind::Drag(MouseButton::Left) => gestures.drag_to(&m),
         MouseEventKind::Moved => gestures.pointer_moved(&m),
         MouseEventKind::Up(MouseButton::Left) => gestures.release(),
-        MouseEventKind::ScrollUp => gestures.wheel(true),
-        MouseEventKind::ScrollDown => gestures.wheel(false),
+        MouseEventKind::ScrollUp => gestures.wheel(ScrollDirection::Up, &m),
+        MouseEventKind::ScrollDown => gestures.wheel(ScrollDirection::Down, &m),
         _ => false,
     }
 }
@@ -345,10 +346,22 @@ impl PointerGestures<'_> {
         true
     }
 
-    /// One wheel step over the transcript or the byte window, answering
-    /// whether the view actually moved. A wheel already at the top or bottom
-    /// has nowhere to go, but erasing a stale click still changes the screen.
-    fn wheel(&mut self, up: bool) -> bool {
+    /// One wheel step over the transcript, the byte window, or the approval
+    /// card's expanded argument block, answering whether the view actually
+    /// moved. A wheel already at the top or bottom has nowhere to go, but
+    /// erasing a stale click still changes the screen. A card under the
+    /// pointer consumes the wheel even at its own scroll limit so the
+    /// transcript behind it never moves.
+    fn wheel(&mut self, direction: ScrollDirection, m: &MouseEvent) -> bool {
+        let arect = self.app.ui.frame.layout.approval_rect.get();
+        if arect.width > 0 && arect.height > 0 && in_rect(arect, m.column, m.row) {
+            let slot = arect.height.max(1);
+            let terminal_h = self.app.ui.frame.feedback.terminal_rows.get();
+            if let Some(card) = self.app.approval_mut() {
+                return scroll_args(card, arect.width, slot, terminal_h, direction);
+            }
+        }
+        let up = direction == ScrollDirection::Up;
         let cleared = clear_stale_click(&mut self.app.ui.selection.transcript)
             | clear_stale_click(&mut self.app.ui.selection.pane);
         let before = self.app.active_scroll().top_offset();

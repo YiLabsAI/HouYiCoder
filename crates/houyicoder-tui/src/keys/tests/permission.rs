@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 use houyicoder_platform::desktop::glyphs::{detect_glyph_set, detect_mode_marks};
-use houyicoder_protocol::acp_wire::{PermissionOption, PermissionOptionKind};
+use houyicoder_protocol::acp_wire::{
+    APPROVAL_NO_LABEL, APPROVAL_YES_LABEL, PermissionOption, PermissionOptionKind,
+    format_remember_label,
+};
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
 use houyicoder_protocol::frontend::permission::{PermissionEffect, PermissionMode};
@@ -181,8 +184,8 @@ fn test_approval_popup_no_placeholder() {
         "placeholder still in prompt:\n{text}"
     );
     assert!(
-        text.contains("Do you want to proceed?"),
-        "proceed question missing:\n{text}"
+        text.contains("Run this command?"),
+        "question missing:\n{text}"
     );
     assert!(text.contains("Esc cancel"), "Esc hint missing:\n{text}");
 }
@@ -268,21 +271,21 @@ fn scoped_approval() -> Approval {
         options: vec![
             PermissionOption {
                 option_id: "allow_once".into(),
-                name: "Allow once".into(),
+                name: APPROVAL_YES_LABEL.into(),
                 kind: PermissionOptionKind::AllowOnce,
                 scope: None,
                 meta: None,
             },
             PermissionOption {
                 option_id: "allow_always".into(),
-                name: "npm test *".into(),
+                name: format_remember_label("npm test", ApprovalScope::Session),
                 kind: PermissionOptionKind::AllowAlways,
                 scope: Some(ApprovalScope::Session),
                 meta: None,
             },
             PermissionOption {
                 option_id: "reject_once".into(),
-                name: "Reject once".into(),
+                name: APPROVAL_NO_LABEL.into(),
                 kind: PermissionOptionKind::RejectOnce,
                 scope: None,
                 meta: None,
@@ -348,7 +351,7 @@ fn test_first_yes_selects_once() {
         "Yes is the focused row:\n{text}"
     );
     assert!(
-        text.contains("2. Yes, and don't ask again for npm test *"),
+        text.contains("2. Yes, and don't ask again for npm test (this session)"),
         "the durable row names the scope the server would install:\n{text}"
     );
 }
@@ -365,7 +368,7 @@ fn test_second_yes_keeps_scope() {
     let text = render_text(&app, 100, 32);
     assert!(
         text.contains(&format!(
-            "{}2. Yes, and don't ask again for npm test *",
+            "{}2. Yes, and don't ask again for npm test (this session)",
             detect_glyph_set().picker_cursor()
         )),
         "the durable row is the focused one:\n{text}"
@@ -404,6 +407,98 @@ fn test_two_option_second_rejects() {
         app.approval().expect("approval").selected,
         1,
         "3 stays on No instead of reaching a hidden choice"
+    );
+}
+
+/// Page keys move the expanded argument window and leave the option cursor
+/// where the user put them. The rendered card follows the window, reports the
+/// visible span, and stops changing once the last page is on screen.
+#[test]
+fn test_page_keys_scroll_args() {
+    let lines: Vec<String> = (0..60).map(|i| format!("echo step-{i}")).collect();
+    let mut approval = scoped_approval();
+    approval.args = serde_json::json!({ "command": lines.join("\n") }).to_string();
+    approval.expanded = true;
+    let mut app = approval_app(approval);
+    press(&mut app, '2');
+    let initial = render_text(&app, 100, 40);
+    assert!(initial.contains("echo step-0"), "{initial}");
+    assert!(initial.contains("PgUp/PgDn scroll"), "{initial}");
+
+    let page_down = KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE);
+    let page_up = KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE);
+    handle_working(&mut app, page_down);
+    let scrolled = app.approval().expect("approval").scroll_offset;
+    assert!(scrolled > 0, "PageDown moves the argument window");
+    assert_eq!(
+        app.approval().expect("approval").selected,
+        2,
+        "PageDown never moves the option cursor"
+    );
+    let after_down = render_text(&app, 100, 40);
+    assert!(
+        after_down.contains(&format!("echo step-{scrolled}")),
+        "the rendered window starts at the new offset: {after_down}"
+    );
+    assert!(
+        !after_down.contains("echo step-0"),
+        "the rows above the window leave the card: {after_down}"
+    );
+    assert!(
+        after_down.contains(&format!("{}2. Yes", detect_glyph_set().picker_cursor())),
+        "the focused option is unchanged and still visible: {after_down}"
+    );
+    assert!(
+        after_down.contains("PgUp/PgDn scroll"),
+        "the status row remains: {after_down}"
+    );
+    assert_ne!(after_down, initial, "the screen moved with the offset");
+
+    for _ in 0..12 {
+        handle_working(&mut app, page_down);
+    }
+    let end_offset = app.approval().expect("approval").scroll_offset;
+    let at_end = render_text(&app, 100, 40);
+    handle_working(&mut app, page_down);
+    assert_eq!(
+        app.approval().expect("approval").scroll_offset,
+        end_offset,
+        "PageDown at the last page is a no-op"
+    );
+    assert_eq!(
+        render_text(&app, 100, 40),
+        at_end,
+        "the last page stays on screen unchanged"
+    );
+
+    for _ in 0..12 {
+        handle_working(&mut app, page_up);
+    }
+    assert_eq!(
+        app.approval().expect("approval").scroll_offset,
+        0,
+        "PageUp reaches the head"
+    );
+    let at_head = render_text(&app, 100, 40);
+    handle_working(&mut app, page_up);
+    assert_eq!(
+        render_text(&app, 100, 40),
+        at_head,
+        "PageUp at the head is a no-op"
+    );
+    assert_eq!(
+        app.approval().expect("approval").selected,
+        2,
+        "neither page key moves the option cursor"
+    );
+
+    app.approval_mut().expect("approval").expanded = false;
+    app.approval_mut().expect("approval").scroll_offset = 3;
+    handle_working(&mut app, page_down);
+    assert_eq!(
+        app.approval().expect("approval").scroll_offset,
+        3,
+        "page keys never scroll a collapsed card"
     );
 }
 

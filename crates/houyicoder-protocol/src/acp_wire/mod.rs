@@ -43,8 +43,9 @@ pub use fs::{
 };
 pub use initialize::{InitializeRequest, InitializeResponse};
 pub use permission::{
-    PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome,
+    APPROVAL_NO_LABEL, APPROVAL_YES_LABEL, PermissionOption, PermissionOptionKind,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, format_remember_label, remember_lifetime_suffix,
 };
 pub use prompt::{PromptRequest, PromptResponse};
 pub use session::{

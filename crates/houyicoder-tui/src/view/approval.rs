@@ -8,15 +8,20 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::{Color, Modifier, Style},
-    text::Line,
+    text::{Line, Span},
     widgets::{Clear, Paragraph},
 };
 use serde_json::Value;
 use std::time::Instant;
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use houyicoder_protocol::acp_wire::{
+    APPROVAL_NO_LABEL, APPROVAL_YES_LABEL, PermissionOptionKind, format_remember_label,
+    remember_lifetime_suffix,
+};
 
 use crate::records::Approval;
+use crate::selection::RowRole;
 
 use super::line_wrap::{truncate_width, wrap_line};
 use super::navigation::{ActionLabel, KeyLabel, key_hint_fit, key_hint_text};
@@ -48,9 +53,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Clear, area);
     if area.height < essential_rows(a) {
         draw_narrow(f, a, area);
+        record_roles(app, &vec![RowRole::Plain; area.height as usize]);
         return;
     }
-    let plan = plan_card(a, area.width, area.height, f.area().height);
+    let full = args::rows(a, area.width);
+    let plan = plan_card(a, area.width, area.height, f.area().height, full.len());
     let mut rows = CardRows::new(area);
 
     if plan.separator {
@@ -78,23 +85,17 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                 None => format!(" {title}"),
             }
         };
-        let header = if a.expanded {
-            format!(
-                "{base_header} ({})",
-                key_hint_text(&[(KeyLabel::CtrlO, ActionLabel::Collapse)])
-            )
-        } else {
-            base_header
-        };
         f.render_widget(
-            Paragraph::new(header)
+            Paragraph::new(base_header)
                 .style(Style::new().fg(Color::White).add_modifier(Modifier::BOLD)),
             rows.take(1),
         );
     }
 
     if plan.args > 0 {
-        args::render(f, a, rows.take(plan.args));
+        let slot = rows.take(plan.args);
+        let arg_roles = args::render(f, full, a.expanded, a.scroll_offset, slot);
+        rows.mark_roles(slot, &arg_roles);
     }
 
     if plan.reason > 0 {
@@ -108,15 +109,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         );
     }
 
-    let question = if a.is_entitlement() {
-        format!(
-            " Always authorize this service for {}?",
-            args::skill(&a.args).unwrap_or_default()
-        )
-    } else {
-        " Do you want to proceed?".to_string()
-    };
-    f.render_widget(Paragraph::new(question), rows.take(1));
+    let question = question_line(a);
+    let question_slot = rows.take(1);
+    rows.mark(question_slot, RowRole::ApprovalQuestion);
+    let question_row = (question_slot.y - rows.area.y) as usize;
+    f.render_widget(Paragraph::new(question), question_slot);
     // A running countdown gets one dim sentence of its own, so the user learns
     // the card will resolve on its own before it does. The Yes label carries
     // the seconds too, but a reader looking at the question would otherwise
@@ -124,9 +121,9 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     // rather than more text on the question: appended, it pushed the question
     // past the card's width and the whole card drew blank.
     if let Some(secs) = a.auto_approve_secs_left(Instant::now()) {
-        let note = format!(" auto-approving in {secs}s \u{00b7} any key to pause");
+        let note = format!(" Auto-approves in {secs}s \u{00b7} any key to pause");
         f.render_widget(
-            Paragraph::new(note.clone()).style(Style::new().fg(Color::DarkGray)),
+            Paragraph::new(note).style(Style::new().fg(Color::DarkGray)),
             rows.take(1),
         );
     }
@@ -151,6 +148,29 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             rows.take(1),
         );
     }
+    // The expanded argument view is one clickable block above the question:
+    // every row from the header down to the question toggles the card, and a
+    // row the argument renderer already marked keeps its toggle role.
+    if a.expanded {
+        for role in rows
+            .roles
+            .iter_mut()
+            .take(question_row)
+            .skip(usize::from(plan.separator))
+        {
+            *role = RowRole::ApprovalToggle;
+        }
+    }
+    record_roles(app, &rows.roles);
+}
+
+/// Publish the role of each card row for the click router. The text is filled
+/// in from the drawn buffer beside this call, so the router reads the same
+/// rows the reader sees without matching any wording.
+fn record_roles(app: &App, roles: &[RowRole]) {
+    let recorded: Vec<(RowRole, String)> =
+        roles.iter().map(|role| (*role, String::new())).collect();
+    *app.ui.frame.layout.last_approval_rows.borrow_mut() = recorded;
 }
 
 /// Hands out the rows of the card from the top, so a slot too small for every
@@ -159,11 +179,16 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
 struct CardRows {
     area: Rect,
     next: u16,
+    roles: Vec<RowRole>,
 }
 
 impl CardRows {
     fn new(area: Rect) -> Self {
-        Self { area, next: 0 }
+        Self {
+            area,
+            next: 0,
+            roles: vec![RowRole::Plain; area.height as usize],
+        }
     }
 
     fn take(&mut self, height: u16) -> Rect {
@@ -178,6 +203,28 @@ impl CardRows {
         self.next += height;
         slot
     }
+
+    /// Mark every row of one drawn slot with the same role.
+    fn mark(&mut self, slot: Rect, role: RowRole) {
+        for y in slot.y..slot.y + slot.height {
+            if let Some(cell) = self.roles.get_mut((y - self.area.y) as usize) {
+                *cell = role;
+            }
+        }
+    }
+
+    /// Mark each row of one drawn slot from the renderer's per-row roles.
+    fn mark_roles(&mut self, slot: Rect, roles: &[RowRole]) {
+        for (offset, role) in roles.iter().enumerate() {
+            let y = slot.y + offset as u16;
+            if y >= slot.y + slot.height {
+                break;
+            }
+            if let Some(cell) = self.roles.get_mut((y - self.area.y) as usize) {
+                *cell = *role;
+            }
+        }
+    }
 }
 
 /// The rows the card needs when nothing else constrains it: the essential
@@ -186,7 +233,13 @@ impl CardRows {
 /// the same remainder plan_card works from, so the two agree on what the
 /// optional rows may claim.
 pub(super) fn card_height(a: &Approval, width: u16, room: u16, terminal_h: u16) -> u16 {
-    let want_args = args_budget(a, width, room.saturating_sub(essential_rows(a)), terminal_h);
+    let total = args::rows(a, width).len();
+    let want_args = args_budget(
+        total,
+        a.expanded,
+        room.saturating_sub(essential_rows(a)),
+        terminal_h,
+    );
     let want = essential_rows(a) + CHROME_ROWS + want_args + reason_height(a, width);
     want.min(room)
 }
@@ -272,42 +325,55 @@ fn option_label(a: &Approval, selected: usize) -> String {
         // bare Yes hid the one thing that told the user the decision was
         // about to be made for them.
         return if selected == 1 {
-            "No".to_string()
+            no_label(a)
         } else {
             yes_label(a)
         };
     }
     match selected {
         0 => yes_label(a),
-        2 => format!("Yes, and don't ask again for {}", remember_label(a)),
-        _ => "No".to_string(),
+        2 => remember_label_text(a),
+        _ => no_label(a),
     }
 }
 
-/// The Yes label, with the auto-approve countdown hint when one is running.
-/// The hint names the seconds left so the user can see the card is about to
-/// resolve on its own; a touch of any navigation key cancels it.
+/// The No label, from the server's option when it sent one.
+fn no_label(a: &Approval) -> String {
+    a.option_name(PermissionOptionKind::RejectOnce)
+        .map(str::to_string)
+        .unwrap_or_else(|| APPROVAL_NO_LABEL.to_string())
+}
+
+/// The Yes label: the server's name for the once option, with the countdown
+/// hint appended while one is running so the user can see the card is about
+/// to resolve on its own.
 fn yes_label(a: &Approval) -> String {
+    let base = a
+        .option_name(PermissionOptionKind::AllowOnce)
+        .map(str::to_string)
+        .unwrap_or_else(|| APPROVAL_YES_LABEL.to_string());
     if let Some(secs) = a.auto_approve_secs_left(Instant::now()) {
-        return format!("Yes (auto in {secs}s)");
+        return format!("{base} (auto in {secs}s)");
     }
-    // A card that can never auto-approve says so on the option itself. The
-    // countdown is absent because the decision is the user's to make, and a
-    // bare Yes reads as a card whose timer has not started yet: users have
-    // reported the countdown as broken on exactly these cards.
-    if !a.auto_approve_eligible() {
-        return "Yes (manual approval required)".to_string();
+    base
+}
+
+/// The remember label: the server's name when it offered one, otherwise the
+/// shared formatter over the command's own first word.
+fn remember_label_text(a: &Approval) -> String {
+    if let Some(name) = a.remember_name() {
+        return name.to_string();
     }
-    "Yes".to_string()
+    format_remember_label(&fallback_remember_target(a), ApprovalScope::Workspace)
 }
 
 /// The rows of chrome the card draws when it has room: the separator, the
 /// header, and the key hint.
 const CHROME_ROWS: u16 = 3;
 
-fn plan_card(a: &Approval, width: u16, slot: u16, terminal_h: u16) -> CardPlan {
+fn plan_card(a: &Approval, width: u16, slot: u16, terminal_h: u16, args_total: usize) -> CardPlan {
     let left = slot.saturating_sub(essential_rows(a));
-    let mut args = args_budget(a, width, left, terminal_h);
+    let mut args = args_budget(args_total, a.expanded, left, terminal_h);
     let mut reason = reason_height(a, width);
     let mut chrome = CHROME_ROWS;
     let mut excess = (args + reason + chrome).saturating_sub(left);
@@ -347,17 +413,59 @@ fn plan_card(a: &Approval, width: u16, slot: u16, terminal_h: u16) -> CardPlan {
     }
 }
 
+/// Which way a page scroll of the expanded argument window moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScrollDirection {
+    Up,
+    Down,
+}
+
+/// Scroll the expanded argument window one page. Only an expanded card whose
+/// argument rows outgrow its window moves: the offset is clamped to the last
+/// full window, so a step past either end changes nothing and returns false.
+/// The slot and terminal height come from the frame the card was laid out in;
+/// the option selection is never touched.
+pub(crate) fn scroll_args(
+    a: &mut Approval,
+    width: u16,
+    slot: u16,
+    terminal_h: u16,
+    direction: ScrollDirection,
+) -> bool {
+    if !a.expanded {
+        return false;
+    }
+    let total = args::rows(a, width).len();
+    let plan = plan_card(a, width, slot, terminal_h, total);
+    let win = args::window(total, a.expanded, a.scroll_offset, plan.args);
+    if win.window == 0 {
+        return false;
+    }
+    let max_start = win.total.saturating_sub(win.window);
+    let step = win.window.max(1);
+    let raw = match direction {
+        ScrollDirection::Up => win.start.saturating_sub(step),
+        ScrollDirection::Down => (win.start + step).min(max_start),
+    };
+    let next = raw.min(u16::MAX as usize);
+    if next == win.start {
+        return false;
+    }
+    a.scroll_offset = next as u16;
+    true
+}
+
 /// The rows the arguments block asks for. Collapsed it stops at the row cap;
 /// expanded it takes every row the card has left, which is how the user reads
 /// a call the collapsed block released.
-fn args_budget(a: &Approval, width: u16, left: u16, terminal_h: u16) -> u16 {
+fn args_budget(total: usize, expanded: bool, left: u16, terminal_h: u16) -> u16 {
     let room = left.saturating_sub(CHROME_ROWS);
-    let budget = if a.expanded {
+    let budget = if expanded {
         room
     } else {
         room.min(args::row_cap(terminal_h))
     };
-    args::height(a, width, budget)
+    args::block_rows(total, expanded, budget)
 }
 
 /// The reason rows: the source label and the gate's detail, wrapped to the
@@ -426,15 +534,12 @@ fn render_options(f: &mut Frame, a: &Approval, rows: &mut CardRows) {
 }
 
 /// The lifetime the remember option states, spelled as the server spells it
-/// on the label. The client renders this tail itself so the clipping below can
-/// reserve its width; a card from a server that declared no lifetime has no
-/// tail to keep.
+/// on the label. The client reserves this tail when clipping the row; a card
+/// that never declared a scope defaults to the workspace lifetime, and a
+/// one-shot scope has no tail to keep.
 fn remember_lifetime(a: &Approval) -> Option<&'static str> {
-    match a.remember_scope()? {
-        ApprovalScope::Session => Some(" (this session)"),
-        ApprovalScope::Workspace => Some(" (this workspace)"),
-        ApprovalScope::Once => None,
-    }
+    let scope = a.remember_scope().unwrap_or(ApprovalScope::Workspace);
+    remember_lifetime_suffix(scope)
 }
 
 /// Clip an option row to its slot while keeping the declared lifetime whole.
@@ -475,24 +580,67 @@ fn option_style(focused: bool) -> Style {
     }
 }
 
-/// The scope text for the remember option. The server states it, because only
-/// the server knows what a yes-always installs; a card built without a server
-/// option set falls back to the tool's first word, which is the shape older
-/// engines understood.
-fn remember_label(a: &Approval) -> String {
-    if let Some(label) = a.remember_name() {
-        return label.to_string();
-    }
-    match a.tool.to_ascii_lowercase().as_str() {
+/// The target a fallback remember label names: the command's first word as a
+/// plain phrase, the same shape the server uses.
+fn fallback_remember_target(a: &Approval) -> String {
+    let tool = a.tool.to_ascii_lowercase();
+    match tool.as_str() {
+        "skill" => {
+            let value = serde_json::from_str::<Value>(&a.args).ok();
+            match value
+                .as_ref()
+                .and_then(|v| v.get("skill"))
+                .and_then(Value::as_str)
+            {
+                Some(name) => format!("skill {name}"),
+                None => "skill calls".to_string(),
+            }
+        }
         "bash" | "sh" | "exec" | "shell" => {
             let val = serde_json::from_str::<Value>(&a.args).ok();
             let cmd = args::command(&a.tool, val.as_ref(), &a.args);
             cmd.split_whitespace()
-                .next()
-                .map(|t| format!("{t} *"))
+                .find(|token| !token.contains('='))
+                .map(|t| format!("{t} commands"))
                 .unwrap_or_else(|| a.tool.clone())
         }
-        _ => a.tool.clone(),
+        _ => format!("{tool} calls"),
+    }
+}
+
+/// The question row: the tool's own question, with a yellow review badge on a
+/// card that cannot auto-approve and therefore waits for a human press.
+fn question_line(a: &Approval) -> Line<'static> {
+    if a.is_entitlement() {
+        return review_question(format!(
+            " Always authorize this service for {}?",
+            args::skill(&a.args).unwrap_or_default()
+        ));
+    }
+    let question = format!(" {}", tool_question(&a.tool));
+    if a.auto_approve_eligible() {
+        Line::from(question)
+    } else {
+        review_question(question)
+    }
+}
+
+/// A question row for a card that cannot auto-approve and therefore waits for
+/// a human press, marked with a yellow review badge.
+fn review_question(question: String) -> Line<'static> {
+    Line::from(vec![
+        Span::raw(question),
+        Span::styled(" Requires your approval", Style::new().fg(Color::Yellow)),
+    ])
+}
+
+/// The question a tool's approval card asks.
+fn tool_question(tool: &str) -> &'static str {
+    match tool.to_ascii_lowercase().as_str() {
+        "read" => "Read this file?",
+        "write" => "Write this file?",
+        "edit" | "multiedit" => "Edit this file?",
+        _ => "Run this command?",
     }
 }
 
@@ -511,7 +659,7 @@ fn source_label(a: &Approval) -> &'static str {
     }
     match a.source {
         Some(AskSource::SystemSafety) => "Protected path",
-        Some(AskSource::Detection) => "Detection",
+        Some(AskSource::Detection) => "",
         Some(AskSource::UserRule) => "Rule",
         Some(AskSource::ToolNative) => "Tool",
         // The unknown fallback (a future engine source) has no label.

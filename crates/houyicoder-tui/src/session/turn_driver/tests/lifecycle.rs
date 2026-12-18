@@ -173,8 +173,8 @@ fn test_approval_renders_inline() {
     let tail: Vec<&str> = text.lines().rev().take(12).collect();
     let tail_joined = tail.join("\n");
     assert!(
-        tail_joined.contains("Do you want to proceed?"),
-        "proceed question should appear near the transcript tail:\n{text}"
+        tail_joined.contains("Run this command?"),
+        "the question should appear near the transcript tail:\n{text}"
     );
     assert!(
         tail_joined.contains('─'),
@@ -187,8 +187,8 @@ fn test_approval_renders_inline() {
     app2.sessions.current.prompt = None;
     let text2 = render_text(&app2, 80, 24);
     assert!(
-        !text2.contains("Do you want to proceed?"),
-        "no proceed question when approval is None"
+        !text2.contains("Run this command?"),
+        "no question when approval is None"
     );
 }
 

@@ -378,6 +378,7 @@ impl App {
             expanded: false,
             call_id,
             options: ask.options,
+            scroll_offset: 0,
             shown_secs: None,
             auto_approve_at: None,
             auto_approve_cancelled: false,

@@ -604,7 +604,7 @@ fn test_config_response_round_trip() {
 fn test_permission_option_carries_scope() {
     let our = OurPermissionOption {
         option_id: "allow_always".into(),
-        name: "cargo test * (this workspace)".into(),
+        name: "Yes, and don't ask again for cargo test commands (this workspace)".into(),
         kind: OurPermissionOptionKind::AllowAlways,
         scope: Some(OurApprovalScope::Workspace),
         meta: None,
@@ -618,13 +618,16 @@ fn test_permission_option_carries_scope() {
     let acp_opt: PermissionOption =
         serde_json::from_value(json).expect("official schema ignores scope");
     assert_eq!(acp_opt.option_id.0.as_ref(), "allow_always");
-    assert_eq!(acp_opt.name, "cargo test * (this workspace)");
+    assert_eq!(
+        acp_opt.name,
+        "Yes, and don't ask again for cargo test commands (this workspace)"
+    );
     assert_eq!(acp_opt.kind, PermissionOptionKind::AllowAlways);
 
     // An official option (no scope) decodes into ours with scope None.
     let acp_json = serde_json::json!({
         "optionId": "allow_once",
-        "name": "Allow once",
+        "name": "Yes",
         "kind": "allow_once",
     });
     let back: OurPermissionOption =

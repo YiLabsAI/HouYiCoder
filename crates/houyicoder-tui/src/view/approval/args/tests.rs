@@ -1,70 +1,139 @@
-//! The arguments block's row budget and fold: what it shows when the call's
-//! arguments outgrow the room the card can give them.
+//! The arguments block's row budget, toggle rows, and expanded window: what it
+//! shows when the call's arguments outgrow the room the card can give them.
 
-use ratatui::text::Line;
+use crate::records::Approval;
+use crate::selection::RowRole;
 
-use super::{MAX_APPROVAL_ARGS_ROWS, fold_rows, row_cap};
+use super::{MAX_APPROVAL_ARGS_ROWS, height, row_cap, view};
 
-/// The card width the fold tests wrap to; wide enough that the marker keeps
-/// its key offer.
 const WIDTH: u16 = 80;
+
+fn card(args: &str, expanded: bool, scroll_offset: u16) -> Approval {
+    Approval {
+        tool: "bash".into(),
+        args: serde_json::to_string(&serde_json::json!({ "command": args })).unwrap(),
+        expanded,
+        scroll_offset,
+        ..Default::default()
+    }
+}
 
 /// A block taller than its budget keeps the first and the last rows and names
 /// how many it released between them.
 #[test]
 fn test_fold_keeps_head_tail() {
-    let rows: Vec<Line<'static>> = (0..40).map(|i| Line::from(format!("row {i}"))).collect();
-    let folded = fold_rows(rows, 12, false, WIDTH);
-    assert_eq!(folded.len(), 12);
-    assert_eq!(folded[0].to_string(), "row 0");
-    assert_eq!(folded[11].to_string(), "row 39");
-    assert!(folded[5].to_string().contains("29 lines hidden"));
+    let lines: Vec<String> = (0..40).map(|i| format!("echo row-{i}")).collect();
+    let a = card(&lines.join("\n"), false, 0);
+    let rows = view(&a, WIDTH, 12);
+    assert_eq!(rows.len(), 12);
+    assert_eq!(rows[0].0, RowRole::Plain);
+    assert_eq!(rows[11].0, RowRole::Plain);
+    let toggle = rows
+        .iter()
+        .find(|(role, _)| *role == RowRole::ApprovalToggle)
+        .expect("the hidden count row");
+    assert!(toggle.1.to_string().contains("29 more lines"));
     assert!(
-        !folded.iter().any(|row| row.to_string().contains("row 20")),
+        !rows
+            .iter()
+            .any(|(_, line)| line.to_string().contains("echo row-20")),
         "the middle is what the fold releases"
     );
 }
 
 /// The smallest budget that still shows a row keeps the first one beside the
-/// marker, so the user reads what the call starts with rather than only where
-/// it ends.
+/// toggle row, so the user reads what the call starts with.
 #[test]
 fn test_fold_keeps_first_row() {
-    let rows: Vec<Line<'static>> = (0..5).map(|i| Line::from(format!("row {i}"))).collect();
-    let folded = fold_rows(rows.clone(), 2, false, WIDTH);
-    assert_eq!(folded.len(), 2);
-    assert_eq!(folded[0].to_string(), "row 0");
-    assert!(folded[1].to_string().contains("4 lines hidden"));
+    let lines: Vec<String> = (0..5).map(|i| format!("echo row-{i}")).collect();
+    let a = card(&lines.join("\n"), false, 0);
+    let rows = view(&a, WIDTH, 2);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, RowRole::Plain);
+    assert_eq!(rows[1].0, RowRole::ApprovalToggle);
+    assert!(rows[1].1.to_string().contains("4 more lines"));
 }
 
-/// A budget of one row can hold the marker only, which still tells the user
-/// how much the card did not show.
+/// A budget of one row can hold the toggle row only, which still tells the
+/// user how much the card did not show.
 #[test]
 fn test_fold_single_row_marker() {
-    let rows: Vec<Line<'static>> = (0..5).map(|i| Line::from(format!("row {i}"))).collect();
-    let folded = fold_rows(rows, 1, false, WIDTH);
-    assert_eq!(folded.len(), 1);
-    assert!(folded[0].to_string().contains("5 lines hidden"));
+    let lines: Vec<String> = (0..5).map(|i| format!("echo row-{i}")).collect();
+    let a = card(&lines.join("\n"), false, 0);
+    let rows = view(&a, WIDTH, 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, RowRole::ApprovalToggle);
+    assert!(rows[0].1.to_string().contains("5 more lines"));
 }
 
-/// A block that fits its budget is drawn whole.
+/// A block that fits its budget is drawn whole with no toggle row.
 #[test]
 fn test_fold_keeps_fitting_rows() {
-    let rows: Vec<Line<'static>> = (0..4).map(|i| Line::from(format!("row {i}"))).collect();
-    assert_eq!(fold_rows(rows.clone(), 12, false, WIDTH), rows);
-    assert_eq!(fold_rows(rows, 4, false, WIDTH).len(), 4);
+    let lines: Vec<String> = (0..4).map(|i| format!("echo row-{i}")).collect();
+    let a = card(&lines.join("\n"), false, 0);
+    assert_eq!(view(&a, WIDTH, 12).len(), 4);
+    assert!(
+        view(&a, WIDTH, 12)
+            .iter()
+            .all(|(role, _)| *role == RowRole::Plain)
+    );
+    assert_eq!(view(&a, WIDTH, 4).len(), 4);
+    assert_eq!(height(&a, WIDTH, 12), 4);
 }
 
-/// The marker row carries the key that moves the released rows in or out,
-/// naming the direction the next press takes.
+/// Expanding a block that outgrows its window shows the window from the
+/// clamped offset and ends on a toggle row reporting the visible span.
 #[test]
-fn test_fold_marker_offers_key() {
-    let rows: Vec<Line<'static>> = (0..40).map(|i| Line::from(format!("row {i}"))).collect();
-    let marker = fold_rows(rows.clone(), 12, false, WIDTH)[5].to_string();
-    assert!(marker.contains("Ctrl+O expand"), "{marker}");
-    let expanded = fold_rows(rows, 12, true, WIDTH)[5].to_string();
-    assert!(expanded.contains("29 lines hidden"), "{expanded}");
-    assert!(expanded.contains("Ctrl+O collapse"), "{expanded}");
+fn test_expanded_window_scrolls() {
+    let lines: Vec<String> = (0..20).map(|i| format!("echo item-{i}")).collect();
+    let a = card(&lines.join("\n"), true, 0);
+    let first = view(&a, WIDTH, 6);
+    assert_eq!(first.len(), 6);
+    assert!(first[0].1.to_string().contains("echo item-0"));
+    let toggle = &first[5];
+    assert_eq!(toggle.0, RowRole::ApprovalToggle);
+    let text = toggle.1.to_string();
+    assert!(text.contains("show less"), "{text}");
+    assert!(text.contains("1\u{2013}5 of 20"), "{text}");
+    assert!(text.contains("PgUp/PgDn scroll"), "{text}");
+
+    let scrolled = view(&card(&lines.join("\n"), true, 3), WIDTH, 6);
+    assert!(scrolled[0].1.to_string().contains("echo item-3"));
+    assert!(scrolled[5].1.to_string().contains("4\u{2013}8 of 20"));
+
+    let clamped = view(&card(&lines.join("\n"), true, 200), WIDTH, 6);
+    assert!(clamped[0].1.to_string().contains("echo item-15"));
+    assert!(clamped[5].1.to_string().contains("16\u{2013}20 of 20"));
+    assert_eq!(height(&card(&lines.join("\n"), true, 0), WIDTH, 6), 6);
+}
+
+/// A single-row budget holds the expanded status row only: it still says the
+/// block has rows, without advertising a page key that cannot move here.
+#[test]
+fn test_expanded_single_row_status() {
+    let lines: Vec<String> = (0..5).map(|i| format!("echo row-{i}")).collect();
+    let a = card(&lines.join("\n"), true, 0);
+    let rows = view(&a, WIDTH, 1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, RowRole::ApprovalToggle);
+    let text = rows[0].1.to_string();
+    assert!(text.contains("show less"), "{text}");
+    assert!(text.contains("0 of 5"), "{text}");
+    assert!(!text.contains("PgUp/PgDn scroll"), "{text}");
+    assert_eq!(height(&a, WIDTH, 1), 1);
+}
+
+/// An expanded block that fits the window is drawn whole with a show-less
+/// toggle row at its end.
+#[test]
+fn test_expanded_fitting_shows_less() {
+    let lines: Vec<String> = (0..4).map(|i| format!("echo row-{i}")).collect();
+    let a = card(&lines.join("\n"), true, 0);
+    let rows = view(&a, WIDTH, 12);
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[4].0, RowRole::ApprovalToggle);
+    assert!(rows[4].1.to_string().contains("show less"));
+    assert!(!rows[4].1.to_string().contains("of"));
 }
 
 /// The cap is the fixed maximum on a tall terminal and a third of its height

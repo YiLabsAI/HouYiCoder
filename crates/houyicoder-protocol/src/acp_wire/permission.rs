@@ -11,6 +11,35 @@ use super::Meta;
 use crate::frontend::run::ApprovalScope;
 use crate::frontend::session_update::ToolCallUpdate;
 
+/// The label of the option that approves this one call.
+pub const APPROVAL_YES_LABEL: &str = "Yes";
+
+/// The label of the option that refuses this one call.
+pub const APPROVAL_NO_LABEL: &str = "No";
+
+/// The lifetime suffix a remember label carries for the given scope. A
+/// once scope installs nothing durable, so it has no suffix. The table lives
+/// here so the label and the card's clipping tail read the same words.
+pub fn remember_lifetime_suffix(scope: ApprovalScope) -> Option<&'static str> {
+    match scope {
+        ApprovalScope::Session => Some(" (this session)"),
+        ApprovalScope::Workspace => Some(" (this workspace)"),
+        ApprovalScope::Once => None,
+    }
+}
+
+/// The label of the option that approves and remembers this call, naming the
+/// target it authorizes and the lifetime the grant lasts. The lifetime suffix
+/// stays at the end so the card can keep it visible when the row clips. A
+/// once scope carries no lifetime and is not a remember grant, so it returns
+/// the plain yes label.
+pub fn format_remember_label(target: &str, scope: ApprovalScope) -> String {
+    let Some(suffix) = remember_lifetime_suffix(scope) else {
+        return APPROVAL_YES_LABEL.to_string();
+    };
+    format!("Yes, and don't ask again for {target}{suffix}")
+}
+
 /// The kind of a permission option a client may pick: allow/reject, once or
 /// always. The agent presents the set; the client picks one (or the ask is
 /// cancelled). snake_case on the wire.

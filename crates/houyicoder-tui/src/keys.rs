@@ -225,6 +225,7 @@ pub(crate) fn handle_ctrl_o(app: &mut App) {
         && let Some(card) = app.approval_mut()
     {
         card.expanded = !card.expanded;
+        card.scroll_offset = 0;
         return;
     }
     // The question card is the other surface that bounds its rows: collapsed

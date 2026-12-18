@@ -183,7 +183,10 @@ fn test_card_offers_destination() {
         .iter()
         .find(|o| o.option_id == "allow_always")
         .expect("remember option offered");
-    assert_eq!(always.name, "curl https://api.github.com * (this session)");
+    assert_eq!(
+        always.name,
+        "Yes, and don't ask again for curl https://api.github.com (this session)"
+    );
     assert_eq!(always.scope, Some(ApprovalScope::Session));
 
     let options = approval_options(

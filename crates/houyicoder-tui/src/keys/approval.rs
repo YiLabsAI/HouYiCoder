@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::records::APPROVAL_OPTIONS;
 use crate::records::Approval;
 use crate::state::App;
+use crate::view::approval::{ScrollDirection, scroll_args};
 use houyicoder_protocol::acp_wire::PermissionOptionKind;
 use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope};
 
@@ -86,6 +87,29 @@ pub(super) fn approval_prev(current: usize, count: usize) -> usize {
 /// single decision and re-interrupts for the next pending approval, so the
 /// next card appears automatically. This is not a reject-all flow.
 pub(super) fn handle_approval(app: &mut App, k: KeyEvent) {
+    // Page keys move the expanded argument window; they never change the
+    // selected option, which stays on Up/Down and the number keys.
+    if matches!(k.code, KeyCode::PageUp | KeyCode::PageDown) {
+        let direction = if k.code == KeyCode::PageUp {
+            ScrollDirection::Up
+        } else {
+            ScrollDirection::Down
+        };
+        let (width, slot, terminal_h) = {
+            let layout = &app.ui.frame.layout;
+            let rect = layout.approval_rect.get();
+            (
+                rect.width,
+                rect.height.max(1),
+                app.ui.frame.feedback.terminal_rows.get(),
+            )
+        };
+        if let Some(a) = app.approval_mut() {
+            a.cancel_auto_approve();
+            scroll_args(a, width, slot, terminal_h, direction);
+        }
+        return;
+    }
     let Some(a) = app.approval_mut() else {
         return;
     };

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::acpx::AcpxCapabilities;
-use crate::frontend::run::StopReason;
+use crate::frontend::run::{ApprovalScope, StopReason};
 use crate::mcp::McpConfigScope;
 use crate::mcp::McpTransportKind;
 use serde_json::Map;
@@ -160,6 +160,31 @@ fn test_permission_outcome_double_nesting() {
     assert_eq!(
         j2,
         r#"{"outcome":{"outcome":"selected","optionId":"allow_once"}}"#
+    );
+}
+
+#[test]
+fn test_remember_label_states_lifetime() {
+    assert_eq!(
+        format_remember_label("cargo test commands", ApprovalScope::Session),
+        "Yes, and don't ask again for cargo test commands (this session)"
+    );
+    assert_eq!(
+        format_remember_label("cargo test commands", ApprovalScope::Workspace),
+        "Yes, and don't ask again for cargo test commands (this workspace)"
+    );
+    assert_eq!(
+        remember_lifetime_suffix(ApprovalScope::Session),
+        Some(" (this session)")
+    );
+    assert_eq!(
+        remember_lifetime_suffix(ApprovalScope::Workspace),
+        Some(" (this workspace)")
+    );
+    assert_eq!(remember_lifetime_suffix(ApprovalScope::Once), None);
+    assert_eq!(
+        format_remember_label("cargo test commands", ApprovalScope::Once),
+        APPROVAL_YES_LABEL
     );
 }
 

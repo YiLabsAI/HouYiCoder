@@ -160,7 +160,7 @@ fn test_ctrl_o_expands_arguments() {
     session.send_str("run it");
     session.send_key(&Key::Enter);
     assert!(
-        session.wait_for_screen("lines hidden", RENDER_TIMEOUT),
+        session.wait_for_screen("more lines", RENDER_TIMEOUT),
         "a command taller than the block's cap folds behind a marker:\n{}",
         session.screen().contents()
     );

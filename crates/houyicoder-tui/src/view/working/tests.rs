@@ -68,7 +68,7 @@ fn test_approval_keeps_prior_content() {
         "user line must stay visible with approval pending:\n{out}"
     );
     assert!(
-        out.contains("Do you want to proceed?"),
+        out.contains("Run this command?"),
         "the approval card must still render in its own region:\n{out}"
     );
 }
@@ -86,7 +86,7 @@ fn test_approval_folds_focus_view() {
     app.raise_agent_approval(approval_ask("c1"), RequestId(1));
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("Do you want to proceed?"),
+        out.contains("Run this command?"),
         "the card must be on screen after the ask arrives:\n{out}"
     );
 }
@@ -102,7 +102,7 @@ fn test_approval_folds_transcript_view() {
     app.raise_agent_approval(approval_ask("c1"), RequestId(1));
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("Do you want to proceed?"),
+        out.contains("Run this command?"),
         "the card must be on screen after the ask arrives:\n{out}"
     );
 }
@@ -119,7 +119,7 @@ fn test_approval_returns_to_working() {
         app.raise_agent_approval(approval_ask("c1"), RequestId(1));
         let out = render_text(&app, 80, 24);
         assert!(
-            out.contains("Do you want to proceed?"),
+            out.contains("Run this command?"),
             "the card must be on screen after the ask arrives:\n{out}"
         );
     }

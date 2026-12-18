@@ -15,6 +15,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
 };
 
+use self::panes::RowRoleSource;
 use super::approval::{
     card_height as approval_card_height, draw as approval_draw, essential_rows as approval_floor,
 };
@@ -115,7 +116,7 @@ fn draw_working(f: &mut Frame, app: &App) {
     }
     if let Some(i) = layout.slots.approval {
         approval_draw(f, app, outer[i]);
-        panes::stash_approval_rows(f, outer[i], app);
+        panes::publish_approval_rows(f, outer[i], app, RowRoleSource::Recorded);
     }
     if let Some(i) = layout.slots.ask {
         super::ask_question::draw(f, app, outer[i]);
@@ -123,7 +124,7 @@ fn draw_working(f: &mut Frame, app: &App) {
         // publishes its rows and rect like the approval card beside it.
         // Without this the selection router has no rect to hit and every
         // press falls through.
-        panes::stash_approval_rows(f, outer[i], app);
+        panes::publish_approval_rows(f, outer[i], app, RowRoleSource::Plain);
     }
     // The @ skill picker and the / palette share the overlay slot —
     // mutually exclusive (can't have both open). The picker is inline

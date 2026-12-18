@@ -60,10 +60,30 @@ pub(super) fn stash_pane_rows(f: &mut Frame, inner: Rect, app: &App) {
     }
 }
 
-/// Stash the rendered approval card rows + rect for the selection path.
-pub(super) fn stash_approval_rows(f: &mut Frame, area: Rect, app: &App) {
+/// Which role each published row carries after the card has drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowRoleSource {
+    /// Keep the role the card renderer recorded for each row this frame.
+    Recorded,
+    /// Every row is a plain row, used by cards that draw their own text only.
+    Plain,
+}
+
+/// Publish the rendered approval card rows and rect for the selection path.
+/// A recorded row keeps the role the card renderer assigned for each row this
+/// frame; a plain row discards the recorded roles and marks every row plain.
+pub(super) fn publish_approval_rows(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    role_source: RowRoleSource,
+) {
     app.ui.frame.layout.approval_rect.set(area);
     let mut rows = app.ui.frame.layout.last_approval_rows.borrow_mut();
+    let recorded: Vec<RowRole> = match role_source {
+        RowRoleSource::Recorded => rows.iter().map(|(role, _)| *role).collect(),
+        RowRoleSource::Plain => Vec::new(),
+    };
     rows.clear();
     if area.width == 0 || area.height == 0 {
         return;
@@ -78,20 +98,8 @@ pub(super) fn stash_approval_rows(f: &mut Frame, area: Rect, app: &App) {
                 row.push_str(cell.symbol());
             }
         }
-        // The argument-block fold hint ("… (N lines hidden — Ctrl+O to
-        // expand) …") is the one row a clean click toggles, so it carries the
-        // approval toggle role the click router reads. Every other row stays
-        // plain, so a drag still selects and copies the card text.
-        let trimmed_row = row.trim_end();
-        let role = if trimmed_row.contains("lines hidden")
-            || trimmed_row.contains("Ctrl+O expand")
-            || trimmed_row.contains("Ctrl+O collapse")
-        {
-            RowRole::ApprovalToggle
-        } else {
-            RowRole::Plain
-        };
-        rows.push((role, trimmed_row.to_string()));
+        let role = recorded.get(ry as usize).copied().unwrap_or(RowRole::Plain);
+        rows.push((role, row.trim_end().to_string()));
     }
 }
 

@@ -4,19 +4,25 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::run::{ApprovalScope, DelegationSource};
+use ratatui::buffer::Buffer;
+use ratatui::style::Color;
 
 use std::time::{Duration, Instant};
 
 use super::args::{diff_preview, entitlement_detail};
 use super::cap_first;
+use super::tool_question;
 use crate::composition;
 use crate::keys::handle_working;
 use crate::pending_prompt::PendingPrompt;
 use crate::records::Approval;
 use crate::state::{App, Screen};
-use crate::test_harness::render_text;
+use crate::test_harness::{dump_buffer, render_buffer, render_text};
 use crate::view::navigation::{KeyLabel, key_text};
-use houyicoder_protocol::acp_wire::{PermissionOption, PermissionOptionKind};
+use houyicoder_protocol::acp_wire::{
+    APPROVAL_NO_LABEL, APPROVAL_YES_LABEL, PermissionOption, PermissionOptionKind,
+    format_remember_label,
+};
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
 use houyicoder_protocol::frontend::permission::{AskSource, RiskTier};
@@ -134,10 +140,10 @@ fn test_render_separator_and_question() {
     let out = render_text(&app, 80, 24);
     // Thin separator line present.
     assert!(out.contains('─'), "separator line missing:\n{out}");
-    // Proceed question present.
+    // The tool's own question is present.
     assert!(
-        out.contains("Do you want to proceed?"),
-        "proceed question missing:\n{out}"
+        out.contains("Run this command?"),
+        "question missing:\n{out}"
     );
     // Numbered Yes/Yes-don't-ask/No options present (aligned order).
     assert!(out.contains("1. Yes"), "Yes option missing:\n{out}");
@@ -251,8 +257,12 @@ fn test_renders_gate_reason_detail() {
     ));
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("Detection: rm needs confirmation"),
-        "source label + reason detail must render: {out}"
+        out.contains("rm needs confirmation"),
+        "reason detail must render: {out}"
+    );
+    assert!(
+        !out.contains("Detection:"),
+        "the internal detection stage name must not print: {out}"
     );
     assert!(
         !out.contains("agent wants to run this tool"),
@@ -409,7 +419,7 @@ fn test_read_card_compact() {
             .expect("reason"),
         lines
             .iter()
-            .position(|line| line.contains("Do you want to proceed?"))
+            .position(|line| line.contains("Read this file?"))
             .expect("question"),
         lines
             .iter()
@@ -500,10 +510,7 @@ fn test_long_command_wraps() {
         out.contains("command-end"),
         "command tail must remain: {out}"
     );
-    assert!(
-        out.contains("Do you want to proceed?"),
-        "question missing: {out}"
-    );
+    assert!(out.contains("Run this command?"), "question missing: {out}");
     assert!(out.contains("1. Yes"), "options missing: {out}");
     assert!(
         app.ui.frame.layout.approval_rect.get().height > 8,
@@ -689,25 +696,25 @@ fn test_entitlement_detail_multibyte_safe() {
 mod cursor_priority;
 
 /// Build the wire option set the server sends for a scoped network ask.
-fn scoped_options(label: &str) -> Vec<PermissionOption> {
+fn scoped_options(target: &str) -> Vec<PermissionOption> {
     vec![
         PermissionOption {
             option_id: "allow_once".into(),
-            name: "Allow once".into(),
+            name: APPROVAL_YES_LABEL.into(),
             kind: PermissionOptionKind::AllowOnce,
             scope: None,
             meta: None,
         },
         PermissionOption {
             option_id: "allow_always".into(),
-            name: label.into(),
+            name: format_remember_label(target, ApprovalScope::Session),
             kind: PermissionOptionKind::AllowAlways,
             scope: Some(ApprovalScope::Session),
             meta: None,
         },
         PermissionOption {
             option_id: "reject_once".into(),
-            name: "Reject once".into(),
+            name: APPROVAL_NO_LABEL.into(),
             kind: PermissionOptionKind::RejectOnce,
             scope: None,
             meta: None,
@@ -734,13 +741,13 @@ fn test_card_names_destination() {
             source: Some(AskSource::Detection),
             selected: 2,
             call_id: String::new(),
-            options: scoped_options("curl https://api.github.com *"),
+            options: scoped_options("curl https://api.github.com"),
             ..Default::default()
         },
     ));
     let out = render_text(&app, 100, 24);
     assert!(
-        out.contains("2. Yes, and don't ask again for curl https://api.github.com *"),
+        out.contains("2. Yes, and don't ask again for curl https://api.github.com (this session)"),
         "remember option must name the destination:\n{out}"
     );
     assert!(
@@ -775,7 +782,7 @@ fn test_narrow_label_ellipsis() {
         .find(|line| line.contains("2. Yes"))
         .expect("remember option row");
     assert!(
-        row.ends_with(detect_glyph_set().ellipsis()),
+        row.contains(detect_glyph_set().ellipsis()),
         "clipped row must say it continues: {row:?}"
     );
     assert!(row.chars().count() <= 40, "row must fit the card: {row:?}");
@@ -833,14 +840,14 @@ fn test_no_destination_hides_remember() {
             options: vec![
                 PermissionOption {
                     option_id: "allow_once".into(),
-                    name: "Allow once".into(),
+                    name: APPROVAL_YES_LABEL.into(),
                     kind: PermissionOptionKind::AllowOnce,
                     scope: None,
                     meta: None,
                 },
                 PermissionOption {
                     option_id: "reject_once".into(),
-                    name: "Reject once".into(),
+                    name: APPROVAL_NO_LABEL.into(),
                     kind: PermissionOptionKind::RejectOnce,
                     scope: None,
                     meta: None,
@@ -944,11 +951,11 @@ fn test_long_command_keeps_question() {
         let out = render_text(&app, width, height);
         assert!(out.contains("echo step-1"), "{height}: {out}");
         assert!(out.contains("echo step-40"), "{height}: {out}");
-        assert!(out.contains("lines hidden"), "{height}: {out}");
+        assert!(out.contains("more lines"), "{height}: {out}");
         assert!(!out.contains("echo step-20"), "{height}: {out}");
-        assert!(out.contains("Do you want to proceed?"), "{height}: {out}");
+        assert!(out.contains("Run this command?"), "{height}: {out}");
         assert!(out.contains("1. Yes"), "{height}: {out}");
-        assert!(out.contains("Ctrl+O expand"), "{height}: {out}");
+        assert!(!out.contains("Ctrl+O"), "{height}: {out}");
     }
 }
 
@@ -974,20 +981,20 @@ fn test_expanded_card_shows_middle() {
     ));
     let collapsed = render_text(&app, 100, 40);
     assert!(!collapsed.contains("echo step-10"), "{collapsed}");
-    assert!(collapsed.contains("lines hidden"), "{collapsed}");
-    assert!(collapsed.contains("Ctrl+O expand"), "{collapsed}");
+    assert!(collapsed.contains("more lines"), "{collapsed}");
 
     let toggle = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
     handle_working(&mut app, toggle);
     let expanded = render_text(&app, 100, 40);
     assert!(expanded.contains("echo step-10"), "{expanded}");
-    assert!(!expanded.contains("lines hidden"), "{expanded}");
-    assert!(expanded.contains("Do you want to proceed?"), "{expanded}");
+    assert!(!expanded.contains("more lines"), "{expanded}");
+    assert!(expanded.contains("show less"), "{expanded}");
+    assert!(expanded.contains("Run this command?"), "{expanded}");
 
     handle_working(&mut app, toggle);
     let again = render_text(&app, 100, 40);
     assert!(!again.contains("echo step-10"), "{again}");
-    assert!(again.contains("Ctrl+O expand"), "{again}");
+    assert!(again.contains("more lines"), "{again}");
 }
 
 /// A short terminal with a multi-line input under the card gives the argument
@@ -1017,7 +1024,7 @@ fn test_card_fits_short_terminal() {
     ));
     for height in [14u16, 12] {
         let out = render_text(&app, 60, height);
-        assert!(out.contains("Do you want to proceed?"), "{height}: {out}");
+        assert!(out.contains("Run this command?"), "{height}: {out}");
         assert!(out.contains("1. Yes"), "{height}: {out}");
         assert!(
             out.contains("2. Yes, and don't ask again"),
@@ -1062,7 +1069,7 @@ fn test_short_card_options() {
         },
     ));
     let out = render_text(&app, 60, 12);
-    assert!(out.contains("Do you want to proceed?"), "{out}");
+    assert!(out.contains("Run this command?"), "{out}");
     assert!(out.contains("1. Yes"), "{out}");
     assert!(out.contains("2. Yes, and don't ask again"), "{out}");
     assert!(out.contains("3. No"), "{out}");
@@ -1083,7 +1090,7 @@ fn test_short_card_options() {
 fn test_tight_slot_keeps_options() {
     let app = app_with_draft_card(0);
     let out = render_text(&app, 60, 9);
-    assert!(out.contains("Do you want to proceed?"), "{out}");
+    assert!(out.contains("Run this command?"), "{out}");
     assert!(out.contains("1. Yes"), "{out}");
     assert!(out.contains("2. Yes, and don't ask again"), "{out}");
     assert!(out.contains("3. No"), "{out}");
@@ -1222,7 +1229,7 @@ fn test_two_option_countdown() {
         "the Yes option names the countdown: {out}"
     );
     assert!(
-        out.contains("auto-approving in"),
+        out.contains("Auto-approves in"),
         "and the card says what is about to happen: {out}"
     );
     assert!(
@@ -1321,10 +1328,10 @@ fn test_rearm_same_delay_paints() {
     );
 }
 
-/// A card that can never auto-approve names that on the option. The absence
-/// of a countdown is the decision being the user's, and a bare Yes reads as a
-/// timer that has not started — which is exactly how the countdown gets
-/// reported as broken.
+/// A card that can never auto-approve marks the question as needing a human
+/// verdict. The absence of a countdown is the decision being the user's, and a
+/// bare Yes reads as a timer that has not started — which is exactly how the
+/// countdown gets reported as broken.
 #[test]
 fn test_manual_card_names_review() {
     let mut app = composition::app();
@@ -1343,17 +1350,21 @@ fn test_manual_card_names_review() {
         },
     ));
     let out = render_text(&app, 100, 30);
+    let question = out
+        .lines()
+        .find(|l| l.contains("Run this command?"))
+        .unwrap_or_else(|| panic!("no question row:\n{out}"));
+    assert!(
+        question.contains("Requires your approval"),
+        "the question says the decision is the user's: {question:?}"
+    );
     let yes = out
         .lines()
-        .find(|l| l.contains("Yes"))
+        .find(|l| l.contains("1. Yes"))
         .unwrap_or_else(|| panic!("no Yes option:\n{out}"));
     assert!(
-        yes.contains("manual approval required"),
-        "the option says the decision is the user's: {yes:?}"
-    );
-    assert!(
-        !yes.contains("auto in"),
-        "and promises no countdown: {yes:?}"
+        !yes.contains("auto in") && !yes.contains("manual"),
+        "the Yes option stays clean and promises no countdown: {yes:?}"
     );
 }
 
@@ -1396,4 +1407,195 @@ fn test_eligible_card_stays_plain() {
         !yes.contains("manual approval"),
         "and claims no manual review: {yes:?}"
     );
+    assert!(
+        !out.contains("Requires your approval"),
+        "an eligible card carries no manual-review badge: {out}"
+    );
+}
+
+/// Expanding a long command on a short terminal never moves the input caret:
+/// the card stays within its slot and keeps the question and every option
+/// visible while the argument block takes only the room left over.
+#[test]
+fn test_expanded_card_keeps_caret() {
+    for (width, height) in [(60u16, 12u16), (60, 24)] {
+        let mut app = app_with_draft_card(0);
+        let collapsed = render_buffer(&app, width, height);
+        let collapsed_text = dump_buffer(&collapsed);
+        let caret_row = collapsed_text
+            .lines()
+            .position(|line| line.contains("third line"))
+            .unwrap_or_else(|| panic!("no draft row collapsed at {height}: {collapsed_text}"));
+        app.approval_mut().expect("card").expanded = true;
+        let expanded = render_buffer(&app, width, height);
+        let expanded_text = dump_buffer(&expanded);
+        let expanded_row = expanded_text
+            .lines()
+            .position(|line| line.contains("third line"))
+            .unwrap_or_else(|| panic!("no draft row expanded at {height}: {expanded_text}"));
+        assert_eq!(
+            expanded_row, caret_row,
+            "the caret row never moves when the card expands at {height}: {expanded_text}"
+        );
+        let expanded_rect = app.ui.frame.layout.approval_rect.get();
+        assert!(
+            expanded_rect.height <= height && expanded_rect.bottom() <= height,
+            "the expanded card stays inside the screen: {expanded_rect:?}"
+        );
+        assert!(
+            expanded_rect.bottom() <= expanded_row as u16,
+            "the expanded card ends above the caret row: {expanded_rect:?} row {expanded_row}"
+        );
+        assert!(
+            expanded_text.contains("Run this command?"),
+            "{height}: {expanded_text}"
+        );
+        assert!(
+            expanded_text.contains("1. Yes"),
+            "{height}: {expanded_text}"
+        );
+        assert!(
+            expanded_text.contains("2. Yes, and don't ask again"),
+            "{height}: {expanded_text}"
+        );
+        assert!(expanded_text.contains("3. No"), "{height}: {expanded_text}");
+        if height >= 24 {
+            assert!(
+                expanded_text.contains("show less") && !expanded_text.contains("more lines"),
+                "the expanded block names its show-less toggle at {height}: {expanded_text}"
+            );
+        }
+    }
+}
+
+/// The manual-review badge is yellow in the rendered cells, and an entitlement
+/// ask, which can never auto-approve, carries the same badge on its question.
+#[test]
+fn test_manual_badge_style() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    app.sessions.current.prompt = Some(PendingPrompt::approval_card(
+        RequestId(0),
+        Approval {
+            tool: "bash".into(),
+            args: r#"{"command":"rm -rf /tmp/scratch"}"#.into(),
+            reason: "test".into(),
+            selected: 0,
+            call_id: String::new(),
+            options: Vec::new(),
+            ..Default::default()
+        },
+    ));
+    let buf = render_buffer(&app, 90, 24);
+    assert_eq!(
+        cell_fg_at_text(&buf, "Requires your approval"),
+        Some(Color::Yellow),
+        "the manual-review badge is yellow: {}",
+        dump_buffer(&buf)
+    );
+
+    let mut entitled = composition::app();
+    entitled.ui.navigation.screen = Screen::Working;
+    entitled.sessions.current.prompt = Some(PendingPrompt::approval_card(
+        RequestId(0),
+        Approval {
+            tool: ENTITLEMENT_TOOL.into(),
+            args: serde_json::to_string(&json!({
+                "skill": "probe",
+                "services": ["com.apple.x"],
+            }))
+            .unwrap(),
+            reason: "needs a service".into(),
+            selected: 0,
+            call_id: String::new(),
+            options: Vec::new(),
+            ..Default::default()
+        },
+    ));
+    let buf = render_buffer(&entitled, 90, 24);
+    let text = dump_buffer(&buf);
+    assert!(
+        text.contains("Always authorize this service for probe?"),
+        "{text}"
+    );
+    assert_eq!(
+        cell_fg_at_text(&buf, "Requires your approval"),
+        Some(Color::Yellow),
+        "the entitlement card carries the same badge: {text}"
+    );
+}
+
+/// Each tool names its own question so the card says what the user is
+/// approving; everything else asks the command question.
+#[test]
+fn test_tool_question_per_tool() {
+    assert_eq!(tool_question("read"), "Read this file?");
+    assert_eq!(tool_question("write"), "Write this file?");
+    assert_eq!(tool_question("edit"), "Edit this file?");
+    assert_eq!(tool_question("multiedit"), "Edit this file?");
+    assert_eq!(tool_question("bash"), "Run this command?");
+    assert_eq!(tool_question("unknown"), "Run this command?");
+}
+
+/// A server that sent no options still gets a fallback remember label shaped
+/// like the server's own wording for a skill and a plain command.
+#[test]
+fn test_fallback_remember_label() {
+    let mut skill = composition::app();
+    skill.ui.navigation.screen = Screen::Working;
+    skill.sessions.current.prompt = Some(PendingPrompt::approval_card(
+        RequestId(0),
+        Approval {
+            tool: "skill".into(),
+            args: serde_json::to_string(&json!({ "skill": "probe" })).unwrap(),
+            reason: "test".into(),
+            selected: 0,
+            call_id: String::new(),
+            options: Vec::new(),
+            ..Default::default()
+        },
+    ));
+    let out = render_text(&skill, 90, 24);
+    assert!(
+        out.contains("Yes, and don't ask again for skill probe (this workspace)"),
+        "{out}"
+    );
+
+    let mut shell = composition::app();
+    shell.ui.navigation.screen = Screen::Working;
+    shell.sessions.current.prompt = Some(PendingPrompt::approval_card(
+        RequestId(0),
+        Approval {
+            tool: "bash".into(),
+            args: serde_json::to_string(&json!({
+                "command": "CACERT=/opt/ca.pem curl https://example.test"
+            }))
+            .unwrap(),
+            reason: "test".into(),
+            selected: 0,
+            call_id: String::new(),
+            options: Vec::new(),
+            ..Default::default()
+        },
+    ));
+    let out = render_text(&shell, 90, 24);
+    assert!(
+        out.contains("Yes, and don't ask again for curl commands (this workspace)"),
+        "{out}"
+    );
+}
+
+fn cell_fg_at_text(buf: &Buffer, needle: &str) -> Option<Color> {
+    let area = buf.area();
+    for y in 0..area.height {
+        let mut row = String::new();
+        for x in 0..area.width {
+            row.push_str(buf.cell((x, y)).expect("cell").symbol());
+        }
+        if let Some(byte) = row.find(needle) {
+            let column = row[..byte].chars().count() as u16;
+            return buf.cell((column, y)).and_then(|cell| cell.style().fg);
+        }
+    }
+    None
 }

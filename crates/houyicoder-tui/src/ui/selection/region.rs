@@ -583,31 +583,20 @@ impl Region for ApprovalSelection<'_> {
         self.view.selections.approval.is_dragging
     }
     fn handle_up(&mut self) -> RegionIntent {
-        // A clean click on the fold hint (or on the expanded header/argument
-        // block) toggles the card; a drag releases so the dragged text is
-        // still copied.
+        // A clean click on a row the renderer marked as a toggle (the argument
+        // block's toggle row, or any row of the expanded argument block above
+        // the question) toggles the card; a drag releases so the dragged text
+        // is still copied.
         let sel = &self.view.selections.approval;
         let clean = !sel.drag_moved && sel.is_click_only() && sel.span_origin.is_none();
         if clean && let Some((x, y)) = sel.cursor {
             let layout = &self.view.frame.layout;
             let (_, ri) = pane_mouse_to_content(layout.approval_rect.get(), x, y);
-            let rows = layout.last_approval_rows.borrow();
-            let card_expanded = rows
-                .iter()
-                .any(|(r, s)| *r == RowRole::ApprovalToggle && s.contains("Ctrl+O collapse"));
-            let question_ri = rows
-                .iter()
-                .position(|(_, s)| {
-                    s.contains("Do you want to proceed?") || s.contains("Always authorize")
-                })
-                .unwrap_or(rows.len());
-            let is_fold = rows
+            let is_fold = layout
+                .last_approval_rows
+                .borrow()
                 .get(ri)
-                .map(|(r, _)| {
-                    *r == RowRole::ApprovalToggle || (card_expanded && ri > 0 && ri < question_ri)
-                })
-                .unwrap_or(false);
-            drop(rows);
+                .is_some_and(|(role, _)| *role == RowRole::ApprovalToggle);
             if is_fold {
                 return RegionIntent::ToggleApprovalExpand;
             }

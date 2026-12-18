@@ -1437,7 +1437,7 @@ fn test_click_approval_hint_toggles() {
         .last_approval_rows
         .borrow()
         .iter()
-        .position(|(_, t)| t.contains("lines hidden"))
+        .position(|(_, t)| t.contains("more lines"))
         .expect("approval fold hint rendered");
     let y = arect.y + ri as u16;
     let x = arect.x;
@@ -1455,7 +1455,7 @@ fn test_click_approval_hint_toggles() {
     // layout rather than the stale pre-expansion rows.
     let expanded_out = render_text(&app, 100, 40);
     assert!(
-        expanded_out.contains("Ctrl+O collapse"),
+        expanded_out.contains("show less"),
         "expanded card shows collapse hint: {expanded_out}"
     );
     // A second clean click at the same spot closes it.
@@ -1488,5 +1488,83 @@ fn test_click_approval_hint_toggles() {
     assert!(
         !captured.lock().unwrap().is_empty(),
         "a drag copies the selected card text"
+    );
+}
+
+/// The wheel over the expanded approval card moves its argument window and
+/// leaves the option cursor alone.
+#[test]
+fn test_wheel_scrolls_approval_args() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    let command: Vec<String> = (0..60).map(|i| format!("echo item-{i}")).collect();
+    app.sessions.current.prompt = Some(PendingPrompt::approval_card(
+        RequestId(0),
+        Approval {
+            tool: "bash".into(),
+            args: serde_json::to_string(&serde_json::json!({ "command": command.join("\n") }))
+                .unwrap(),
+            reason: "test".into(),
+            selected: 0,
+            expanded: true,
+            call_id: "c1".into(),
+            options: Vec::new(),
+            ..Default::default()
+        },
+    ));
+    let initial = render_text(&app, 100, 40);
+    assert!(initial.contains("echo item-0"), "{initial}");
+    assert!(initial.contains("PgUp/PgDn scroll"), "{initial}");
+    let arect = app.ui.frame.layout.approval_rect.get();
+    let x = arect.x + 2;
+    let y = arect.y + 1;
+    handle_mouse(&mut app, mouse(MouseEventKind::ScrollDown, x, y));
+    let scrolled = app.approval().expect("approval").scroll_offset;
+    assert!(scrolled > 0, "the wheel moves the expanded argument window");
+    assert_eq!(
+        app.approval().expect("approval").selected,
+        0,
+        "the wheel never moves the option cursor"
+    );
+    let after_down = render_text(&app, 100, 40);
+    assert!(
+        after_down.contains(&format!("echo item-{scrolled}")),
+        "the rendered window starts at the new offset: {after_down}"
+    );
+    assert!(
+        !after_down.contains("echo item-0"),
+        "the rows above the window leave the card: {after_down}"
+    );
+    assert!(
+        after_down.contains(&format!("{}1. Yes", detect_glyph_set().picker_cursor())),
+        "the focused option is unchanged and still visible: {after_down}"
+    );
+    assert_ne!(after_down, initial, "the screen moved with the offset");
+    handle_mouse(&mut app, mouse(MouseEventKind::ScrollUp, x, y));
+    assert!(
+        app.approval().expect("approval").scroll_offset < scrolled,
+        "the wheel up returns toward the head of the window"
+    );
+    let before_wheel_end = app.active_scroll().top_offset();
+    for _ in 0..12 {
+        handle_mouse(&mut app, mouse(MouseEventKind::ScrollDown, x, y));
+    }
+    let end_offset = app.approval().expect("approval").scroll_offset;
+    let at_end = render_text(&app, 100, 40);
+    handle_mouse(&mut app, mouse(MouseEventKind::ScrollDown, x, y));
+    assert_eq!(
+        app.approval().expect("approval").scroll_offset,
+        end_offset,
+        "the wheel stops at the last page"
+    );
+    assert_eq!(
+        render_text(&app, 100, 40),
+        at_end,
+        "the last page stays on screen unchanged"
+    );
+    assert_eq!(
+        app.active_scroll().top_offset(),
+        before_wheel_end,
+        "a wheel at the card's end never scrolls the transcript behind it"
     );
 }

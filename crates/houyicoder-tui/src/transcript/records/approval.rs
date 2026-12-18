@@ -58,6 +58,10 @@ pub struct Approval {
     /// The verdict options the server offered (N-option). Empty when the
     /// server deferred; the card falls back to its built-in 3-option set.
     pub options: Vec<PermissionOption>,
+    /// The first argument row shown in the expanded window when the arguments
+    /// outgrow the card. Zero while collapsed; the rendered window clamps the
+    /// stored offset to the last full window when the card shrinks.
+    pub scroll_offset: u16,
     /// The instant a Level 1 auto-approve countdown expires, when one is
     /// running. None when the card is not counting down: a Level 2 ask, a
     /// cancelled countdown, or a delay of zero.
@@ -76,15 +80,22 @@ pub struct Approval {
 pub const APPROVAL_OPTIONS: usize = 3;
 
 impl Approval {
+    /// The name the server gave the option of this kind, when it offered
+    /// one. The server is the authority on the words the card shows; an empty
+    /// or missing name leaves the caller on the shared default label.
+    pub fn option_name(&self, kind: PermissionOptionKind) -> Option<&str> {
+        self.options
+            .iter()
+            .find(|option| option.kind == kind)
+            .map(|option| option.name.as_str())
+            .filter(|name| !name.is_empty())
+    }
+
     /// The scope the server attached to its remember option, when it offered
     /// one. The server is the authority on what a yes-always installs, so the
     /// card shows that text instead of deriving one from the command.
     pub fn remember_name(&self) -> Option<&str> {
-        self.options
-            .iter()
-            .find(|option| matches!(option.kind, PermissionOptionKind::AllowAlways))
-            .map(|option| option.name.as_str())
-            .filter(|name| !name.is_empty())
+        self.option_name(PermissionOptionKind::AllowAlways)
     }
 
     /// Whether the "Yes, and don't ask again" option is hidden. A safety
