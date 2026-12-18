@@ -33,8 +33,11 @@ pub(crate) struct PendingCommit {
 pub(crate) struct ModelCapability {
     /// The catalog the host last reported.
     pub(crate) catalog: ModelCatalog,
-    /// The commit with the host, held until its reply lands.
+    /// The commit with the host, held until its reply arrives.
     pub(crate) pending: Option<PendingCommit>,
+    /// The catalog request with the host, held until its reply clears it, so a
+    /// second pane opened before the answer does not ask again.
+    pub(crate) pending_catalog_request: Option<RequestId>,
 }
 
 /// The effort levels available on a model, from the host's capability report.

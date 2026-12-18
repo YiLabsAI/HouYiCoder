@@ -25,6 +25,11 @@ impl App {
         if let Some(s) = self.sessions.current.connection.as_ref() {
             match s.next_request_id() {
                 Ok(req_id) => {
+                    self.sessions
+                        .current
+                        .capabilities
+                        .model
+                        .pending_catalog_request = Some(req_id);
                     self.enqueue_refresh(ClientCommand::ModelInfoQuery { req_id });
                 }
                 Err(_) => self.note_request_id_exhausted(),
@@ -46,6 +51,11 @@ impl App {
     /// Take a fresh catalog from the host, keeping a dirty draft: the user's
     /// in-progress pick wins over a query reply that raced it.
     pub(crate) fn refresh_model_catalog(&mut self, catalog: ModelCatalog) {
+        self.sessions
+            .current
+            .capabilities
+            .model
+            .pending_catalog_request = None;
         self.sessions.current.capabilities.model.catalog = catalog;
         if !self.ui.model.dirty {
             self.reseed_model_draft();

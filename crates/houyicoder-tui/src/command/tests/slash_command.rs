@@ -14,7 +14,9 @@ use crate::state::{Pane, Screen, Stage};
 use crate::test_harness::dead_session_app;
 use crate::test_harness::install_agent_types;
 use crate::test_harness::live_app;
-use crate::test_harness::{model_caps, model_catalog, model_entry, render_text};
+use crate::test_harness::wait_for_request;
+use crate::test_harness::{live_session, model_caps, model_catalog, model_entry, render_text};
+use houyicoder_protocol::frontend::FrontendRequest;
 use houyicoder_protocol::frontend::trajectory::TrajectoryEntry;
 
 fn working() -> App {
@@ -257,6 +259,45 @@ fn test_model_opens_pane() {
     // Default sentinel row + the catalog row both render.
     assert!(out.contains("Default"), "Default row missing");
     assert!(out.contains("Fable"), "catalog row missing");
+}
+
+/// Opening the trajectory pane before any catalog reply asks the host for
+/// the catalog once, so the model column and its switch labels can use the
+/// short display names instead of shortening raw ids.
+#[test]
+fn test_trajectory_requests_model_info() {
+    let (mut app, events) = live_session();
+    assert!(
+        app.sessions
+            .current
+            .capabilities
+            .model
+            .catalog
+            .entries
+            .is_empty(),
+        "the fixture starts with no catalog"
+    );
+    app.run_command(SlashCommand::Trajectory);
+    assert_eq!(app.ui.navigation.pane, Pane::Trajectory);
+    let req = wait_for_request(&events, |p| matches!(p, FrontendRequest::ModelInfo));
+    assert_eq!(req.req_id.0, 0, "first request on a fresh session");
+}
+
+/// Opening the trajectory pane while a catalog query is already in flight
+/// sends no second query; the next unrelated request takes the next id.
+#[test]
+fn test_trajectory_reuses_pending_catalog() {
+    let (mut app, events) = live_session();
+    app.run_command(SlashCommand::Model);
+    let first = wait_for_request(&events, |p| matches!(p, FrontendRequest::ModelInfo));
+    assert_eq!(first.req_id.0, 0);
+    app.run_command(SlashCommand::Trajectory);
+    app.run_command(SlashCommand::Tools);
+    let tools = wait_for_request(&events, |p| matches!(p, FrontendRequest::ToolList));
+    assert_eq!(
+        tools.req_id.0, 1,
+        "no duplicate catalog query took the next request id"
+    );
 }
 
 /// The Default row's chain seed clamps against the resolved default's own

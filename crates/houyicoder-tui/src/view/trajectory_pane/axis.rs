@@ -5,6 +5,8 @@
 //! Bars are drawn in eighth-block resolution so a short call and a long one
 //! stay distinguishable.
 
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+
 use super::*;
 
 /// The longest idle gap the axis keeps. A turn can sit on a permission prompt
@@ -99,26 +101,26 @@ pub(crate) fn positioned_bar(
     if width == 0 {
         return String::new();
     }
+    let glyphs = detect_glyph_set();
     if axis.total() == 0 {
         // A turn of instants only: there is no span to scale, so each mark
         // sits at the axis start instead of the axis going blank.
         if dur_ms > 0 {
             return " ".repeat(width);
         }
-        let mut s = String::from("·");
+        let mut s = String::from(glyphs.timeline_instant());
         while s.chars().count() < width {
             s.push(' ');
         }
         return s;
     }
-    const EIGHTHS: [char; 8] = ['▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
     let total = axis.total();
     let start = axis.map(start_ms);
     let start_col = ((start as f64 / total as f64) * width as f64).round() as usize;
     let start_col = start_col.min(width - 1);
     if dur_ms == 0 {
         let mut s = " ".repeat(start_col);
-        s.push('·');
+        s.push(glyphs.timeline_instant());
         while s.chars().count() < width {
             s.push(' ');
         }
@@ -132,10 +134,10 @@ pub(crate) fn positioned_bar(
     let fraction = span_eighths % 8;
     let mut s = " ".repeat(start_col);
     if full > 0 {
-        s.push_str(&"█".repeat(full));
+        s.push_str(&glyphs.timeline_bar_full().to_string().repeat(full));
     }
     if fraction > 0 {
-        s.push(EIGHTHS[fraction - 1]);
+        s.push(glyphs.timeline_bar_partial(fraction));
     }
     while s.chars().count() < width {
         s.push(' ');

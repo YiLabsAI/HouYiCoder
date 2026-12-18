@@ -6,6 +6,13 @@
 
 use super::*;
 
+pub(super) mod layout;
+
+use self::layout::{
+    ColumnPlan, ModelNames, TurnLayout, TurnLayoutIdentity, TurnLayoutKey, compact_record_row,
+    record_row,
+};
+
 /// What the pane knows about the turn its drill is on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum TrajectoryDetailState {
@@ -41,27 +48,11 @@ pub struct TrajectoryDetailView {
     pub truncated: bool,
 }
 use super::drill_stack::push_breadcrumbs;
-use super::filter::{
-    TurnFacts, filter_status_line, jump_target_label, overview_line, visible_indices,
-};
+use super::filter::{TurnFacts, filter_status_line, jump_target_label, overview_line};
 use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
-
-/// The colour of a row's summary: an issue row reads in its outcome's colour,
-/// the same colour as the filter label that counts it, so the label and the
-/// rows it selects match at a glance.
-fn summary_color(outcome: RecordOutcome) -> Color {
-    match outcome {
-        RecordOutcome::Failed | RecordOutcome::Blocked | RecordOutcome::Refused => {
-            outcome_color(outcome)
-        }
-        RecordOutcome::Ok
-        | RecordOutcome::Pending
-        | RecordOutcome::Unknown
-        | RecordOutcome::Stopped => Color::White,
-    }
-}
+use std::ops::Range;
 
 /// The colour a record's outcome is drawn in.
 pub(super) fn outcome_color(outcome: RecordOutcome) -> Color {
@@ -117,47 +108,58 @@ pub(super) fn draw_turn_detail(
     header.push(blank());
 
     let ready = matches!(detail.state, TrajectoryDetailState::Ready);
-    let compact = (area.width as usize) < TIMELINE_MIN_W;
-    let (kind_w, dur_w) = timeline_column_widths(&detail.records);
-    let prefix_w = 2 + kind_w + 1 + TIMELINE_NAME_W;
-    let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W + TIMELINE_MARK_W;
-    let remaining = (area.width as usize).saturating_sub(prefix_w + suffix_w);
-    let wanted = (remaining / 4).clamp(16, TIMELINE_BAR_MAX_W);
-    let ceiling = remaining.saturating_sub(TIMELINE_SUMMARY_MIN_W).max(8);
-    let bar_area = wanted.min(ceiling);
-    let summary_w = remaining.saturating_sub(bar_area);
-
     if detail.truncated {
         header.push(line(vec![sp(
             truncate_width("  … some records could not be loaded", area.width as usize),
             Color::Yellow,
         )]));
     }
-    let facts = TurnFacts::of(&detail.records);
-    let (show_nav, visible, clamped, viewport) = push_nav_and_ruler(
+    let names = ModelNames::new(&app.sessions.current.capabilities.model);
+    let identity = TurnLayoutIdentity::new(&turn.key, &detail.records, area.width, &names);
+    let known_compact = app.ui.trajectory.cached_compact(&identity);
+    let plan = if known_compact.is_none() {
+        Some(ColumnPlan::of(&detail.records, &names, area.width as usize))
+    } else {
+        None
+    };
+    let compact = known_compact.unwrap_or_else(|| plan.expect("plan computed on a miss").compact);
+    let footer_len = 2usize;
+    let ruler_rows = usize::from(!compact && ready);
+    let plain_room = (area.height as usize).saturating_sub(header.len() + ruler_rows + footer_len);
+    let show_nav = ready && !detail.records.is_empty() && detail.records.len() > plain_room;
+    let filter = if show_nav {
+        app.ui.trajectory.record_filter()
+    } else {
+        app.ui.trajectory.set_record_filter(RecordFilter::All);
+        RecordFilter::All
+    };
+    let key = TurnLayoutKey::new(identity, filter);
+    let layout = app.ui.trajectory.turn_layout(key, || {
+        let plan =
+            plan.unwrap_or_else(|| ColumnPlan::of(&detail.records, &names, area.width as usize));
+        TurnLayout::build(&detail.records, plan, filter)
+    });
+    let (clamped, viewport) = push_nav_and_ruler(
         &mut header,
         turn,
         detail,
-        &facts,
+        &layout,
         cursor,
         area,
-        app,
         ready,
-        compact,
-        prefix_w,
-        bar_area,
+        show_nav,
+        filter,
     );
-    let axis = ActiveAxis::new(&detail.records);
     match detail.state {
         TrajectoryDetailState::Ready => {
             for row_idx in viewport {
-                let orig_idx = visible[row_idx];
+                let orig_idx = layout.visible[row_idx];
                 let ev = &detail.records[orig_idx];
                 let selected = row_idx == clamped;
-                let row = if compact {
-                    compact_record_row(ev, selected, area.width as usize, kind_w)
+                let row = if layout.compact {
+                    compact_record_row(ev, selected, area.width as usize, &layout, &names)
                 } else {
-                    record_row(ev, selected, &axis, bar_area, summary_w, kind_w, dur_w)
+                    record_row(ev, selected, &layout, &names)
                 };
                 body.push(if selected { selected_row(row) } else { row });
             }
@@ -174,7 +176,7 @@ pub(super) fn draw_turn_detail(
         // that is not this session's to show.
         TrajectoryDetailState::Stale => return draw_drill_gone(),
     }
-    let footer = detail_footer(show_nav, &facts);
+    let footer = detail_footer(show_nav, &layout.facts);
     (header, body, footer, BodyScroll::Offset(0))
 }
 
@@ -331,42 +333,27 @@ fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width:
     }
 }
 
-/// One Level 1 timeline row: the kind and name of the record, its bar on the
-/// turn's time axis, its duration, and its summary with any measured latency
-/// appended.
-/// A record row without the time axis, for a terminal too narrow to place one.
-///
-/// The selection, the duration, and the outcome stay: they are what a row is
-/// read for. The summary takes what is left, then the name gives way, and the
-/// kind last.
+/// Push the filter status line, the overview, and the timeline ruler into the
+/// turn header, and return the clamped cursor and the row range on screen.
 #[expect(
     clippy::too_many_arguments,
-    reason = "renders optional long turn navigation and timeline ruler into header"
+    reason = "places the filter line, overview, and ruler from the computed turn layout"
 )]
 fn push_nav_and_ruler(
     header: &mut Vec<Line<'static>>,
     turn: &TrajectoryTurn,
     detail: &TrajectoryDetailView,
-    facts: &TurnFacts,
+    layout: &TurnLayout,
     cursor: usize,
     area: Rect,
-    app: &App,
     ready: bool,
-    compact: bool,
-    prefix_w: usize,
-    bar_area: usize,
-) -> (bool, Vec<usize>, usize, std::ops::Range<usize>) {
+    show_nav: bool,
+    filter: RecordFilter,
+) -> (usize, Range<usize>) {
     let footer_len = 2usize;
-    let ruler_rows = usize::from(!compact && ready);
-    let plain_room = (area.height as usize).saturating_sub(header.len() + ruler_rows + footer_len);
-    let show_nav = ready && !detail.records.is_empty() && detail.records.len() > plain_room;
-    let filter = if show_nav {
-        app.ui.trajectory.record_filter()
-    } else {
-        app.ui.trajectory.set_record_filter(RecordFilter::All);
-        RecordFilter::All
-    };
-    let visible = visible_indices(&detail.records, filter, facts);
+    let ruler_rows = usize::from(!layout.compact && ready);
+    let facts = &layout.facts;
+    let visible = &layout.visible;
     let clamped = cursor.min(visible.len().saturating_sub(1));
     let mut viewport = 0..visible.len();
     if show_nav {
@@ -402,282 +389,43 @@ fn push_nav_and_ruler(
             header.push(heat);
         }
     }
-    if !compact && ready {
-        let axis = ActiveAxis::new(&detail.records);
-        let scale = if axis.total() > 0 {
-            axis.total()
+    if !layout.compact && ready {
+        let scale = if layout.axis.total() > 0 {
+            layout.axis.total()
         } else {
             turn.duration_ms
         };
-        header.push(ruler_line_at(scale, prefix_w, bar_area));
+        header.push(ruler_line_at(scale, layout.prefix_w, layout.bar_area));
     }
-    (show_nav, visible, clamped, viewport)
+    (clamped, viewport)
 }
 
-fn timeline_column_widths(records: &[TrajectoryRecord]) -> (usize, usize) {
-    let kind_w = records
-        .iter()
-        .map(|ev| UnicodeWidthStr::width(kind_label_raw(ev).as_str()))
-        .max()
-        .unwrap_or(TIMELINE_KIND_W)
-        .clamp(TIMELINE_KIND_W, 14);
-    let dur_w = records
-        .iter()
-        .map(|ev| UnicodeWidthStr::width(format_span_ms(ev.duration_ms).as_str()))
-        .max()
-        .unwrap_or(TIMELINE_DUR_W - 1)
-        .clamp(TIMELINE_DUR_W - 1, 10);
-    (kind_w, dur_w)
-}
-
-fn kind_label_raw(ev: &TrajectoryRecord) -> String {
-    if ev.ordinal > 0 {
-        format!("{} {}", ev.kind.label(), ev.ordinal)
-    } else {
-        ev.kind.label().to_string()
+/// The number of rows the active filter keeps on level 1, served from the
+/// layout the turn draw just cached.
+pub(super) fn visible_len(
+    app: &App,
+    turn: Option<&TrajectoryTurn>,
+    detail: &TrajectoryDetailView,
+    width: u16,
+) -> usize {
+    let Some(turn) = turn else {
+        return 0;
+    };
+    if detail.records.is_empty() {
+        return 0;
     }
-}
-
-fn compact_record_row(
-    ev: &TrajectoryRecord,
-    selected: bool,
-    width: usize,
-    kind_w: usize,
-) -> Line<'static> {
-    let bc = outcome_color(ev.outcome);
-    let mark = ev.outcome.glyph();
-    let duration = format_span_ms(ev.duration_ms);
-    // The tail is what the row is read for, so it is the last thing to give
-    // way: the duration goes before the outcome, and the selection before that.
-    // A row is never wider than the terminal it is drawn in, however narrow.
-    let tail = if width >= 4 + UnicodeWidthStr::width(duration.as_str()) + 2 {
-        format!(" {duration} {mark}")
-    } else if width >= 2 {
-        format!(" {mark}")
-    } else if width >= 1 {
-        mark.to_string()
-    } else {
-        String::new()
-    };
-    let prefix = if UnicodeWidthStr::width(tail.as_str()) + 2 <= width {
-        if selected { "▸ " } else { "  " }
-    } else {
-        ""
-    };
-    let mut left = width
-        .saturating_sub(UnicodeWidthStr::width(prefix) + UnicodeWidthStr::width(tail.as_str()));
-    let kind = kind_cell(ev, kind_w);
-    let kind = if left > UnicodeWidthStr::width(kind.as_str()) {
-        left -= UnicodeWidthStr::width(kind.as_str()) + 1;
-        format!("{kind} ")
-    } else {
-        String::new()
-    };
-    // A name field carries its own separator, so it takes one column more than
-    // the text it holds.
-    let name = ev.name.as_deref().unwrap_or("");
-    let name = if left >= 5 {
-        let taken = left.min(TIMELINE_NAME_W + 1);
-        left -= taken;
-        format!("{} ", pad(&truncate_width(name, taken - 1), taken - 1))
-    } else {
-        String::new()
-    };
-    let tag = cas_tag(ev);
-    // A tag cut in half reads as noise, so it is dropped whole when the room
-    // for it is not there; the detail still states the block.
-    let summary = if UnicodeWidthStr::width(tag.as_str()) <= left {
-        format!("{tag}{}", ev.summary)
-    } else {
-        ev.summary.clone()
-    };
-    line(vec![
-        sp(prefix, Color::Cyan),
-        sp(kind, Color::DarkGray),
-        sp(name, Color::Cyan),
-        sp(truncate_width(&summary, left), summary_color(ev.outcome)),
-        sp(tail, bc),
-    ])
-}
-
-fn record_row(
-    ev: &TrajectoryRecord,
-    selected: bool,
-    axis: &ActiveAxis,
-    bar_area: usize,
-    summary_w: usize,
-    kind_w: usize,
-    dur_w: usize,
-) -> Line<'static> {
-    let prefix = if selected { "▸ " } else { "  " };
-    let bar = positioned_bar(ev.start_ms, ev.duration_ms, axis, bar_area);
-    let bc = outcome_color(ev.outcome);
-    // An instant is a fact, not a task: it has no span to draw and no outcome
-    // to grade, so its row carries neither a duration nor a tick.
-    let instantaneous = ev.duration_ms == 0
-        && !matches!(
-            ev.kind,
-            TrajectoryRecordKind::Tool | TrajectoryRecordKind::Model | TrajectoryRecordKind::Agent
-        );
-    let mark = if instantaneous {
-        " "
-    } else {
-        ev.outcome.glyph()
-    };
-    let kind = kind_cell(ev, kind_w);
-    let name = name_cell(ev);
-    let summary = row_summary(ev, &name, summary_w);
-    line(vec![
-        sp(prefix, Color::Cyan),
-        sp(pad(&kind, kind_w), Color::DarkGray),
-        sp(" ", Color::DarkGray),
-        // Padded by display columns, not characters: a wide glyph in the name
-        // would otherwise shift the bar and everything after it.
-        sp(
-            pad(&truncate_width(&name, TIMELINE_NAME_W), TIMELINE_NAME_W),
-            Color::Cyan,
-        ),
-        sp(bar, bc),
-        sp(" ", Color::DarkGray),
-        // Truncated to its column rather than padded: a span wider than the
-        // column would push the row past the width it is drawn in.
-        sp(
-            format!(
-                "{:>width$} ",
-                if instantaneous {
-                    String::new()
-                } else {
-                    truncate_width(&format_span_ms(ev.duration_ms), dur_w)
-                },
-                width = dur_w
-            ),
-            Color::Gray,
-        ),
-        sp(" ", Color::DarkGray),
-        sp(summary, summary_color(ev.outcome)),
-        sp(" ", Color::DarkGray),
-        sp(mark, bc),
-    ])
-}
-
-/// The kind column: the kind and, for a call, its place in the turn.
-fn kind_cell(ev: &TrajectoryRecord, kind_w: usize) -> String {
-    truncate_width(&kind_label_raw(ev), kind_w)
-}
-
-/// The name column: the model with its vendor prefix, or the tool's own name.
-fn name_cell(ev: &TrajectoryRecord) -> String {
-    match (ev.kind, ev.name.as_deref()) {
-        (TrajectoryRecordKind::Model, Some(id)) => display_model_id(id),
-        (_, Some(name)) => name.to_string(),
-        _ => String::new(),
-    }
-}
-
-/// The measured split of a model call, in the full and compact forms the
-/// summary column may use. A part the log did not record stays absent.
-fn timing_cells(ev: &TrajectoryRecord) -> (String, String) {
-    if ev.kind != TrajectoryRecordKind::Model {
-        return (String::new(), String::new());
-    }
-    let mut parts = Vec::new();
-    let mut compact = Vec::new();
-    if let Some(t) = ev.timing.as_ref() {
-        if let Some(ttft) = t.ttft_ms {
-            parts.push(format!("TTFT {}", format_span_ms(ttft)));
-            compact.push(format!("TTFT {}", format_span_ms(ttft)));
-        }
-        if let (Some(decode_ms), Some(out)) =
-            (t.decode_ms, ev.usage.as_ref().and_then(|u| u.output))
-            && decode_ms > 0
-        {
-            let rate = format!("{:.1} tok/s", out as f64 / (decode_ms as f64 / 1000.0));
-            parts.push(rate.clone());
-            compact.push(rate);
-        }
-        // The split the provider's own blocks measured: how long the call spent
-        // thinking and how long it spent producing output. A span the stream
-        // never closed stays absent rather than reading as no time.
-        if let Some(thinking) = t.reasoning_ms {
-            parts.push(format!("reasoning {}", format_span_ms(thinking)));
-        }
-        if let Some(response) = t.response_ms {
-            parts.push(format!("generating {}", format_span_ms(response)));
-        }
-    }
-    if let Some(tokens) = token_split(ev) {
-        parts.push(tokens.clone());
-        compact.push(tokens);
-    }
-    (parts.join(" · "), compact.join(" · "))
-}
-
-/// The input and output token counts of a model call, when both were reported.
-fn token_split(ev: &TrajectoryRecord) -> Option<String> {
-    let usage = ev.usage.as_ref()?;
-    let input = usage.input?;
-    let output = usage.output?;
-    Some(format!(
-        "{} in / {} out",
-        format_tokens(input),
-        format_tokens(output)
-    ))
-}
-
-/// The store tag a row leads with when the tool result kept its output in the
-/// block store instead of carrying it whole. It sits ahead of the summary
-/// text, so a narrow column drops the prose before it drops which call was
-/// externalized.
-fn cas_tag(ev: &TrajectoryRecord) -> String {
-    match ev.storage.as_ref().and_then(|stored| stored.block.as_ref()) {
-        Some(block) => format!("[CAS {}] ", format_byte_size(block.bytes)),
-        None => String::new(),
-    }
-}
-
-/// The summary column: the switch and the measured split lead, because the
-/// tail is what a narrow column drops.
-fn row_summary(ev: &TrajectoryRecord, name: &str, summary_w: usize) -> String {
-    let (full, compact) = timing_cells(ev);
-    // The suffix gives way in tiers: the full split, then the two figures a
-    // reader scans for, then nothing. Clearing it outright hid
-    // time-to-first-token on every call that also reported reasoning.
-    let timing = if UnicodeWidthStr::width(full.as_str()) < summary_w {
-        full
-    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) < summary_w {
-        compact
-    } else {
-        String::new()
-    };
-    let switch = ev
-        .model_switch_from
-        .as_ref()
-        .map(|prior| format!("[switch: {} -> {}] ", display_model_id(prior), name))
-        .unwrap_or_default();
-    let tag = cas_tag(ev);
-    // A tag cut in half reads as noise, so it is dropped whole when the column
-    // leaves no room for it.
-    let tag = if UnicodeWidthStr::width(tag.as_str()) <= summary_w {
-        tag
-    } else {
-        String::new()
-    };
-    let lead = match (switch.is_empty(), timing.is_empty()) {
-        (false, false) => format!("{switch}{timing}"),
-        (false, true) => switch.trim_end().to_string(),
-        (true, false) => timing,
-        (true, true) => String::new(),
-    };
-    let prefix = format!("{tag}{lead}");
-    let prefix_w = UnicodeWidthStr::width(prefix.as_str());
-    if ev.summary.is_empty() {
-        return truncate_width(&prefix, summary_w);
-    }
-    if prefix.is_empty() {
-        return truncate_width(&ev.summary, summary_w);
-    }
-    let room = summary_w.saturating_sub(prefix_w + 3);
-    format!("{prefix} · {}", truncate_width(&ev.summary, room))
+    let names = ModelNames::new(&app.sessions.current.capabilities.model);
+    let filter = app.ui.trajectory.record_filter();
+    let identity = TurnLayoutIdentity::new(&turn.key, &detail.records, width, &names);
+    let key = TurnLayoutKey::new(identity, filter);
+    app.ui
+        .trajectory
+        .turn_layout(key, || {
+            let plan = ColumnPlan::of(&detail.records, &names, width as usize);
+            TurnLayout::build(&detail.records, plan, filter)
+        })
+        .visible
+        .len()
 }
 
 // Helpers

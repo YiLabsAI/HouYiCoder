@@ -119,8 +119,10 @@ ACTIVE_OWNERS = {
         "fields": 4,
     },
     "crates/houyicoder-tui/src/session/capabilities/model.rs:ModelCapability": {
-        # The model catalog with the applied model, and the commit awaiting its reply.
-        "fields": 2,
+        # The model catalog with the applied model, the commit awaiting its reply,
+        # and the catalog query in flight so a second pane opened before the
+        # reply sends no duplicate query.
+        "fields": 3,
     },
     "crates/houyicoder-tui/src/view/model_pane/draft.rs:ModelDraft": {
         # The model pane's draft: focused row, adjusted level and tier, the setting the arrows take, and the dirty flag.

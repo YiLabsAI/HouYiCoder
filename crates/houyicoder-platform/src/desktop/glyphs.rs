@@ -174,6 +174,62 @@ impl GlyphSet {
         "->"
     }
 
+    /// The cursor a trajectory timeline row leads with when selected,
+    /// including its trailing space.
+    #[must_use]
+    pub fn timeline_cursor(&self) -> &'static str {
+        match self {
+            Self::Safe => "> ",
+            Self::Console | Self::Rich => "▸ ",
+        }
+    }
+
+    /// The mark a trajectory timeline bar draws for a whole column.
+    #[must_use]
+    pub fn timeline_bar_full(&self) -> char {
+        match self {
+            Self::Safe => '#',
+            Self::Console | Self::Rich => '█',
+        }
+    }
+
+    /// The mark a trajectory timeline bar draws for a partial column, one to
+    /// seven eighths of its width.
+    #[must_use]
+    pub fn timeline_bar_partial(&self, eighths: usize) -> char {
+        match self {
+            Self::Safe => match eighths {
+                1 => '.',
+                2 => ':',
+                3 => ';',
+                4 => '=',
+                5 => '+',
+                6 => '*',
+                _ => '%',
+            },
+            Self::Console | Self::Rich => match eighths {
+                1 => '▏',
+                2 => '▎',
+                3 => '▍',
+                4 => '▌',
+                5 => '▋',
+                6 => '▊',
+                7 => '▉',
+                _ => '█',
+            },
+        }
+    }
+
+    /// The mark a trajectory timeline bar draws for a zero-duration row. The
+    /// safe form is distinct from every partial and full bar mark.
+    #[must_use]
+    pub fn timeline_instant(&self) -> char {
+        match self {
+            Self::Safe => '-',
+            Self::Console | Self::Rich => '·',
+        }
+    }
+
     /// The prefix a recap row leads with, including its trailing space.
     /// Every form is Neutral-width so the row's leading columns hold.
     #[must_use]

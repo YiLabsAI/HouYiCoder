@@ -1,5 +1,7 @@
 //! Tests for this module.
 
+use std::iter::once;
+
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -70,9 +72,29 @@ fn test_safe_glyphs_ascii() {
         safe.paused(),
         safe.expand_mark(),
         safe.collapse_mark(),
+        safe.timeline_cursor(),
     ];
     for glyph in all {
         assert!(glyph.is_ascii(), "a Safe glyph must be ASCII: {glyph:?}");
+    }
+    assert!(safe.timeline_bar_full().is_ascii());
+    assert!(safe.timeline_instant().is_ascii());
+    for eighths in 1..8 {
+        let partial = safe.timeline_bar_partial(eighths);
+        assert!(
+            partial.is_ascii(),
+            "a Safe timeline bar partial must be ASCII"
+        );
+        assert_ne!(
+            partial,
+            safe.timeline_instant(),
+            "a Safe instant is distinct from a partial bar mark"
+        );
+        assert_ne!(
+            partial,
+            safe.timeline_bar_full(),
+            "a Safe partial bar mark is distinct from the full bar mark"
+        );
     }
 }
 
@@ -116,6 +138,27 @@ fn test_marker_glyphs_one_column() {
             2,
             "the picker cursor is its glyph plus the separating space"
         );
+        assert_eq!(
+            UnicodeWidthStr::width(set.timeline_cursor()),
+            2,
+            "the timeline cursor is its glyph plus the separating space"
+        );
+        assert_eq!(
+            UnicodeWidthStr::width_cjk(set.timeline_cursor()),
+            2,
+            "the timeline cursor is two columns under CJK rules too"
+        );
+        let timeline_marks = once(set.timeline_bar_full())
+            .chain(once(set.timeline_instant()))
+            .chain((1..8).map(|eighths| set.timeline_bar_partial(eighths)));
+        for mark in timeline_marks {
+            let text = mark.to_string();
+            assert_eq!(
+                UnicodeWidthStr::width(text.as_str()),
+                1,
+                "a timeline bar mark is one column: {mark:?} (set {set:?})"
+            );
+        }
         assert_eq!(
             UnicodeWidthStr::width_cjk(set.picker_cursor()),
             2,

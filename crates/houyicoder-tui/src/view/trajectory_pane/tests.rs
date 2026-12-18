@@ -85,10 +85,11 @@ fn test_positioned_bar_instant_marker() {
     later.duration_ms = 100;
     let axis = ActiveAxis::new(&[instant, later]);
     let s = positioned_bar(500, 0, &axis, 20);
+    let glyphs = detect_glyph_set();
     assert_eq!(s.chars().count(), 20);
-    assert!(s.contains('·'));
+    assert!(s.contains(glyphs.timeline_instant()));
     assert!(!s.contains('┃'));
-    assert!(!s.contains('█'));
+    assert!(!s.contains(glyphs.timeline_bar_full()));
 }
 
 #[test]
@@ -106,8 +107,14 @@ fn test_positioned_bar_spans_offset() {
     last.duration_ms = 1;
     let axis = ActiveAxis::new(&[first, second, last]);
     let s = positioned_bar(100, 200, &axis, 20);
+    let glyphs = detect_glyph_set();
     assert_eq!(s.chars().count(), 20);
-    assert_eq!(s.chars().filter(|&c| c == '█').count(), 4);
+    assert_eq!(
+        s.chars()
+            .filter(|&c| c == glyphs.timeline_bar_full())
+            .count(),
+        4
+    );
     assert!(s.starts_with("  "));
 }
 
@@ -368,8 +375,8 @@ fn test_level2_renders_record_detail() {
 }
 
 /// Gantt-bar visual invariants on the mock trajectory at the turn-detail
-/// level: unicode block bars render (█), the selection glyph pins the
-/// focused row (▸), and the mock's content (a "cargo test" call) shows.
+/// level: the bar glyph renders, the selection glyph pins the focused row,
+/// and the mock's content (a "cargo test" call) shows.
 /// The sample is the only data with non-zero duration_ms (hardcoded in
 /// the sample fixture); the real binary always wires a real SessionLog
 /// whose fresh session has zero turns, so the bars are unreachable on the
@@ -384,12 +391,13 @@ fn test_trajectory_bar_invariants_mock() {
     app.ui.navigation.pane = Pane::Trajectory;
     app.ui.trajectory.set_level(1);
     let out = render_text(&app, 100, 40);
+    let glyphs = detect_glyph_set();
     assert!(
-        out.contains('█'),
-        "unicode block bar must render at the turn-detail level:\n{out}"
+        out.contains(glyphs.timeline_bar_full()),
+        "the bar glyph must render at the turn-detail level:\n{out}"
     );
     assert!(
-        out.contains('▸'),
+        out.contains(glyphs.timeline_cursor()),
         "selection glyph must pin the focused row:\n{out}"
     );
     assert!(

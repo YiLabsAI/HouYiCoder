@@ -203,6 +203,7 @@ impl App {
                 // The cursor starts at the tail; the draw clamps it to the
                 // active row count on first render.
                 self.ui.trajectory.set_cursor(usize::MAX);
+                self.request_model_catalog_if_empty();
             }
             SlashCommand::Tools => {
                 self.ui.navigation.pane = Pane::Tools;
@@ -237,6 +238,25 @@ impl App {
                 self.refresh_query(|req_id| ClientCommand::MemoryToggleStateQuery { req_id });
             }
             _ => {}
+        }
+    }
+
+    /// Ask the host for the model catalog when the session has none yet and no
+    /// query is already in flight, so a pane opened straight from startup can
+    /// print the short model labels.
+    fn request_model_catalog_if_empty(&mut self) {
+        let model = &self.sessions.current.capabilities.model;
+        if model.catalog.entries.is_empty()
+            && model.pending_catalog_request.is_none()
+            && self.sessions.current.connection.is_some()
+            && let Some(req_id) = self.claim_request_id()
+        {
+            self.sessions
+                .current
+                .capabilities
+                .model
+                .pending_catalog_request = Some(req_id);
+            self.enqueue_refresh(ClientCommand::ModelInfoQuery { req_id });
         }
     }
 

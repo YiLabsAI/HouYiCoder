@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use ratatui::text::Line;
 
+use super::detail::layout::TurnLayoutCache;
 use super::drill_stack::{DrillFrame, DrillStack};
 use super::{TrajectoryLog, TrajectoryRecord};
 
@@ -146,6 +147,13 @@ pub struct TrajectoryPaneState {
     /// Original record index selected when drilling from level 1 into level 2,
     /// so filtered views still open the right record in the full turn.
     detail_record: Cell<Option<usize>>,
+    /// The level 1 turn layout cached for its key, so one frame builds the
+    /// active axis, the turn facts, and the visible rows once for the turn it
+    /// draws.
+    pub(super) turn_layout: RefCell<Option<TurnLayoutCache>>,
+    /// How many times a turn layout has been built, for the cache tests.
+    #[cfg(test)]
+    pub(super) layout_build_count: Cell<u64>,
     /// Child sessions opened from agent rows, innermost last.
     drill_stack: RefCell<DrillStack>,
     /// The level-2 body as last built. Wrapping and redacting a body is linear

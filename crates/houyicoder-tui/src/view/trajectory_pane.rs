@@ -525,12 +525,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.
     let active_len = match level {
-        1 => filter::visible_indices(
-            &detail.records,
-            app.ui.trajectory.record_filter(),
-            &TurnFacts::of(&detail.records),
-        )
-        .len(),
+        1 => detail::visible_len(app, turn.as_ref(), &detail, area.width),
         0 => traj.rows.len(),
         _ => 0,
     };
@@ -631,12 +626,17 @@ fn tokens_or_dash(n: Option<usize>) -> String {
         None => "—".to_string(),
     }
 }
-/// The kind column inside the prefix: the kind and the call's ordinal, so
-/// a turn with fourteen model calls can be read step by step.
-const TIMELINE_KIND_W: usize = 9;
+/// The narrowest kind column, wide enough for the longest kind label.
+const TIMELINE_KIND_MIN_W: usize = 7;
 
-/// The name column inside the prefix, in display columns.
-const TIMELINE_NAME_W: usize = MODEL_NAME_W;
+/// The widest kind column, leaving room for a call ordinal.
+const TIMELINE_KIND_MAX_W: usize = 12;
+
+/// The narrowest model or tool name column.
+const TIMELINE_NAME_MIN_W: usize = 6;
+
+/// The widest model or tool name column.
+const TIMELINE_NAME_MAX_W: usize = 16;
 
 /// The gap between two columns.
 const TIMELINE_GAP_W: usize = 1;
@@ -647,23 +647,26 @@ const TIMELINE_DUR_W: usize = 7;
 /// The width of the outcome glyph and the space before it.
 const TIMELINE_MARK_W: usize = 2;
 
-/// The summary column's floor, so a narrow terminal shrinks the bar first.
-const TIMELINE_SUMMARY_MIN_W: usize = 32;
+/// The room left for the bar and the summary below which the row drops the
+/// axis: what a row is read for is what it did, how long it took, and how it
+/// ended.
+const TIMELINE_COMPACT_W: usize = 32;
 
-/// The narrowest width a positioned timeline row is drawn in. Below it the bar
-/// has no columns left to say anything, so the row drops the axis rather than
-/// drawing one the terminal would cut: what a row is read for is what it did,
-/// how long it took, and how it ended.
-const TIMELINE_MIN_W: usize = 56;
+/// The smallest share the summary column takes of the room left after the
+/// fixed columns.
+const TIMELINE_SUMMARY_FLOOR_W: usize = 20;
+
+/// The largest share the summary column takes before the bar keeps the rest.
+const TIMELINE_SUMMARY_CAP_W: usize = 56;
 
 /// The widest the Gantt axis may grow. Beyond this the bar stops adding
-/// resolution the eye cannot read and the width goes to the name and summary
-/// columns, which is where the reader looks first.
-pub(crate) const TIMELINE_BAR_MAX_W: usize = 44;
+/// resolution the eye cannot read and the width goes to the summary column,
+/// which is where the reader looks first.
+pub(crate) const TIMELINE_BAR_MAX_W: usize = 96;
 
-/// The width a model name is given in the list and the timeline. Wide enough
-/// for the common vendor-prefixed ids (a 20-column id) so the name is not cut
-/// into a version number that no longer says whose model it is.
+/// The width a model name is given in the list. Wide enough for the common
+/// vendor-prefixed ids (a 20-column id) so the name is not cut into a version
+/// number that no longer says whose model it is.
 pub(crate) const MODEL_NAME_W: usize = 20;
 
 /// The name a model is shown under. A gateway route prefix is dropped, and a

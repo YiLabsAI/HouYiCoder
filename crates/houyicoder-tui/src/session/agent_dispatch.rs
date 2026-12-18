@@ -434,6 +434,20 @@ impl App {
     /// resolves its Done; a memory pane mutation's error keeps the action
     /// context; anything else becomes a plain system line.
     fn apply_response_error(&mut self, request: RequestId, message: String) {
+        if self
+            .sessions
+            .current
+            .capabilities
+            .model
+            .pending_catalog_request
+            == Some(request)
+        {
+            self.sessions
+                .current
+                .capabilities
+                .model
+                .pending_catalog_request = None;
+        }
         if self.active_run_req_id().is_some_and(|r| r == request) {
             self.handle_run_completion(Err(message));
         } else if self.sessions.current.shell.complete(request) {

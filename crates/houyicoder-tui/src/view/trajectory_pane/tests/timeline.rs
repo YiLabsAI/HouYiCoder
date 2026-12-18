@@ -2,7 +2,9 @@
 //! what the ruler above them says.
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use houyicoder_protocol::frontend::model::ModelCatalogEntry;
 
+use super::super::detail::layout::{ModelNames, layout_widths_for_test};
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
@@ -10,6 +12,15 @@ use crate::view::trajectory_pane::filter::TurnFacts;
 use crate::view::trajectory_pane::state::RecordFilter;
 use ratatui::style::Color;
 use std::slice::from_ref;
+use std::time::{Duration, Instant};
+
+/// Every glyph a timeline bar may draw its columns with.
+fn bar_marks() -> Vec<char> {
+    let glyphs = detect_glyph_set();
+    let mut marks: Vec<char> = (1..8).map(|n| glyphs.timeline_bar_partial(n)).collect();
+    marks.push(glyphs.timeline_bar_full());
+    marks
+}
 
 /// The level 1 timeline as rendered: the ruler line, a row's text, and the
 /// display column a bar starts at.
@@ -18,6 +29,7 @@ fn timeline_text(record: TrajectoryRecord) -> (String, String) {
     turn.duration_ms = 1000;
     let detail = detail_of(record);
     let app = app();
+    let marks = bar_marks();
     let (header, body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
     let ruler = header
@@ -28,14 +40,21 @@ fn timeline_text(record: TrajectoryRecord) -> (String, String) {
     let row = body
         .iter()
         .map(|l| lines_text(from_ref(l)))
-        .find(|l| l.contains('█'))
+        .find(|l| l.chars().any(|c| marks.contains(&c)))
         .expect("a bar row");
     (ruler, row)
 }
 
 /// The bar's first display column in a rendered timeline row.
 fn bar_column(row: &str) -> usize {
-    let start = row.find('█').expect("a bar");
+    let full = detect_glyph_set().timeline_bar_full();
+    let marks = bar_marks();
+    let start = row
+        .char_indices()
+        .find(|(_, c)| *c == full)
+        .or_else(|| row.char_indices().find(|(_, c)| marks.contains(c)))
+        .map(|(index, _)| index)
+        .expect("a bar");
     UnicodeWidthStr::width(&row[..start])
 }
 
@@ -53,9 +72,10 @@ fn test_timeline_ruler_aligns() {
         bar_column(&row),
         "the ruler's zero sits at the bar's first column: {ruler:?} / {row:?}"
     );
+    let glyphs = detect_glyph_set();
     assert_eq!(
         ruler.chars().count(),
-        zero + row.matches('█').count(),
+        zero + row.matches(glyphs.timeline_bar_full()).count(),
         "and it spans the bar's columns: {ruler:?} / {row:?}"
     );
 }
@@ -103,7 +123,7 @@ fn test_timeline_fits_narrow() {
         (model, true),
     ];
     for (record, measured) in cases {
-        for width in [40u16, 60, 80, 140] {
+        for width in [40u16, 60, 80, 100, 140] {
             let mut turn = turn(1, "ask");
             turn.duration_ms = 1000;
             let detail = detail_of(record.clone());
@@ -121,7 +141,9 @@ fn test_timeline_fits_narrow() {
                 text.contains(detect_glyph_set().gate_open()),
                 "the outcome survives: {text:?}"
             );
-            if measured && width >= 80 {
+            // The summary floor leaves twenty columns at 80, so the measured
+            // split that needs more gives way there to the wider bar.
+            if measured && width >= 100 {
                 assert!(
                     text.contains("tok/s"),
                     "a measured suffix keeps its columns where they fit: {text:?}"
@@ -222,7 +244,8 @@ fn test_compact_row_keeps_marks() {
             &app,
         );
         let rows: Vec<String> = body.iter().map(|l| lines_text(from_ref(l))).collect();
-        let marked: Vec<&String> = rows.iter().filter(|row| row.contains('▸')).collect();
+        let cursor = detect_glyph_set().timeline_cursor();
+        let marked: Vec<&String> = rows.iter().filter(|row| row.starts_with(cursor)).collect();
         assert_eq!(marked.len(), 1, "one row carries the cursor: {rows:?}");
         assert!(
             marked[0].contains(detect_glyph_set().gate_blocked()),
@@ -270,7 +293,7 @@ fn test_timeline_bar_is_capped() {
         .map(|s| s.content.as_ref())
         .collect();
     assert_eq!(
-        text.matches('█').count(),
+        text.matches(detect_glyph_set().timeline_bar_full()).count(),
         TIMELINE_BAR_MAX_W,
         "the bar stops at its cap: {text:?}"
     );
@@ -325,7 +348,7 @@ fn test_row_states_switch_marker() {
     let detail = detail_of(record);
     let app = app();
     let (_, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 200, 20), &app);
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
@@ -386,18 +409,18 @@ fn test_waterfall_active_scale() {
     // The bar is drawn in eighths of a column, so compare the drawn length in
     // eighths rather than in characters: a three-second call is one character
     // wide but seven eighths, and a fifty-millisecond call is one eighth.
+    let glyphs = detect_glyph_set();
     let eighths = |row: &str| -> usize {
         row.chars()
-            .map(|c| match c {
-                '▏' => 1,
-                '▎' => 2,
-                '▍' => 3,
-                '▌' => 4,
-                '▋' => 5,
-                '▊' => 6,
-                '▉' => 7,
-                '█' => 8,
-                _ => 0,
+            .map(|c| {
+                if c == glyphs.timeline_bar_full() {
+                    8
+                } else {
+                    (1..8)
+                        .rev()
+                        .find(|n| glyphs.timeline_bar_partial(*n) == c)
+                        .unwrap_or(0)
+                }
             })
             .sum()
     };
@@ -406,7 +429,11 @@ fn test_waterfall_active_scale() {
         widths[1] < widths[2] && widths[2] < widths[3],
         "50ms, 3s and 60s must differ in width: {widths:?}\n{all}"
     );
-    assert!(rows[0].contains('·'), "the instant is a dot: {:?}", rows[0]);
+    assert!(
+        rows[0].contains(glyphs.timeline_instant()),
+        "the instant is a dot: {:?}",
+        rows[0]
+    );
     assert!(
         !rows[0].contains("0ms"),
         "an instant states no duration: {:?}",
@@ -835,4 +862,255 @@ fn test_blocked_rows_match_label() {
     let narrow =
         filter::filter_status_line(&detail.records, &facts, RecordFilter::Blocked, 0, 2, 20);
     assert!(lines_text(from_ref(&narrow)).starts_with("[blocked]"));
+}
+
+/// At every common terminal width the bar keeps the larger share of the row
+/// through 200 columns, every row fits its width, the trailing outcome
+/// survives, and a 104s call draws far longer than a 1.1s call on the same
+/// 778s axis.
+#[test]
+fn test_timeline_wide_columns() {
+    let mut long = record_of(TrajectoryRecordKind::Model, None);
+    long.name = Some("deepseek-v4-pro-0813".into());
+    long.model_switch_from = Some("provider/deepseek-v4.1-flash".into());
+    long.summary = "a long model call summary that needs space".into();
+    long.ordinal = 1;
+    long.start_ms = 0;
+    long.duration_ms = 104_000;
+    long.outcome = RecordOutcome::Failed;
+    long.failures = 1;
+    let mut short = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    short.summary = "quick check".into();
+    short.start_ms = 104_000;
+    short.duration_ms = 1_100;
+    let records = vec![long, short];
+    let mut turn = turn(1, "long turn");
+    turn.duration_ms = 778_000;
+    let detail = detail_of_all(records.clone());
+    let app = app();
+    let names = ModelNames::new(&app.sessions.current.capabilities.model);
+    let glyphs = detect_glyph_set();
+    let partials: Vec<char> = (1..8).map(|e| glyphs.timeline_bar_partial(e)).collect();
+    let bar_cells = |text: &str| {
+        text.chars()
+            .filter(|c| *c == glyphs.timeline_bar_full() || partials.contains(c))
+            .count()
+    };
+
+    for width in [80u16, 100, 120, 130, 160, 200, 300] {
+        let (bar_area, summary_w) = layout_widths_for_test(&records, &names, width as usize);
+        if width <= 200 {
+            assert!(
+                bar_area > summary_w,
+                "width {width}: bar {bar_area} beats summary {summary_w}"
+            );
+        }
+        let (_, body, _, _) =
+            detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, width, 30), &app);
+        assert_eq!(body.len(), 2, "width {width}: both records render");
+        let row_texts: Vec<String> = body.iter().map(|l| lines_text(from_ref(l))).collect();
+        for (row, glyph) in [
+            (&row_texts[0], glyphs.gate_blocked()),
+            (&row_texts[1], glyphs.gate_open()),
+        ] {
+            let drawn = UnicodeWidthStr::width(row.as_str());
+            assert!(
+                drawn <= width as usize,
+                "width {width} drew {drawn}: {row:?}"
+            );
+            assert!(
+                row.trim_end().ends_with(glyph),
+                "width {width}: the trailing outcome survives: {row:?}"
+            );
+        }
+        let long_cells = bar_cells(&row_texts[0]);
+        let short_cells = bar_cells(&row_texts[1]);
+        assert!(
+            long_cells >= short_cells * 4,
+            "width {width}: 104s bar {long_cells} cells outdraws 1.1s bar {short_cells}: {:?}",
+            row_texts
+        );
+    }
+}
+
+/// The catalog's display name names a model row and its switch label; the
+/// rows never fall back to the raw id when the host reported a short label.
+#[test]
+fn test_catalog_label_names_model() {
+    let mut app = app();
+    app.sessions.current.capabilities.model.catalog.entries = vec![ModelCatalogEntry {
+        id: "deepseek-v4.1-flash".into(),
+        display_name: Some("Flash 1214".into()),
+        description: None,
+        effort: None,
+        capabilities: Default::default(),
+    }];
+    let mut prior = record_of(TrajectoryRecordKind::Model, None);
+    prior.name = Some("deepseek-v4-pro-0813".into());
+    prior.ordinal = 1;
+    prior.duration_ms = 100;
+    let mut now = record_of(TrajectoryRecordKind::Model, None);
+    now.name = Some("deepseek-v4.1-flash".into());
+    now.model_switch_from = Some("deepseek-v4-pro-0813".into());
+    now.ordinal = 2;
+    now.summary = "next".into();
+    let detail = detail_of_all(vec![prior, now]);
+    let mut turn = turn(1, "switched");
+    turn.duration_ms = 1000;
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 200, 20), &app);
+    let text: String = body
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        text.contains("Flash 1214"),
+        "the catalog label names the model row: {text:?}"
+    );
+    assert!(
+        text.contains("[switch: deepseek-v4-pro-0813 -> Flash 1214]"),
+        "the switch uses the short label: {text:?}"
+    );
+    let (_, narrow_body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 30, 20), &app);
+    let narrow: String = narrow_body
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        narrow.contains("Flash 1214"),
+        "the compact row uses the short label too: {narrow:?}"
+    );
+}
+
+/// A catalog entry with no display name still shortens its id through the
+/// vendor and snapshot-date rules instead of keeping the raw gateway id.
+#[test]
+fn test_catalog_unlabeled_model_shortens() {
+    let mut app = app();
+    app.sessions.current.capabilities.model.catalog.entries = vec![ModelCatalogEntry {
+        id: "provider/deepseek-v4.1-flash-08132025".into(),
+        display_name: None,
+        description: None,
+        effort: None,
+        capabilities: Default::default(),
+    }];
+    let mut record = record_of(TrajectoryRecordKind::Model, None);
+    record.name = Some("provider/deepseek-v4.1-flash-08132025".into());
+    record.duration_ms = 100;
+    let detail = detail_of(record);
+    let mut turn = turn(1, "unlabeled");
+    turn.duration_ms = 100;
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let text: String = body
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        text.contains("deepseek-v4.1"),
+        "the vendor prefix and date are stripped: {text:?}"
+    );
+    assert!(
+        !text.contains("provider/"),
+        "the raw gateway id is not shown: {text:?}"
+    );
+}
+
+/// The turn layout is built once per turn content, reused on the next
+/// identical frame, and rebuilt when a same-length record changes.
+#[test]
+fn test_layout_cache_reuses() {
+    let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    record.name = Some("bash".into());
+    record.summary = "first run".into();
+    record.start_ms = 0;
+    record.duration_ms = 100;
+    let mut turn = turn(1, "cache");
+    turn.duration_ms = 100;
+    let app = app();
+    let detail = detail_of(record.clone());
+    let (first_header, first_body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
+    assert_eq!(
+        app.ui.trajectory.layout_build_count(),
+        1,
+        "the first frame builds"
+    );
+    let (_, second_body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
+    assert_eq!(
+        app.ui.trajectory.layout_build_count(),
+        1,
+        "an unchanged frame reuses the cached layout"
+    );
+    assert_eq!(lines_text(&first_body), lines_text(&second_body));
+
+    let mut changed = record;
+    changed.duration_ms = 20_000;
+    changed.outcome = RecordOutcome::Failed;
+    changed.failures = 1;
+    let detail = detail_of(changed);
+    let (changed_header, changed_body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
+    assert_eq!(
+        app.ui.trajectory.layout_build_count(),
+        2,
+        "changed record content rebuilds the layout at the same record count"
+    );
+    let new_body = lines_text(&changed_body);
+    assert!(
+        new_body
+            .trim_end()
+            .ends_with(detect_glyph_set().gate_blocked()),
+        "the row's outcome updates: {new_body:?}"
+    );
+    let ruler = |header: &[Line<'static>]| -> Option<String> {
+        header
+            .iter()
+            .map(|l| lines_text(from_ref(l)))
+            .find(|l| l.matches('·').count() > 4)
+    };
+    assert_ne!(
+        ruler(&first_header),
+        ruler(&changed_header),
+        "the ruler rescales with the changed record"
+    );
+}
+
+/// A large turn renders in one pass: the body never holds more than the
+/// viewport, and the per-frame layout stays within a generous budget.
+#[test]
+fn test_large_turn_renders_bounded() {
+    for count in [300usize, 3_000, 10_000] {
+        let mut records = Vec::with_capacity(count);
+        for index in 0..count {
+            let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+            record.name = Some("bash".into());
+            record.summary = format!("step {index}");
+            record.start_ms = index as u64 * 100;
+            record.duration_ms = 50;
+            records.push(record);
+        }
+        let mut turn = turn(1, "big");
+        turn.duration_ms = count as u64 * 100;
+        let detail = detail_of_all(records);
+        let app = app();
+        let started = Instant::now();
+        let (_, body, _, _) =
+            detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 24), &app);
+        let elapsed = started.elapsed();
+        assert!(
+            body.len() <= 24,
+            "{count} records rendered {} body rows",
+            body.len()
+        );
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "{count} records took {elapsed:?}"
+        );
+    }
 }
