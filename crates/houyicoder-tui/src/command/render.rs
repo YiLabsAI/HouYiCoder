@@ -39,8 +39,8 @@ pub(crate) fn permission_effect_label(effect: PermissionEffect) -> &'static str 
 
 /// /context: the precise cumulative usage from the provider (no chars/4
 /// estimate), the current window footprint, and the model. Cache and
-/// reasoning breakdowns are first-class so the cache hit rate and the visible
-/// vs reasoning split are visible at a glance.
+/// thinking breakdowns are first-class so the cache hit rate and the visible
+/// vs thinking split are visible at a glance.
 ///
 /// The footprint is the assembled context, the same measurement the pane
 /// draws, so the text form and the pane agree. A provider that reports no
@@ -67,7 +67,7 @@ pub(crate) fn render_context(snap: &StatusSnapshot) -> String {
         u.input_tokens, u.cache_read_input_tokens, u.non_cached_input_tokens
     ));
     s.push_str(&format!(
-        "  output       {}  (reasoning {} · visible {})\n",
+        "  output       {}  (thinking {} · visible {})\n",
         u.output_tokens,
         u.reasoning_tokens,
         u.visible_output_tokens()

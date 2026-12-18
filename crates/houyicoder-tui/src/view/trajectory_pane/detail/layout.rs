@@ -486,7 +486,7 @@ fn timing_cells(ev: &TrajectoryRecord) -> (String, String) {
         // thinking and how long it spent producing output. A span the stream
         // never closed stays absent rather than reading as no time.
         if let Some(thinking) = t.reasoning_ms {
-            parts.push(format!("reasoning {}", format_span_ms(thinking)));
+            parts.push(format!("thinking {}", format_span_ms(thinking)));
         }
         if let Some(response) = t.response_ms {
             parts.push(format!("generating {}", format_span_ms(response)));
@@ -532,7 +532,7 @@ fn row_summary(
     let (full, compact) = timing_cells(ev);
     // The suffix gives way in tiers: the full split, then the two figures a
     // reader scans for, then nothing. Clearing it outright hid
-    // time-to-first-token on every call that also reported reasoning.
+    // time-to-first-token on every call that also reported thinking.
     let timing = if UnicodeWidthStr::width(full.as_str()) <= summary_w {
         full
     } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= summary_w {

@@ -445,8 +445,8 @@ fn push_model_facts(
         }
         // The split the provider's own blocks measured. A span the stream never
         // closed stays absent rather than reading as no time.
-        if let Some(reasoning) = timing.reasoning_ms {
-            parts.push(format!("reasoning {}", format_span_ms(reasoning)));
+        if let Some(thinking) = timing.reasoning_ms {
+            parts.push(format!("thinking {}", format_span_ms(thinking)));
         }
         if let Some(response) = timing.response_ms {
             parts.push(format!("generating {}", format_span_ms(response)));
@@ -470,6 +470,11 @@ fn push_model_facts(
         // A breakdown count the call's endpoint did not report and the log left
         // at zero is unknown rather than a measured zero, so it stays off the
         // line.
+        let thinking = usage.reasoning.filter(|r| *r > 0);
+        let output = usage.output.filter(|v| *v > 0).map(|v| match thinking {
+            Some(share) => format!("output {v} (thinking {share})"),
+            None => format!("output {v}"),
+        });
         let parts: Vec<String> = [
             usage
                 .input
@@ -493,27 +498,15 @@ fn push_model_facts(
             // The output total carries no report flag on the durable record, so
             // a zero cannot be told from an omitted count: it stays off the
             // line, while a count above zero stands on its own as a floor.
-            usage
-                .output
-                .filter(|v| *v > 0)
-                .map(|v| format!("output {v}")),
+            // Thinking tokens are a component of that total, so their share
+            // rides on the same line rather than reading as a second count.
+            output.or_else(|| thinking.map(|share| format!("thinking {share}"))),
         ]
         .into_iter()
         .flatten()
         .collect();
         if !parts.is_empty() {
             push_field(body, "tokens", &parts.join(" · "), Color::Gray);
-        }
-        // Reasoning tokens are a component of the output above, not a count of
-        // their own: the line says so instead of leaving the number bare. Same
-        // missing flag as the output total, so the same floor rule applies.
-        if let Some(reasoning) = usage.reasoning.filter(|v| *v > 0) {
-            push_field(
-                body,
-                "reasoning",
-                &format!("{reasoning} tokens (part of output)"),
-                Color::Gray,
-            );
         }
     }
     if ev.retries > 0 {

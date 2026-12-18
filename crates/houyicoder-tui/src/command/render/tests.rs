@@ -42,7 +42,7 @@ fn snap_with_data() -> StatusSnapshot {
 #[test]
 fn test_context_renders_data() {
     let s = render_context(&snap_with_data());
-    assert!(s.contains("reasoning 30"), "{s}");
+    assert!(s.contains("thinking 30"), "{s}");
     assert!(s.contains("visible 50"), "{s}");
     assert!(s.contains("cache_read 700"), "{s}");
     assert!(s.contains("non_cached 300"), "{s}");

@@ -1144,7 +1144,7 @@ fn test_call_cache_follows_report() {
     );
 
     // A call whose endpoint reported nothing carries no count to print: the
-    // output and reasoning totals have no report flag on the record, so a zero
+    // output and thinking totals have no report flag on the record, so a zero
     // reads as unknown there just as an unreported breakdown count does.
     let silent = call(EventUsage {
         input: Some(0),
@@ -1159,8 +1159,8 @@ fn test_call_cache_follows_report() {
         "no count column is drawn from zeroes nobody reported: {silent}"
     );
     assert!(
-        !silent.contains("reasoning:"),
-        "an unreported reasoning zero stays off too: {silent}"
+        !silent.contains("thinking"),
+        "an unreported thinking zero stays off too: {silent}"
     );
 }
 

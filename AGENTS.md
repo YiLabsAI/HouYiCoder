@@ -387,6 +387,13 @@ check; the words live in scripts/rules/vocabulary.py.
 - **Complete sentences are for notifications and system lines only.** A
   toast or notice may say "Press Ctrl+D again to exit"; a hint row uses the
   typed pair grammar.
+- **Thinking is one word across measurement views.** In the timeline,
+  trajectory detail, /context, and Usage views, model reasoning time and
+  reasoning tokens read as thinking; the transcript receipt keeps its own
+  Thought for label. The output generation phase stays generating, and the
+  output total already includes thinking tokens, so the thinking share rides
+  on the output row: `output 1.6k (thinking 412)` in the detail views and
+  `4k (1.5k thinking)` on the Usage tab.
 - **Banned user-visible words.** TUI copy must not say kill, abort, or ended,
   and must not spell modifier chords in lowercase (`ctrl+`, `shift+`). Use
   stop, cancel, completed, succeeded, failed, timed out. The gate matches

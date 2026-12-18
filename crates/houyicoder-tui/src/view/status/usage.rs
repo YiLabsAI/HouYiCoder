@@ -237,7 +237,7 @@ pub(super) fn render_usage(app: &App) -> String {
     let ft = format_tokens;
     let mut s = String::new();
     s.push_str(&f("Input tokens", &ft(u.input_tokens as u64)));
-    // Reasoning is a component of the output total, not a separate one, so it
+    // Thinking is a component of the output total, not a separate one, so it
     // rides on the output row. Its own row made a reader compare two figures
     // to see how much of the answer was thinking, and a bare "incl. in
     // output" note to learn they overlapped at all.
@@ -285,7 +285,7 @@ pub(super) fn render_usage(app: &App) -> String {
     // a single model is already covered by the flat rows above, so a
     // per-model section would just repeat them. Sorted by input+output
     // descending (heaviest first), the model-entries
-    // ordering. Reasoning per model only when that model used any.
+    // ordering. Thinking per model only when that model used any.
     if snap.by_model.len() >= 2 {
         s.push_str("Usage by model:\n");
         // The label column tracks the longest id so a long model name never
@@ -307,7 +307,7 @@ pub(super) fn render_usage(app: &App) -> String {
                 ft(m.output_tokens),
             );
             if m.reasoning_tokens > 0 {
-                row.push_str(&format!(" · {} thinking", ft(m.reasoning_tokens)));
+                row.push_str(&format!(" ({} thinking)", ft(m.reasoning_tokens)));
             }
             let cache_pct = match m
                 .provenance

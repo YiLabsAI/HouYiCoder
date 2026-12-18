@@ -139,6 +139,10 @@ fn test_per_model_lists_models() {
     );
     assert!(glm.contains("300k input"), "glm compact: {glm}");
     assert!(glm.contains("8k thinking"), "glm thinking shown: {glm}");
+    assert!(
+        glm.contains("100k output (8k thinking)"),
+        "the thinking share rides on the output field: {glm}"
+    );
 }
 
 /// A model whose calls never reported the cache-read field leaves that count

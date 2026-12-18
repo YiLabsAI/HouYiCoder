@@ -97,10 +97,10 @@ fn test_detail_omits_unmeasured_span() {
     );
 }
 
-/// Reasoning tokens are named as a component of the output, with their unit: a
-/// bare count reads as something the pane did not name.
+/// Thinking tokens are named as a component of the output, on the output row:
+/// a bare count reads as something the pane did not name.
 #[test]
-fn test_detail_names_reasoning() {
+fn test_detail_names_thinking() {
     let mut record = record_of(TrajectoryRecordKind::Model, None);
     record.usage = Some(EventUsage {
         input: Some(1200),
@@ -110,13 +110,29 @@ fn test_detail_names_reasoning() {
         reasoning: Some(107),
         provenance: UsageProvenance::ALL_REPORTED,
     });
-    let turn = turn(1, "ask");
+    let ask_turn = turn(1, "ask");
     let detail = detail_of(record);
-    let (_, body, _, _) = record_detail::draw_event_detail(&turn, &detail, 0, Rect::ZERO, 0);
+    let (_, body, _, _) = record_detail::draw_event_detail(&ask_turn, &detail, 0, Rect::ZERO, 0);
     let text = lines_text(&body);
+    assert!(text.contains("output 340 (thinking 107)"), "{text}");
+    assert!(!text.contains("reasoning"), "the old label is gone: {text}");
+
+    let mut bare = record_of(TrajectoryRecordKind::Model, None);
+    bare.usage = Some(EventUsage {
+        input: None,
+        output: Some(0),
+        cache_read: None,
+        cache_write: None,
+        reasoning: Some(107),
+        provenance: UsageProvenance::ALL_REPORTED,
+    });
+    let bare_detail = detail_of(bare);
+    let (_, bare_body, _, _) =
+        record_detail::draw_event_detail(&ask_turn, &bare_detail, 0, Rect::ZERO, 0);
+    let bare_text = lines_text(&bare_body);
     assert!(
-        text.contains("reasoning: 107 tokens (part of output)"),
-        "{text}"
+        bare_text.contains("thinking 107"),
+        "a thinking count stays visible without an output total: {bare_text}"
     );
 }
 
@@ -229,10 +245,10 @@ fn test_detail_header_omits_span() {
     assert!(text.contains("10ms"), "a measured one is stated: {text}");
 }
 
-/// A model call that measured its reasoning and output blocks says so, and one
+/// A model call that measured its thinking and output blocks says so, and one
 /// that did not stays silent about them: an unmeasured span is not a zero.
 #[test]
-fn test_detail_shows_reasoning_split() {
+fn test_detail_shows_thinking_split() {
     let mut measured = record_of(TrajectoryRecordKind::Model, Some("answer"));
     measured.timing = Some(EventTiming {
         total_ms: 9_000,
@@ -245,7 +261,7 @@ fn test_detail_shows_reasoning_split() {
     let (_, body, _, _) =
         record_detail::draw_event_detail(&turn(1, "ask"), &detail, 0, Rect::ZERO, 0);
     let text = lines_text(&body);
-    assert!(text.contains("reasoning 3.0s"), "the thinking time: {text}");
+    assert!(text.contains("thinking 3.0s"), "the thinking time: {text}");
     assert!(
         text.contains("generating 5.5s"),
         "and the time it spent producing output: {text}"
@@ -264,7 +280,7 @@ fn test_detail_shows_reasoning_split() {
         record_detail::draw_event_detail(&turn(1, "ask"), &detail, 0, Rect::ZERO, 0);
     let text = lines_text(&body);
     assert!(
-        !text.contains("reasoning") && !text.contains("generating"),
+        !text.contains("thinking") && !text.contains("generating"),
         "an unmeasured split is not printed: {text}"
     );
 }
