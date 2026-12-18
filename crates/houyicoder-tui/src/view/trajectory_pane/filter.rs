@@ -1,10 +1,10 @@
-//! Level-1 record filters, issue jumps, and the one-line overview for turns
+//! Level-1 record filters, anomaly jumps, and the one-line overview for turns
 //! that exceed a single viewport.
 //!
 //! Every count shown here is derived from the same per-row facts the turn row
 //! sums: a row's failures, whether a hook blocked it, and its duration against
-//! the turn's slow threshold. The fails figure on a turn row and the fails
-//! filter of its detail are therefore one number.
+//! a fixed threshold per record kind. The fails figure on a turn row and the
+//! fails filter of its detail are therefore one number.
 
 use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
 use ratatui::style::{Color, Modifier, Style};
@@ -16,9 +16,24 @@ use crate::view::navigation::ActionLabel;
 use super::state::RecordFilter;
 use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp, truncate_width};
 
-/// Minimum duration (in milliseconds) before a record qualifies for the slow
-/// filter, paired with the turn's p95 duration so fast turns stay uncluttered.
-const SLOW_FLOOR_MS: u64 = 5_000;
+/// The duration at or above which a record of each kind counts as slow. Tool
+/// calls, model calls, and memory reads have their own budgets, so one slow
+/// tool call never marks a fast turn's model calls and a fixed bar does not
+/// move with the turn's own spread.
+pub(crate) fn slow_threshold_ms(kind: TrajectoryRecordKind) -> Option<u64> {
+    match kind {
+        TrajectoryRecordKind::Tool => Some(10_000),
+        TrajectoryRecordKind::Model => Some(30_000),
+        TrajectoryRecordKind::Memory => Some(2_000),
+        TrajectoryRecordKind::Context
+        | TrajectoryRecordKind::Agent
+        | TrajectoryRecordKind::Cache
+        | TrajectoryRecordKind::Hook
+        | TrajectoryRecordKind::Compaction
+        | TrajectoryRecordKind::Error
+        | TrajectoryRecordKind::Storage => None,
+    }
+}
 
 /// Background of the overview columns whose rows are on screen, a step
 /// darker than the selected row's so the two never read as one mark.
@@ -32,8 +47,6 @@ const ASCII_LEVELS: [char; 9] = [' ', '.', ':', '-', '=', '+', '*', '#', '@'];
 /// The per-turn facts every filter reads, computed once per frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TurnFacts {
-    /// Duration at or above which a row is slow.
-    pub slow_ms: u64,
     /// Failures summed over the rows, the figure the turn row states.
     pub failures: usize,
     /// Rows that carry at least one failure.
@@ -51,9 +64,7 @@ pub(crate) struct TurnFacts {
 impl TurnFacts {
     /// Fold the facts of one turn's rows.
     pub(crate) fn of(records: &[TrajectoryRecord]) -> Self {
-        let slow_ms = slow_threshold_ms(records);
         let mut facts = Self {
-            slow_ms,
             failures: 0,
             failed_rows: 0,
             blocked_rows: 0,
@@ -67,46 +78,77 @@ impl TurnFacts {
             facts.blocked_rows += usize::from(record.outcome == RecordOutcome::Blocked);
             facts.compacted_rows += usize::from(record.kind == TrajectoryRecordKind::Compaction);
             facts.agent_rows += usize::from(record.kind == TrajectoryRecordKind::Agent);
-            facts.slow_rows += usize::from(is_slow(record, slow_ms));
+            facts.slow_rows += usize::from(is_slow(record));
         }
         facts
-    }
-
-    /// Whether any row is worth an issue jump: a failure or a blocked call.
-    fn has_issues(&self) -> bool {
-        self.failed_rows > 0 || self.blocked_rows > 0
     }
 }
 
 /// Whether a row belongs to a filter.
-fn matches(record: &TrajectoryRecord, filter: RecordFilter, facts: &TurnFacts) -> bool {
+fn matches(record: &TrajectoryRecord, filter: RecordFilter) -> bool {
     match filter {
         RecordFilter::All => true,
         RecordFilter::Failed => record.failures > 0,
         RecordFilter::Blocked => record.outcome == RecordOutcome::Blocked,
         RecordFilter::Compacted => record.kind == TrajectoryRecordKind::Compaction,
         RecordFilter::Agents => record.kind == TrajectoryRecordKind::Agent,
-        RecordFilter::Slow => is_slow(record, facts.slow_ms),
+        RecordFilter::Slow => is_slow(record),
     }
 }
 
-/// Whether a row is an issue a Left/Right jump stops at.
-fn is_issue(record: &TrajectoryRecord) -> bool {
-    record.failures > 0 || record.outcome == RecordOutcome::Blocked
+fn is_slow(record: &TrajectoryRecord) -> bool {
+    slow_threshold_ms(record.kind).is_some_and(|ms| record.duration_ms >= ms)
 }
 
-fn is_slow(record: &TrajectoryRecord, slow_ms: u64) -> bool {
-    record.duration_ms >= slow_ms
+/// The rows a Left/Right jump stops at. The jump is active only under the
+/// all filter: under a narrower filter the visible rows are already the
+/// filtered result, so there is no hint.
+pub(crate) struct AnomalyJumpPlan {
+    pub targets: Vec<usize>,
 }
 
-/// Label for the Left/Right hint: issues when the turn has any, else the slow
-/// rows the jump falls back to.
-pub(crate) fn jump_target_label(facts: &TurnFacts) -> ActionLabel {
-    if facts.has_issues() {
-        ActionLabel::NextIssue
+/// The label of the jump's active anomaly class, or None when the jump is
+/// inactive. Reading the label costs no scan over the records.
+pub(crate) fn anomaly_jump_label(filter: RecordFilter, facts: &TurnFacts) -> Option<ActionLabel> {
+    anomaly_class(filter, facts).map(|(label, _)| label)
+}
+
+/// Whether a row belongs to the active anomaly class.
+type AnomalyMatch = fn(&TrajectoryRecord) -> bool;
+
+/// The active anomaly class in this turn, by priority: a failure, else a
+/// blocked call, else a slow row. None hides the hint.
+fn anomaly_class(filter: RecordFilter, facts: &TurnFacts) -> Option<(ActionLabel, AnomalyMatch)> {
+    if filter != RecordFilter::All {
+        return None;
+    }
+    if facts.failed_rows > 0 {
+        Some((ActionLabel::Failures, |record| record.failures > 0))
+    } else if facts.blocked_rows > 0 {
+        Some((ActionLabel::Blocked, |record| {
+            record.outcome == RecordOutcome::Blocked
+        }))
+    } else if facts.slow_rows > 0 {
+        Some((ActionLabel::SlowCalls, is_slow))
     } else {
-        ActionLabel::NextSlow
+        None
     }
+}
+
+/// Which anomaly the Left/Right jump follows in this turn, and the rows it
+/// stops at.
+pub(crate) fn anomaly_jump_plan(
+    records: &[TrajectoryRecord],
+    filter: RecordFilter,
+    facts: &TurnFacts,
+) -> Option<AnomalyJumpPlan> {
+    let (_, matches) = anomaly_class(filter, facts)?;
+    let targets = records
+        .iter()
+        .enumerate()
+        .filter_map(|(index, record)| matches(record).then_some(index))
+        .collect();
+    Some(AnomalyJumpPlan { targets })
 }
 
 /// Format a non-negative count with ASCII thousands separators.
@@ -120,23 +162,6 @@ pub(crate) fn format_count(n: usize) -> String {
         out.push(ch);
     }
     out.chars().rev().collect()
-}
-
-/// Duration threshold for the slow filter: max(5s, p95 of measured spans).
-fn slow_threshold_ms(records: &[TrajectoryRecord]) -> u64 {
-    let mut spans: Vec<u64> = records
-        .iter()
-        .map(|r| r.duration_ms)
-        .filter(|d| *d > 0)
-        .collect();
-    if spans.is_empty() {
-        return SLOW_FLOOR_MS;
-    }
-    let idx = ((spans.len() * 95).div_ceil(100))
-        .saturating_sub(1)
-        .min(spans.len() - 1);
-    let (_, p95, _) = spans.select_nth_unstable(idx);
-    (*p95).max(SLOW_FLOOR_MS)
 }
 
 /// The filters that hold at least one row for this turn, in Tab order.
@@ -161,15 +186,11 @@ fn available_filters(facts: &TurnFacts) -> Vec<RecordFilter> {
 }
 
 /// Original indices of the rows a filter keeps, in log order.
-pub(crate) fn visible_indices(
-    records: &[TrajectoryRecord],
-    filter: RecordFilter,
-    facts: &TurnFacts,
-) -> Vec<usize> {
+pub(crate) fn visible_indices(records: &[TrajectoryRecord], filter: RecordFilter) -> Vec<usize> {
     records
         .iter()
         .enumerate()
-        .filter_map(|(i, r)| matches(r, filter, facts).then_some(i))
+        .filter_map(|(i, r)| matches(r, filter).then_some(i))
         .collect()
 }
 
@@ -189,7 +210,7 @@ pub(crate) fn cycle_filter(
             cursor.min(records.len().saturating_sub(1)),
         );
     }
-    let current_visible = visible_indices(records, current, &facts);
+    let current_visible = visible_indices(records, current);
     let anchor_orig = current_visible
         .get(cursor.min(current_visible.len().saturating_sub(1)))
         .copied()
@@ -201,7 +222,7 @@ pub(crate) fn cycle_filter(
         (pos + filters.len() - 1) % filters.len()
     };
     let next_filter = filters[next_pos];
-    let next_visible = visible_indices(records, next_filter, &facts);
+    let next_visible = visible_indices(records, next_filter);
     let next_cursor = next_visible
         .iter()
         .position(|orig| *orig >= anchor_orig)
@@ -209,8 +230,9 @@ pub(crate) fn cycle_filter(
     (next_filter, next_cursor)
 }
 
-/// Jump to the previous or next issue inside the active filter, or the
-/// previous or next slow row when the turn has no issue, clamping at both ends.
+/// Jump to the previous or next row of the turn's active anomaly class, or
+/// stay put when the jump is inactive or no target remains, clamping at both
+/// ends.
 pub(crate) fn jump_anomaly(
     records: &[TrajectoryRecord],
     filter: RecordFilter,
@@ -218,23 +240,18 @@ pub(crate) fn jump_anomaly(
     forward: bool,
 ) -> usize {
     let facts = TurnFacts::of(records);
-    let visible = visible_indices(records, filter, &facts);
-    if visible.is_empty() {
-        return 0;
-    }
-    let clamped = cursor.min(visible.len() - 1);
-    let issues = facts.has_issues();
-    let target = |orig: usize| {
-        if issues {
-            is_issue(&records[orig])
-        } else {
-            is_slow(&records[orig], facts.slow_ms)
-        }
+    let Some(plan) = anomaly_jump_plan(records, filter, &facts) else {
+        return cursor.min(records.len().saturating_sub(1));
     };
+    let clamped = cursor.min(records.len().saturating_sub(1));
     let found = if forward {
-        (clamped + 1..visible.len()).find(|&idx| target(visible[idx]))
+        plan.targets.iter().copied().find(|&index| index > clamped)
     } else {
-        (0..clamped).rev().find(|&idx| target(visible[idx]))
+        plan.targets
+            .iter()
+            .rev()
+            .copied()
+            .find(|&index| index < clamped)
     };
     found.unwrap_or(clamped)
 }
@@ -403,7 +420,6 @@ struct Bucket {
 /// the overview as well as in the list.
 pub(crate) fn overview_line(
     records: &[TrajectoryRecord],
-    facts: &TurnFacts,
     on_screen: &[usize],
     selected: Option<usize>,
     width: u16,
@@ -422,7 +438,7 @@ pub(crate) fn overview_line(
         b.failed |= record.failures > 0;
         b.blocked |= record.outcome == RecordOutcome::Blocked;
         b.compacted |= record.kind == TrajectoryRecordKind::Compaction;
-        b.slow |= is_slow(record, facts.slow_ms);
+        b.slow |= is_slow(record);
     }
     for index in on_screen.iter().copied().filter(|&index| index < n) {
         buckets[bucket_of(index)].in_view = true;

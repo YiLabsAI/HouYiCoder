@@ -216,7 +216,7 @@ fn sample_l1_app() -> App {
             ordinal: (i + 1) as u32,
             summary: format!("cmd {i}"),
             start_ms: (i as u64) * 100,
-            duration_ms: if i == 5 { 6_000 } else { 20 },
+            duration_ms: if i == 5 { 12_000 } else { 20 },
             outcome: if failed {
                 RecordOutcome::Failed
             } else {

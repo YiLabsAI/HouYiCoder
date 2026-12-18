@@ -269,15 +269,14 @@ pub(crate) fn cycle_record_filter(app: &App, forward: bool) {
         app.ui.trajectory.cursor(),
         forward,
     );
-    let facts = TurnFacts::of(&detail.records);
-    let next_len = filter::visible_indices(&detail.records, next_filter, &facts).len();
+    let next_len = filter::visible_indices(&detail.records, next_filter).len();
     app.ui.trajectory.set_record_filter(next_filter);
     app.ui.trajectory.set_cursor(next_cursor);
     app.ui.trajectory.set_list_len(next_len);
 }
 
-/// Jump to the previous or next issue (or slow row when the turn has no
-/// issue) inside the active level-1 filter.
+/// Jump to the previous or next row of the turn's active anomaly class when
+/// the all filter is selected; a narrower filter leaves the cursor unchanged.
 pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
     let Some(drill) = app.ui.trajectory.drill() else {
         return;
@@ -310,8 +309,7 @@ pub(crate) fn resolve_detail_record(
         Some(log) => log.detail(&drill.key),
         None => Arc::new(sample::sample_detail(&drill.key)),
     };
-    let facts = TurnFacts::of(&detail.records);
-    let visible = filter::visible_indices(&detail.records, state.record_filter(), &facts);
+    let visible = filter::visible_indices(&detail.records, state.record_filter());
     let orig_idx = visible
         .get(state.cursor())
         .copied()

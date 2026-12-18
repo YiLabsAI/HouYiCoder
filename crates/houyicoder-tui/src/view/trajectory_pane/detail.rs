@@ -48,7 +48,7 @@ pub struct TrajectoryDetailView {
     pub truncated: bool,
 }
 use super::drill_stack::push_breadcrumbs;
-use super::filter::{TurnFacts, filter_status_line, jump_target_label, overview_line};
+use super::filter::{TurnFacts, anomaly_jump_label, filter_status_line, overview_line};
 use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
@@ -176,22 +176,22 @@ pub(super) fn draw_turn_detail(
         // that is not this session's to show.
         TrajectoryDetailState::Stale => return draw_drill_gone(),
     }
-    let footer = detail_footer(show_nav, &layout.facts);
+    let footer = detail_footer(show_nav, filter, &layout.facts);
     (header, body, footer, BodyScroll::Offset(0))
 }
 
-fn detail_footer(show_nav: bool, facts: &TurnFacts) -> Vec<Line<'static>> {
+fn detail_footer(show_nav: bool, filter: RecordFilter, facts: &TurnFacts) -> Vec<Line<'static>> {
     if show_nav {
-        vec![
-            blank(),
-            key_hint(&[
-                (KeyLabel::UpDown, ActionLabel::Select),
-                (KeyLabel::LeftRight, jump_target_label(facts)),
-                (KeyLabel::Tab, ActionLabel::Filter),
-                (KeyLabel::Enter, ActionLabel::Open),
-                (KeyLabel::Esc, ActionLabel::Back),
-            ]),
-        ]
+        let mut hints = vec![
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Tab, ActionLabel::Filter),
+            (KeyLabel::Enter, ActionLabel::Open),
+            (KeyLabel::Esc, ActionLabel::Back),
+        ];
+        if let Some(label) = anomaly_jump_label(filter, facts) {
+            hints.insert(1, (KeyLabel::LeftRight, label));
+        }
+        vec![blank(), key_hint(&hints)]
     } else {
         vec![
             blank(),
@@ -381,7 +381,6 @@ fn push_nav_and_ruler(
         };
         if let Some(heat) = overview_line(
             &detail.records,
-            facts,
             on_screen,
             visible.get(clamped).copied(),
             area.width,

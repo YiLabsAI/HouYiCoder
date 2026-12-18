@@ -8,7 +8,9 @@ use super::super::detail::layout::{ModelNames, layout_widths_for_test};
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
-use crate::view::trajectory_pane::filter::TurnFacts;
+use crate::view::trajectory_pane::filter::{
+    TurnFacts, anomaly_jump_label, anomaly_jump_plan, jump_anomaly, slow_threshold_ms,
+};
 use crate::view::trajectory_pane::state::RecordFilter;
 use ratatui::style::Color;
 use std::slice::from_ref;
@@ -658,9 +660,8 @@ fn test_overview_marks_selection() {
     records[0].kind = TrajectoryRecordKind::Compaction;
     records[20].outcome = RecordOutcome::Failed;
     records[20].failures = 1;
-    let facts = TurnFacts::of(&records);
     let on_screen: Vec<usize> = (25..35).collect();
-    let heat = filter::overview_line(&records, &facts, &on_screen, Some(30), 40).expect("overview");
+    let heat = filter::overview_line(&records, &on_screen, Some(30), 40).expect("overview");
     let cells = &heat.spans[1..];
     assert_eq!(cells.len(), 36, "one column per bucket across the width");
     let selected: Vec<usize> = (0..cells.len())
@@ -753,7 +754,7 @@ fn test_compacted_rows_match_label() {
     let facts = TurnFacts::of(&records);
     assert_eq!(facts.compacted_rows, 1);
     assert_eq!(
-        filter::visible_indices(&records, RecordFilter::Compacted, &facts),
+        filter::visible_indices(&records, RecordFilter::Compacted),
         vec![2]
     );
     let (first, cursor) = filter::cycle_filter(&records, RecordFilter::All, 0, true);
@@ -808,10 +809,7 @@ fn test_blocked_rows_match_label() {
         (first, second),
         (RecordFilter::Failed, RecordFilter::Blocked)
     );
-    assert_eq!(
-        filter::visible_indices(&records, second, &facts),
-        vec![5, 30]
-    );
+    assert_eq!(filter::visible_indices(&records, second), vec![5, 30]);
     assert_eq!(
         cursor, 1,
         "anchored on the first blocked row after the failure"
@@ -1112,5 +1110,168 @@ fn test_large_turn_renders_bounded() {
             elapsed < Duration::from_secs(5),
             "{count} records took {elapsed:?}"
         );
+    }
+}
+
+/// The slow bar is a fixed budget per record kind; kinds that have their own
+/// filter, such as agents and compaction, never count as slow.
+#[test]
+fn test_slow_thresholds() {
+    assert_eq!(slow_threshold_ms(TrajectoryRecordKind::Tool), Some(10_000));
+    assert_eq!(slow_threshold_ms(TrajectoryRecordKind::Model), Some(30_000));
+    assert_eq!(slow_threshold_ms(TrajectoryRecordKind::Memory), Some(2_000));
+    for kind in [
+        TrajectoryRecordKind::Context,
+        TrajectoryRecordKind::Agent,
+        TrajectoryRecordKind::Cache,
+        TrajectoryRecordKind::Hook,
+        TrajectoryRecordKind::Compaction,
+        TrajectoryRecordKind::Error,
+        TrajectoryRecordKind::Storage,
+    ] {
+        assert_eq!(slow_threshold_ms(kind), None, "{kind:?}");
+    }
+
+    let with_duration = |kind, duration_ms| {
+        let mut record = record_of(kind, None);
+        record.duration_ms = duration_ms;
+        record
+    };
+    let records = vec![
+        with_duration(TrajectoryRecordKind::Tool, 9_999),
+        with_duration(TrajectoryRecordKind::Tool, 10_000),
+        with_duration(TrajectoryRecordKind::Model, 29_999),
+        with_duration(TrajectoryRecordKind::Model, 30_000),
+        with_duration(TrajectoryRecordKind::Memory, 1_999),
+        with_duration(TrajectoryRecordKind::Memory, 2_000),
+        with_duration(TrajectoryRecordKind::Agent, 60_000),
+        with_duration(TrajectoryRecordKind::Compaction, 60_000),
+    ];
+    let facts = TurnFacts::of(&records);
+    assert_eq!(facts.slow_rows, 3);
+    assert_eq!(
+        filter::visible_indices(&records, RecordFilter::Slow),
+        vec![1, 3, 5]
+    );
+}
+
+/// The anomaly jump follows one class at a time, by priority: a failure, then
+/// a blocked call, then a slow row; it is inactive under any narrower filter.
+#[test]
+fn test_anomaly_jump_priority() {
+    let mut slow = record_of(TrajectoryRecordKind::Tool, None);
+    slow.duration_ms = 12_000;
+    let mut blocked = record_of(TrajectoryRecordKind::Tool, None);
+    blocked.outcome = RecordOutcome::Blocked;
+    let mut failed = record_of(TrajectoryRecordKind::Tool, None);
+    failed.failures = 1;
+    failed.outcome = RecordOutcome::Failed;
+    let mut records = vec![record_of(TrajectoryRecordKind::Model, None); 5];
+    records[1] = blocked.clone();
+    records[2] = slow.clone();
+    records[3] = failed.clone();
+    records[4] = slow.clone();
+
+    let facts = TurnFacts::of(&records);
+    assert_eq!(
+        anomaly_jump_label(RecordFilter::All, &facts),
+        Some(ActionLabel::Failures)
+    );
+    let plan = anomaly_jump_plan(&records, RecordFilter::All, &facts).expect("a plan");
+    assert_eq!(plan.targets, vec![3]);
+    assert_eq!(jump_anomaly(&records, RecordFilter::All, 0, true), 3);
+    assert_eq!(jump_anomaly(&records, RecordFilter::All, 4, false), 3);
+    assert_eq!(
+        jump_anomaly(&records, RecordFilter::All, 4, true),
+        4,
+        "at the end the jump stays put"
+    );
+    assert_eq!(
+        jump_anomaly(&records, RecordFilter::Slow, 0, true),
+        0,
+        "a filtered view keeps the cursor"
+    );
+    assert!(anomaly_jump_plan(&records, RecordFilter::Slow, &facts).is_none());
+
+    records[3].failures = 0;
+    let facts = TurnFacts::of(&records);
+    assert_eq!(
+        anomaly_jump_label(RecordFilter::All, &facts),
+        Some(ActionLabel::Blocked)
+    );
+    let plan = anomaly_jump_plan(&records, RecordFilter::All, &facts).expect("a plan");
+    assert_eq!(plan.targets, vec![1]);
+
+    records[1].outcome = RecordOutcome::Ok;
+    let facts = TurnFacts::of(&records);
+    assert_eq!(
+        anomaly_jump_label(RecordFilter::All, &facts),
+        Some(ActionLabel::SlowCalls)
+    );
+    let plan = anomaly_jump_plan(&records, RecordFilter::All, &facts).expect("a plan");
+    assert_eq!(plan.targets, vec![2, 4]);
+
+    let calm = vec![record_of(TrajectoryRecordKind::Model, None); 3];
+    let facts = TurnFacts::of(&calm);
+    assert!(anomaly_jump_plan(&calm, RecordFilter::All, &facts).is_none());
+    assert_eq!(jump_anomaly(&calm, RecordFilter::All, 1, true), 1);
+}
+
+/// The footer hint names the active anomaly class under the all filter, and
+/// drops the left/right hint once a narrower filter is selected.
+#[test]
+fn test_footer_hides_jump() {
+    let detail_for = |records: Vec<TrajectoryRecord>| {
+        let mut turn = turn(1, "footer");
+        turn.duration_ms = 100;
+        (turn, detail_of_all(records))
+    };
+    let footer_text =
+        |turn: &TrajectoryTurn, detail: &TrajectoryDetailView, filter: RecordFilter| {
+            let app = app();
+            app.ui.trajectory.set_record_filter(filter);
+            let (_, _, footer, _) =
+                detail::draw_turn_detail(turn, detail, 0, Rect::new(0, 0, 100, 10), &app);
+            lines_text(&footer)
+        };
+
+    let mut slow = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
+    slow[4].duration_ms = 12_000;
+    let (turn_slow, detail_slow) = detail_for(slow);
+    let text = footer_text(&turn_slow, &detail_slow, RecordFilter::All);
+    assert!(
+        text.contains("slow calls"),
+        "footer names the slow class: {text:?}"
+    );
+    let text = footer_text(&turn_slow, &detail_slow, RecordFilter::Slow);
+    assert!(
+        !text.contains("slow calls"),
+        "the jump hint hides under a filter: {text:?}"
+    );
+
+    let mut failed = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
+    failed[4].failures = 1;
+    failed[4].outcome = RecordOutcome::Failed;
+    let (turn_failed, detail_failed) = detail_for(failed);
+    let text = footer_text(&turn_failed, &detail_failed, RecordFilter::All);
+    assert!(
+        text.contains("failures"),
+        "footer names the failure class: {text:?}"
+    );
+
+    let mut blocked = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
+    blocked[4].outcome = RecordOutcome::Blocked;
+    let (turn_blocked, detail_blocked) = detail_for(blocked);
+    let text = footer_text(&turn_blocked, &detail_blocked, RecordFilter::All);
+    assert!(
+        text.contains("blocked"),
+        "footer names the blocked class: {text:?}"
+    );
+
+    let calm = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
+    let (turn_calm, detail_calm) = detail_for(calm);
+    let text = footer_text(&turn_calm, &detail_calm, RecordFilter::All);
+    for label in ["failures", "blocked", "slow calls"] {
+        assert!(!text.contains(label), "a calm turn hides {label}: {text:?}");
     }
 }

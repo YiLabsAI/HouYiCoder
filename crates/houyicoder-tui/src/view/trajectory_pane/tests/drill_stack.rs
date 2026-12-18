@@ -148,7 +148,7 @@ fn test_agents_filter_keeps_agents() {
     let facts = TurnFacts::of(&records);
     assert_eq!(facts.agent_rows, 2);
     assert_eq!(
-        filter::visible_indices(&records, RecordFilter::Agents, &facts),
+        filter::visible_indices(&records, RecordFilter::Agents),
         vec![3, 12]
     );
     let bar = filter::filter_status_line(&records, &facts, RecordFilter::Agents, 0, 2, 120);
@@ -168,7 +168,10 @@ fn test_nested_child_drill_renders() {
     assert!(l1.contains("agents 2"), "{l1}");
 
     // Filter to Agents so cursor 0 is child-1, then drill into child-1.
-    for _ in 0..3 {
+    for _ in 0..6 {
+        if app.ui.trajectory.record_filter() == RecordFilter::Agents {
+            break;
+        }
         handle_working(&mut app, key(KeyCode::Tab));
     }
     assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Agents);

@@ -272,7 +272,7 @@ impl TurnLayout {
         filter: RecordFilter,
     ) -> Self {
         let facts = TurnFacts::of(records);
-        let visible = visible_indices(records, filter, &facts);
+        let visible = visible_indices(records, filter);
         let axis = ActiveAxis::new(records);
         Self {
             compact: plan.compact,

@@ -91,7 +91,7 @@ pub enum RecordFilter {
     Compacted,
     /// Delegated subagent runs inside the turn.
     Agents,
-    /// Rows at or above the turn's slow threshold.
+    /// Rows at or above their kind's slow threshold.
     Slow,
 }
 
