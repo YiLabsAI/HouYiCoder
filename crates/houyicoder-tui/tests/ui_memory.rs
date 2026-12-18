@@ -65,7 +65,7 @@ fn test_pane_opens() {
     );
     assert!(
         s.wait_for_screen(
-            &format!("a to toggle {} auto-memory", detect_glyph_set().toggle_on()),
+            &format!("a toggle {} auto-memory", detect_glyph_set().toggle_on()),
             RENDER_TIMEOUT
         ),
         "auto-memory action should render:\n{}",
@@ -192,7 +192,7 @@ fn test_pane_navigation() {
     s.send_key(&Key::Left);
     assert!(s.wait_for_screen("[All]", RENDER_TIMEOUT));
     s.send_key(&Key::Enter);
-    assert!(s.wait_for_screen("Esc to back", RENDER_TIMEOUT));
+    assert!(s.wait_for_screen("Esc back", RENDER_TIMEOUT));
     assert!(s.wait_for_screen("source: user · updated:", RENDER_TIMEOUT));
     s.send_key(&Key::Down);
     assert!(
@@ -256,7 +256,7 @@ fn test_esc_closes_pane() {
     run_slash_command(&mut s, "memory");
     assert!(
         s.wait_for_screen(
-            &format!("a to toggle {} auto-memory", detect_glyph_set().toggle_on()),
+            &format!("a toggle {} auto-memory", detect_glyph_set().toggle_on()),
             RENDER_TIMEOUT
         ),
         "memory pane should render:\n{}",
@@ -271,7 +271,7 @@ fn test_esc_closes_pane() {
     );
     assert!(
         !screen.contains(&format!(
-            "a to toggle {} auto-memory",
+            "a toggle {} auto-memory",
             detect_glyph_set().toggle_on()
         )),
         "memory controls should be gone:\n{screen}"

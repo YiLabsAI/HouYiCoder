@@ -275,9 +275,9 @@ const BODY_LINE_PREFIX: &str = "paged-line-";
 
 /// The key hints each level of the drill states, which is how a test tells
 /// which level the pane has drawn without reading the pane's own state.
-const TURN_LIST_FOOTER: &str = "Esc to close";
-const RECORD_LIST_FOOTER: &str = "Enter to open · Esc to back";
-const RECORD_BODY_FOOTER: &str = "Up/Down to scroll · Esc to back";
+const TURN_LIST_FOOTER: &str = "Esc close";
+const RECORD_LIST_FOOTER: &str = "Enter open · Esc back";
+const RECORD_BODY_FOOTER: &str = "↑↓ scroll · Esc back";
 
 /// The record-list row the cursor is on, or None while no row carries it.
 fn selected_row(screen: &str) -> Option<&str> {

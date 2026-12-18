@@ -26,7 +26,7 @@ fn test_foreground_delegation_completes() {
     // completes — NOT "explore"/"explore:", which the footer strip renders at
     // spawn ("explore: thinking") and would match prematurely.
     assert!(
-        s.wait_for_plain("ctrl+o", RENDER_TIMEOUT * 2),
+        s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2),
         "Subagent fold-group should appear after delegation:\n{}",
         s.output()
     );
@@ -43,8 +43,8 @@ fn test_foreground_delegation_completes() {
         s.output()
     );
     assert!(
-        s.output_plain().contains("shift"),
-        "banner should carry the shift-arrow return hint:\n{}",
+        s.output_plain().contains("Esc back"),
+        "banner should carry the return hint:\n{}",
         s.output()
     );
     // Shift+Down exits back to the parent transcript (Esc only interrupts
@@ -59,7 +59,7 @@ fn test_foreground_delegation_completes() {
         s.output()
     );
     assert!(
-        s.wait_for_compact("ctrl+o", RENDER_TIMEOUT),
+        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT),
         "after exit the parent delegation fold-group should repaint:\n{}",
         s.output()
     );
@@ -157,7 +157,7 @@ fn test_foreground_summary_reaches_parent() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2),
         "fold should render collapsed:\n{}",
         s.output()
     );
@@ -184,7 +184,7 @@ fn test_foreground_call_renders_row() {
     s.send_str("find auth");
     s.send_str("\r");
     assert!(
-        s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2),
+        s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2),
         "fold should render:\n{}",
         s.output()
     );
@@ -246,7 +246,7 @@ fn test_foreground_empty_output_survives() {
         s.output()
     );
     assert!(
-        s.output_compact().contains("ctrl+o"),
+        s.output_compact().contains("Ctrl+Otoggle"),
         "fold should still render for an empty child:\n{}",
         s.output()
     );
@@ -266,7 +266,7 @@ fn test_foreground_summary_preserves_lines() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         s.wait_for_screen_compact("lineone", RENDER_TIMEOUT)
             && s.wait_for_screen_compact("linetwo", RENDER_TIMEOUT),
@@ -295,7 +295,7 @@ fn test_foreground_input_echoes_user() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("delegatetheauth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         s.output_compact().contains("delegatetheauth"),
         "user message should echo into the transcript:\n{}",
@@ -322,7 +322,7 @@ fn test_foreground_summary_keeps_unicode() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         s.output_compact().contains("héllo"),
         "summary should show unicode child text:\n{}",
@@ -363,7 +363,7 @@ fn test_foreground_quotes_remain_literal() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         !s.output_compact().contains("\\\""),
         "summary should not show escaped quotes:\n{}",
@@ -390,7 +390,7 @@ fn test_general_agent_runs_foreground() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(

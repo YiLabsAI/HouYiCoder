@@ -204,17 +204,14 @@ fn test_terminal_routes_confirm_keys() {
         s.output()
     );
     assert!(
-        s.wait_for_screen(
-            "kept, unmerged commits included (b to drop)",
-            RENDER_TIMEOUT
-        ),
+        s.wait_for_screen("kept, unmerged commits included (b drop)", RENDER_TIMEOUT),
         "the branch line states what a removal would do with it:\n{}",
         s.output()
     );
     s.send_key(&Key::Char('b'));
     assert!(
         s.wait_for_screen(
-            "deleted with the worktree, unmerged commits included (b to keep)",
+            "deleted with the worktree, unmerged commits included (b keep)",
             RENDER_TIMEOUT
         ),
         "b flips the branch choice and the line says so:\n{}",

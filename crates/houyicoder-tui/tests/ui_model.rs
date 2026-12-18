@@ -110,7 +110,7 @@ fn open_model(s: &mut PtySession) {
         s.output_plain()
     );
     assert!(
-        wait_for_text(s, "Enter to save"),
+        wait_for_text(s, "Enter save"),
         "the catalog reply lands: {}",
         s.output_plain()
     );

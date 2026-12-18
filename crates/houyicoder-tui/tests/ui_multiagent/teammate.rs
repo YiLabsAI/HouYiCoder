@@ -21,7 +21,7 @@ fn test_multi_expand_teammate() {
     // Wait for the status bar chord so the first frame landed; the run
     // itself settles at the "done" wait below.
     assert!(
-        s.wait_for_plain("ctrl+o", RENDER_TIMEOUT * 2),
+        s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2),
         "Subagent fold should appear"
     );
     // While the child is live the status bar names it and the keys that act
@@ -110,7 +110,7 @@ fn test_teammate_slash_routes_parent() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_plain("ctrl+o", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(
         s.wait_for_plain("Viewing", RENDER_TIMEOUT),
@@ -156,7 +156,7 @@ fn test_steer_completed_notice() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_plain("ctrl+o", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_plain("Ctrl+O toggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_str("do more analysis");
@@ -184,7 +184,7 @@ fn test_foreground_reenter_teammate() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_key(&Key::Esc);
@@ -212,7 +212,7 @@ fn test_teammate_view_child_content() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -236,7 +236,7 @@ fn test_teammate_prompt_surfaces() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -260,7 +260,7 @@ fn test_teammate_banner_plan() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("plan the work");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
@@ -272,8 +272,8 @@ fn test_teammate_banner_plan() {
 
 // ---- batch 2: Esc interrupt and teammate controls ----
 
-/// The teammate-view banner carries the shift-arrow return hint, so the
-/// user knows how to exit the view without guessing.
+/// The teammate-view banner carries the return hint, so the user knows how
+/// to exit the view without guessing.
 #[test]
 #[ignore]
 fn test_teammate_banner_hint() {
@@ -286,11 +286,12 @@ fn test_teammate_banner_hint() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     assert!(
-        s.output_compact().contains("(finished)·Esctoreturn"),
+        s.output_compact()
+            .contains("(finished)·Escbacktothemainsession"),
         "banner should carry the return hint:\n{}",
         s.output()
     );
@@ -310,7 +311,7 @@ fn test_teammate_chars_route_parent() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.send_str("parenttext");
@@ -390,7 +391,7 @@ fn test_parent_park_survives_child() {
 /// hold the same frame shape and their turn rows take the same name — a
 /// leak between them would be structural, not a coincidence of content. The
 /// re-entry at the end proves the parked expansion comes back without a
-/// fresh ctrl+o. Slow, ignored by default.
+/// fresh Ctrl+O chord. Slow, ignored by default.
 #[test]
 #[ignore]
 fn test_hop_expansion_isolation() {
@@ -443,7 +444,7 @@ fn test_hop_expansion_isolation() {
     s.send_key(&Key::Ctrl('o'));
     assert!(
         s.wait_for_compact("BTHINK", RENDER_TIMEOUT),
-        "ctrl+o expands the viewed child's reasoning:\n{}",
+        "Ctrl+O toggle expands the viewed child's reasoning:\n{}",
         s.output()
     );
     // Open the agents pane over the standing view and enter the older
@@ -477,7 +478,7 @@ fn test_hop_expansion_isolation() {
     // enters that child's own view.
     s.send_key(&Key::Enter);
     assert!(
-        s.wait_for_screen("Enter/t to transcript", RENDER_TIMEOUT),
+        s.wait_for_screen("Enter/t open", RENDER_TIMEOUT),
         "Enter opens the older child's detail:\n{}",
         s.screen().contents()
     );

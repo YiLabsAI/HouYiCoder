@@ -83,12 +83,12 @@ fn test_view_re_search_bar() {
         "the SEARCH chrome should render after /search"
     );
     // slash opens the in-view re-search bar. Assert the bar's unique
-    // trailing chrome (Esc=cancel) -- the leading "Enter=re-search" can be
+    // trailing chrome (Esc cancel) -- the leading command word can be
     // split by the renderer's diff skipping unchanged cells, but the
     // line-end span is written contiguously.
     s.send_key(&Key::Char('/'));
     assert!(
-        s.wait_for_plain("Esc=cancel", RENDER_TIMEOUT),
+        s.wait_for_plain("Esc cancel", RENDER_TIMEOUT),
         "the re-search input bar should render its chrome"
     );
     // Clear the seed and type a query with no matches, then commit.

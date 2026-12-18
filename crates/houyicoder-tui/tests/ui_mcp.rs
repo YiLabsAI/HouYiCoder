@@ -160,7 +160,7 @@ fn test_pty_mcp_pane_lifecycle() {
     // Esc returns to the list, not out of the pane.
     s.send_key(&Key::Esc);
     assert!(
-        s.wait_for_screen("Up/Down to select", RENDER_TIMEOUT),
+        s.wait_for_screen("↑↓ select", RENDER_TIMEOUT),
         "Esc at the detail should return to the list:\n{}",
         s.screen().contents()
     );

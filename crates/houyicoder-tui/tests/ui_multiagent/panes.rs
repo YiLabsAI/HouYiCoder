@@ -120,7 +120,7 @@ fn test_fold_summary_truncates() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         s.wait_for_screen_compact("longchildanalysis", RENDER_TIMEOUT),
         "summary head should render on the standing screen:\n{}",
@@ -162,7 +162,7 @@ fn test_foreground_fold_shows_type() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("plan the work");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         s.wait_for_screen_compact("plan:", RENDER_TIMEOUT),
         "fold head should show the subagent type:\n{}",
@@ -210,7 +210,7 @@ fn test_fold_short_summary_full() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     assert!(
         s.wait_for_screen_compact("foundit", RENDER_TIMEOUT),
         "short child text should appear fully in the summary:\n{}",
@@ -232,7 +232,7 @@ fn test_foreground_parent_after_fold() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find auth");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+oexpand/collapse", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     // The delegation head appears when the child's trace lands, before the
     // parent's resumed turn and before the fold's summary text exists, so the
     // two markers are polled rather than read once from the accumulated
@@ -404,7 +404,7 @@ fn test_exit_to_parent_repaints() {
     assert!(s.wait_for("let's build", RENDER_TIMEOUT));
     s.send_str("find the auth module");
     s.send_str("\r");
-    assert!(s.wait_for_compact("ctrl+o", RENDER_TIMEOUT * 2));
+    assert!(s.wait_for_compact("Ctrl+Otoggle", RENDER_TIMEOUT * 2));
     s.send_str("\r");
     assert!(s.wait_for_plain("Viewing", RENDER_TIMEOUT));
     s.clear_output();

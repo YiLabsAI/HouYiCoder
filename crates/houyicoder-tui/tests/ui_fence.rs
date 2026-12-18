@@ -295,7 +295,7 @@ fn test_trajectory_read_settles() {
         s.output_plain()
     );
     assert!(
-        !s.output_plain().contains("Up/Down to select"),
+        !s.output_plain().contains("↑↓ select"),
         "and closes the pane"
     );
     drop(s);
