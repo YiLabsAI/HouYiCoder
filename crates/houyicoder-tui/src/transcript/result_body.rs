@@ -16,8 +16,8 @@ use houyicoder_protocol::tool::{simple_command_word, strip_ansi, tool_result_not
 /// call's input (the model sent it to write); the result itself stays
 /// path-only for the model. Folding (first-N visible + overflow tail) is
 /// the render layer's job via tool_rows(expanded), not baked into the body
-/// string - so the expand control actually reveals more, instead of a dead
-/// "ctrl+o to expand" hint over an already-capped preview. When call_input
+/// string - so expanding the result actually reveals more, instead of a dead
+/// hint over an already-capped preview. When call_input
 /// is absent (a late-arriving result whose call frame already passed) the
 /// chip alone surfaces.
 pub(crate) fn write_result_body(output: &Value, call_input: Option<&Value>) -> String {

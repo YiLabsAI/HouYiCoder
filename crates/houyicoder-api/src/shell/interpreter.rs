@@ -168,7 +168,7 @@ pub(super) fn record_shell_words(facts: &mut CodeFacts, text: &str) {
         if trimmed.starts_with('#') || trimmed.starts_with("//") {
             continue;
         }
-        for word in words_in(trimmed) {
+        for word in split_words(trimmed) {
             if PRIVILEGED_WORDS.contains(&word.as_str()) {
                 facts.record(
                     CodeEffect::EscalatesPrivilege,
@@ -182,7 +182,7 @@ pub(super) fn record_shell_words(facts: &mut CodeFacts, text: &str) {
             }
         }
         for segment in trimmed.split([';', '|', '&', '(', ')', '`']) {
-            let words = words_in(segment);
+            let words = split_words(segment);
             if command_sends_signal(&words) {
                 facts.record(CodeEffect::SendsSignal, "names a signal-sending command");
             }
@@ -190,7 +190,7 @@ pub(super) fn record_shell_words(facts: &mut CodeFacts, text: &str) {
     }
 }
 
-fn words_in(text: &str) -> Vec<String> {
+fn split_words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .filter(|word| !word.is_empty())
         .map(str::to_ascii_lowercase)

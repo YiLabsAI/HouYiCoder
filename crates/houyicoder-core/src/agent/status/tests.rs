@@ -184,7 +184,7 @@ fn test_unreported_keeps_estimate() {
         ToolRegistry::new(),
         RunnerConfig::default(),
     );
-    let adopted = runner.adopt_estimated_context(12_000);
+    let adopted = runner.record_assembled_occupancy(12_000);
     assert_eq!(adopted.tokens, 12_000);
     assert_eq!(adopted.source, OccupancySource::Estimated);
     runner.usage.lock().expect("usage lock").record(&Usage {

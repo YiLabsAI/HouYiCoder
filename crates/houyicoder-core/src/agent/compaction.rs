@@ -353,7 +353,7 @@ impl Runner {
         // prompt, tools, configured instructions, and the compacted tail. The
         // pre-compaction provider count is gone, so replace it with the
         // estimate and let the next provider report raise it again.
-        self.adopt_post_compaction_occupancy(session, &manifest)
+        self.reset_occupancy_after_compaction(session, &manifest)
             .await;
 
         let compression_ratio = if pre_compact_tokens > 0 {

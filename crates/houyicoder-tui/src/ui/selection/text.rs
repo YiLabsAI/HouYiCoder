@@ -47,12 +47,12 @@ pub(crate) fn extract_text(rows: &dyn TextRows, rect: Rect, sel: &Selection) -> 
         if wrote {
             out.push('\n');
         }
-        let glyph_skip = role.copy_glyph_skip(row);
+        let skip_columns = role.copy_skip_columns(row);
         // Widen before slicing so a range edge inside a wide glyph takes that
         // glyph whole; the paint path widens the same way, so the highlight and
         // the clipboard cover the same characters.
         let (col_start, col_end) = snap_to_glyphs(row, col_start, col_end);
-        let col_start = col_start.max(glyph_skip);
+        let col_start = col_start.max(skip_columns);
         out.push_str(&substring_by_display(row, col_start, col_end));
         wrote = true;
     }

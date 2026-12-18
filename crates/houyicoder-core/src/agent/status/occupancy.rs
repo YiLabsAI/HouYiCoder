@@ -227,7 +227,7 @@ impl Runner {
     /// estimate is the floor of a live provider measurement until a compaction
     /// or clear replaces it, and the result is written back so every reader
     /// sees one figure.
-    pub(crate) fn adopt_estimated_context(&self, estimated: u32) -> OccupancyState {
+    pub(crate) fn record_assembled_occupancy(&self, estimated: u32) -> OccupancyState {
         match self.usage.lock() {
             Ok(mut g) => {
                 let state = effective_occupancy(estimated, g.occupancy());
@@ -254,7 +254,7 @@ impl Runner {
     /// Replace the pre-compaction measured high-water mark with the full
     /// post-compaction estimate: system prompt, tools, configured
     /// instructions, and the compacted tail selected through the new manifest.
-    pub(crate) async fn adopt_post_compaction_occupancy(
+    pub(crate) async fn reset_occupancy_after_compaction(
         &self,
         session: SessionId,
         manifest: &CheckpointManifest,

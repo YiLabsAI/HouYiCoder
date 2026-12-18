@@ -55,18 +55,18 @@ impl<'a> ModelNames<'a> {
     }
 }
 
-/// The content identity of one turn's layout: the turn, a fingerprint over the
+/// The content fingerprint of one turn's layout: the turn, a fingerprint over the
 /// record fields the layout derives from, the terminal width, and the catalog
 /// labels that shape the name column.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct TurnLayoutIdentity {
+pub(super) struct TurnLayoutFingerprint {
     turn_key: TrajectoryTurnKey,
     records_fingerprint: u64,
     width: u16,
     catalog_fingerprint: u64,
 }
 
-impl TurnLayoutIdentity {
+impl TurnLayoutFingerprint {
     pub(super) fn new(
         turn_key: &TrajectoryTurnKey,
         records: &[TrajectoryRecord],
@@ -128,17 +128,20 @@ fn record_fingerprint(records: &[TrajectoryRecord]) -> u64 {
     hasher.finish()
 }
 
-/// The cache key for one turn's layout: the content identity plus the active
+/// The cache key for one turn's layout: the content fingerprint plus the active
 /// filter.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct TurnLayoutKey {
-    identity: TurnLayoutIdentity,
+    fingerprint: TurnLayoutFingerprint,
     filter: RecordFilter,
 }
 
 impl TurnLayoutKey {
-    pub(super) fn new(identity: TurnLayoutIdentity, filter: RecordFilter) -> Self {
-        Self { identity, filter }
+    pub(super) fn new(fingerprint: TurnLayoutFingerprint, filter: RecordFilter) -> Self {
+        Self {
+            fingerprint,
+            filter,
+        }
     }
 }
 
@@ -149,13 +152,13 @@ pub(crate) struct TurnLayoutCache {
 }
 
 impl TrajectoryPaneState {
-    /// The compact flag for a cached layout with this content identity, or
-    /// None when the cache holds a different identity. A hit lets the frame
+    /// The compact flag for a cached layout with this content fingerprint, or
+    /// None when the cache holds a different fingerprint. A hit lets the frame
     /// decide whether navigation shows without rescanning the records.
-    pub(super) fn cached_compact(&self, identity: &TurnLayoutIdentity) -> Option<bool> {
+    pub(super) fn cached_compact(&self, fingerprint: &TurnLayoutFingerprint) -> Option<bool> {
         let slot = self.turn_layout.borrow();
         slot.as_ref()
-            .filter(|cached| cached.key.identity == *identity)
+            .filter(|cached| cached.key.fingerprint == *fingerprint)
             .map(|cached| cached.layout.compact)
     }
 

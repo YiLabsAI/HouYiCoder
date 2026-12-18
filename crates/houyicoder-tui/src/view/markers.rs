@@ -389,12 +389,11 @@ pub(crate) fn result_body_rows(
         ));
     }
     if show_hint {
-        // In-app collapse form: the expand-hint
-        // suffix is suppressed inside the virtual list (no terminal scrollback
-        // to expand into) and leaves a clean "+N lines" tail aligned to the
-        // body. Ctrl+O still expands (toggle_focused_result_expand),
-        // the verbose inline hint text is dropped so a long transcript is not
-        // littered with "Ctrl+O to expand" on every collapsed result.
+        // In-app collapse form: the hint suffix is suppressed inside the
+        // virtual list (no terminal scrollback to expand into) and leaves a
+        // clean "+N lines" tail aligned to the body. The expand chord still
+        // opens the focused result, and the verbose inline hint is dropped so
+        // a long transcript is not littered with expand prompts on every row.
         out.push((
             RowRole::TruncationNote,
             format!("     {} +{hidden} lines", detect_glyph_set().ellipsis()),
@@ -408,7 +407,7 @@ pub(crate) fn result_body_rows(
 
 /// Render a parsed diff plan to display rows: the summary row (⎿ gutter +
 /// outcome + call_id) followed by the line-numbered diff rows with a dim
-/// "..." gap between sections, under the same COLLAPSE_SHOW + Ctrl+O expand
+/// "..." gap between sections, under the same COLLAPSE_SHOW and expand
 /// regime as a plain body. The gutter is right-aligned to the plan's max
 /// line-number width; each diff row is <indent><num> <sigil> <text>.
 fn render_diff_plan(
@@ -457,8 +456,8 @@ fn render_diff_plan(
                     DiffKind::Context => ' ',
                 };
                 let role = match kind {
-                    DiffKind::Add => RowRole::DiffAdd,
-                    DiffKind::Remove => RowRole::DiffDel,
+                    DiffKind::Add => RowRole::DiffAdded,
+                    DiffKind::Remove => RowRole::DiffRemoved,
                     DiffKind::Context => RowRole::DiffContext,
                 };
                 // num=None marks a soft-wrapped continuation row: a blank
@@ -486,7 +485,7 @@ fn render_diff_plan(
 /// The display-row count a tool result body renders to. Delegates directly
 /// to result_body_rows(...).len() so the count path and the render path share
 /// ONE source of truth — the is_diff gate, the @@ header consumption, the
-/// inter-diff section "..." gap insertion, and the COLLAPSE_SHOW + Ctrl+O math all
+/// inter-diff section "..." gap insertion, and the COLLAPSE_SHOW and expand math all
 /// live in result_body_rows + plan_diff_body, never duplicated. A separate
 /// A separately-maintained count copy was a drift class (an is_diff=false body
 /// that happened to contain @@ made count consume the @@ as a diff while render
@@ -559,8 +558,8 @@ fn diff_row_with(
     // consumed as metadata by plan_diff_body, never emitted as a row), so it
     // renders dim rather than the old cyan header rendering.
     let style = match role {
-        RowRole::DiffAdd => green,
-        RowRole::DiffDel => red,
+        RowRole::DiffAdded => green,
+        RowRole::DiffRemoved => red,
         _ => dim,
     };
     let content_start = diff_gutter_skip(row).min(row.len());
@@ -572,7 +571,7 @@ fn diff_row_with(
         spans.push(Span::styled(row[..content_start].to_string(), style));
     }
     if let Some(parts) = word
-        && matches!(role, RowRole::DiffAdd | RowRole::DiffDel)
+        && matches!(role, RowRole::DiffAdded | RowRole::DiffRemoved)
     {
         spans.extend(word_diff_spans(parts, role, style, word_green, word_red));
     } else {
@@ -660,19 +659,19 @@ fn word_diff_spans(
     let mut out = Vec::new();
     for part in parts {
         let show = match role {
-            RowRole::DiffDel => !part.added,
-            RowRole::DiffAdd => !part.removed,
+            RowRole::DiffRemoved => !part.added,
+            RowRole::DiffAdded => !part.removed,
             _ => false,
         };
         if !show || part.value.is_empty() {
             continue;
         }
-        let changed =
-            (role == RowRole::DiffAdd && part.added) || (role == RowRole::DiffDel && part.removed);
+        let changed = (role == RowRole::DiffAdded && part.added)
+            || (role == RowRole::DiffRemoved && part.removed);
         let ws = if changed {
             match role {
-                RowRole::DiffAdd => word_green,
-                RowRole::DiffDel => word_red,
+                RowRole::DiffAdded => word_green,
+                RowRole::DiffRemoved => word_red,
                 _ => style,
             }
         } else {

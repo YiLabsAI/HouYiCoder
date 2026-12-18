@@ -80,7 +80,7 @@ fn test_extract_skips_spinner_row() {
 #[test]
 fn test_copy_diff_strips_gutter() {
     let rows: Vec<(RowRole, String)> = vec![
-        (RowRole::DiffAdd, "+ 3 let x = 1;".to_string()),
+        (RowRole::DiffAdded, "+ 3 let x = 1;".to_string()),
         (RowRole::DiffSection, "...".to_string()),
         (RowRole::DiffContext, "  2 fn foo() {".to_string()),
     ];

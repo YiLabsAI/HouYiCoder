@@ -186,7 +186,7 @@ impl Runner {
             // One figure serves the gauge and the compaction gate: the
             // estimate is the floor of a live provider measurement until a
             // compaction or clear replaces it.
-            let occupancy = self.adopt_estimated_context(estimated_input_tokens);
+            let occupancy = self.record_assembled_occupancy(estimated_input_tokens);
             // The two-tier output cap. A normal step asks for a working cap, not
             // the model's full ceiling, so the near-cap detector's threshold
             // stays within reach of a real reply. A step retried from a length

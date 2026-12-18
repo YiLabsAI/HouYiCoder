@@ -507,10 +507,10 @@ fn test_diff_rows_numbered() {
     assert_eq!(rows[1].0, RowRole::DiffContext);
     assert_eq!(rows[1].1, "  2 ctx");
     // Removal: num 3, '-' sigil.
-    assert_eq!(rows[2].0, RowRole::DiffDel);
+    assert_eq!(rows[2].0, RowRole::DiffRemoved);
     assert_eq!(rows[2].1, "- 3 old");
     // Addition: num 3, '+' sigil.
-    assert_eq!(rows[3].0, RowRole::DiffAdd);
+    assert_eq!(rows[3].0, RowRole::DiffAdded);
     assert_eq!(rows[3].1, "+ 3 new");
 }
 
@@ -660,7 +660,7 @@ fn test_diff_row_fills_width() {
     let new = "use houyicoder_context::SessionEvent;";
     let parts = word_diff(old, new);
     let row = format!(" 1 + {new}");
-    let line = diff_row(&row, RowRole::DiffAdd, 80, Some(&parts), None);
+    let line = diff_row(&row, RowRole::DiffAdded, 80, Some(&parts), None);
     let drawn: usize = line
         .spans
         .iter()
@@ -678,7 +678,7 @@ fn test_diff_row_tag_colors() {
     // The rendered text is what the reader sees; how many spans it takes to
     // draw is an implementation detail, so the assertions below are on the
     // text and on the background that fills the bar.
-    let line = diff_row("    1 + new", RowRole::DiffAdd, 11, None, None);
+    let line = diff_row("    1 + new", RowRole::DiffAdded, 11, None, None);
     let joined: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined, "    1 + new");
     assert!(
@@ -688,14 +688,14 @@ fn test_diff_row_tag_colors() {
         "every span carries the add bar: {:?}",
         line.spans
     );
-    let padded = diff_row("    1 + new", RowRole::DiffAdd, 20, None, None);
+    let padded = diff_row("    1 + new", RowRole::DiffAdded, 20, None, None);
     let joined: String = padded.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined.len(), 20);
     assert_eq!(
         padded.spans.last().expect("a padding span").style.bg,
         Some(Color::Rgb(28, 38, 32))
     );
-    let del = diff_row("    2 - old", RowRole::DiffDel, 11, None, None);
+    let del = diff_row("    2 - old", RowRole::DiffRemoved, 11, None, None);
     let joined: String = del.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(joined, "    2 - old");
     assert!(
@@ -837,8 +837,14 @@ fn test_unrelated_lines_stay_plain() {
 /// tell a new keyword from a new identifier in one green bar.
 #[test]
 fn test_diff_row_colours_syntax() {
-    let plain = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, None);
-    let coloured = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, Some("rs"));
+    let plain = diff_row("    1 + let x = 1;", RowRole::DiffAdded, 40, None, None);
+    let coloured = diff_row(
+        "    1 + let x = 1;",
+        RowRole::DiffAdded,
+        40,
+        None,
+        Some("rs"),
+    );
     let fg = |line: &Line<'static>| -> Vec<String> {
         line.spans
             .iter()
@@ -866,10 +872,10 @@ fn test_diff_row_colours_syntax() {
 /// changed.
 #[test]
 fn test_diff_row_unknown_lang() {
-    let plain = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, None);
+    let plain = diff_row("    1 + let x = 1;", RowRole::DiffAdded, 40, None, None);
     let unknown = diff_row(
         "    1 + let x = 1;",
-        RowRole::DiffAdd,
+        RowRole::DiffAdded,
         40,
         None,
         Some("notalang"),
@@ -887,7 +893,13 @@ fn test_diff_row_unknown_lang() {
 /// the line stops saying it.
 #[test]
 fn test_diff_sigil_keeps_color() {
-    let line = diff_row("    1 + let x = 1;", RowRole::DiffAdd, 40, None, Some("rs"));
+    let line = diff_row(
+        "    1 + let x = 1;",
+        RowRole::DiffAdded,
+        40,
+        None,
+        Some("rs"),
+    );
     let sigil = line
         .spans
         .iter()
@@ -926,10 +938,14 @@ fn test_diff_sigil_keeps_color() {
 #[test]
 fn test_diff_sigil_split() {
     for (text, tag, lang) in [
-        ("    1 +     indented();", RowRole::DiffAdd, Some("rs")),
-        ("    1 - let s = \"a + b\";", RowRole::DiffDel, Some("rs")),
-        ("    1 + 中文注释", RowRole::DiffAdd, Some("rs")),
-        ("    1 + x", RowRole::DiffAdd, Some("nosuchlang")),
+        ("    1 +     indented();", RowRole::DiffAdded, Some("rs")),
+        (
+            "    1 - let s = \"a + b\";",
+            RowRole::DiffRemoved,
+            Some("rs"),
+        ),
+        ("    1 + 中文注释", RowRole::DiffAdded, Some("rs")),
+        ("    1 + x", RowRole::DiffAdded, Some("nosuchlang")),
     ] {
         let row = diff_row(text, tag, 40, None, lang);
         let joined: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -948,9 +964,13 @@ fn test_diff_sigil_split() {
 #[test]
 fn test_diff_comment_spans_lines() {
     let rows = vec![
-        (RowRole::DiffAdd, "    1 + /* the opener".to_string(), None),
-        (RowRole::DiffAdd, "    2 + still inside".to_string(), None),
-        (RowRole::DiffAdd, "    3 + and still */".to_string(), None),
+        (
+            RowRole::DiffAdded,
+            "    1 + /* the opener".to_string(),
+            None,
+        ),
+        (RowRole::DiffAdded, "    2 + still inside".to_string(), None),
+        (RowRole::DiffAdded, "    3 + and still */".to_string(), None),
     ];
     let lines = diff_rows(&rows, 40, Some("rs"));
     // A comment colour is the same on every line of the comment and differs
@@ -973,7 +993,7 @@ fn test_diff_comment_spans_lines() {
     // row, coloured on its own, reads as code.
     let alone = diff_row(
         "    2 + still inside",
-        RowRole::DiffAdd,
+        RowRole::DiffAdded,
         40,
         None,
         Some("rs"),
@@ -992,13 +1012,13 @@ fn test_diff_comment_spans_lines() {
 #[test]
 fn test_diff_string_spans_lines() {
     let rows = vec![
-        (RowRole::DiffAdd, "    1 + let q = r#\"".to_string(), None),
+        (RowRole::DiffAdded, "    1 + let q = r#\"".to_string(), None),
         (
-            RowRole::DiffAdd,
+            RowRole::DiffAdded,
             "    2 + SELECT * FROM t".to_string(),
             None,
         ),
-        (RowRole::DiffAdd, "    3 + \"#;".to_string(), None),
+        (RowRole::DiffAdded, "    3 + \"#;".to_string(), None),
     ];
     let lines = diff_rows(&rows, 40, Some("rs"));
     let body_colour = |line: &Line<'static>| -> Option<Color> {
@@ -1010,7 +1030,7 @@ fn test_diff_string_spans_lines() {
     let quoted = body_colour(&lines[1]).expect("the query is coloured");
     let alone = body_colour(&diff_row(
         "    2 + SELECT * FROM t",
-        RowRole::DiffAdd,
+        RowRole::DiffAdded,
         40,
         None,
         Some("rs"),
@@ -1030,9 +1050,9 @@ fn test_diff_trailing_newline_skipped() {
     let body = "Added 1 line, removed 1 line\n@@ -10,1 +10,1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n";
     let rows = result_body_rows(body, "c1", Some(ToolOutcome::Success), true, true, 80);
     assert_eq!(rows.len(), 3, "summary + remove + add only: {rows:?}");
-    assert_eq!(rows[1].0, RowRole::DiffDel);
+    assert_eq!(rows[1].0, RowRole::DiffRemoved);
     assert_eq!(rows[1].1, "- 10 old");
-    assert_eq!(rows[2].0, RowRole::DiffAdd);
+    assert_eq!(rows[2].0, RowRole::DiffAdded);
     assert_eq!(rows[2].1, "+ 10 new");
 }
 

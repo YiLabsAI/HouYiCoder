@@ -11,7 +11,7 @@ use crate::sandbox::{names_credential_path, protected_path_hits};
 
 use super::{CodeEffect, CodeFacts, record_shell_words};
 use syntax::{
-    brace_expression, is_triple, keyword_argument, literal_segment, parse_import_name,
+    brace_expression, is_triple_quote, keyword_argument, literal_segment, parse_import_name,
     parse_module_item, parse_module_path, split_commas, split_token_args,
 };
 use tables::{
@@ -129,7 +129,11 @@ impl Analyzer {
     }
 
     fn lex_string(&mut self, chars: &[char], quote_at: usize, prefix: &str) -> (Token, usize) {
-        let delimiter = if is_triple(chars, quote_at) { 3 } else { 1 };
+        let delimiter = if is_triple_quote(chars, quote_at) {
+            3
+        } else {
+            1
+        };
         let quote = chars[quote_at];
         let mut index = quote_at + delimiter;
         while index < chars.len() {

@@ -9,7 +9,7 @@ use super::*;
 pub(super) mod layout;
 
 use self::layout::{
-    ColumnPlan, ModelNames, TurnLayout, TurnLayoutIdentity, TurnLayoutKey, compact_record_row,
+    ColumnPlan, ModelNames, TurnLayout, TurnLayoutFingerprint, TurnLayoutKey, compact_record_row,
     record_row,
 };
 
@@ -115,8 +115,8 @@ pub(super) fn draw_turn_detail(
         )]));
     }
     let names = ModelNames::new(&app.sessions.current.capabilities.model);
-    let identity = TurnLayoutIdentity::new(&turn.key, &detail.records, area.width, &names);
-    let known_compact = app.ui.trajectory.cached_compact(&identity);
+    let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, area.width, &names);
+    let known_compact = app.ui.trajectory.cached_compact(&fingerprint);
     let plan = if known_compact.is_none() {
         Some(ColumnPlan::of(&detail.records, &names, area.width as usize))
     } else {
@@ -133,7 +133,7 @@ pub(super) fn draw_turn_detail(
         app.ui.trajectory.set_record_filter(RecordFilter::All);
         RecordFilter::All
     };
-    let key = TurnLayoutKey::new(identity, filter);
+    let key = TurnLayoutKey::new(fingerprint, filter);
     let layout = app.ui.trajectory.turn_layout(key, || {
         let plan =
             plan.unwrap_or_else(|| ColumnPlan::of(&detail.records, &names, area.width as usize));
@@ -415,8 +415,8 @@ pub(super) fn visible_len(
     }
     let names = ModelNames::new(&app.sessions.current.capabilities.model);
     let filter = app.ui.trajectory.record_filter();
-    let identity = TurnLayoutIdentity::new(&turn.key, &detail.records, width, &names);
-    let key = TurnLayoutKey::new(identity, filter);
+    let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, width, &names);
+    let key = TurnLayoutKey::new(fingerprint, filter);
     app.ui
         .trajectory
         .turn_layout(key, || {

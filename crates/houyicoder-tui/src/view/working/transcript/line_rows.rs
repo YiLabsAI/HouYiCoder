@@ -245,7 +245,7 @@ pub(crate) fn push_line_rows(
         let mut first = true;
         for (md_line, plain) in md_lines.into_iter().zip(md_plain) {
             let role = if first {
-                RowRole::AgentFirst
+                RowRole::AgentReplyFirstRow
             } else {
                 RowRole::Plain
             };

@@ -638,7 +638,7 @@ impl App {
                 }
                 return false;
             }
-            if role.is_fold_summary() {
+            if role.is_collapsed_summary() {
                 self.ui.transcript_view.toggle_fold(key);
                 return true;
             }

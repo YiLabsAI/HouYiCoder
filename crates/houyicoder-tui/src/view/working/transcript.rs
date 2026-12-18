@@ -255,8 +255,8 @@ fn render_transcript_lines(f: &mut Frame, inner: Rect, app: &App, visible: &RowS
                 None => match *role {
                     RowRole::Spinner => spinner_line(r, spin_elapsed, spin_intensity, tool_active),
                     RowRole::User => user_row(r, q, is_current, inner.width),
-                    RowRole::DiffAdd
-                    | RowRole::DiffDel
+                    RowRole::DiffAdded
+                    | RowRole::DiffRemoved
                     | RowRole::DiffSection
                     | RowRole::DiffContext => diff_row(r, *role, inner.width, None, None),
                     RowRole::System | RowRole::CollapsedPreview => {

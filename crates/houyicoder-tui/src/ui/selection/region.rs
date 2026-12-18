@@ -468,7 +468,7 @@ impl Region for TranscriptRegion<'_> {
                     return RegionIntent::CollapseUnderAnchor;
                 }
                 let call_id = self.view.frame.keys.borrow().callid_at(ri);
-                if role.is_fold_summary() {
+                if role.is_collapsed_summary() {
                     return RegionIntent::ToggleFold(ri);
                 }
                 if fold_key.is_some() {

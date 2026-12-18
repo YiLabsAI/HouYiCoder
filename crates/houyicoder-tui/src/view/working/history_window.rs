@@ -140,8 +140,8 @@ pub(super) fn draw_history_window(f: &mut Frame, area: Rect, app: &App) {
                     RowRole::System | RowRole::CollapsedPreview => {
                         highlighted_line(r, &q, is_current).style(emphasis_style(role.emphasis()))
                     }
-                    RowRole::DiffAdd
-                    | RowRole::DiffDel
+                    RowRole::DiffAdded
+                    | RowRole::DiffRemoved
                     | RowRole::DiffSection
                     | RowRole::DiffContext => diff_row(r, *role, inner.width, None, None),
                     _ => {

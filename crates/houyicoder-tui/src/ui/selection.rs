@@ -33,7 +33,7 @@ pub enum RowRole {
     /// The transient activity indicator at the transcript tail.
     Spinner,
     /// The first row of an agent reply, whose leading glyph is not copyable.
-    AgentFirst,
+    AgentReplyFirstRow,
     /// A collapsed fold-group summary or a folded header.
     CollapsedSummary,
     /// A fold group's preview row under its summary.
@@ -53,9 +53,9 @@ pub enum RowRole {
     /// The result row of a background task that finished successfully.
     CompletedTaskResult,
     /// An added line in a structured diff.
-    DiffAdd,
+    DiffAdded,
     /// A removed line in a structured diff.
-    DiffDel,
+    DiffRemoved,
     /// The omitted-context gap between diff sections.
     DiffSection,
     /// An unchanged context line in a structured diff.
@@ -101,8 +101,8 @@ impl RowRole {
 
     /// Whether a row of this kind holds content a reader can select and copy.
     /// The spinner, widget-painted rows, and the diff section gap are chrome.
-    /// A fold summary stays selectable: its text can be copied, and the toggle
-    /// runs on a clean release rather than swallowing the press.
+    /// A collapsed summary stays selectable: its text can be copied, and the
+    /// toggle runs on a clean release rather than swallowing the press.
     pub fn is_selectable(self) -> bool {
         !matches!(self, Self::Spinner | Self::Widget | Self::DiffSection)
     }
@@ -111,14 +111,15 @@ impl RowRole {
     pub fn is_diff(self) -> bool {
         matches!(
             self,
-            Self::DiffAdd | Self::DiffDel | Self::DiffSection | Self::DiffContext
+            Self::DiffAdded | Self::DiffRemoved | Self::DiffSection | Self::DiffContext
         )
     }
 
-    /// Whether a clean click toggles the fold group this row summarizes. Fold
-    /// summaries, previews, and folded notice titles name a collapsed group;
-    /// every other role carrying a fold key names a delegation instead.
-    pub fn is_fold_summary(self) -> bool {
+    /// Whether a clean click collapses or expands the group this row
+    /// summarizes. Collapsed summaries, previews, and collapsed notice titles
+    /// name a collapsed group; every other role carrying a collapse key names
+    /// a delegation instead.
+    pub fn is_collapsed_summary(self) -> bool {
         matches!(
             self,
             Self::CollapsedSummary | Self::CollapsedPreview | Self::NoticeTitle
@@ -128,10 +129,10 @@ impl RowRole {
     /// Leading display columns the copy path skips on this row: the reply
     /// marker on an agent reply's first row, and the line-number gutter on a
     /// structured-diff content row. Every other row copies verbatim.
-    pub fn copy_glyph_skip(self, row: &str) -> usize {
+    pub fn copy_skip_columns(self, row: &str) -> usize {
         match self {
-            Self::AgentFirst => 2,
-            Self::DiffAdd | Self::DiffDel | Self::DiffContext => diff_gutter_skip(row),
+            Self::AgentReplyFirstRow => 2,
+            Self::DiffAdded | Self::DiffRemoved | Self::DiffContext => diff_gutter_skip(row),
             _ => 0,
         }
     }

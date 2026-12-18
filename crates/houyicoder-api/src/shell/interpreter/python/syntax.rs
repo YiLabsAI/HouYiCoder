@@ -3,7 +3,7 @@
 
 use super::Token;
 
-pub(super) fn is_triple(chars: &[char], at: usize) -> bool {
+pub(super) fn is_triple_quote(chars: &[char], at: usize) -> bool {
     let quote = chars[at];
     chars.get(at + 1) == Some(&quote) && chars.get(at + 2) == Some(&quote)
 }
