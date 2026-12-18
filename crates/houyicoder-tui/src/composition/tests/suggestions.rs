@@ -90,6 +90,19 @@ fn test_near_capacity_warns() {
     );
 }
 
+/// Over the compaction budget the suggestion title clamps like the gauge.
+#[test]
+fn test_near_capacity_clamps() {
+    let mut bd = breakdown(1_000_000, vec![footprint("bash", 0, 350_000)], Vec::new());
+    bd.auto_compact_budget_tokens = 320_000;
+    let found = titles(&bd);
+    assert!(
+        found.iter().any(|t| t.contains("Context is 100% full")),
+        "{found:?}"
+    );
+    assert!(!found.iter().any(|t| t.contains("109%")), "{found:?}");
+}
+
 #[test]
 fn test_bash_result_warns() {
     let bd = breakdown(100_000, vec![footprint("bash", 1_000, 19_000)], Vec::new());

@@ -198,6 +198,76 @@ fn test_stub_breakdown_renders_grid() {
     );
 }
 
+/// Claimed tokens past the basis shrink proportionally, so the displayed rows
+/// tile the budget instead of overflowing it.
+#[test]
+fn test_display_categories_fit_basis() {
+    let bd = ContextBreakdown {
+        total_tokens: 70_000,
+        context_window: 200_000,
+        auto_compact_budget_tokens: 100_000,
+        categories: vec![
+            CategoryBreakdown {
+                label: "System prompt".into(),
+                color_hint: 61,
+                tokens: 70_000,
+                is_deferred: false,
+                is_reserved: false,
+            },
+            CategoryBreakdown {
+                label: "Free space".into(),
+                color_hint: 245,
+                tokens: 0,
+                is_deferred: false,
+                is_reserved: false,
+            },
+            CategoryBreakdown {
+                label: "Autocompact buffer".into(),
+                color_hint: 244,
+                tokens: 33_000,
+                is_deferred: false,
+                is_reserved: true,
+            },
+        ],
+        ..Default::default()
+    };
+    let rows = bd.display_categories();
+    let total: u32 = rows.iter().map(|c| c.tokens).sum();
+    assert_eq!(total, 100_000, "rows tile the budget: {rows:?}");
+    let free = rows
+        .iter()
+        .find(|c| c.label == "Free space")
+        .expect("free row");
+    assert_eq!(free.tokens, 0);
+    let content = rows
+        .iter()
+        .find(|c| c.label == "System prompt")
+        .expect("content row");
+    let reserved = rows.iter().find(|c| c.is_reserved).expect("reserved row");
+    assert!(
+        content.tokens > reserved.tokens && reserved.tokens > 0,
+        "shares keep their relative size: {rows:?}"
+    );
+    assert_eq!(bd.used_percent(), 70);
+
+    let no_free = ContextBreakdown {
+        auto_compact_budget_tokens: 100_000,
+        categories: vec![CategoryBreakdown {
+            label: "Messages".into(),
+            color_hint: 61,
+            tokens: 250_000,
+            is_deferred: false,
+            is_reserved: false,
+        }],
+        ..Default::default()
+    };
+    let scaled = no_free.display_categories();
+    assert_eq!(
+        scaled[0].tokens, 100_000,
+        "overflow scales without free row"
+    );
+}
+
 /// Verify that reserved categories (such as Autocompact buffer) are actually
 /// allocated cells in the real build_grid implementation.
 #[test]

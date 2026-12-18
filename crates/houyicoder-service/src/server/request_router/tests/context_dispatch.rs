@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 use super::super::*;
+use crate::server::context_handler::apply_snapshot_occupancy;
 use crate::server::test_support::recv_frame;
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -12,6 +13,7 @@ use houyicoder_context::{
     SessionLogEntry, TurnGroup,
 };
 use houyicoder_core::agent::Runner;
+use houyicoder_core::agent::StatusSnapshot;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::runner_config::RunnerConfig;
 use houyicoder_memory::InMemoryBackend;
@@ -21,6 +23,7 @@ use houyicoder_protocol::envelope::{ClientFrame, RequestEnvelope, RequestId, Ser
 use houyicoder_protocol::framing::encode;
 use houyicoder_protocol::frontend::FrontendRequest;
 use houyicoder_protocol::frontend::context::ContextBreakdown;
+use houyicoder_protocol::frontend::context::used_percent;
 use houyicoder_protocol::handshake::Hello;
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
@@ -182,6 +185,77 @@ async fn test_query_matches_occupancy() {
     assert_eq!(bd.occupancy_source, snap.context_source);
     assert_eq!(bd.auto_compact_budget_tokens, snap.context_budget_tokens);
     assert_eq!(bd.context_window, snap.context_window);
+    let basis = bd.basis_tokens();
+    assert!(basis > 0);
+    let category_total: u32 = bd
+        .categories
+        .iter()
+        .filter(|c| !c.is_deferred)
+        .map(|c| c.tokens)
+        .sum();
+    assert_eq!(category_total, basis, "categories tile the scale basis");
+    assert_ne!(
+        basis, bd.context_window,
+        "the stub budget differs from the window"
+    );
+    let total_cells: usize = bd.grid.iter().map(|row| row.len()).sum();
+    for (idx, cat) in bd.categories.iter().enumerate() {
+        if cat.is_reserved || cat.is_deferred || cat.label == "Free space" || cat.tokens == 0 {
+            continue;
+        }
+        let expected =
+            ((cat.tokens as f64 / basis as f64 * total_cells as f64).round() as usize).max(1);
+        let actual = bd
+            .grid
+            .iter()
+            .flatten()
+            .filter(|cell| cell.category_idx == idx)
+            .count();
+        assert_eq!(
+            actual, expected,
+            "grid cells for {} follow the budget basis",
+            cat.label
+        );
+    }
+}
+
+/// Under Sticky compaction suppression the budget is the pre-flight ceiling
+/// and auto-compaction is off; the /context basis still takes that ceiling,
+/// so it prints the same percentage as the status gauge.
+#[test]
+fn test_sticky_budget_matches_gauge() {
+    let snap = StatusSnapshot {
+        model: "m".into(),
+        breaker_state: None,
+        breaker_reason: None,
+        breaker_cool_down: None,
+        cumulative_usage: Default::default(),
+        last_input_tokens: 0,
+        context_used_tokens: Some(870_000),
+        context_window: 1_000_000,
+        context_budget_tokens: 967_000,
+        context_source: None,
+        auto_compact_enabled: false,
+        tool_calls: 0,
+        tool_success: 0,
+        tool_errors: 0,
+        tool_refused: 0,
+    };
+    let mut bd = ContextBreakdown {
+        context_window: snap.context_window,
+        ..Default::default()
+    };
+    apply_snapshot_occupancy(&mut bd, &snap);
+    assert_eq!(
+        bd.auto_compact_budget_tokens, snap.context_budget_tokens,
+        "the suppressed pre-flight ceiling is still the basis"
+    );
+    assert_eq!(bd.basis_tokens(), snap.context_budget_tokens);
+    assert_eq!(
+        bd.used_percent(),
+        used_percent(870_000, snap.context_budget_tokens)
+    );
+    assert_eq!(bd.used_percent(), 90, "870k of 967k is 90%");
 }
 
 /// A session whose history is loaded but whose turn ran in another process

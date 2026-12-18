@@ -18,6 +18,7 @@ use ratatui::{
 };
 
 use houyicoder_platform::desktop::glyphs::{detect_glyph_set, detect_mode_marks};
+use houyicoder_protocol::frontend::context::used_percent;
 use houyicoder_protocol::frontend::permission::PermissionMode;
 use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::llm::count_visible;
@@ -350,38 +351,29 @@ fn tasks_hint(app: &App) -> Option<String> {
 }
 
 /// The context gauge label and style, from the occupancy figure and its
-/// compaction budget. The percentage is what remains until compaction fires,
-/// not what remains in the raw window. Yellow marks the last quarter, red
-/// marks the last tenth, and only the last tenth advertises /compact;
-/// steering users to it earlier would spend the prompt cache too soon.
+/// compaction budget. The percentage is the used share of that budget,
+/// matching the /context view. Yellow starts at 75 percent used, red at 90,
+/// and only the red band advertises /compact; steering users to it earlier
+/// would spend the prompt cache too soon.
 fn context_gauge(snap: &StatusSnapshot) -> Option<(String, Style)> {
-    let budget = if snap.context_budget_tokens > 0 {
-        snap.context_budget_tokens
-    } else {
-        snap.context_window
-    };
+    let budget = snap.context_basis_tokens();
     if budget == 0 {
         return None;
     }
     let used = snap.context_used_tokens?;
-    let left_pct = ((1.0 - (used as f64 / budget as f64)).clamp(0.0, 1.0) * 100.0).round() as u32;
-    if left_pct <= 10 {
+    let used_pct = used_percent(used, budget);
+    if used_pct >= 90 {
         return Some((
-            format!(" {left_pct}% left · /compact "),
+            format!(" {used_pct}% used · /compact "),
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
         ));
     }
-    let style = if left_pct <= 25 {
+    let style = if used_pct >= 75 {
         Style::new().fg(Color::Yellow)
     } else {
         Style::new().fg(Color::DarkGray)
     };
-    let suffix = if snap.auto_compact_enabled {
-        "until compact"
-    } else {
-        "context left"
-    };
-    Some((format!(" {left_pct}% {suffix} "), style))
+    Some((format!(" {used_pct}% context used "), style))
 }
 
 /// The mode label spans for the status bar. Manual uses a calm hollow ring in

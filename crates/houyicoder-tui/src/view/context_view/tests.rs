@@ -250,8 +250,8 @@ fn test_legend_annotates_source() {
     bd.auto_compact_budget_tokens = 320_000;
     let text = rows_text(bd);
     assert!(
-        text.contains("measured") && text.contains("auto-compact at 320k"),
-        "measured source and budget missing:\n{text}"
+        text.contains("measured") && text.contains("100k / 320k (31%) \u{00b7} window 200k"),
+        "measured source and budget headline missing:\n{text}"
     );
     let mut estimated = base_breakdown();
     estimated.occupancy_source = Some(OccupancySource::Estimated);
@@ -261,9 +261,287 @@ fn test_legend_annotates_source() {
         "estimated source missing:\n{text}"
     );
     assert!(
-        !text.contains("auto-compact"),
-        "no budget annotation when compaction is disabled:\n{text}"
+        !text.contains("window"),
+        "no budget headline when compaction is disabled:\n{text}"
     );
+}
+
+/// With auto-compaction enabled the headline and grid share the budget as
+/// their full scale, so the percentage matches the status bar gauge.
+#[test]
+fn test_grid_scales_to_compact() {
+    let mut bd = base_breakdown();
+    bd.total_tokens = 35_000;
+    bd.context_window = 1_000_000;
+    bd.auto_compact_budget_tokens = 320_000;
+    bd.categories[0].tokens = 35_000;
+    bd.grid = vec![
+        vec![GridCell {
+            category_idx: 0,
+            fullness: 0.5,
+        }];
+        2
+    ];
+    let text = rows_text(bd);
+    assert!(
+        text.contains("35k / 320k (11%) \u{00b7} window 1.0m"),
+        "budget headline missing:\n{text}"
+    );
+    assert!(
+        text.contains("10.9%"),
+        "category share uses the budget:\n{text}"
+    );
+}
+
+/// Under a compaction budget the free-space row and category shares normalize
+/// to that budget, so the rows sum to 100% and the flat text agrees.
+#[test]
+fn test_budget_free_space_sums() {
+    let mut bd = base_breakdown();
+    bd.total_tokens = 20_000;
+    bd.context_window = 200_000;
+    bd.auto_compact_budget_tokens = 100_000;
+    bd.categories = vec![
+        CategoryBreakdown {
+            label: "Messages".into(),
+            color_hint: 61,
+            tokens: 20_000,
+            is_deferred: false,
+            is_reserved: false,
+        },
+        CategoryBreakdown {
+            label: "Free space".into(),
+            color_hint: 245,
+            tokens: 147_000,
+            is_deferred: false,
+            is_reserved: false,
+        },
+        CategoryBreakdown {
+            label: "Autocompact buffer".into(),
+            color_hint: 244,
+            tokens: 33_000,
+            is_deferred: false,
+            is_reserved: true,
+        },
+    ];
+    let view = ContextView {
+        breakdown: Box::new(bd.clone()),
+        drill: ContextDrillDown::from_breakdown(&bd),
+        suggestions: vec![],
+    };
+    let rendered = rows_text(bd);
+    let flat = context_grid_text(&view);
+    assert!(rendered.contains("20k / 100k (20%)"), "{rendered}");
+    assert!(
+        rendered.contains("Messages: 20k tokens (20.0%)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Free space: 47k tokens (47.0%)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Autocompact buffer: 33k tokens (33.0%)"),
+        "{rendered}"
+    );
+    assert!(!rendered.contains("147k"), "{rendered}");
+    assert!(flat.contains("20k / 100k (20%)"), "{flat}");
+    assert!(flat.contains("Messages: 20000 tokens (20.0%)"), "{flat}");
+    assert!(flat.contains("Free space: 47000 tokens (47.0%)"), "{flat}");
+    assert!(
+        flat.contains("Autocompact buffer: 33000 tokens (33.0%)"),
+        "{flat}"
+    );
+    assert!(!flat.contains("147000"), "{flat}");
+}
+
+/// Content plus the window-sized reserve can exceed the budget; the rows
+/// scale onto it so the legend, the flat text, and the grid still agree.
+#[test]
+fn test_budget_overflow_rows() {
+    let mut bd = base_breakdown();
+    bd.total_tokens = 70_000;
+    bd.context_window = 200_000;
+    bd.auto_compact_budget_tokens = 100_000;
+    bd.categories = vec![
+        CategoryBreakdown {
+            label: "Messages".into(),
+            color_hint: 61,
+            tokens: 70_000,
+            is_deferred: false,
+            is_reserved: false,
+        },
+        CategoryBreakdown {
+            label: "Free space".into(),
+            color_hint: 245,
+            tokens: 0,
+            is_deferred: false,
+            is_reserved: false,
+        },
+        CategoryBreakdown {
+            label: "Autocompact buffer".into(),
+            color_hint: 244,
+            tokens: 33_000,
+            is_deferred: false,
+            is_reserved: true,
+        },
+    ];
+    let rows = bd.display_categories();
+    bd.grid = build_grid(&rows, bd.basis_tokens(), 80, None);
+    let rendered = rows_text(bd.clone());
+    let flat = context_grid_text(&ContextView {
+        breakdown: Box::new(bd.clone()),
+        drill: ContextDrillDown::from_breakdown(&bd),
+        suggestions: vec![],
+    });
+    let pct_total: f64 = rows
+        .iter()
+        .map(|c| 100.0 * f64::from(c.tokens) / 100_000.0)
+        .sum();
+    assert!(
+        (pct_total - 100.0).abs() < 0.2,
+        "rows sum to 100: {pct_total}"
+    );
+    for cat in rows.iter().filter(|c| c.tokens > 0) {
+        let line = format!("{}: {} tokens", cat.label, cat.tokens);
+        assert!(flat.contains(&line), "flat missing {line}:\n{flat}");
+        let pct = format!("({:.1}%)", 100.0 * f64::from(cat.tokens) / 100_000.0);
+        assert!(
+            rendered.contains(&pct),
+            "rendered missing {pct}:\n{rendered}"
+        );
+        assert!(flat.contains(&pct), "flat missing {pct}:\n{flat}");
+    }
+    let cells: Vec<&GridCell> = bd.grid.iter().flatten().collect();
+    assert_eq!(cells.len(), 100);
+    for (idx, cat) in rows.iter().enumerate() {
+        if cat.tokens == 0 {
+            continue;
+        }
+        let count = cells.iter().filter(|c| c.category_idx == idx).count();
+        let expected = ((f64::from(cat.tokens) / 100_000.0) * 100.0).round() as usize;
+        assert!(
+            count.abs_diff(expected) <= 1,
+            "{}: {count} cells for {expected}",
+            cat.label
+        );
+    }
+}
+
+/// A rebuilt grid resolves its cells against the rows the legend draws, so a
+/// deferred row ahead of them cannot shift their color or glyph.
+#[test]
+fn test_rebuilt_grid_skips_deferred() {
+    let mut bd = base_breakdown();
+    bd.context_window = 200_000;
+    bd.auto_compact_budget_tokens = 0;
+    bd.total_tokens = 20_000;
+    bd.cache_breakpoint = None;
+    bd.cache_prefix_tokens = None;
+    bd.categories = vec![
+        CategoryBreakdown {
+            label: "Deferred".into(),
+            color_hint: 196,
+            tokens: 50_000,
+            is_deferred: true,
+            is_reserved: false,
+        },
+        CategoryBreakdown {
+            label: "Messages".into(),
+            color_hint: 61,
+            tokens: 20_000,
+            is_deferred: false,
+            is_reserved: false,
+        },
+        CategoryBreakdown {
+            label: "Free space".into(),
+            color_hint: 245,
+            tokens: 130_000,
+            is_deferred: false,
+            is_reserved: false,
+        },
+    ];
+    bd.grid = vec![
+        vec![
+            GridCell {
+                category_idx: 0,
+                fullness: 1.0,
+            };
+            2
+        ];
+        2
+    ];
+    let drill = ContextDrillDown::from_breakdown(&bd);
+    let view = ContextView {
+        breakdown: Box::new(bd),
+        drill,
+        suggestions: vec![],
+    };
+    let rows = render_as_rows(&view, usize::MAX);
+    let mut balls = 0usize;
+    let mut content_color = 0usize;
+    for (_, line) in &rows {
+        for span in &line.spans {
+            if span.content.contains('\u{26C1}') {
+                balls += 1;
+                if span.style.fg == Some(Color::Indexed(61)) {
+                    content_color += 1;
+                }
+            }
+        }
+    }
+    assert!(balls > 0, "the rebuilt grid draws content cells");
+    assert_eq!(balls, content_color, "content cells keep their own color");
+}
+
+/// A grid at least as tall as the legend renders as sent instead of being
+/// rebuilt from the categories.
+#[test]
+fn test_supplied_grid_kept() {
+    let mut bd = base_breakdown();
+    bd.auto_compact_budget_tokens = 320_000;
+    bd.categories = vec![CategoryBreakdown {
+        label: "Messages".into(),
+        color_hint: 61,
+        tokens: 35_000,
+        is_deferred: false,
+        is_reserved: false,
+    }];
+    bd.grid = vec![
+        vec![
+            GridCell {
+                category_idx: 0,
+                fullness: 1.0,
+            };
+            6
+        ];
+        10
+    ];
+    let drill = ContextDrillDown::from_breakdown(&bd);
+    let view = ContextView {
+        breakdown: Box::new(bd),
+        drill,
+        suggestions: vec![],
+    };
+    let rows = render_as_rows(&view, usize::MAX);
+    let first_grid_row = &rows[1].0;
+    assert_eq!(
+        first_grid_row.chars().filter(|c| *c == '\u{26C1}').count(),
+        6,
+        "the six-column supplied grid is drawn as sent: {first_grid_row}"
+    );
+}
+
+/// Over-budget usage clamps to 100 in the headline like the status gauge.
+#[test]
+fn test_budget_over_clamps() {
+    let mut bd = base_breakdown();
+    bd.total_tokens = 350_000;
+    bd.context_window = 1_000_000;
+    bd.auto_compact_budget_tokens = 320_000;
+    let text = rows_text(bd);
+    assert!(text.contains("350k / 320k (100%)"), "{text}");
+    assert!(!text.contains("109%"), "{text}");
 }
 
 /// A non-free category row: the base fixture has "System prompt" but no
@@ -752,7 +1030,7 @@ fn test_grid_text_searches_all() {
         suggestions: vec![],
     };
     let text = context_grid_text(&view);
-    assert!(text.contains("Free space: 50000 tokens"), "{text}");
+    assert!(text.contains("Free space: 168100 tokens"), "{text}");
     assert!(text.contains("Autocompact buffer: 10000 tokens"), "{text}");
     assert!(text.contains("Agents · /agents: 800 tokens"), "{text}");
 }

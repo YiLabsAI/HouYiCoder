@@ -43,8 +43,9 @@ impl Tool for TodoWriteTool {
          previous result; pass one to keep or update that item), and optional \
          activeForm (present-continuous, shown while active; null clears it). Set \
          merge true to update only the listed ids and append items without ids; \
-         leave merge false to replace the whole list. At most one item may be \
-         in_progress. Keep one item in_progress while working; when all items \
+         leave merge false to replace the whole list. Prefer merge true for \
+         partial updates so completed items stay in the checklist. At most one \
+         item may be in_progress. Keep one item in_progress while working; when all items \
          are completed the list clears. Use proactively for multi-step tasks \
          (3+ steps)."
     }
@@ -308,8 +309,9 @@ fn parse_input(input: &Value) -> Result<RawInput, ToolError> {
     Ok(RawInput { merge, items })
 }
 
-/// Apply one update to the current list: a replacement starts from the input
-/// alone, while merge updates listed ids and appends new items.
+/// Apply one update to the current list: a replacement rebuilds the list
+/// from the input and keeps omitted completed entries when it extends the
+/// same plan, while merge updates listed ids and appends new items.
 fn apply_update(
     old: &[TodoEntry],
     raw: RawInput,
@@ -373,10 +375,22 @@ fn apply_update(
         }
         return Ok((entries, changes, Vec::new()));
     }
+    let entries = apply_replace(old, raw.items, high_id, &mut changes)?;
+    Ok((entries, changes, Vec::new()))
+}
+
+/// Build a replacement list from the input items, keeping completed entries
+/// the new list omits when the update extends the same plan.
+fn apply_replace(
+    old: &[TodoEntry],
+    items: Vec<RawTodo>,
+    high_id: &mut u64,
+    changes: &mut TodoChanges,
+) -> Result<Vec<TodoEntry>, ToolError> {
     let old_by_id: HashMap<&str, &TodoEntry> =
         old.iter().map(|item| (item.id.as_str(), item)).collect();
-    let mut entries: Vec<TodoEntry> = Vec::with_capacity(raw.items.len());
-    for (i, item) in raw.items.into_iter().enumerate() {
+    let mut entries: Vec<TodoEntry> = Vec::with_capacity(items.len());
+    for (i, item) in items.into_iter().enumerate() {
         let content = item
             .content
             .filter(|c| !c.trim().is_empty())
@@ -407,12 +421,30 @@ fn apply_update(
         }
         entries.push(entry);
     }
+    let shared_id = entries
+        .iter()
+        .any(|item| old_by_id.contains_key(item.id.as_str()));
+    let all_done = !entries.is_empty()
+        && entries
+            .iter()
+            .all(|item| item.status == TodoStatus::Completed);
+    if !old.is_empty() && shared_id && !all_done {
+        let listed: HashSet<&str> = entries.iter().map(|item| item.id.as_str()).collect();
+        let retained: Vec<TodoEntry> = old
+            .iter()
+            .filter(|item| {
+                item.status == TodoStatus::Completed && !listed.contains(item.id.as_str())
+            })
+            .cloned()
+            .collect();
+        entries.extend(retained);
+    }
     let kept: HashSet<&str> = entries.iter().map(|item| item.id.as_str()).collect();
     changes.removed = old
         .iter()
         .filter(|item| !kept.contains(item.id.as_str()))
         .count() as u32;
-    Ok((entries, changes, Vec::new()))
+    Ok(entries)
 }
 
 fn allocate_id(high_id: &mut u64) -> String {

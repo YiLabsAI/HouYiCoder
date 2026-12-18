@@ -294,14 +294,15 @@ pub(crate) fn map_context_breakdown(
     // Compute the cache breakpoint as a flat grid cell index: the cell where
     // the cached prefix (system prompt + tools) ends. Cells [0, bp) are the
     // cached prefix; bp onward is the per-turn fresh suffix. Derived from
-    // cache_prefix_tokens / context_window scaled to the grid cell count, so
-    // it stays in sync with the grid the adapter just built (not a stale
-    // engine-side value). None when the prefix or window is unknown or the
-    // grid is empty.
+    // cache_prefix_tokens scaled by the breakdown's basis to the grid cell
+    // count, so it stays in sync with the grid the adapter just built (not a
+    // stale engine-side value). None when the prefix or basis is unknown or
+    // the grid is empty.
     let total_cells: usize = grid.iter().map(|r| r.len()).sum();
-    let cache_breakpoint = match (bd.cache_prefix_tokens, bd.context_window) {
-        (Some(prefix), window) if window > 0 && total_cells > 0 => {
-            let bp = (prefix as f64 / window as f64 * total_cells as f64).round() as usize;
+    let grid_basis = bd.basis_tokens();
+    let cache_breakpoint = match (bd.cache_prefix_tokens, grid_basis) {
+        (Some(prefix), basis) if basis > 0 && total_cells > 0 => {
+            let bp = (prefix as f64 / basis as f64 * total_cells as f64).round() as usize;
             Some(bp.min(total_cells.saturating_sub(1)))
         }
         _ => None,

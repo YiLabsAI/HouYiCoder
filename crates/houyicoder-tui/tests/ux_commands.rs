@@ -153,7 +153,7 @@ fn test_status_bar_renders_gauge() {
         s.screen().contents()
     );
     assert!(
-        s.wait_for_screen("until compact", RENDER_TIMEOUT),
+        s.wait_for_screen("context used", RENDER_TIMEOUT),
         "measured context gauge: {}",
         s.screen().contents()
     );

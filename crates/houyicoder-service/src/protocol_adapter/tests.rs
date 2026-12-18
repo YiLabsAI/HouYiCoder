@@ -10,6 +10,7 @@ use houyicoder_context::SessionEvent;
 use houyicoder_context::ToolDiff;
 use houyicoder_context::{EventId, SessionId, SessionLogEntry};
 use houyicoder_core::agent::ApprovalRequest;
+use houyicoder_core::agent::ContextBreakdown as CoreBreakdown;
 use houyicoder_core::agent::RunError;
 use houyicoder_core::agent::RunOutcome as EngineOutcome;
 use houyicoder_core::agent::RunResult as EngineResult;
@@ -29,6 +30,43 @@ use houyicoder_protocol::llm::Usage;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::slice::from_ref;
+
+#[test]
+fn test_breakpoint_uses_basis() {
+    let bd = CoreBreakdown {
+        model: "m".into(),
+        total_tokens: 10_000,
+        context_window: 200_000,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 100_000,
+        categories: Vec::new(),
+        grid: vec![
+            vec![
+                ProtocolGridCell {
+                    category_idx: 0,
+                    fullness: 1.0,
+                };
+                10
+            ];
+            10
+        ],
+        cache_breakpoint: None,
+        memory_files: Vec::new(),
+        skills: Vec::new(),
+        compact_summary: None,
+        cache_prefix_tokens: Some(20_000),
+        cache_hit_rate: None,
+        tool_footprints: Vec::new(),
+        delegated: None,
+        cas: None,
+    };
+    let out = map_context_breakdown(&bd);
+    assert_eq!(
+        out.cache_breakpoint,
+        Some(20),
+        "the breakpoint scales by the budget basis, not the window"
+    );
+}
 
 #[test]
 fn test_file_output_once() {

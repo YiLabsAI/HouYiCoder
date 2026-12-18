@@ -416,7 +416,7 @@ fn test_context_lifecycle_rows() {
     s.send_str("hello");
     s.send_key(&Key::Enter);
     assert!(
-        s.wait_for_screen("until compact", RENDER_TIMEOUT),
+        s.wait_for_screen("context used", RENDER_TIMEOUT),
         "the status bar reports the measured occupancy:\n{}",
         s.screen().contents()
     );

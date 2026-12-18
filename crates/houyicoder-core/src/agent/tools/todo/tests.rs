@@ -254,6 +254,130 @@ fn test_full_replace_not_incremental() {
 }
 
 #[test]
+fn test_replace_keeps_completed() {
+    let mut h = Harness::new(SessionId::new());
+    let out = h
+        .call(input_json(&[("done", "pending"), ("todo", "pending")]))
+        .unwrap();
+    let done_id = out["checklist"][0]["id"].as_str().unwrap().to_string();
+    let todo_id = out["checklist"][1]["id"].as_str().unwrap().to_string();
+    h.call(json!({"merge": true, "todos": [
+        {"id": done_id, "content": "done", "status": "completed"}
+    ]}))
+    .unwrap();
+    let out = h
+        .call(json!({"todos": [
+            {"id": todo_id, "content": "todo", "status": "in_progress"}
+        ]}))
+        .unwrap();
+    assert_eq!(out["total"], 2, "the completed item is retained");
+    assert_eq!(out["completed"], 1);
+    assert_eq!(out["in_progress"], 1);
+    assert_eq!(out["checklist"][1]["id"], done_id);
+    assert_eq!(out["changes"]["removed"], 0);
+}
+
+#[test]
+fn test_replace_drops_completed() {
+    let mut h = Harness::new(SessionId::new());
+    h.call(input_json(&[("done", "pending"), ("todo", "pending")]))
+        .unwrap();
+    let out = h
+        .call(json!({"merge": true, "todos": [
+            {"id": "1", "content": "done", "status": "completed"}
+        ]}))
+        .unwrap();
+    assert_eq!(out["completed"], 1);
+    let out = h.call(input_json(&[("fresh", "in_progress")])).unwrap();
+    assert_eq!(out["total"], 1, "no shared id starts a fresh plan");
+    assert_eq!(out["completed"], 0);
+}
+
+#[test]
+fn test_replace_keeps_batch_progress() {
+    let mut h = Harness::new(SessionId::new());
+    let items: Vec<(&str, &str)> = vec![
+        ("one", "pending"),
+        ("two", "pending"),
+        ("three", "pending"),
+        ("four", "pending"),
+        ("five", "pending"),
+        ("six", "pending"),
+        ("seven", "pending"),
+        ("eight", "pending"),
+        ("nine", "pending"),
+        ("ten", "pending"),
+    ];
+    let out = h.call(input_json(&items)).unwrap();
+    let ids: Vec<String> = out["checklist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    h.call(json!({"merge": true, "todos": [
+        {"id": ids[0], "content": "one", "status": "completed"},
+        {"id": ids[1], "content": "two", "status": "completed"},
+        {"id": ids[2], "content": "three", "status": "completed"},
+        {"id": ids[3], "content": "four", "status": "in_progress"}
+    ]}))
+    .unwrap();
+    let rest: Vec<Value> = (3..10)
+        .map(|i| {
+            let status = if i == 3 { "in_progress" } else { "pending" };
+            json!({"id": ids[i], "content": items[i].0, "status": status})
+        })
+        .collect();
+    let out = h.call(json!({"todos": rest})).unwrap();
+    assert_eq!(out["total"], 10);
+    assert_eq!(out["completed"], 3);
+    assert_eq!(out["in_progress"], 1);
+    assert_eq!(out["pending"], 6);
+    assert_eq!(out["changes"]["removed"], 0);
+    let order: Vec<String> = out["checklist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    let mut expected: Vec<String> = ids[3..10].to_vec();
+    expected.extend_from_slice(&ids[0..3]);
+    assert_eq!(order, expected, "retained completed items keep old order");
+}
+
+#[test]
+fn test_replace_all_done() {
+    let mut h = Harness::new(SessionId::new());
+    let out = h
+        .call(input_json(&[("done", "pending"), ("todo", "pending")]))
+        .unwrap();
+    let todo_id = out["checklist"][1]["id"].as_str().unwrap().to_string();
+    h.call(json!({"merge": true, "todos": [
+        {"id": "1", "content": "done", "status": "completed"}
+    ]}))
+    .unwrap();
+    let out = h
+        .call(json!({"todos": [
+            {"id": todo_id, "content": "todo", "status": "completed"}
+        ]}))
+        .unwrap();
+    assert!(out["cleared"].as_bool().unwrap());
+    assert_eq!(out["total"], 0);
+    assert_eq!(out["checklist"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn test_replace_empty_clears() {
+    let mut h = Harness::new(SessionId::new());
+    h.call(input_json(&[("done", "completed"), ("todo", "pending")]))
+        .unwrap();
+    let out = h.call(json!({"todos": []})).unwrap();
+    assert_eq!(out["total"], 0);
+    assert_eq!(out["completed"], 0);
+    assert_eq!(out["changes"]["removed"], 2);
+}
+
+#[test]
 fn test_empty_list_not_done() {
     let mut h = Harness::new(SessionId::new());
     let out = h.call(json!({"todos": []})).unwrap();

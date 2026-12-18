@@ -124,8 +124,8 @@ pub struct DelegatedContext {
 
 /// The data the context visualization renders, wire form. The grid is a
 /// 2-D vec of cells whose proportions reflect each category's token share
-/// of the window; cache_breakpoint is a flat cell index separating cached
-/// prefix from the rest (None until the cache tracker lands).
+/// of the scale basis; cache_breakpoint is a flat cell index separating
+/// cached prefix from the rest (None until the cache tracker lands).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextBreakdown {
@@ -138,12 +138,15 @@ pub struct ContextBreakdown {
     /// Whether the reported occupancy is measured or estimated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occupancy_source: Option<OccupancySource>,
-    /// The token count where automatic compaction fires, when enabled.
+    /// The compaction threshold the host reports: the automatic-compaction
+    /// budget, or the pre-flight ceiling when automatic compaction is
+    /// suppressed. When non-zero it is the full-scale basis the grid,
+    /// headline, and percentages share.
     #[serde(default)]
     pub auto_compact_budget_tokens: u32,
     /// Per-category token footprints.
     pub categories: Vec<CategoryBreakdown>,
-    /// The proportional-area grid the renderer draws.
+    /// The proportional-area grid the renderer draws, scaled to the basis.
     pub grid: Vec<Vec<GridCell>>,
     /// Flat cell index of the cache breakpoint (cached prefix before it).
     pub cache_breakpoint: Option<usize>,
@@ -285,25 +288,104 @@ pub struct CasUsage {
     pub indexed: Option<CasIndexUsage>,
 }
 
+/// Round the used share of a scale basis to a clamped whole percentage.
+/// The status gauge and the context view both call this, so equal figures
+/// print the same number in both places.
+pub fn used_percent(used: u32, basis: u32) -> u32 {
+    if basis == 0 {
+        return 0;
+    }
+    ((used as f64 / basis as f64).clamp(0.0, 1.0) * 100.0).round() as u32
+}
+
+impl ContextBreakdown {
+    /// Full-scale token count the grid, headline, and percentages share:
+    /// the compaction budget or pre-flight ceiling when one is reported,
+    /// otherwise the window.
+    pub fn basis_tokens(&self) -> u32 {
+        if self.auto_compact_budget_tokens > 0 {
+            self.auto_compact_budget_tokens
+        } else {
+            self.context_window
+        }
+    }
+
+    /// Used share of the scale basis, clamped and rounded like the gauge.
+    pub fn used_percent(&self) -> u32 {
+        used_percent(self.total_tokens, self.basis_tokens())
+    }
+
+    /// The categories as the view draws them: deferred rows dropped, shares
+    /// scaled down proportionally when the claimed tokens exceed the basis,
+    /// and a free-space row restated to the remainder so the rows sum to the
+    /// basis the headline and grid share. A breakdown with no free-space row
+    /// keeps its claimed rows unchanged only while they fit the basis; tokens
+    /// above the basis are still scaled. A zero basis skips the scaling.
+    pub fn display_categories(&self) -> Vec<CategoryBreakdown> {
+        let basis = self.basis_tokens();
+        let mut rows: Vec<CategoryBreakdown> = self
+            .categories
+            .iter()
+            .filter(|c| !c.is_deferred)
+            .cloned()
+            .collect();
+        if basis == 0 {
+            return rows;
+        }
+        let claimed: u64 = rows
+            .iter()
+            .filter(|c| c.label != "Free space")
+            .map(|c| u64::from(c.tokens))
+            .sum();
+        if claimed > u64::from(basis) {
+            for row in rows.iter_mut().filter(|c| c.label != "Free space") {
+                row.tokens = (u64::from(row.tokens) * u64::from(basis) / claimed) as u32;
+            }
+            let kept: u32 = rows
+                .iter()
+                .filter(|c| c.label != "Free space")
+                .map(|c| c.tokens)
+                .sum();
+            if let Some(largest) = rows
+                .iter_mut()
+                .filter(|c| c.label != "Free space")
+                .max_by_key(|c| c.tokens)
+            {
+                largest.tokens += basis.saturating_sub(kept);
+            }
+        }
+        let kept: u32 = rows
+            .iter()
+            .filter(|c| c.label != "Free space")
+            .map(|c| c.tokens)
+            .sum();
+        if let Some(free) = rows.iter_mut().find(|c| c.label == "Free space") {
+            free.tokens = basis.saturating_sub(kept);
+        }
+        rows
+    }
+}
+
 /// Build the proportional-area grid the renderer draws: each category's cell
-/// count reflects its token share of the window, with reserved categories
-/// allocated first and free space filling the rest. Pure-data over the wire
-/// types, so the frontend can render the viz without an engine dependency.
+/// count reflects its token share of the scale basis, with reserved
+/// categories allocated first and free space filling the rest. Pure-data over
+/// the wire types, so the frontend can render the viz without an engine
+/// dependency.
 ///
 /// When target_height is provided (e.g. from legend rows count), the grid
 /// height dynamically adapts so the left visual block matches or exceeds the
 /// right legend, avoiding awkward layout under-runs.
 pub fn build_grid(
     categories: &[CategoryBreakdown],
-    context_window: u32,
+    basis_tokens: u32,
     terminal_cols: u16,
     target_height: Option<usize>,
 ) -> Vec<Vec<GridCell>> {
-    if context_window == 0 || categories.is_empty() {
+    if basis_tokens == 0 || categories.is_empty() {
         return Vec::new();
     }
     let narrow = terminal_cols < 80;
-    let (w, base_h) = if context_window >= 1_000_000 {
+    let (w, base_h) = if basis_tokens >= 1_000_000 {
         (if narrow { 5 } else { 20 }, 10)
     } else {
         (if narrow { 5 } else { 10 }, if narrow { 5 } else { 10 })
@@ -316,7 +398,7 @@ pub fn build_grid(
     let reserved_count: usize = categories
         .iter()
         .filter(|c| c.is_reserved)
-        .map(|c| alloc_cells(c, context_window, total))
+        .map(|c| alloc_cells(c, basis_tokens, total))
         .sum();
     let free_target = total.saturating_sub(reserved_count);
     let free_idx = categories.iter().position(|c| c.label == "Free space");
@@ -325,7 +407,7 @@ pub fn build_grid(
         if c.is_reserved || c.is_deferred || c.label == "Free space" {
             continue;
         }
-        push_cells(&mut cells, idx, c, total, context_window);
+        push_cells(&mut cells, idx, c, total, basis_tokens);
         if cells.len() >= free_target {
             break;
         }
@@ -340,7 +422,7 @@ pub fn build_grid(
         if !c.is_reserved {
             continue;
         }
-        push_cells(&mut cells, idx, c, total, context_window);
+        push_cells(&mut cells, idx, c, total, basis_tokens);
         if cells.len() >= total {
             break;
         }
@@ -353,11 +435,11 @@ pub fn build_grid(
 }
 
 /// Cells a non-free category gets: max(1, round(exact)).
-fn alloc_cells(c: &CategoryBreakdown, context_window: u32, total: usize) -> usize {
+fn alloc_cells(c: &CategoryBreakdown, basis_tokens: u32, total: usize) -> usize {
     if c.tokens == 0 || c.label == "Free space" {
         return 0;
     }
-    let exact = c.tokens as f64 / context_window as f64 * total as f64;
+    let exact = c.tokens as f64 / basis_tokens as f64 * total as f64;
     (exact.round() as usize).max(1)
 }
 
@@ -368,15 +450,15 @@ fn push_cells(
     idx: usize,
     c: &CategoryBreakdown,
     total: usize,
-    context_window: u32,
+    basis_tokens: u32,
 ) {
     if c.tokens == 0 {
         return;
     }
-    let exact = c.tokens as f64 / context_window as f64 * total as f64;
+    let exact = c.tokens as f64 / basis_tokens as f64 * total as f64;
     let whole = exact.floor() as usize;
     let frac = (exact - exact.floor()) as f32;
-    let n_cells = alloc_cells(c, context_window, total);
+    let n_cells = alloc_cells(c, basis_tokens, total);
     for i in 0..n_cells {
         let fullness = if i == whole && frac > 0.0 { frac } else { 1.0 };
         cells.push(GridCell {

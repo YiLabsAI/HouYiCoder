@@ -424,23 +424,37 @@ fn test_gauge_label_hint() {
         auto_compact_enabled: auto,
         ..StatusSnapshot::default()
     };
-    // Comfortable headroom: plain context-left wording, no /compact hint.
+    // Comfortable headroom: the used share of the budget, no /compact hint.
     let calm = context_gauge(&snap(Some(80_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(calm.0.contains("until compact"), "{}", calm.0);
+    assert!(calm.0.contains("25% context used"), "{}", calm.0);
     assert!(!calm.0.contains("/compact"), "{}", calm.0);
-    // 260k of 320k leaves 19% until compact: yellow band.
+    assert_eq!(calm.1.fg, Some(Color::DarkGray));
+    // 260k of 320k is 81% used: yellow band.
     let warn = context_gauge(&snap(Some(260_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(warn.0.contains("19% until compact"), "{}", warn.0);
+    assert!(warn.0.contains("81% context used"), "{}", warn.0);
     assert_eq!(warn.1.fg, Some(Color::Yellow));
-    // 295k of 320k leaves 8% until compact: red band with /compact hint.
+    // 75% is the yellow boundary.
+    let edge = context_gauge(&snap(Some(240_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert_eq!(edge.1.fg, Some(Color::Yellow));
+    assert!(edge.0.contains("75% context used"), "{}", edge.0);
+    // 295k of 320k is 92% used: red band with /compact hint.
     let hot = context_gauge(&snap(Some(295_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(hot.0.contains("8% left"), "{}", hot.0);
+    assert!(hot.0.contains("92% used"), "{}", hot.0);
     assert!(hot.0.contains("/compact"), "{}", hot.0);
     assert_eq!(hot.1.fg, Some(Color::Red));
-    // With auto-compaction disabled the wording names what remains.
+    assert!(hot.1.add_modifier.contains(Modifier::BOLD));
+    // 90% is the red boundary.
+    let edge = context_gauge(&snap(Some(288_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert_eq!(edge.1.fg, Some(Color::Red));
+    assert!(edge.0.contains("90% used"), "{}", edge.0);
+    // Over-budget use clamps to 100 like the context view.
+    let over = context_gauge(&snap(Some(350_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(over.0.contains("100% used"), "{}", over.0);
+    assert_eq!(over.1.fg, Some(Color::Red));
+    // The wording does not depend on the auto-compaction toggle.
     let manual =
         context_gauge(&snap(Some(260_000), 320_000, 1_000_000, false)).expect("gauge label");
-    assert!(manual.0.contains("19% context left"), "{}", manual.0);
+    assert!(manual.0.contains("81% context used"), "{}", manual.0);
     // No figure hides the gauge; a zero budget falls back to the window.
     assert!(context_gauge(&snap(None, 320_000, 1_000_000, true)).is_none());
     let fallback =
@@ -579,9 +593,9 @@ fn test_bar_gauge_needs_measurement() {
         let mut term = Terminal::new(backend).unwrap();
         for (used, expected) in [
             (None, None),
-            (Some(0), Some("100% context left")),
-            (Some(16000), Some("92% context left")),
-            (Some(180000), Some("10% left · /compact")),
+            (Some(0), Some("0% context used")),
+            (Some(16000), Some("8% context used")),
+            (Some(180000), Some("90% used · /compact")),
             (None, None),
         ] {
             app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {

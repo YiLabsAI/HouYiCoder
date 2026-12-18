@@ -9,6 +9,7 @@ use crate::protocol_adapter as pa;
 use crate::protocol_adapter::cas_usage::{map_cas_usage, reports_cas};
 use houyicoder_core::agent::CategoryBreakdown;
 use houyicoder_core::agent::SectionKind;
+use houyicoder_core::agent::StatusSnapshot;
 use houyicoder_protocol::frontend::context::ContextBreakdown;
 use houyicoder_protocol::frontend::context::build_grid;
 use pa::compaction::map_compact_reply;
@@ -65,6 +66,17 @@ fn fill_compaction_categories(bd: &mut ContextBreakdown, window: u32, summary_to
     }
 }
 
+/// Copy the snapshot's occupancy figures onto the breakdown: the headline
+/// total, the source annotation, and the compaction budget or pre-flight
+/// ceiling the status gauge also divides by.
+pub(super) fn apply_snapshot_occupancy(bd: &mut ContextBreakdown, snap: &StatusSnapshot) {
+    if let Some(used) = snap.context_used_tokens {
+        bd.total_tokens = used;
+    }
+    bd.occupancy_source = snap.context_source;
+    bd.auto_compact_budget_tokens = snap.context_budget_tokens;
+}
+
 impl Server {
     /// Reply with the assembled context breakdown, measured from the session
     /// as the store holds it. One source serves every session: a resumed one
@@ -98,17 +110,10 @@ impl Server {
         let mut bd = measurement.breakdown(&snap.model, snap.context_window);
         // The summary headline carries the one occupancy figure the status
         // gauge reads; the categories stay the local estimate.
-        if let Some(used) = snap.context_used_tokens {
-            bd.total_tokens = used;
-        }
-        bd.occupancy_source = snap.context_source;
-        bd.auto_compact_budget_tokens = if snap.auto_compact_enabled {
-            snap.context_budget_tokens
-        } else {
-            0
-        };
+        apply_snapshot_occupancy(&mut bd, &snap);
         bd.compact_summary = compact_summary;
         fill_compaction_categories(&mut bd, snap.context_window, summary_tokens);
+        bd.categories = bd.display_categories();
         // The prefix the request repeats across turns is the whole system
         // prompt, memory blocks included, plus the tool schemas.
         let prefix: u32 = measurement.system_prompt_tokens
@@ -130,12 +135,8 @@ impl Server {
                 .count()
             + usize::from(bd.cache_prefix_tokens.is_some())
             + usize::from(bd.compact_summary.is_some());
-        bd.grid = build_grid(
-            &bd.categories,
-            bd.context_window,
-            80,
-            Some(legend_rows_count),
-        );
+        let grid_basis = bd.basis_tokens();
+        bd.grid = build_grid(&bd.categories, grid_basis, 80, Some(legend_rows_count));
         let mut context = pa::map_context_breakdown(&bd);
         context.cas = cas;
         self.send_response(io, req_id, ResponsePayload::Context(context))

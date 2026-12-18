@@ -153,6 +153,19 @@ pub struct StatusSnapshot {
     pub session_audit: SessionAuditView,
 }
 
+impl StatusSnapshot {
+    /// The full-scale token count the status gauge and the context view
+    /// share: the compaction budget or pre-flight ceiling when one is
+    /// reported, otherwise the context window.
+    pub fn context_basis_tokens(&self) -> u32 {
+        if self.context_budget_tokens > 0 {
+            self.context_budget_tokens
+        } else {
+            self.context_window
+        }
+    }
+}
+
 /// The session's approval and turn figures: what the session asked the user
 /// and how much of the work finished. Execution results travel in the
 /// snapshot's tool-call fields, which the server fills from the same durable

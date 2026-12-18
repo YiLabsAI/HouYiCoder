@@ -26,7 +26,7 @@ use crate::view::skill_origin::display_order;
 use crate::view::skill_origin::heading_spans;
 use crate::view::skill_origin::heading_text;
 use houyicoder_protocol::frontend::context::{
-    ContextBreakdown, DelegatedContext, GridCell, build_grid,
+    CategoryBreakdown, ContextBreakdown, DelegatedContext, GridCell, build_grid,
 };
 use houyicoder_protocol::frontend::status::OccupancySource;
 use unicode_width::UnicodeWidthStr;
@@ -67,11 +67,8 @@ pub fn render_as_rows(view: &ContextView, width: usize) -> Vec<(String, Line<'st
             width,
         );
     }
-    let pct = if bd.context_window > 0 {
-        100.0 * bd.total_tokens as f64 / bd.context_window as f64
-    } else {
-        0.0
-    };
+    let basis = bd.basis_tokens();
+    let categories = bd.display_categories();
     let bold = Style::new().add_modifier(Modifier::BOLD);
     let indent = " ".repeat(BLOCK_INDENT);
     let mut out: Vec<Line<'static>> = Vec::new();
@@ -86,26 +83,26 @@ pub fn render_as_rows(view: &ContextView, width: usize) -> Vec<(String, Line<'st
     // Grid cells are fixed two columns each, so every legend line starts at
     // the same display column (indent + grid width + gap), faithful to the
     // two-column layout.
-    let legend = legend_rows(bd, pct);
+    let legend = legend_rows(bd);
     // Dynamically expand the grid if the legend is taller than the current grid,
     // guaranteeing that the left grid square block always matches or exceeds the
     // legend's vertical height (never shorter). Only expand when the grid is
     // a real multi-row grid (height >= 2), avoiding expanding single-cell test stubs.
     let grid_storage: Vec<Vec<GridCell>>;
-    let (grid_ref, breakpoint): (&[Vec<GridCell>], Option<usize>) =
+    let (grid_ref, grid_cats, breakpoint): (&[Vec<GridCell>], &[CategoryBreakdown], Option<usize>) =
         if bd.grid.len() >= 2 && bd.grid.len() < legend.len() {
-            grid_storage = build_grid(&bd.categories, bd.context_window, 80, Some(legend.len()));
+            grid_storage = build_grid(&categories, basis, 80, Some(legend.len()));
             let total_cells: usize = grid_storage.iter().map(|r| r.len()).sum();
-            let bp = match (bd.cache_prefix_tokens, bd.context_window) {
-                (Some(prefix), window) if window > 0 && total_cells > 0 => {
-                    let idx = (prefix as f64 / window as f64 * total_cells as f64).round() as usize;
+            let bp = match (bd.cache_prefix_tokens, basis) {
+                (Some(prefix), basis) if basis > 0 && total_cells > 0 => {
+                    let idx = (prefix as f64 / basis as f64 * total_cells as f64).round() as usize;
                     Some(idx.min(total_cells.saturating_sub(1)))
                 }
                 _ => bd.cache_breakpoint,
             };
-            (&grid_storage, bp)
+            (&grid_storage, &categories, bp)
         } else {
-            (&bd.grid, bd.cache_breakpoint)
+            (&bd.grid, &bd.categories, bd.cache_breakpoint)
         };
     let top = grid_ref.len().max(legend.len());
     let cells_per_row = grid_ref.first().map(|r| r.len()).unwrap_or(0);
@@ -116,7 +113,12 @@ pub fn render_as_rows(view: &ContextView, width: usize) -> Vec<(String, Line<'st
             // row_start is the flat cell index of this row's first cell, so
             // grid_row_spans can place the cache-breakpoint bar at the right
             // cell across a multi-row grid.
-            Some(row) => spans.extend(grid_row_spans(bd, row, i * cells_per_row, breakpoint)),
+            Some(row) => spans.extend(grid_row_spans(
+                grid_cats,
+                row,
+                i * cells_per_row,
+                breakpoint,
+            )),
             None => spans.push(Span::raw(" ".repeat(grid_width))),
         }
         spans.push(Span::raw("  "));
@@ -192,7 +194,7 @@ fn push_section(out: &mut Vec<Line<'static>>, indent: &str, rows: Vec<Vec<Span<'
 /// reserved draws the reserved mark, a cell at least FULL_GLYPH_THRESHOLD full
 /// draws the filled ball, otherwise the hollow ball.
 fn grid_row_spans(
-    bd: &ContextBreakdown,
+    categories: &[CategoryBreakdown],
     row: &[GridCell],
     row_start: usize,
     breakpoint: Option<usize>,
@@ -200,7 +202,7 @@ fn grid_row_spans(
     row.iter()
         .enumerate()
         .flat_map(|(col, sq)| {
-            let cat = bd.categories.get(sq.category_idx);
+            let cat = categories.get(sq.category_idx);
             let color = cat
                 .map(|c| Color::Indexed(c.color_hint))
                 .unwrap_or(Color::DarkGray);
@@ -235,8 +237,18 @@ fn grid_row_spans(
         .collect()
 }
 
-/// The occupancy source and compaction budget annotation appended to the
-/// summary line. Empty when the backend reported neither.
+/// The context window size as the headline writes it: one decimal for a
+/// million tokens so the window figure stays short beside the budget.
+fn window_label(tokens: u32) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}m", tokens as f64 / 1_000_000.0)
+    } else {
+        format_tokens(u64::from(tokens))
+    }
+}
+
+/// The occupancy source annotation appended to the summary line. Empty when
+/// the backend reported none.
 fn occupancy_annotation(bd: &ContextBreakdown) -> String {
     let mut tail = String::new();
     if let Some(source) = bd.occupancy_source {
@@ -247,47 +259,56 @@ fn occupancy_annotation(bd: &ContextBreakdown) -> String {
         tail.push_str(" \u{00b7} ");
         tail.push_str(label);
     }
-    if bd.auto_compact_budget_tokens > 0 {
-        tail.push_str(&format!(
-            " \u{00b7} auto-compact at {}",
-            format_tokens(u64::from(bd.auto_compact_budget_tokens))
-        ));
-    }
     tail
+}
+
+/// A clamped share of the scale basis for one category row.
+fn share_pct(tokens: u32, basis: u32) -> f64 {
+    if basis == 0 {
+        0.0
+    } else {
+        (100.0 * tokens as f64 / basis as f64).clamp(0.0, 100.0)
+    }
 }
 
 /// The legend column as one span list per row: model plus total share, a
 /// blank, an italic header, one row per visible category (symbol colored, the
 /// rest dim), the free-space row, and the reserved rows when present.
-fn legend_rows(bd: &ContextBreakdown, pct: f64) -> Vec<Vec<Span<'static>>> {
+fn legend_rows(bd: &ContextBreakdown) -> Vec<Vec<Span<'static>>> {
+    let basis = bd.basis_tokens();
+    let categories = bd.display_categories();
+    let pct = bd.used_percent();
     let dim = Style::new().fg(Color::Gray);
     let dim_dark = Style::new().fg(Color::DarkGray);
     let italic = Style::new()
         .fg(Color::DarkGray)
         .add_modifier(Modifier::ITALIC);
-    let cat_pct = |tokens: u32| -> f64 {
-        if bd.context_window > 0 {
-            100.0 * tokens as f64 / bd.context_window as f64
-        } else {
-            0.0
-        }
-    };
     let mut rows: Vec<Vec<Span>> = Vec::new();
-    rows.push(vec![Span::styled(
+    let headline = if bd.auto_compact_budget_tokens > 0 {
         format!(
-            "{} \u{00b7} {}/{} tokens ({:.0}%){}",
+            "{} \u{00b7} {} / {} ({}%) \u{00b7} window {}{}",
+            bd.model,
+            format_tokens(u64::from(bd.total_tokens)),
+            format_tokens(u64::from(bd.auto_compact_budget_tokens)),
+            pct,
+            window_label(bd.context_window),
+            occupancy_annotation(bd),
+        )
+    } else {
+        format!(
+            "{} \u{00b7} {}/{} tokens ({}%){}",
             bd.model,
             format_tokens(u64::from(bd.total_tokens)),
             format_tokens(u64::from(bd.context_window)),
             pct,
             occupancy_annotation(bd),
-        ),
-        dim,
-    )]);
+        )
+    };
+    rows.push(vec![Span::styled(headline, dim)]);
     rows.push(vec![Span::raw("")]);
     rows.push(vec![Span::styled("Estimated usage by category", italic)]);
-    for cat in &bd.categories {
-        if cat.tokens == 0 || cat.is_deferred || cat.is_reserved || cat.label == "Free space" {
+    for cat in &categories {
+        if cat.tokens == 0 || cat.is_reserved || cat.label == "Free space" {
             continue;
         }
         rows.push(vec![
@@ -297,29 +318,32 @@ fn legend_rows(bd: &ContextBreakdown, pct: f64) -> Vec<Vec<Span<'static>>> {
                 format!(
                     "{} tokens ({:.1}%)",
                     format_tokens(u64::from(cat.tokens)),
-                    cat_pct(cat.tokens)
+                    share_pct(cat.tokens, basis)
                 ),
                 dim,
             ),
         ]);
     }
-    if let Some(free) = bd.categories.iter().find(|c| c.label == "Free space")
-        && free.tokens > 0
-    {
+    let free_tokens = categories
+        .iter()
+        .find(|c| c.label == "Free space")
+        .map(|c| c.tokens)
+        .unwrap_or(0);
+    if free_tokens > 0 {
         rows.push(vec![
             Span::styled("\u{26F6}", dim_dark),
             Span::styled(" Free space: ", dim),
             Span::styled(
                 format!(
                     "{} tokens ({:.1}%)",
-                    format_tokens(u64::from(free.tokens)),
-                    cat_pct(free.tokens)
+                    format_tokens(u64::from(free_tokens)),
+                    share_pct(free_tokens, basis)
                 ),
                 dim,
             ),
         ]);
     }
-    for cat in &bd.categories {
+    for cat in &categories {
         if !cat.is_reserved || cat.tokens == 0 {
             continue;
         }
@@ -330,7 +354,7 @@ fn legend_rows(bd: &ContextBreakdown, pct: f64) -> Vec<Vec<Span<'static>>> {
                 format!(
                     "{} tokens ({:.1}%)",
                     format_tokens(u64::from(cat.tokens)),
-                    cat_pct(cat.tokens)
+                    share_pct(cat.tokens, basis)
                 ),
                 dim,
             ),
@@ -514,30 +538,36 @@ fn suggestions_rows(suggestions: &[ContextSuggestion]) -> Vec<Vec<Span<'static>>
 /// text (model, categories, suggestions) for matching.
 pub(crate) fn context_grid_text(view: &ContextView) -> String {
     let bd = &view.breakdown;
-    let pct = if bd.context_window > 0 {
-        100.0 * bd.total_tokens as f64 / bd.context_window as f64
-    } else {
-        0.0
-    };
+    let basis = bd.basis_tokens();
+    let categories = bd.display_categories();
+    let pct = bd.used_percent();
     let mut s = String::from("\u{23BF} Context Usage\n");
-    s.push_str(&format!(
-        "  {} \u{00b7} {}/{} tokens ({:.0}%){}\n",
-        bd.model,
-        bd.total_tokens,
-        bd.context_window,
-        pct,
-        occupancy_annotation(bd),
-    ));
+    if bd.auto_compact_budget_tokens > 0 {
+        s.push_str(&format!(
+            "  {} \u{00b7} {} / {} ({}%) \u{00b7} window {}{}\n",
+            bd.model,
+            format_tokens(u64::from(bd.total_tokens)),
+            format_tokens(u64::from(bd.auto_compact_budget_tokens)),
+            pct,
+            window_label(bd.context_window),
+            occupancy_annotation(bd),
+        ));
+    } else {
+        s.push_str(&format!(
+            "  {} \u{00b7} {}/{} tokens ({}%){}\n",
+            bd.model,
+            bd.total_tokens,
+            bd.context_window,
+            pct,
+            occupancy_annotation(bd),
+        ));
+    }
     s.push_str("  Estimated usage by category\n");
-    for cat in &bd.categories {
-        if cat.tokens == 0 || cat.is_deferred {
+    for cat in &categories {
+        if cat.tokens == 0 {
             continue;
         }
-        let c_pct = if bd.context_window > 0 {
-            100.0 * cat.tokens as f64 / bd.context_window as f64
-        } else {
-            0.0
-        };
+        let c_pct = share_pct(cat.tokens, basis);
         s.push_str(&format!(
             "  {}: {} tokens ({:.1}%)\n",
             cat.label, cat.tokens, c_pct

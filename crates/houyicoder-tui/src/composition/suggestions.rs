@@ -1,18 +1,18 @@
-//! Context-usage suggestions derived from the measured breakdown: a window
+//! Context-usage suggestions derived from the measured breakdown: a budget
 //! nearing capacity, a tool whose call and result tokens crowd it, a file-read
 //! habit, and memory files grown past their band. Each band is a share of the
-//! window paired with a token floor, so a small window does not raise advice
-//! about a harmless cost. Shared by the preview path and the real /context path
-//! so the logic is not duplicated.
+//! scale basis paired with a token floor, so a small window does not raise
+//! advice about a harmless cost. Shared by the preview path and the real
+//! /context path so the logic is not duplicated.
 
 use crate::command::render::format_tokens;
 use crate::records::{ContextSuggestion, SuggestionSeverity};
 use crate::transcript::records::capitalize;
 use houyicoder_protocol::frontend::context::{ContextBreakdown, ContextFileEntry};
 
-/// The window fill at which the session starts folding turns on its own.
+/// The basis fill at which the session starts folding turns on its own.
 const NEAR_CAPACITY_PERCENT: f64 = 80.0;
-/// The share of the window one tool must take before its own row appears.
+/// The share of the basis one tool must take before its own row appears.
 const LARGE_TOOL_RESULT_PERCENT: f64 = 15.0;
 /// The floor below which a tool row is noise whatever its share.
 const LARGE_TOOL_RESULT_TOKENS: u32 = 10_000;
@@ -23,7 +23,7 @@ const MEMORY_HIGH_PERCENT: f64 = 5.0;
 /// The floor below which memory files are not worth a row.
 const MEMORY_HIGH_TOKENS: u32 = 5_000;
 
-/// Context-usage suggestions derived from the measured breakdown: a window
+/// Context-usage suggestions derived from the measured breakdown: a budget
 /// nearing capacity, a tool whose call and result tokens crowd it, a file-read
 /// habit, and memory files grown past their band.
 pub fn suggestions_for(breakdown: &ContextBreakdown) -> Vec<ContextSuggestion> {
@@ -47,13 +47,14 @@ pub fn suggestions_for(breakdown: &ContextBreakdown) -> Vec<ContextSuggestion> {
     out
 }
 
-/// A token figure's share of the window, as a percentage. Zero when the window
-/// is unknown, so a breakdown without one raises no share-based suggestion.
-fn share_pct(tokens: u32, window: u32) -> f64 {
-    if window == 0 {
+/// A token figure's share of the scale basis, as a percentage clamped at 100
+/// like the gauge. Zero when the basis is unknown, so a breakdown without one
+/// raises no share-based suggestion.
+fn share_pct(tokens: u32, basis: u32) -> f64 {
+    if basis == 0 {
         0.0
     } else {
-        100.0 * f64::from(tokens) / f64::from(window)
+        (100.0 * f64::from(tokens) / f64::from(basis)).clamp(0.0, 100.0)
     }
 }
 
@@ -65,17 +66,17 @@ fn severity_rank(severity: SuggestionSeverity) -> u8 {
     }
 }
 
-/// A window nearing its cap: the point where the session folds older turns on
+/// A basis nearing its cap: the point where the session folds older turns on
 /// its own, so the user can choose what to keep instead of losing the choice.
 fn push_near_capacity(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggestion>) {
-    let pct = share_pct(breakdown.total_tokens, breakdown.context_window);
+    let pct = share_pct(breakdown.total_tokens, breakdown.basis_tokens());
     if pct < NEAR_CAPACITY_PERCENT {
         return;
     }
     out.push(ContextSuggestion {
         severity: SuggestionSeverity::Warning,
-        title: format!("Context is {pct:.0}% full"),
-        detail: "Older turns fold automatically once the window fills. \
+        title: format!("Context is {}% full", breakdown.used_percent()),
+        detail: "Older turns fold automatically once the context budget fills. \
                  Use /compact now to choose what gets kept."
             .to_string(),
         savings_tokens: None,
@@ -83,7 +84,7 @@ fn push_near_capacity(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggest
 }
 
 /// Folded history summary grown large enough that another compaction or a
-/// fresh session would reclaim substantial window space.
+/// fresh session would reclaim substantial basis space.
 fn push_compact_bloat(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggestion>) {
     let Some(compact) = breakdown
         .categories
@@ -92,12 +93,12 @@ fn push_compact_bloat(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggest
     else {
         return;
     };
-    let pct = share_pct(compact.tokens, breakdown.context_window);
+    let pct = share_pct(compact.tokens, breakdown.basis_tokens());
     let figure = format_tokens(u64::from(compact.tokens));
     out.push(ContextSuggestion {
         severity: SuggestionSeverity::Warning,
         title: format!("Compacted history using {figure} tokens ({pct:.0}%)"),
-        detail: "Accumulated compaction summaries take a large share of the window. \
+        detail: "Accumulated compaction summaries take a large share of the budget. \
                  Run /compact to condense earlier summaries or /clear to start fresh."
             .to_string(),
         savings_tokens: Some((f64::from(compact.tokens) * 0.6) as u32),
@@ -105,7 +106,7 @@ fn push_compact_bloat(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggest
 }
 
 /// One row per tool whose call blocks plus results take a large share of the
-/// window. A tool outside the table is reported only once it alone takes a
+/// basis. A tool outside the table is reported only once it alone takes a
 /// fifth, so an unlisted tool cannot fill the section with rows.
 fn push_tool_footprints(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggestion>) {
     let used_context = breakdown.total_tokens.max(1);
@@ -113,7 +114,7 @@ fn push_tool_footprints(breakdown: &ContextBreakdown, out: &mut Vec<ContextSugge
         let tokens = footprint
             .call_tokens
             .saturating_add(footprint.result_tokens);
-        let pct = share_pct(tokens, breakdown.context_window);
+        let pct = share_pct(tokens, breakdown.basis_tokens());
         let pct_of_used = 100.0 * f64::from(tokens) / f64::from(used_context);
         let crosses_threshold = (pct >= LARGE_TOOL_RESULT_PERCENT
             && tokens >= LARGE_TOOL_RESULT_TOKENS)
@@ -132,7 +133,7 @@ fn push_tool_footprints(breakdown: &ContextBreakdown, out: &mut Vec<ContextSugge
 
 /// The advice for one tool's footprint: the severity, the tool's display name,
 /// the way its results can be limited, and the share a reader could plausibly
-/// reclaim. None for a tool the table does not name below the fifth-of-window
+/// reclaim. None for a tool the table does not name below the fifth-of-basis
 /// mark. Names match case-insensitively so a spelling change to a tool name
 /// cannot leave the advice silently unfired.
 fn large_tool_suggestion(tool: &str, tokens: u32, pct: f64) -> Option<ContextSuggestion> {
@@ -200,7 +201,7 @@ fn push_read_bloat(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggestion
         return;
     };
     let total = read.call_tokens.saturating_add(read.result_tokens);
-    let total_pct = share_pct(total, breakdown.context_window);
+    let total_pct = share_pct(total, breakdown.basis_tokens());
     let used_context = breakdown.total_tokens.max(1);
     let pct_of_used = 100.0 * f64::from(total) / f64::from(used_context);
     if (total_pct >= LARGE_TOOL_RESULT_PERCENT && total >= LARGE_TOOL_RESULT_TOKENS)
@@ -211,7 +212,7 @@ fn push_read_bloat(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggestion
     {
         return;
     }
-    let result_pct = share_pct(read.result_tokens, breakdown.context_window);
+    let result_pct = share_pct(read.result_tokens, breakdown.basis_tokens());
     let result_pct_of_used = 100.0 * f64::from(read.result_tokens) / f64::from(used_context);
     let crosses_threshold = (result_pct >= READ_BLOAT_PERCENT
         && read.result_tokens >= LARGE_TOOL_RESULT_TOKENS)
@@ -242,7 +243,7 @@ fn push_memory_bloat(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggesti
         .memory_files
         .iter()
         .fold(0u32, |sum, file| sum.saturating_add(file.tokens));
-    let pct = share_pct(total, breakdown.context_window);
+    let pct = share_pct(total, breakdown.basis_tokens());
     let crosses_threshold =
         (pct >= MEMORY_HIGH_PERCENT && total >= MEMORY_HIGH_TOKENS) || total >= 20_000;
     if !crosses_threshold {
