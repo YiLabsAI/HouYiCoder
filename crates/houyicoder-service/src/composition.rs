@@ -407,7 +407,6 @@ pub(crate) fn assemble(
         .with_descriptor_store(Arc::clone(&descriptor_store))
         .with_reducer(Arc::clone(&reducer))
         .with_background_tasks(background_tasks.clone());
-    let runner = stored_results.prepare(runner, session);
     let mut runner = skills.attach_to_runner(runner, fences.workspace.clone());
     runner.set_workspace_probe(Arc::new(GitWorkspaceProbe::new(runner.cwd_handle())));
     multi_agent::install_agent_types(&runner, agent_registry.as_ref(), &denied_agents);
@@ -420,6 +419,9 @@ pub(crate) fn assemble(
         builtin.undo_handles,
         worktree_controller.as_ref(),
     );
+    // Seeding measures the static prompt and folds the log, so it runs once
+    // the cwd, skills, agent types, and memory blocks are installed.
+    let runner = stored_results.prepare(runner, session);
     let mut startup = startup_warnings::collect_startup_warnings(
         &fences.warnings,
         &toggle_warnings,

@@ -20,10 +20,12 @@ use crate::agent::manifest::{
     CompressPolicy, SummarizeError, Summarizer, SummarizerSpend, SummaryOutcome, build_manifest,
 };
 use crate::agent::runner_config::RunnerConfig;
+use crate::agent::status::OccupancyState;
 use crate::agent::tool::ToolRegistry;
 use crate::provider::test_support::FakeProvider;
 use houyicoder_context::Disposition;
 use houyicoder_context::HookEventKind;
+use houyicoder_protocol::frontend::status::OccupancySource;
 use houyicoder_protocol::llm::Usage;
 use std::any::Any;
 
@@ -262,6 +264,41 @@ async fn test_precompress_fires_return_channel() {
             }
         )),
         "PreCompact hook signal appended"
+    );
+}
+
+/// A completed compaction replaces the pre-compaction measured high-water mark
+/// with the measured post-compaction estimate immediately, so the status bar
+/// drops on the same frame without waiting for the next provider turn.
+#[tokio::test]
+async fn test_compact_replaces_occupancy() {
+    let (s, events) = six_turn_session();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    append_events(&store, &events).await;
+    let capturing = Arc::new(SummaryCapture::new());
+    let runner = build_runner(store.clone(), capturing, None);
+    runner.set_occupancy(OccupancyState {
+        tokens: 900_000,
+        source: OccupancySource::Measured,
+    });
+    let outcome = runner.compact(s).await.expect("compact runs");
+    assert!(outcome.made_progress, "compaction made progress");
+    let snap = runner.status_snapshot();
+    let used = snap.context_used_tokens.expect("post-compaction occupancy");
+    assert!(
+        used < 900_000,
+        "the stale measured high-water mark is dropped: {used}"
+    );
+    assert_eq!(
+        snap.context_source,
+        Some(OccupancySource::Estimated),
+        "the post-compaction figure is an estimate"
+    );
+    let measured = runner.session_measurement(s).await.expect("measurement");
+    assert_eq!(
+        used,
+        measured.token_count(),
+        "the snapshot carries the full measured post-compaction context"
     );
 }
 

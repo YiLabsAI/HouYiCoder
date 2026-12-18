@@ -9,8 +9,61 @@ use crate::protocol_adapter as pa;
 use crate::protocol_adapter::cas_usage::{map_cas_usage, reports_cas};
 use houyicoder_core::agent::CategoryBreakdown;
 use houyicoder_core::agent::SectionKind;
+use houyicoder_protocol::frontend::context::ContextBreakdown;
 use houyicoder_protocol::frontend::context::build_grid;
 use pa::compaction::map_compact_reply;
+
+/// Add the compacted-history row and the autocompact buffer reservation to the
+/// categories a breakdown carries, aligning the view with the headroom that
+/// proactive auto-compaction keeps.
+fn fill_compaction_categories(bd: &mut ContextBreakdown, window: u32, summary_tokens: u32) {
+    if summary_tokens > 0 {
+        // Subtract summary_tokens from Messages to prevent double counting.
+        if let Some(msg_cat) = bd.categories.iter_mut().find(|c| c.label == "Messages") {
+            msg_cat.tokens = msg_cat.tokens.saturating_sub(summary_tokens);
+        }
+        let insert_at = bd
+            .categories
+            .iter()
+            .position(|c| c.label == "Free space")
+            .unwrap_or(bd.categories.len());
+        bd.categories.insert(
+            insert_at,
+            CategoryBreakdown {
+                label: "Compacted history".into(),
+                color_hint: 109,
+                tokens: summary_tokens,
+                is_deferred: false,
+                is_reserved: false,
+            },
+        );
+    }
+    const AUTOCOMPACT_RESERVE_TOKENS: u32 = 33_000;
+    let total_content = bd
+        .categories
+        .iter()
+        .filter(|c| !c.is_reserved && !c.is_deferred && c.label != "Free space")
+        .map(|c| c.tokens)
+        .sum::<u32>();
+    let free_raw = window.saturating_sub(total_content);
+    let reserved_tokens = if window >= 100_000 && free_raw > AUTOCOMPACT_RESERVE_TOKENS {
+        AUTOCOMPACT_RESERVE_TOKENS
+    } else {
+        0
+    };
+    if let Some(free_cat) = bd.categories.iter_mut().find(|c| c.label == "Free space") {
+        free_cat.tokens = free_raw.saturating_sub(reserved_tokens);
+    }
+    if reserved_tokens > 0 {
+        bd.categories.push(CategoryBreakdown {
+            label: "Autocompact buffer".into(),
+            color_hint: 244,
+            tokens: reserved_tokens,
+            is_deferred: false,
+            is_reserved: true,
+        });
+    }
+}
 
 impl Server {
     /// Reply with the assembled context breakdown, measured from the session
@@ -43,56 +96,19 @@ impl Server {
             }
         };
         let mut bd = measurement.breakdown(&snap.model, snap.context_window);
-        bd.compact_summary = compact_summary;
-        if summary_tokens > 0 {
-            // Subtract summary_tokens from Messages to prevent double counting.
-            if let Some(msg_cat) = bd.categories.iter_mut().find(|c| c.label == "Messages") {
-                msg_cat.tokens = msg_cat.tokens.saturating_sub(summary_tokens);
-            }
-            let insert_at = bd
-                .categories
-                .iter()
-                .position(|c| c.label == "Free space")
-                .unwrap_or(bd.categories.len());
-            bd.categories.insert(
-                insert_at,
-                CategoryBreakdown {
-                    label: "Compacted history".into(),
-                    color_hint: 109,
-                    tokens: summary_tokens,
-                    is_deferred: false,
-                    is_reserved: false,
-                },
-            );
+        // The summary headline carries the one occupancy figure the status
+        // gauge reads; the categories stay the local estimate.
+        if let Some(used) = snap.context_used_tokens {
+            bd.total_tokens = used;
         }
-        // Add Autocompact buffer reservation when applicable, aligning with
-        // proactive auto-compaction safety headroom.
-        const AUTOCOMPACT_RESERVE_TOKENS: u32 = 33_000;
-        let window = snap.context_window;
-        let total_content = bd
-            .categories
-            .iter()
-            .filter(|c| !c.is_reserved && !c.is_deferred && c.label != "Free space")
-            .map(|c| c.tokens)
-            .sum::<u32>();
-        let free_raw = window.saturating_sub(total_content);
-        let reserved_tokens = if window >= 100_000 && free_raw > AUTOCOMPACT_RESERVE_TOKENS {
-            AUTOCOMPACT_RESERVE_TOKENS
+        bd.occupancy_source = snap.context_source;
+        bd.auto_compact_budget_tokens = if snap.auto_compact_enabled {
+            snap.context_budget_tokens
         } else {
             0
         };
-        if let Some(free_cat) = bd.categories.iter_mut().find(|c| c.label == "Free space") {
-            free_cat.tokens = free_raw.saturating_sub(reserved_tokens);
-        }
-        if reserved_tokens > 0 {
-            bd.categories.push(CategoryBreakdown {
-                label: "Autocompact buffer".into(),
-                color_hint: 244,
-                tokens: reserved_tokens,
-                is_deferred: false,
-                is_reserved: true,
-            });
-        }
+        bd.compact_summary = compact_summary;
+        fill_compaction_categories(&mut bd, snap.context_window, summary_tokens);
         // The prefix the request repeats across turns is the whole system
         // prompt, memory blocks included, plus the tool schemas.
         let prefix: u32 = measurement.system_prompt_tokens

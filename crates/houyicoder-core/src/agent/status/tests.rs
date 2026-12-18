@@ -1,6 +1,7 @@
 use super::*;
-use houyicoder_context::{SessionEvent, SessionId};
+use houyicoder_context::{CheckpointId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_resilience::resource_breaker::{ResourceBreaker, ResourceBreakerConfig, SpawnEvent};
 use houyicoder_session::SessionStore;
 use std::time::Duration;
@@ -10,9 +11,13 @@ use crate::agent::ToolRegistry;
 use crate::agent::append::cache_break::CacheBreakBaseline;
 use crate::agent::append::new_event;
 use crate::agent::cache_liveness::{CACHE_TTL_MS, CacheLivenessRetentionPolicy};
+use crate::agent::compaction::CompactionSuppression;
+use crate::agent::compaction::pre_flight_threshold;
 use crate::agent::context::prompt::date::{now_millis, utc_date_line_at};
 use crate::agent::context::retention::{RetentionContext, RetentionPolicy};
+use crate::agent::model_window::resolve_capabilities;
 use crate::agent::runner_config::RunnerConfig;
+use crate::agent::turn::outcome_counts::ToolOutcomeCounts;
 use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::skill::SkillDescriptor;
@@ -23,6 +28,7 @@ use houyicoder_context::{
     CachedBlockDecision, MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType,
 };
 use houyicoder_protocol::llm::EffortLevel;
+use houyicoder_protocol::llm::ModelCapabilities;
 use std::collections::HashSet;
 use std::path::Path;
 use std::thread;
@@ -83,7 +89,7 @@ fn test_seed_folds_logged_turns() {
         logged_turn(session, 3_000, 100, 2_400, true),
     ];
     let mut acc = UsageAccumulator::default();
-    acc.seed_from_events(&logged);
+    acc.seed_from_events(&logged, 0);
     let c = acc.cumulative();
     assert_eq!(c.input_tokens, 12_000, "the whole session's input");
     assert_eq!(c.output_tokens, 500);
@@ -100,6 +106,162 @@ fn test_seed_folds_logged_turns() {
     );
 }
 
+/// Reopening a session restores the occupancy its last reported turn left, so
+/// the first frame after resume shows a measured figure rather than a blank
+/// gauge. A fresh session has no figure at all.
+#[tokio::test]
+async fn test_seed_restores_occupancy() {
+    let session = SessionId::new();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runner = Runner::new(
+        store.clone(),
+        Arc::new(FakeProvider::text("x")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    let fresh = runner.status_snapshot();
+    assert_eq!(fresh.context_used_tokens, None);
+    assert_eq!(fresh.context_source, None);
+    assert_eq!(fresh.context_budget_tokens, 100_000);
+    assert!(fresh.auto_compact_enabled);
+
+    store
+        .append(logged_turn(session, 9_000, 400, 7_200, true))
+        .await
+        .expect("the log accepts a turn");
+    runner.seed_session_from_log(session);
+    let snap = runner.status_snapshot();
+    assert_eq!(snap.context_used_tokens, Some(9_400));
+    assert_eq!(snap.context_source, Some(OccupancySource::Measured));
+}
+
+/// A log whose last effective event is a compaction boundary seeds the
+/// boundary's post-compaction tokens plus the static prompt overhead as an
+/// estimate, not a measured high-water mark.
+#[tokio::test]
+async fn test_seed_boundary_estimates() {
+    let session = SessionId::new();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    store
+        .append(logged_turn(session, 9_000, 400, 7_200, true))
+        .await
+        .expect("the log accepts a turn");
+    store
+        .append(new_event(
+            session,
+            SessionEvent::CompactionBoundary {
+                checkpoint: CheckpointId::new(),
+                pre_tokens: 9_400,
+                post_tokens: 2_000,
+                duration_ms: None,
+            },
+        ))
+        .await
+        .expect("the log accepts a boundary");
+    let runner = Runner::new(
+        store.clone(),
+        Arc::new(FakeProvider::text("x")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    runner.seed_session_from_log(session);
+    let snap = runner.status_snapshot();
+    let used = snap.context_used_tokens.expect("boundary seeds occupancy");
+    assert!(
+        used > 2_000,
+        "the static prompt overhead is added to the boundary tokens: {used}"
+    );
+    assert_eq!(snap.context_source, Some(OccupancySource::Estimated));
+}
+
+/// A figure with no provider report behind it stays an estimate: an
+/// unreported turn does not replace it, so the gauge names it as estimated.
+#[test]
+fn test_unreported_keeps_estimate() {
+    let runner = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("x")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    let adopted = runner.adopt_estimated_context(12_000);
+    assert_eq!(adopted.tokens, 12_000);
+    assert_eq!(adopted.source, OccupancySource::Estimated);
+    runner.usage.lock().expect("usage lock").record(&Usage {
+        input_tokens: 40,
+        output_tokens: 8,
+        total_tokens: 48,
+        provenance: UsageProvenance::default(),
+        ..Default::default()
+    });
+    let snap = runner.status_snapshot();
+    assert_eq!(snap.context_used_tokens, Some(12_000));
+    assert_eq!(snap.context_source, Some(OccupancySource::Estimated));
+}
+
+/// A seeded unreported turn does not replace the measured occupancy a prior
+/// reported turn left, matching the live accumulator's rule.
+#[test]
+fn test_seed_unreported_keeps_measured() {
+    let session = SessionId::new();
+    let reported = logged_turn(session, 9_000, 400, 7_200, true);
+    let unreported = logged_turn(session, 1_000, 100, 0, false);
+    let mut acc = UsageAccumulator::default();
+    acc.seed_from_events(&[reported, unreported], 0);
+    assert_eq!(
+        acc.occupancy(),
+        Some(OccupancyState {
+            tokens: 9_400,
+            source: OccupancySource::Measured,
+        })
+    );
+}
+
+/// Seeding walks the session log in page order: a boundary on an early page
+/// is superseded by the reported turn that follows on a later page.
+#[tokio::test]
+async fn test_seed_pages_in_order() {
+    let session = SessionId::new();
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    for i in 0..511 {
+        store
+            .append(new_event(
+                session,
+                SessionEvent::UserInput {
+                    text: format!("turn {i}"),
+                },
+            ))
+            .await
+            .expect("the log accepts input");
+    }
+    store
+        .append(new_event(
+            session,
+            SessionEvent::CompactionBoundary {
+                checkpoint: CheckpointId::new(),
+                pre_tokens: 9_400,
+                post_tokens: 2_000,
+                duration_ms: None,
+            },
+        ))
+        .await
+        .expect("the log accepts a boundary");
+    store
+        .append(logged_turn(session, 9_000, 400, 7_200, true))
+        .await
+        .expect("the log accepts a turn");
+    let runner = Runner::new(
+        store.clone(),
+        Arc::new(FakeProvider::text("x")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    runner.seed_session_from_log(session);
+    let snap = runner.status_snapshot();
+    assert_eq!(snap.context_used_tokens, Some(9_400));
+    assert_eq!(snap.context_source, Some(OccupancySource::Measured));
+}
+
 /// A log written before the completeness flags existed reads as unreported, so
 /// a seeded total leaves the cache account unknown rather than presenting the
 /// recorded figures as a rate the log never carried.
@@ -107,7 +269,7 @@ fn test_seed_folds_logged_turns() {
 fn test_seed_unreported_turn_unknown() {
     let session = SessionId::new();
     let mut acc = UsageAccumulator::default();
-    acc.seed_from_events(&[logged_turn(session, 1_000, 100, 800, false)]);
+    acc.seed_from_events(&[logged_turn(session, 1_000, 100, 800, false)], 0);
     let c = acc.cumulative();
     assert_eq!(c.input_tokens, 1_000, "the recorded figure still counts");
     assert_eq!(
@@ -140,7 +302,7 @@ fn test_seed_log_without_usage() {
         ),
     ];
     let mut acc = UsageAccumulator::default();
-    acc.seed_from_events(&log);
+    acc.seed_from_events(&log, 0);
     assert_eq!(acc.cumulative().input_tokens, 0);
     assert_eq!(acc.last_input_tokens(), 0);
     assert_eq!(acc.tool_calls(), 0, "the tool counters stay per-run");
@@ -199,7 +361,12 @@ async fn test_reset_drops_by_model() {
         runner.by_model_usage().is_empty(),
         "the rows start over with the cumulative"
     );
-    assert_eq!(runner.status_snapshot().cumulative_usage.input_tokens, 0);
+    let cleared = runner.status_snapshot();
+    assert_eq!(cleared.cumulative_usage.input_tokens, 0);
+    assert_eq!(cleared.context_used_tokens, None, "the gauge hides");
+    assert_eq!(cleared.context_source, None);
+    runner.reset_measurement();
+    assert!(runner.last_measurement().is_none());
 }
 
 #[test]
@@ -503,6 +670,11 @@ fn test_snapshot_reflects_model_switch() {
         before.context_window, 200_000,
         "no-signal model trusts provider caps"
     );
+    assert_eq!(
+        before.context_budget_tokens, 100_000,
+        "the budget is half a 200k window"
+    );
+    assert!(before.auto_compact_enabled);
     runner.set_model("glm-5.2".into());
     let after = runner.status_snapshot();
     assert_eq!(
@@ -517,6 +689,26 @@ fn test_snapshot_reflects_model_switch() {
         after.context_window, 1_000_000,
         "catalog family table wins over provider window"
     );
+    assert_eq!(
+        after.context_budget_tokens, 320_000,
+        "a 1M window caps the budget at the fixed compaction ceiling"
+    );
+    runner.set_compaction_suppression(CompactionSuppression::Sticky);
+    let sticky = runner.status_snapshot();
+    let caps = resolve_capabilities(
+        "glm-5.2",
+        ModelCapabilities::default(),
+        runner
+            .catalog_resolver
+            .as_deref()
+            .and_then(|r| r.catalog_context_window("glm-5.2")),
+    );
+    assert_eq!(
+        sticky.context_budget_tokens,
+        pre_flight_threshold(1_000_000, caps.max_output_tokens),
+        "suppressed auto-compaction reports the pre-flight threshold"
+    );
+    assert!(!sticky.auto_compact_enabled);
 }
 
 /// active_effort starts None (follow the resolution chain) and set_effort
@@ -765,7 +957,7 @@ fn test_seed_compaction_keeps_footprint() {
     }
     let logged = vec![logged_turn(session, 9_000, 400, 7_200, true), pass];
     let mut acc = UsageAccumulator::default();
-    acc.seed_from_events(&logged);
+    acc.seed_from_events(&logged, 0);
     assert_eq!(
         acc.cumulative().input_tokens,
         9_900,
@@ -820,7 +1012,10 @@ async fn test_seed_skips_compaction_usage() {
 async fn test_seed_restores_cached_prefix() {
     let session = SessionId::new();
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
-    let turn = logged_turn(session, 9_000, 400, 7_200, true);
+    let mut turn = logged_turn(session, 9_000, 400, 7_200, true);
+    // An old stamp catches a seed that freezes today's date line before the
+    // session epoch is restored.
+    turn.ts = 1_577_836_800_000;
     let epoch = turn.ts;
     store.append(turn).await.expect("the log accepts a turn");
     store

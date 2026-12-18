@@ -66,7 +66,14 @@ impl ContextBuilder {
             .and_then(|guard| {
                 guard.as_ref().map(|m| {
                     let tools = m.section(SectionKind::Tools).map(|s| s.tokens).unwrap_or(0);
-                    m.system_prompt_tokens.saturating_add(tools)
+                    // Configured instructions are appended after assembly and
+                    // were not part of this budget before the measurement
+                    // charged them; excluding them keeps model-visible
+                    // tool-result bytes unchanged.
+                    let configured = self.static_instructions.tokens(&self.tokenizer);
+                    m.system_prompt_tokens
+                        .saturating_sub(configured)
+                        .saturating_add(tools)
                 })
             })
             .unwrap_or(0);

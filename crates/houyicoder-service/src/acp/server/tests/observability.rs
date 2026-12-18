@@ -6,11 +6,9 @@ use houyicoder_protocol::frontend::session_update::PlanEntryStatus;
 use houyicoder_protocol::llm::UsageProvenance;
 
 /// A finished turn emits a usage update whose used and size fields match the
-/// runner's own occupancy and window, so the client's context meter reports
-/// what the next request is assembled from rather than the provider's billing
-/// input. The provider reports a billing input far above the assembled
-/// estimate, so reading cumulative tokens instead of occupancy would report
-/// that large number and diverge from the snapshot.
+/// runner's own occupancy and window. Once a turn reports its input and output
+/// tokens, that provider measurement is the occupancy figure and the update
+/// carries it unchanged, so the client meter and the snapshot cannot diverge.
 #[tokio::test]
 async fn test_turn_emits_usage_update() {
     let session = SessionId::new();
@@ -48,11 +46,11 @@ async fn test_turn_emits_usage_update() {
                 let snapshot = runner.status_snapshot();
                 assert!(
                     used > 0,
-                    "a turn assembles context, so occupancy is nonzero: {update}"
+                    "a turn reports usage, so occupancy is nonzero: {update}"
                 );
                 assert!(
-                    used < u64::from(billing_input),
-                    "used is occupancy, not the provider billing input: {update}"
+                    used >= u64::from(billing_input),
+                    "used floors the assembled estimate to the reported turn: {update}"
                 );
                 assert_eq!(
                     used,

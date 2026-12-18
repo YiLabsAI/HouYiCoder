@@ -58,6 +58,8 @@ impl Runner {
         // apply path overwrites this with each pick's real intent.
         let initial_model = config.model.clone();
         let memory = MemoryRuntime::new(store.clone());
+        let context_builder = ContextBuilder::new();
+        context_builder.set_static_instructions(config.instructions.clone());
         let runner = Self {
             store,
             provider,
@@ -72,7 +74,7 @@ impl Runner {
                 speed: SpeedMode::Standard,
             })),
             catalog_resolver: None,
-            context_builder: ContextBuilder::new(),
+            context_builder,
             events: AgentEventHandlers::default(),
             inbox: Mutex::new(None),
             startup_warnings: Mutex::new(Vec::new()),

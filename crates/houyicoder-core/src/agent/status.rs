@@ -1,45 +1,38 @@
 //! agent::status — the read-only snapshot a host reads to render the
-//! session-health commands (/context, /status, /sandbox). The host asks the
-//! runner for what only the engine knows (breaker state + cumulative usage +
-//! context window); it overlays the mode and session id it owns itself. This
-//! keeps the dependency direction honest: Presentation -> core -> resilience,
-//! the host never reaches past the engine into the resilience layer to read
-//! breaker state directly.
+//! session-health commands (/context, /status, /sandbox), plus the cumulative
+//! usage accumulator and the context occupancy figure it reports. The host
+//! composes only the mode and session id around the snapshot; everything the
+//! engine owns stays here, and the host never names a resilience type.
 //!
 //! The snapshot is cheap to build: one breaker lock, one accumulator lock,
-//! one measurement lock, one provider capability call. No await, no channel.
-//! The host may call it on every command dispatch without throttling.
+//! one provider capability call. No await, no channel.
 
+mod accumulator;
 pub(crate) mod obs_wire;
+mod occupancy;
 pub(crate) mod redundancy;
 mod seed;
 
+pub(crate) use accumulator::SharedUsage;
+pub use accumulator::UsageAccumulator;
+#[cfg(test)]
+pub(crate) use occupancy::OccupancyState;
+
 use std::sync::{Arc, Mutex};
 
-use houyicoder_protocol::llm::{Usage, UsageProvenance};
-use houyicoder_resilience::BreakerState;
+use houyicoder_protocol::frontend::status::OccupancySource;
+use houyicoder_protocol::llm::Usage;
 
-use crate::agent::ContextMeasurement;
-use crate::agent::RunError;
 use crate::agent::Runner;
 use crate::agent::append::new_event;
 use crate::agent::hook::registry::HookEntry;
 use crate::agent::memory::MemoryGateState;
-use crate::agent::model_window::resolve_capabilities;
-use crate::agent::turn::outcome_counts::ToolOutcomeCounts;
-use crate::observability::MetricsView;
-use crate::observability::ModelUsage;
 use crate::observability::evolution::RedundantCall;
 use crate::snapshot::SnapshotStore;
 use crate::snapshot::UndoOutcome;
 use crate::snapshot::UndoStack;
-use houyicoder_api::session::TrajectoryPages;
-use houyicoder_api::session::TrajectoryPosition;
-use houyicoder_api::session::last_clear_index;
-use houyicoder_api::session::{is_compaction_usage, recorded_turn_usage};
 use houyicoder_api::skill::SkillSnapshot;
-use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
-use seed::SeedState;
+use houyicoder_context::{SessionEvent, SessionId};
 use std::mem::take;
 use std::time::Duration;
 use tokio::task::spawn_blocking;
@@ -75,12 +68,11 @@ pub struct StatusSnapshot {
     pub cumulative_usage: Usage,
     /// The input_tokens of the last recorded call: the provider's own count
     /// for it, whether this runner made that call or a reopen read it from the
-    /// log. Kept as the billing fact; occupancy is not derived from it.
+    /// log. Kept as the billing fact, separate from the occupancy figure.
     pub last_input_tokens: u32,
-    /// The token count of the latest assembled context, from the same
-    /// measurement the context pane renders. None until a turn has assembled
-    /// one. This is the occupancy figure: the provider's reported input is a
-    /// billing fact and must not stand in for what the request is made of.
+    /// The current context occupancy figure: the last provider-reported input
+    /// plus output, or the assembled request estimate when no report is
+    /// current. None until the session has a figure.
     pub context_used_tokens: Option<u32>,
     /// The resolved context window for the active model — the value
     /// resolve_capabilities returns (a learned enforced limit, the catalog,
@@ -88,6 +80,12 @@ pub struct StatusSnapshot {
     /// last_input / window (XX%) without importing provider types. Reads
     /// the live active_model so a /model switch appears immediately.
     pub context_window: u32,
+    /// The token count at which compaction fires for the active model.
+    pub context_budget_tokens: u32,
+    /// Whether the occupancy figure is measured or estimated.
+    pub context_source: Option<OccupancySource>,
+    /// Whether automatic compaction is currently enabled for the session.
+    pub auto_compact_enabled: bool,
     /// Total tool calls the model asked for. Each one is either an execution
     /// (success or error), a refusal, or a call answered without running.
     /// Shows how chatty the agent is.
@@ -102,316 +100,7 @@ pub struct StatusSnapshot {
     pub tool_refused: u32,
 }
 
-/// Cumulative token usage across turns, shared between the drive loop (writer)
-/// and a status snapshot (reader) via an Arc<Mutex>. Tracks the running sum
-/// and the last response's input_tokens so /context can show both the
-/// cumulative tally and the current window footprint in one read.
-#[derive(Debug)]
-pub struct UsageAccumulator {
-    cumulative: Usage,
-    last_input_tokens: u32,
-    /// Total tool calls the model asked for this session: executions,
-    /// refusals, and calls answered without running. Counted in
-    /// resolve_turn after each batch; presented in /context so the user sees
-    /// how chatty the agent is.
-    tool_calls: u32,
-    /// Tool executions that returned a value (not an {"error": ..} payload).
-    tool_success: u32,
-    /// Tool executions that errored (the drive loop wraps ToolError into an
-    /// {"error": ..} payload so the model sees it; counted here for /context).
-    tool_errors: u32,
-    /// Tool calls refused before they ran, by the user or a hook.
-    tool_refused: u32,
-}
-
-impl UsageAccumulator {
-    /// Fold one response's usage into the cumulative tally and remember its
-    /// input_tokens as the current window footprint. Called by the drive loop
-    /// after each model call.
-    pub fn record(&mut self, turn: &Usage) {
-        self.cumulative.input_tokens += turn.input_tokens;
-        self.cumulative.output_tokens += turn.output_tokens;
-        self.cumulative.total_tokens += turn.total_tokens;
-        self.cumulative.non_cached_input_tokens += turn.non_cached_input_tokens;
-        self.cumulative.cache_read_input_tokens += turn.cache_read_input_tokens;
-        self.cumulative.cache_write_input_tokens += turn.cache_write_input_tokens;
-        self.cumulative.reasoning_tokens += turn.reasoning_tokens;
-        self.last_input_tokens = turn.input_tokens;
-        // The cumulative account is complete only when every folded turn was:
-        // an unreported part hides inside a total that otherwise reads as
-        // reported. The all-reported seed makes the first turn decide.
-        self.cumulative.provenance = self.cumulative.provenance.merge(turn.provenance);
-    }
-
-    /// Continue the tally from the turns a session's log already holds, so a
-    /// runner that reopened the session reports that session's totals rather
-    /// than only the turns since it reopened. The cumulative figures and the
-    /// last reported input are seeded, with each turn's completeness folded
-    /// the same way record folds a live one.
-    ///
-    /// The tool counters are not seeded. The log's result payloads are
-    /// classified by the session reader's rule and the live loop's by the
-    /// observability layer's, so a seeded count would answer the same
-    /// question with a second rule and drift from the live one. They stay
-    /// per-run; the usage figures above are per-session.
-    pub fn seed_from_events(&mut self, events: &[SessionLogEntry]) {
-        for entry in events {
-            let Some((_, turn)) = recorded_turn_usage(&entry.event) else {
-                continue;
-            };
-            self.cumulative = self.cumulative.saturating_add(&turn);
-            if !is_compaction_usage(&entry.event) {
-                self.last_input_tokens = turn.input_tokens;
-            }
-        }
-    }
-
-    /// Fold one tool execution's outcome into the session tally. ok = the
-    /// tool returned a value (not an {"error": ..} payload). Called by
-    /// resolve_turn after each tool runs.
-    pub fn record_tool(&mut self, ok: bool) {
-        self.tool_calls += 1;
-        if ok {
-            self.tool_success += 1;
-        } else {
-            self.tool_errors += 1;
-        }
-    }
-
-    /// Fold a batch of tool outcomes into the session tally at once. Used by
-    /// resolve_turn which counts the outcomes across a partition batch then
-    /// records under a single lock (the loop holds an await, so the lock
-    /// cannot span it). The named counts travel together so a field cannot
-    /// be handed to the wrong slot.
-    pub(crate) fn record_tool_batch(&mut self, counts: &ToolOutcomeCounts) {
-        self.tool_calls += counts.calls;
-        self.tool_success += counts.ok;
-        self.tool_errors += counts.err;
-        self.tool_refused += counts.refused;
-    }
-
-    /// The cumulative tool tallies, read as one value so a snapshot cannot
-    /// mix figures from two different lock scopes.
-    pub(crate) fn tool_counts(&self) -> ToolOutcomeCounts {
-        ToolOutcomeCounts {
-            calls: self.tool_calls,
-            ok: self.tool_success,
-            err: self.tool_errors,
-            refused: self.tool_refused,
-        }
-    }
-
-    /// The cumulative tally across all recorded turns.
-    pub fn cumulative(&self) -> Usage {
-        self.cumulative.clone()
-    }
-
-    /// The last response's input_tokens: the provider's own count for the last
-    /// call. This is a billing fact, not the occupancy figure — the status bar
-    /// and the context pane both read the assembled-context measurement
-    /// instead. The observability log's context_pct tracks this provider count
-    /// per turn, so the two legitimately differ and neither should be made to
-    /// follow the other.
-    pub fn last_input_tokens(&self) -> u32 {
-        self.last_input_tokens
-    }
-
-    /// Total tool executions this session.
-    pub fn tool_calls(&self) -> u32 {
-        self.tool_calls
-    }
-
-    /// Tool executions that returned a value (not an error payload).
-    pub fn tool_success(&self) -> u32 {
-        self.tool_success
-    }
-
-    /// Tool executions that errored.
-    pub fn tool_errors(&self) -> u32 {
-        self.tool_errors
-    }
-
-    /// Tool calls refused before they ran, by the user or a hook.
-    pub fn tool_refused(&self) -> u32 {
-        self.tool_refused
-    }
-
-    /// Reset the tally (a new session / clear). The host calls this when the
-    /// user starts a fresh session so the cumulative figure reflects only the
-    /// current session, not the runner's whole lifetime.
-    pub fn reset(&mut self) {
-        *self = UsageAccumulator::default();
-    }
-}
-
-impl Default for UsageAccumulator {
-    fn default() -> Self {
-        Self {
-            // Seed the provenance fold with the AND identity: a sum of zero
-            // measured turns is complete, so the first recorded turn decides
-            // whether the tally stays reported or turns unreported.
-            cumulative: Usage {
-                provenance: UsageProvenance::ALL_REPORTED,
-                ..Usage::default()
-            },
-            last_input_tokens: 0,
-            tool_calls: 0,
-            tool_success: 0,
-            tool_errors: 0,
-            tool_refused: 0,
-        }
-    }
-}
-
-/// A shared accumulator the runner hands to spawned run tasks (writer) and
-/// reads from status_snapshot (reader).
-pub(crate) type SharedUsage = Arc<Mutex<UsageAccumulator>>;
-
 impl Runner {
-    /// Seed the usage tallies, the cached-prefix state, and the prompt epoch
-    /// from the session's durable log. One pass: a reopened session must report
-    /// the same figures and send the same prefix bytes its previous process
-    /// did.
-    pub fn seed_session_from_log(&self, session: SessionId) {
-        let store = self.store.clone();
-        let pages = TrajectoryPages::new(store.as_ref(), session, TrajectoryPosition::start());
-        let mut state = SeedState::default();
-        for page in pages {
-            let page = match page {
-                Ok(page) => page,
-                Err(e) => {
-                    tracing::warn!("session seed read of {session} stopped: {e}");
-                    break;
-                }
-            };
-            self.seed_usage_page(&page.events);
-            if let Some(index) = last_clear_index(&page.events) {
-                state.epoch_ts = Some(page.events[index].ts);
-            }
-            for entry in &page.events {
-                state.fold(entry, &self.cached_prefix, &self.cache_break_baseline);
-            }
-        }
-        if let Some(ts) = state.finish() {
-            self.context_builder.set_epoch_start_ms(ts);
-        }
-    }
-
-    /// Fold one page of a session's log into both tallies. Each accumulator is
-    /// read under its own lock scope, never nested inside the other: the two
-    /// are independent, and a reader of either holds only its own.
-    fn seed_usage_page(&self, events: &[SessionLogEntry]) {
-        match self.usage.lock() {
-            Ok(mut g) => g.seed_from_events(events),
-            // A poisoned lock means a panic in a writer; the tally stays at
-            // zero, which is what a session with no readable turns reports.
-            Err(_) => {
-                tracing::warn!("usage accumulator lock poisoned; session totals start at zero")
-            }
-        }
-        match self.observability.lock() {
-            Ok(mut g) => g.seed_usage_from_events(events),
-            Err(_) => {
-                tracing::warn!("observability log lock poisoned; per-model totals start at zero")
-            }
-        }
-    }
-
-    /// A cheap point-in-time snapshot of the runner's live state for the host
-    /// to render. Reads the breaker (when attached) and the shared usage
-    /// accumulator; no await, no channel, safe to call on every dispatch.
-    pub fn status_snapshot(&self) -> StatusSnapshot {
-        let (breaker_state, breaker_reason, breaker_cool_down) = match &self.breaker {
-            Some(b) => {
-                // One atomic read: three separate calls could combine a fresh
-                // state with a stale cause or a stale cool-down.
-                let snapshot = b.snapshot();
-                let state = breaker_label(snapshot.state);
-                let reason = snapshot.trip_reason.map(|r| format!("{r}"));
-                (Some(state), reason, snapshot.cool_down_remaining)
-            }
-            None => (None, None, None),
-        };
-        let (cumulative_usage, last_input_tokens, tools) = match self.usage.lock() {
-            Ok(g) => (g.cumulative(), g.last_input_tokens(), g.tool_counts()),
-            // A poisoned lock means a panic during a run; report zeros rather
-            // than propagate a second panic into the render path.
-            Err(_) => (
-                Usage::default(),
-                0,
-                ToolOutcomeCounts {
-                    calls: 0,
-                    ok: 0,
-                    err: 0,
-                    refused: 0,
-                },
-            ),
-        };
-        // Read the live model id + the window it resolves to, not the static
-        // config/provider-caps values. A /model switch swaps active_model
-        // (RwLock) and the next request resolves the new window; status must
-        // reflect both so a post-switch /status does not show stale fields.
-        let model = self.active_model();
-        let resolved_caps = resolve_capabilities(
-            &model,
-            self.provider.capabilities(),
-            self.catalog_resolver
-                .as_deref()
-                .and_then(|r| r.catalog_context_window(&model)),
-        );
-        StatusSnapshot {
-            model,
-            breaker_state,
-            breaker_reason,
-            breaker_cool_down,
-            cumulative_usage,
-            last_input_tokens,
-            context_used_tokens: self.last_measurement().map(|m| m.token_count()),
-            context_window: resolved_caps.context_window,
-            tool_calls: tools.calls,
-            tool_success: tools.ok,
-            tool_errors: tools.err,
-            tool_refused: tools.refused,
-        }
-    }
-
-    /// Per-model token breakdown for the Usage sub-tab's "Usage by model"
-    /// section. Sorted by input+output descending so the heaviest model
-    /// leads. Returns an empty vec when the observability log is empty or the
-    /// lock is poisoned; the render path then degrades to the flat cumulative
-    /// tally. The server trims this to the protocol view (no USD, no capability
-    /// fields) before sending.
-    pub fn by_model_usage(&self) -> Vec<(String, ModelUsage)> {
-        let Ok(ol) = self.observability.lock() else {
-            return Vec::new();
-        };
-        let mut entries: Vec<(String, ModelUsage)> = ol.cost().by_model.into_iter().collect();
-        entries.sort_by(|a, b| {
-            (b.1.input_tokens + b.1.output_tokens).cmp(&(a.1.input_tokens + a.1.output_tokens))
-        });
-        entries
-    }
-
-    /// Reset the cumulative usage tally and the per-model table together. The
-    /// host calls this on /clear so the figures reflect the new session only:
-    /// the two are read side by side in one panel, so clearing one and not the
-    /// other would leave that panel covering two spans.
-    pub fn reset_usage(&self) {
-        if let Ok(mut g) = self.usage.lock() {
-            g.reset();
-        }
-        if let Ok(mut g) = self.observability.lock() {
-            g.reset_usage();
-        }
-    }
-
-    /// Drop the cached context measurement, so the occupancy a surface reports
-    /// after a clear is absent rather than the size of a context that no longer
-    /// exists. The next turn assembles one.
-    pub fn reset_measurement(&self) {
-        self.context_builder.clear_measurement();
-    }
-
     /// Drain the queued startup warnings (bad settings fields, network-policy
     /// typos) so the host can push them as initial transcript system lines at
     /// pair time. Synchronous + before the run loop, so the warnings land
@@ -573,34 +262,6 @@ impl Runner {
         self.cached_prefix.set_folding_enabled(enabled);
     }
 
-    /// The measurement of the most recent turn. None before this process has
-    /// run one. Carries the sections, which is what the reported occupancy
-    /// reads; the /context pane measures the session instead.
-    pub fn last_measurement(&self) -> Option<ContextMeasurement> {
-        self.context_builder.last_measurement()
-    }
-
-    /// Measure the session as the store holds it: the system prompt, the
-    /// declared tools, the announced skills, the conversation selected through
-    /// the session's latest checkpoint manifest, and what its tools and
-    /// children cost. The /context view reads this, so a resumed session
-    /// reports its history before a new message is sent and a live one reports
-    /// the turns it has run.
-    pub async fn session_measurement(
-        &self,
-        session: SessionId,
-    ) -> Result<ContextMeasurement, RunError> {
-        let view = self.store.current_view(session).await?;
-        let parts = self.assembly_parts();
-        let assembled = self.context_builder.measure(
-            &view.events,
-            view.manifest.as_ref(),
-            Some(self.store.backend()),
-            &parts.input(),
-        );
-        Ok(assembled.measurement)
-    }
-
     /// Install recovery state for destructive operations.
     /// The composition root calls this after constructing the runner, passing
     /// the same Arc handles it gave the BashTool so push (BashTool) and pop
@@ -700,17 +361,6 @@ impl Runner {
             .and_then(|s| s.lock().ok())
             .map(|s| s.len())
             .unwrap_or(0)
-    }
-}
-
-/// Map a breaker state to a render label. Kept here (in core) so the host
-/// receives a string and never names the resilience enum — the layering stays
-/// Presentation -> core -> resilience.
-fn breaker_label(state: BreakerState) -> &'static str {
-    match state {
-        BreakerState::Closed => "Closed",
-        BreakerState::Open => "Open",
-        BreakerState::HalfOpen => "HalfOpen",
     }
 }
 

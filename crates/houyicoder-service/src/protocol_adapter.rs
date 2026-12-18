@@ -193,6 +193,9 @@ pub(crate) fn map_status_snapshot(s: &StatusSnapshot) -> ProtocolStatusSnapshot 
         last_input_tokens: s.last_input_tokens,
         context_used_tokens: s.context_used_tokens,
         context_window: s.context_window,
+        context_budget_tokens: s.context_budget_tokens,
+        context_source: s.context_source,
+        auto_compact_enabled: s.auto_compact_enabled,
         tool_calls: s.tool_calls,
         tool_success: s.tool_success,
         tool_errors: s.tool_errors,
@@ -307,6 +310,8 @@ pub(crate) fn map_context_breakdown(
         model: bd.model.clone(),
         total_tokens: bd.total_tokens,
         context_window: bd.context_window,
+        occupancy_source: bd.occupancy_source,
+        auto_compact_budget_tokens: bd.auto_compact_budget_tokens,
         categories: bd
             .categories
             .iter()

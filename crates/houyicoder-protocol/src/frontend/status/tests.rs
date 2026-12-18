@@ -50,6 +50,38 @@ fn test_refusal_count_backward_compatible() {
     assert_eq!(round_trip.tool_refused, 1);
 }
 
+/// A snapshot from a server that predates compaction headroom still decodes:
+/// the absent budget reads as zero, the absent source as none, and automatic
+/// compaction as disabled. A payload with no source also omits the key.
+#[test]
+fn test_occupancy_fields_backward_compatible() {
+    let mut payload = serde_json::to_value(StatusSnapshot {
+        context_used_tokens: Some(1_200),
+        context_budget_tokens: 320_000,
+        context_source: Some(OccupancySource::Measured),
+        auto_compact_enabled: true,
+        ..Default::default()
+    })
+    .expect("encode");
+    let object = payload
+        .as_object_mut()
+        .expect("a status payload is an object");
+    for key in ["contextBudgetTokens", "contextSource", "autoCompactEnabled"] {
+        object.remove(key);
+    }
+    let legacy: StatusSnapshot = serde_json::from_value(payload).expect("a legacy status payload");
+    assert_eq!(legacy.context_budget_tokens, 0, "no budget means zero");
+    assert_eq!(legacy.context_source, None, "no source means none");
+    assert!(!legacy.auto_compact_enabled, "no flag means disabled");
+    assert_eq!(legacy.context_used_tokens, Some(1_200));
+
+    let encoded = serde_json::to_value(StatusSnapshot::default()).expect("encode");
+    assert!(
+        encoded.get("contextSource").is_none(),
+        "an absent source omits the key"
+    );
+}
+
 /// The sandbox label travels only when a server knows one, and a payload
 /// from an older server still decodes with no label supplied.
 #[test]

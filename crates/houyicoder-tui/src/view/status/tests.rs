@@ -277,21 +277,35 @@ fn test_task_count_survives_narrow() {
 
 #[test]
 fn test_gauge_label_hint() {
-    // Below 90%: plain "context used", no /compact hint.
-    assert!(
-        context_gauge_label(50.0).contains("context used"),
-        "no hint below 90: {}",
-        context_gauge_label(50.0)
-    );
-    assert!(
-        !context_gauge_label(50.0).contains("/compact"),
-        "no /compact hint below 90"
-    );
-    // At/above 90% (red zone): the /compact hint appears so the action is
-    // one glance away.
-    let high = context_gauge_label(92.0);
-    assert!(high.contains("/compact"), "hint appears at 90+: {high}");
-    assert!(high.contains("92"), "percent shown: {high}");
+    let snap = |used: Option<u32>, budget: u32, window: u32, auto: bool| StatusSnapshot {
+        context_used_tokens: used,
+        context_window: window,
+        context_budget_tokens: budget,
+        auto_compact_enabled: auto,
+        ..StatusSnapshot::default()
+    };
+    // Comfortable headroom: plain context-left wording, no /compact hint.
+    let calm = context_gauge(&snap(Some(80_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(calm.0.contains("until compact"), "{}", calm.0);
+    assert!(!calm.0.contains("/compact"), "{}", calm.0);
+    // 260k of 320k leaves 19% until compact: yellow band.
+    let warn = context_gauge(&snap(Some(260_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(warn.0.contains("19% until compact"), "{}", warn.0);
+    assert_eq!(warn.1.fg, Some(Color::Yellow));
+    // 295k of 320k leaves 8% until compact: red band with /compact hint.
+    let hot = context_gauge(&snap(Some(295_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(hot.0.contains("8% left"), "{}", hot.0);
+    assert!(hot.0.contains("/compact"), "{}", hot.0);
+    assert_eq!(hot.1.fg, Some(Color::Red));
+    // With auto-compaction disabled the wording names what remains.
+    let manual =
+        context_gauge(&snap(Some(260_000), 320_000, 1_000_000, false)).expect("gauge label");
+    assert!(manual.0.contains("19% context left"), "{}", manual.0);
+    // No figure hides the gauge; a zero budget falls back to the window.
+    assert!(context_gauge(&snap(None, 320_000, 1_000_000, true)).is_none());
+    let fallback =
+        context_gauge(&snap(Some(500_000), 0, 1_000_000, true)).expect("window fallback");
+    assert!(fallback.0.contains("50%"), "{}", fallback.0);
 }
 
 #[test]
@@ -425,9 +439,9 @@ fn test_bar_gauge_needs_measurement() {
         let mut term = Terminal::new(backend).unwrap();
         for (used, expected) in [
             (None, None),
-            (Some(0), Some("0% context used")),
-            (Some(16000), Some("8% context used")),
-            (Some(180000), Some("90% used · /compact")),
+            (Some(0), Some("100% context left")),
+            (Some(16000), Some("92% context left")),
+            (Some(180000), Some("10% left · /compact")),
             (None, None),
         ] {
             app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {

@@ -20,6 +20,7 @@ pub(crate) mod cache_liveness;
 pub(crate) mod cas_views;
 pub(crate) mod conversation;
 pub(crate) mod fold;
+mod instructions;
 pub(crate) mod measurement;
 pub(crate) mod prompt;
 pub(crate) mod recall;
@@ -48,6 +49,7 @@ use crate::agent::skill::listing::listing_entry;
 use houyicoder_api::skill::SkillSnapshot;
 use houyicoder_context::{CheckpointManifest, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::{AssistantToolCall, InputItem};
+use instructions::StaticInstructions;
 use prompt::cache::PromptHash;
 use prompt::{FrozenPrompt, SystemPrompt};
 
@@ -275,6 +277,9 @@ pub struct ContextBuilder {
     /// model switch so the per-turn tool-result budget tracks the window rather
     /// than a fixed constant. Zero means unset; the budget then keeps its cap.
     model_window: AtomicU32,
+    /// Configured static instructions appended after assembly. Charged to the
+    /// system prompt section so the measured request matches the sent bytes.
+    static_instructions: StaticInstructions,
 }
 
 impl ContextBuilder {
@@ -293,7 +298,13 @@ impl ContextBuilder {
             assembly_seq: AtomicU64::new(0),
             epoch_start_ms: AtomicU64::new(0),
             model_window: AtomicU32::new(0),
+            static_instructions: StaticInstructions::new(),
         }
+    }
+
+    /// Install the static instructions the request appends after assembly.
+    pub(crate) fn set_static_instructions(&self, instructions: String) {
+        self.static_instructions.set(instructions);
     }
 
     /// Install the delegatable agent definitions. Set once at the composition
@@ -465,7 +476,10 @@ impl ContextBuilder {
             input.mcp_instructions,
             &freeze,
         );
-        let prompt_tokens = self.tokenizer.count(&prompt.text);
+        let prompt_tokens = self
+            .tokenizer
+            .count(&prompt.text)
+            .saturating_add(self.static_instructions.tokens(&self.tokenizer));
         let (memory_files, memory_tokens, recall_tokens) = self.memory_breakdown(&prompt, filtered);
 
         let skills = self.skill_cost(filtered, input.announced_skills, input.discovered_skills);
@@ -657,10 +671,9 @@ impl ContextBuilder {
     }
 
     /// The measurement of the most recent turn. None before the first turn.
-    /// Not the exact provider request — call.rs appends configured
-    /// instructions to the system prompt after assembly. The /context pane
-    /// measures the session itself rather than reading this, since the pane
-    /// reports the conversation cost a turn does not carry.
+    /// Includes the configured instructions the request appends after
+    /// assembly. The retention budget and the /context pane use it, while the
+    /// occupancy figure comes from the usage accumulator.
     pub fn last_measurement(&self) -> Option<ContextMeasurement> {
         self.last_measurement.lock().ok().and_then(|g| g.clone())
     }

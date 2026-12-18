@@ -17,6 +17,7 @@ use houyicoder_protocol::frontend::context::{
     ContextSkillEntry as WireSkillEntry, DelegatedContext, ToolFootprint,
 };
 use houyicoder_protocol::frontend::context::{CategoryBreakdown, ContextBreakdown, GridCell};
+use houyicoder_protocol::frontend::status::OccupancySource;
 use ratatui::buffer::Buffer;
 
 fn working_app() -> App {
@@ -98,6 +99,8 @@ fn base_breakdown() -> ContextBreakdown {
         model: "test".into(),
         total_tokens: 100_000,
         context_window: 200_000,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 0,
         categories: vec![CategoryBreakdown {
             label: "System prompt".into(),
             color_hint: 244,
@@ -238,6 +241,31 @@ fn test_legend_renders_model_line() {
     );
 }
 
+/// The summary line names where the occupancy came from and, when automatic
+/// compaction runs, the budget it fires at.
+#[test]
+fn test_legend_annotates_source() {
+    let mut bd = base_breakdown();
+    bd.occupancy_source = Some(OccupancySource::Measured);
+    bd.auto_compact_budget_tokens = 320_000;
+    let text = rows_text(bd);
+    assert!(
+        text.contains("measured") && text.contains("auto-compact at 320k"),
+        "measured source and budget missing:\n{text}"
+    );
+    let mut estimated = base_breakdown();
+    estimated.occupancy_source = Some(OccupancySource::Estimated);
+    let text = rows_text(estimated);
+    assert!(
+        text.contains("estimated"),
+        "estimated source missing:\n{text}"
+    );
+    assert!(
+        !text.contains("auto-compact"),
+        "no budget annotation when compaction is disabled:\n{text}"
+    );
+}
+
 /// A non-free category row: the base fixture has "System prompt" but no
 /// test asserted its render — only Free space (at the PTY layer) covered
 /// the category-row mechanism. This pins the non-free label + token line.
@@ -263,6 +291,8 @@ fn test_legend_renders_reserved_row() {
         model: "test".into(),
         total_tokens: 100_000,
         context_window: 200_000,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 0,
         categories: vec![CategoryBreakdown {
             label: "Output cap".into(),
             color_hint: 196,
@@ -365,6 +395,8 @@ fn full_context_breakdown() -> ContextBreakdown {
         model: "test".into(),
         total_tokens: 85_000,
         context_window: 100_000,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 0,
         categories: vec![
             CategoryBreakdown {
                 label: "System prompt".into(),

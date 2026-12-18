@@ -28,6 +28,7 @@ use crate::view::skill_origin::heading_text;
 use houyicoder_protocol::frontend::context::{
     ContextBreakdown, DelegatedContext, GridCell, build_grid,
 };
+use houyicoder_protocol::frontend::status::OccupancySource;
 use unicode_width::UnicodeWidthStr;
 
 /// Midpoint glyph threshold: a cell at least this full draws the filled ball.
@@ -234,6 +235,27 @@ fn grid_row_spans(
         .collect()
 }
 
+/// The occupancy source and compaction budget annotation appended to the
+/// summary line. Empty when the backend reported neither.
+fn occupancy_annotation(bd: &ContextBreakdown) -> String {
+    let mut tail = String::new();
+    if let Some(source) = bd.occupancy_source {
+        let label = match source {
+            OccupancySource::Measured => "measured",
+            OccupancySource::Estimated => "estimated",
+        };
+        tail.push_str(" \u{00b7} ");
+        tail.push_str(label);
+    }
+    if bd.auto_compact_budget_tokens > 0 {
+        tail.push_str(&format!(
+            " \u{00b7} auto-compact at {}",
+            format_tokens(u64::from(bd.auto_compact_budget_tokens))
+        ));
+    }
+    tail
+}
+
 /// The legend column as one span list per row: model plus total share, a
 /// blank, an italic header, one row per visible category (symbol colored, the
 /// rest dim), the free-space row, and the reserved rows when present.
@@ -253,11 +275,12 @@ fn legend_rows(bd: &ContextBreakdown, pct: f64) -> Vec<Vec<Span<'static>>> {
     let mut rows: Vec<Vec<Span>> = Vec::new();
     rows.push(vec![Span::styled(
         format!(
-            "{} \u{00b7} {}/{} tokens ({:.0}%)",
+            "{} \u{00b7} {}/{} tokens ({:.0}%){}",
             bd.model,
             format_tokens(u64::from(bd.total_tokens)),
             format_tokens(u64::from(bd.context_window)),
             pct,
+            occupancy_annotation(bd),
         ),
         dim,
     )]);
@@ -498,8 +521,12 @@ pub(crate) fn context_grid_text(view: &ContextView) -> String {
     };
     let mut s = String::from("\u{23BF} Context Usage\n");
     s.push_str(&format!(
-        "  {} \u{00b7} {}/{} tokens ({:.0}%)\n",
-        bd.model, bd.total_tokens, bd.context_window, pct,
+        "  {} \u{00b7} {}/{} tokens ({:.0}%){}\n",
+        bd.model,
+        bd.total_tokens,
+        bd.context_window,
+        pct,
+        occupancy_annotation(bd),
     ));
     s.push_str("  Estimated usage by category\n");
     for cat in &bd.categories {

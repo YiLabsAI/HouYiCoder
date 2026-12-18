@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::status::OccupancySource;
+
 /// One category footprint in the context view, wire form. color_hint is a
 /// palette index the renderer maps to a cell shade; is_deferred marks
 /// categories the loop pushes out of the active window, is_reserved marks
@@ -133,6 +135,12 @@ pub struct ContextBreakdown {
     pub total_tokens: u32,
     /// The provider-reported context window for the model.
     pub context_window: u32,
+    /// Whether the reported occupancy is measured or estimated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occupancy_source: Option<OccupancySource>,
+    /// The token count where automatic compaction fires, when enabled.
+    #[serde(default)]
+    pub auto_compact_budget_tokens: u32,
     /// Per-category token footprints.
     pub categories: Vec<CategoryBreakdown>,
     /// The proportional-area grid the renderer draws.
@@ -434,6 +442,8 @@ pub fn stub_breakdown() -> ContextBreakdown {
         model: "glm-5.2".into(),
         total_tokens: total,
         context_window: window,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 0,
         categories: cats,
         grid,
         cache_breakpoint: None,

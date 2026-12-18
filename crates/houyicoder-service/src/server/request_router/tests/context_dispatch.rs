@@ -139,6 +139,51 @@ async fn test_query_injects_compact_buffer() {
     );
 }
 
+/// The /context headline carries the same occupancy figure the status gauge
+/// reads, with the same source and compaction budget, so the two views agree.
+#[tokio::test]
+async fn test_query_matches_occupancy() {
+    let (runner, session) = stub_runner_with_checkpoint();
+    runner
+        .store()
+        .append(SessionLogEntry {
+            id: EventId::new(),
+            session,
+            ts: 1_000,
+            prev_hash: None,
+            event: SessionEvent::TurnUsage {
+                turn: 1,
+                call_in_turn: 1,
+                input_tokens: 9_000,
+                output_tokens: 400,
+                cache_read_input_tokens: 7_200,
+                cache_write_input_tokens: 0,
+                reasoning_tokens: 0,
+                model: "test".into(),
+                recovery: false,
+                effort: None,
+                input_reported: true,
+                cache_read_reported: true,
+                cache_write_reported: false,
+                cas_recorded: false,
+                compaction: false,
+            },
+        })
+        .await
+        .expect("the log accepts a turn");
+    runner.seed_session_from_log(session);
+    let snap = runner.status_snapshot();
+    let bd = context_breakdown(runner, session).await;
+    assert_eq!(
+        bd.total_tokens,
+        snap.context_used_tokens.expect("seeded occupancy"),
+        "the headline matches the gauge figure"
+    );
+    assert_eq!(bd.occupancy_source, snap.context_source);
+    assert_eq!(bd.auto_compact_budget_tokens, snap.context_budget_tokens);
+    assert_eq!(bd.context_window, snap.context_window);
+}
+
 /// A session whose history is loaded but whose turn ran in another process
 /// still reports that history: the measurement reads the store, so a resumed
 /// session's /context is not a prompt-only view.

@@ -29,6 +29,8 @@ fn breakdown(
         model: "test".into(),
         total_tokens: total,
         context_window: window,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 0,
         categories: Vec::new(),
         grid: Vec::new(),
         cache_breakpoint: None,

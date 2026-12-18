@@ -25,6 +25,16 @@ pub const SANDBOX_LABEL_NO_SANDBOX: &str = "off (no-sandbox)";
 /// Label for a frontend-local session with no host connection.
 pub const SANDBOX_LABEL_LOCAL: &str = "off (local)";
 
+/// Where the reported context occupancy came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OccupancySource {
+    /// Summed from the provider's reported input and output for the last turn.
+    Measured,
+    /// Estimated from the assembled request when no provider count is current.
+    Estimated,
+}
+
 /// A runner status snapshot, wire form. Owned + serde so it crosses any
 /// carrier. The TUI renders this directly; it never sees the engine
 /// StatusSnapshot or the resilience breaker type behind breaker_state.
@@ -47,17 +57,25 @@ pub struct StatusSnapshot {
     pub cumulative_usage: Usage,
     /// The input_tokens of the last recorded call: the provider's own count
     /// for it, whether this runner made that call or a reopen read it from the
-    /// log. A billing fact, not the occupancy figure.
+    /// log. A billing fact, separate from the occupancy figure.
     pub last_input_tokens: u32,
-    /// The token count of the latest assembled context, from the same
-    /// measurement the context pane renders. None until a turn has assembled
-    /// one — the pane previews what the first turn would cost instead of
-    /// showing nothing, and that preview is not this field. Occupancy renders
-    /// from here so the status bar and the context pane cannot disagree.
+    /// The current context occupancy figure: a provider-reported turn's input
+    /// plus output, or the assembled request estimate when no report is
+    /// current. None until the session has a figure. context_source names
+    /// which of the two it is, and the status bar gauge reads both fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_used_tokens: Option<u32>,
     /// The provider-reported context window, from ModelCapabilities.
     pub context_window: u32,
+    /// The token count at which the context budget triggers compaction.
+    #[serde(default)]
+    pub context_budget_tokens: u32,
+    /// Whether the occupancy figure is measured or estimated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_source: Option<OccupancySource>,
+    /// Whether automatic compaction is currently enabled for this session.
+    #[serde(default)]
+    pub auto_compact_enabled: bool,
     /// Total tool calls the model asked for across the session. Each one is
     /// either an execution (success or error), a refusal, or a call answered
     /// without running.

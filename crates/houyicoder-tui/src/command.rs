@@ -379,6 +379,9 @@ impl App {
         status.context_cache = None;
         if let Some(snapshot) = status.status_cache.as_mut() {
             snapshot.context_used_tokens = None;
+            snapshot.context_source = None;
+            snapshot.context_budget_tokens = 0;
+            snapshot.auto_compact_enabled = false;
         }
         // Reset the server's cumulative usage tally + audit trajectory so
         // /context reflects the new session only. Fire-and-forget: the host

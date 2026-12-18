@@ -19,7 +19,9 @@ use ratatui::{
 
 use houyicoder_platform::desktop::glyphs::{detect_glyph_set, detect_mode_marks};
 use houyicoder_protocol::frontend::permission::PermissionMode;
+use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::llm::count_visible;
+use unicode_width::UnicodeWidthStr;
 
 use crate::state::{App, Pane, Stage, ViewportMode};
 use crate::view::logo;
@@ -135,37 +137,29 @@ fn draw_agent_status_bar(f: &mut Frame, area: Rect, app: &App) {
         left.push(Span::styled(" · ", dim));
         left.push(Span::styled(hint, dim));
     }
-    let mut right: Option<Line<'static>> = None;
+    let mut right: Option<(String, Style)> = None;
     if let Some(snap) = app.status_snapshot() {
         if snap.breaker_state.as_deref() == Some("Open") {
             left.push(Span::styled(" · ", dim));
             left.push(Span::styled("breaker Open", Style::new().fg(Color::Red)));
         }
-        // Right-aligned context gauge: the assembled context, the same
-        // measurement the context pane renders, so the two cannot disagree.
-        // Hidden until a turn assembles one (a zero would read as an empty
-        // window); above 90% the label appends the /compact hint.
-        if snap.context_window > 0
-            && let Some(used) = snap.context_used_tokens
-        {
-            let pct = 100.0 * used as f64 / snap.context_window as f64;
-            right = Some(Line::from(Span::styled(
-                context_gauge_label(pct),
-                context_gauge_color(pct),
-            )));
-        }
+        // Right-aligned context gauge: one occupancy figure serves the gauge
+        // and the compaction gate. Hidden until a figure exists.
+        right = context_gauge(snap);
     }
     match right {
-        Some(right_line) => {
+        Some((label, style)) => {
             // Split the single status row: left fills, right holds the
-            // right-aligned gauge so the context read sits at the far edge.
+            // right-aligned gauge sized to its own label so a long label is
+            // never truncated to a fixed slot.
+            let right_w = UnicodeWidthStr::width(label.as_str()) as u16;
             let cells = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Min(1), Constraint::Length(20)])
+                .constraints([Constraint::Min(1), Constraint::Length(right_w)])
                 .split(area);
             f.render_widget(Paragraph::new(Line::from(left)), cells[0]);
             f.render_widget(
-                Paragraph::new(right_line).alignment(Alignment::Right),
+                Paragraph::new(Line::from(Span::styled(label, style))).alignment(Alignment::Right),
                 cells[1],
             );
         }
@@ -273,29 +267,39 @@ fn tasks_hint(app: &App) -> Option<String> {
     Some(format!("{label} \u{00b7} /tasks"))
 }
 
-/// Color the context gauge by load so a filling window reads at a glance:
-/// dim under 70%, yellow to 90%, red + bold above 90% (the danger zone where
-/// compaction or a shorter turn is imminent).
-fn context_gauge_color(pct: f64) -> Style {
-    if pct >= 90.0 {
-        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
-    } else if pct >= 70.0 {
+/// The context gauge label and style, from the occupancy figure and its
+/// compaction budget. The percentage is what remains until compaction fires,
+/// not what remains in the raw window. Yellow marks the last quarter, red
+/// marks the last tenth, and only the last tenth advertises /compact;
+/// steering users to it earlier would spend the prompt cache too soon.
+fn context_gauge(snap: &StatusSnapshot) -> Option<(String, Style)> {
+    let budget = if snap.context_budget_tokens > 0 {
+        snap.context_budget_tokens
+    } else {
+        snap.context_window
+    };
+    if budget == 0 {
+        return None;
+    }
+    let used = snap.context_used_tokens?;
+    let left_pct = ((1.0 - (used as f64 / budget as f64)).clamp(0.0, 1.0) * 100.0).round() as u32;
+    if left_pct <= 10 {
+        return Some((
+            format!(" {left_pct}% left · /compact "),
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+    }
+    let style = if left_pct <= 25 {
         Style::new().fg(Color::Yellow)
     } else {
         Style::new().fg(Color::DarkGray)
-    }
-}
-
-/// The context-gauge label. Below 90% it reads "X% context used"; at/above
-/// 90% (the red zone) it shortens to "X% used · /compact" so the action to
-/// free space is one glance away — the
-/// "Context low · Run /compact" hint, layered on houyi's existing color gauge.
-fn context_gauge_label(pct: f64) -> String {
-    if pct >= 90.0 {
-        format!(" {:.0}% used · /compact ", pct)
+    };
+    let suffix = if snap.auto_compact_enabled {
+        "until compact"
     } else {
-        format!(" {:.0}% context used ", pct)
-    }
+        "context left"
+    };
+    Some((format!(" {left_pct}% {suffix} "), style))
 }
 
 /// The mode label spans for the status bar. Manual uses a calm hollow ring in

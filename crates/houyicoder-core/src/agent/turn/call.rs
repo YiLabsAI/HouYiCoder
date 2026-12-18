@@ -10,9 +10,7 @@ use houyicoder_protocol::llm::{
 
 use crate::agent::compaction::SuppressionCause;
 use crate::agent::context::AssembledContext;
-use crate::agent::model_window::{
-    conservative_input_tokens, fill_omitted_usage, record_learned_context_window,
-};
+use crate::agent::model_window::{fill_omitted_usage, record_learned_context_window};
 use crate::agent::{RequestInferenceConfig, RunError, Runner, new_event, obs_wire};
 use houyicoder_api::agent_event::LivenessPhase;
 
@@ -185,6 +183,10 @@ impl Runner {
             // token_count() can't run after that. Fallback for
             // provider-omits-usage, passed to record_turn at turn end.
             let estimated_input_tokens = assembled.measurement.token_count();
+            // One figure serves the gauge and the compaction gate: the
+            // estimate is the floor of a live provider measurement until a
+            // compaction or clear replaces it.
+            let occupancy = self.adopt_estimated_context(estimated_input_tokens);
             // The two-tier output cap. A normal step asks for a working cap, not
             // the model's full ceiling, so the near-cap detector's threshold
             // stays within reach of a real reply. A step retried from a length
@@ -212,16 +214,10 @@ impl Runner {
                 // request body sends, so the room the gate reserves matches
                 // the room the request asks for.
                 let threshold = pre_flight_threshold(window, inference.max_output_tokens);
-                // Floor the estimate to the last observed input tokens so a
-                // tiktoken undercount on a non-native model cannot false-trip
-                // the gate. The max is the conservative floor.
-                let last_observed = self
-                    .observability
-                    .lock()
-                    .ok()
-                    .and_then(|ol| ol.last_turn_delta().map(|d| d.input));
-                let conservative_input_tokens =
-                    conservative_input_tokens(estimated_input_tokens, last_observed);
+                // The effective occupancy already floors the estimate to the
+                // last provider-reported turn, so a tiktoken undercount on a
+                // non-native model cannot false-trip the gate.
+                let conservative_input_tokens = occupancy.tokens;
                 // How many turns the run can still take; the economy gate below
                 // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);

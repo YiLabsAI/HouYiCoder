@@ -162,6 +162,8 @@ impl ContextMeasurement {
             model: model.to_string(),
             total_tokens: total,
             context_window,
+            occupancy_source: None,
+            auto_compact_budget_tokens: 0,
             categories,
             grid,
             cache_breakpoint: None,

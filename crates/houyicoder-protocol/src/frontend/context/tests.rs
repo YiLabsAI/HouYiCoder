@@ -67,6 +67,8 @@ fn fixture() -> ContextBreakdown {
         model: "test-model".into(),
         total_tokens: 12000,
         context_window: 200000,
+        occupancy_source: None,
+        auto_compact_budget_tokens: 0,
         categories,
         grid,
         cache_breakpoint: Some(2),
@@ -104,6 +106,20 @@ fn test_context_breakdown_round_trips() {
     let json = serde_json::to_string(&original).expect("serialize");
     let back: ContextBreakdown = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(back, original);
+}
+
+/// A breakdown from a server that predates occupancy fields still decodes:
+/// the source is absent and the automatic compaction budget reads zero.
+#[test]
+fn test_occupancy_fields_backward_compatible() {
+    let mut payload = serde_json::to_value(fixture()).expect("serialize");
+    let object = payload.as_object_mut().expect("breakdown object");
+    for key in ["occupancySource", "autoCompactBudgetTokens"] {
+        object.remove(key);
+    }
+    let legacy: ContextBreakdown = serde_json::from_value(payload).expect("deserialize");
+    assert_eq!(legacy.occupancy_source, None);
+    assert_eq!(legacy.auto_compact_budget_tokens, 0);
 }
 
 #[test]

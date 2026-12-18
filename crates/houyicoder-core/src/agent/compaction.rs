@@ -25,21 +25,20 @@ use std::time::{Duration, Instant};
 use tokio::select;
 use tokio::time::interval;
 
-use houyicoder_api::agent_event::{AgentEventHandlers, CompactingEvent, LivenessPhase};
-use houyicoder_context::{
-    CheckpointId, CheckpointManifest, ContextError, Disposition, EventId, SessionEvent, SessionId,
-    SessionLogEntry,
-};
-
 use crate::agent::backbone::{derive_backbone, merge_summary};
 use crate::agent::hook::{
     CompactTrigger, HookContext, HookEvent, HookPayload, HookVerdict, combine_verdicts,
 };
 use crate::agent::manifest::{
-    CompressPolicy, ManifestBuild, build_manifest_from, estimate_transcript_tokens,
+    CompressPolicy, ManifestBuild, SummarizerSpend, build_manifest_from, estimate_transcript_tokens,
 };
 use crate::agent::selection;
 use crate::agent::{RunError, Runner};
+use houyicoder_api::agent_event::{AgentEventHandlers, CompactingEvent, LivenessPhase};
+use houyicoder_context::{
+    CheckpointId, CheckpointManifest, ContextError, Disposition, EventId, SessionEvent, SessionId,
+    SessionLogEntry,
+};
 
 /// Consecutive transient failures become sticky to prevent retry churn.
 const MAX_CONSECUTIVE_TRANSIENT_FAILURES: u32 = 3;
@@ -243,6 +242,23 @@ impl Runner {
         }
     }
 
+    /// The summarize pass calls an endpoint outside the turn loop. Its spend
+    /// lands as a marked TurnUsage so the session account carries it while
+    /// per-turn figures can leave it out.
+    async fn record_compaction_spend(
+        &self,
+        session: SessionId,
+        spend: Option<&SummarizerSpend>,
+    ) -> Result<(), RunError> {
+        if let Some(spend) = spend {
+            self.append_compaction_usage(session, spend).await?;
+            if let Ok(mut acc) = self.usage.lock() {
+                acc.record_compaction(&spend.usage);
+            }
+        }
+        Ok(())
+    }
+
     /// Compact a session through the shared manual and automatic pipeline.
     pub(crate) async fn run_compaction(
         &self,
@@ -315,12 +331,8 @@ impl Runner {
                 elapsed_ms(compaction_started),
             )
             .await?;
-        // The summarize pass calls an endpoint outside the turn loop. Its
-        // spend lands as a marked TurnUsage so the session account carries
-        // it while per-turn figures can leave it out.
-        if let Some(spend) = summary_spend.as_ref() {
-            self.append_compaction_usage(session, spend).await?;
-        }
+        self.record_compaction_spend(session, summary_spend.as_ref())
+            .await?;
         self.set_compaction_suppression(CompactionSuppression::None);
         self.compaction_transient_failures
             .store(0, Ordering::Relaxed);
@@ -337,6 +349,12 @@ impl Runner {
             self.memory.recall_after_compaction(session).await?;
             self.inject_skill_listing_and_body(session).await?;
         }
+        // Re-measure the full context the next request will carry: system
+        // prompt, tools, configured instructions, and the compacted tail. The
+        // pre-compaction provider count is gone, so replace it with the
+        // estimate and let the next provider report raise it again.
+        self.adopt_post_compaction_occupancy(session, &manifest)
+            .await;
 
         let compression_ratio = if pre_compact_tokens > 0 {
             post_compact_tokens as f64 / pre_compact_tokens as f64

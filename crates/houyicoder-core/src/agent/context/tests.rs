@@ -1707,3 +1707,64 @@ fn test_message_tokens_cached() {
         "a new form is counted on its own"
     );
 }
+
+/// Configured instructions are appended after assembly, so their tokens are
+/// charged to the system prompt section without changing the assembled bytes.
+#[test]
+fn test_instructions_charge_prompt() {
+    let builder = ContextBuilder::new();
+    let before = builder.measure(&[], None, None, &AssemblyInput::default());
+    builder.set_static_instructions("always answer in one sentence".into());
+    let after = builder.measure(&[], None, None, &AssemblyInput::default());
+    assert!(
+        after.measurement.system_prompt_tokens > before.measurement.system_prompt_tokens,
+        "instructions add to the system prompt charge"
+    );
+    assert!(
+        after.measurement.retained_context_tokens() > before.measurement.retained_context_tokens(),
+        "the static overhead the seed path reads includes them"
+    );
+    assert_eq!(
+        before.system, after.system,
+        "the assembled system prompt bytes stay unchanged"
+    );
+    builder.set_static_instructions("short".into());
+    let shorter = builder.measure(&[], None, None, &AssemblyInput::default());
+    assert!(
+        shorter.measurement.system_prompt_tokens < after.measurement.system_prompt_tokens,
+        "changing the configured text drops the cached count"
+    );
+}
+
+/// Configured instructions leave the tool-result budget unchanged, so the
+/// model-visible tool-result bytes stay identical.
+#[test]
+fn test_instructions_leave_budget() {
+    struct BudgetSpy(Mutex<Option<u32>>);
+    impl RetentionPolicy for BudgetSpy {
+        fn decide(&self, _ctx: &RetentionContext<'_>) -> RetentionDecision {
+            RetentionDecision::Materialize
+        }
+        fn set_turn_budget(&self, tokens: u32) {
+            *self.0.lock().expect("budget spy lock") = Some(tokens);
+        }
+    }
+    let measure_budget = |instructions: &str| {
+        let builder = ContextBuilder::new();
+        let spy = Arc::new(BudgetSpy(Mutex::new(None)));
+        builder.set_retention_policy(spy.clone());
+        builder.set_model_window(1_000_000);
+        if !instructions.is_empty() {
+            builder.set_static_instructions(instructions.to_string());
+        }
+        let input = assembly_input(&[], None);
+        builder.build_for_turn(&[], None, None, &input, false);
+        builder.push_turn_budget();
+        spy.0.lock().expect("budget spy lock").expect("budget set")
+    };
+    assert_eq!(
+        measure_budget(""),
+        measure_budget("always answer in one sentence"),
+        "configured instructions do not change the tool-result budget"
+    );
+}
