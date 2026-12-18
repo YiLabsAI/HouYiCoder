@@ -100,6 +100,10 @@ impl App {
         let task = self.sessions.current.capabilities.tasks.get(id);
         match task {
             Some(task) if task.status == BackgroundTaskStatus::Foreground => {}
+            Some(task) if task.status.is_terminal() => {
+                self.system_line(format!("{}: already completed", id.label()));
+                return;
+            }
             Some(_) => {
                 self.system_line(format!("{}: already in the background", id.label()));
                 return;

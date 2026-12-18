@@ -683,11 +683,11 @@ pub enum ClientCommand {
     CancelChildTurn {
         child_sid: String,
     },
-    /// Kill every live background child at once (the 'K' two-press fleet
-    /// kill-all path). Each killed child's completion publishes and drops
+    /// Kill every live background child at once (the 'S' two-press fleet
+    /// stop-all path). Each stopped child's completion publishes and drops
     /// its strip row. Fire-and-forget; a no-op when no children are live.
     KillAllChildren,
-    /// Kill a single selected child (the 'k' on a selected strip path).
+    /// Kill a single selected child (the 's' on a selected strip path).
     /// Cancels the child's lifecycle token so its drive loop returns
     /// terminal. Fire-and-forget; a no-op when the child is no longer live.
     KillChild {

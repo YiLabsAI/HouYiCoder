@@ -82,9 +82,9 @@ fn repeat_allowed(app: &App, key: &KeyEvent) -> bool {
         return false;
     }
     match key.code {
-        // A held kill or background key would act once per repeat, killing one
-        // child after another; the gesture is one keypress.
-        KeyCode::Char('k' | 'K' | 'b') if child_action_pending(app) => false,
+        // A held stop or background key would act once per repeat, stopping
+        // one child after another; the gesture is one keypress.
+        KeyCode::Char('s' | 'S' | 'b') if child_action_pending(app) => false,
         KeyCode::Char(_) => types_text(app),
         // Tab walks the question tabs while a question card is up, which is
         // navigation rather than the one-shot pane cycle it is elsewhere.

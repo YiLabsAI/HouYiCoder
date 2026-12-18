@@ -248,12 +248,12 @@ fn agents_hint(app: &App) -> Option<String> {
                     "{label} · {}",
                     key_hint_text(&[
                         (KeyLabel::Char('b'), ActionLabel::Background),
-                        (KeyLabel::Char('k'), ActionLabel::Stop),
+                        (KeyLabel::Char('s'), ActionLabel::Stop),
                     ])
                 ),
                 Some(_) if app.ui.fleet.is_focused() => format!(
                     "{label} · {}",
-                    key_hint_text(&[(KeyLabel::Char('k'), ActionLabel::Stop)])
+                    key_hint_text(&[(KeyLabel::Char('s'), ActionLabel::Stop)])
                 ),
                 _ => format!(
                     "{label} · {}",

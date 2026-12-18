@@ -469,12 +469,12 @@ fn test_agents_b_skips_detached() {
     }
 }
 
-/// k stops the highlighted running child, the same gesture the focused strip
+/// s stops the highlighted running child, the same gesture the focused strip
 /// offers for its row.
 #[test]
-fn test_agents_k_kills_child() {
+fn test_s_stops_child() {
     let (mut app, events) = live_pane_app(true);
-    handle_working(&mut app, key(KeyCode::Char('k')));
+    handle_working(&mut app, key(KeyCode::Char('s')));
     let params = wait_for_notification(&events, "session/kill_child");
     assert_eq!(
         params.get("childSid").and_then(|v| v.as_str()),
@@ -498,7 +498,7 @@ fn test_agents_ctrl_k_spares() {
         match events.recv_timeout(remaining) {
             Ok(TransportEvent::Frame(frame)) => assert!(
                 !frame.contains("kill_child"),
-                "the chord does not kill a child: {frame}"
+                "the chord does not stop a child: {frame}"
             ),
             Ok(_) => {}
             Err(_) => break,

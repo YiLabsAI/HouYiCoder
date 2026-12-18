@@ -79,7 +79,7 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
             if task.status == BackgroundTaskStatus::Foreground {
                 hints.push((KeyLabel::Char('b'), ActionLabel::Background));
             }
-            hints.push((KeyLabel::Char('k'), ActionLabel::Stop));
+            hints.push((KeyLabel::Char('s'), ActionLabel::Stop));
         }
     }
     hints.push((KeyLabel::Esc, ActionLabel::Close));
@@ -167,11 +167,18 @@ fn task_lines(rows: &[TaskRow<'_>], cursor: usize, width: u16) -> (Vec<Line<'sta
     })
 }
 
-/// The words a row uses for a task state: the protocol's text form, with the
-/// one state that reads as two words spelled out for a row.
+/// The words a row uses for a task state: the placement the pane shows, not
+/// the internal lifecycle names, so a reader sees foreground and background
+/// tasks and clean, failed, stopped, and timed-out finishes.
 fn status_word(status: &BackgroundTaskStatus) -> String {
     match status {
+        BackgroundTaskStatus::Foreground => "foreground".to_string(),
+        BackgroundTaskStatus::Running => "background".to_string(),
+        BackgroundTaskStatus::Finished => "succeeded".to_string(),
+        BackgroundTaskStatus::Failed => "failed".to_string(),
+        BackgroundTaskStatus::Killed => "stopped".to_string(),
         BackgroundTaskStatus::TimedOut => "timed out".to_string(),
+        BackgroundTaskStatus::Unknown(other) => other.clone(),
         other => other.as_str().to_string(),
     }
 }
@@ -224,7 +231,7 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &TaskDetail) {
         if record.status == BackgroundTaskStatus::Foreground {
             hints.push((KeyLabel::Char('b'), ActionLabel::Background));
         }
-        hints.push((KeyLabel::Char('k'), ActionLabel::Stop));
+        hints.push((KeyLabel::Char('s'), ActionLabel::Stop));
     }
     hints.push((KeyLabel::Esc, ActionLabel::Back));
     f.render_widget(

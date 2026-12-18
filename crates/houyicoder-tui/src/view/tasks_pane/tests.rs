@@ -19,7 +19,7 @@ use crate::state::{App, Pane, Screen};
 use crate::test_harness::{TransportEvent, live_session, render_text, wait_for_request};
 
 use super::rows::TaskRow;
-use super::{body_lines, header_line, task_lines};
+use super::{body_lines, header_line, status_word, task_lines};
 
 fn snapshot(
     id: u64,
@@ -89,7 +89,10 @@ fn test_list_rows_render() {
         "{out}"
     );
     assert!(out.contains("#1") && out.contains("#2"), "{out}");
-    assert!(out.contains("running") && out.contains("finished"), "{out}");
+    assert!(
+        out.contains("background") && out.contains("succeeded"),
+        "{out}"
+    );
     assert!(out.contains("4s"), "{out}");
     assert!(out.contains("1m 12s"), "{out}");
     assert!(
@@ -203,10 +206,10 @@ fn test_kill_targets_selected_task() {
         out.contains("\u{25b6} #1") && out.contains("Completed (1)"),
         "the selection follows the task into the ended section: {out}"
     );
-    handle_working(&mut app, key(KeyCode::Char('k')));
+    handle_working(&mut app, key(KeyCode::Char('s')));
     assert!(
         !kill_request_sent(&events),
-        "an ended task under the selection must not be killed"
+        "an ended task under the selection must not be stopped"
     );
     let out = render_text(&app, 80, 24);
     assert!(out.contains("#1: not running"), "{out}");
@@ -271,7 +274,7 @@ fn test_empty_list_explains() {
         "an empty list has no sections: {out}"
     );
     assert!(
-        !out.contains("k stop") && !out.contains("Enter open"),
+        !out.contains("s stop") && !out.contains("Enter open"),
         "an empty list offers neither action: {out}"
     );
 }
@@ -282,10 +285,10 @@ fn test_empty_list_explains() {
 fn test_kill_hint_tracks_selection() {
     let mut app = tasks_app();
     let first = render_text(&app, 80, 24);
-    assert!(first.contains("k stop"), "{first}");
+    assert!(first.contains("s stop"), "{first}");
     handle_working(&mut app, key(KeyCode::Down));
     let second = render_text(&app, 80, 24);
-    assert!(!second.contains("k stop"), "{second}");
+    assert!(!second.contains("s stop"), "{second}");
     assert!(second.contains("Enter open"), "{second}");
 }
 
@@ -345,7 +348,7 @@ fn test_detail_shows_output() {
     open_detail(&mut app, record);
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("#2  finished \u{00b7} 5s"),
+        out.contains("#2  succeeded \u{00b7} 5s"),
         "the header names the task and its state: {out}"
     );
     assert!(
@@ -360,8 +363,8 @@ fn test_detail_shows_output() {
     );
     assert!(out.contains("warning: unused variable"), "{out}");
     assert!(
-        !out.contains("k stop"),
-        "an ended task shows no kill hint: {out}"
+        !out.contains("s stop"),
+        "an ended task shows no stop hint: {out}"
     );
     assert!(out.contains("Esc back"), "{out}");
 }
@@ -378,11 +381,11 @@ fn test_detail_reports_ending() {
     open_detail(&mut app, record);
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("finished \u{00b7} 1m 12s \u{00b7} exit 0"),
+        out.contains("succeeded \u{00b7} 1m 12s \u{00b7} exit 0"),
         "{out}"
     );
     assert!(out.contains("all tests passed"), "{out}");
-    assert!(!out.contains("k stop"), "nothing left to stop: {out}");
+    assert!(!out.contains("s stop"), "nothing left to stop: {out}");
 }
 
 /// A waiting task's detail offers the move and the stop; a task running on
@@ -393,7 +396,7 @@ fn test_detail_offers_move_waiting() {
     open_detail(&mut app, detail(2, BackgroundTaskStatus::Foreground));
     let waiting = render_text(&app, 80, 24);
     assert!(waiting.contains("b background"), "{waiting}");
-    assert!(waiting.contains("k stop"), "{waiting}");
+    assert!(waiting.contains("s stop"), "{waiting}");
 
     let mut app = tasks_app();
     open_detail(&mut app, detail(2, BackgroundTaskStatus::Running));
@@ -524,7 +527,7 @@ fn test_detail_scrolls_output() {
     assert!(later.contains("line 60"), "{later}");
     assert!(!later.contains("line 01"), "{later}");
     assert!(
-        later.contains("finished \u{00b7} 5s"),
+        later.contains("succeeded \u{00b7} 5s"),
         "the state row stays fixed: {later}"
     );
 }
@@ -595,7 +598,7 @@ fn test_enter_opens_task_detail() {
     });
 }
 
-/// k stops the running task under the cursor by asking the host to kill it.
+/// s stops the running task under the cursor by asking the host to kill it.
 #[test]
 fn test_kill_stops_running_task() {
     let (mut app, events) = live_session();
@@ -611,7 +614,7 @@ fn test_kill_stops_running_task() {
             None,
         )]);
     app.ui.navigation.pane = Pane::Tasks;
-    handle_working(&mut app, key(KeyCode::Char('k')));
+    handle_working(&mut app, key(KeyCode::Char('s')));
     wait_for_request(&events, |req| {
         matches!(
             req,
@@ -620,7 +623,7 @@ fn test_kill_stops_running_task() {
     });
 }
 
-/// A finished task has nothing to stop: k sends no kill and tells the user
+/// A finished task has nothing to stop: s sends no request and tells the user
 /// why it did nothing.
 #[test]
 fn test_kill_skips_finished_task() {
@@ -637,13 +640,60 @@ fn test_kill_skips_finished_task() {
             Some(0),
         )]);
     app.ui.navigation.pane = Pane::Tasks;
-    handle_working(&mut app, key(KeyCode::Char('k')));
+    handle_working(&mut app, key(KeyCode::Char('s')));
     assert!(
         !kill_request_sent(&events),
-        "an ended task must not be killed"
+        "an ended task must not be stopped"
     );
     let out = render_text(&app, 80, 24);
     assert!(out.contains("#1: not running"), "{out}");
+}
+
+/// The detail offers the stop key on a running task, and s sends the stop
+/// from there without leaving the detail.
+#[test]
+fn test_stop_from_detail() {
+    let (mut app, events) = live_session();
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![snapshot(
+            1,
+            BackgroundTaskStatus::Running,
+            "cargo build",
+            4_000,
+            None,
+        )]);
+    app.ui.navigation.pane = Pane::Tasks;
+    open_detail(&mut app, detail(1, BackgroundTaskStatus::Running));
+    handle_working(&mut app, key(KeyCode::Char('s')));
+    wait_for_request(&events, |req| {
+        matches!(
+            req,
+            FrontendRequest::KillBackgroundTask { id } if *id == BackgroundTaskId(1)
+        )
+    });
+    assert!(
+        app.ui.tasks_pane.detail().is_some(),
+        "s stays in the detail"
+    );
+}
+
+/// The row words name placement and finish outcome rather than internal
+/// lifecycle names.
+#[test]
+fn test_status_words() {
+    assert_eq!(status_word(&BackgroundTaskStatus::Foreground), "foreground");
+    assert_eq!(status_word(&BackgroundTaskStatus::Running), "background");
+    assert_eq!(status_word(&BackgroundTaskStatus::Finished), "succeeded");
+    assert_eq!(status_word(&BackgroundTaskStatus::Failed), "failed");
+    assert_eq!(status_word(&BackgroundTaskStatus::Killed), "stopped");
+    assert_eq!(status_word(&BackgroundTaskStatus::TimedOut), "timed out");
+    assert_eq!(
+        status_word(&BackgroundTaskStatus::Unknown("queued".into())),
+        "queued"
+    );
 }
 
 /// Whether a kill request reached the transport within the wait window.
@@ -731,7 +781,7 @@ fn test_detail_scroll_keeps_header() {
     }
     let scrolled = render_text(&app, 80, 24);
     assert!(
-        scrolled.contains("#1  running"),
+        scrolled.contains("#1  background"),
         "the fixed header keeps the number and state: {scrolled}"
     );
     assert!(
@@ -798,6 +848,32 @@ fn test_detach_skips_running() {
     );
     let out = render_text(&app, 80, 24);
     assert!(out.contains("#1: already in the background"), "{out}");
+}
+
+/// A completed task cannot move again: b sends no request and says the task
+/// already completed rather than calling it background work.
+#[test]
+fn test_detach_skips_completed() {
+    let (mut app, events) = live_session();
+    app.sessions
+        .current
+        .capabilities
+        .tasks
+        .replace_all(vec![snapshot(
+            1,
+            BackgroundTaskStatus::Finished,
+            "cargo build",
+            4_000,
+            Some(0),
+        )]);
+    app.ui.navigation.pane = Pane::Tasks;
+    handle_working(&mut app, key(KeyCode::Char('b')));
+    assert!(
+        !detach_request_sent(&events),
+        "a completed task must not be moved"
+    );
+    let out = render_text(&app, 80, 24);
+    assert!(out.contains("#1: already completed"), "{out}");
 }
 
 /// Whether a detach request reached the transport within the wait window.

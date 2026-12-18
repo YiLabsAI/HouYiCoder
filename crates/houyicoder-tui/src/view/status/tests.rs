@@ -109,10 +109,10 @@ fn test_agents_hint_offers_actions() {
     app.sessions.current.capabilities.fleet.entries[0].foreground = true;
     assert_eq!(
         agents_hint(&app).unwrap(),
-        "1 agent · b background · k stop"
+        "1 agent · b background · s stop"
     );
     app.sessions.current.capabilities.fleet.entries[0].foreground = false;
-    assert_eq!(agents_hint(&app).unwrap(), "1 agent · k stop");
+    assert_eq!(agents_hint(&app).unwrap(), "1 agent · s stop");
 }
 
 /// The draw publishes the footer budget's grant, so the hint describes

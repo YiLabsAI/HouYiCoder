@@ -103,7 +103,7 @@ pub(crate) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         if foreground {
             keys.push((KeyLabel::Char('b'), ActionLabel::Background));
         }
-        keys.push((KeyLabel::Char('k'), ActionLabel::Stop));
+        keys.push((KeyLabel::Char('s'), ActionLabel::Stop));
     }
     keys.push((KeyLabel::Esc, ActionLabel::Close));
     f.render_widget(

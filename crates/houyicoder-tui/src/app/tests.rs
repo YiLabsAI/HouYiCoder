@@ -539,42 +539,42 @@ fn running_fleet_app() -> App {
     app
 }
 
-/// 'K' (shift+k) two-press kills all running children: first press shows a
+/// 'S' (shift+s) two-press stops all running children: first press shows a
 /// confirm toast, second within the window sends KillAllChildren.
 #[test]
 fn test_kill_all_two_press() {
     let mut app = running_fleet_app();
-    let big_k = KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT);
-    handle_key(&mut app, big_k);
+    let big_s = KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT);
+    handle_key(&mut app, big_s);
     assert!(
         app.ui
             .notifications
             .current()
             .is_some_and(|n| n.key == "kill-agents-confirm"),
-        "first K shows the confirm toast"
+        "first S shows the confirm toast"
     );
-    handle_key(&mut app, big_k);
+    handle_key(&mut app, big_s);
     assert!(
         app.ui
             .notifications
             .current()
             .is_none_or(|n| n.key != "kill-agents-confirm"),
-        "second K clears the toast and sends the kill"
+        "second S clears the toast and sends the stop"
     );
 }
 
-/// 'k' (lowercase) on a selected running child is a single kill, not the
-/// two-press kill-all path (no confirm toast).
+/// 's' (lowercase) on a selected running child is a single stop, not the
+/// two-press stop-all path (no confirm toast).
 #[test]
 fn test_single_kill_selected() {
     let mut app = running_fleet_app();
-    handle_key(&mut app, key(KeyCode::Char('k')));
+    handle_key(&mut app, key(KeyCode::Char('s')));
     assert!(
         app.ui
             .notifications
             .current()
             .is_none_or(|n| n.key != "kill-agents-confirm"),
-        "lowercase k is single kill, not kill-all"
+        "lowercase s is single stop, not stop-all"
     );
 }
 
@@ -586,10 +586,10 @@ fn test_single_kill_selected() {
 fn test_single_kill_without_selection() {
     let mut app = running_fleet_app();
     app.ui.fleet.set_selected(None);
-    handle_key(&mut app, key(KeyCode::Char('k')));
+    handle_key(&mut app, key(KeyCode::Char('s')));
     assert!(
         !app.ui.input.editor.is_empty(),
-        "k with no selection types, not swallowed"
+        "s with no selection types, not swallowed"
     );
     assert!(
         app.ui.notifications.current().is_none(),
@@ -597,15 +597,15 @@ fn test_single_kill_without_selection() {
     );
 }
 
-/// 'K' with no running children is a no-op.
+/// 'S' with no running children is a no-op.
 #[test]
 fn test_kill_all_no_running() {
     let mut app = working_app();
-    let big_k = KeyEvent::new(KeyCode::Char('K'), KeyModifiers::SHIFT);
-    handle_key(&mut app, big_k);
+    let big_s = KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT);
+    handle_key(&mut app, big_s);
     assert!(
         app.ui.notifications.current().is_none(),
-        "K with no running children shows no toast"
+        "S with no running children shows no toast"
     );
 }
 

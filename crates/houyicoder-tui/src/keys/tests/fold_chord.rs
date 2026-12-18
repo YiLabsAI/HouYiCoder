@@ -122,14 +122,14 @@ fn test_ctrl_o_opens() {
     );
 }
 
-/// A bare k on a selected running child stops it. This is the positive
-/// control for the test below: the wire does carry a kill from this path, so
-/// an absent kill there is the guard working rather than an unreachable
+/// A bare s on a selected running child stops it. This is the positive
+/// control for the test below: the wire does carry a stop from this path, so
+/// an absent stop there is the guard working rather than an unreachable
 /// assertion.
 #[test]
-fn test_bare_k_kills() {
+fn test_bare_s_stops() {
     let (mut app, events) = child_app();
-    handle_key(&mut app, key(KeyCode::Char('k')));
+    handle_key(&mut app, key(KeyCode::Char('s')));
     let params = wait_for_notification(&events, "session/kill_child");
     assert_eq!(
         params.get("childSid").and_then(|v| v.as_str()),

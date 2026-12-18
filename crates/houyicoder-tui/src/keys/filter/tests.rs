@@ -292,7 +292,7 @@ fn test_child_action_repeat_blocked() {
             foreground: false,
         });
     app.ui.fleet.focus(0);
-    for c in ['k', 'K', 'b'] {
+    for c in ['s', 'S', 'b'] {
         assert!(
             !filter.admit(&app, &key(KeyCode::Char(c), KeyEventKind::Repeat), now),
             "{c} must fire once, not once per repeat"
@@ -327,14 +327,14 @@ fn test_altgr_child_action_blocked() {
             foreground: false,
         });
     app.ui.fleet.focus(0);
-    let alt_gr_kill = KeyEvent::new_with_kind(
-        KeyCode::Char('k'),
+    let alt_gr_stop = KeyEvent::new_with_kind(
+        KeyCode::Char('s'),
         KeyModifiers::CONTROL | KeyModifiers::ALT,
         KeyEventKind::Repeat,
     );
     assert!(
-        !filter.admit(&app, &alt_gr_kill, now),
-        "the AltGr kill key must fire once, not once per repeat"
+        !filter.admit(&app, &alt_gr_stop, now),
+        "the AltGr stop key must fire once, not once per repeat"
     );
 }
 

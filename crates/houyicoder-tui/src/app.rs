@@ -286,9 +286,9 @@ impl App {
 /// Dispatch a key to the right handler based on screen and overlays.
 impl App {
     /// Stop every running child, behind a two-press confirmation: the first
-    /// press raises the notice, the second within its window sends the kill.
-    /// Killing a whole fan-out is not undoable, so the chord is never a single
-    /// keystroke.
+    /// press raises the notice, the second within its window sends the stop.
+    /// Stopping a whole fan-out is not undoable, so the chord is never a
+    /// single keystroke.
     fn confirm_kill_all_children(&mut self, running: usize) {
         let pending = self
             .ui
@@ -306,7 +306,7 @@ impl App {
             "kill-agents-confirm",
             NotifKind::Text {
                 text: format!(
-                    "Press K again to stop {running} background agent{}",
+                    "Press S again to stop {running} background agent{}",
                     if running == 1 { "" } else { "s" }
                 ),
                 color: None,
@@ -359,9 +359,9 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
         }
         return;
     }
-    // k stops the selected child; a confirmed K stops all children. Esc keeps
+    // s stops the selected child; a confirmed S stops all children. Esc keeps
     // its non-terminal interrupt role. Both are plain-key gestures: Ctrl+K is
-    // the draft's kill-to-line-end, so it must not be read as a child kill
+    // the draft's kill-to-line-end, so it must not be read as a child stop
     // just because the draft happens to be empty.
     let plain_key = !k
         .modifiers
@@ -369,11 +369,11 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
     if plain_key && child_action_pending(app) {
         let entries = &app.sessions.current.capabilities.fleet.entries;
         let running = entries.iter().filter(|e| e.outcome.is_none()).count();
-        if k.code == KeyCode::Char('K') && running > 0 {
+        if k.code == KeyCode::Char('S') && running > 0 {
             app.confirm_kill_all_children(running);
             return;
         }
-        if k.code == KeyCode::Char('k')
+        if k.code == KeyCode::Char('s')
             && running > 0
             && let Some(i) = app.ui.fleet.selected()
             && let Some(e) = entries.get(i).filter(|e| e.outcome.is_none())
@@ -385,7 +385,7 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
             }
             return;
         }
-        // No valid running selection: fall through so 'k' types. A child
+        // No valid running selection: fall through so 's' types. A child
         // already detached takes no hand-over, so 'b' types there too rather
         // than sending a command the host discards.
         if k.code == KeyCode::Char('b')

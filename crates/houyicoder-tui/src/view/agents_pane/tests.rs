@@ -105,13 +105,13 @@ fn test_footer_offers_row_actions() {
     app.sessions.current.capabilities.fleet.entries[0].foreground = true;
     let out = render(&app, 80, 12);
     assert!(
-        out.contains("b background") && out.contains("k stop"),
+        out.contains("b background") && out.contains("s stop"),
         "a foreground child offers both keys: {out}"
     );
     app.sessions.current.capabilities.fleet.entries[0].foreground = false;
     let out = render(&app, 80, 12);
     assert!(
-        out.contains("k stop") && !out.contains("b background"),
+        out.contains("s stop") && !out.contains("b background"),
         "a detached child offers only the stop key: {out}"
     );
 }
@@ -127,7 +127,7 @@ fn test_footer_clamps_cursor() {
     app.sessions.current.capabilities.fleet.entries.truncate(1);
     let out = render(&app, 80, 12);
     assert!(
-        out.contains("k stop"),
+        out.contains("s stop"),
         "the clamped row still offers its keys: {out}"
     );
 }

@@ -205,7 +205,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             KeyCode::Down => app.ui.tasks_pane.scroll_detail(1),
             KeyCode::PageUp => app.ui.tasks_pane.scroll_detail(-10),
             KeyCode::PageDown => app.ui.tasks_pane.scroll_detail(10),
-            KeyCode::Char('k') => app.kill_selected_task(),
+            KeyCode::Char('s') => app.kill_selected_task(),
             KeyCode::Char('b') => app.detach_selected_task(),
             _ => {}
         }
@@ -298,7 +298,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         {
             app.background_agent_row();
         }
-        KeyCode::Char('k')
+        KeyCode::Char('s')
             if app.ui.navigation.pane == Pane::Agents
                 && app.ui.input.editor.is_empty()
                 && k.modifiers.is_empty() =>
@@ -424,7 +424,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             app.open_skill_detail();
         }
         // The /tasks list. Esc leaves the pane, Up/Down select, Enter opens
-        // the selected task's detail, and k stops it.
+        // the selected task's detail, and s stops it.
         KeyCode::Esc if app.ui.navigation.pane == Pane::Tasks => {
             app.close_tasks_pane();
             app.ui.navigation.pane = Pane::Transcript;
@@ -432,7 +432,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         KeyCode::Up if app.ui.navigation.pane == Pane::Tasks => app.move_tasks_cursor(-1),
         KeyCode::Down if app.ui.navigation.pane == Pane::Tasks => app.move_tasks_cursor(1),
         KeyCode::Enter if app.ui.navigation.pane == Pane::Tasks => app.open_task_detail(),
-        KeyCode::Char('k') if app.ui.navigation.pane == Pane::Tasks => app.kill_selected_task(),
+        KeyCode::Char('s') if app.ui.navigation.pane == Pane::Tasks => app.kill_selected_task(),
         KeyCode::Char('b') if app.ui.navigation.pane == Pane::Tasks => app.detach_selected_task(),
         // /agents pane: same close-to-transcript as the other slash panes.
         // Without this arm the key fell through to the recall/abort arms --

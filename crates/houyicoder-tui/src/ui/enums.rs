@@ -280,7 +280,7 @@ pub enum Pane {
     Tools,
     /// The /tasks pane: the background commands that outlived their tool
     /// call. The list shows each task's number, state, run time, and
-    /// command; Enter opens one's live output, k stops a running one, and
+    /// command; Enter opens one's live output, s stops a running one, and
     /// Esc returns to the list before it closes. Down on an empty input
     /// opens the same pane.
     Tasks,
