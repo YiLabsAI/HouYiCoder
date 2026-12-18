@@ -11,7 +11,7 @@ use ratatui::{
 };
 
 use crate::state::App;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::hooks::HookEntry;
 
@@ -54,9 +54,13 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         draw_event_detail(f, chunks[3], app);
     }
     let hint = if level == 0 {
-        key_hint(&[("Up/Down", "select"), ("Enter", "open"), ("Esc", "close")])
+        key_hint(&[
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Enter, ActionLabel::Open),
+            (KeyLabel::Esc, ActionLabel::Close),
+        ])
     } else {
-        key_hint(&[("Esc", "back")])
+        key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])
     };
     f.render_widget(
         Paragraph::new(hint).style(Style::new().fg(Color::DarkGray)),

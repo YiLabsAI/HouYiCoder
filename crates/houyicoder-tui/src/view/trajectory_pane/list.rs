@@ -588,7 +588,7 @@ pub(super) fn draw_turn_list(
             return (
                 header,
                 body,
-                vec![blank(), key_hint(&[("Esc", "back")])],
+                vec![blank(), key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])],
                 BodyScroll::Cursor(0),
             );
         }
@@ -600,7 +600,7 @@ pub(super) fn draw_turn_list(
             return (
                 header,
                 body,
-                vec![blank(), key_hint(&[("Esc", "back")])],
+                vec![blank(), key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])],
                 BodyScroll::Cursor(0),
             );
         }
@@ -658,10 +658,10 @@ pub(super) fn draw_turn_list(
     let footer = vec![
         blank(),
         key_hint(&[
-            ("Up/Down", "select"),
-            ("Home/End", "top/end"),
-            ("Enter", "open"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::HomeEnd, ActionLabel::Scroll),
+            (KeyLabel::Enter, ActionLabel::Open),
+            (KeyLabel::Esc, ActionLabel::Close),
         ]),
     ];
     (header, body, footer, BodyScroll::Cursor(sel_line))

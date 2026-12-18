@@ -32,7 +32,7 @@ use crate::view::agents_pane::state::AgentDetail;
 use crate::view::capability::titled_block;
 use crate::view::components::section_list_body;
 use crate::view::line_wrap::{cursor_window_offset, max_scroll_offset, pad_width, truncate_width};
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, key_hint_fit};
 
 /// Rows the pane reserves when opened inline by the slash command.
 pub(crate) const AGENTS_PANE_HEIGHT: u16 = 14;
@@ -84,7 +84,10 @@ pub(crate) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         f.render_widget(Paragraph::new(body).scroll((offset, 0)), chunks[1]);
     }
 
-    let mut keys: Vec<(&str, &str)> = vec![("Up/Down", "select"), ("Enter", "open")];
+    let mut keys: Vec<HintPair> = vec![
+        (KeyLabel::UpDown, ActionLabel::Select),
+        (KeyLabel::Enter, ActionLabel::Open),
+    ];
     // The action keys describe what they would do on the highlighted row, the
     // same as the status bar does for the focused strip. They are offered only
     // for a running child: a delegation that already returned cannot be
@@ -98,13 +101,14 @@ pub(crate) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     });
     if let Some(foreground) = running {
         if foreground {
-            keys.push(("b", "background"));
+            keys.push((KeyLabel::Char('b'), ActionLabel::Background));
         }
-        keys.push(("k", "kill"));
+        keys.push((KeyLabel::Char('k'), ActionLabel::Stop));
     }
-    keys.push(("Esc", "close"));
+    keys.push((KeyLabel::Esc, ActionLabel::Close));
     f.render_widget(
-        Paragraph::new(key_hint(&keys)).style(Style::new().fg(Color::DarkGray)),
+        Paragraph::new(key_hint_fit(&keys, chunks[2].width))
+            .style(Style::new().fg(Color::DarkGray)),
         chunks[2],
     );
 }
@@ -334,11 +338,14 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &AgentDetail) {
             chunks[1],
         );
         f.render_widget(
-            Paragraph::new(key_hint(&[
-                ("Up/Down", "scroll"),
-                ("Enter/t", "transcript"),
-                ("Esc", "back"),
-            ]))
+            Paragraph::new(key_hint_fit(
+                &[
+                    (KeyLabel::UpDown, ActionLabel::Scroll),
+                    (KeyLabel::EnterT, ActionLabel::Open),
+                    (KeyLabel::Esc, ActionLabel::Back),
+                ],
+                chunks[2].width,
+            ))
             .style(Style::new().fg(Color::DarkGray)),
             chunks[2],
         );
@@ -364,8 +371,14 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &AgentDetail) {
         chunks[1],
     );
     f.render_widget(
-        Paragraph::new(key_hint(&[("Up/Down", "scroll"), ("Esc", "back")]))
-            .style(Style::new().fg(Color::DarkGray)),
+        Paragraph::new(key_hint_fit(
+            &[
+                (KeyLabel::UpDown, ActionLabel::Scroll),
+                (KeyLabel::Esc, ActionLabel::Back),
+            ],
+            chunks[2].width,
+        ))
+        .style(Style::new().fg(Color::DarkGray)),
         chunks[2],
     );
 }

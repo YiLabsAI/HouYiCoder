@@ -265,6 +265,27 @@ impl GlyphSet {
             Self::Rich => ("⏵⏵", "◦"),
         }
     }
+
+    /// The vertical arrow keys as a key-hint label. Arrows are ambiguous
+    /// width, so a CJK terminal may give each one two columns; the safe grade
+    /// keeps plain ASCII names so hint widths stay predictable.
+    #[must_use]
+    pub fn up_down_label(&self) -> &'static str {
+        match self {
+            Self::Safe => "Up/Down",
+            Self::Console | Self::Rich => "↑↓",
+        }
+    }
+
+    /// The horizontal arrow keys as a key-hint label, on the same rule as
+    /// up_down_label.
+    #[must_use]
+    pub fn left_right_label(&self) -> &'static str {
+        match self {
+            Self::Safe => "Left/Right",
+            Self::Console | Self::Rich => "←→",
+        }
+    }
 }
 
 /// What the environment asked for. Auto is the ordinary case; the explicit

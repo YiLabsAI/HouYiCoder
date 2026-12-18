@@ -15,6 +15,7 @@ use crate::state::Pane;
 use crate::test_harness::{
     TransportEvent, live_session, render_text, wait_for_request, working_app,
 };
+use crate::view::navigation::{KeyLabel, key_text};
 use crate::view::status::config_rows::ConfigRow;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
@@ -254,7 +255,7 @@ fn test_config_tab_shows_cursor() {
         "the cursor marks the first row:\n{out}"
     );
     assert!(
-        out.contains("Up/Down"),
+        out.contains(&key_text(KeyLabel::UpDown)),
         "the footer names the move key:\n{out}"
     );
     assert!(
@@ -294,7 +295,7 @@ fn test_read_only_row_dims() {
     app.ui.navigation.status_pane.config_cursor = Some(0);
     let out = render_text(&app, 100, 30);
     assert_eq!(
-        out.matches("Enter to change").count(),
+        out.matches("Enter choose").count(),
         1,
         "the footer is the only place the key is named:\n{out}"
     );

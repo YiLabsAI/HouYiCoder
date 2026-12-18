@@ -29,6 +29,7 @@ use crate::state::enums::MemoryScopeTab;
 use crate::state::{App, Pane};
 use crate::test_harness::{live_session, render_buffer, render_text, wait_for_request};
 use crate::view::line_wrap::max_scroll_offset;
+use crate::view::navigation::{KeyLabel, key_text};
 use houyicoder_client::Client;
 use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
 use ratatui::text::Line;
@@ -217,7 +218,7 @@ fn test_memory_detail_inline() {
     assert_eq!(detail.matches("full memory body").count(), 1);
     assert!(detail.contains("detail line 0"));
     assert!(detail.contains("source: feedback · updated:"));
-    assert!(detail.contains("Esc to back"));
+    assert!(detail.contains("Esc back"));
     assert_eq!(app.sessions.current.transcript.len(), transcript_len);
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     assert_eq!(app.ui.memory.detail_offset(), Some(1));
@@ -318,8 +319,8 @@ fn test_memory_pane_renders_rows() {
         "[ ]"
     };
     assert!(
-        on.contains(&format!("a to toggle {on_marker} auto-memory"))
-            && on.contains(&format!("c to toggle {on_marker} auto-dream")),
+        on.contains(&format!("a toggle {on_marker} auto-memory"))
+            && on.contains(&format!("c toggle {on_marker} auto-dream")),
         "each toggle key must name its target"
     );
     assert!(
@@ -360,8 +361,8 @@ fn test_memory_pane_renders_rows() {
         "off renders the empty marker:\n{off}"
     );
     assert!(
-        off.contains(&format!("a to toggle {off_marker} auto-memory"))
-            && off.contains(&format!("c to toggle {off_marker} auto-dream")),
+        off.contains(&format!("a toggle {off_marker} auto-memory"))
+            && off.contains(&format!("c toggle {off_marker} auto-dream")),
         "toggle actions stay mapped when the state flips"
     );
 }
@@ -998,32 +999,42 @@ fn test_footer_wraps_when_narrow() {
     } else {
         "[x]"
     };
+    let select_hint = format!("{} select", key_text(KeyLabel::UpDown));
     assert!(
-        wide.contains("Up/Down to select · Enter to open · d to forget · Esc to close"),
+        wide.contains(&format!(
+            "{select_hint} · Enter open · d remove · Esc close"
+        )),
         "wide footer follows the sibling-pane grammar:\n{wide}"
     );
     assert!(
-        wide.contains(&format!("a to toggle {on_marker} auto-memory"))
-            && wide.contains(&format!("c to toggle {on_marker} auto-dream")),
+        wide.contains(&format!("a toggle {on_marker} auto-memory"))
+            && wide.contains(&format!("c toggle {on_marker} auto-dream")),
         "toggle hints stay mapped to their status:\n{wide}"
     );
     assert!(
-        wide.contains("Tab/Left/Right to switch scope"),
+        wide.contains(&format!(
+            "Tab/{} switch scope",
+            key_text(KeyLabel::LeftRight)
+        )),
         "scope hint stays by tabs:\n{wide}"
     );
     let narrow = render_text(&app, 54, 28);
     for hint in [
-        "Up/Down to select",
-        "a to toggle",
+        select_hint.as_str(),
+        "a toggle",
         "Tab/",
-        "Left/Right to switch scope",
-        "Esc to close",
+        "switch scope",
+        "Esc close",
     ] {
         assert!(
             narrow.contains(hint),
             "narrow layout keeps {hint}:\n{narrow}"
         );
     }
+    assert!(
+        narrow.contains(&key_text(KeyLabel::LeftRight)),
+        "narrow layout keeps the scope arrow key:\n{narrow}"
+    );
 }
 
 /// The /memory <key> show path ships a MemoryShow request naming that key.
@@ -1082,7 +1093,7 @@ fn test_archived_tab_restores_entry() {
     assert_eq!(app.ui.memory.scope(), MemoryScopeTab::Archived);
     let archived_view = render(&app);
     assert!(archived_view.contains("archived-lesson"));
-    assert!(archived_view.contains("r to restore"));
+    assert!(archived_view.contains("r restore"));
 
     handle_working(
         &mut app,

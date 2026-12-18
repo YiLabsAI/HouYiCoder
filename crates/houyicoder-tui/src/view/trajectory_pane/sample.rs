@@ -429,7 +429,7 @@ fn sample_records_3() -> Vec<TrajectoryRecord> {
             Some(
                 "Need a PTY test that drives the real binary through the full\n\
                      journey: open /trajectory, Enter to L1, Down to move cursor,\n\
-                     Enter to L2, Esc back, Esc to close. The renderer is diff-based\n\
+                     Enter to L2, Esc back, Esc close. The renderer is diff-based\n\
                      so footer tokens that share unchanged chars with the prior frame\n\
                      arrive split — use clear_output + level-unique tokens.",
             ),

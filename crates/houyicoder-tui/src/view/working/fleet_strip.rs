@@ -54,11 +54,11 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
 /// child's own row no longer makes.
 fn summary_line(app: &App) -> Line<'static> {
     let entries = &app.sessions.current.capabilities.fleet.entries;
-    let ended = entries.iter().filter(|e| e.outcome.is_some()).count();
-    let running = entries.len() - ended;
+    let completed = entries.iter().filter(|e| e.outcome.is_some()).count();
+    let running = entries.len() - completed;
     let mut text = format!("  {running} running");
-    if ended > 0 {
-        text.push_str(&format!(" \u{00b7} {ended} ended"));
+    if completed > 0 {
+        text.push_str(&format!(" \u{00b7} {completed} completed"));
     }
     Line::from(Span::styled(text, Style::default().fg(Color::DarkGray)))
 }

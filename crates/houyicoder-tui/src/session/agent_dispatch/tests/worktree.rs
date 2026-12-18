@@ -392,7 +392,7 @@ fn test_removal_in_flight_hides() {
         "a button named Cancel must not show while nothing can cancel: {out}"
     );
     assert!(
-        !out.contains("Esc to back"),
+        !out.contains("Esc back"),
         "no key row while every key is ignored: {out}"
     );
 }

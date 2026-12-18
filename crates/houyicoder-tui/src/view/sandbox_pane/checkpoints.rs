@@ -19,7 +19,9 @@ use super::{CheckpointRow, TABS, row_at, row_count, target_name, written_label};
 use crate::state::App;
 use crate::view::diff::changed_lines;
 use crate::view::line_wrap::{elide_start, pad_width, truncate_width};
-use crate::view::navigation::{block_with_keys, key_hint, key_row_height, tab_header};
+use crate::view::navigation::{
+    ActionLabel, HintPair, KeyLabel, block_with_keys, key_hint, key_row_height, tab_header,
+};
 use crate::view::relative_time::{now_epoch_secs, relative_time};
 
 /// Rows the notice band occupies above the listing. It is held open whether or
@@ -121,19 +123,19 @@ pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &App) {
 /// list and a row the host could not judge leave both groups off, since the
 /// row on screen is not one the keys can act on.
 fn list_footer(listing: Option<&CheckpointListView>, cursor: usize) -> Line<'static> {
-    let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut keys: Vec<HintPair> = Vec::new();
     let row = listing
         .filter(|list| row_count(list) > 0)
         .and_then(|list| row_at(list, cursor));
     if let Some(CheckpointRow::Write(view)) = row {
-        keys.push(("Up/Down", "select"));
-        keys.push(("Enter", "open"));
+        keys.push((KeyLabel::UpDown, ActionLabel::Select));
+        keys.push((KeyLabel::Enter, ActionLabel::Open));
         if restorable(view) {
-            keys.push(("r", "restore"));
+            keys.push((KeyLabel::Char('r'), ActionLabel::Restore));
         }
     }
-    keys.push(("Left/Right", "switch tab"));
-    keys.push(("Esc", "close"));
+    keys.push((KeyLabel::LeftRight, ActionLabel::SwitchTab));
+    keys.push((KeyLabel::Esc, ActionLabel::Close));
     key_hint(&keys)
 }
 
@@ -180,11 +182,11 @@ pub(super) fn draw_detail(f: &mut Frame, area: Rect, app: &App) {
             Style::new().fg(Color::Yellow),
         )));
     }
-    let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut keys: Vec<HintPair> = Vec::new();
     if openable {
-        keys.push(("r", "restore"));
+        keys.push((KeyLabel::Char('r'), ActionLabel::Restore));
     }
-    keys.push(("Esc", "back"));
+    keys.push((KeyLabel::Esc, ActionLabel::Back));
     block_with_keys(f, area, lines, &keys, &pane.scroll);
 }
 

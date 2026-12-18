@@ -11,6 +11,7 @@ use ratatui::{
 
 use crate::state::App;
 use crate::view::logo;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 /// Render the login screen.
 pub fn draw(f: &mut Frame, app: &App) {
@@ -62,9 +63,12 @@ pub fn draw(f: &mut Frame, app: &App) {
     );
     f.render_widget(Paragraph::new(""), chunks[6]);
     f.render_widget(
-        Paragraph::new("press 1/2/3 to continue; Esc to quit")
-            .style(Style::default().fg(Color::DarkGray))
-            .wrap(Wrap { trim: true }),
+        Paragraph::new(format!(
+            "1/2/3 choose \u{00b7} {}",
+            key_hint_text(&[(KeyLabel::Esc, ActionLabel::Quit)])
+        ))
+        .style(Style::default().fg(Color::DarkGray))
+        .wrap(Wrap { trim: true }),
         chunks[7],
     );
     let _ = app;

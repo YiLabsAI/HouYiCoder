@@ -177,3 +177,27 @@ RESTRICTED_WORDS: dict[str, str] = {
     "align": "memory or layout alignment only; for equality use matches or equals",
     "inflight": "networking or RPC prose only; in Rust identifiers use active, running, or pending",
 }
+
+
+# UI copy canon for the terminal client, mirroring the "UI copy canon"
+# section of AGENTS.md. The UI copy gate reads these lists instead of
+# carrying its own copy, so the canon and the gate cannot drift.
+#
+# Forbidden in hand-written key hints outside the navigation module: the
+# "key to action" bridge form. The typed hint component renders "key action"
+# directly, so a migration keeps the action words out of ad-hoc literals.
+UI_HINT_FORBIDDEN_SUBSTRINGS: tuple[str, ...] = (
+    " to select",
+    " to close",
+    " to back",
+    " to kill",
+)
+
+# Forbidden in user-visible terminal copy (matched case-insensitively,
+# including the regular verb inflections). Internal identifiers, wire method
+# names, and protocol fields are exempt through the checker's identifier rule.
+UI_FORBIDDEN_WORDS: tuple[str, ...] = ("kill", "abort", "ended")
+
+# Forbidden lowercase chord spellings in user-visible terminal copy. Key
+# names are capitalized in hints (Ctrl+O, Shift+Tab).
+UI_LOWERCASE_CHORD_PREFIXES: tuple[str, ...] = ("ctrl+", "shift+")

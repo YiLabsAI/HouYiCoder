@@ -125,7 +125,7 @@ fn test_outcome_names_each_status() {
         SubagentOutcome::from_completion(CompletionStatus::Unknown("some_future_word".into())),
         SubagentOutcome::Unknown
     );
-    assert_eq!(SubagentOutcome::Unknown.label(), "ended");
+    assert_eq!(SubagentOutcome::Unknown.label(), "finished (unknown)");
     assert_eq!(SubagentOutcome::TimedOut.label(), "timed out");
     assert_eq!(SubagentOutcome::TurnLimit.label(), "finished (turn limit)");
     assert_eq!(SubagentOutcome::Budget.label(), "finished (budget)");

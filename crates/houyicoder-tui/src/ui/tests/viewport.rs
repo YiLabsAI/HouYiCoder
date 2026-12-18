@@ -21,6 +21,7 @@ use crate::test_harness::connect_session;
 use crate::test_harness::render_text;
 use crate::test_harness::worktree_preview;
 use crate::ui::{RemoveFocus, WorktreeLevel};
+use crate::view::navigation::{KeyLabel, key_text};
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 fn working() -> App {
@@ -130,7 +131,7 @@ fn test_focus_mode_chrome_budget() {
     // The status bar is the only chrome row: actionable keys + progress.
     let last = out.lines().last().expect("last row");
     assert!(
-        last.contains("a=approve") && last.contains("design"),
+        last.contains("a approve") && last.contains("design"),
         "focus status bar should show actionable keys + progress: [{last}]"
     );
     // Chrome budget: 1 row (the status bar). Content = 23.
@@ -167,7 +168,7 @@ fn test_scroll_mode_chrome_budget() {
     // The overlay status bar shows the line position + hints.
     let last = out.lines().last().expect("last row");
     assert!(
-        last.contains("line") && last.contains("Esc=tail"),
+        last.contains("line") && last.contains("Esc back"),
         "scroll overlay should show line position + tail hint: [{last}]"
     );
     // Chrome budget: 1 row (the overlay). Content = 23.
@@ -229,7 +230,7 @@ fn test_pane_hides_status_bar() {
     );
     let last = out.lines().last().unwrap_or("");
     assert!(
-        last.contains("Esc to close"),
+        last.contains("Esc close"),
         "the hooks pane footer should be the last row: [{last}]"
     );
 }
@@ -351,7 +352,7 @@ fn test_full_flow_viewport() {
     assert_eq!(app.ui.navigation.viewport, ViewportMode::Scroll);
     let out = render(&app);
     println!("--- step 6: PgUp -> scroll ---\n{out}\n--- end ---");
-    assert!(out.contains("Esc=tail"), "scroll overlay should show");
+    assert!(out.contains("Esc back"), "scroll overlay should show");
 
     // 7. Esc -> return to Working.
     keys::handle_working(&mut app, key(KeyCode::Esc));
@@ -614,10 +615,7 @@ fn test_worktree_pane_detail() {
     for label in ["Merge:", "Changes:", "Ignored:", "Use:"] {
         assert!(out.contains(label), "placeholder row {label}: {out}");
     }
-    assert!(
-        out.contains("e to enter"),
-        "enter hint in detail footer: {out}"
-    );
+    assert!(out.contains("e open"), "enter hint in detail footer: {out}");
 }
 
 fn removal_preview(slug: &str) -> WorktreePreviewView {
@@ -664,10 +662,8 @@ fn test_confirm_starts_on_cancel() {
         out.contains("kept, unmerged commits included"),
         "the branch is kept by default: {out}"
     );
-    assert!(
-        out.contains("Left/Right to choose"),
-        "the confirmation footer: {out}"
-    );
+    let choose = format!("{} choose", key_text(KeyLabel::LeftRight));
+    assert!(out.contains(&choose), "the confirmation footer: {out}");
 }
 
 /// Moving the focus onto Remove shows the same row with the other button

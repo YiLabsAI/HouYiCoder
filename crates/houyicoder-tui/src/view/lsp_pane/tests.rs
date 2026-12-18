@@ -97,7 +97,7 @@ fn test_detail_renders_facts() {
     assert!(out.contains("documents  3"), "{out}");
     assert!(out.contains("diagnostics  2"), "{out}");
     assert!(out.contains("stderr (recent)"), "{out}");
-    assert!(out.contains("restart"), "the hint offers restart: {out}");
+    assert!(out.contains("r restart"), "the hint offers restart: {out}");
     assert!(out.contains("toggle"), "the hint offers toggle: {out}");
 }
 

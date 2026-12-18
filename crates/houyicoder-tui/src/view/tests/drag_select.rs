@@ -1455,7 +1455,7 @@ fn test_click_approval_hint_toggles() {
     // layout rather than the stale pre-expansion rows.
     let expanded_out = render_text(&app, 100, 40);
     assert!(
-        expanded_out.contains("ctrl+o to collapse"),
+        expanded_out.contains("Ctrl+O collapse"),
         "expanded card shows collapse hint: {expanded_out}"
     );
     // A second clean click at the same spot closes it.

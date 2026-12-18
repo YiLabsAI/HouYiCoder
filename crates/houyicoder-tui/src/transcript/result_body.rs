@@ -104,7 +104,7 @@ fn raw_body(tool_name: &str, output: &str) -> String {
                 sections.push(format!("Exit code {code}"));
             }
             if let Some(sig) = signal {
-                sections.push(format!("Killed by signal {sig}"));
+                sections.push(format!("Stopped by signal {sig}"));
             }
             if !stderr.is_empty() {
                 sections.push(stderr.to_string());

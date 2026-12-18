@@ -25,6 +25,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::state::{App, Pane, Stage, ViewportMode};
 use crate::view::logo;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text, key_text};
 use Stage::*;
 
 /// Build the three-stage progress bar: design / implement / verify. Each
@@ -182,7 +183,7 @@ fn blocks_hint(app: &App) -> Option<String> {
                 .expanded_group_at(ri)
                 .is_some_and(|k| app.ui.transcript_view.block_is_open(&k))
     });
-    any.then(|| "ctrl+o expand/collapse".to_string())
+    any.then(|| key_hint_text(&[(KeyLabel::CtrlO, ActionLabel::Toggle)]))
 }
 
 /// The direct shell command the session is running, worded so the row that
@@ -202,7 +203,10 @@ fn shell_hint(app: &App) -> Option<String> {
     if app.sessions.current.shell.is_cancelling() {
         Some("shell stopping".to_string())
     } else {
-        Some("shell running · Ctrl+C to cancel".to_string())
+        Some(format!(
+            "shell running · {}",
+            key_hint_text(&[(KeyLabel::CtrlC, ActionLabel::Cancel)])
+        ))
     }
 }
 
@@ -227,7 +231,7 @@ fn agents_hint(app: &App) -> Option<String> {
     };
     Some(match app.ui.frame.layout.fleet_granted.get() {
         0 => format!("{label} · /agents"),
-        1 if n > 1 => format!("{label} · /agents to manage"),
+        1 if n > 1 => format!("{label} · /agents"),
         _ => {
             // While the strip holds the keyboard, the row says what the
             // action keys would do on the highlighted child instead of how
@@ -240,11 +244,21 @@ fn agents_hint(app: &App) -> Option<String> {
                 .and_then(|i| entries.get(i))
                 .filter(|e| e.outcome.is_none());
             match selected {
-                Some(entry) if app.ui.fleet.is_focused() && entry.foreground => {
-                    format!("{label} · b to background · k to kill")
-                }
-                Some(_) if app.ui.fleet.is_focused() => format!("{label} · k to kill"),
-                _ => format!("{label} · shift+\u{2191} to select"),
+                Some(entry) if app.ui.fleet.is_focused() && entry.foreground => format!(
+                    "{label} · {}",
+                    key_hint_text(&[
+                        (KeyLabel::Char('b'), ActionLabel::Background),
+                        (KeyLabel::Char('k'), ActionLabel::Stop),
+                    ])
+                ),
+                Some(_) if app.ui.fleet.is_focused() => format!(
+                    "{label} · {}",
+                    key_hint_text(&[(KeyLabel::Char('k'), ActionLabel::Stop)])
+                ),
+                _ => format!(
+                    "{label} · {}",
+                    key_hint_text(&[(KeyLabel::ShiftUpDown, ActionLabel::Select)])
+                ),
             }
         }
     })
@@ -317,7 +331,10 @@ fn mode_spans(mode: PermissionMode) -> [Span<'static>; 2] {
     };
     [
         Span::styled(format!("{symbol} {label} mode on"), Style::new().fg(color)),
-        Span::styled(" (shift+tab to cycle)", Style::new().fg(Color::DarkGray)),
+        Span::styled(
+            format!(" ({})", key_text(KeyLabel::ShiftTab)),
+            Style::new().fg(Color::DarkGray),
+        ),
     ]
 }
 
@@ -347,18 +364,38 @@ fn focus_action_hint(app: &App) -> String {
         (Pane::Diff, Stage::Implementing) => {
             let n = app.workflow.diff.sections.len();
             let i = app.workflow.diff.focus + 1;
-            format!("change {i}/{n}  a=approve r=reject  Up/Down=change")
+            format!(
+                "change {i}/{n}  {}",
+                key_hint_text(&[
+                    (KeyLabel::Char('a'), ActionLabel::Approve),
+                    (KeyLabel::Char('r'), ActionLabel::Reject),
+                    (KeyLabel::UpDown, ActionLabel::Adjust),
+                ])
+            )
         }
         (Pane::Review, Stage::Verify) => {
             let n = app.workflow.review.len();
             let i = app.workflow.review.focus + 1;
-            format!("finding {i}/{n}  a=approve r=reject i=rework")
+            format!(
+                "finding {i}/{n}  {}",
+                key_hint_text(&[
+                    (KeyLabel::Char('a'), ActionLabel::Approve),
+                    (KeyLabel::Char('r'), ActionLabel::Reject),
+                    (KeyLabel::Char('i'), ActionLabel::Rework),
+                ])
+            )
         }
         (Pane::Verify, Stage::Verify) => {
             if app.workflow.verify_result.passed {
-                "a=complete  r=rework".to_string()
+                key_hint_text(&[
+                    (KeyLabel::Char('a'), ActionLabel::Confirm),
+                    (KeyLabel::Char('r'), ActionLabel::Rework),
+                ])
             } else {
-                "checks failed  r=rework".to_string()
+                format!(
+                    "checks failed  {}",
+                    key_hint_text(&[(KeyLabel::Char('r'), ActionLabel::Rework)])
+                )
             }
         }
         _ => stage_hint(app),
@@ -389,85 +426,126 @@ pub fn draw_scroll_status(f: &mut Frame, area: Rect, app: &App) {
                 Style::new().add_modifier(Modifier::REVERSED),
             ),
             Span::raw(post.to_string()),
-            Span::styled("  Enter=re-search Esc=cancel", style),
+            Span::styled(
+                format!(
+                    "  {}",
+                    key_hint_text(&[
+                        (KeyLabel::Enter, ActionLabel::Search),
+                        (KeyLabel::Esc, ActionLabel::Cancel),
+                    ])
+                ),
+                style,
+            ),
         ];
         if buf.is_empty() {
             spans.push(Span::styled("  (empty = no match)", style));
         }
         Line::from(spans)
     } else if app.ui.transcript_view.search_active() {
-        let n = app.ui.transcript_view.search_matches_len();
-        let focus = if n == 0 {
-            0
-        } else {
-            app.ui.transcript_view.search_focus() + 1
-        };
-        let query = app.ui.transcript_view.search_query().trim();
-        let text = if app.ui.transcript_view.search_corpus_truncated() {
-            // Honest degrade: the log is over the threshold, so the snapshot
-            // is empty -- not a "no match". Tell the user why.
-            let mb = (app.ui.transcript_view.search_corpus_log_bytes() / (1024 * 1024)).max(1);
-            format!(
-                " SEARCH  {query}  log {mb}MB too large — full search needs disk viewport (not built)  q=exit "
-            )
-        } else if app.window_browsing() {
-            // Scanning (the G full scan): show progress instead of the
-            // position, so the user sees the scan advancing + knows Esc stops
-            // it. Follows less's indexing indicator style.
-            if app.sessions.current.scan_state.indexing.get() {
-                let total = app.sessions.current.scan_state.scan_total.get();
-                let pct = (100 * app.sessions.current.scan_state.scanned_bytes.get())
-                    .checked_div(total)
-                    .unwrap_or(0);
-                format!(" SEARCH  {query}  indexing… {pct}%  Esc=stop  q=exit ")
-            } else {
-                // Byte-window mode: position is a byte percentage (global line
-                // count is unknowable without reading the whole log -- less
-                // shows a percentage for the same reason). window_anchor is the
-                // byte where the loaded window starts, divided by the frozen
-                // file size. No line/total -- the window rows are one screen,
-                // not the whole log.
-                let pct = app
-                    .window_anchor()
-                    .checked_mul(100)
-                    .and_then(|p| p.checked_div(app.frozen_file_size()))
-                    .unwrap_or(0);
-                let skipped = if app.window_skipped() > 0 {
-                    format!("  · {} lines skipped", app.window_skipped())
-                } else {
-                    String::new()
-                };
-                if n == 0 {
-                    format!(" SEARCH  {query}  no match  {pct}%  q=exit ")
-                } else {
-                    format!(
-                        " SEARCH  {query}  {focus}/{n}  {pct}%  n=older N=newer{skipped}  q=exit "
-                    )
-                }
-            }
-        } else if n == 0 {
-            format!(" SEARCH  {query}  no match  q=exit ")
-        } else {
-            let skipped = if app.ui.transcript_view.search_corpus_skipped() > 0 {
-                format!(
-                    "  · {} lines skipped",
-                    app.ui.transcript_view.search_corpus_skipped()
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                " SEARCH  {query}  {focus}/{n}  line {line}/{total}  n=older N=newer{skipped}  q=exit "
-            )
-        };
-        Line::from(Span::styled(text, style))
+        Line::from(Span::styled(search_status_text(app, line, total), style))
     } else {
         Line::from(Span::styled(
-            format!(" SCROLL  line {line}/{total}  /=search  Esc=tail "),
+            format!(
+                " SCROLL  line {line}/{total}  {} ",
+                key_hint_text(&[
+                    (KeyLabel::Char('/'), ActionLabel::Search),
+                    (KeyLabel::Esc, ActionLabel::Back),
+                ])
+            ),
             style,
         ))
     };
     f.render_widget(Paragraph::new(line_widget), area);
+}
+
+/// One-line search status text: the match position, the mode-specific
+/// percent or line position, and the keys that act on the search view.
+fn search_status_text(app: &App, line: usize, total: usize) -> String {
+    let n = app.ui.transcript_view.search_matches_len();
+    let focus = if n == 0 {
+        0
+    } else {
+        app.ui.transcript_view.search_focus() + 1
+    };
+    let query = app.ui.transcript_view.search_query().trim();
+    if app.ui.transcript_view.search_corpus_truncated() {
+        // Honest degrade: the log is over the threshold, so the snapshot
+        // is empty -- not a "no match". Tell the user why.
+        let mb = (app.ui.transcript_view.search_corpus_log_bytes() / (1024 * 1024)).max(1);
+        return format!(
+            " SEARCH  {query}  log {mb}MB too large — full search needs disk viewport (not built)  {} ",
+            key_hint_text(&[(KeyLabel::Char('q'), ActionLabel::Quit)])
+        );
+    }
+    if app.window_browsing() {
+        // Scanning (the G full scan): show progress instead of the position,
+        // so the user sees the scan advancing + knows Esc stops it. Follows
+        // less's indexing indicator style.
+        if app.sessions.current.scan_state.indexing.get() {
+            let total = app.sessions.current.scan_state.scan_total.get();
+            let pct = (100 * app.sessions.current.scan_state.scanned_bytes.get())
+                .checked_div(total)
+                .unwrap_or(0);
+            return format!(
+                " SEARCH  {query}  indexing… {pct}%  {} ",
+                key_hint_text(&[
+                    (KeyLabel::Esc, ActionLabel::Stop),
+                    (KeyLabel::Char('q'), ActionLabel::Quit),
+                ])
+            );
+        }
+        // Byte-window mode: position is a byte percentage (global line count
+        // is unknowable without reading the whole log -- less shows a
+        // percentage for the same reason). window_anchor is the byte where
+        // the loaded window starts, divided by the frozen file size. No
+        // line/total -- the window rows are one screen, not the whole log.
+        let pct = app
+            .window_anchor()
+            .checked_mul(100)
+            .and_then(|p| p.checked_div(app.frozen_file_size()))
+            .unwrap_or(0);
+        let skipped = if app.window_skipped() > 0 {
+            format!("  · {} lines skipped", app.window_skipped())
+        } else {
+            String::new()
+        };
+        if n == 0 {
+            return format!(
+                " SEARCH  {query}  no match  {pct}%  {} ",
+                key_hint_text(&[(KeyLabel::Char('q'), ActionLabel::Quit)])
+            );
+        }
+        return format!(
+            " SEARCH  {query}  {focus}/{n}  {pct}%  {}{skipped}  {} ",
+            key_hint_text(&[
+                (KeyLabel::Char('n'), ActionLabel::Prev),
+                (KeyLabel::Char('N'), ActionLabel::Next),
+            ]),
+            key_hint_text(&[(KeyLabel::Char('q'), ActionLabel::Quit)])
+        );
+    }
+    if n == 0 {
+        return format!(
+            " SEARCH  {query}  no match  {} ",
+            key_hint_text(&[(KeyLabel::Char('q'), ActionLabel::Quit)])
+        );
+    }
+    let skipped = if app.ui.transcript_view.search_corpus_skipped() > 0 {
+        format!(
+            "  · {} lines skipped",
+            app.ui.transcript_view.search_corpus_skipped()
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        " SEARCH  {query}  {focus}/{n}  line {line}/{total}  {}{skipped}  {} ",
+        key_hint_text(&[
+            (KeyLabel::Char('n'), ActionLabel::Prev),
+            (KeyLabel::Char('N'), ActionLabel::Next),
+        ]),
+        key_hint_text(&[(KeyLabel::Char('q'), ActionLabel::Quit)])
+    )
 }
 
 /// The contextual hint for the current stage. Tells the user what action is
@@ -482,9 +560,22 @@ fn stage_hint(app: &App) -> String {
                 "type a task + Enter, or /".to_string()
             }
         }
-        Stage::Design => "approve design? [a]".to_string(),
-        Stage::Implementing => "a=approve r=reject  Up/Down=change".to_string(),
-        Stage::Verify => "verify: a=approve/complete r=rework".to_string(),
+        Stage::Design => format!(
+            "approve design?  {}",
+            key_hint_text(&[(KeyLabel::Char('a'), ActionLabel::Approve)])
+        ),
+        Stage::Implementing => key_hint_text(&[
+            (KeyLabel::Char('a'), ActionLabel::Approve),
+            (KeyLabel::Char('r'), ActionLabel::Reject),
+            (KeyLabel::UpDown, ActionLabel::Adjust),
+        ]),
+        Stage::Verify => format!(
+            "verify: {}",
+            key_hint_text(&[
+                (KeyLabel::Char('a'), ActionLabel::Approve),
+                (KeyLabel::Char('r'), ActionLabel::Rework),
+            ])
+        ),
         Stage::Done => "done. /clear to start over".to_string(),
     }
 }

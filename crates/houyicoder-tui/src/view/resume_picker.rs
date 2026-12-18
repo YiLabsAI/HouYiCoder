@@ -19,7 +19,7 @@ use crate::resume_picker::age_column;
 use crate::resume_picker::format_size;
 use crate::state::App;
 use crate::view::line_wrap::truncate_width;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint, key_hint_text};
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -105,16 +105,16 @@ pub fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         f.render_stateful_widget(list, chunks[1], &mut state);
     }
     // Footer: the key hints.
-    let scope_toggle = if app.ui.navigation.resume_picker.all_workspaces {
-        "this workspace"
+    let scope_action = if app.ui.navigation.resume_picker.all_workspaces {
+        ActionLabel::ThisWorkspace
     } else {
-        "all workspaces"
+        ActionLabel::AllWorkspaces
     };
     let footer = Paragraph::new(key_hint(&[
-        ("Up/Down", "select"),
-        ("Enter", "resume"),
-        ("Ctrl+A", scope_toggle),
-        ("Esc", "close"),
+        (KeyLabel::UpDown, ActionLabel::Select),
+        (KeyLabel::Enter, ActionLabel::Resume),
+        (KeyLabel::CtrlA, scope_action),
+        (KeyLabel::Esc, ActionLabel::Close),
     ]))
     .style(Style::new().fg(Color::DarkGray));
     f.render_widget(footer, chunks[2]);
@@ -132,8 +132,9 @@ fn format_row(row: &SessionRow, now: u64, width: u16, selected: bool) -> ListIte
     let second = if selected {
         if row.workspace == WorkspaceScope::Other && row.availability.is_free() {
             Some(format!(
-                "in {} \u{00b7} Enter copies command to resume there",
-                row.cwd
+                "in {} \u{00b7} {}",
+                row.cwd,
+                key_hint_text(&[(KeyLabel::Enter, ActionLabel::Copy)])
             ))
         } else {
             row.availability

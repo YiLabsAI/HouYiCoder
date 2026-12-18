@@ -29,7 +29,7 @@ pub use crate::command::render::{format_tokens, token_bracket};
 use crate::state::{TrajectoryDrill, TrajectoryPaneState, TrajectoryTurnKey};
 use crate::view::byte_size::format_byte_size;
 use crate::view::line_wrap::{sanitize_display, truncate_width, wrap_line};
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use crate::view::relative_time::{format_span_ms, now_epoch_secs, relative_time};
 use houyicoder_protocol::llm::{UsageProvenance, count_visible};
 use std::sync::Arc;

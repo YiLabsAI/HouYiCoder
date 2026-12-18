@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use super::{CheckpointRow, row_at, target_name, written_label};
 use crate::state::App;
 use crate::ui::RestoreFocus;
-use crate::view::navigation::{block_with_keys, tab_header};
+use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, block_with_keys, tab_header};
 
 /// The restore confirmation: the focused buttons, what the restore will do to
 /// this target, and the last answer the host gave. The buttons start on the
@@ -78,13 +78,13 @@ pub(super) fn draw_restore(f: &mut Frame, area: Rect, app: &App) {
     }
     // The keys follow the buttons: while the restore is out none of them acts,
     // so naming them would promise actions the pane will ignore.
-    let keys: &[(&str, &str)] = if restoring {
+    let keys: &[HintPair] = if restoring {
         &[]
     } else {
         &[
-            ("Left/Right", "choose"),
-            ("Enter", "confirm"),
-            ("Esc", "back"),
+            (KeyLabel::LeftRight, ActionLabel::Choose),
+            (KeyLabel::Enter, ActionLabel::Confirm),
+            (KeyLabel::Esc, ActionLabel::Back),
         ]
     };
     block_with_keys(f, area, lines, keys, &pane.scroll);

@@ -8,6 +8,7 @@ use crate::keys::handle_working;
 use crate::state::Pane;
 use crate::test_harness::dump_buffer;
 use crate::test_harness::key;
+use crate::view::navigation::{KeyLabel, key_text};
 use crate::view::working;
 use crossterm::event::KeyCode;
 use ratatui::Terminal;
@@ -193,7 +194,7 @@ fn test_record_facts_stay_visible() {
         "the header still names the record"
     );
     assert!(
-        shown(&app, "Up/Down to scroll"),
+        shown(&app, &format!("{} scroll", key_text(KeyLabel::UpDown))),
         "and the footer still names the keys"
     );
 }

@@ -17,6 +17,7 @@ use crate::state::scan_chunk::{PendingScanChunk, SCAN_CHUNK_BUDGET, ScanChunkPol
 use crate::transcript::rows::NamedRows;
 use crate::transcript::search_read::{SearchReadRequest, WalkToward};
 use crate::transcript::snapshot::ScanProgress;
+use crate::view::navigation::{KeyLabel, key_text};
 
 mod read_pump;
 
@@ -47,7 +48,10 @@ impl App {
             self.ui.notifications.add(Notification::immediate(
                 "search-blocked-teammate",
                 NotifKind::Text {
-                    text: "shift+↑↓ to exit the teammate view, then search".to_string(),
+                    text: format!(
+                        "Press {} to exit the teammate view, then search",
+                        key_text(KeyLabel::ShiftUpDown)
+                    ),
                     color: None,
                 },
                 Duration::from_millis(2000),

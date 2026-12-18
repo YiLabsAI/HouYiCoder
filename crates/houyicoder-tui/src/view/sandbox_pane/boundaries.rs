@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 
 use super::TABS;
 use crate::state::App;
-use crate::view::navigation::{block_with_keys, tab_header};
+use crate::view::navigation::{ActionLabel, KeyLabel, block_with_keys, tab_header};
 
 /// What confines the session. A fence the host could not set up states its
 /// reason rather than reading as a healthy boundary, and a session with no
@@ -63,7 +63,10 @@ pub(super) fn draw_boundaries(f: &mut Frame, area: Rect, app: &App) {
         f,
         area,
         lines,
-        &[("Tab/Left/Right", "switch tab"), ("Esc", "close")],
+        &[
+            (KeyLabel::TabLeftRight, ActionLabel::SwitchTab),
+            (KeyLabel::Esc, ActionLabel::Close),
+        ],
         &pane.scroll,
     );
 }

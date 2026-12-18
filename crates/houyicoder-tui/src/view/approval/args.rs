@@ -18,6 +18,7 @@ use crate::records::Approval;
 
 use crate::view::diff::full_lines;
 use crate::view::line_wrap::{wrap_line, wrap_styled_line};
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 /// The most rows the arguments block may take. A long command or a large edit
 /// diff used to grow the card without limit, which pushed the question and the
@@ -141,11 +142,12 @@ pub(super) fn fold_rows(
 /// first part to go when the card is too narrow to hold it: the count is what
 /// tells the user rows are missing, so the count outlives the offer.
 fn fold_marker(hidden: usize, expanded: bool, width: u16) -> Line<'static> {
-    let offer = if expanded {
-        " \u{2014} ctrl+o to collapse"
+    let action = if expanded {
+        ActionLabel::Collapse
     } else {
-        " \u{2014} ctrl+o to expand"
+        ActionLabel::Expand
     };
+    let offer = format!(" \u{2014} {}", key_hint_text(&[(KeyLabel::CtrlO, action)]));
     let mark = detect_glyph_set().ellipsis();
     let candidates = [
         format!("   {mark} ({hidden} lines hidden{offer}) {mark}"),

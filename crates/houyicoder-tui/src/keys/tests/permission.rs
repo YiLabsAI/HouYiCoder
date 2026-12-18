@@ -184,7 +184,7 @@ fn test_approval_popup_no_placeholder() {
         text.contains("Do you want to proceed?"),
         "proceed question missing:\n{text}"
     );
-    assert!(text.contains("Esc to cancel"), "Esc hint missing:\n{text}");
+    assert!(text.contains("Esc cancel"), "Esc hint missing:\n{text}");
 }
 
 #[test]
@@ -573,7 +573,7 @@ fn test_permission_pane_renders_tabs() {
     assert!(text.contains("Workspace"), "tab header lists Workspace");
     assert!(text.contains("[Allow]"), "active tab is bracketed");
     assert!(
-        text.contains("Esc to close"),
+        text.contains("Esc close"),
         "rule-tab footer shows the close hint: {text}"
     );
     assert_eq!(app.ui.permission_pane.tab, PermissionTab::Allow);

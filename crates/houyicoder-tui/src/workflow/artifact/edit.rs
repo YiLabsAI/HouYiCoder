@@ -6,6 +6,14 @@
 
 use crate::artifact::{ArtifactMode, ChangeProposer};
 use crate::state::App;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
+
+fn review_hint() -> String {
+    key_hint_text(&[
+        (KeyLabel::Char('a'), ActionLabel::Approve),
+        (KeyLabel::Char('r'), ActionLabel::Reject),
+    ])
+}
 
 impl App {
     /// Submit the in-progress artifact edit on Enter. Dispatches by the
@@ -26,7 +34,10 @@ impl App {
                 self.workflow.artifact.set_pending_replace(text);
                 self.workflow.artifact.cancel_mode();
                 self.system_line(if self.workflow.artifact.pending_proposal().is_some() {
-                    format!("artifact: replace proposed for line {line} (a=approve r=reject)")
+                    format!(
+                        "artifact: replace proposed for line {line} ({})",
+                        review_hint()
+                    )
                 } else {
                     "artifact: empty document, nothing to replace".to_string()
                 });
@@ -39,7 +50,10 @@ impl App {
                 self.workflow.artifact.set_pending_insert(text);
                 self.workflow.artifact.cancel_mode();
                 self.system_line(if self.workflow.artifact.pending_proposal().is_some() {
-                    format!("artifact: insert proposed below line {line} (a=approve r=reject)")
+                    format!(
+                        "artifact: insert proposed below line {line} ({})",
+                        review_hint()
+                    )
                 } else {
                     "artifact: empty document, nothing to insert below".to_string()
                 });
@@ -61,7 +75,8 @@ impl App {
                     Ok(Some(proposal)) => {
                         self.workflow.artifact.set_pending(Some(proposal));
                         self.system_line(format!(
-                            "artifact: NL proposal pending for line {line} (a=approve r=reject)"
+                            "artifact: NL proposal pending for line {line} ({})",
+                            review_hint()
                         ));
                     }
                     Ok(None) => self.system_line(
@@ -81,7 +96,10 @@ impl App {
         let line = self.workflow.artifact.focus() + 1;
         self.workflow.artifact.set_pending_delete();
         self.system_line(if self.workflow.artifact.pending_proposal().is_some() {
-            format!("artifact: delete proposed for line {line} (a=approve r=reject)")
+            format!(
+                "artifact: delete proposed for line {line} ({})",
+                review_hint()
+            )
         } else {
             "artifact: empty document, nothing to delete".to_string()
         });

@@ -61,10 +61,10 @@ fn test_fold_keeps_fitting_rows() {
 fn test_fold_marker_offers_key() {
     let rows: Vec<Line<'static>> = (0..40).map(|i| Line::from(format!("row {i}"))).collect();
     let marker = fold_rows(rows.clone(), 12, false, WIDTH)[5].to_string();
-    assert!(marker.contains("ctrl+o to expand"), "{marker}");
+    assert!(marker.contains("Ctrl+O expand"), "{marker}");
     let expanded = fold_rows(rows, 12, true, WIDTH)[5].to_string();
     assert!(expanded.contains("29 lines hidden"), "{expanded}");
-    assert!(expanded.contains("ctrl+o to collapse"), "{expanded}");
+    assert!(expanded.contains("Ctrl+O collapse"), "{expanded}");
 }
 
 /// The cap is the fixed maximum on a tall terminal and a third of its height

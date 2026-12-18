@@ -24,7 +24,7 @@ use crate::session::capabilities::model::ModelCapability;
 use crate::state::App;
 use crate::state::model_draft::{ModelDraft, ModelSettingFocus};
 use crate::view::line_wrap::truncate_width;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use houyicoder_protocol::frontend::model::{
     ContextWindow, ContextWindowSource, FastModeAvailability, ModelChoice,
 };
@@ -376,7 +376,8 @@ fn footer_line(model: &ModelCapability, wide: bool, fast_shown: bool) -> Line<'s
             "No models configured · ",
             Style::new().fg(Color::DarkGray),
         ));
-        line.spans.extend(key_hint(&[("Esc", "cancel")]).spans);
+        line.spans
+            .extend(key_hint(&[(KeyLabel::Esc, ActionLabel::Cancel)]).spans);
         return line;
     }
     if wide {
@@ -384,22 +385,25 @@ fn footer_line(model: &ModelCapability, wide: bool, fast_shown: bool) -> Line<'s
         // screen; with Fast Mode hidden, the arrows on effort need no hop.
         if fast_shown {
             key_hint(&[
-                ("Tab", "setting"),
-                ("Left/Right", "adjust"),
-                ("Up/Down", "select"),
-                ("Enter", "save"),
-                ("Esc", "cancel"),
+                (KeyLabel::Tab, ActionLabel::Choose),
+                (KeyLabel::LeftRight, ActionLabel::Adjust),
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::Enter, ActionLabel::Save),
+                (KeyLabel::Esc, ActionLabel::Cancel),
             ])
         } else {
             key_hint(&[
-                ("Left/Right", "adjust"),
-                ("Up/Down", "select"),
-                ("Enter", "save"),
-                ("Esc", "cancel"),
+                (KeyLabel::LeftRight, ActionLabel::Adjust),
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::Enter, ActionLabel::Save),
+                (KeyLabel::Esc, ActionLabel::Cancel),
             ])
         }
     } else {
-        key_hint(&[("Enter", "save"), ("Esc", "cancel")])
+        key_hint(&[
+            (KeyLabel::Enter, ActionLabel::Save),
+            (KeyLabel::Esc, ActionLabel::Cancel),
+        ])
     }
 }
 

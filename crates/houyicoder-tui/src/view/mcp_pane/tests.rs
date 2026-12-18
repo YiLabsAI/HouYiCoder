@@ -10,6 +10,7 @@ use houyicoder_protocol::mcp::{
 use crate::composition;
 use crate::state::{App, Pane, Screen};
 use crate::test_harness::render_text;
+use crate::view::navigation::{KeyLabel, key_text};
 
 fn row(name: &str, state: McpConnectionState, scope: McpConfigScope) -> McpServerStatusView {
     McpServerStatusView {
@@ -96,11 +97,11 @@ fn test_list_empty_message() {
         "the empty state shows: {out}"
     );
     assert!(
-        !out.contains("Enter to open"),
+        !out.contains("Enter open"),
         "no row, nothing to open: {out}"
     );
     assert!(
-        !out.contains("r to reconnect"),
+        !out.contains("r reconnect"),
         "no row, no reconnect hint: {out}"
     );
 }
@@ -158,22 +159,22 @@ fn test_hints_follow_selection() {
     let mut app = pane_app(rows);
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("r to reconnect"),
+        out.contains("r reconnect"),
         "the connected row offers reconnect: {out}"
     );
     assert!(
-        out.contains("t to toggle"),
+        out.contains("t toggle"),
         "the connected row offers toggle: {out}"
     );
 
     app.ui.mcp_pane.cursor = 1;
     let out = render_text(&app, 80, 24);
     assert!(
-        !out.contains("r to reconnect"),
+        !out.contains("r reconnect"),
         "the locked row hides reconnect: {out}"
     );
     assert!(
-        !out.contains("t to toggle"),
+        !out.contains("t toggle"),
         "the locked row hides toggle: {out}"
     );
     assert!(
@@ -185,11 +186,11 @@ fn test_hints_follow_selection() {
     app.ui.mcp_pane.open_detail();
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("Up/Down to scroll"),
+        out.contains(&format!("{} scroll", key_text(KeyLabel::UpDown))),
         "the detail scrolls: {out}"
     );
     assert!(
-        out.contains("Esc to back"),
+        out.contains("Esc back"),
         "the detail returns, not closes: {out}"
     );
 }

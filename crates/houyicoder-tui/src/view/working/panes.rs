@@ -84,8 +84,8 @@ pub(super) fn stash_approval_rows(f: &mut Frame, area: Rect, app: &App) {
         // drag still selects and copies the card text.
         let trimmed_row = row.trim_end();
         let tag = if trimmed_row.contains("lines hidden")
-            || trimmed_row.contains("ctrl+o to collapse")
-            || trimmed_row.contains("ctrl+o to expand")
+            || trimmed_row.contains("Ctrl+O expand")
+            || trimmed_row.contains("Ctrl+O collapse")
         {
             TAG_FOLD
         } else {

@@ -4,6 +4,7 @@
 use crate::artifact::ArtifactSession;
 use crate::state::{App, Pane, Stage, pane_for_stage};
 use crate::ui::SandboxTab;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 impl App {
     /// Enter a guided stage: push the old stage onto the history, set the new
@@ -108,8 +109,16 @@ impl App {
                     Ok(session) => {
                         self.workflow.artifact = session;
                         self.ui.navigation.pane = Pane::Artifact;
+                        let keys = key_hint_text(&[
+                            (KeyLabel::Char('c'), ActionLabel::Replace),
+                            (KeyLabel::Char('o'), ActionLabel::Insert),
+                            (KeyLabel::Char('d'), ActionLabel::Remove),
+                            (KeyLabel::Char('i'), ActionLabel::Newline),
+                            (KeyLabel::Char('a'), ActionLabel::Approve),
+                            (KeyLabel::Char('r'), ActionLabel::Reject),
+                        ]);
                         self.system_line(format!(
-                            "artifact: opened {} (c=replace o=insert d=delete i=nl; a/r=review)",
+                            "artifact: opened {} · {keys}",
                             self.workflow.artifact.path()
                         ));
                     }

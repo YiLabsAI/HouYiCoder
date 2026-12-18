@@ -18,7 +18,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::command::render::render_status;
 use crate::state::{App, enums::StatusTab};
-use crate::view::navigation::{key_hint, tab_header_at};
+use crate::view::navigation::{
+    ActionLabel, HintPair, KeyLabel, key_hint, key_hint_text, tab_header_at,
+};
 use crate::view::status::config_rows::{CONFIG_ROWS, row_changes, row_label, row_value};
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
@@ -68,14 +70,14 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
 /// The keys the pane offers, which follow the tab: a list tab names the two
 /// keys that move and act on its cursor, and the reading tabs name the tab
 /// switch alone.
-fn footer_keys(app: &App) -> Vec<(&'static str, &'static str)> {
-    let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
+fn footer_keys(app: &App) -> Vec<HintPair> {
+    let mut keys: Vec<HintPair> = Vec::new();
     if app.ui.navigation.status_pane.tab == StatusTab::Config {
-        keys.push(("Up/Down", "select"));
-        keys.push(("Enter", "change"));
+        keys.push((KeyLabel::UpDown, ActionLabel::Select));
+        keys.push((KeyLabel::Enter, ActionLabel::Choose));
     }
-    keys.push(("Tab/Left/Right", "switch tab"));
-    keys.push(("Esc", "close"));
+    keys.push((KeyLabel::TabLeftRight, ActionLabel::SwitchTab));
+    keys.push((KeyLabel::Esc, ActionLabel::Close));
     keys
 }
 
@@ -128,7 +130,10 @@ fn draw_tab_body(f: &mut Frame, tab: StatusTab, area: Rect, app: &App) {
 /// the inline-edit affordance exists without a separate footer line.
 fn name_hint_line(mut row: Line<'static>) -> Line<'static> {
     row.spans.push(Span::styled(
-        "  (e to rename)".to_string(),
+        format!(
+            "  ({})",
+            key_hint_text(&[(KeyLabel::Char('e'), ActionLabel::Rename)])
+        ),
         Style::new().fg(Color::DarkGray),
     ));
     row
@@ -161,7 +166,13 @@ fn name_edit_line(field: &InputField) -> Line<'static> {
         spans.push(Span::styled(" ".to_string(), cursor_style));
     }
     spans.push(Span::styled(
-        "  (Enter save · Esc cancel)".to_string(),
+        format!(
+            "  ({})",
+            key_hint_text(&[
+                (KeyLabel::Enter, ActionLabel::Save),
+                (KeyLabel::Esc, ActionLabel::Cancel),
+            ])
+        ),
         Style::new().fg(Color::DarkGray),
     ));
     Line::from(spans)

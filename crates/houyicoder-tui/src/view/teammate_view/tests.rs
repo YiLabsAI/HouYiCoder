@@ -73,7 +73,7 @@ fn test_banner_renders_name_hint() {
         "banner names the agent, got:\n{out}"
     );
     assert!(
-        out.contains("Esc to return"),
+        out.contains("Esc back"),
         "banner states how to leave, got:\n{out}"
     );
     assert!(
@@ -144,7 +144,7 @@ fn test_banner_hint_follows_state() {
     });
     let idle = render_text(&app, 80, 24);
     assert!(
-        idle.contains("Esc to return"),
+        idle.contains("Esc back"),
         "an idle child is left with Esc, got:\n{idle}"
     );
     assert!(
@@ -173,11 +173,11 @@ fn test_banner_hint_follows_state() {
         });
     let running = render_text(&app, 80, 24);
     assert!(
-        running.contains("Ctrl+X to kill"),
+        running.contains("Ctrl+X stop"),
         "a running child names the stop key, got:\n{running}"
     );
     assert!(
-        running.contains("Esc to return"),
+        running.contains("Esc back"),
         "and still names the way out, got:\n{running}"
     );
 }
@@ -373,12 +373,9 @@ fn test_banner_hint_matches_state() {
         .find(|l| l.contains("Viewing @verify"))
         .unwrap_or_else(|| panic!("no banner:\n{running}"));
     assert!(title.contains("running"), "the state is named: {title}");
+    assert!(title.contains("Esc back"), "the way out is named: {title}");
     assert!(
-        title.contains("Esc to return"),
-        "the way out is named: {title}"
-    );
-    assert!(
-        title.contains("Ctrl+X to kill"),
+        title.contains("Ctrl+X stop"),
         "and so is the way to stop it: {title}"
     );
 
@@ -397,7 +394,7 @@ fn test_banner_hint_matches_state() {
         "a static state label is not what the reader needs: {title}"
     );
     assert!(
-        title.contains("Esc to return"),
+        title.contains("Esc back"),
         "the way out is still named: {title}"
     );
     assert!(

@@ -7,6 +7,8 @@
 use std::env::var;
 use std::path::Path;
 
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
+
 /// Cursor position + search query for a list pane. The pane filters its
 /// entries against the query, then clamps the cursor to the filtered length
 /// before render. Esc clears the query.
@@ -103,9 +105,12 @@ pub fn truncate_path_with_home(path: &str, max: usize, home: &str) -> String {
 }
 
 /// Render the search hint line shown when a query is active. Shared so
-/// every list pane shows the same "search: [query] (Esc clears)" shape.
+/// every list pane shows the same "search: [query] (Esc cancel)" shape.
 pub fn search_hint_line(query: &str) -> String {
-    format!("search: [{query}]  (Esc clears)")
+    format!(
+        "search: [{query}]  ({})",
+        key_hint_text(&[(KeyLabel::Esc, ActionLabel::Cancel)])
+    )
 }
 
 /// Filter a list of items by a search query, returning indices into the

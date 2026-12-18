@@ -11,6 +11,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
+use crate::view::navigation::ActionLabel;
+
 use super::state::RecordFilter;
 use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp, truncate_width};
 
@@ -99,11 +101,11 @@ fn is_slow(record: &TrajectoryRecord, slow_ms: u64) -> bool {
 
 /// Label for the Left/Right hint: issues when the turn has any, else the slow
 /// rows the jump falls back to.
-pub(crate) fn jump_target_label(facts: &TurnFacts) -> &'static str {
+pub(crate) fn jump_target_label(facts: &TurnFacts) -> ActionLabel {
     if facts.has_issues() {
-        "next issue"
+        ActionLabel::NextIssue
     } else {
-        "next slow"
+        ActionLabel::NextSlow
     }
 }
 

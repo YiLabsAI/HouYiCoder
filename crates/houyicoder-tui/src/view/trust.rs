@@ -11,6 +11,7 @@ use ratatui::{
 
 use crate::list_pane_state::truncate_path;
 use crate::state::{App, TrustChoice};
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 /// Render the pending trust decision as the only startup surface.
 pub fn draw(f: &mut Frame, app: &App) {
@@ -48,7 +49,13 @@ pub fn draw(f: &mut Frame, app: &App) {
         ),
         option_line(app.trust_choice() == TrustChoice::Exit, "No, exit"),
         Line::from(Span::styled(
-            " Enter to confirm · Esc to cancel",
+            format!(
+                " {}",
+                key_hint_text(&[
+                    (KeyLabel::Enter, ActionLabel::Confirm),
+                    (KeyLabel::Esc, ActionLabel::Cancel),
+                ])
+            ),
             Style::new().fg(Color::DarkGray),
         )),
     ];

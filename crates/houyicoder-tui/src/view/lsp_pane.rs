@@ -22,7 +22,7 @@ use crate::lsp_pane_state::LspPaneState;
 use crate::state::App;
 use crate::view::line_wrap::cursor_window_offset;
 use crate::view::line_wrap::max_scroll_offset;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, key_hint};
 
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     // The detail level is only meaningful with a selected row; a stale level
@@ -107,18 +107,18 @@ fn draw_list(f: &mut Frame, inner: Rect, app: &App) {
 /// list has nothing to open, a locked row offers no toggle, and a disabled
 /// one offers no restart.
 fn list_hint(pane: &LspPaneState) -> Line<'static> {
-    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    let mut pairs: Vec<HintPair> = Vec::new();
     if !pane.rows.is_empty() {
-        pairs.push(("Up/Down", "select"));
-        pairs.push(("Enter", "open"));
+        pairs.push((KeyLabel::UpDown, ActionLabel::Select));
+        pairs.push((KeyLabel::Enter, ActionLabel::Open));
     }
     if pane.allows_restart() {
-        pairs.push(("r", "restart"));
+        pairs.push((KeyLabel::Char('r'), ActionLabel::Restart));
     }
     if pane.allows_toggle() {
-        pairs.push(("t", "toggle"));
+        pairs.push((KeyLabel::Char('t'), ActionLabel::Toggle));
     }
-    pairs.push(("Esc", "close"));
+    pairs.push((KeyLabel::Esc, ActionLabel::Close));
     key_hint(&pairs)
 }
 
@@ -174,14 +174,14 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App) {
 
 /// The detail's key hints, trimmed on the same rule as the list's.
 fn detail_hint(pane: &LspPaneState) -> Line<'static> {
-    let mut pairs: Vec<(&str, &str)> = vec![("Up/Down", "scroll")];
+    let mut pairs: Vec<HintPair> = vec![(KeyLabel::UpDown, ActionLabel::Scroll)];
     if pane.allows_restart() {
-        pairs.push(("r", "restart"));
+        pairs.push((KeyLabel::Char('r'), ActionLabel::Restart));
     }
     if pane.allows_toggle() {
-        pairs.push(("t", "toggle"));
+        pairs.push((KeyLabel::Char('t'), ActionLabel::Toggle));
     }
-    pairs.push(("Esc", "back"));
+    pairs.push((KeyLabel::Esc, ActionLabel::Back));
     key_hint(&pairs)
 }
 

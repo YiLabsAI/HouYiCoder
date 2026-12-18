@@ -601,7 +601,7 @@ fn test_search_all_informs_user() {
 // The in-view slash re-search bar: pressing slash inside the search view
 // opens a 1-row input bar seeded with the current query (less-style:
 // slash shows the last pattern, editable). Asserted at the render level:
-// the bar's chrome (Enter=re-search hint + the seeded query text) is on
+// the bar's chrome (Enter search hint + the seeded query text) is on
 // screen, not just the internal input_mode flag. A flag-only assertion
 // would pass even if the bar never rendered.
 #[test]
@@ -615,7 +615,7 @@ fn test_search_input_opens_seeded() {
     );
     let out = render(&app);
     assert!(
-        out.contains("Enter=re-search"),
+        out.contains("Enter search"),
         "input bar chrome visible: {out}"
     );
     assert!(
@@ -669,7 +669,7 @@ fn test_search_commit_switches_query() {
         "new query's newest match on screen: {out}"
     );
     assert!(
-        out.contains("n=older"),
+        out.contains("n prev"),
         "SEARCH chrome back (bar closed on commit): {out}"
     );
     assert!(
@@ -681,10 +681,10 @@ fn test_search_commit_switches_query() {
 // Cancelling the in-view bar (Esc) restores the prior query and matches
 // untouched -- the bar never mutated query/matches/focus (snapshot until
 // commit), so cancel is a no-op restore. The visible assertion: the SEARCH
-// chrome (with n=older suffix, only rendered when the bar is closed) is
+// chrome (with n prev suffix, only rendered when the bar is closed) is
 // back, and the prior query word is still on screen. If cancel failed to
-// close the bar, the input-bar chrome (Enter=re-search) would still show
-// and n=older would be absent.
+// close the bar, the input-bar chrome (Enter search) would still show
+// and n prev would be absent.
 #[test]
 fn test_search_cancel_restores_query() {
     let mut app = working();
@@ -704,7 +704,7 @@ fn test_search_cancel_restores_query() {
     handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let out = render(&app);
     assert!(
-        out.contains("n=older"),
+        out.contains("n prev"),
         "SEARCH chrome restored after cancel (bar closed): {out}"
     );
     assert!(
@@ -780,7 +780,7 @@ fn test_search_input_edits_buffer() {
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
     );
     assert!(
-        render(&app).contains("n=older"),
+        render(&app).contains("n prev"),
         "Ctrl+C cancels the bar: {}",
         render(&app)
     );

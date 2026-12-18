@@ -19,7 +19,7 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use crate::records::Approval;
 
 use super::line_wrap::{truncate_width, wrap_line};
-use super::navigation::key_hint;
+use super::navigation::{ActionLabel, KeyLabel, key_hint_fit, key_hint_text};
 use crate::state::App;
 use houyicoder_protocol::frontend::permission::AskSource;
 use houyicoder_protocol::frontend::run::ApprovalScope;
@@ -79,7 +79,10 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
             }
         };
         let header = if a.expanded {
-            format!("{base_header} (ctrl+o to collapse)")
+            format!(
+                "{base_header} ({})",
+                key_hint_text(&[(KeyLabel::CtrlO, ActionLabel::Collapse)])
+            )
         } else {
             base_header
         };
@@ -135,11 +138,14 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         // same key names here as in every other pane. The numbered keys are
         // not offered: the arrows already move the selection, and naming two
         // ways to do one thing doubles the row without adding an action.
-        let hint = key_hint(&[
-            ("Up/Down", "select"),
-            ("Enter", "confirm"),
-            ("Esc", "cancel"),
-        ]);
+        let hint = key_hint_fit(
+            &[
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::Enter, ActionLabel::Confirm),
+                (KeyLabel::Esc, ActionLabel::Cancel),
+            ],
+            rows.area.width,
+        );
         f.render_widget(
             Paragraph::new(hint).style(Style::new().fg(Color::DarkGray)),
             rows.take(1),
@@ -220,10 +226,15 @@ pub(super) fn essential_rows(a: &Approval) -> u16 {
 /// truncates the key hint rather than the choice the keys will act on.
 fn draw_narrow(f: &mut Frame, a: &Approval, area: Rect) {
     let line = format!(
-        " {} {}. {}  Up/Down to select \u{b7} Enter to confirm \u{b7} Esc to cancel",
+        " {} {}. {}  {}",
         detect_glyph_set().picker_cursor().trim_end(),
         option_number(a, a.selected),
         option_label(a, a.selected),
+        key_hint_text(&[
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Enter, ActionLabel::Confirm),
+            (KeyLabel::Esc, ActionLabel::Cancel),
+        ]),
     );
     let text = wrapped_rows(&line, area.width)
         .into_iter()

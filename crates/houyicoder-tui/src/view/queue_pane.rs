@@ -15,7 +15,7 @@ use ratatui::{
 
 use crate::input::queue::InputItem;
 use crate::state::App;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 
 /// The queue pane body: a header line, a scrollable list of pending items
@@ -63,11 +63,11 @@ pub(super) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     }
     f.render_widget(
         Paragraph::new(key_hint(&[
-            ("Up/Down", "select"),
-            ("Enter", "recall"),
-            ("R", "recall all"),
-            ("d", "delete"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Enter, ActionLabel::Insert),
+            (KeyLabel::Char('R'), ActionLabel::InsertAll),
+            (KeyLabel::Char('d'), ActionLabel::Remove),
+            (KeyLabel::Esc, ActionLabel::Close),
         ])),
         chunks[2],
     );

@@ -404,7 +404,7 @@ fn test_bash_signal_surfaces() {
     let body = extract_body("", &out);
     assert!(body.contains("Exit code 137"), "exit code surfaces: {body}");
     assert!(
-        body.contains("Killed by signal 9"),
+        body.contains("Stopped by signal 9"),
         "signal note surfaces: {body}"
     );
 }

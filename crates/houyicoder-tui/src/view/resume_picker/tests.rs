@@ -214,7 +214,7 @@ fn test_footer_shows_toggle_hint() {
     let buf = render_picker(rows, 0, 80, 8);
     let footer = row_text(&buf, 7);
     assert!(
-        footer.contains("Ctrl+A") && footer.contains("to all workspaces"),
+        footer.contains("Ctrl+A switch scope (all workspaces)"),
         "footer shows the toggle hint: {footer}"
     );
 }
@@ -243,7 +243,7 @@ fn test_header_shows_all_projects() {
     );
     let footer = row_text(term.backend().buffer(), 7);
     assert!(
-        footer.contains("this workspace"),
+        footer.contains("Ctrl+A switch scope (this workspace)"),
         "footer shows toggle back to this project: {footer}"
     );
 }
@@ -351,7 +351,7 @@ fn test_other_row_second_line() {
     let buf = render_picker_state(rows, 0, true, "", 80, 8);
     let line = row_text(&buf, 2);
     assert!(
-        line.contains("in /work/other · Enter copies command to resume there"),
+        line.contains("in /work/other · Enter copy"),
         "other-workspace hint: {line}"
     );
 }

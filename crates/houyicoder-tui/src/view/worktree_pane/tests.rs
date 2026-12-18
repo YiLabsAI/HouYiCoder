@@ -100,7 +100,7 @@ fn test_confirm_drops_branch() {
         .toggle_branch_deletion();
     let out = render(&app);
     assert!(
-        out.contains("deleted with the worktree, unmerged commits included (b to keep)"),
+        out.contains("deleted with the worktree, unmerged commits included (b keep)"),
         "{out}"
     );
 }
@@ -122,7 +122,7 @@ fn test_merged_branch_deleted() {
         out.contains("deleted with the worktree, already merged into dev"),
         "{out}"
     );
-    assert!(!out.contains("(b to keep)"), "{out}");
+    assert!(!out.contains("(b keep)"), "{out}");
 }
 
 /// A 20-row terminal still shows the keys that act on the detail and on the
@@ -131,7 +131,7 @@ fn test_merged_branch_deleted() {
 fn test_small_terminal_keeps_hint() {
     let detail = with_preview(worktree_preview("alpha"), WorktreeLevel::Detail);
     let out = render_text(&detail, 80, 20);
-    assert!(out.contains("d to remove"), "{out}");
+    assert!(out.contains("d remove"), "{out}");
 
     let confirm = with_preview(worktree_preview("alpha"), WorktreeLevel::Confirm);
     let out = render_text(&confirm, 80, 20);
@@ -151,7 +151,7 @@ fn test_notice_keeps_hint_visible() {
         .borrow_mut()
         .set_notice("the worktree changed since the preview".to_string());
     let out = render_text(&detail, 80, 20);
-    assert!(out.contains("d to remove"), "{out}");
+    assert!(out.contains("d remove"), "{out}");
 
     let confirm = with_preview(worktree_preview("alpha"), WorktreeLevel::Confirm);
     confirm
@@ -162,7 +162,7 @@ fn test_notice_keeps_hint_visible() {
         .set_notice("the worktree changed since the preview".to_string());
     let out = render_text(&confirm, 80, 20);
     assert!(out.contains("Removal:"), "{out}");
-    assert!(out.contains("Esc to back"), "{out}");
+    assert!(out.contains("Esc back"), "{out}");
 }
 
 /// With room for the notice, the answer sits above the key row.
@@ -180,7 +180,7 @@ fn test_notice_shows_with_room() {
         out.contains("Notice:   the worktree changed since the preview"),
         "{out}"
     );
-    assert!(out.contains("d to remove"), "{out}");
+    assert!(out.contains("d remove"), "{out}");
 }
 
 /// A pane too short for the detail keeps its tail reachable: the last field is
@@ -264,9 +264,29 @@ fn test_refused_preview_offers_nothing() {
     app.ui.worktree_pane.level.set(WorktreeLevel::Confirm);
     let out = render(&app);
     assert!(out.contains("cannot read the worktree"), "{out}");
-    assert!(out.contains("r to read again"), "{out}");
+    assert!(out.contains("r read again"), "{out}");
     assert!(!out.contains("Remove worktree"), "{out}");
-    assert!(!out.contains("branch choice"), "{out}");
+}
+
+/// The branch key names the state it reaches: a deletable unmerged branch
+/// offers drop, and after the toggle the same key offers keep.
+#[test]
+fn test_branch_key_names_draft() {
+    let unmerged = with_preview(worktree_preview("alpha"), WorktreeLevel::Confirm);
+    let out = render(&unmerged);
+    assert!(
+        out.contains("b drop"),
+        "default draft keeps the branch: {out}"
+    );
+    {
+        let mut draft = unmerged.ui.worktree_pane.draft.borrow_mut();
+        draft.toggle_branch_deletion();
+    }
+    let out = render(&unmerged);
+    assert!(
+        out.contains("b keep"),
+        "toggled draft deletes the branch: {out}"
+    );
 }
 
 /// A confirmation still waiting on its preview offers only the way back out,
@@ -285,7 +305,7 @@ fn test_reading_preview_offers_escape() {
         out.contains("Reading what a removal would discard"),
         "{out}"
     );
-    assert!(out.contains("Esc to back"), "{out}");
+    assert!(out.contains("Esc back"), "{out}");
     assert!(!out.contains("read again"), "{out}");
     assert!(!out.contains("Remove worktree"), "{out}");
 }
@@ -330,10 +350,7 @@ fn test_list_shows_notice() {
     ));
     let out = render(&app);
     assert!(out.contains("main working tree"), "{out}");
-    assert!(
-        out.contains("d to remove"),
-        "the keys keep their row: {out}"
-    );
+    assert!(out.contains("d remove"), "the keys keep their row: {out}");
 }
 
 /// A tree this product did not create keeps its branch, so the confirmation
@@ -348,7 +365,7 @@ fn test_foreign_branch_stays() {
         out.contains("branch worktree-alpha kept in the repository"),
         "{out}"
     );
-    assert!(!out.contains("b to branch choice"), "{out}");
+    assert!(!out.contains("b keep") && !out.contains("b drop"), "{out}");
 }
 
 /// A tree with nothing ignored says so rather than showing an empty suffix.
@@ -376,9 +393,9 @@ fn test_main_detail_offers_back() {
         out.contains("State:    main working tree (current)"),
         "{out}"
     );
-    assert!(!out.contains("e to enter"), "{out}");
-    assert!(!out.contains("d to remove"), "{out}");
-    assert!(out.contains("Esc to back"), "{out}");
+    assert!(!out.contains("e open"), "{out}");
+    assert!(!out.contains("d remove"), "{out}");
+    assert!(out.contains("Esc back"), "{out}");
 }
 
 /// A main working tree that is not current cannot be entered either, so its
@@ -393,8 +410,8 @@ fn test_main_detail_hides_enter() {
     app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("State:    main working tree"), "{out}");
-    assert!(!out.contains("e to enter"), "{out}");
-    assert!(!out.contains("d to remove"), "{out}");
+    assert!(!out.contains("e open"), "{out}");
+    assert!(!out.contains("d remove"), "{out}");
 }
 
 /// The list footer names only the verbs the selected row accepts: the main
@@ -406,9 +423,9 @@ fn test_list_skips_main_verbs() {
     entry.is_main = true;
     entry.is_current = false;
     let out = render(&app);
-    assert!(out.contains("Enter to open"), "{out}");
-    assert!(!out.contains("e to enter"), "{out}");
-    assert!(!out.contains("d to remove"), "{out}");
+    assert!(out.contains("Enter open"), "{out}");
+    assert!(!out.contains("e open"), "{out}");
+    assert!(!out.contains("d remove"), "{out}");
 }
 
 /// An empty list has no row to open, so the footer names no row action.
@@ -417,10 +434,10 @@ fn test_empty_list_hides_keys() {
     let mut app = pane_app();
     app.sessions.current.capabilities.worktree.entries.clear();
     let out = render(&app);
-    assert!(!out.contains("Enter to open"), "{out}");
-    assert!(!out.contains("e to enter"), "{out}");
-    assert!(!out.contains("d to remove"), "{out}");
-    assert!(out.contains("Esc to close"), "{out}");
+    assert!(!out.contains("Enter open"), "{out}");
+    assert!(!out.contains("e open"), "{out}");
+    assert!(!out.contains("d remove"), "{out}");
+    assert!(out.contains("Esc close"), "{out}");
 }
 
 /// A linked tree the session works in cannot be entered again or removed, so
@@ -432,8 +449,8 @@ fn test_current_detail_hides_verbs() {
     app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("State:    current worktree"), "{out}");
-    assert!(!out.contains("e to enter"), "{out}");
-    assert!(!out.contains("d to remove"), "{out}");
+    assert!(!out.contains("e open"), "{out}");
+    assert!(!out.contains("d remove"), "{out}");
 }
 
 /// A linked tree the session is not working in is the one the verbs act on.
@@ -443,8 +460,8 @@ fn test_detail_linked_offers_verbs() {
     app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("State:    linked worktree"), "{out}");
-    assert!(out.contains("e to enter"), "{out}");
-    assert!(out.contains("d to remove"), "{out}");
+    assert!(out.contains("e open"), "{out}");
+    assert!(out.contains("d remove"), "{out}");
 }
 
 /// The list legend names both markers, and the dirty marker takes the warning

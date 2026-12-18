@@ -339,7 +339,7 @@ fn test_skills_pane_showcase() {
     println!("--- /skills pane showcase (80x24) ---\n{out}\n--- end ---");
     assert!(out.contains("Skills"), "pane title renders");
     assert!(out.contains("3 skills discovered"), "count line renders");
-    assert!(out.contains("Esc to close"), "close hint renders");
+    assert!(out.contains("Esc close"), "close hint renders");
 }
 
 #[test]

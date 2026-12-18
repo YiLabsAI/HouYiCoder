@@ -88,7 +88,7 @@ fn test_picker_renders_open() {
     app.ui.navigation.skill_picker.open = true;
     let out = render_text(&app, 80, 24);
     assert!(out.contains("alpha"), "skill name in picker: {out}");
-    assert!(out.contains("Enter to insert"), "nav hint in picker: {out}");
+    assert!(out.contains("Enter insert"), "nav hint in picker: {out}");
 }
 
 /// The picker shows the empty-state line when no skills are discovered.
@@ -153,7 +153,7 @@ fn test_picker_hidden_closed() {
     }];
     let out = render_text(&app, 80, 24);
     assert!(
-        !out.contains("Enter to insert"),
+        !out.contains("Enter insert"),
         "picker title must not render when closed: {out}"
     );
 }

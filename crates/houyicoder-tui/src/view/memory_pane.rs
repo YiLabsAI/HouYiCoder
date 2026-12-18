@@ -27,7 +27,7 @@ use crate::session::capabilities::MemoryCapability;
 use crate::state::App;
 use crate::state::enums::MemoryScopeTab;
 use crate::view::line_wrap::{max_scroll_offset, truncate_width, wrap_styled_line};
-use crate::view::navigation::{key_hint, tab_header};
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint, tab_header};
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -99,18 +99,18 @@ pub(super) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
 fn memory_footer(tab: MemoryScopeTab) -> Vec<Line<'static>> {
     if tab == MemoryScopeTab::Archived {
         vec![key_hint(&[
-            ("Up/Down", "select"),
-            ("Enter", "open"),
-            ("r", "restore"),
-            ("d", "forget"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Enter, ActionLabel::Open),
+            (KeyLabel::Char('r'), ActionLabel::Restore),
+            (KeyLabel::Char('d'), ActionLabel::Remove),
+            (KeyLabel::Esc, ActionLabel::Close),
         ])]
     } else {
         vec![key_hint(&[
-            ("Up/Down", "select"),
-            ("Enter", "open"),
-            ("d", "forget"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Enter, ActionLabel::Open),
+            (KeyLabel::Char('d'), ActionLabel::Remove),
+            (KeyLabel::Esc, ActionLabel::Close),
         ])]
     }
 }
@@ -126,7 +126,7 @@ fn draw_loading(f: &mut Frame, area: Rect, key: &str) {
                 ),
             ]),
             Line::from("  loading detail...").style(Style::new().fg(Color::DarkGray)),
-            key_hint(&[("Esc", "back")]),
+            key_hint(&[(KeyLabel::Esc, ActionLabel::Back)]),
         ]),
         area,
     );
@@ -186,7 +186,10 @@ fn draw_detail(
         rows[1],
     );
     f.render_widget(
-        Paragraph::new(key_hint(&[("Up/Down", "scroll"), ("Esc", "back")])),
+        Paragraph::new(key_hint(&[
+            (KeyLabel::UpDown, ActionLabel::Scroll),
+            (KeyLabel::Esc, ActionLabel::Back),
+        ])),
         rows[2],
     );
 }
@@ -202,7 +205,7 @@ fn memory_header(app: &App, tab: MemoryScopeTab, n: usize) -> Vec<Line<'static>>
     let mut tabs = tab_header(tab, &tabs);
     tabs.spans.push(Span::raw("    "));
     tabs.spans
-        .extend(key_hint(&[("Tab/Left/Right", "switch scope")]).spans);
+        .extend(key_hint(&[(KeyLabel::TabLeftRight, ActionLabel::SwitchScope)]).spans);
     let mut lines = vec![tabs];
     if app.ui.memory.searching() {
         lines.push(
@@ -235,10 +238,10 @@ fn memory_status_line(memory: &MemoryCapability, count: usize) -> Line<'static> 
             Style::new().fg(Color::DarkGray),
         ));
         let key = match which {
-            MemoryToggleWhich::Auto => "a",
-            MemoryToggleWhich::Dream => "c",
+            MemoryToggleWhich::Auto => 'a',
+            MemoryToggleWhich::Dream => 'c',
         };
-        spans.extend(key_hint(&[(key, "toggle")]).spans);
+        spans.extend(key_hint(&[(KeyLabel::Char(key), ActionLabel::Toggle)]).spans);
         spans.push(Span::raw(" "));
         let on = match which {
             MemoryToggleWhich::Auto => memory.toggles().auto_memory,

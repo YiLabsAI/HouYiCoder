@@ -594,7 +594,7 @@ impl Region for ApprovalSelection<'_> {
             let rows = layout.last_approval_rows.borrow();
             let card_expanded = rows
                 .iter()
-                .any(|(t, s)| *t == selection::TAG_FOLD && s.contains("ctrl+o to collapse"));
+                .any(|(t, s)| *t == selection::TAG_FOLD && s.contains("Ctrl+O collapse"));
             let question_ri = rows
                 .iter()
                 .position(|(_, s)| {

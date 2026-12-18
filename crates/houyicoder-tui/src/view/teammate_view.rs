@@ -17,10 +17,11 @@ use ratatui::{
 use crate::state::App;
 use crate::transcript::records::SubagentOutcome;
 use crate::view::badge_color;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 use crate::view::working::fleet_strip::outcome_style;
 
 /// Draw the teammate-view banner. No-op when no teammate is in view. The
-/// banner is two lines: the title "Esc to return · Ctrl+X to kill" with
+/// banner is two lines: the title "Esc back · Ctrl+X stop" with
 /// the agent name bold and tinted by its badge color, then a dim line
 /// carrying the delegation summary. A blank margin follows, reserved by
 /// the layout so the title sits clear of the transcript.
@@ -51,9 +52,17 @@ pub fn draw_banner(f: &mut Frame, app: &App, area: Rect) {
         .and_then(|e| e.outcome)
         .unwrap_or(SubagentOutcome::Unknown);
     let hint = if running {
-        " (running) · Esc to return · Ctrl+X to kill".to_string()
+        format!(
+            " (running) · {} · {}",
+            key_hint_text(&[(KeyLabel::Esc, ActionLabel::Back)]),
+            key_hint_text(&[(KeyLabel::CtrlX, ActionLabel::Stop)])
+        )
     } else {
-        format!(" ({}) · Esc to return to the main session", outcome.label())
+        format!(
+            " ({}) · {} to the main session",
+            outcome.label(),
+            key_hint_text(&[(KeyLabel::Esc, ActionLabel::Back)])
+        )
     };
     let hint_style = if running {
         Style::default().add_modifier(Modifier::DIM)

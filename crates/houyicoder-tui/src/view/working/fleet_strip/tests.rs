@@ -69,7 +69,7 @@ fn test_one_row_counts() {
     let line = summary_line(&app);
     let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
     assert!(
-        text.contains("2 running") && text.contains("1 ended"),
+        text.contains("2 running") && text.contains("1 completed"),
         "the collapsed row counts instead of naming: {text}"
     );
     assert!(
@@ -224,7 +224,12 @@ fn test_ended_row_names_ending() {
             Color::DarkGray,
         ),
         (SubagentOutcome::Budget, "budget", "✓", Color::DarkGray),
-        (SubagentOutcome::Unknown, "ended", "·", Color::DarkGray),
+        (
+            SubagentOutcome::Unknown,
+            "finished (unknown)",
+            "·",
+            Color::DarkGray,
+        ),
     ] {
         let glyph = if detect_glyph_set() == GlyphSet::Rich {
             rich_glyph

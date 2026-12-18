@@ -83,9 +83,9 @@ fn open_detail(app: &mut App, record: BackgroundTaskDetail) {
 fn test_list_rows_render() {
     let app = tasks_app();
     let out = render_text(&app, 80, 24);
-    assert!(out.contains("1 running \u{00b7} 1 ended"), "{out}");
+    assert!(out.contains("1 running \u{00b7} 1 completed"), "{out}");
     assert!(
-        out.contains("Running (1)") && out.contains("Ended (1)"),
+        out.contains("Running (1)") && out.contains("Completed (1)"),
         "{out}"
     );
     assert!(out.contains("#1") && out.contains("#2"), "{out}");
@@ -97,7 +97,7 @@ fn test_list_rows_render() {
         "each row names its command: {out}"
     );
     assert!(
-        out.contains("Enter to open") && out.contains("Esc to close"),
+        out.contains("Enter open") && out.contains("Esc close"),
         "{out}"
     );
 }
@@ -137,7 +137,7 @@ fn test_list_groups_by_state() {
     let running_at = out.find("Running (2)").unwrap_or(usize::MAX);
     let fourth = out.find("#4").unwrap_or(usize::MAX);
     let second = out.find("#2").unwrap_or(usize::MAX);
-    let ended_at = out.find("Ended (2)").unwrap_or(usize::MAX);
+    let ended_at = out.find("Completed (2)").unwrap_or(usize::MAX);
     let third = out.find("#3").unwrap_or(usize::MAX);
     let first = out.find("#1").unwrap_or(usize::MAX);
     assert!(
@@ -200,7 +200,7 @@ fn test_kill_targets_selected_task() {
     ));
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("\u{25b6} #1") && out.contains("Ended (1)"),
+        out.contains("\u{25b6} #1") && out.contains("Completed (1)"),
         "the selection follows the task into the ended section: {out}"
     );
     handle_working(&mut app, key(KeyCode::Char('k')));
@@ -267,11 +267,11 @@ fn test_empty_list_explains() {
     let out = render_text(&app, 80, 24);
     assert!(out.contains("No background commands."), "{out}");
     assert!(
-        !out.contains("Running (") && !out.contains("Ended ("),
+        !out.contains("Running (") && !out.contains("Completed ("),
         "an empty list has no sections: {out}"
     );
     assert!(
-        !out.contains("k to kill") && !out.contains("Enter to open"),
+        !out.contains("k stop") && !out.contains("Enter open"),
         "an empty list offers neither action: {out}"
     );
 }
@@ -282,11 +282,11 @@ fn test_empty_list_explains() {
 fn test_kill_hint_tracks_selection() {
     let mut app = tasks_app();
     let first = render_text(&app, 80, 24);
-    assert!(first.contains("k to kill"), "{first}");
+    assert!(first.contains("k stop"), "{first}");
     handle_working(&mut app, key(KeyCode::Down));
     let second = render_text(&app, 80, 24);
-    assert!(!second.contains("k to kill"), "{second}");
-    assert!(second.contains("Enter to open"), "{second}");
+    assert!(!second.contains("k stop"), "{second}");
+    assert!(second.contains("Enter open"), "{second}");
 }
 
 /// A run measured below a second states its milliseconds rather than rounding
@@ -360,10 +360,10 @@ fn test_detail_shows_output() {
     );
     assert!(out.contains("warning: unused variable"), "{out}");
     assert!(
-        !out.contains("k to kill"),
+        !out.contains("k stop"),
         "an ended task shows no kill hint: {out}"
     );
-    assert!(out.contains("Esc to back"), "{out}");
+    assert!(out.contains("Esc back"), "{out}");
 }
 
 /// An ended task shows how it ended, its run time, and its exit status, and
@@ -382,7 +382,7 @@ fn test_detail_reports_ending() {
         "{out}"
     );
     assert!(out.contains("all tests passed"), "{out}");
-    assert!(!out.contains("k to kill"), "nothing left to stop: {out}");
+    assert!(!out.contains("k stop"), "nothing left to stop: {out}");
 }
 
 /// A waiting task's detail offers the move and the stop; a task running on
@@ -392,14 +392,14 @@ fn test_detail_offers_move_waiting() {
     let mut app = tasks_app();
     open_detail(&mut app, detail(2, BackgroundTaskStatus::Foreground));
     let waiting = render_text(&app, 80, 24);
-    assert!(waiting.contains("b to background"), "{waiting}");
-    assert!(waiting.contains("k to kill"), "{waiting}");
+    assert!(waiting.contains("b background"), "{waiting}");
+    assert!(waiting.contains("k stop"), "{waiting}");
 
     let mut app = tasks_app();
     open_detail(&mut app, detail(2, BackgroundTaskStatus::Running));
     let running = render_text(&app, 80, 24);
     assert!(
-        !running.contains("b to background"),
+        !running.contains("b background"),
         "a running task has nothing to move: {running}"
     );
 }
@@ -834,7 +834,7 @@ fn test_move_hint_only_foreground() {
     app.ui.navigation.pane = Pane::Tasks;
     let waiting = render_text(&app, 80, 24);
     assert!(
-        waiting.contains("b to background"),
+        waiting.contains("b background"),
         "a waiting row offers the move: {waiting}"
     );
     app.sessions
@@ -850,7 +850,7 @@ fn test_move_hint_only_foreground() {
         )]);
     let running = render_text(&app, 80, 24);
     assert!(
-        !running.contains("b to background"),
+        !running.contains("b background"),
         "a running row has nothing to move: {running}"
     );
 }

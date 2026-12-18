@@ -19,7 +19,7 @@ use ratatui::{
 use crate::evidence::Verdict;
 use crate::state::App;
 use crate::view::components;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use houyicoder_protocol::frontend::LoginMode;
 
 /// Render the review-node console.
@@ -37,12 +37,12 @@ pub fn draw(f: &mut Frame, app: &App) {
     draw_columns(f, outer[1], app);
     f.render_widget(
         Paragraph::new(key_hint(&[
-            ("Enter", "start"),
-            ("Up/Down", "find"),
-            ("a", "approve"),
-            ("r", "reject"),
-            ("p", "replay"),
-            ("Esc", "quit"),
+            (KeyLabel::Enter, ActionLabel::Run),
+            (KeyLabel::UpDown, ActionLabel::Search),
+            (KeyLabel::Char('a'), ActionLabel::Approve),
+            (KeyLabel::Char('r'), ActionLabel::Reject),
+            (KeyLabel::Char('p'), ActionLabel::Replay),
+            (KeyLabel::Esc, ActionLabel::Quit),
         ]))
         .style(Style::new().fg(Color::DarkGray)),
         outer[2],

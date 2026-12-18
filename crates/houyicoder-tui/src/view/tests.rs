@@ -32,7 +32,7 @@ fn test_status_bar_names_chord() {
     let empty = live_app();
     let quiet = render_text(&empty, 100, 24);
     assert!(
-        !quiet.contains("ctrl+o expand/collapse"),
+        !quiet.contains("Ctrl+O toggle"),
         "an empty transcript stays quiet:\n{quiet}"
     );
     let mut app = live_app();
@@ -47,7 +47,7 @@ fn test_status_bar_names_chord() {
     let out = render_text(&app, 100, 24);
     assert!(out.contains("Thought for"), "the receipt renders:\n{out}");
     assert!(
-        out.contains("ctrl+o expand/collapse"),
+        out.contains("Ctrl+O toggle"),
         "the bar names the chord while a block is on view:\n{out}"
     );
 }
@@ -92,8 +92,8 @@ fn test_dump_palette_render() {
         .copied()
         .expect("popover title row present");
     assert!(
-        title_row.contains("Esc to close"),
-        "title must keep Esc to close intact (no overlap), got [{title_row}]"
+        title_row.contains("Esc close"),
+        "title must keep Esc close intact (no overlap), got [{title_row}]"
     );
 
     // 2. The first list row shows /login and its help must not run past

@@ -29,7 +29,7 @@ use crate::view::components::section_list_body;
 use crate::view::line_wrap::cursor_window_offset;
 use crate::view::line_wrap::max_scroll_offset;
 use crate::view::line_wrap::truncate_width;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, key_hint_fit};
 use crate::view::relative_time::summary_span_label;
 use crate::view::tasks_pane::rows::{TaskRow, task_ids, task_rows};
 
@@ -72,19 +72,20 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     // list has nothing to open or stop, an ended task has nothing left to
     // stop, and only a task whose call still waits can move to the
     // background.
-    let mut hints = vec![("Up/Down", "select")];
+    let mut hints: Vec<HintPair> = vec![(KeyLabel::UpDown, ActionLabel::Select)];
     if !rows.is_empty() {
-        hints.push(("Enter", "open"));
+        hints.push((KeyLabel::Enter, ActionLabel::Open));
         if let TaskRow::Running(task) = &rows[selected] {
             if task.status == BackgroundTaskStatus::Foreground {
-                hints.push(("b", "background"));
+                hints.push((KeyLabel::Char('b'), ActionLabel::Background));
             }
-            hints.push(("k", "kill"));
+            hints.push((KeyLabel::Char('k'), ActionLabel::Stop));
         }
     }
-    hints.push(("Esc", "close"));
+    hints.push((KeyLabel::Esc, ActionLabel::Close));
     f.render_widget(
-        Paragraph::new(key_hint(&hints)).style(Style::new().fg(Color::DarkGray)),
+        Paragraph::new(key_hint_fit(&hints, chunks[2].width))
+            .style(Style::new().fg(Color::DarkGray)),
         chunks[2],
     );
 }
@@ -113,13 +114,13 @@ fn count_line(rows: &[TaskRow<'_>]) -> String {
         .iter()
         .filter(|row| matches!(row, TaskRow::Running(_)))
         .count();
-    let ended = rows.len() - running;
+    let completed = rows.len() - running;
     let mut parts: Vec<String> = Vec::new();
     if running > 0 {
         parts.push(format!("{running} running"));
     }
-    if ended > 0 {
-        parts.push(format!("{ended} ended"));
+    if completed > 0 {
+        parts.push(format!("{completed} completed"));
     }
     parts.join(" \u{00b7} ")
 }
@@ -218,16 +219,16 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &TaskDetail) {
             .scroll((detail.offset().min(max_offset), 0)),
         rows[1],
     );
-    let mut hints = vec![("Up/Down", "scroll")];
+    let mut hints: Vec<HintPair> = vec![(KeyLabel::UpDown, ActionLabel::Scroll)];
     if let Some(record) = record.filter(|record| !record.status.is_terminal()) {
         if record.status == BackgroundTaskStatus::Foreground {
-            hints.push(("b", "background"));
+            hints.push((KeyLabel::Char('b'), ActionLabel::Background));
         }
-        hints.push(("k", "kill"));
+        hints.push((KeyLabel::Char('k'), ActionLabel::Stop));
     }
-    hints.push(("Esc", "back"));
+    hints.push((KeyLabel::Esc, ActionLabel::Back));
     f.render_widget(
-        Paragraph::new(key_hint(&hints)).style(Style::new().fg(Color::DarkGray)),
+        Paragraph::new(key_hint_fit(&hints, rows[2].width)).style(Style::new().fg(Color::DarkGray)),
         rows[2],
     );
 }

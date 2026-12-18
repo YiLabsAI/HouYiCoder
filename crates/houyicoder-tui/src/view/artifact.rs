@@ -14,6 +14,7 @@ use ratatui::{
 };
 
 use crate::state::App;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 use crate::view::{components, status};
 
 /// Render the artifact pane: header (path + line cursor + pending flag),
@@ -132,7 +133,16 @@ fn draw_review(f: &mut Frame, area: Rect, app: &App) {
             .push(Line::from(format!("   after:  {}", proposal.proposed.join(" | "))).style(white));
         lines.push(Line::from(""));
         lines.push(components::approve_reject_row(proposal.verdict));
-        lines.push(Line::from("   a = apply    r = reject").style(dim));
+        lines.push(
+            Line::from(format!(
+                "   {}",
+                key_hint_text(&[
+                    (KeyLabel::Char('a'), ActionLabel::Approve),
+                    (KeyLabel::Char('r'), ActionLabel::Reject),
+                ])
+            ))
+            .style(dim),
+        );
     } else {
         let focus = app.workflow.artifact.focus();
         lines.push(Line::from(format!(" line {} ", focus + 1)).style(accent));
@@ -164,10 +174,27 @@ fn draw_review(f: &mut Frame, area: Rect, app: &App) {
             );
         }
         lines.push(
-            Line::from(" c to replace \u{00b7} o to insert \u{00b7} d to delete \u{00b7} i to nl")
-                .style(dim),
+            Line::from(format!(
+                " {}",
+                key_hint_text(&[
+                    (KeyLabel::Char('c'), ActionLabel::Replace),
+                    (KeyLabel::Char('o'), ActionLabel::Insert),
+                    (KeyLabel::Char('d'), ActionLabel::Remove),
+                    (KeyLabel::Char('i'), ActionLabel::Newline),
+                ])
+            ))
+            .style(dim),
         );
-        lines.push(Line::from(" Up/Down to line  \u{00b7} PgUp/Dn to page").style(dim));
+        lines.push(
+            Line::from(format!(
+                " {}",
+                key_hint_text(&[
+                    (KeyLabel::UpDown, ActionLabel::Select),
+                    (KeyLabel::PgUpDown, ActionLabel::Page),
+                ])
+            ))
+            .style(dim),
+        );
         lines.push(Line::from(" /artifact-save [path] = write to disk").style(dim));
     }
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);

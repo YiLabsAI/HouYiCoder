@@ -89,7 +89,7 @@ fn test_picker_empty_footer_short() {
         .find(|l| l.contains("No models configured"))
         .unwrap_or_else(|| panic!("the empty footer renders: {out}"));
     assert!(
-        footer.contains("Esc to cancel"),
+        footer.contains("Esc cancel"),
         "the Esc hint survives a narrow width: {footer}"
     );
 }
@@ -204,12 +204,12 @@ fn test_picker_narrow_footer_keys() {
     assert!(
         narrow
             .lines()
-            .any(|l| l.contains("Enter to save") && l.contains("Esc to cancel")),
+            .any(|l| l.contains("Enter save") && l.contains("Esc cancel")),
         "the narrow footer keeps both closing keys: {narrow}"
     );
     let wide = render_text(&app, WIDE_INNER_WIDTH + 4, 24);
     assert!(
-        wide.lines().any(|l| l.contains("Tab to setting")),
+        wide.lines().any(|l| l.contains("Tab choose")),
         "the wide footer keeps the navigation hints: {wide}"
     );
 }
@@ -229,7 +229,7 @@ fn test_picker_pending_footer_saving() {
         "the footer reports the in-flight save: {out}"
     );
     assert!(
-        !out.lines().any(|l| l.contains("Enter to save")),
+        !out.lines().any(|l| l.contains("Enter save")),
         "held keys are not promised while pending: {out}"
     );
 }
@@ -265,7 +265,7 @@ fn test_picker_hides_fast_unconfigured() {
         "an unconfigured tier renders no Fast Mode row: {wide}"
     );
     assert!(
-        !wide.lines().any(|l| l.contains("Tab to setting")),
+        !wide.lines().any(|l| l.contains("Tab choose")),
         "an unconfigured tier drops the Tab hint: {wide}"
     );
 }

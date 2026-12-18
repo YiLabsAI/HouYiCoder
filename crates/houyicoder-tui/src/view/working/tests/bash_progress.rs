@@ -201,7 +201,7 @@ fn test_background_row_reports_ending() {
         tcall("c1", "bash", "cargo build", ToolOutcome::Success),
         bash_result(
             "c1",
-            "Running in background (task #3 \u{00b7} \u{2193} or /tasks to manage)",
+            "Running in background (task #3 \u{00b7} ↑↓ open or /tasks)",
             Some(3),
         ),
     ]
@@ -226,7 +226,7 @@ fn test_background_row_reports_ending() {
         });
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("Finished in 1m 12s (exit 0)"),
+        out.contains("Succeeded in 1m 12s (exit 0)"),
         "the row reports the ending, its run time, and the exit status: {out}"
     );
     assert!(
@@ -247,7 +247,7 @@ fn test_missing_task_keeps_body() {
         tcall("c1", "bash", "cargo build", ToolOutcome::Success),
         bash_result(
             "c1",
-            "Running in background (task #3 \u{00b7} \u{2193} or /tasks to manage)",
+            "Running in background (task #3 \u{00b7} ↑↓ open or /tasks)",
             Some(3),
         ),
     ]
@@ -285,7 +285,7 @@ fn test_running_row_guides_tasks() {
     );
     let out = render_text(&app, 80, 24);
     assert!(
-        !out.contains("/tasks to manage"),
+        !out.contains("· /tasks"),
         "five seconds is not past the guide threshold: {out}"
     );
 
@@ -299,7 +299,7 @@ fn test_running_row_guides_tasks() {
     );
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("\u{00b7} /tasks to manage"),
+        out.contains("· /tasks"),
         "the long running row points at the task list: {out}"
     );
 }

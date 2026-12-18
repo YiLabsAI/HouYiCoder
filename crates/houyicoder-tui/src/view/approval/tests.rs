@@ -15,6 +15,7 @@ use crate::pending_prompt::PendingPrompt;
 use crate::records::Approval;
 use crate::state::{App, Screen};
 use crate::test_harness::render_text;
+use crate::view::navigation::{KeyLabel, key_text};
 use houyicoder_protocol::acp_wire::{PermissionOption, PermissionOptionKind};
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
@@ -151,7 +152,7 @@ fn test_render_separator_and_question() {
         "cursor marker missing:\n{out}"
     );
     // Bottom hint present.
-    assert!(out.contains("Esc to cancel"), "hint line missing:\n{out}");
+    assert!(out.contains("Esc cancel"), "hint line missing:\n{out}");
     // The actual command text is shown (not just raw JSON).
     assert!(
         out.contains("find . -type f | wc -l"),
@@ -321,10 +322,8 @@ fn test_system_safety_hides_option() {
         !out.contains("1/2/3 select"),
         "three-option hint must not show when remember is hidden: {out}"
     );
-    assert!(
-        out.contains("Up/Down to select"),
-        "two-option hint missing: {out}"
-    );
+    let select = format!("{} select", key_text(KeyLabel::UpDown));
+    assert!(out.contains(&select), "two-option hint missing: {out}");
     assert!(
         !out.contains("1/2 select"),
         "the numbered keys are not advertised: {out}"
@@ -362,7 +361,7 @@ fn test_two_option_card_compact() {
         .expect("Yes line");
     let hint_idx = lines
         .iter()
-        .position(|l| l.contains("Esc to cancel"))
+        .position(|l| l.contains("Esc cancel"))
         .expect("hint line");
     let between: usize = lines[yes_idx + 1..hint_idx]
         .iter()
@@ -422,7 +421,7 @@ fn test_read_card_compact() {
             .expect("no"),
         lines
             .iter()
-            .position(|line| line.contains("Esc to cancel"))
+            .position(|line| line.contains("Esc cancel"))
             .expect("hint"),
     ];
     for pair in positions.windows(2) {
@@ -634,7 +633,7 @@ fn test_entitlement_card_two_option() {
         "No must be renumbered to 2 for entitlement: {out}"
     );
     assert!(
-        out.contains("Up/Down to select"),
+        out.contains(&format!("{} select", key_text(KeyLabel::UpDown))),
         "two-option hint missing for entitlement: {out}"
     );
     assert!(
@@ -949,7 +948,7 @@ fn test_long_command_keeps_question() {
         assert!(!out.contains("echo step-20"), "{height}: {out}");
         assert!(out.contains("Do you want to proceed?"), "{height}: {out}");
         assert!(out.contains("1. Yes"), "{height}: {out}");
-        assert!(out.contains("ctrl+o to expand"), "{height}: {out}");
+        assert!(out.contains("Ctrl+O expand"), "{height}: {out}");
     }
 }
 
@@ -976,7 +975,7 @@ fn test_expanded_card_shows_middle() {
     let collapsed = render_text(&app, 100, 40);
     assert!(!collapsed.contains("echo step-10"), "{collapsed}");
     assert!(collapsed.contains("lines hidden"), "{collapsed}");
-    assert!(collapsed.contains("ctrl+o to expand"), "{collapsed}");
+    assert!(collapsed.contains("Ctrl+O expand"), "{collapsed}");
 
     let toggle = KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL);
     handle_working(&mut app, toggle);
@@ -988,7 +987,7 @@ fn test_expanded_card_shows_middle() {
     handle_working(&mut app, toggle);
     let again = render_text(&app, 100, 40);
     assert!(!again.contains("echo step-10"), "{again}");
-    assert!(again.contains("ctrl+o to expand"), "{again}");
+    assert!(again.contains("Ctrl+O expand"), "{again}");
 }
 
 /// A short terminal with a multi-line input under the card gives the argument
@@ -1098,7 +1097,7 @@ fn test_narrow_card_shows_focus() {
     let out = render_text(&app_with_draft_card(0), 60, 7);
     assert!(out.contains("1. Yes"), "the focused option stays: {out}");
     assert!(
-        out.contains("Enter to confirm"),
+        out.contains("Enter confirm"),
         "and says what Enter does: {out}"
     );
     assert!(

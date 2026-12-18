@@ -31,7 +31,7 @@ fn test_rows_list_running_first() {
     let rows = task_rows(tasks.iter());
     assert_eq!(ids(&rows), vec![3, 1, 4, 2]);
     assert_eq!(rows[0].section(), "Running");
-    assert_eq!(rows[2].section(), "Ended");
+    assert_eq!(rows[2].section(), "Completed");
 }
 
 /// Within a section the newest number comes first, so the most recent work is
@@ -67,6 +67,6 @@ fn test_ended_rows_share_section() {
         snapshot(4, BackgroundTaskStatus::TimedOut),
     ];
     let rows = task_rows(tasks.iter());
-    assert!(rows.iter().all(|row| row.section() == "Ended"));
+    assert!(rows.iter().all(|row| row.section() == "Completed"));
     assert_eq!(ids(&rows), vec![4, 3, 2, 1]);
 }

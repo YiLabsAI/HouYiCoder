@@ -181,7 +181,13 @@ pub(super) fn draw_event_detail_resolved(
     }
     header.push(blank());
     let body = pane.record_body(ev, area.width, || event_body(ev, area.width));
-    let footer = vec![blank(), key_hint(&[("Up/Down", "scroll"), ("Esc", "back")])];
+    let footer = vec![
+        blank(),
+        key_hint(&[
+            (KeyLabel::UpDown, ActionLabel::Scroll),
+            (KeyLabel::Esc, ActionLabel::Back),
+        ]),
+    ];
     (header, body, footer, window)
 }
 
@@ -189,7 +195,7 @@ fn record_read_status(message: &'static str, color: Color, window: BodyScroll) -
     (
         vec![],
         vec![line(vec![sp(message, color)])],
-        vec![blank(), key_hint(&[("Esc", "back")])],
+        vec![blank(), key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])],
         window,
     )
 }

@@ -22,6 +22,8 @@ use crate::transcript::SequencedFrame;
 use crate::transcript::frame::payload::chunk_text;
 use crate::transcript::frame::{FrontendRow, TranscriptFrame};
 use crate::transcript::is_user_frame;
+use crate::view::navigation::KeyLabel;
+use crate::view::navigation::key_text;
 
 const MAX_REBUILD_FRAMES: usize = 500;
 // How many frames one scroll-to-top prepend loads. Sized to the rebuild cap so a
@@ -55,11 +57,17 @@ impl App {
     /// so the caller keeps the typed text.
     pub fn submit_direct_shell(&mut self, command: String) -> bool {
         if self.sessions.current.run.is_active() {
-            self.system_line("shell: the agent is working; press Esc to stop it first");
+            self.system_line(format!(
+                "shell: the agent is working; press {} to stop it first",
+                key_text(KeyLabel::Esc)
+            ));
             return false;
         }
         if self.sessions.current.shell.is_active() {
-            self.system_line("shell: a command is already running; press Esc to stop it first");
+            self.system_line(format!(
+                "shell: a command is already running; press {} to stop it first",
+                key_text(KeyLabel::Esc)
+            ));
             return false;
         }
         let Some(s) = self.sessions.current.connection.as_ref() else {
@@ -96,7 +104,10 @@ impl App {
         // sent now would be refused there. Refuse it here, where the refusal
         // can keep the draft, and name the way out.
         if self.sessions.current.shell.is_active() {
-            self.system_line("shell: a command is running; press Esc to stop it first");
+            self.system_line(format!(
+                "shell: a command is running; press {} to stop it first",
+                key_text(KeyLabel::Esc)
+            ));
             return false;
         }
         // A viewed child receives input directly and shows an optimistic echo.

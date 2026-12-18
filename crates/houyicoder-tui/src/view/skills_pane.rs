@@ -22,7 +22,7 @@ use crate::skills_state::SkillDetail;
 use crate::state::App;
 use crate::view::line_wrap::cursor_window_offset;
 use crate::view::line_wrap::max_scroll_offset;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use crate::view::relative_time::now_epoch_secs;
 use crate::view::relative_time::relative_time;
 use crate::view::skill_origin::display_order;
@@ -102,9 +102,9 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
 
     f.render_widget(
         Paragraph::new(key_hint(&[
-            ("Up/Down", "select"),
-            ("Enter", "open"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Enter, ActionLabel::Open),
+            (KeyLabel::Esc, ActionLabel::Close),
         ]))
         .style(Style::new().fg(Color::DarkGray)),
         chunks[3],
@@ -180,9 +180,9 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &SkillDetail) {
     );
     f.render_widget(
         Paragraph::new(key_hint(&[
-            ("Up/Down", "scroll"),
-            ("t", "toggle"),
-            ("Esc", "back"),
+            (KeyLabel::UpDown, ActionLabel::Scroll),
+            (KeyLabel::Char('t'), ActionLabel::Toggle),
+            (KeyLabel::Esc, ActionLabel::Back),
         ]))
         .style(Style::new().fg(Color::DarkGray)),
         rows[3],

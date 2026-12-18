@@ -4,6 +4,7 @@ use crate::agent_message::ClientCommand;
 use crate::records::TranscriptLine;
 use crate::state::App;
 use crate::transcript::{FrontendRow, TranscriptFrame};
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 impl App {
     /// True while a manual /compact request is in flight and waiting for its
@@ -52,15 +53,17 @@ impl App {
     /// arrives).
     pub(crate) fn run_compact(&mut self) {
         if self.shell_run_active() {
-            self.system_line(
-                "compact: a shell command is running; wait for it to finish (or Esc to stop it) before compacting",
-            );
+            self.system_line(format!(
+                "compact: a shell command is running; wait for it to finish ({}) before compacting",
+                key_hint_text(&[(KeyLabel::Esc, ActionLabel::Stop)])
+            ));
             return;
         }
         if self.agent_busy() || self.compacting() {
-            self.system_line(
-                "compact: a run is in flight; wait for it to finish (or Esc to abort) before compacting",
-            );
+            self.system_line(format!(
+                "compact: a run is in flight; wait for it to finish ({}) before compacting",
+                key_hint_text(&[(KeyLabel::Esc, ActionLabel::Cancel)])
+            ));
             return;
         }
         let Some(s) = self.sessions.current.connection.as_ref() else {

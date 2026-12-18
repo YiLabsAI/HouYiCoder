@@ -23,7 +23,7 @@ impl TaskRow<'_> {
     pub(crate) fn section(&self) -> &'static str {
         match self {
             Self::Running(_) => "Running",
-            Self::Ended(_) => "Ended",
+            Self::Ended(_) => "Completed",
         }
     }
 

@@ -13,6 +13,7 @@ use crate::composition;
 use crate::state::App;
 use crate::state::{Pane, Screen};
 use crate::test_harness::{render_buffer, render_text};
+use crate::view::navigation::{KeyLabel, key_text};
 
 fn pane_app() -> App {
     let mut app = composition::app();
@@ -135,7 +136,10 @@ fn test_boundaries_lists_roots() {
     assert!(out.contains("Workspace: /w/project"), "{out}");
     assert!(out.contains("/tmp/scratch"), "{out}");
     assert!(
-        out.contains("Tab/Left/Right to switch tab · Esc to close"),
+        out.contains(&format!(
+            "Tab/{} switch tab · Esc close",
+            key_text(KeyLabel::LeftRight)
+        )),
         "{out}"
     );
     assert!(!out.contains("permissions"), "{out}");
@@ -184,7 +188,7 @@ fn test_list_marks_states() {
     assert!(out.contains("modified"), "{out}");
     assert!(out.contains("unverified"), "{out}");
     assert!(out.contains("/w/project/first.rs"), "{out}");
-    assert!(out.contains("r to restore"), "{out}");
+    assert!(out.contains("r restore"), "{out}");
 }
 
 /// A record the host could not judge is listed with its reason, so the user
@@ -256,11 +260,17 @@ fn test_empty_list_hides_keys() {
     });
     let out = render(&app);
     assert!(out.contains("0 recorded"), "{out}");
-    assert!(!out.contains("Up/Down to select"), "{out}");
-    assert!(!out.contains("Enter to open"), "{out}");
-    assert!(!out.contains("r to restore"), "{out}");
-    assert!(out.contains("Left/Right to switch tab"), "{out}");
-    assert!(out.contains("Esc to close"), "{out}");
+    assert!(
+        !out.contains(&format!("{} select", key_text(KeyLabel::UpDown))),
+        "{out}"
+    );
+    assert!(!out.contains("Enter open"), "{out}");
+    assert!(!out.contains("r restore"), "{out}");
+    assert!(
+        out.contains(&format!("{} switch tab", key_text(KeyLabel::LeftRight))),
+        "{out}"
+    );
+    assert!(out.contains("Esc close"), "{out}");
 }
 
 /// A record the host could not judge is not one the row keys can act on, so
@@ -273,11 +283,17 @@ fn test_unreadable_row_hides_keys() {
     app.ui.sandbox_pane.accept_checkpoints(listing());
     app.ui.sandbox_pane.cursor.set(3);
     let out = render(&app);
-    assert!(!out.contains("r to restore"), "{out}");
-    assert!(!out.contains("Up/Down to select"), "{out}");
-    assert!(!out.contains("Enter to open"), "{out}");
-    assert!(out.contains("Left/Right to switch tab"), "{out}");
-    assert!(out.contains("Esc to close"), "{out}");
+    assert!(!out.contains("r restore"), "{out}");
+    assert!(
+        !out.contains(&format!("{} select", key_text(KeyLabel::UpDown))),
+        "{out}"
+    );
+    assert!(!out.contains("Enter open"), "{out}");
+    assert!(
+        out.contains(&format!("{} switch tab", key_text(KeyLabel::LeftRight))),
+        "{out}"
+    );
+    assert!(out.contains("Esc close"), "{out}");
 }
 
 /// The row under the cursor keeps the colour of its state; the selection adds
@@ -417,12 +433,12 @@ fn test_unverified_hides_restore() {
     app.ui.sandbox_pane.cursor.set(2);
     let out = render(&app);
     assert!(out.contains("unverified"), "{out}");
-    assert!(!out.contains("r to restore"), "{out}");
+    assert!(!out.contains("r restore"), "{out}");
 
     app.ui.sandbox_pane.set_level(CheckpointLevel::Detail);
     let out = render(&app);
     assert!(out.contains("unverified"), "{out}");
-    assert!(!out.contains("r to restore"), "{out}");
+    assert!(!out.contains("r restore"), "{out}");
 }
 
 /// The detail of an unreadable record offers no restore, because there is
@@ -439,7 +455,7 @@ fn test_detail_offers_no_restore() {
         out.contains("Unreadable: the record names no target"),
         "{out}"
     );
-    assert!(!out.contains("r to restore"), "{out}");
+    assert!(!out.contains("r restore"), "{out}");
 }
 
 /// The confirmation starts on the button that changes nothing, and says what a
@@ -607,7 +623,10 @@ fn test_scroll_hint_when_needed() {
         .sandbox_pane
         .accept_boundaries(bounds(FenceState::Enforced));
     let short = render(&app);
-    assert!(!short.contains("Up/Down to scroll"), "{short}");
+    assert!(
+        !short.contains(&format!("{} scroll", key_text(KeyLabel::UpDown))),
+        "{short}"
+    );
 
     app.ui
         .sandbox_pane
@@ -618,7 +637,10 @@ fn test_scroll_hint_when_needed() {
             scratch_root: None,
         });
     let tall = render(&app);
-    assert!(tall.contains("Up/Down to scroll"), "{tall}");
+    assert!(
+        tall.contains(&format!("{} scroll", key_text(KeyLabel::UpDown))),
+        "{tall}"
+    );
 }
 
 /// A tab whose read is still out says so, and one that never got an answer

@@ -17,14 +17,20 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::input::{InputMode, WrappedLine};
 use crate::selection::TAG_PLAIN;
 use crate::state::App;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 /// Render the inline Ctrl+F search bar (one line below the input box).
 pub(super) fn draw_inline_search(f: &mut Frame, area: Rect, app: &App) {
     let n = app.ui.transcript_view.search_matches_len();
     let text = format!(
-        " search: {} | {} match(es) | Enter=next Up/Down=prev Esc=close ",
+        " search: {} | {} match(es) | {} ",
         app.ui.transcript_view.search_query(),
         n,
+        key_hint_text(&[
+            (KeyLabel::Enter, ActionLabel::Next),
+            (KeyLabel::UpDown, ActionLabel::Prev),
+            (KeyLabel::Esc, ActionLabel::Close),
+        ])
     );
     f.render_widget(
         Paragraph::new(text).style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),

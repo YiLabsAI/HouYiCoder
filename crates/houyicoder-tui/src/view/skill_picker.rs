@@ -16,6 +16,7 @@ use ratatui::{
 
 use crate::state::App;
 use crate::view::line_wrap::truncate_width;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 use crate::view::skill_origin::display_order;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::skills::SkillEntry;
@@ -57,7 +58,12 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(Color::Cyan))
         .title(format!(
-            " @ skills \u{00b7} {count} found \u{00b7} Up/Down to select \u{00b7} Enter to insert \u{00b7} Esc to close "
+            " @ skills \u{00b7} {count} found \u{00b7} {} ",
+            key_hint_text(&[
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::Enter, ActionLabel::Insert),
+                (KeyLabel::Esc, ActionLabel::Close),
+            ]),
         ));
     f.render_widget(block, area);
 

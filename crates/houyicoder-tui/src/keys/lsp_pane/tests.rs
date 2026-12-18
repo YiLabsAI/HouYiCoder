@@ -14,6 +14,7 @@ use crate::test_harness::{
     TransportEvent, assert_pane_navigation_grammar, char_key, key, live_session, render_text,
     wait_for_request,
 };
+use crate::view::navigation::{KeyLabel, key_text};
 
 fn row(name: &str, state: LspServerState, locked: bool) -> LspServerStatusView {
     let stderr: Vec<String> = (0..40).map(|i| format!("diagnostic line {i}")).collect();
@@ -52,7 +53,7 @@ fn test_list_keys_navigate() {
         |app| app.ui.lsp_pane.cursor,
         |app| usize::from(app.ui.lsp_pane.level),
         |app| app.ui.lsp_pane.rows.is_empty(),
-        "Up/Down to scroll",
+        &format!("{} scroll", key_text(KeyLabel::UpDown)),
     );
 }
 

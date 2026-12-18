@@ -85,7 +85,7 @@ fn test_skills_pane_detail_renders() {
         out.contains("Native — .houyicoder/skills/"),
         "origin label and path in detail: {out}"
     );
-    assert!(out.contains("Esc to back"), "back hint in detail: {out}");
+    assert!(out.contains("Esc back"), "back hint in detail: {out}");
 }
 
 /// A description wider than the pane wraps onto the following rows. A row

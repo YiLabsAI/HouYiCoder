@@ -8,6 +8,42 @@ use super::{
     resolve_spinner_frames,
 };
 
+/// The arrow key labels stay ASCII in the safe grade and use the arrow
+/// glyphs in the symbol grades, two key glyphs beside each other.
+#[test]
+fn test_arrow_key_labels() {
+    assert_eq!(GlyphSet::Safe.up_down_label(), "Up/Down");
+    assert_eq!(GlyphSet::Safe.left_right_label(), "Left/Right");
+    assert_eq!(GlyphSet::Console.up_down_label(), "↑↓");
+    assert_eq!(GlyphSet::Console.left_right_label(), "←→");
+    assert_eq!(GlyphSet::Rich.up_down_label(), "↑↓");
+    assert_eq!(GlyphSet::Rich.left_right_label(), "←→");
+    for set in [GlyphSet::Safe, GlyphSet::Console, GlyphSet::Rich] {
+        assert!(
+            set.up_down_label().chars().all(|c| !c.is_control()),
+            "a hint label carries no control character"
+        );
+    }
+    let safe_ud = GlyphSet::Safe.up_down_label();
+    let safe_lr = GlyphSet::Safe.left_right_label();
+    assert!(safe_ud.is_ascii(), "safe arrow label must be ASCII");
+    assert!(safe_lr.is_ascii(), "safe arrow label must be ASCII");
+    assert_eq!(safe_ud.width(), 7, "Up/Down occupies seven columns");
+    assert_eq!(safe_lr.width(), 10, "Left/Right occupies ten columns");
+    for set in [GlyphSet::Console, GlyphSet::Rich] {
+        assert_eq!(
+            set.up_down_label().width(),
+            2,
+            "two arrow glyphs occupy two columns"
+        );
+        assert_eq!(
+            set.left_right_label().width(),
+            2,
+            "two arrow glyphs occupy two columns"
+        );
+    }
+}
+
 /// Every Safe glyph is plain ASCII: no font can miss it and no width
 /// table can disagree about it.
 #[test]

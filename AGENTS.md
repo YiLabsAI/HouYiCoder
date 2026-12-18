@@ -354,6 +354,46 @@ Choosing the delivery destination is a design decision, not a matter of taste:
   dropping it violates the no-silent-failure rule; eprintln-ing it is not a
   channel, just an unrouted write. Pick user-visible or diagnostic.
 
+### UI copy canon
+
+Terminal copy is one product surface, so sibling panes share one key-hint
+grammar and one vocabulary. Enforced by scripts/check_ui_copy.py in make
+check; the words live in scripts/rules/vocabulary.py.
+
+- **Key hints are typed.** A hint renders "<key> <action>", with pairs joined
+  by " · " and no " to " bridge: `Enter open · Esc back`. Build hints through
+  the typed key and action labels in view/navigation.rs
+  (`key_hint`, `key_hint_text`, `key_hint_fit`). Hand-written "key to action"
+  strings outside that module fail the gate. Other ad-hoc hint forms
+  (key=action, a colon or arrow chain) are review findings and are
+  migrated to the typed labels as they are found.
+- **Standard key names.** Enter, Esc, Tab, Shift+Tab, Tab/Left/Right
+  (or Tab/←→), Ctrl+O, Ctrl+C, Ctrl+X, Ctrl+A, PgUp/PgDn, Home/End,
+  Enter/t. Letter keys are lowercase (`b`, `s`, `/`) unless the gesture
+  uses the shifted letter. Arrows render through the platform GlyphSet:
+  `↑↓` and `←→` in rich and console grade, `Up/Down` and `Left/Right` in
+  safe grade, and Shift+↑↓ for the shifted pairing.
+- **Standard action words.** Use the short verb the key performs: select,
+  open, back, close, cancel, confirm, save, scroll, page, filter, search,
+  stop, background, toggle, remove, restore, add, run, insert, insert all,
+  resume, quit, switch tab, switch scope, adjust, choose, replace, newline,
+  rename, keep, drop, next issue, next slow, read again, copy, next, prev,
+  approve, reject, replay, restart, reconnect, rework, expand, collapse.
+- **Whole pairs drop on narrow screens.** `key_hint_fit` measures rendered
+  columns and drops complete key/action pairs from the tail; it never cuts a
+  pair in half.
+- **State notes use parentheses.** A persistent state with a key that changes
+  it reads "auto mode on (Shift+Tab)", not "shift+tab to cycle".
+- **Complete sentences are for notifications and system lines only.** A
+  toast or notice may say "Press Ctrl+D again to exit"; a hint row uses the
+  typed pair grammar.
+- **Banned user-visible words.** TUI copy must not say kill, abort, or ended,
+  and must not spell modifier chords in lowercase (`ctrl+`, `shift+`). Use
+  stop, cancel, completed, succeeded, failed, timed out. The gate matches
+  case-insensitively and covers verb inflections; it exempts single-token
+  literals carrying an identifier separator such as internal identifiers,
+  wire method names, and protocol fields.
+
 ### API stability
 - No breaking signature changes without migration notes.
 - New params: prefer #[non_exhaustive] + builder.

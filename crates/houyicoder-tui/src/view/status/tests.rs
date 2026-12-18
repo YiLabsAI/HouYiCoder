@@ -30,7 +30,7 @@ fn test_status_bar_shows_shell() {
     app.sessions.current.shell.begin(RequestId(1));
     let running = render_text(&app, 100, 24);
     assert!(
-        running.contains("shell running \u{b7} Ctrl+C to cancel"),
+        running.contains("shell running \u{b7} Ctrl+C cancel"),
         "the row names the command and the key that stops it: {running}"
     );
     app.sessions.current.shell.begin_cancel();
@@ -88,17 +88,14 @@ fn test_agents_hint_ladder() {
     assert_eq!(agents_hint(&fleet_app(0, 0)), None);
     assert_eq!(
         agents_hint(&fleet_app(2, 2)).unwrap(),
-        "2 agents · shift+\u{2191} to select"
+        format!("2 agents · Shift+{} select", key_text(KeyLabel::UpDown))
     );
     assert_eq!(
         agents_hint(&fleet_app(1, 1)).unwrap(),
-        "1 agent · shift+\u{2191} to select",
+        format!("1 agent · Shift+{} select", key_text(KeyLabel::UpDown)),
         "a single agent on one row is a real row, not a summary"
     );
-    assert_eq!(
-        agents_hint(&fleet_app(3, 1)).unwrap(),
-        "3 agents · /agents to manage"
-    );
+    assert_eq!(agents_hint(&fleet_app(3, 1)).unwrap(), "3 agents · /agents");
     assert_eq!(agents_hint(&fleet_app(3, 0)).unwrap(), "3 agents · /agents");
 }
 
@@ -112,10 +109,10 @@ fn test_agents_hint_offers_actions() {
     app.sessions.current.capabilities.fleet.entries[0].foreground = true;
     assert_eq!(
         agents_hint(&app).unwrap(),
-        "1 agent · b to background · k to kill"
+        "1 agent · b background · k stop"
     );
     app.sessions.current.capabilities.fleet.entries[0].foreground = false;
-    assert_eq!(agents_hint(&app).unwrap(), "1 agent · k to kill");
+    assert_eq!(agents_hint(&app).unwrap(), "1 agent · k stop");
 }
 
 /// The draw publishes the footer budget's grant, so the hint describes
@@ -153,7 +150,7 @@ fn test_hint_follows_drawn_grant() {
 
     let out = render_text(&app, 80, 24);
     assert!(
-        out.contains("2 agents \u{b7} shift+"),
+        out.contains("2 agents \u{b7} Shift+"),
         "two live children on drawn rows advertise the per-row keys:\n{out}"
     );
 }

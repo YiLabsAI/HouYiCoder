@@ -204,7 +204,7 @@ fn removal_sentence(outcome: &WorktreeRemoveOutcome, removed: Option<&(String, S
         }
         // Every answer this version knows is above, so this is a state a later
         // host named: say that rather than printing the variant to the user.
-        _ => "the removal ended in a state this version does not know".to_string(),
+        _ => "the removal finished in a state this version does not know".to_string(),
     }
 }
 

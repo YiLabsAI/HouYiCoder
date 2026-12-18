@@ -62,7 +62,7 @@ impl SubagentOutcome {
             Self::TimedOut => "timed out",
             Self::TurnLimit => "finished (turn limit)",
             Self::Budget => "finished (budget)",
-            Self::Unknown => "ended",
+            Self::Unknown => "finished (unknown)",
         }
     }
 }

@@ -183,17 +183,21 @@ fn detail_footer(show_nav: bool, facts: &TurnFacts) -> Vec<Line<'static>> {
         vec![
             blank(),
             key_hint(&[
-                ("Up/Down", "select"),
-                ("Left/Right", jump_target_label(facts)),
-                ("Tab", "filter"),
-                ("Enter", "open"),
-                ("Esc", "back"),
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::LeftRight, jump_target_label(facts)),
+                (KeyLabel::Tab, ActionLabel::Filter),
+                (KeyLabel::Enter, ActionLabel::Open),
+                (KeyLabel::Esc, ActionLabel::Back),
             ]),
         ]
     } else {
         vec![
             blank(),
-            key_hint(&[("Up/Down", "select"), ("Enter", "open"), ("Esc", "back")]),
+            key_hint(&[
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::Enter, ActionLabel::Open),
+                (KeyLabel::Esc, ActionLabel::Back),
+            ]),
         ]
     }
 }
@@ -245,7 +249,7 @@ pub(super) fn draw_bg_detail(
                     sp(format_span_ms(bg.duration_ms), Color::Gray),
                 ]));
             }
-            let footer = vec![blank(), key_hint(&[("Esc", "back")])];
+            let footer = vec![blank(), key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])];
             (header, body, footer, BodyScroll::Cursor(0))
         }
     }
@@ -267,7 +271,7 @@ pub(super) fn draw_drill_gone() -> (
             "  the turn this detail was about is no longer loaded",
             Color::DarkGray,
         )])],
-        vec![blank(), key_hint(&[("Esc", "back")])],
+        vec![blank(), key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])],
         BodyScroll::Cursor(0),
     )
 }

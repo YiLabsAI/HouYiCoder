@@ -157,6 +157,21 @@ fn test_artifact_replace_produces_pending() {
     );
 }
 
+/// A pending proposal names its review keys through the typed hints, the same
+/// approve and reject words the other review surfaces use.
+#[test]
+fn test_pending_proposal_shows_hints() {
+    let mut app = working_app();
+    app.ui.navigation.pane = Pane::Artifact;
+    app.ui.input.editor.clear();
+    handle_working(&mut app, key(KeyCode::Char('c')));
+    type_text(&mut app, "replacement line");
+    handle_working(&mut app, key(KeyCode::Enter));
+    let out = render_text(&app, 120, 30);
+    assert!(out.contains("a approve"), "{out}");
+    assert!(out.contains("r reject"), "{out}");
+}
+
 #[test]
 fn test_nl_note_skips_proposal() {
     // Natural-language mode attaches the text as an annotation and asks the

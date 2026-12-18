@@ -18,7 +18,7 @@ use super::{
     blank, line, sp, truncate_width,
 };
 use crate::state::App;
-use crate::view::navigation::key_hint;
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 
 /// Where the parent session was when one of its children was opened.
 pub(crate) struct DrillFrame {
@@ -157,7 +157,7 @@ pub(super) fn draw_child_status(
     (
         header,
         vec![line(vec![sp(message, color)])],
-        vec![blank(), key_hint(&[("Esc", "back")])],
+        vec![blank(), key_hint(&[(KeyLabel::Esc, ActionLabel::Back)])],
         BodyScroll::Cursor(0),
     )
 }

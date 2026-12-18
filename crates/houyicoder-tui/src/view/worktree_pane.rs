@@ -16,7 +16,10 @@ use crate::composition::WorktreeEntry;
 use crate::list_pane_state::{filter_by_query, search_hint_line, truncate_path};
 use crate::state::App;
 use crate::ui::{RemovalDraft, RemoveFocus, WorktreeLevel};
-use crate::view::navigation::{block_with_keys, key_hint, key_row_height, tab_header};
+use crate::view::navigation::{
+    ActionLabel, HintPair, KeyLabel, block_with_keys, key_hint, key_hint_text, key_row_height,
+    tab_header,
+};
 use crate::view::relative_time::now_epoch_secs;
 use crate::view::relative_time::relative_time;
 
@@ -204,12 +207,12 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &App) {
     // Only a key that can act on this tree is named: the main working tree is
     // never entered or removed, and the tree the session already works in
     // cannot be entered or removed either.
-    let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut keys: Vec<HintPair> = Vec::new();
     if !entry.is_main && !entry.is_current {
-        keys.push(("e", "enter"));
-        keys.push(("d", "remove"));
+        keys.push((KeyLabel::Char('e'), ActionLabel::Open));
+        keys.push((KeyLabel::Char('d'), ActionLabel::Remove));
     }
-    keys.push(("Esc", "back"));
+    keys.push((KeyLabel::Esc, ActionLabel::Back));
     block_with_keys(f, area, lines, &keys, &app.ui.worktree_pane.scroll);
 }
 
@@ -292,18 +295,23 @@ fn draw_confirm(f: &mut Frame, area: Rect, app: &App) {
     }
     // The keys follow the buttons: none of them acts while the removal is
     // out, so naming them would promise actions the pane will ignore.
-    let mut keys: Vec<(&'static str, &'static str)> = Vec::new();
+    let mut keys: Vec<HintPair> = Vec::new();
     if !removing {
-        keys.push(("Left/Right", "choose"));
-        keys.push(("Enter", "confirm"));
+        keys.push((KeyLabel::LeftRight, ActionLabel::Choose));
+        keys.push((KeyLabel::Enter, ActionLabel::Confirm));
         // A merged branch goes with the tree and a tree this product did not
         // create keeps its branch whatever the choice says, so the key that
         // changes the choice is not offered where it would change nothing.
         if preview.branch_deletable && !preview.merged {
-            keys.push(("b", "branch choice"));
+            let action = if draft.delete_unmerged_branch() {
+                ActionLabel::Keep
+            } else {
+                ActionLabel::Drop
+            };
+            keys.push((KeyLabel::Char('b'), action));
         }
-        keys.push(("r", "read again"));
-        keys.push(("Esc", "back"));
+        keys.push((KeyLabel::Char('r'), ActionLabel::ReadAgain));
+        keys.push((KeyLabel::Esc, ActionLabel::Back));
     }
     block_with_keys(f, area, lines, &keys, &app.ui.worktree_pane.scroll);
 }
@@ -326,10 +334,13 @@ fn draw_unmeasured(f: &mut Frame, area: Rect, app: &App, draft: &RemovalDraft) {
             Style::new().fg(Color::Yellow),
         ))),
     }
-    let keys: &[(&'static str, &'static str)] = if reading {
-        &[("Esc", "back")]
+    let keys: &[HintPair] = if reading {
+        &[(KeyLabel::Esc, ActionLabel::Back)]
     } else {
-        &[("r", "read again"), ("Esc", "back")]
+        &[
+            (KeyLabel::Char('r'), ActionLabel::ReadAgain),
+            (KeyLabel::Esc, ActionLabel::Back),
+        ]
     };
     block_with_keys(f, area, lines, keys, &app.ui.worktree_pane.scroll);
 }
@@ -361,9 +372,15 @@ fn branch_disposition(preview: &WorktreePreviewView, delete_unmerged: bool) -> S
         None => "no count of what it holds",
     };
     if delete_unmerged {
-        format!("deleted with the worktree, {held} (b to keep)")
+        format!(
+            "deleted with the worktree, {held} ({})",
+            key_hint_text(&[(KeyLabel::Char('b'), ActionLabel::Keep)])
+        )
     } else {
-        format!("kept, {held} (b to drop)")
+        format!(
+            "kept, {held} ({})",
+            key_hint_text(&[(KeyLabel::Char('b'), ActionLabel::Drop)])
+        )
     }
 }
 
@@ -426,17 +443,17 @@ fn use_state(preview: &WorktreePreviewView) -> &'static str {
 /// host would accept sits under the cursor: an empty or filtered-out list has
 /// nothing to open, and the main working tree is entered by nobody and
 /// removed by nobody.
-fn list_keys(selected: Option<&WorktreeEntry>) -> Vec<(&'static str, &'static str)> {
-    let mut keys = vec![("Up/Down", "select")];
+fn list_keys(selected: Option<&WorktreeEntry>) -> Vec<HintPair> {
+    let mut keys = vec![(KeyLabel::UpDown, ActionLabel::Select)];
     if selected.is_some() {
-        keys.push(("Enter", "open"));
+        keys.push((KeyLabel::Enter, ActionLabel::Open));
     }
     if selected.is_some_and(|entry| !entry.is_main && !entry.is_current) {
-        keys.push(("e", "enter"));
-        keys.push(("d", "remove"));
+        keys.push((KeyLabel::Char('e'), ActionLabel::Open));
+        keys.push((KeyLabel::Char('d'), ActionLabel::Remove));
     }
-    keys.push(("/", "search"));
-    keys.push(("Esc", "close"));
+    keys.push((KeyLabel::Char('/'), ActionLabel::Search));
+    keys.push((KeyLabel::Esc, ActionLabel::Close));
     keys
 }
 

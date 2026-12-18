@@ -12,6 +12,7 @@ use crate::records::{ToolOutcome, TranscriptLine};
 use crate::result_body::{
     command_is_silent_success, extract_body, output_has_diff, write_result_body,
 };
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 /// Whether the transcript draws this tool call as a chip. A transparent tool
 /// draws through its own widget (the checklist) or as the question prompt
@@ -91,8 +92,9 @@ pub(super) fn tool_result_line(
 /// starts from.
 fn background_row_body(task: BackgroundTaskId) -> String {
     format!(
-        "Running in background (task {} \u{00b7} \u{2193} or /tasks to manage)",
-        task.label()
+        "Running in background (task {} \u{00b7} {} or /tasks)",
+        task.label(),
+        key_hint_text(&[(KeyLabel::UpDown, ActionLabel::Open)])
     )
 }
 

@@ -377,7 +377,7 @@ fn test_scroll_overlay_tag() {
         "scroll overlay must start with SCROLL: [{last}]"
     );
     assert!(
-        last.contains("line") && last.contains("Esc=tail"),
+        last.contains("line") && last.contains("Esc back"),
         "scroll overlay must still show line position + tail hint: [{last}]"
     );
 }

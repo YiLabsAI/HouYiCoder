@@ -27,7 +27,9 @@ use crate::permission_input::permission_prompt;
 use crate::permission_input::search_query;
 use crate::state::{App, Pane, PermissionInput, PermissionTab, Stage};
 use crate::view::components;
-use crate::view::navigation::{key_hint, tab_header};
+use crate::view::navigation::{
+    ActionLabel, HintPair, KeyLabel, key_hint, key_hint_text, tab_header,
+};
 use crate::view::status;
 use houyicoder_protocol::frontend::permission::RuleDestination;
 use houyicoder_protocol::frontend::permission::{
@@ -318,8 +320,11 @@ fn permission_workspace_body(app: &App, cursor: usize) -> Paragraph<'static> {
     ];
     if dirs.is_empty() {
         lines.push(
-            Line::from("(no additional directories — a to add one)")
-                .style(Style::new().fg(Color::DarkGray)),
+            Line::from(format!(
+                "(no additional directories — {})",
+                key_hint_text(&[(KeyLabel::Char('a'), ActionLabel::Add)])
+            ))
+            .style(Style::new().fg(Color::DarkGray)),
         );
     } else {
         for (i, dir) in dirs.iter().enumerate() {
@@ -338,24 +343,24 @@ fn permission_workspace_body(app: &App, cursor: usize) -> Paragraph<'static> {
 fn permission_footer(tab: PermissionTab) -> Line<'static> {
     match tab {
         PermissionTab::Recent => key_hint(&[
-            ("Up/Down", "select"),
-            ("Tab/Left/Right", "switch tab"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::TabLeftRight, ActionLabel::SwitchTab),
+            (KeyLabel::Esc, ActionLabel::Close),
         ]),
         PermissionTab::Workspace => key_hint(&[
-            ("Up/Down", "select"),
-            ("a", "add directory"),
-            ("d", "remove"),
-            ("Tab/Left/Right", "switch tab"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Char('a'), ActionLabel::Add),
+            (KeyLabel::Char('d'), ActionLabel::Remove),
+            (KeyLabel::TabLeftRight, ActionLabel::SwitchTab),
+            (KeyLabel::Esc, ActionLabel::Close),
         ]),
         _ => key_hint(&[
-            ("Up/Down", "select"),
-            ("a", "add"),
-            ("d", "remove"),
-            ("s", "search"),
-            ("Tab/Left/Right", "switch tab"),
-            ("Esc", "close"),
+            (KeyLabel::UpDown, ActionLabel::Select),
+            (KeyLabel::Char('a'), ActionLabel::Add),
+            (KeyLabel::Char('d'), ActionLabel::Remove),
+            (KeyLabel::Char('s'), ActionLabel::Search),
+            (KeyLabel::TabLeftRight, ActionLabel::SwitchTab),
+            (KeyLabel::Esc, ActionLabel::Close),
         ]),
     }
 }
@@ -515,7 +520,7 @@ fn draw_spec(f: &mut Frame, area: Rect, app: &App) {
     lines.push(clauses_block(app));
     lines.push(approve_hint(
         app.workflow.stage == Stage::Design,
-        "a: approve design -> implement",
+        &[(KeyLabel::Char('a'), ActionLabel::Approve)],
     ));
     render_lines(f, area, block, lines);
 }
@@ -535,7 +540,7 @@ fn draw_plan(f: &mut Frame, area: Rect, app: &App) {
     lines.push(Line::from(""));
     lines.push(approve_hint(
         app.workflow.stage == Stage::Design,
-        "a: approve design -> implement",
+        &[(KeyLabel::Char('a'), ActionLabel::Approve)],
     ));
     render_lines(f, area, block, lines);
 }
@@ -582,9 +587,15 @@ fn draw_review(f: &mut Frame, area: Rect, app: &App) {
         components::signoff_row(r.signoff),
         Line::from(""),
         Line::from(format!(
-            "  finding {}/{}  (Up/Down=navigate a=approve r=reject i=rework)",
+            "  finding {}/{}  {}",
             app.workflow.review.focus + 1,
-            app.workflow.review.len()
+            app.workflow.review.len(),
+            key_hint_text(&[
+                (KeyLabel::UpDown, ActionLabel::Select),
+                (KeyLabel::Char('a'), ActionLabel::Approve),
+                (KeyLabel::Char('r'), ActionLabel::Reject),
+                (KeyLabel::Char('i'), ActionLabel::Rework),
+            ])
         ))
         .style(dim),
     ];
@@ -621,12 +632,18 @@ fn draw_verify(f: &mut Frame, area: Rect, app: &App) {
         )
     } else if v.passed {
         Span::styled(
-            "a: complete verification -> done",
+            format!(
+                "checks green  {}",
+                key_hint_text(&[(KeyLabel::Char('a'), ActionLabel::Confirm)])
+            ),
             Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         )
     } else {
         Span::styled(
-            "checks failed -- r: rework -> back to implementing",
+            format!(
+                "checks failed  {}",
+                key_hint_text(&[(KeyLabel::Char('r'), ActionLabel::Rework)])
+            ),
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
         )
     };
@@ -704,13 +721,13 @@ fn bullet(s: &str) -> Line<'static> {
     Line::from(format!("  - {s}")).style(Style::new().fg(Color::White))
 }
 
-fn approve_hint(active: bool, msg: &str) -> Line<'static> {
+fn approve_hint(active: bool, keys: &[HintPair]) -> Line<'static> {
     let style = if active {
         Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
     } else {
         Style::new().fg(Color::DarkGray)
     };
-    Line::from(format!("  {msg}")).style(style)
+    Line::from(format!("  {}", key_hint_text(keys))).style(style)
 }
 
 /// One-line summary of clause statuses for the spec pane body.

@@ -172,7 +172,7 @@ impl App {
         if let Err(e) = self.enqueue(ClientCommand::KillChild {
             child_sid: target.child_sid,
         }) {
-            self.system_line(App::enqueue_failure_line("kill", e));
+            self.system_line(App::enqueue_failure_line("stop", e));
         }
     }
 }

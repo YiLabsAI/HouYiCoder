@@ -57,7 +57,7 @@ pub(crate) fn running_rows(app: &App, line: &TranscriptLine, width: u16) -> Vec<
         ),
     };
     if elapsed_secs > RUNNING_TASK_HINT_AFTER_SECS {
-        head.push_str(" \u{00b7} /tasks to manage");
+        head.push_str(" \u{00b7} /tasks");
     }
     let mut rows = vec![truncate_width(&head, width as usize)];
     for line in &preview {
@@ -101,10 +101,10 @@ fn outcome_text(task: &BackgroundTaskSnapshot) -> String {
         .map(|code| format!(" (exit {code})"))
         .unwrap_or_default();
     match &task.status {
-        BackgroundTaskStatus::Finished => format!("Finished in {span}{exit}"),
+        BackgroundTaskStatus::Finished => format!("Succeeded in {span}{exit}"),
         BackgroundTaskStatus::Failed => format!("Failed after {span}{exit}"),
-        BackgroundTaskStatus::Killed => format!("Killed after {span}"),
+        BackgroundTaskStatus::Killed => format!("Stopped after {span}"),
         BackgroundTaskStatus::TimedOut => format!("Timed out after {span}"),
-        _ => format!("Ended after {span}{exit}"),
+        _ => format!("Completed after {span}{exit}"),
     }
 }

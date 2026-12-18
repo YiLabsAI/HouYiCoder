@@ -16,6 +16,7 @@ use crate::agent_message::ClientCommand;
 use crate::command::render::permission_effect_label;
 use crate::permission_pane_state::PermissionPaneState;
 use crate::state::{App, Pane, PermissionInput, PermissionTab};
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text};
 
 /// A parsed rule spec: action + optional content tier + effect. The wire
 /// rule is built from this so the Add sub-mode and the /permission add
@@ -608,25 +609,60 @@ fn next_destination(d: RuleDestination) -> RuleDestination {
 /// The one-line prompt shown above the rule list when a sub-mode is active.
 pub(crate) fn permission_prompt(app: &App) -> Option<String> {
     match app.ui.permission_pane.input {
-        PermissionInput::Add => Some(
-            "add: <tool> [content:]<allow|ask|deny>  ·  e.g. bash npm:allow  ·  Enter to pick destination  ·  Esc cancel".into(),
-        ),
-        PermissionInput::AddDir => Some(
-            "add directory: <path>  ·  Enter to add  ·  Esc cancel".into(),
-        ),
+        PermissionInput::Add => Some(format!(
+            "add: <tool> [content:]<allow|ask|deny>  ·  e.g. bash npm:allow  ·  {}",
+            key_hint_text(&[
+                (KeyLabel::Enter, ActionLabel::Choose),
+                (KeyLabel::Esc, ActionLabel::Cancel),
+            ])
+        )),
+        PermissionInput::AddDir => Some(format!(
+            "add directory: <path>  ·  {}",
+            key_hint_text(&[
+                (KeyLabel::Enter, ActionLabel::Add),
+                (KeyLabel::Esc, ActionLabel::Cancel),
+            ])
+        )),
         PermissionInput::AddDestination { destination, .. } => {
             let opts = destination_options_label(destination);
-            Some(format!("destination:  {opts}  ·  ←→ pick  ·  Enter save  ·  Esc cancel"))
+            Some(format!(
+                "destination:  {opts}  ·  {}",
+                key_hint_text(&[
+                    (KeyLabel::LeftRight, ActionLabel::Choose),
+                    (KeyLabel::Enter, ActionLabel::Save),
+                    (KeyLabel::Esc, ActionLabel::Cancel),
+                ])
+            ))
         }
         PermissionInput::Remove { confirm, .. } => {
             let opts = yes_no_label(confirm);
-            Some(format!("remove this rule?  {opts}  ·  ←→ pick  ·  Enter  ·  Esc cancel"))
+            Some(format!(
+                "remove this rule?  {opts}  ·  {}",
+                key_hint_text(&[
+                    (KeyLabel::LeftRight, ActionLabel::Choose),
+                    (KeyLabel::Enter, ActionLabel::Confirm),
+                    (KeyLabel::Esc, ActionLabel::Cancel),
+                ])
+            ))
         }
         PermissionInput::RemoveDir { confirm, .. } => {
             let opts = yes_no_label(confirm);
-            Some(format!("remove this directory?  {opts}  ·  ←→ pick  ·  Enter  ·  Esc cancel"))
+            Some(format!(
+                "remove this directory?  {opts}  ·  {}",
+                key_hint_text(&[
+                    (KeyLabel::LeftRight, ActionLabel::Choose),
+                    (KeyLabel::Enter, ActionLabel::Confirm),
+                    (KeyLabel::Esc, ActionLabel::Cancel),
+                ])
+            ))
         }
-        PermissionInput::Search => Some("search: type to filter  ·  Enter done  ·  Esc clear".into()),
+        PermissionInput::Search => Some(format!(
+            "search: type to filter  ·  {}",
+            key_hint_text(&[
+                (KeyLabel::Enter, ActionLabel::Confirm),
+                (KeyLabel::Esc, ActionLabel::Cancel),
+            ])
+        )),
         PermissionInput::None => None,
     }
 }

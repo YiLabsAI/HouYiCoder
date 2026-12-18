@@ -298,7 +298,7 @@ impl App {
         if pending {
             self.ui.notifications.remove("kill-agents-confirm");
             if let Err(e) = self.enqueue(ClientCommand::KillAllChildren) {
-                self.system_line(App::enqueue_failure_line("kill", e));
+                self.system_line(App::enqueue_failure_line("stop", e));
             }
             return;
         }
@@ -381,7 +381,7 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
             if let Err(e) = app.enqueue(ClientCommand::KillChild {
                 child_sid: e.agent_id.clone(),
             }) {
-                app.system_line(App::enqueue_failure_line("kill", e));
+                app.system_line(App::enqueue_failure_line("stop", e));
             }
             return;
         }
