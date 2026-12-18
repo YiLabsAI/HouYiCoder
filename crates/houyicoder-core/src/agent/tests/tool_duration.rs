@@ -7,7 +7,7 @@
 //! trajectory's latency dimension stays honest on resume + export.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_context::{SessionEvent, SessionId};
@@ -19,6 +19,7 @@ use super::runner_with;
 use super::*;
 use crate::provider::test_support::FakeProvider;
 use tokio::time::sleep;
+use tokio_util::sync::CancellationToken;
 
 /// A tool that sleeps a fixed duration before returning, so the per-call
 /// timing has a known lower bound. The safe flag picks the parallel vs serial
@@ -100,21 +101,30 @@ fn final_response() -> CompletionResponse {
     }
 }
 
-/// Look up the duration_ms recorded for a call_id in the session log.
-async fn duration_for(runner: &Runner, session: SessionId, call_id: &str) -> u64 {
+/// Look up the duration and start time recorded for a call_id in the log.
+async fn recorded_timing(runner: &Runner, session: SessionId, call_id: &str) -> (u64, Option<u64>) {
     let events = runner.store().replay(session).await.expect("replay");
     for ev in &events {
         if let SessionEvent::ToolResult {
             call_id: cid,
             duration_ms,
+            started_at_ms,
             ..
         } = &ev.event
             && cid == call_id
         {
-            return *duration_ms;
+            return (*duration_ms, *started_at_ms);
         }
     }
     panic!("no ToolResult for {call_id}");
+}
+
+/// Epoch milliseconds on the test's own clock, for bounding a recorded start.
+fn epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_millis() as u64
 }
 
 #[tokio::test]
@@ -130,11 +140,18 @@ async fn test_parallel_safe_call_records() {
     tools.register(Arc::new(SleepingTool::new("sleeper", true, 12)));
     let runner = runner_with(p, tools);
     let session = SessionId::new();
+    let before = epoch_ms();
     runner.run(session, "hi".into()).await.unwrap();
-    let d = duration_for(&runner, session, "c1").await;
+    let after = epoch_ms();
+    let (d, started) = recorded_timing(&runner, session, "c1").await;
     assert!(
         d >= 8,
         "parallel-safe call must record real duration, got {d}ms"
+    );
+    let started = started.expect("parallel batch records its execution start");
+    assert!(
+        (before..=after).contains(&started),
+        "start {started} must lie within the run window {before}..={after}"
     );
 }
 
@@ -150,11 +167,18 @@ async fn test_serial_unsafe_call_records() {
     tools.register(Arc::new(SleepingTool::new("sleeper", false, 12)));
     let runner = runner_with(p, tools);
     let session = SessionId::new();
+    let before = epoch_ms();
     runner.run(session, "hi".into()).await.unwrap();
-    let d = duration_for(&runner, session, "c1").await;
+    let after = epoch_ms();
+    let (d, started) = recorded_timing(&runner, session, "c1").await;
     assert!(
         d >= 8,
         "serial-unsafe call must record real duration, got {d}ms"
+    );
+    let started = started.expect("serial call records its execution start");
+    assert!(
+        (before..=after).contains(&started),
+        "start {started} must lie within the run window {before}..={after}"
     );
 }
 
@@ -171,6 +195,62 @@ async fn test_unknown_tool_zero_duration() {
     let runner = runner_with(p, ToolRegistry::new());
     let session = SessionId::new();
     runner.run(session, "hi".into()).await.unwrap();
-    let d = duration_for(&runner, session, "c1").await;
+    let (d, started) = recorded_timing(&runner, session, "c1").await;
     assert_eq!(d, 0, "fallback result must carry 0 duration, got {d}ms");
+    assert_eq!(started, None, "a fallback result never ran, so no start");
+}
+
+/// A single call through the dispatch path records its start, the same path a
+/// released approval and a direct shell command use.
+#[tokio::test]
+async fn test_dispatch_call_records_start() {
+    let p = Arc::new(FakeProvider::text("unused"));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(SleepingTool::new("sleeper", false, 5)));
+    let runner = runner_with(p, tools);
+    let session = SessionId::new();
+    let tool = runner
+        .tools()
+        .get("sleeper")
+        .expect("tool registered")
+        .clone();
+    let token = CancellationToken::new();
+    let before = epoch_ms();
+    runner
+        .execute_call(session, "c1", &tool, serde_json::json!({}), &token)
+        .await
+        .expect("call recorded");
+    let after = epoch_ms();
+    let (duration, started) = recorded_timing(&runner, session, "c1").await;
+    assert!(duration >= 4, "the call was timed, got {duration}ms");
+    let started = started.expect("dispatch records its execution start");
+    assert!(
+        (before..=after).contains(&started),
+        "start {started} must lie within the call window {before}..={after}"
+    );
+}
+
+/// A call whose token was already cancelled never executes, so its result
+/// carries neither a duration nor a start time.
+#[tokio::test]
+async fn test_cancelled_call_no_start() {
+    let p = Arc::new(FakeProvider::text("unused"));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(SleepingTool::new("sleeper", false, 5)));
+    let runner = runner_with(p, tools);
+    let session = SessionId::new();
+    let tool = runner
+        .tools()
+        .get("sleeper")
+        .expect("tool registered")
+        .clone();
+    let token = CancellationToken::new();
+    token.cancel();
+    runner
+        .execute_call(session, "c1", &tool, serde_json::json!({}), &token)
+        .await
+        .expect("interrupted result recorded");
+    let (duration, started) = recorded_timing(&runner, session, "c1").await;
+    assert_eq!(duration, 0);
+    assert_eq!(started, None, "an interrupted call records no start");
 }

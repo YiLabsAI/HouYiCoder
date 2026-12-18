@@ -466,6 +466,7 @@ fn test_replay_duration_on_wire() {
         call_id: "shell-1".into(),
         output: Value::Null,
         duration_ms: 1250,
+        started_at_ms: None,
         diff: None,
     };
     let update = map_session_update(&timed).expect("a result maps");
@@ -489,6 +490,7 @@ fn test_diff_maps_content() {
         call_id: "edit-1".into(),
         output: Value::String("edited".into()),
         duration_ms: 3,
+        started_at_ms: None,
         diff: Some(ToolDiff {
             path: "/abs/a.rs".into(),
             old_text: Some("old".into()),
@@ -1436,6 +1438,7 @@ fn test_build_trajectory_carries_duration() {
         call_id: "c1".into(),
         output: serde_json::json!({}),
         duration_ms: 4200,
+        started_at_ms: None,
         diff: None,
     });
     let entries = super::build_trajectory_entries(from_ref(&tool));

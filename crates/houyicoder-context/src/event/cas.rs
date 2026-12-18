@@ -5,6 +5,15 @@
 
 use serde::{Deserialize, Serialize};
 
+/// One block_ref's frozen retention decision as the session log records it.
+/// The decision is a label rather than the policy enum so this crate stays a
+/// leaf; a reader skips a label it does not know instead of guessing a tier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedBlockDecision {
+    pub block_ref: String,
+    pub decision: String,
+}
+
 /// The form an assembly used to carry one stored block to the model. One
 /// definition is shared by the writer and the reader, so a new form cannot be
 /// counted under another.

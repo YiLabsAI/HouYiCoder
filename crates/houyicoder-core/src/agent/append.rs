@@ -69,6 +69,14 @@ pub(crate) fn emit_turn_progress(
     });
 }
 
+/// How long a tool call ran and when it started, carried to the durable
+/// result record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ToolTiming {
+    pub(crate) duration_ms: u64,
+    pub(crate) started_at_ms: Option<u64>,
+}
+
 impl Runner {
     /// Emit a user-visible notice for actionable runtime conditions.
     pub(crate) fn emit_system_line(&self, text: String) {
@@ -420,7 +428,11 @@ impl Runner {
         duration_ms: u64,
     ) -> Result<(), RunError> {
         let (output, diff) = split_tool_diff(output);
-        self.append_tool_result_parts(session, call_id, tool, output, diff, duration_ms)
+        let timing = ToolTiming {
+            duration_ms,
+            started_at_ms: None,
+        };
+        self.append_tool_result_parts(session, call_id, tool, output, diff, timing)
             .await
     }
 
@@ -436,7 +448,7 @@ impl Runner {
         tool: &str,
         output: serde_json::Value,
         diff: Option<ToolDiff>,
-        duration_ms: u64,
+        timing: ToolTiming,
     ) -> Result<(), RunError> {
         // A command the user typed at the direct shell prompt is already
         // bounded by the bash tool (a newline-aligned head and tail) and is
@@ -455,7 +467,8 @@ impl Runner {
                 SessionEvent::ToolResult {
                     call_id,
                     output,
-                    duration_ms,
+                    duration_ms: timing.duration_ms,
+                    started_at_ms: timing.started_at_ms,
                     diff,
                 },
             ))

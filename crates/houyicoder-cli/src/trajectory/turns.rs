@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::view::{bracket_text, first_sentence, fmt_bytes, preview};
+use super::view::{bracket_text, first_sentence, fmt_bytes, preview, preview_within};
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::{EventId, SessionEvent, SessionLogEntry};
 use houyicoder_protocol::llm::UsageProvenance;
@@ -114,6 +114,10 @@ pub(super) struct TurnBuilder {
     pub(super) pending_block: Option<String>,
     /// Tool calls awaiting their result, keyed by call id.
     open_tools: HashMap<String, usize>,
+    /// Permission asks awaiting their verdict, keyed by call id.
+    permission_asks: HashMap<String, u64>,
+    /// Time each call spent waiting for a permission verdict, keyed by call id.
+    approval_waits: HashMap<String, u64>,
     /// Delegations awaiting their return, keyed by child session id.
     open_agents: HashMap<String, usize>,
     /// Spawn count per child session id within the open turn, so resumed
@@ -181,6 +185,8 @@ impl TurnBuilder {
             pending_compaction: None,
             pending_block: None,
             open_tools: HashMap::new(),
+            permission_asks: HashMap::new(),
+            approval_waits: HashMap::new(),
             open_agents: HashMap::new(),
             child_spawn_counts: HashMap::new(),
             block_forms: HashMap::new(),
@@ -264,6 +270,8 @@ impl TurnBuilder {
         self.pending_compaction = None;
         self.pending_block = None;
         self.open_tools.clear();
+        self.permission_asks.clear();
+        self.approval_waits.clear();
         self.open_agents.clear();
         self.child_spawn_counts.clear();
         self.block_forms.clear();

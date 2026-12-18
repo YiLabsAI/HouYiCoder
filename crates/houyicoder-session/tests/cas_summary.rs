@@ -78,6 +78,7 @@ async fn test_cas_summary_folds_log() {
                     }
                 }),
                 duration_ms: 3,
+                started_at_ms: None,
                 diff: None,
             },
         ))
@@ -142,6 +143,7 @@ async fn test_untracked_log_reports_unknown() {
                 call_id: "call-1".to_string(),
                 output: json!({ BLOCK_REF_KEY: "block-a" }),
                 duration_ms: 3,
+                started_at_ms: None,
                 diff: None,
             },
         ))

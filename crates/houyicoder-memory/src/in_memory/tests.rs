@@ -72,6 +72,7 @@ fn test_tool_pair_survives_replay() {
             call_id,
             output: serde_json::json!("ok"),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     )))

@@ -168,6 +168,9 @@ pub(in crate::trajectory) fn apply_turn_content(
     calls: &CallIndex,
     spawned: &HashSet<String>,
 ) {
+    if apply_tool_content(builder, ev, calls, spawned) {
+        return;
+    }
     match &ev.event {
         SessionEvent::ModelStepTiming {
             total_ms,
@@ -189,32 +192,6 @@ pub(in crate::trajectory) fn apply_turn_content(
             builder.attach_assistant(text, thinking, ev.ts);
         }
         SessionEvent::Reasoning { text } => builder.attach_reasoning(text, ev.ts),
-        // A delegation's own tool call is represented by its Agent record;
-        // showing the tool as well would draw the same work twice. It is still
-        // a call the model made, so it is counted like every other.
-        SessionEvent::ToolCall {
-            call_id,
-            tool,
-            input,
-        } => {
-            if spawned.contains(call_id) {
-                builder.count_delegation_call(tool, ev.ts);
-            } else {
-                builder.begin_tool(call_id, tool, input, ev.ts);
-            }
-        }
-        SessionEvent::ToolResult {
-            call_id,
-            output,
-            duration_ms,
-            ..
-        } => {
-            if spawned.contains(call_id) {
-                return;
-            }
-            let failed = result_failed(output, call_id, calls);
-            builder.finish_tool(call_id, output, *duration_ms, failed, ev.ts);
-        }
         SessionEvent::SubagentSpawn {
             child_session_id,
             subagent_type,
@@ -274,6 +251,49 @@ pub(in crate::trajectory) fn apply_turn_content(
         SessionEvent::CasRead { reads } => builder.push_reads(reads, ev.ts),
         _ => {}
     }
+}
+
+/// Fold a tool call, its result, and the permission records around it into the
+/// turn. Returns true when the event belonged to this group.
+fn apply_tool_content(
+    builder: &mut TurnBuilder,
+    ev: &SessionLogEntry,
+    calls: &CallIndex,
+    spawned: &HashSet<String>,
+) -> bool {
+    match &ev.event {
+        // A delegation's own tool call is represented by its Agent record;
+        // showing the tool as well would draw the same work twice. It is still
+        // a call the model made, so it is counted like every other.
+        SessionEvent::ToolCall {
+            call_id,
+            tool,
+            input,
+        } => {
+            if spawned.contains(call_id) {
+                builder.count_delegation_call(tool, ev.ts);
+            } else {
+                builder.begin_tool(call_id, tool, input, ev.ts);
+            }
+        }
+        SessionEvent::ToolResult {
+            call_id,
+            output,
+            duration_ms,
+            started_at_ms,
+            ..
+        } => {
+            if !spawned.contains(call_id) {
+                let failed = result_failed(output, call_id, calls);
+                builder.finish_tool(call_id, output, *duration_ms, *started_at_ms, failed, ev.ts);
+            }
+        }
+        SessionEvent::PermissionAsked { .. } | SessionEvent::PermissionDecision { .. } => {
+            builder.apply_permission(&ev.event, ev.ts);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Append the record for a memory recall: the row states how many memories

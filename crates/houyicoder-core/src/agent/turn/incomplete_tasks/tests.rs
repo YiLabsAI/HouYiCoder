@@ -51,6 +51,7 @@ fn test_incomplete_todos_detected() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -82,6 +83,7 @@ fn test_completed_todos_pass() {
                 "cleared": true,
             }),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -106,6 +108,7 @@ fn test_empty_todos_pass() {
                 "cleared": true,
             }),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -132,6 +135,7 @@ fn test_stale_prior_turn_ignored() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         }),
         make_entry(SessionEvent::UserInput {
@@ -161,6 +165,7 @@ fn test_background_task_waits() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         }),
         make_entry(SessionEvent::ToolResult {
@@ -171,6 +176,7 @@ fn test_background_task_waits() {
                 "background_task": 1,
             }),
             duration_ms: 15_000,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -208,6 +214,7 @@ fn test_mid_turn_resets_cap() {
                 "cleared": false,
             }),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -241,6 +248,7 @@ fn test_step_reminder_fires() {
                 "cleared": false
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -274,6 +282,7 @@ fn test_step_reminder_fires() {
             "cleared": false
         }),
         duration_ms: 1,
+        started_at_ms: None,
         diff: None,
     }));
     assert!(
@@ -296,6 +305,7 @@ fn test_step_reminder_stale() {
                 "cleared": false
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -329,6 +339,7 @@ fn test_non_todo_result_ignored() {
                 "cleared": false
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -349,6 +360,7 @@ fn test_reminder_omits_blank_id() {
                 "cleared": false
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -383,6 +395,7 @@ fn test_snapshot_reminder_skips_complete() {
                 "cleared": true
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -412,6 +425,7 @@ fn test_snapshot_reminder_due() {
                 "cleared": false
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -446,6 +460,7 @@ fn test_step_reminder_complete() {
                 "cleared": true
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -474,6 +489,7 @@ fn test_step_reminder_active_recent() {
             "cleared": false
         }),
         duration_ms: 1,
+        started_at_ms: None,
         diff: None,
     }));
     for step in 1..=2 {
@@ -500,6 +516,7 @@ fn test_step_reminder_new_turn() {
                 "cleared": false
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
         make_entry(SessionEvent::UserInput {
@@ -535,6 +552,7 @@ fn test_legacy_cleared_uses_input() {
                 "cleared": true
             }),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -560,6 +578,7 @@ fn test_checklist_ignores_bad_output() {
             call_id: "c1".into(),
             output: json!({"stdout": "not a checklist"}),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
         todo_call("c2", json!({})),
@@ -567,6 +586,7 @@ fn test_checklist_ignores_bad_output() {
             call_id: "c2".into(),
             output: json!(123),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];
@@ -614,6 +634,7 @@ fn test_reminder_tracker_committed_reset() {
             call_id: "t1".into(),
             output: json!({"todos": [], "cleared": false}),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
     ];

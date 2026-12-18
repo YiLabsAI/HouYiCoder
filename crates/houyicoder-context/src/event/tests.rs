@@ -4,6 +4,8 @@
 #![cfg(test)]
 
 use super::*;
+use crate::hook_types::{HookErrorKind, HookEventKind, HookVerdictKind};
+use crate::ids::CheckpointId;
 use serde_json::Map;
 use serde_json::Value;
 
@@ -549,6 +551,7 @@ fn test_event_variants_round_trip() {
                 call_id: call_id.to_string(),
                 output: serde_json::json!(["ok", 42]),
                 duration_ms: 0,
+                started_at_ms: None,
                 diff: None,
             },
         ),
@@ -1061,6 +1064,44 @@ fn test_timing_spans_absent_unknown() {
         }
         other => panic!("a timing event: {other:?}"),
     }
+}
+
+/// A tool result carries the wall-clock start of its execution when the
+/// runtime recorded one, omits the key otherwise, and an older log without
+/// the key still reads back as no start rather than failing.
+#[test]
+fn test_tool_start_round_trip() {
+    let s = SessionId::new();
+    let timed = event(
+        s,
+        EventId::new(),
+        SessionEvent::ToolResult {
+            call_id: "c1".into(),
+            output: serde_json::json!("ok"),
+            duration_ms: 50,
+            started_at_ms: Some(1_700_000_000_000),
+            diff: None,
+        },
+    );
+    let json = serde_json::to_string(&timed).expect("serialize");
+    assert!(json.contains("\"started_at_ms\":1700000000000"));
+    let back: SessionLogEntry = serde_json::from_str(&json).expect("round trip");
+    assert_eq!(back.event, timed.event);
+
+    let mut value = serde_json::to_value(&timed).expect("to value");
+    let object = value
+        .get_mut("event")
+        .and_then(Value::as_object_mut)
+        .expect("event object");
+    object.remove("started_at_ms");
+    let old: SessionLogEntry = serde_json::from_value(value).expect("old log deserializes");
+    match old.event {
+        SessionEvent::ToolResult { started_at_ms, .. } => assert_eq!(started_at_ms, None),
+        other => panic!("a tool result: {other:?}"),
+    }
+    let untimed = SessionEvent::tool_result("c1", serde_json::json!("ok"));
+    let value = serde_json::to_value(&untimed).expect("serialize");
+    assert!(value.get("started_at_ms").is_none(), "no key when unset");
 }
 
 mod cas;

@@ -6,5 +6,6 @@ mod paging;
 mod records;
 mod storage;
 pub(crate) mod test_support;
+mod tool_timing;
 mod usage;
 mod view;

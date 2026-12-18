@@ -36,7 +36,7 @@ use super::{
     HookContext, HookEvent, HookOutcome, HookPayload, HookRegistry, HookVerdict, ToolResult,
     combine_verdicts,
 };
-use crate::agent::append::split_tool_diff;
+use crate::agent::append::{ToolTiming, split_tool_diff};
 use crate::agent::resolve::ToolCallPlan;
 use crate::agent::tools::SessionResultCapture;
 use crate::agent::turn::fallback::{
@@ -47,7 +47,15 @@ use crate::agent::turn::withhold::{
 };
 use crate::agent::{RunError, Runner};
 use crate::observability::tool_failure_reason;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Epoch milliseconds now, or None when the clock reads before the epoch.
+fn now_ms() -> Option<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_millis() as u64)
+}
 
 /// Forwards progress from one tool call to the tool-execution event handler,
 /// and refreshes the run-liveness heartbeat so a long tool that keeps
@@ -293,6 +301,7 @@ impl Runner {
                             // start is captured inside the per-call future so each
                             // result carries its OWN duration, not the batch's.
                             let start = Instant::now();
+                            let started_at_ms = now_ms();
                             // The ctx carries the run token, so a tool
                             // honoring cancellation (Grep/Glob) returns
                             // promptly on a stop; the batch select below drops
@@ -305,7 +314,7 @@ impl Runner {
                                 Ok(v) => v,
                                 Err(e) => tool_error_json(&e),
                             };
-                            (id, name, input_for_hook, o, duration_ms)
+                            (id, name, input_for_hook, o, duration_ms, started_at_ms)
                         }
                     })
                     .collect();
@@ -333,9 +342,22 @@ impl Runner {
                             break;
                         }
                         out = group.next() => {
-                            let Some((id, name, input, o, duration_ms)) = out else { break; };
+                            let Some((id, name, input, o, duration_ms, started_at_ms)) = out
+                            else {
+                                break;
+                            };
                             let body = self
-                                .record_result(session, &id, &name, &input, o, duration_ms)
+                                .record_result(
+                                    session,
+                                    &id,
+                                    &name,
+                                    &input,
+                                    o,
+                                    ToolTiming {
+                                        duration_ms,
+                                        started_at_ms,
+                                    },
+                                )
                                 .await?;
                             completed.insert(id.clone());
                             results.push((id, body));
@@ -433,6 +455,7 @@ impl Runner {
             tool.execute(ctx, input.clone())
         };
         let start = Instant::now();
+        let started_at_ms = now_ms();
         let (r, cancelled) = tokio::select! {
             _ = token.cancelled() => (Ok(FallbackToolOutcome::Interrupted.to_json()), true),
             r = exec_fut => (r, false),
@@ -444,12 +467,23 @@ impl Runner {
         } else {
             start.elapsed().as_millis() as u64
         };
+        let started_at_ms = if cancelled { None } else { started_at_ms };
         let output = match r {
             Ok(v) => v,
             Err(e) => tool_error_json(&e),
         };
-        self.record_result(session, id, &name, &input, output, duration_ms)
-            .await
+        self.record_result(
+            session,
+            id,
+            &name,
+            &input,
+            output,
+            ToolTiming {
+                duration_ms,
+                started_at_ms,
+            },
+        )
+        .await
     }
 
     /// Record one finished call: fire PostToolUse or PostToolUseFailure, note
@@ -468,22 +502,15 @@ impl Runner {
         name: &str,
         input: &Value,
         output: Value,
-        duration_ms: u64,
+        timing: ToolTiming,
     ) -> Result<Value, RunError> {
         let (body, diff) = split_tool_diff(output);
         let is_error = tool_failure_reason(&body).is_some();
         self.fire_post_tool_use(session, id, name, input, &body, is_error)
             .await;
         self.record_redundancy(name, input, is_error, &body);
-        self.append_tool_result_parts(
-            session,
-            id.to_string(),
-            name,
-            body.clone(),
-            diff,
-            duration_ms,
-        )
-        .await?;
+        self.append_tool_result_parts(session, id.to_string(), name, body.clone(), diff, timing)
+            .await?;
         Ok(body)
     }
 
@@ -500,8 +527,18 @@ impl Runner {
         input: &Value,
     ) -> Result<Value, RunError> {
         let output = FallbackToolOutcome::Interrupted.to_json();
-        self.record_result(session, id, name, input, output, 0)
-            .await
+        self.record_result(
+            session,
+            id,
+            name,
+            input,
+            output,
+            ToolTiming {
+                duration_ms: 0,
+                started_at_ms: None,
+            },
+        )
+        .await
     }
 
     /// The capability set one tool call executes with: the run token a tool

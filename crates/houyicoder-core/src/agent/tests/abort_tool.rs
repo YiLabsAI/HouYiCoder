@@ -112,14 +112,22 @@ async fn test_abort_in_tool_dispatch() {
     );
     let events = runner.store().replay(session).await.expect("replay");
     // An interrupted tool result lands so the session stays lossless.
-    let interrupted = events
+    let interrupted: Vec<_> = events
         .iter()
         .filter(|e| matches!(e.event, SessionEvent::ToolResult { .. }))
-        .count();
+        .collect();
     assert!(
-        interrupted >= 1,
+        !interrupted.is_empty(),
         "an interrupted tool result lands for the hanging call"
     );
+    for entry in interrupted {
+        if let SessionEvent::ToolResult { started_at_ms, .. } = &entry.event {
+            assert_eq!(
+                *started_at_ms, None,
+                "an interrupted call never ran, so it records no start"
+            );
+        }
+    }
 }
 
 /// A tool that pauses on approval and, once approved, signals that it started

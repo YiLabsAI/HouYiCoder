@@ -523,6 +523,7 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
             output,
             duration_ms,
             diff,
+            ..
         } => {
             let status = delegated_status(output);
             let mut fields = ToolCallUpdateFields::new()

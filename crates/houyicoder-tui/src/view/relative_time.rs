@@ -87,7 +87,7 @@ pub(crate) fn relative_time(now: u64, epoch: u64) -> String {
 /// tenths of a second below a minute, then whole minutes, hours, and days with
 /// the next unit down. A turn that ran for hours reads as a duration rather
 /// than as a six-figure second count.
-pub(crate) fn format_span_ms(ms: u64) -> String {
+pub fn format_span_ms(ms: u64) -> String {
     if ms < 1000 {
         format!("{ms}ms")
     } else if ms < 60_000 {

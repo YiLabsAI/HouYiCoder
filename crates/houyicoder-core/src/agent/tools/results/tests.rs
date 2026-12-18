@@ -94,6 +94,7 @@ fn seed_encoded(
             call_id: "call-1".to_string(),
             output: json!({"raw_capture": {"record": {"block_ref": published.record.0}}}),
             duration_ms: 3,
+            started_at_ms: None,
             diff: None,
         },
     );
@@ -511,6 +512,7 @@ fn seed_call(
             call_id: call_id.to_string(),
             output: json!({"raw_capture": {"record": {"block_ref": published.record.0}}}),
             duration_ms: 3,
+            started_at_ms: None,
             diff: None,
         },
     );
@@ -549,6 +551,7 @@ fn seed_marker(
             call_id: call_id.to_string(),
             output: Value::Object(output),
             duration_ms: 3,
+            started_at_ms: None,
             diff: None,
         },
     );
@@ -1402,6 +1405,7 @@ async fn test_foreign_capture_record_skipped() {
             call_id: "call-1".to_string(),
             output: json!({"raw_capture": {"record": {"block_ref": published.record.0}}}),
             duration_ms: 3,
+            started_at_ms: None,
             diff: None,
         },
     );
@@ -1473,6 +1477,7 @@ async fn test_background_notification_indexed() {
             call_id: "call-bg-1".to_string(),
             output: json!({"stderr": "moved to the background as task #1"}),
             duration_ms: 15_000,
+            started_at_ms: None,
             diff: None,
         },
     ))

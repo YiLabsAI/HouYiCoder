@@ -65,6 +65,7 @@ fn test_dry_run_structure() {
             call_id: "c1".into(),
             output: serde_json::json!({"error": "boom"}),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         }),
         mk(SessionEvent::TurnUsage {

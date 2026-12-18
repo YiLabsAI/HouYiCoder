@@ -52,6 +52,7 @@ fn transcript(rounds: usize) -> Vec<SessionLogEntry> {
                 call_id: call,
                 output: serde_json::json!({"line": "ok"}),
                 duration_ms: 1,
+                started_at_ms: None,
                 diff: None,
             },
         ));

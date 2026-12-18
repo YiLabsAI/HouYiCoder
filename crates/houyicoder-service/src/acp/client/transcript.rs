@@ -81,6 +81,7 @@ impl TranscriptFold {
                         call_id: update.tool_call_id.0.clone(),
                         output: update.fields.raw_output.clone().unwrap_or(Value::Null),
                         duration_ms: update.recorded_duration_ms().unwrap_or(0),
+                        started_at_ms: None,
                         diff: None,
                     })
                     .await?;

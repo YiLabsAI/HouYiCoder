@@ -252,6 +252,7 @@ fn test_session_totals_cover_hidden() {
                         serde_json::json!({"ok": true})
                     },
                     duration_ms: 5,
+                    started_at_ms: None,
                     diff: None,
                 },
             ),

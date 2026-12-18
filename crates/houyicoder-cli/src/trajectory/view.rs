@@ -38,8 +38,13 @@ mod tests;
 /// One line of preview text for an event (truncated so the L1 row stays one
 /// line). The L2 detail carries the full content separately.
 pub(super) fn preview(s: &str) -> String {
-    const MAX: usize = 80;
-    let mut out = String::with_capacity(MAX + 1);
+    preview_within(s, 80)
+}
+
+/// A one-line preview bounded to the given character count, so a caller that
+/// appends a suffix can reserve room for it before truncating.
+pub(super) fn preview_within(s: &str, max: usize) -> String {
+    let mut out = String::with_capacity(max + 1);
     let mut count = 0;
     let mut pending_space = false;
     let mut truncated = false;
@@ -52,7 +57,7 @@ pub(super) fn preview(s: &str) -> String {
             continue;
         }
         if pending_space {
-            if count >= MAX {
+            if count >= max {
                 truncated = true;
                 break;
             }
@@ -60,7 +65,7 @@ pub(super) fn preview(s: &str) -> String {
             count += 1;
             pending_space = false;
         }
-        if count >= MAX {
+        if count >= max {
             truncated = true;
             break;
         }

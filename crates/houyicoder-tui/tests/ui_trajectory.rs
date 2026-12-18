@@ -401,6 +401,7 @@ fn journey_events(reply: &str) -> [SessionEvent; 8] {
             call_id: "call-short".into(),
             output: serde_json::json!({"stdout": "short tool body", "exit_code": 0}),
             duration_ms: 5,
+            started_at_ms: None,
             diff: None,
         },
         SessionEvent::AssistantMessage {
@@ -708,6 +709,7 @@ fn switch_session_events() -> Vec<SessionEvent> {
             call_id: "call-1".into(),
             output: serde_json::json!({"stdout": "ok"}),
             duration_ms: 40,
+            started_at_ms: None,
             diff: None,
         },
         SessionEvent::TurnStarted {
@@ -858,6 +860,7 @@ fn seed_subagent_sessions(sessions_dir: &Path, parent_sid: &str, child_sid: &str
             call_id: "child-call-1".into(),
             output: serde_json::json!({"stdout": "child unique result"}),
             duration_ms: 40,
+            started_at_ms: None,
             diff: None,
         },
         SessionEvent::RunCompleted {

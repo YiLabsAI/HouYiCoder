@@ -1095,6 +1095,36 @@ fn test_turn_skips_conversation_cost() {
     remove_dir_all(&scratch).ok();
 }
 
+/// The recorded wall-clock start of a tool call is a timeline fact; it must
+/// not reach the message stream the model receives.
+#[test]
+fn test_tool_start_excluded() {
+    let build = |result: SessionEvent| {
+        let events = vec![
+            entry(SessionEvent::ToolCall {
+                call_id: "1".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+            }),
+            entry(result),
+        ];
+        ContextBuilder::new().build_for_turn(&events, None, None, &AssemblyInput::default(), false)
+    };
+    let without = build(SessionEvent::tool_result("1", serde_json::json!("ok")));
+    let with = build(SessionEvent::ToolResult {
+        call_id: "1".into(),
+        output: serde_json::json!("ok"),
+        duration_ms: 50,
+        started_at_ms: Some(1_700_000_000_000),
+        diff: None,
+    });
+    assert_eq!(
+        serde_json::to_string(&without.messages).expect("serialize"),
+        serde_json::to_string(&with.messages).expect("serialize"),
+        "the model sees the same messages with or without a recorded start"
+    );
+}
+
 /// A skills section holding only the entries the next request would carry is a
 /// listing no message stream carries yet, so it takes nothing from the messages.
 /// Charging the messages for it would report a stream smaller than the one the
@@ -1656,6 +1686,7 @@ fn test_continuation_reuses_id() {
             call_id: "c1".into(),
             output: serde_json::json!({"block_ref": "h1", "preview": "x"}),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         }),
     ];

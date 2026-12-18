@@ -362,6 +362,7 @@ async fn seed_manifest_events(
             call_id: "c1".into(),
             output: big,
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
         SessionEvent::AssistantMessage {

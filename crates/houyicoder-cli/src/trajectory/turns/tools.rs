@@ -4,11 +4,29 @@
 
 use houyicoder_protocol::tool::{is_hook_refusal, tool_result_not_run, tool_result_refused};
 use houyicoder_tui::result_body::extract_body;
+use houyicoder_tui::view::relative_time::format_span_ms;
 use serde_json::Value;
 
 use super::*;
 
 impl TurnBuilder {
+    /// Fold a permission audit record into the call's approval wait: the ask
+    /// opens the wait and the verdict closes it.
+    pub(super) fn apply_permission(&mut self, event: &SessionEvent, ts: u64) {
+        match event {
+            SessionEvent::PermissionAsked { call_id, .. } => {
+                self.permission_asks.insert(call_id.clone(), ts);
+            }
+            SessionEvent::PermissionDecision { call_id, .. } => {
+                if let Some(asked) = self.permission_asks.remove(call_id) {
+                    let wait = ts.saturating_sub(asked);
+                    self.approval_waits.insert(call_id.clone(), wait);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Open a tool record. The matching result completes this same record, so
     /// one tool call is one row from call to result.
     pub(super) fn begin_tool(
@@ -41,6 +59,7 @@ impl TurnBuilder {
         call_id: &str,
         output: &serde_json::Value,
         duration_ms: u64,
+        started_at_ms: Option<u64>,
         failed: bool,
         ts: u64,
     ) {
@@ -79,7 +98,31 @@ impl TurnBuilder {
             RecordOutcome::Ok
         };
         let base = self.records[index].summary.clone();
-        let summary = preview(&result_summary(&tool, &base, output, outcome, &body));
+        let suffix = self
+            .approval_waits
+            .remove(call_id)
+            .filter(|wait_ms| *wait_ms >= 100)
+            .map(|wait_ms| format!(" · approval {}", format_span_ms(wait_ms)))
+            .unwrap_or_default();
+        let full = result_summary(&tool, &base, output, outcome, &body);
+        let summary = if suffix.is_empty() {
+            preview(&full)
+        } else {
+            let room = 80usize.saturating_sub(suffix.chars().count());
+            let mut text = preview_within(&full, room);
+            text.push_str(&suffix);
+            text
+        };
+        let start_ms = if started_at_ms.is_some() || duration_ms > 0 {
+            Some(match started_at_ms {
+                Some(start_ts) => self.offset(start_ts),
+                None => self.records[index]
+                    .start_ms
+                    .max(self.offset(ts.saturating_sub(duration_ms))),
+            })
+        } else {
+            None
+        };
         let record = &mut self.records[index];
         record.summary = summary;
         record.outcome = outcome;
@@ -87,6 +130,9 @@ impl TurnBuilder {
             record.output = Some(body);
         }
         record.duration_ms = duration_ms;
+        if let Some(start_ms) = start_ms {
+            record.start_ms = start_ms;
+        }
         if failed {
             self.tool_fail += 1;
             record.failures = 1;

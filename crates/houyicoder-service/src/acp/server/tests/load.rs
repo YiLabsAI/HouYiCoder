@@ -57,6 +57,7 @@ async fn append_history(store: &SessionStore, session: SessionId) {
             call_id: "call_1".into(),
             output: json!({ "stdout": "hi" }),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     ] {
@@ -309,6 +310,7 @@ async fn test_load_replaces_oversized() {
             call_id: "big".into(),
             output: json!({ "stdout": huge.clone() }),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
         // A plain message larger than the bound exercises the text-degrade

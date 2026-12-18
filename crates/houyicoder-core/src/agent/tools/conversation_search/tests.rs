@@ -486,6 +486,7 @@ async fn test_results_search_answers() {
             call_id: "call-1".to_string(),
             output: Value::Object(output),
             duration_ms: 3,
+            started_at_ms: None,
             diff: None,
         },
     }))
@@ -667,6 +668,7 @@ fn test_transcript_item_labels() {
                 call_id: "call_1".into(),
                 output: json!("found"),
                 duration_ms: 3,
+                started_at_ms: None,
                 diff: None,
             },
             ("Tool", "[call_1] \"found\""),
@@ -915,6 +917,7 @@ async fn test_call_id_reads_result() {
             call_id: "big".into(),
             output: json!({"stdout": long}),
             duration_ms: 1,
+            started_at_ms: None,
             diff: None,
         }),
         make_event(SessionEvent::PayloadFolds {
@@ -979,6 +982,7 @@ async fn test_call_id_searchable() {
         call_id: "toolu_abc".into(),
         output: json!({"line": "needle"}),
         duration_ms: 1,
+        started_at_ms: None,
         diff: None,
     })];
     let (tool, ctx, _meter) = harness(events, None);

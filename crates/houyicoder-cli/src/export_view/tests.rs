@@ -71,6 +71,7 @@ fn test_export_aggregates_tool_stats() {
                 call_id: "c1".into(),
                 output: serde_json::json!({"error": "boom"}),
                 duration_ms: 300,
+                started_at_ms: None,
                 diff: None,
             },
         ),
@@ -80,6 +81,7 @@ fn test_export_aggregates_tool_stats() {
                 call_id: "c2".into(),
                 output: serde_json::json!({"ok": 1}),
                 duration_ms: 120,
+                started_at_ms: None,
                 diff: None,
             },
         ),
@@ -218,6 +220,7 @@ fn test_export_redacts_secrets_trajectory() {
             call_id: "c1".into(),
             output: serde_json::json!({"token": secret}),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     )];

@@ -54,6 +54,7 @@ impl Harness {
                     call_id,
                     output: output.clone(),
                     duration_ms: 0,
+                    started_at_ms: None,
                     diff: None,
                 },
             }))
@@ -382,6 +383,7 @@ fn test_ids_continue_with_new() {
             call_id: "c1".into(),
             output: first.clone(),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     }))
@@ -494,6 +496,7 @@ fn test_legacy_log_gets_ids() {
                 "cleared": false
             }),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     }))
@@ -538,6 +541,7 @@ fn test_ignores_other_tool_result() {
                 "cleared": false
             }),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     }))

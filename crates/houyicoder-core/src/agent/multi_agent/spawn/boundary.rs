@@ -410,6 +410,7 @@ async fn append_orphaned_result(
             call_id: call_id.to_string(),
             output: orphaned_result(child, status, summary),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
     );

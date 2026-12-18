@@ -144,6 +144,7 @@ fn mixed_turn_events() -> Vec<SessionLogEntry> {
                 call_id: id.into(),
                 output,
                 duration_ms: 5,
+                started_at_ms: None,
                 diff: None,
             },
         )

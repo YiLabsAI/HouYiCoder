@@ -378,6 +378,7 @@ async fn test_snapshot_reports_session_audit() {
             call_id: "c1".into(),
             output: serde_json::json!({ "error": "exit code 1" }),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
         // A call whose turn ended before its result arrived. It is a call
@@ -396,6 +397,7 @@ async fn test_snapshot_reports_session_audit() {
             call_id: "c3".into(),
             output: serde_json::json!({ "ok": true }),
             duration_ms: 0,
+            started_at_ms: None,
             diff: None,
         },
         SessionEvent::RunCompleted {
