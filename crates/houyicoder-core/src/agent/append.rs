@@ -43,7 +43,6 @@ use super::hook::{HookEvent, codec::HookOutcome};
 use super::manifest::SummarizerSpend;
 use super::{CompletionResponse, RunError, RunOutcome, RunResult, Runner};
 use std::env::var;
-use std::sync::atomic::Ordering;
 
 /// Emit progress after a completed turn when the run will continue.
 pub(crate) fn emit_turn_progress(
@@ -569,23 +568,10 @@ impl Runner {
                 },
             ))
             .await?;
-        // Cache-break detection: compare cache_read against the expected shared
-        // prefix min(prev_input, current_input). Provider-agnostic (runs in the
-        // agent loop, not in a provider adapter) and records a durable event so
-        // /trajectory can surface it.
-        let cause = self.detect_cache_break(usage);
-        self.cache_compact_flag.store(false, Ordering::Relaxed);
-        self.cache_model_switch_flag.store(false, Ordering::Relaxed);
-        if let Some(c) = cause {
-            self.store
-                .append(new_event(
-                    session,
-                    SessionEvent::CacheBreak {
-                        cause: c.to_string(),
-                    },
-                ))
-                .await?;
-        }
+        // Cache-break detection compares cache_read against the expected shared
+        // prefix min(prev_input, current_input) and records the cause with the
+        // figures it measured.
+        self.append_cache_break(session, usage).await?;
         self.append_cache_decisions(session, model).await?;
         self.append_cas_views(session).await?;
         // Remember the prefix this response was served against, so the next

@@ -376,7 +376,7 @@ fn event_byte_len(event: &SessionLogEntry) -> usize {
         SessionEvent::ToolResult { output, .. } => output.to_string().len(),
         SessionEvent::Reasoning { text } => text.len(),
         SessionEvent::CompactionBoundary { .. } => 0,
-        SessionEvent::CacheBreak { .. } => 0,
+        SessionEvent::CacheBreak { .. } | SessionEvent::ContextRecall { .. } => 0,
         SessionEvent::Summary { text } => text.len(),
         SessionEvent::PermissionAsked { .. } | SessionEvent::PermissionDecision { .. } => 0,
         SessionEvent::TurnAborted { reason } => reason.len(),

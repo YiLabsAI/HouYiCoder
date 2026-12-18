@@ -72,326 +72,6 @@ fn test_event_serde_round_trip() {
 }
 
 #[test]
-fn test_subagent_spawn_round_trip() {
-    let s = SessionId::new();
-    let e = event(
-        s,
-        EventId::new(),
-        SessionEvent::SubagentSpawn {
-            child_session_id: "child-1".into(),
-            subagent_type: "explore".into(),
-            prompt_summary: "find the auth module".into(),
-            isolation: "worktree".into(),
-            policy: "delegate".into(),
-            trigger_source: "model:call-1".into(),
-            run_in_background: false,
-        },
-    );
-    let json = serde_json::to_string(&e).expect("serialize");
-    let back: SessionLogEntry = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(back, e);
-    assert!(json.contains("\"type\":\"SubagentSpawn\""));
-    assert!(
-        json.contains("\"trigger_source\":\"model:call-1\""),
-        "trigger_source round-trips so a replay distinguishes the origin: {json}"
-    );
-}
-
-/// A spawn written before the launch-mode field existed must still deserialize,
-/// defaulting to foreground. A replay then treats the child as foreground,
-/// which is safe against the spurious-notice bug this field fixes but means an
-/// old background orphan whose call is still visible will not be re-notified.
-#[test]
-fn test_subagent_spawn_old_log() {
-    let s = SessionId::new();
-    let e = event(
-        s,
-        EventId::new(),
-        SessionEvent::SubagentSpawn {
-            child_session_id: "child-2".into(),
-            subagent_type: "explore".into(),
-            prompt_summary: String::new(),
-            isolation: String::new(),
-            policy: String::new(),
-            trigger_source: String::new(),
-            run_in_background: true,
-        },
-    );
-    let json = serde_json::to_string(&e).expect("serialize");
-    let value = serde_json::from_str::<Value>(&json).expect("parse");
-    let mut body = value
-        .get("event")
-        .and_then(Value::as_object)
-        .cloned()
-        .expect("event object");
-    body.remove("run_in_background");
-    let mut wrapped = Map::new();
-    if let Value::Object(top) = value {
-        for (k, v) in top {
-            if k == "event" {
-                wrapped.insert("event".into(), Value::Object(body.clone()));
-            } else {
-                wrapped.insert(k, v);
-            }
-        }
-    }
-    let old = serde_json::to_string(&Value::Object(wrapped)).expect("re-serialize");
-    let back: SessionLogEntry = serde_json::from_str(&old).expect("old log deserializes");
-    match back.event {
-        SessionEvent::SubagentSpawn {
-            run_in_background, ..
-        } => {
-            assert!(
-                !run_in_background,
-                "a spawn without the launch-mode field defaults to foreground"
-            );
-        }
-        other => panic!("expected SubagentSpawn, got {other:?}"),
-    }
-}
-
-#[test]
-fn test_subagent_return_round_trip() {
-    let s = SessionId::new();
-    let e = event(
-        s,
-        EventId::new(),
-        SessionEvent::SubagentReturn {
-            child_session_id: "child-1".into(),
-            status: "completed".into(),
-            summary: "auth lives in crates/api".into(),
-            result_ref: "evt-42".into(),
-            input_tokens: 800,
-            output_tokens: 400,
-            cache_read_input_tokens: 0,
-            cache_write_input_tokens: 0,
-            reasoning_tokens: 0,
-            input_reported: true,
-            cache_read_reported: true,
-            cache_write_reported: true,
-            tool_calls: 0,
-            tool_failures: 0,
-            duration_ms: 0,
-            ledger_measured: true,
-            orphaned: false,
-            cut_axis: None,
-            soft_wrapped: None,
-            wrap_rescued: None,
-            effective_tokens: None,
-        },
-    );
-    let json = serde_json::to_string(&e).expect("serialize");
-    let back: SessionLogEntry = serde_json::from_str(&json).expect("deserialize");
-    assert_eq!(back, e);
-    assert!(json.contains("\"type\":\"SubagentReturn\""));
-}
-
-/// A log written before the provenance flags existed must still deserialize
-/// (each is #[serde(default)]), degrading the child's cache account to unknown
-/// rather than failing or reading its zero cache-read as a reported miss.
-/// Strip the three keys and confirm they default to unreported.
-#[test]
-fn test_subagent_return_old_log() {
-    let s = SessionId::new();
-    let e = event(
-        s,
-        EventId::new(),
-        SessionEvent::SubagentReturn {
-            child_session_id: "child-3".into(),
-            status: "completed".into(),
-            summary: "done".into(),
-            result_ref: "child-3".into(),
-            input_tokens: 100,
-            output_tokens: 20,
-            cache_read_input_tokens: 0,
-            cache_write_input_tokens: 0,
-            reasoning_tokens: 0,
-            input_reported: true,
-            cache_read_reported: true,
-            cache_write_reported: true,
-            tool_calls: 0,
-            tool_failures: 0,
-            duration_ms: 0,
-            ledger_measured: true,
-            orphaned: false,
-            cut_axis: None,
-            soft_wrapped: None,
-            wrap_rescued: None,
-            effective_tokens: None,
-        },
-    );
-    let json = serde_json::to_string(&e).expect("serialize");
-    // Strip the three provenance keys so the JSON looks like a pre-provenance
-    // log line.
-    let value = serde_json::from_str::<Value>(&json).expect("parse");
-    let mut body = value
-        .get("event")
-        .and_then(Value::as_object)
-        .cloned()
-        .expect("event object");
-    body.remove("input_reported");
-    body.remove("cache_read_reported");
-    body.remove("cache_write_reported");
-    let mut wrapped = Map::new();
-    if let Value::Object(top) = value {
-        for (k, v) in top {
-            if k == "event" {
-                wrapped.insert("event".into(), Value::Object(body.clone()));
-            } else {
-                wrapped.insert(k, v);
-            }
-        }
-    }
-    let old = serde_json::to_string(&Value::Object(wrapped)).expect("re-serialize");
-    let back: SessionLogEntry = serde_json::from_str(&old).expect("old log deserializes");
-    match back.event {
-        SessionEvent::SubagentReturn {
-            input_tokens,
-            input_reported,
-            cache_read_reported,
-            cache_write_reported,
-            ..
-        } => {
-            assert_eq!(input_tokens, 100, "the token fields survive");
-            assert!(
-                !input_reported && !cache_read_reported && !cache_write_reported,
-                "missing provenance flags default to unreported"
-            );
-        }
-        other => panic!("expected SubagentReturn, got {other:?}"),
-    }
-}
-
-/// A return written before the ledger flags existed carried figures its writer
-/// measured, so an absent flag must read as measured: defaulting it to unmeasured
-/// would strip every old session's child tool counts from its header.
-#[test]
-fn test_return_old_log_measured() {
-    let s = SessionId::new();
-    let e = event(
-        s,
-        EventId::new(),
-        SessionEvent::SubagentReturn {
-            child_session_id: "child-4".into(),
-            status: "completed".into(),
-            summary: "done".into(),
-            result_ref: "child-4".into(),
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_read_input_tokens: 0,
-            cache_write_input_tokens: 0,
-            reasoning_tokens: 0,
-            input_reported: false,
-            cache_read_reported: false,
-            cache_write_reported: false,
-            tool_calls: 7,
-            tool_failures: 2,
-            duration_ms: 500,
-            ledger_measured: true,
-            orphaned: false,
-            cut_axis: None,
-            soft_wrapped: None,
-            wrap_rescued: None,
-            effective_tokens: None,
-        },
-    );
-    let json = serde_json::to_string(&e).expect("serialize");
-    let value = serde_json::from_str::<Value>(&json).expect("parse");
-    let mut wrapped = Map::new();
-    if let Value::Object(top) = value {
-        for (k, v) in top {
-            if k == "event" {
-                let mut body = v.as_object().cloned().expect("event object");
-                body.remove("ledger_measured");
-                body.remove("orphaned");
-                wrapped.insert("event".into(), Value::Object(body));
-            } else {
-                wrapped.insert(k, v);
-            }
-        }
-    }
-    let old = serde_json::to_string(&Value::Object(wrapped)).expect("re-serialize");
-    let back: SessionLogEntry = serde_json::from_str(&old).expect("old log deserializes");
-    match back.event {
-        SessionEvent::SubagentReturn {
-            tool_calls,
-            tool_failures,
-            ledger_measured,
-            orphaned,
-            ..
-        } => {
-            assert_eq!(tool_calls, 7, "the measured figures survive");
-            assert_eq!(tool_failures, 2);
-            assert!(
-                ledger_measured,
-                "an absent measured flag reads as measured, not unknown"
-            );
-            assert!(!orphaned, "only a restart scan writes an orphan return");
-        }
-        other => panic!("expected SubagentReturn, got {other:?}"),
-    }
-}
-
-/// Returns written with watchdog and cost-model metrics round-trip cleanly,
-/// while logs serialized before those fields existed deserialize with None.
-#[test]
-fn test_return_watchdog_metrics_roundtrip() {
-    let s = SessionId::new();
-    let e = event(
-        s,
-        EventId::new(),
-        SessionEvent::SubagentReturn {
-            child_session_id: "child-5".into(),
-            status: "timed_out".into(),
-            summary: "partial".into(),
-            result_ref: "child-5".into(),
-            input_tokens: 1000,
-            output_tokens: 100,
-            cache_read_input_tokens: 800,
-            cache_write_input_tokens: 0,
-            reasoning_tokens: 0,
-            input_reported: true,
-            cache_read_reported: true,
-            cache_write_reported: true,
-            tool_calls: 2,
-            tool_failures: 0,
-            duration_ms: 1500,
-            ledger_measured: true,
-            orphaned: false,
-            cut_axis: Some("tool_quiet".into()),
-            soft_wrapped: Some(true),
-            wrap_rescued: Some(true),
-            effective_tokens: Some(780),
-        },
-    );
-    let json = serde_json::to_string(&e).expect("serialize");
-    let back: SessionLogEntry = serde_json::from_str(&json).expect("round-trip");
-    assert_eq!(back, e);
-
-    let mut value = serde_json::from_str::<Value>(&json).expect("parse");
-    let body = value
-        .get_mut("event")
-        .and_then(Value::as_object_mut)
-        .expect("event object");
-    body.remove("cut_axis");
-    body.remove("soft_wrapped");
-    body.remove("wrap_rescued");
-    body.remove("effective_tokens");
-    let old = serde_json::to_string(&value).expect("serialize old");
-    let back_old: SessionLogEntry = serde_json::from_str(&old).expect("old deserializes");
-    assert!(matches!(
-        back_old.event,
-        SessionEvent::SubagentReturn {
-            cut_axis: None,
-            soft_wrapped: None,
-            wrap_rescued: None,
-            effective_tokens: None,
-            ..
-        }
-    ));
-}
-
-#[test]
 fn test_notification_round_trip() {
     let s = SessionId::new();
     let e = event(
@@ -510,253 +190,6 @@ fn test_session_id_accepts_ulid() {
 #[test]
 fn test_session_id_rejects_garbage() {
     assert!(SessionId::from_display_string("not-a-session-id").is_none());
-}
-
-#[test]
-#[expect(clippy::too_many_lines, reason = "long by design, kept whole")]
-fn test_event_variants_round_trip() {
-    // The event variants whose payloads carry nested values (Value,
-    // CheckpointId, vectors) must survive a serde cycle through the
-    // internally-tagged enum.
-    let s = SessionId::new();
-    let call_id = "toolu_01call";
-    let cp = CheckpointId::new();
-    let cases = vec![
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::AssistantMessage {
-                text: "hi".into(),
-                thinking: None,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::AssistantTextDelta { text: "hel".into() },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::ToolCall {
-                call_id: call_id.to_string(),
-                tool: "edit".into(),
-                input: serde_json::json!({"path": "x.rs", "line": 3}),
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::ToolResult {
-                call_id: call_id.to_string(),
-                output: serde_json::json!(["ok", 42]),
-                duration_ms: 0,
-                started_at_ms: None,
-                diff: None,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::Reasoning {
-                text: "thinking".into(),
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::CompactionBoundary {
-                checkpoint: cp,
-                pre_tokens: 0,
-                post_tokens: 0,
-                duration_ms: None,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::Summary {
-                text: "head summarized".into(),
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::PermissionDecision {
-                call_id: call_id.to_string(),
-                tool: "bash".into(),
-                verdict: PermissionVerdict::Approved,
-                scope: "once".into(),
-                validator: None,
-                reason: None,
-                tier: None,
-                resolution: None,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::TruncationVerdict {
-                raw_finish_reason: Some("max_tokens".into()),
-                normalized_reason: Some("length".into()),
-                signal: TruncationSignal::ServerUsageNearCap,
-                server_output_tokens: 8_000,
-                self_count_output_tokens: 7_950,
-                max_output_tokens: 8_000,
-                recovery_attempts: 1,
-                recovery_fired: true,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::TurnUsage {
-                turn: 3,
-                call_in_turn: 2,
-                input_tokens: 1000,
-                output_tokens: 500,
-                cache_read_input_tokens: 800,
-                cache_write_input_tokens: 50,
-                reasoning_tokens: 100,
-                model: "test".into(),
-                recovery: true,
-                effort: Some("high".into()),
-                input_reported: true,
-                cache_read_reported: true,
-                cache_write_reported: false,
-                cas_recorded: false,
-                compaction: false,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::HookSignal {
-                event: HookEventKind::PreToolUse,
-                verdict: HookVerdictKind::Deny,
-                error: Some(HookErrorKind::Timeout),
-                reason: "off-limits".into(),
-                hook_name: "deny-bash".into(),
-                tool_name: Some("bash".into()),
-                triggered_event: None,
-                turn: Some(3),
-                call_in_turn: Some(2),
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::SkillListing {
-                text: "- commit: commit changes".into(),
-                bytes: 26,
-                content_hash: 0xdeadbeef,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::RunCompleted {
-                ms: Some(620),
-                outcome: Some(RunCompletionStatus::Completed),
-                reasoning_ms: Some(410),
-                completed_at_ms: Some(1_700_000_000_000),
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::RunCompleted {
-                ms: None,
-                outcome: None,
-                reasoning_ms: None,
-                completed_at_ms: None,
-            },
-        ),
-        event(
-            s,
-            EventId::new(),
-            SessionEvent::CacheDecisions {
-                decisions: vec![CachedBlockDecision {
-                    block_ref: "abc123".into(),
-                    decision: "materialize".into(),
-                }],
-                model: "test-model".into(),
-            },
-        ),
-    ];
-    for e in &cases {
-        let json = serde_json::to_string(e).expect("serialize");
-        let back: SessionLogEntry = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(back, *e);
-    }
-    // CacheDecisions carries a nested vector of decision records.
-    let decisions = cases
-        .iter()
-        .find(|e| matches!(e.event, SessionEvent::CacheDecisions { .. }))
-        .expect("the decision map case is present");
-    let json = serde_json::to_string(decisions).expect("serialize");
-    assert!(json.contains("\"block_ref\""));
-    assert!(json.contains("\"materialize\""));
-    // CompactionBoundary carries the nested CheckpointId — verify it.
-    let json = serde_json::to_string(&cases[5]).unwrap();
-    assert!(json.contains("\"checkpoint\""));
-    let back: SessionLogEntry = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, cases[5]);
-    // SkillListing's content_hash is on the wire, and an old-log JSON
-    // missing the field deserializes to 0 (forward compat for logs written
-    // before the field existed).
-    let sl = cases
-        .iter()
-        .find(|e| matches!(e.event, SessionEvent::SkillListing { .. }))
-        .expect("SkillListing case present");
-    let sl_json = serde_json::to_string(sl).unwrap();
-    assert!(
-        sl_json.contains("\"content_hash\""),
-        "hash on the wire: {sl_json}"
-    );
-    let mut v: Value = serde_json::from_str(&sl_json).unwrap();
-    if let Some(Value::Object(kind_map)) = v.get_mut("event") {
-        kind_map.remove("content_hash");
-    }
-    let legacy: SessionLogEntry = serde_json::from_value(v).expect("legacy deserialize");
-    match legacy.event {
-        SessionEvent::SkillListing {
-            content_hash: 0, ..
-        } => {}
-        other => panic!("expected legacy SkillListing with hash 0, got {other:?}"),
-    }
-    // A turn whose loop was never measured records no duration, and a record
-    // written before the field existed carries it in the stored form alone.
-    // Both read as unknown, never as a turn that took no time.
-    let untimed = cases
-        .iter()
-        .find(|e| matches!(e.event, SessionEvent::RunCompleted { ms: None, .. }))
-        .expect("unmeasured record case present");
-    let json = serde_json::to_string(untimed).unwrap();
-    assert!(
-        json.contains("\"RunCompleted\""),
-        "named in the stored form: {json}"
-    );
-    let mut v: Value = serde_json::from_str(&json).unwrap();
-    if let Some(Value::Object(fields)) = v.get_mut("event") {
-        fields.remove("ms");
-    }
-    let older: SessionLogEntry = serde_json::from_value(v).expect("legacy deserialize");
-    match older.event {
-        SessionEvent::RunCompleted { ms: None, .. } => {}
-        other => panic!("expected RunCompleted with no duration, got {other:?}"),
-    }
-    // A line written while the field was still named secs. The stored bytes
-    // are spelled out rather than edited out of a current serialization, so
-    // this decodes an old line and not a mutated new one: a duration under a
-    // name this shape does not carry reads as unknown, losing the label
-    // rather than printing a figure that means something else now.
-    let legacy: SessionEvent =
-        serde_json::from_str(r#"{"type":"RunCompleted","secs":7}"#).expect("an old line decodes");
-    match legacy {
-        SessionEvent::RunCompleted { ms: None, .. } => {}
-        other => panic!("expected a duration under the old name to read as unknown, got {other:?}"),
-    }
 }
 
 #[test]
@@ -1127,5 +560,75 @@ fn test_recall_origin_roundtrip() {
     assert_eq!(decoded, failure);
 }
 
+/// A cache break written before the metric fields existed still decodes, and
+/// a context recall keeps its mode and counts through a round trip.
+#[test]
+fn test_cache_break_legacy_defaults() {
+    let legacy: SessionEvent =
+        serde_json::from_str(r#"{"type":"CacheBreak","cause":"compact"}"#).expect("legacy");
+    assert!(matches!(
+        legacy,
+        SessionEvent::CacheBreak {
+            prev_input_tokens: None,
+            input_tokens: None,
+            cache_read_tokens: None,
+            shortfall_tokens: None,
+            idle_ms: None,
+            folded_payloads: None,
+            ..
+        }
+    ));
+    let full = SessionEvent::CacheBreak {
+        cause: "ttl-expired".into(),
+        prev_input_tokens: Some(10),
+        input_tokens: Some(12),
+        cache_read_tokens: Some(1),
+        shortfall_tokens: Some(9),
+        idle_ms: Some(600_000),
+        folded_payloads: Some(2),
+    };
+    let encoded = serde_json::to_string(&full).expect("encode");
+    let decoded: SessionEvent = serde_json::from_str(&encoded).expect("decode");
+    assert_eq!(decoded, full);
+}
+
+/// A context recall round-trips, tolerates absent optional fields, and reads
+/// a mode a newer build wrote as unknown instead of failing the line.
+#[test]
+fn test_context_recall_roundtrip() {
+    let recall = SessionEvent::ContextRecall {
+        mode: ContextRecallMode::Turns,
+        compacted_matches: Some(3),
+        bytes: 120,
+    };
+    let encoded = serde_json::to_string(&recall).expect("encode");
+    assert!(encoded.contains("\"mode\":\"turns\""), "{encoded}");
+    let decoded: SessionEvent = serde_json::from_str(&encoded).expect("decode");
+    assert_eq!(decoded, recall);
+    let sparse: SessionEvent =
+        serde_json::from_str(r#"{"type":"ContextRecall","mode":"stored","bytes":7}"#)
+            .expect("defaults");
+    assert!(matches!(
+        sparse,
+        SessionEvent::ContextRecall {
+            compacted_matches: None,
+            bytes: 7,
+            ..
+        }
+    ));
+    let newer: SessionEvent =
+        serde_json::from_str(r#"{"type":"ContextRecall","mode":"hybrid","bytes":9}"#)
+            .expect("unknown mode still reads");
+    assert!(matches!(
+        newer,
+        SessionEvent::ContextRecall {
+            mode: ContextRecallMode::Unknown,
+            ..
+        }
+    ));
+}
+
 mod cas;
+mod subagent;
 mod turn_usage;
+mod variants;

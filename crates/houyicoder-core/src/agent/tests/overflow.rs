@@ -381,7 +381,7 @@ async fn test_cache_break_compact_attribution() {
         .filter(|e| {
             matches!(
                 &e.event,
-                SessionEvent::CacheBreak { cause } if cause == "compact"
+                SessionEvent::CacheBreak { cause, .. } if cause == "compact"
             )
         })
         .collect();
@@ -435,7 +435,7 @@ async fn test_cache_break_model_switch() {
         events.iter().any(|e| {
             matches!(
                 &e.event,
-                SessionEvent::CacheBreak { cause } if cause == "model-switch"
+                SessionEvent::CacheBreak { cause, .. } if cause == "model-switch"
             )
         }),
         "break attributed to model-switch"
@@ -520,7 +520,7 @@ async fn test_cache_break_unknown() {
         events.iter().any(|e| {
             matches!(
                 &e.event,
-                SessionEvent::CacheBreak { cause } if cause == "unknown"
+                SessionEvent::CacheBreak { cause, .. } if cause == "unknown"
             )
         }),
         "drop with no flag attributes to unknown"
@@ -843,7 +843,7 @@ async fn test_break_names_prefix_half() {
     let causes: Vec<String> = events
         .iter()
         .filter_map(|e| match &e.event {
-            SessionEvent::CacheBreak { cause } => Some(cause.clone()),
+            SessionEvent::CacheBreak { cause, .. } => Some(cause.clone()),
             _ => None,
         })
         .collect();
@@ -898,7 +898,7 @@ async fn test_cache_break_retention_demoted() {
     assert!(
         events.iter().any(|event| matches!(
             &event.event,
-            SessionEvent::CacheBreak { cause } if cause == "retention-demoted"
+            SessionEvent::CacheBreak { cause, .. } if cause == "retention-demoted"
         )),
         "a retention demotion is named instead of unknown"
     );

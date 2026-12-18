@@ -1238,7 +1238,7 @@ async fn test_resume_names_idle_break() {
     assert!(
         events.iter().any(|entry| matches!(
             &entry.event,
-            SessionEvent::CacheBreak { cause } if cause == "ttl-expired"
+            SessionEvent::CacheBreak { cause, .. } if cause == "ttl-expired"
         )),
         "the restored clock names the idle gap"
     );
@@ -1285,7 +1285,7 @@ async fn test_break_sees_seeded_clock() {
     assert!(
         events.iter().any(|entry| matches!(
             &entry.event,
-            SessionEvent::CacheBreak { cause } if cause == "ttl-expired"
+            SessionEvent::CacheBreak { cause, .. } if cause == "ttl-expired"
         )),
         "the break sees the seeded clock, so the usage is recorded first"
     );

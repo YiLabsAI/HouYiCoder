@@ -2,6 +2,7 @@
 //! chain reads, and how a cache break is represented.
 
 use super::*;
+use serde_json::{from_value, json};
 
 /// A model switch inside one user turn is stated on the call that switched,
 /// and a cache break is its own record. The turn's timeline then explains why
@@ -64,9 +65,7 @@ fn test_intra_turn_switch_stated() {
         usage(140, "flash", 0),
         ev(
             145,
-            SessionEvent::CacheBreak {
-                cause: "model-switch".into(),
-            },
+            from_value(json!({"type": "CacheBreak", "cause": "model-switch"})).expect("break"),
         ),
         ev(
             150,

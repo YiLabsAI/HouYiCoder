@@ -18,6 +18,7 @@ pub fn event_name(kind: &SessionEvent) -> &'static str {
         SessionEvent::Reasoning { .. } => "reasoning",
         SessionEvent::CompactionBoundary { .. } => "boundary",
         SessionEvent::CacheBreak { .. } => "cache_break",
+        SessionEvent::ContextRecall { .. } => "context_recall",
         SessionEvent::CacheDecisions { .. } => "cache_decisions",
         SessionEvent::PayloadFolds { .. } => "payload_folds",
         SessionEvent::CasModelView { .. } => "cas_model_view",

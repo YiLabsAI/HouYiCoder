@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use houyicoder_api::session::{SessionLog, TrajectoryPosition};
-use houyicoder_context::{EventId, SessionEvent, SessionId};
+use houyicoder_context::{ContextRecallMode, EventId, SessionEvent, SessionId};
 use houyicoder_protocol::extension::ToolError;
 use serde_json::{Value, json};
 
-use super::{ConversationSearchTool, TRANSCRIPT_PAGE, folded_event_ids};
+use super::{ConversationSearchTool, TRANSCRIPT_PAGE, folded_event_ids, record_context_recall};
 use crate::agent::context::fold::PayloadKind;
 
 /// The most characters one call result read returns.
@@ -30,9 +30,16 @@ impl ConversationSearchTool {
     ) -> Result<Value, ToolError> {
         let found = find_call_result(&self.store, session, call_id)?;
         let Some((event_id, text, inline_folded)) = found else {
-            return Ok(json!({
-                "result": format!("no tool result recorded for call_id {call_id}")
-            }));
+            let message = format!("no tool result recorded for call_id {call_id}");
+            record_context_recall(
+                &*self.store,
+                session,
+                ContextRecallMode::Stored,
+                None,
+                message.len(),
+            )
+            .await;
+            return Ok(json!({ "result": message }));
         };
         let compacted = folded_event_ids(&self.store, session)
             .await
@@ -45,6 +52,15 @@ impl ConversationSearchTool {
         let take = len.unwrap_or(MAX_READ_CHARS).min(MAX_READ_CHARS);
         let end = start.saturating_add(take).min(total);
         let page: String = text.chars().skip(start).take(end - start).collect();
+        let matches = u32::from(inline_folded || compacted);
+        record_context_recall(
+            &*self.store,
+            session,
+            ContextRecallMode::Stored,
+            Some(matches),
+            page.len(),
+        )
+        .await;
         Ok(json!({
             "result": {
                 "call_id": call_id,

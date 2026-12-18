@@ -326,6 +326,7 @@ fn collect_checkpoints_and_errors(
             | SessionEvent::WorktreeEnter { .. }
             | SessionEvent::WorktreeExit { .. }
             | SessionEvent::CacheBreak { .. }
+            | SessionEvent::ContextRecall { .. }
             | SessionEvent::CacheDecisions { .. }
             | SessionEvent::PayloadFolds { .. }
             | SessionEvent::CasModelView { .. }

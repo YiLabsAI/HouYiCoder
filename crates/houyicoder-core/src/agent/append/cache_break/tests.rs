@@ -42,7 +42,7 @@ fn break_causes(events: &[SessionLogEntry]) -> Vec<String> {
     events
         .iter()
         .filter_map(|e| match &e.event {
-            SessionEvent::CacheBreak { cause } => Some(cause.clone()),
+            SessionEvent::CacheBreak { cause, .. } => Some(cause.clone()),
             _ => None,
         })
         .collect()
@@ -99,6 +99,47 @@ async fn test_secondary_drop_breaks() {
         break_causes(&events),
         vec!["unknown".to_string(), "retention-demoted".to_string()]
     );
+}
+
+/// The durable break carries the figures the detector compared, so a reader
+/// needs no adjacent usage row to explain the shortfall.
+#[tokio::test]
+async fn test_break_records_metrics() {
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runner = test_runner(store.clone());
+    let session = SessionId::new();
+
+    runner
+        .append_turn_usage(session, "m", &reported_usage(348_437, 347_776), false, None)
+        .await
+        .expect("warm turn");
+    runner
+        .append_turn_usage(session, "m", &reported_usage(349_958, 3_456), false, None)
+        .await
+        .expect("collapse");
+
+    let events = store.replay(session).await.expect("replay");
+    let Some(SessionEvent::CacheBreak {
+        prev_input_tokens,
+        input_tokens,
+        cache_read_tokens,
+        shortfall_tokens,
+        idle_ms,
+        folded_payloads,
+        ..
+    }) = events
+        .iter()
+        .map(|e| &e.event)
+        .find(|event| matches!(event, SessionEvent::CacheBreak { .. }))
+    else {
+        panic!("the collapse records a break");
+    };
+    assert_eq!(*prev_input_tokens, Some(348_437));
+    assert_eq!(*input_tokens, Some(349_958));
+    assert_eq!(*cache_read_tokens, Some(3_456));
+    assert_eq!(*shortfall_tokens, Some(348_437 - 3_456));
+    assert_eq!(*idle_ms, None, "an unknown cause names no idle gap");
+    assert_eq!(*folded_payloads, None, "no payload folded this turn");
 }
 
 /// A session that never observed a cache hit emits no break on zero reads,
@@ -174,6 +215,19 @@ async fn test_zero_reads_dedupe() {
     assert_eq!(
         break_causes(&events),
         vec!["unknown".to_string(), "ttl-expired".to_string()]
+    );
+    let idle = events
+        .iter()
+        .find_map(|entry| match &entry.event {
+            SessionEvent::CacheBreak { cause, idle_ms, .. } if cause == "ttl-expired" => {
+                Some(*idle_ms)
+            }
+            _ => None,
+        })
+        .flatten();
+    assert!(
+        idle.is_some_and(|ms| ms >= CACHE_TTL_MS),
+        "the expired break records the idle gap: {idle:?}"
     );
 }
 
@@ -376,5 +430,19 @@ async fn test_payload_fold_break_attributed() {
             "payload-fold".to_string(),
             "unknown".to_string(),
         ]
+    );
+    let folded: Vec<Option<u32>> = events
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::CacheBreak {
+                folded_payloads, ..
+            } => Some(*folded_payloads),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        folded,
+        vec![Some(1), Some(1), None],
+        "each break records the payloads folded this turn"
     );
 }

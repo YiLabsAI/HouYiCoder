@@ -117,6 +117,7 @@ fn build_page_meta(page: &mut ResidentPage) {
             | SessionEvent::TurnUsage { .. }
             | SessionEvent::ModelStepTiming { .. }
             | SessionEvent::CacheBreak { .. }
+            | SessionEvent::ContextRecall { .. }
             | SessionEvent::RunCompleted { .. }
             | SessionEvent::TurnAborted { .. }
             | SessionEvent::Summary { .. }
@@ -219,6 +220,7 @@ fn extend_meta(page: &mut ResidentPage, delta: &[LocatedEvent]) {
             | SessionEvent::TurnUsage { .. }
             | SessionEvent::ModelStepTiming { .. }
             | SessionEvent::CacheBreak { .. }
+            | SessionEvent::ContextRecall { .. }
             | SessionEvent::RunCompleted { .. }
             | SessionEvent::TurnAborted { .. }
             | SessionEvent::Summary { .. }

@@ -621,6 +621,7 @@ fn estimate_event_tokens(event: &SessionLogEntry, tokenizer: &Tokenizer) -> usiz
         SessionEvent::Reasoning { .. }
         | SessionEvent::CompactionBoundary { .. }
         | SessionEvent::CacheBreak { .. }
+        | SessionEvent::ContextRecall { .. }
         | SessionEvent::Summary { .. }
         | SessionEvent::PermissionAsked { .. }
         | SessionEvent::PermissionDecision { .. }

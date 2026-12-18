@@ -18,6 +18,9 @@ mod construct;
 mod recall_origin;
 pub use recall_origin::MemoryRecallOrigin;
 
+mod context_recall;
+pub use context_recall::ContextRecallMode;
+
 /// Default for a measured ledger: a return written before the flag existed
 /// carried the figures its writer measured, so an absent flag reads as
 /// measured rather than as unknown.

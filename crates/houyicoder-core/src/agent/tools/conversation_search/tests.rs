@@ -949,6 +949,114 @@ fn test_turn_listing_counts_dropped() {
     assert!(out.contains("... and 5 more events in that range"), "{out}");
 }
 
+/// Each recall mode appends one context recall record whose match count and
+/// byte size agree with the answer the model received.
+#[tokio::test]
+async fn test_records_context_recall() {
+    let folded = make_event(SessionEvent::UserInput {
+        text: "remember the fold detail".to_string(),
+    });
+    let folded_id = folded.id;
+    let kept = make_event(SessionEvent::AssistantMessage {
+        text: "ok".to_string(),
+        thinking: None,
+    });
+    let log = Arc::new(InMemoryLog::new());
+    log.push(folded);
+    log.push(kept);
+    log.set_manifest(make_manifest_summarized(vec![folded_id]));
+    let meter = Arc::new(AtomicU32::new(0));
+    let store: Arc<dyn SessionLog> = log.clone();
+    let tool = ConversationSearchTool::new(store, Arc::clone(&meter));
+    let ctx = ToolCtx::new("call_1").with_session(make_session());
+    let query = tool
+        .execute(ctx.clone(), json!({ "query": "fold" }))
+        .await
+        .expect("query");
+    let turns = tool
+        .execute(ctx.clone(), json!({ "turns": { "start": 0, "end": 2 } }))
+        .await
+        .expect("turns");
+    let results = tool
+        .execute(ctx, json!({ "results": { "op": "list" } }))
+        .await
+        .expect("results");
+    let recalls = recorded_recalls(&log);
+    let text = |out: &Value| out["result"].as_str().expect("text").len();
+    assert_eq!(
+        recalls,
+        vec![
+            (ContextRecallMode::Query, Some(1), text(&query)),
+            (ContextRecallMode::Turns, Some(1), text(&turns)),
+            (ContextRecallMode::Stored, None, text(&results)),
+        ]
+    );
+}
+
+/// A call result read records its recall for a found result and for the
+/// missing-result notice, and a folded result counts as one compacted match.
+#[tokio::test]
+async fn test_call_recall_recorded() {
+    let events = vec![
+        make_event(SessionEvent::ToolResult {
+            call_id: "big".into(),
+            output: json!({"stdout": "x".repeat(9_000)}),
+            duration_ms: 1,
+            started_at_ms: None,
+            diff: None,
+        }),
+        make_event(SessionEvent::PayloadFolds {
+            folds: vec![CachedBlockDecision {
+                block_ref: "result:big".into(),
+                decision: "fold".into(),
+            }],
+            model: "test".into(),
+        }),
+    ];
+    let log = Arc::new(InMemoryLog::new());
+    for event in events {
+        log.push(event);
+    }
+    let meter = Arc::new(AtomicU32::new(0));
+    let store: Arc<dyn SessionLog> = log.clone();
+    let tool = ConversationSearchTool::new(store, Arc::clone(&meter));
+    let ctx = ToolCtx::new("call_1").with_session(make_session());
+    let found = tool
+        .execute(ctx.clone(), json!({ "call_id": "big" }))
+        .await
+        .expect("found");
+    let found_len = found["result"]["text"].as_str().expect("text").len();
+    let missing = tool
+        .execute(ctx, json!({ "call_id": "missing" }))
+        .await
+        .expect("missing");
+    let missing_len = missing["result"].as_str().expect("notice").len();
+    assert_eq!(
+        recorded_recalls(&log),
+        vec![
+            (ContextRecallMode::Stored, Some(1), found_len),
+            (ContextRecallMode::Stored, None, missing_len),
+        ]
+    );
+}
+
+/// Every context recall event in a test log, in append order.
+fn recorded_recalls(log: &Arc<InMemoryLog>) -> Vec<(ContextRecallMode, Option<u32>, usize)> {
+    log.events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            SessionEvent::ContextRecall {
+                mode,
+                compacted_matches,
+                bytes,
+            } => Some((*mode, *compacted_matches, *bytes as usize)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A folded result is readable again by its call id: the full logged output,
 /// paged by characters, so a stub never costs the model the content.
 #[tokio::test]

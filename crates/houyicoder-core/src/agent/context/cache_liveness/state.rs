@@ -88,7 +88,7 @@ struct CacheState {
     retention_demoted: bool,
     /// Inline payloads were folded on the current turn before the request ran,
     /// so a cache shortfall not caused by TTL or system change attributes here.
-    payload_folded_turn: bool,
+    payload_folded_turn: u32,
     /// A fold batch is due: the cache collapsed or the transcript was
     /// replaced, so a rewrite of the inline payloads costs nothing extra.
     fold_pending: bool,
@@ -107,7 +107,7 @@ impl CacheState {
             prefix_changed: false,
             fold_intent_pending: false,
             retention_demoted: false,
-            payload_folded_turn: false,
+            payload_folded_turn: 0,
             fold_pending: false,
         }
     }
@@ -249,7 +249,7 @@ impl CachedPrefixState {
             state.prefix_changed = false;
             state.fold_intent_pending = false;
             state.retention_demoted = false;
-            state.payload_folded_turn = false;
+            state.payload_folded_turn = 0;
             state.fold_pending = true;
         }
     }
@@ -271,7 +271,7 @@ impl CachedPrefixState {
             state.prefix_changed = false;
             state.fold_intent_pending = false;
             state.retention_demoted = false;
-            state.payload_folded_turn = false;
+            state.payload_folded_turn = 0;
         }
     }
 
@@ -296,19 +296,20 @@ impl CachedPrefixState {
     /// before the request; nothing here touches the block map.
     pub(crate) fn hold_payload_fold(&self, key: &str) {
         if let Ok(mut state) = self.state.lock() {
-            state.folded_payloads.insert(key.to_string());
+            if state.folded_payloads.insert(key.to_string()) {
+                state.payload_folded_turn += 1;
+            }
             state.prefix_changed = true;
             state.fold_intent_pending = true;
-            state.payload_folded_turn = true;
         }
     }
 
-    /// Consume whether a payload fold batch ran on the current turn.
-    pub(crate) fn take_payload_folded_turn(&self) -> bool {
+    /// Consume how many payloads a fold batch folded on the current turn.
+    pub(crate) fn take_payload_folded_turn(&self) -> u32 {
         self.state
             .lock()
             .map(|mut state| take(&mut state.payload_folded_turn))
-            .unwrap_or(false)
+            .unwrap_or(0)
     }
 
     /// Start one turn assembly and return whether the prefix is live for it.

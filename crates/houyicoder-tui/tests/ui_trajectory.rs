@@ -724,6 +724,12 @@ fn switch_session_events() -> Vec<SessionEvent> {
         usage(2, "deepseek-v4.1-flash"),
         SessionEvent::CacheBreak {
             cause: "model-switch".into(),
+            prev_input_tokens: None,
+            input_tokens: None,
+            cache_read_tokens: None,
+            shortfall_tokens: None,
+            idle_ms: None,
+            folded_payloads: None,
         },
         SessionEvent::RunCompleted {
             ms: Some(1_000),

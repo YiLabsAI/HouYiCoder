@@ -12,7 +12,7 @@ use super::recap::RecapUsage;
 use super::verdicts::PermissionVerdict;
 use super::verdicts::RunCompletionStatus;
 use super::verdicts::TruncationSignal;
-use super::{MemoryRecallOrigin, measured_by_default};
+use super::{ContextRecallMode, MemoryRecallOrigin, measured_by_default};
 use crate::hook_types::{HookErrorKind, HookEventKind, HookVerdictKind};
 use crate::ids::AgentId;
 use crate::ids::{CheckpointId, EventId};
@@ -27,15 +27,10 @@ pub enum SessionEvent {
     UserInput {
         text: String,
     },
-    /// A logical turn boundary. Appended at the model-call entry (the same
-    /// seam as the in-memory start_turn) so every turn — including cancelled
-    /// / errored ones that never reach a TurnUsage — carries a durable
-    /// boundary marker. Readers group turns on this, NOT on UserInput (a
-    /// single prompt spans N turns of tool iterations; grouping on UserInput
-    /// flattens them and hides the retry/iteration work). turn is the logical
-    /// turn number; call_in_turn is 0 at the boundary (the per-round-trip
-    /// index lives on TurnUsage). Old logs have no such event — a reader then
-    /// falls back to UserInput grouping.
+    /// A logical turn boundary appended at the model-call entry, so every
+    /// turn carries one even without a TurnUsage. Readers group turns on
+    /// this, not on UserInput; old logs have none and group on UserInput.
+    /// call_in_turn is 0 at the boundary; the step index lives on TurnUsage.
     #[serde(rename = "TurnStarted")]
     TurnStarted {
         #[serde(default)]
@@ -95,40 +90,27 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<MemoryRecallOrigin>,
     },
-    /// A per-turn listing of model-invocable skills, injected as a user-role
-    /// system-reminder attachment at the conversation tail (the same seam as
-    /// memory-recall). Carries only descriptions — the full body loads on
-    /// demand when the model calls the Skill tool, so the listing stays
-    /// terse (progressive disclosure). The checkpoint planner disposes this
-    /// as Summarized so compaction folds it out of the assembled context;
-    /// the turn-entry step scans the assembled context for a surviving listing
-    /// and skips when one exists, so the listing re-surfaces after a
-    /// compaction with no provider-side clear — the same natural-reset
-    /// pattern memory-recall uses.
+    /// A per-turn skill listing injected as a user-role attachment, carrying
+    /// descriptions only; bodies load on demand. Compaction folds it as
+    /// Summarized, and a turn skips injecting it while a listing survives, so
+    /// it re-surfaces after compaction with no provider-side clear.
     #[serde(rename = "SkillListing")]
     SkillListing {
         text: String,
-        /// The listing payload size in bytes (text.len()), recorded inline
-        /// so the cost dimension (how much skill-discovery context the
-        /// runner attaches) is queryable from the log without re-reading
-        /// the text. Old logs deserialize to 0.
+        /// Payload size in bytes (text.len()), inline for cost queries. Old
+        /// logs deserialize to 0.
         #[serde(default)]
         bytes: u32,
-        /// Fingerprint of the announced descriptor set (name, description,
-        /// when-to-use, token estimate). Two listings with the same hash need
-        /// no re-announce, so a turn skips when the surviving listing's hash
-        /// matches the current set. 0 in old logs, which re-inject.
+        /// Fingerprint of the announced descriptor set; a surviving listing
+        /// with the current hash skips re-announce. 0 in old logs.
         #[serde(default)]
         content_hash: u64,
     },
-    /// A durable record of an invoked skill's body, appended alongside the
-    /// MetaUser the model reads as a directive. Unlike the MetaUser (which
-    /// compaction folds into a summary, dropping the directive), SkillBody
-    /// is excluded from the folded span and revived post-compact, so an
-    /// invoked skill's guidance survives a compaction boundary. The
-    /// untrusted flag marks bodies from non-managed/user sources so the
-    /// assembly can frame them; agent_id is None on the host and set when
-    /// a forked child invoked the skill. The append ts is the invoke time.
+    /// An invoked skill's body, appended beside the directive the model
+    /// reads. It is excluded from the folded span and revived after
+    /// compaction, so guidance survives a boundary. untrusted marks bodies
+    /// the assembly must frame; agent_id is None on the host and set when a
+    /// forked child invoked.
     #[serde(rename = "SkillBody")]
     SkillBody {
         skill_name: String,
@@ -149,13 +131,9 @@ pub enum SessionEvent {
         #[serde(default)]
         thinking: Option<String>,
     },
-    /// One incremental chunk of an assistant message streamed token-by-token.
-    /// The durable audit trail of a streamed turn: N deltas land during the
-    /// stream, then one authoritative AssistantMessage (the full text) lands at
-    /// turn end. The assembly skips deltas (they are subsumed by the
-    /// AssistantMessage) so the model-input history never double-counts; the
-    /// deltas exist for live
-    /// display and mid-stream resumability, not for replay into the model.
+    /// One streamed chunk of an assistant message, kept for live display and
+    /// mid-stream resumability. The authoritative AssistantMessage lands at
+    /// turn end and subsumes it, so assembly skips deltas.
     AssistantTextDelta {
         text: String,
     },
@@ -188,14 +166,10 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<ToolDiff>,
     },
-    /// Per-turn LLM usage + model, recorded once per turn for the trajectory
-    /// cost + cache dimensions. Inline primitive fields (not the provider
-    /// Usage type) keep this wire type self-contained + the context crate a
-    /// leaf; the agent loop converts Usage to these at the append boundary.
-    /// turn + call_in_turn carry the logical turn number + the round-trip
-    /// index within it so /trajectory can render "the turn with its retry count" by grouping on turn
-    /// without deriving boundaries from the event stream. Old logs
-    /// deserialize with zeros / false (serde default).
+    /// Per-turn LLM usage and model for the trajectory cost and cache views.
+    /// Primitive fields keep the context crate a leaf. turn and call_in_turn
+    /// let a reader group retries without deriving turn boundaries; old logs
+    /// deserialize with zeros and false.
     #[serde(rename = "TurnUsage")]
     TurnUsage {
         #[serde(default)]
@@ -254,14 +228,10 @@ pub enum SessionEvent {
         #[serde(default)]
         retry_after_error: u32,
     },
-    /// A hook signal recorded for audit and self-evolution. Covers every
-    /// verdict except a bare Allow, which is derivable from absence. No
-    /// HookSignal for a call means every configured hook allowed it. verdict
-    /// is the effective control-flow result; a hook error surfaces as Deny
-    /// with its cause in error separately, so a fault and a policy decision
-    /// never share a field. hook_name attributes the signal; tool_name is None
-    /// for non-tool events; turn and call_in_turn are None outside a
-    /// round-trip; triggered_event is Some only for a Trigger verdict.
+    /// A hook signal recorded for audit and self-evolution, covering every
+    /// verdict except a bare Allow, which absence implies. verdict is the
+    /// effective result; a fault carries Deny with its cause in error
+    /// separately. Names attribute the signal; coordinates are optional.
     #[serde(rename = "HookSignal")]
     HookSignal {
         #[serde(default)]
@@ -305,19 +275,14 @@ pub enum SessionEvent {
     Summary {
         text: String,
     },
-    /// An approval card was shown to the user. call_id links to the ToolCall
-    /// the card asks about. A card the user answers is followed by a
-    /// PermissionDecision; a card cancelled with Esc or abandoned at a
-    /// disconnect leaves no verdict, so the ask alone is what keeps that
-    /// outcome on the audit trail instead of vanishing with the connection.
-    /// Audit-only: nothing acts on it, and the audit log lists it beside the
-    /// verdict it pairs with.
+    /// An approval card shown to the user; call_id names the ToolCall it asks
+    /// about. A card answered is followed by PermissionDecision; one cancelled
+    /// or abandoned leaves the ask as the only audit record. Nothing acts on it.
     PermissionAsked {
         call_id: String,
         tool: String,
-        /// The autonomy level of the ask (glance / confirm), when the gate
-        /// assigned one. Absent in logs written before tiers were recorded, so
-        /// a replay of an old log reads it as unset rather than failing.
+        /// The autonomy level of the ask (glance / confirm), absent in logs
+        /// written before tiers were recorded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tier: Option<String>,
     },
@@ -345,47 +310,29 @@ pub enum SessionEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolution: Option<String>,
     },
-    /// A turn was interrupted mid-flight (process crash or forced abort) and is
-    /// about to be re-driven from the durable log. Lands as the first event of
-    /// the recovery turn so a replay sees the boundary between the partial turn
-    /// and the regenerated one — the partial deltas are never silently
-    /// concatenated with the regenerated content. Readers render it as a
-    /// visible notice so the user knows the prior turn was regenerated.
+    /// A turn interrupted mid-flight (crash or forced abort) about to be
+    /// re-driven from the log. Lands first in the recovery turn so a replay
+    /// sees the boundary and never joins partial deltas to regenerated text;
+    /// readers show it as a visible notice.
     TurnAborted {
         /// A human-readable reason: process crash, forced abort, etc.
         reason: String,
     },
-    /// The terminal record of one turn: the model answered, handed off, or the
-    /// loop stopped. It marks where the turn ended, which nothing else in the
-    /// log does (a turn holds many assistant messages, one per tool iteration,
-    /// and messages also arrive inside a turn). ms is the turn's drive legs
-    /// summed, measured where those loops ran, so a run paused for approval
-    /// and later resumed records both legs and not the wait between them; a
-    /// turn that ended without a loop (an abort while paused) records no
-    /// duration rather than a claimed zero. Milliseconds so a turn shorter
-    /// than a second stays distinguishable from no time at all. Durable so a
-    /// frontend labels the turn with the duration it took, after a replay as
-    /// well as live: a session loaded from this log shows how long each turn
-    /// reasoned instead of only the turn the process happened to watch.
+    /// The terminal record of one turn: answered, handed off, or stopped.
+    /// ms sums the drive legs where those loops ran, excluding waits between
+    /// them; a turn that ended without a loop carries no duration.
     #[serde(rename = "RunCompleted")]
     RunCompleted {
         #[serde(default)]
         ms: Option<u64>,
-        /// How the turn ended. Absent in logs written before the outcome was
-        /// recorded, where the only honest reading is that the turn closed
-        /// without a stated result.
+        /// How the turn ended. Absent in old logs, where the result is unstated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<RunCompletionStatus>,
-        /// The part of the turn spent inside model calls that streamed
-        /// reasoning, summed over the turn's steps. Absent when no step
-        /// reported reasoning time, which is also every log written before
-        /// this field existed; a reader that needs a think time must not
-        /// substitute the whole turn for it, because the turn also holds
-        /// tool execution and waiting.
+        /// Time spent inside model calls that streamed reasoning. Absent when
+        /// no step reported it and in older logs; never substitute the turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning_ms: Option<u64>,
-        /// When the turn ended, in Unix epoch milliseconds. Absent in older
-        /// logs, where only the envelope timestamp remains.
+        /// When the turn ended, in Unix epoch milliseconds. Absent in old logs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         completed_at_ms: Option<u64>,
     },
@@ -449,22 +396,48 @@ pub enum SessionEvent {
         action: String,
         path: String,
     },
-    /// A prompt-cache break detected at the agent loop (after a provider
-    /// response). Carries the attributed cause: "compact", "model-switch",
-    /// a per-section system-prompt cause ("system-static-changed",
-    /// "system-active-rules-changed", "system-memory-index-changed",
-    /// "system-project-context-changed", "system-agent-directory-changed",
-    /// "system-mcp-instructions-changed", "system-date-changed", or the
-    /// fallback "system-prompt-changed"), "tools-changed",
+    /// A prompt-cache break at the agent loop (after a provider response).
+    /// Carries the attributed cause: "compact", "model-switch", a per-section
+    /// system-prompt cause ("system-static-changed", "system-active-rules-changed",
+    /// "system-memory-index-changed", "system-project-context-changed",
+    /// "system-agent-directory-changed", "system-mcp-instructions-changed",
+    /// "system-date-changed", "system-prompt-changed"), "tools-changed",
     /// "retention-demoted", "ttl-expired", or "unknown". Recorded when
-    /// cache_read falls materially below the expected shared prefix
-    /// min(previous input, current input). Provider-agnostic (runs in the
-    /// agent loop, not in a provider-specific adapter), surfacing the
-    /// attribution to the user via /trajectory rather than keeping it
-    /// internal. A resumed session can name only the idle gap until its
-    /// first response records a prefix hash in this process.
+    /// cache_read falls below the shared prefix min(prev, current) input. A
+    /// resumed session can name only the idle gap until it records a prefix
+    /// hash in this process.
     CacheBreak {
         cause: String,
+        /// Previous call's reported input tokens, the baseline compared against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prev_input_tokens: Option<u64>,
+        /// Current call's reported input tokens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<u64>,
+        /// Current call's reported cache-read tokens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_read_tokens: Option<u64>,
+        /// Expected shared prefix minus the current cache read, in tokens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shortfall_tokens: Option<u64>,
+        /// Idle gap before the call, present only for an expired TTL.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        idle_ms: Option<u64>,
+        /// Distinct inline payloads folded on this turn, present only when one folded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folded_payloads: Option<u32>,
+    },
+    /// One conversation search answer and how much it recalled. compacted
+    /// matches counts folded query hits for a query, folded rows in range for
+    /// turns, and 1 or 0 for a stored call read; catalog requests and a
+    /// missing-result notice omit it.
+    ContextRecall {
+        mode: ContextRecallMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compacted_matches: Option<u32>,
+        /// Size in bytes of the answer the model received.
+        #[serde(default)]
+        bytes: u32,
     },
     /// The frozen per-block retention decisions the assembly used, recorded
     /// whenever they change. A resumed session restores them so its first
