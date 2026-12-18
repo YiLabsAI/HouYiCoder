@@ -7,10 +7,10 @@
 //! its own vocabulary: a signal can arrive as a shell command, as a wrapped
 //! command, or as a library call inside the code an interpreter is handed.
 
+use houyicoder_api::shell::interpreter::CodeEffect;
+
 use super::is_shell_tool;
-use crate::shell::{
-    ShellCommand, canonical_scan, decode_token, is_launcher, is_shell_control_keyword, program_name,
-};
+use crate::shell::{ShellCommand, canonical_scan, is_launcher, program_name};
 
 /// Detect signal-sending commands in bash: kill, pkill, killall.
 ///
@@ -29,9 +29,8 @@ pub(super) fn should_ask_signal(tool_name: &str, content: &str) -> bool {
         return true;
     }
     // Code handed to an interpreter outside the shell family is not a shell
-    // stage, so a library call in it cannot be a command. The shell family's
-    // code was walked as shell text, so it is already covered above.
-    scan.codes().iter().any(|code| code_signals(code))
+    // stage, so its typed effects answer whether a call sends a signal.
+    scan.code_facts().has(CodeEffect::SendsSignal)
 }
 
 /// Whether one invocation sends a signal. The program may sit behind a prefix
@@ -47,53 +46,6 @@ fn command_signals(command: &ShellCommand) -> bool {
             .args()
             .iter()
             .any(|word| is_signal_verb(&normalize_word(word)))
-}
-
-/// Whether interpreter code signals: either an API call, or a shell command
-/// inside the code.
-fn code_signals(code: &str) -> bool {
-    if calls_signal(code) {
-        return true;
-    }
-    let lower = code.to_ascii_lowercase();
-    for segment in lower.split(['&', ';', '|', '\n', '(', ')', '`']) {
-        let tokens: Vec<String> = segment
-            .split_whitespace()
-            .map(decode_token)
-            .filter(|t| !t.is_empty() && !t.contains('=') && !is_shell_control_keyword(t))
-            .collect();
-        if segment_signals(&tokens) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Whether one code segment runs a signal-sending command.
-fn segment_signals(tokens: &[String]) -> bool {
-    let Some(first) = tokens.first().map(|t| normalize_word(t)) else {
-        return false;
-    };
-    // A find action names the command it runs after its own flag.
-    if first == "find" {
-        return tokens.windows(2).any(|pair| {
-            matches!(
-                normalize_word(&pair[0]).as_str(),
-                "-exec" | "-execdir" | "-ok"
-            ) && is_signal_verb(&normalize_word(&pair[1]))
-        });
-    }
-    if !is_signal_verb(&first) && !is_transparent_prefix(&first) {
-        return false;
-    }
-    tokens.iter().any(|t| is_signal_verb(&normalize_word(t)))
-}
-
-fn calls_signal(code: &str) -> bool {
-    let code = code.to_ascii_lowercase();
-    ["kill(", "killall(", ".kill(", "pkill("]
-        .iter()
-        .any(|call| code.contains(call))
 }
 
 /// A word reduced to the name a shell would run: the punctuation that can wrap

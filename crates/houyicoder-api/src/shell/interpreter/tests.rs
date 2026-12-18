@@ -1,6 +1,8 @@
 //! Tests for the read-only rule and the interpreter code removal.
 
-use super::{is_read_only_program, without_read_only_code};
+use super::{
+    CodeEffect, CodeFacts, analyze_interpreter_code, is_read_only_program, without_read_only_code,
+};
 
 /// A program that reads what it is given and prints part of it is read-only:
 /// it opens files for reading, imports data modules, and names none of the
@@ -155,4 +157,142 @@ fn test_other_words_kept() {
     for command in ["grep python3 notes.txt", "git status"] {
         assert_eq!(without_read_only_code(command).as_deref(), Some(command));
     }
+}
+
+/// Importing os.path still binds os to the os module, so the other os
+/// attributes remain reachable and keep their effects.
+#[test]
+fn test_os_path_import_effects() {
+    let spawn = analyze_interpreter_code("python", "import os.path; os.system('id')");
+    assert!(spawn.has(CodeEffect::SpawnsProcess), "{spawn:?}");
+    assert!(!is_read_only_program("import os.path; os.system('id')"));
+    let signal = analyze_interpreter_code("python", "import os.path; os.kill(1, 9)");
+    assert!(signal.has(CodeEffect::SendsSignal), "{signal:?}");
+}
+
+/// A backslash line continuation joins an import statement, so the name it
+/// binds is the primitive the next line calls.
+#[test]
+fn test_import_continuation_effect() {
+    let facts = analyze_interpreter_code("python", "from os import \\\n kill\nkill(1, 9)");
+    assert!(facts.has(CodeEffect::SendsSignal), "{facts:?}");
+}
+
+/// A language without a deterministic analyzer is never reported as a plain
+/// reader, and its named tools still produce their effects.
+#[test]
+fn test_opaque_language_refused() {
+    let write = analyze_interpreter_code("node", "require('fs').writeFileSync('x','y')");
+    assert!(!write.is_read_only(), "{write:?}");
+    let network = analyze_interpreter_code("node", "fetch('https://x')");
+    assert!(network.has(CodeEffect::Network), "{network:?}");
+    assert!(!network.is_read_only(), "{network:?}");
+}
+
+/// A call on a module attribute is not the built-in name of the same word:
+/// re.compile is the regular expression compiler, while a bare compile call
+/// is a primitive the read-only rule refuses.
+#[test]
+fn test_regex_module_attribute_reads() {
+    for code in [
+        "import re; p=re.compile('a')",
+        "import re; r = re.compile(r'socket|kill|pgid|sudo'); print(r.pattern)",
+    ] {
+        assert!(is_read_only_program(code), "a regex compile reads: {code}");
+    }
+    let facts = analyze_interpreter_code("python", "import re; p=re.compile('a')");
+    assert!(!facts.has(CodeEffect::Unknown), "{facts:?}");
+}
+
+/// A string literal is data the program carries, not a call or a module it
+/// uses. Changing a key spelling cannot change the effects it derives.
+#[test]
+fn test_string_data_unchanged() {
+    let original =
+        analyze_interpreter_code("python", "d = {'socket': 1, 'kill|pgid': 2}; print(d)");
+    let renamed =
+        analyze_interpreter_code("python", "d = {'channel': 1, 'stop|group': 2}; print(d)");
+    assert_eq!(original, renamed);
+    assert!(!original.has(CodeEffect::Network));
+    assert!(!original.has(CodeEffect::SendsSignal));
+    assert!(!original.has(CodeEffect::Unknown));
+}
+
+/// A bare built-in compile call and the builtins attribute both reach code
+/// this scan cannot read, so each records Unknown.
+#[test]
+fn test_builtin_compile_is_unknown() {
+    for code in [
+        "compile('x', 'f', 'exec')",
+        "import builtins; builtins.compile('x', 'f', 'exec')",
+    ] {
+        let facts = analyze_interpreter_code("python", code);
+        assert!(facts.has(CodeEffect::Unknown), "{code}: {facts:?}");
+        assert!(!facts.is_read_only(), "{code}");
+    }
+}
+
+/// The expressions inside an f-string run as code, while its literal pieces
+/// stay data. The replacement field is what the analyzer must read.
+#[test]
+fn test_fstring_expression_is_scanned() {
+    let dynamic = analyze_interpreter_code("python", "import os\nf\"{os.system('id')}\"");
+    assert!(dynamic.has(CodeEffect::SpawnsProcess), "{dynamic:?}");
+    let unknown = analyze_interpreter_code("python", "f\"{__import__('os')}\"");
+    assert!(unknown.has(CodeEffect::Unknown), "{unknown:?}");
+    let spawn = analyze_interpreter_code("python", "f\"{__import__('os').system('id')}\"");
+    assert!(spawn.has(CodeEffect::Unknown), "{spawn:?}");
+    assert!(!spawn.is_read_only(), "{spawn:?}");
+    let literal = analyze_interpreter_code("python", "print(f\"{'socket'}\")");
+    assert!(!literal.has(CodeEffect::Network), "{literal:?}");
+    assert!(literal.is_read_only(), "{literal:?}");
+}
+
+/// Each known library call maps to the effect it produces, so the validators
+/// read facts instead of tokenizing the code text again.
+#[test]
+fn test_effects_classify_calls() {
+    let cases: &[(&str, CodeEffect)] = &[
+        (
+            "import subprocess; subprocess.run(['ls'])",
+            CodeEffect::SpawnsProcess,
+        ),
+        (
+            "import socket; s = socket.socket(); s.connect(('1.2.3.4', 80))",
+            CodeEffect::Network,
+        ),
+        ("import os; os.kill(1, 9)", CodeEffect::SendsSignal),
+        ("open('x', 'w').write('y')", CodeEffect::WritesFiles),
+        (
+            "import shutil; shutil.rmtree('/tmp/x')",
+            CodeEffect::WritesFiles,
+        ),
+    ];
+    for (code, effect) in cases {
+        let facts = analyze_interpreter_code("python", code);
+        assert!(facts.has(*effect), "{code}: {facts:?}");
+        assert!(!facts.is_read_only(), "{code}");
+    }
+}
+
+/// A write confined by the kernel stays below confirm, while a network call
+/// or an unreadable dynamic operation reaches past the write fence when the
+/// network axis is open.
+#[test]
+fn test_reach_past_fence_rules() {
+    let writes = analyze_interpreter_code("python", "open('x', 'w')");
+    assert!(!writes.reaches_past_write_fence(false));
+    assert!(!writes.reaches_past_write_fence(true));
+    let network =
+        analyze_interpreter_code("python", "import socket; socket.connect(('1.2.3.4', 80))");
+    assert!(network.reaches_past_write_fence(false));
+    assert!(!network.reaches_past_write_fence(true));
+    let unknown = analyze_interpreter_code("python", "__import__('os')");
+    assert!(unknown.reaches_past_write_fence(false));
+    assert!(!unknown.reaches_past_write_fence(true));
+    let signal = analyze_interpreter_code("python", "import os; os.kill(1, 9)");
+    assert!(signal.has(CodeEffect::SendsSignal));
+    assert!(!signal.reaches_past_write_fence(true));
+    let empty = CodeFacts::default();
+    assert!(empty.is_read_only());
 }

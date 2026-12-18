@@ -29,6 +29,8 @@ pub(crate) fn bash_req(command: &str) -> ToolRequest<'static> {
 }
 
 #[cfg(test)]
+mod code_facts;
+#[cfg(test)]
 mod containment_axes;
 #[cfg(test)]
 mod egress;

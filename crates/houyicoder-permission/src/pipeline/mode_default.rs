@@ -8,6 +8,7 @@
 
 use houyicoder_api::sandbox::names_credential_path;
 use houyicoder_api::shell::Shell;
+use houyicoder_api::shell::interpreter::powershell_read_only;
 use houyicoder_api::tool::is_shell_tool;
 
 use crate::compound::{is_readonly_compound, reads_credential_content};
@@ -16,7 +17,6 @@ use crate::egress::http_origin;
 use crate::gate::mode_policy::mode_default;
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
-use crate::shell::powershell::read_only as powershell_read_only;
 
 /// The fallback verdict. Always returns a concrete Allow / Ask, so the ladder
 /// never falls off the end. Reads the mode from the shared context.

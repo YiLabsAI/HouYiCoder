@@ -17,7 +17,7 @@ use crate::mode::{PermissionMode, ToolRequest};
 use crate::pipeline::attribution::describe_destructive;
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
 use crate::rule::{Effect, RuleContent};
-use crate::shell::{ShellCommand, ShellScan, canonical_scan};
+use crate::shell::{ShellCommand, ShellScan, canonical_scan, stage_runs_interpreter_code};
 
 /// Programs whose run destroys files or escalates privileges. The scan matches
 /// them in command position: a verb inside a quoted search pattern is data the
@@ -33,44 +33,6 @@ const PRIVILEGE_LAUNCHERS: &[&str] = &["sudo", "su", "doas", "pkexec"];
 
 /// Programs that overwrite raw devices or truncate files in place.
 const RAW_WRITE_PROGRAMS: &[&str] = &["dd", "truncate"];
-
-/// Words inside an inline or heredoc script that invoke privilege launchers or
-/// raw device writers even when nested inside a string literal.
-const CODE_PRIVILEGED_WORDS: &[&str] = &["sudo", "doas", "pkexec", "dd", "truncate"];
-
-/// Network clients and dynamic code loaders an inline or heredoc script can
-/// use to reach outside the machine when the fence does not close the network.
-const CODE_EGRESS_WORDS: &[&str] = &[
-    "__import__",
-    "aiohttp",
-    "ctypes",
-    "curl",
-    "dgram",
-    "eval",
-    "fetch",
-    "ftplib",
-    "http",
-    "httplib",
-    "httpx",
-    "netcat",
-    "paramiko",
-    "requests",
-    "rsync",
-    "scp",
-    "sftp",
-    "smtplib",
-    "socket",
-    "ssh",
-    "telnet",
-    "telnetlib",
-    "urllib",
-    "urllib2",
-    "urllib3",
-    "websocket",
-    "websockets",
-    "wget",
-    "xmlrpc",
-];
 
 /// rm / sudo / un-attestable redirects and substitution. Consent-overridable.
 pub struct DestructiveCommandValidator {
@@ -111,7 +73,11 @@ impl Validator for DestructiveCommandValidator {
         // protected path or a fence escape, so the waiver never reaches those.
         // A compound is excluded because a prefix rule that matches its first
         // segment says nothing about the commands chained after it.
-        if ctx.segments.len() == 1 && allowed_by_content_rule(req, ctx) {
+        if ctx.segments.len() == 1
+            && !canonical_scan(ctx.content).opaque_code()
+            && !stage_runs_interpreter_code(ctx.content)
+            && allowed_by_content_rule(req, ctx)
+        {
             return None;
         }
         if consent_allows(req, ctx) {
@@ -142,12 +108,13 @@ fn destructive_tier(content: &str, containment: &Option<Arc<dyn Containment>>) -
     if scan.unreadable_code() {
         return RiskTier::Confirm;
     }
-    let requires_confirm =
-        scan.commands().iter().any(|command| {
-            command.escalated().is_some()
-                || command.is_one_of(PRIVILEGE_LAUNCHERS)
-                || command.is_one_of(RAW_WRITE_PROGRAMS)
-        }) || code_reaches_past_fence(scan.codes(), network_confined(containment));
+    let requires_confirm = scan.commands().iter().any(|command| {
+        command.escalated().is_some()
+            || command.is_one_of(PRIVILEGE_LAUNCHERS)
+            || command.is_one_of(RAW_WRITE_PROGRAMS)
+    }) || scan
+        .code_facts()
+        .reaches_past_write_fence(network_confined(containment));
     if requires_confirm {
         RiskTier::Confirm
     } else {
@@ -159,30 +126,6 @@ fn network_confined(containment: &Option<Arc<dyn Containment>>) -> bool {
     containment
         .as_ref()
         .is_some_and(|c| c.capability().confines(FenceAxis::Network))
-}
-
-/// Whether any inspected script body names a privilege or raw-write tool, or a
-/// network client while the network axis is open. Comment lines are skipped so
-/// prose does not masquerade as an import or a call.
-fn code_reaches_past_fence(codes: &[String], net_confined: bool) -> bool {
-    codes.iter().any(|code| {
-        code.lines().any(|line| {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with('#') || trimmed.starts_with("//") {
-                return false;
-            }
-            code_words(trimmed).any(|word| {
-                let lower = word.to_ascii_lowercase();
-                CODE_PRIVILEGED_WORDS.contains(&lower.as_str())
-                    || (!net_confined && CODE_EGRESS_WORDS.contains(&lower.as_str()))
-            })
-        })
-    })
-}
-
-fn code_words(line: &str) -> impl Iterator<Item = &str> {
-    line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .filter(|w| !w.is_empty())
 }
 
 /// Destructive verbs (rm, sudo, dd, …) escalate to Ask even when the mode

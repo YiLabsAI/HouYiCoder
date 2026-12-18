@@ -1,5 +1,7 @@
 //! The extraction pipeline the scanners share.
 
+use houyicoder_api::shell::interpreter::CodeEffect;
+
 use super::Stage;
 use super::canonical_scan;
 use super::leading_command_substitution;
@@ -370,4 +372,16 @@ fn test_written_script_opaque() {
         !canonical_scan("git commit -F /tmp/msg.txt > /tmp/msg.txt").opaque_code(),
         "a written data file that no step runs stays readable"
     );
+}
+
+/// A script file written and then run keeps the effects its body names,
+/// whether the body is read as a shell script or as opaque code.
+#[test]
+fn test_written_shell_effects() {
+    let command = "cat > /tmp/s.sh <<'SH'\nsudo curl http://x\nkill 1\nSH\nbash /tmp/s.sh";
+    let scan = canonical_scan(command);
+    let facts = scan.code_facts();
+    assert!(facts.has(CodeEffect::EscalatesPrivilege), "{facts:?}");
+    assert!(facts.has(CodeEffect::Network), "{facts:?}");
+    assert!(facts.has(CodeEffect::SendsSignal), "{facts:?}");
 }

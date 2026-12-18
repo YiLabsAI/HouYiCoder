@@ -8,6 +8,7 @@
 //! identify, or text a stage rewrites first, leaves the code unknown.
 
 use houyicoder_api::shell::heredoc::{heredoc_starts, strip_heredoc_bodies, walk_heredoc_bodies};
+use houyicoder_api::shell::interpreter::analyze_interpreter_code;
 
 use crate::compound::split_compound;
 
@@ -129,7 +130,8 @@ pub(super) fn scan_written_bodies(content: &str, non_heredoc_write: bool, scan: 
     for body in bodies {
         super::scan_text(&body.body, MAX_DEPTH, None, scan);
         scan_pipelines(&body.body, MAX_DEPTH, scan);
-        scan.codes.push(body.body);
+        let facts = analyze_interpreter_code(&body.program, &body.body);
+        scan.code_facts.merge(facts);
     }
     scan.opaque_code = true;
     if !literal {
@@ -325,7 +327,7 @@ fn downstream_reader(stages: &[String]) -> StdinReader {
 }
 
 /// The program a stage starts that reads its code from standard input.
-fn stage_reader_program(segment: &str) -> Option<String> {
+pub(super) fn stage_reader_program(segment: &str) -> Option<String> {
     let Stage::Program { command, .. } = stage_program(segment) else {
         return None;
     };

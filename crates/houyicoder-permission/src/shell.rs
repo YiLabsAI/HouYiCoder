@@ -8,31 +8,30 @@
 //! decides whether that means asking.
 
 use houyicoder_api::shell::heredoc::{strip_heredoc_bodies, unquoted_heredoc_bodies};
+use houyicoder_api::shell::interpreter::{CodeEffect, CodeFacts};
 
 use crate::compound::{split_compound, strip_safe_redirects};
 
 mod interpreter;
 mod launcher;
-pub(crate) mod powershell;
 mod reader;
 mod unwrapper;
+mod written_script;
 
 use interpreter::{
-    classify_interpreter_input, code_reader, inline_code, runs_script_file, shell_interpreter,
-    takes_inline_code,
+    classify_interpreter_input, code_reader, inline_code, shell_interpreter, takes_inline_code,
 };
 pub(crate) use launcher::is_launcher;
 use launcher::{
     argument_programs, container_command_index, is_assignment_word, launcher_escalates,
     runner_command_text, split_string_value, wrapped_index,
 };
-use reader::{
-    is_literal_heredoc_cat, program_bodies, scan_body, scan_pipelines, scan_written_bodies,
-};
+use reader::{program_bodies, scan_body, scan_pipelines, scan_written_bodies};
 pub(crate) use unwrapper::{
     decode_word, has_process_substitution, leading_command_substitution, mark_substitutions,
     split_words_quote_aware, substitution_bodies,
 };
+use written_script::written_script_state;
 
 /// How many nested interpreter, substitution, and heredoc layers the scan
 /// follows before it stops trusting its own reading.
@@ -45,24 +44,6 @@ pub(crate) fn decode_token(raw: &str) -> String {
     decode_word(
         raw.trim_start_matches(['(', '{'])
             .trim_end_matches([')', '}']),
-    )
-}
-
-/// Words the shell reads as control structure rather than as a command.
-pub(crate) fn is_shell_control_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "if" | "then"
-            | "elif"
-            | "else"
-            | "fi"
-            | "for"
-            | "while"
-            | "until"
-            | "do"
-            | "done"
-            | "time"
-            | "!"
     )
 }
 
@@ -195,7 +176,8 @@ pub(crate) enum Stage {
 /// What one shell text runs.
 pub(crate) struct ShellScan {
     commands: Vec<ShellCommand>,
-    codes: Vec<String>,
+    code_facts: CodeFacts,
+    unresolved_program: bool,
     opaque_code: bool,
     unreadable_code: bool,
 }
@@ -206,11 +188,15 @@ impl ShellScan {
         &self.commands
     }
 
-    /// The code the text hands to an interpreter outside the shell family, as
-    /// the interpreter receives it. A caller whose concern can appear as a
-    /// library call reads this text, because such a call is not a shell stage.
-    pub(crate) fn codes(&self) -> &[String] {
-        &self.codes
+    /// The typed effects the interpreter code handed to the scan produces.
+    pub(crate) fn code_facts(&self) -> &CodeFacts {
+        &self.code_facts
+    }
+
+    /// Whether the command position names a program the shell forms at run
+    /// time, such as a variable path.
+    pub(crate) fn has_unresolved_program(&self) -> bool {
+        self.unresolved_program
     }
 
     /// Whether the text hands code to something this scan cannot read as a
@@ -229,6 +215,8 @@ impl ShellScan {
     pub(super) fn mark_unreadable(&mut self) {
         self.opaque_code = true;
         self.unreadable_code = true;
+        self.code_facts
+            .record(CodeEffect::Unknown, "code from an unreadable source");
     }
 }
 
@@ -236,7 +224,8 @@ impl ShellScan {
 pub(crate) fn canonical_scan(content: &str) -> ShellScan {
     let mut scan = ShellScan {
         commands: Vec::new(),
-        codes: Vec::new(),
+        code_facts: CodeFacts::default(),
+        unresolved_program: false,
         opaque_code: false,
         unreadable_code: false,
     };
@@ -256,126 +245,6 @@ pub(crate) fn canonical_scan(content: &str) -> ShellScan {
         scan_written_bodies(content, non_heredoc_write, &mut scan);
     }
     scan
-}
-
-/// Inspect whether the command writes a file and runs that same file as a
-/// script, returning whether any write to the executed script came from a
-/// redirect without a heredoc operator on the same clause.
-fn written_script_state(content: &str, commands: &[ShellCommand]) -> Option<bool> {
-    let stripped = strip_heredoc_bodies(content);
-    let written = written_targets(&stripped);
-    if written.is_empty() {
-        return None;
-    }
-    let is_executed = |target: &str| {
-        let name = base_name(target);
-        commands.iter().any(|command| {
-            base_name(command.program()) == name
-                || (shell_interpreter(command.program())
-                    && read_targets(&stripped).iter().any(|t| base_name(t) == name))
-                || (runs_script_file(command)
-                    && script_operands(command)
-                        .into_iter()
-                        .any(|op| base_name(&op) == name))
-        })
-    };
-    let mut ran_written = false;
-    let mut non_heredoc = false;
-    for segment in split_compound(&stripped) {
-        let from_heredoc = is_literal_heredoc_cat(&segment);
-        for target in written_targets(&segment) {
-            if is_executed(&target) {
-                ran_written = true;
-                non_heredoc |= !from_heredoc;
-            }
-        }
-    }
-    ran_written.then_some(non_heredoc)
-}
-
-/// The base name of a path, so a redirect target and a script operand compare
-/// equal regardless of the directory each is spelled through.
-fn base_name(path: &str) -> &str {
-    path.rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(path)
-        .trim_matches(|c| c == '"' || c == '\'')
-}
-
-/// The files a command writes with a redirect (the word after > or >>, or the
-/// text glued to it). A heredoc operator line carries its target the same way.
-fn written_targets(content: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    let bytes = content.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'>' {
-            let mut j = i + 1;
-            if j < bytes.len() && bytes[j] == b'>' {
-                j += 1;
-            }
-            while j < bytes.len() && bytes[j] == b' ' {
-                j += 1;
-            }
-            let start = j;
-            while j < bytes.len()
-                && !bytes[j].is_ascii_whitespace()
-                && !matches!(bytes[j], b';' | b'&' | b'|' | b'<' | b'>')
-            {
-                j += 1;
-            }
-            if j > start {
-                targets.push(content[start..j].to_string());
-            }
-            i = j;
-            continue;
-        }
-        i += 1;
-    }
-    targets
-}
-
-/// The files a command reads with an input redirect (the word after <). A shell
-/// that reads a written script this way has no operand naming it, so the
-/// redirect target is how the file reaches the interpreter.
-fn read_targets(content: &str) -> Vec<String> {
-    let mut targets = Vec::new();
-    let bytes = content.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<' && !(i + 1 < bytes.len() && bytes[i + 1] == b'<') {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] == b' ' {
-                j += 1;
-            }
-            let start = j;
-            while j < bytes.len()
-                && !bytes[j].is_ascii_whitespace()
-                && !matches!(bytes[j], b';' | b'&' | b'|' | b'<' | b'>')
-            {
-                j += 1;
-            }
-            if j > start {
-                targets.push(content[start..j].to_string());
-            }
-            i = j;
-            continue;
-        }
-        i += 1;
-    }
-    targets
-}
-
-/// The script file an interpreter invocation runs: the first non-option,
-/// non-heredoc operand. The words after it are the script's own arguments, not
-/// further scripts, so they are not returned.
-fn script_operands(command: &ShellCommand) -> Vec<String> {
-    command
-        .args()
-        .iter()
-        .find(|w| !w.starts_with('-') && !w.starts_with("<<") && !w.is_empty())
-        .map(|w| vec![w.clone()])
-        .unwrap_or_default()
 }
 
 /// Read one stage: the program at its head with the words it is passed.
@@ -401,6 +270,12 @@ pub(crate) fn stage_inline_code(segment: &str) -> Option<String> {
         return None;
     };
     inline_code(&command)
+}
+
+/// Whether a stage hands code to an interpreter on its command line or on
+/// standard input rather than naming a script file.
+pub(crate) fn stage_runs_interpreter_code(segment: &str) -> bool {
+    stage_inline_code(segment).is_some() || reader::stage_reader_program(segment).is_some()
 }
 
 /// The program a stage runs, once the structure in front of it is dropped.
@@ -553,6 +428,7 @@ fn scan_segment(segment: &str, depth: u8, escalation: Option<&str>, scan: &mut S
         if unresolved_program(command.program()) {
             // The program name is text the shell forms at run time, so no
             // stage-level check can vouch for what runs.
+            scan.unresolved_program = true;
             scan.mark_unreadable();
             return;
         }

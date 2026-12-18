@@ -5,6 +5,8 @@
 //! the same scan the validators use, so the card and the decision stay in one
 //! vocabulary.
 
+use houyicoder_api::shell::interpreter::CodeEffect;
+
 use crate::compound::{is_attestable, is_effect_safe, starts_with_supported_command};
 use crate::pipeline::detection::request_sends_data;
 use crate::shell::{ShellCommand, canonical_scan};
@@ -34,10 +36,36 @@ pub(super) fn describe_destructive(content: &str) -> String {
         };
         return format!("{launcher} runs {}, which {predicate}", command.program());
     }
-    // No named invocation carries the risk: the code this scan could not
-    // read does, and the card says so rather than naming a verb it never saw.
+    if scan.has_unresolved_program() {
+        return "executable path uses a runtime variable and cannot be verified statically".into();
+    }
+    // No named invocation carries the risk: the typed effect of the code does,
+    // and the card names the decisive effect rather than a verb it never saw.
+    let facts = scan.code_facts();
+    for (effect, sentence) in [
+        (
+            CodeEffect::EscalatesPrivilege,
+            "script requests elevated privileges",
+        ),
+        (
+            CodeEffect::AccessesProtectedPath,
+            "script accesses a protected or credential path",
+        ),
+        (CodeEffect::Network, "script makes network requests"),
+        (CodeEffect::SendsSignal, "script sends signals to processes"),
+        (CodeEffect::SpawnsProcess, "script runs external commands"),
+        (CodeEffect::WritesFiles, "script writes or modifies files"),
+        (
+            CodeEffect::Unknown,
+            "script contains dynamic operations that cannot be verified statically",
+        ),
+    ] {
+        if facts.has(effect) {
+            return sentence.into();
+        }
+    }
     if scan.opaque_code() {
-        return "code this scan cannot read needs confirmation".into();
+        return "script contains dynamic operations that cannot be verified statically".into();
     }
     "destructive pattern needs confirmation".into()
 }

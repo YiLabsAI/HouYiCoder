@@ -3,6 +3,7 @@
 use super::credential::reads_secret_store;
 use super::destructive::should_ask_destructive;
 use super::git_push::{git_prints_help, git_push_reaches_network};
+use super::signal::should_ask_signal;
 use crate::compound::is_effect_safe;
 use crate::pipeline::attribution::{
     compound_unverified_step, describe_destructive, describe_egress_reason,
@@ -27,6 +28,28 @@ fn test_inline_code_escaped_quote() {
 fn test_inline_code_single_quoted() {
     let content = "python3 -c 'print(1)'";
     assert_eq!(stage_inline_code(content), Some("print(1)".to_string()));
+}
+
+/// A signal word inside a string literal is data, while an os.kill call is a
+/// signal; the two must not be read from the same word search.
+#[test]
+fn test_signal_reads_effects_only() {
+    assert!(
+        !should_ask_signal(
+            "bash",
+            "python3 -c \"import re; p=re.compile('kill|pgid')\""
+        ),
+        "a regex string is not a signal"
+    );
+    for command in [
+        "python3 -c 'import os; os.kill(1, 9)'",
+        "python3 -c 'import os; os.killpg(1, 9)'",
+        "python3 -c 'import os; os.system(\"kill -9 1\")'",
+        "python3 -c 'import os; os.system(\"sudo kill -9 1\")'",
+        "kill -9 4242",
+    ] {
+        assert!(should_ask_signal("bash", command), "{command}");
+    }
 }
 
 /// A search pattern that contains a destructive verb inside a longer
@@ -243,4 +266,35 @@ fn test_cluster_help_inside_message() {
 fn test_help_flag_detected() {
     let args: Vec<String> = ["--help"].iter().map(|s| s.to_string()).collect();
     assert!(git_prints_help(&args), "a real help flag is detected");
+}
+
+/// The attribution sentence states the decisive typed fact, from a signal
+/// call through network, spawn, and file writes down to dynamic code.
+#[test]
+fn test_code_effect_sentence() {
+    for (code, needle) in [
+        (
+            "python3 -c \"import os; os.kill(1, 9)\"",
+            "sends signals to processes",
+        ),
+        (
+            "python3 -c \"import urllib.request; urllib.request.urlopen('https://x')\"",
+            "makes network requests",
+        ),
+        (
+            "python3 -c \"import subprocess; subprocess.run(['ls'])\"",
+            "runs external commands",
+        ),
+        (
+            "python3 -c \"import shutil; shutil.rmtree('x')\"",
+            "writes or modifies files",
+        ),
+        ("python3 -c \"__import__('os')\"", "dynamic operations"),
+    ] {
+        let detail = describe_destructive(code);
+        assert!(
+            detail.contains(needle),
+            "the detail for {code} names {needle}: {detail}"
+        );
+    }
 }

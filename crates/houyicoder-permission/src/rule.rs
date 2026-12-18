@@ -20,6 +20,8 @@ use crate::compound::normalize_shell_command;
 use crate::compound::split_compound;
 use crate::decision::AskTier;
 use crate::mode::ModeError;
+use crate::shell::canonical_scan;
+use crate::shell::stage_runs_interpreter_code;
 use crate::store::Scope;
 use std::collections::HashSet;
 
@@ -257,8 +259,27 @@ pub fn bash_always_allow_prefix(command: &str) -> Option<String> {
     if !is_attestable(cmd) {
         return None;
     }
+    // Code handed to an interpreter is not read by the prefix rule, so a
+    // persisted prefix cannot later stand in for checking that code.
+    if canonical_scan(&normalized).opaque_code() || stage_runs_interpreter_code(cmd) {
+        return None;
+    }
     let tokens: Vec<&str> = cmd.split_whitespace().collect();
     let first = tokens.first().copied()?;
+    if matches!(first, "python" | "python2" | "python3")
+        && let Some(flag) = tokens.get(1)
+    {
+        if *flag == "-m" {
+            let module = tokens.get(2)?;
+            return Some(format!("{first} -m {module}"));
+        }
+        if let Some(module) = flag.strip_prefix("-m").filter(|name| !name.is_empty()) {
+            return Some(format!("{first} -m{module}"));
+        }
+        if flag.starts_with('-') {
+            return None;
+        }
+    }
     if RUNNERS.contains(&first) && tokens.len() >= 2 {
         // Scope to runner+subcommand (e.g. "npm run") — tighter than the
         // runner name alone.

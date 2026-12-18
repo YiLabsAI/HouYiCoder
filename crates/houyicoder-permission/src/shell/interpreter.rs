@@ -6,11 +6,10 @@
 //! word the shell may have split or glued. The reader a program names decides
 //! how the code is judged, so the same question answers both.
 
-use houyicoder_api::shell::interpreter::is_read_only_program;
+use houyicoder_api::shell::interpreter::analyze_interpreter_code;
 
 use super::ShellCommand;
 use super::ShellScan;
-use super::powershell::read_only as powershell_read_only;
 use super::program_name;
 use super::scan_text;
 
@@ -28,10 +27,11 @@ pub(super) fn classify_interpreter_input(
     // shell text, which would misread its syntax.
     let name = program_name(program).to_ascii_lowercase();
     if name == "powershell" || name == "pwsh" {
-        scan.codes.push(code.to_string());
-        if !powershell_read_only(code) {
+        let facts = analyze_interpreter_code(&name, code);
+        if !facts.is_read_only() {
             scan.opaque_code = true;
         }
+        scan.code_facts.merge(facts);
         return;
     }
     match code_reader(program) {
@@ -43,16 +43,18 @@ pub(super) fn classify_interpreter_input(
             }
         }
         Some(CodeReader::Python) => {
-            scan.codes.push(code.to_string());
-            if !is_read_only_program(code) {
+            let facts = analyze_interpreter_code(&name, code);
+            if !facts.is_read_only() {
                 scan.opaque_code = true;
             }
+            scan.code_facts.merge(facts);
         }
         Some(CodeReader::Opaque) => {
             if name == "osascript" {
                 scan.mark_unreadable();
             } else {
-                scan.codes.push(code.to_string());
+                let facts = analyze_interpreter_code(&name, code);
+                scan.code_facts.merge(facts);
                 scan.opaque_code = true;
             }
         }

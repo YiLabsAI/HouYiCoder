@@ -234,6 +234,45 @@ fn test_bash_prefix_compound_refused() {
 }
 
 #[test]
+fn test_bash_prefix_inline_refused() {
+    // Inline code and a heredoc body carry the code the rule did not read, so
+    // no prefix rule is saved for them.
+    for command in [
+        "python3 -c 'print(1)'",
+        "python3 -uc 'print(1)'",
+        "python3 -",
+        "bash -c 'echo hi'",
+        "sh -s",
+        "node -e 'console.log(1)'",
+        "python3 - <<'EOF'\nprint(1)\nEOF",
+    ] {
+        assert_eq!(
+            bash_always_allow_prefix(command),
+            None,
+            "inline or stdin code has no prefix rule: {command}"
+        );
+    }
+}
+
+#[test]
+fn test_bash_prefix_module_three() {
+    assert_eq!(
+        bash_always_allow_prefix("python3 -m json.tool x.json"),
+        Some("python3 -m json.tool".into())
+    );
+    assert_eq!(
+        bash_always_allow_prefix("python3 -mjson.tool x.json"),
+        Some("python3 -mjson.tool".into())
+    );
+    assert_eq!(
+        bash_always_allow_prefix("python3 script.py -m os"),
+        Some("python3 script.py".into())
+    );
+    assert_eq!(bash_always_allow_prefix("python3 -u script.py"), None);
+    assert_eq!(bash_always_allow_prefix("python3 -m"), None);
+}
+
+#[test]
 fn test_bash_prefix_runner_subcommand() {
     // A subcommand named like a destructive standalone command (cargo rm,
     // git rm) is the runner's version-controlled operation, not the standalone

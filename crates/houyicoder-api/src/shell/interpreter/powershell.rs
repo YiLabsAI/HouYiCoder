@@ -1,4 +1,4 @@
-//! A read-only classifier for a single PowerShell command.
+//! A read-only classifier and effect analyzer for a single PowerShell command.
 //!
 //! The gate lets a pure-literal read-only cmdlet run without approval, so a
 //! model reading the repository costs no prompt. Anything dynamic -- a
@@ -7,8 +7,25 @@
 //! is pure over the command text, so every edge runs on a host with no
 //! PowerShell, and a benchmark pins the cost well under a prompt's budget.
 
+use super::{CodeEffect, CodeFacts};
+
 #[cfg(test)]
 mod tests;
+
+/// Derive effects for PowerShell code: a pure read-only cmdlet reads files,
+/// and everything else is code the scan cannot verify.
+pub(super) fn analyze(code: &str) -> CodeFacts {
+    let mut facts = CodeFacts::default();
+    if read_only(code) {
+        facts.record(CodeEffect::ReadsFiles, "read-only PowerShell cmdlet");
+    } else {
+        facts.record(
+            CodeEffect::Unknown,
+            "PowerShell command is not a pure read-only invocation",
+        );
+    }
+    facts
+}
 
 /// Whether a PowerShell command is a pure-literal read-only invocation that may
 /// run without approval.
@@ -49,7 +66,6 @@ fn has_dynamic_parameter(text: &str) -> bool {
     while index < bytes.len() {
         if bytes[index] == b'-' && index + 1 < bytes.len() && bytes[index + 1].is_ascii_alphabetic()
         {
-            // Walk the flag name to the colon or the next separator.
             let mut name = index + 1;
             while name < bytes.len() && bytes[name].is_ascii_alphanumeric() {
                 name += 1;
@@ -78,8 +94,6 @@ fn is_read_only_cmdlet(command: &str) -> bool {
     if !is_read_only_cmdlet_name(cmdlet) {
         return false;
     }
-    // Every remaining token is a safe flag or a literal operand. A token that is
-    // neither is a construct the gate does not whitelist.
     tokens.all(is_safe_token)
 }
 
@@ -139,7 +153,5 @@ fn is_safe_token(token: &str) -> bool {
                 | "PATTERN"
         );
     }
-    // An operand is a literal; the gate's path check decides whether it is in an
-    // authorized area. A token with a quote is still a literal the shell parses.
     true
 }
