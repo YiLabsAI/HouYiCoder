@@ -20,7 +20,7 @@ mod readonly;
 mod temp_cwd;
 
 pub use effect::{is_effect_safe, removes_only_temp};
-pub(crate) use effect::{sets_tmpdir, starts_with_supported_command};
+pub(crate) use effect::{rebinds_dangerous_env, sets_tmpdir, starts_with_supported_command};
 #[cfg(test)]
 pub(crate) use protected_read::reads_only_protected;
 pub(crate) use protected_read::{

@@ -9,6 +9,7 @@
 
 use houyicoder_api::sandbox::names_credential_path;
 use houyicoder_api::shell::heredoc::strip_quoted_heredoc_bodies;
+use houyicoder_api::shell::launcher::{is_assignment_word, is_launcher, wrapped_index};
 
 use super::readonly::find_matching_paren;
 use super::temp_cwd::{TempCwd, chain_links, scratch_delete};
@@ -40,16 +41,170 @@ const DANGEROUS_ENV_NAMES: &[&str] = &[
     "GLOBIGNORE",
     "SHELLOPTS",
     "BASHOPTS",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PERL5OPT",
+    "PERL5LIB",
+    "RUBYOPT",
+    "RUBYLIB",
+    "JAVA_TOOL_OPTIONS",
+    "CLASSPATH",
+    "GOROOT",
+    "GOPATH",
+    "GOFLAGS",
+    "RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "RUSTC",
+    "RUSTDOC",
+    "RUSTFLAGS",
+    "CARGO",
+    "CARGO_HOME",
+    "MAKEFLAGS",
+    "CC",
+    "CXX",
+    "AR",
+    "NM",
+    "AS",
+    "LD",
+    "PYTHONSTARTUP",
+    "HOUYICODER_CONFIG_HOME",
+    "HOUYICODER_SESSIONS_DIR",
+    "HOUYICODER_RUNTIME_DIR",
+    "HOUYICODER_MCP_SERVERS",
+    "HOUYICODER_HOOKS",
+    "HOUYICODER_API_KEY",
 ];
+
+fn assignment_rebinds_dangerous(word: &str) -> bool {
+    let Some((raw_name, raw_value)) = word.split_once('=') else {
+        return false;
+    };
+    if raw_name.starts_with('-') {
+        return false;
+    }
+    let name = decode_token(raw_name);
+    if !is_dangerous_env_name(&name) {
+        return false;
+    }
+    let empty = raw_value.trim_matches(['\'', '"']).is_empty();
+    !(empty && empty_assignment_is_disabling(&name))
+}
+
+/// An empty value on a toolchain or loader hook disables it rather than
+/// pointing it at another program, so a wrapper opt-out like an empty compiler
+/// wrapper stays an ordinary command. Fence paths and product switches stay
+/// dangerous even when emptied.
+fn empty_assignment_is_disabling(name: &str) -> bool {
+    !matches!(
+        name,
+        "TMPDIR" | "PATH" | "IFS" | "CDPATH" | "GLOBIGNORE" | "SHELLOPTS" | "BASHOPTS"
+    ) && !name.starts_with("LD_")
+        && !name.starts_with("DYLD_")
+        && !name.starts_with("GIT_")
+        && !name.starts_with("HOUYICODER_")
+}
+
+/// Whether the command position of a segment carries a dangerous environment
+/// assignment, either as a leading word or among the words an env-style
+/// launcher passes to its program.
+fn segment_rebinds_dangerous(segment: &str) -> bool {
+    let words: Vec<String> = segment.split_whitespace().map(decode_token).collect();
+    let mut index = 0;
+    while index < words.len() && is_assignment_word(&words[index]) {
+        if assignment_rebinds_dangerous(&words[index]) {
+            return true;
+        }
+        index += 1;
+    }
+    while index < words.len() && is_launcher(&words[index]) {
+        let Some(mut next) = wrapped_index(&words, index) else {
+            break;
+        };
+        for word in &words[index + 1..next] {
+            if is_assignment_word(word) && assignment_rebinds_dangerous(word) {
+                return true;
+            }
+        }
+        while next < words.len() && is_assignment_word(&words[next]) {
+            if assignment_rebinds_dangerous(&words[next]) {
+                return true;
+            }
+            next += 1;
+        }
+        index = next;
+    }
+    false
+}
+
+/// Whether the command rebinds an environment name the fence or a tool
+/// loader depends on, so a read-only or effect-safe classification cannot
+/// bypass the unverified-command ask.
+pub(crate) fn rebinds_dangerous_env(command: &str) -> bool {
+    for seg in split_compound(command) {
+        if segment_rebinds_dangerous(&seg) {
+            return true;
+        }
+        let first = first_command_word(&seg).unwrap_or_default();
+        if first == "read" {
+            if read_assigns_dangerous_name(&seg) {
+                return true;
+            }
+            continue;
+        }
+        if matches!(first.as_str(), "export" | "declare" | "typeset" | "local")
+            && !is_literal_env_declaration(&seg)
+        {
+            return true;
+        }
+    }
+    false
+}
 
 /// Whether an environment variable name can rebind the temporary directory or
 /// the loader, shell, or repository configuration. Prefixed families cover the
-/// dynamic loader and the git identity and path settings.
+/// dynamic loader, the git identity and path settings, and this tool's own
+/// sandbox and permission switches.
 fn is_dangerous_env_name(name: &str) -> bool {
     DANGEROUS_ENV_NAMES.contains(&name)
         || name.starts_with("LD_")
         || name.starts_with("DYLD_")
         || name.starts_with("GIT_")
+        || name.starts_with("HOUYICODER_SANDBOX_")
+        || name.starts_with("HOUYICODER_PERMISSION_")
+}
+
+/// Whether a declaration segment assigns only literal values to names outside
+/// the dangerous set. A flag, a missing value, an expansion in the name or
+/// value, or a dangerous name keeps the segment covered by the fence guard.
+fn is_literal_env_declaration(segment: &str) -> bool {
+    let mut saw_assignment = false;
+    for token in segment.split_whitespace().skip(1) {
+        let Some((raw_name, raw_value)) = token.split_once('=') else {
+            return false;
+        };
+        let name = decode_token(raw_name);
+        let valid_name = !name.is_empty()
+            && name.chars().enumerate().all(|(index, c)| {
+                if index == 0 {
+                    c.is_ascii_alphabetic() || c == '_'
+                } else {
+                    c.is_ascii_alphanumeric() || c == '_'
+                }
+            });
+        if !valid_name || is_dangerous_env_name(&name) {
+            return false;
+        }
+        let value = decode_token(raw_value);
+        if raw_value.contains('`') || value.contains('$') {
+            return false;
+        }
+        saw_assignment = true;
+    }
+    saw_assignment
 }
 
 /// Commands a fenced session can predict. A segment that writes or removes a
@@ -63,8 +218,12 @@ fn is_dangerous_env_name(name: &str) -> bool {
 ///
 /// Deliberately absent: anything that creates a link or runs arbitrary code
 /// (ln, mv, tar, install, rsync, python, shell interpreters), anything that
-/// can rebind the temporary directory (getopts, printf -v, eval, export,
-/// declare, unset), and the network clients, which the egress check owns.
+/// can rebind the temporary directory or a loader (getopts, printf -v, eval,
+/// unset, and an export, declare, typeset, or local that assigns a dangerous
+/// name or a dynamic value), and the network clients, which the egress check
+/// owns. A literal declaration of ordinary names rebinds nothing, so the
+/// temporary-directory guard leaves it alone; the command check still judges
+/// the declaration itself.
 /// read is admitted only while the names it assigns are ordinary variables;
 /// assigning a name that rebinds the temporary directory or the loader is
 /// judged by the same rule as an environment assignment.
@@ -94,21 +253,18 @@ pub(crate) fn sets_tmpdir(command: &str) -> bool {
         return true;
     }
     for seg in split_compound(command) {
-        for word in seg.split_whitespace() {
-            if let Some((raw_name, _)) = word.split_once('=')
-                && !raw_name.starts_with('-')
-            {
-                let name = decode_token(raw_name);
-                if is_dangerous_env_name(&name) {
-                    return true;
-                }
-            } else {
-                break;
-            }
+        if segment_rebinds_dangerous(&seg) {
+            return true;
         }
         let first = first_command_word(&seg).unwrap_or_default();
         if first == "read" {
             if read_assigns_dangerous_name(&seg) {
+                return true;
+            }
+            continue;
+        }
+        if matches!(first.as_str(), "export" | "declare" | "typeset" | "local") {
+            if !is_literal_env_declaration(&seg) {
                 return true;
             }
             continue;
@@ -123,10 +279,6 @@ pub(crate) fn sets_tmpdir(command: &str) -> bool {
                 | "eval"
                 | "source"
                 | "."
-                | "export"
-                | "declare"
-                | "typeset"
-                | "local"
                 | "unset"
         ) {
             return true;

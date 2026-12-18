@@ -5,10 +5,14 @@ use super::destructive::should_ask_destructive;
 use super::git_push::{git_prints_help, git_push_reaches_network};
 use super::signal::should_ask_signal;
 use crate::compound::is_effect_safe;
+use crate::decision::RiskTier;
 use crate::pipeline::attribution::{
-    compound_unverified_step, describe_destructive, describe_egress_reason,
+    assess_destructive, compound_unverified_step, describe_destructive, describe_destructive_scan,
+    describe_egress_reason,
 };
+use crate::shell::canonical_scan;
 use crate::shell::stage_inline_code;
+use houyicoder_api::shell::interpreter::CodeEffect;
 
 /// A quote the code escapes belongs to the code, not to its end. The body is
 /// what the shell hands the interpreter, so the escape is resolved exactly as
@@ -138,14 +142,14 @@ fn test_reason_edge_cases() {
     }
 
     // Destructive: dash in argument does not report rm
-    let reason = describe_destructive("cargo test test-rm-file");
+    let reason = describe_destructive("cargo test test-rm-file", false);
     assert!(
         !reason.contains("rm deletes files"),
         "an argument with dash-rm is not an rm command: {reason}"
     );
 
     // Destructive: sudo rm names the launcher and the command it runs
-    let reason = describe_destructive("sudo rm -rf /tmp/test");
+    let reason = describe_destructive("sudo rm -rf /tmp/test", false);
     assert!(
         reason.contains("sudo runs rm") && reason.contains("deletes files"),
         "sudo rm names the launcher and the deletion: {reason}"
@@ -268,7 +272,7 @@ fn test_help_flag_detected() {
     assert!(git_prints_help(&args), "a real help flag is detected");
 }
 
-/// The attribution sentence states the decisive typed fact, from a signal
+/// The attribution sentence states the deciding typed fact, from a signal
 /// call through network, spawn, and file writes down to dynamic code.
 #[test]
 fn test_code_effect_sentence() {
@@ -289,12 +293,56 @@ fn test_code_effect_sentence() {
             "python3 -c \"import shutil; shutil.rmtree('x')\"",
             "writes or modifies files",
         ),
-        ("python3 -c \"__import__('os')\"", "dynamic operations"),
+        ("python3 -c \"__import__('o' + 's')\"", "dynamic operations"),
     ] {
-        let detail = describe_destructive(code);
+        let detail = describe_destructive(code, false);
         assert!(
             detail.contains(needle),
             "the detail for {code} names {needle}: {detail}"
         );
     }
+}
+
+/// When a script both writes and reaches past the write fence, the tier is
+/// confirm and the card names the reaching effect, not the plain write.
+#[test]
+fn test_deciding_effect_names_card() {
+    let command = "python3 -c \"import shutil; shutil.rmtree('x'); __import__('so' + 'cket')\"";
+    let scan = canonical_scan(command);
+    let assessment = assess_destructive(&scan, true, false);
+    assert_eq!(assessment.tier, RiskTier::Confirm);
+    assert_eq!(
+        assessment
+            .deciding_evidence
+            .as_ref()
+            .map(|evidence| evidence.effect),
+        Some(CodeEffect::Unknown)
+    );
+    let detail = describe_destructive_scan(&scan, &assessment);
+    assert!(detail.contains("dynamic operations"), "{detail}");
+    assert!(!detail.contains("writes or modifies files"), "{detail}");
+}
+
+/// A write-fenced script with no reaching effect still counts down, and the
+/// card names its writes.
+#[test]
+fn test_fenced_write_names_write() {
+    let scan = canonical_scan("python3 -c \"open('out.txt', 'w').write('x')\"");
+    let assessment = assess_destructive(&scan, true, false);
+    assert_eq!(assessment.tier, RiskTier::Countdown);
+    assert!(assessment.deciding_evidence.is_none());
+    let detail = describe_destructive_scan(&scan, &assessment);
+    assert!(detail.contains("writes or modifies files"), "{detail}");
+}
+
+/// A privileged launcher already forces confirmation, so the card names it
+/// ahead of a code effect that would otherwise be shown.
+#[test]
+fn test_launcher_precedes_code_effect() {
+    let scan = canonical_scan("sudo ls; python3 -c \"import socket; socket.socket()\"");
+    let assessment = assess_destructive(&scan, true, false);
+    assert_eq!(assessment.tier, RiskTier::Confirm);
+    assert!(assessment.deciding_evidence.is_none());
+    let detail = describe_destructive_scan(&scan, &assessment);
+    assert!(detail.contains("sudo"), "{detail}");
 }

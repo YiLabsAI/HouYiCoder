@@ -11,6 +11,7 @@
 
 pub mod heredoc;
 pub mod interpreter;
+pub mod launcher;
 
 // The shell dialect, program, and helper-shell enum live in the platform crate,
 // the single source for cross-platform value types. Re-exported here so callers

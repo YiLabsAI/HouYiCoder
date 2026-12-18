@@ -24,6 +24,7 @@ pub(super) const READ_ONLY_MODULES: &[&str] = &[
     "statistics",
     "string",
     "sys",
+    "tempfile",
     "textwrap",
     "time",
     "typing",
@@ -81,7 +82,25 @@ pub(super) const NETWORK_MODULES: &[&str] = &[
 
 const SPAWN_MODULES: &[&str] = &["pty", "subprocess", "system", "popen", "spawn"];
 
-const WRITE_MODULES: &[&str] = &["pathlib", "shutil", "tempfile"];
+const WRITE_MODULES: &[&str] = &["pathlib", "shutil"];
+
+/// tempfile lookups that only read the configured temporary directory. The
+/// functions that create a temporary file or directory are in the write list.
+pub(super) const TEMPFILE_QUERY_ATTRS: &[&str] = &[
+    "gettempdir",
+    "gettempdirb",
+    "gettempprefix",
+    "gettempprefixb",
+];
+
+pub(super) const TEMPFILE_WRITE_ATTRS: &[&str] = &[
+    "mkstemp",
+    "mkdtemp",
+    "NamedTemporaryFile",
+    "TemporaryFile",
+    "TemporaryDirectory",
+    "SpooledTemporaryFile",
+];
 
 pub(super) const DYNAMIC_NAMES: &[&str] = &[
     "__bases__",

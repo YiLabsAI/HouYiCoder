@@ -20,8 +20,7 @@ use crate::compound::normalize_shell_command;
 use crate::compound::split_compound;
 use crate::decision::AskTier;
 use crate::mode::ModeError;
-use crate::shell::canonical_scan;
-use crate::shell::stage_runs_interpreter_code;
+use crate::shell::{canonical_scan, program_name, stage_runs_interpreter_code};
 use crate::store::Scope;
 use std::collections::HashSet;
 
@@ -115,6 +114,12 @@ impl RuleContent {
         Self::Exact(spec.to_string())
     }
 
+    /// Whether a stored prefix is a bare interpreter name written by an
+    /// older build and would therefore allow any script it runs.
+    pub(crate) fn is_legacy_interpreter_prefix(&self) -> bool {
+        matches!(self, Self::Prefix(prefix) if legacy_interpreter_prefix(prefix))
+    }
+
     /// Whether an input string satisfies this content pattern.
     pub fn matches(&self, input: &str) -> bool {
         match self {
@@ -123,6 +128,20 @@ impl RuleContent {
             Self::Glob(s) => GlobPattern::new(s)
                 .map(|g| g.matches(input))
                 .unwrap_or(false),
+        }
+    }
+
+    /// Whether the content pattern matches the request for a named tool and
+    /// rule effect. A shell command prefix on an allow rule must end at a word
+    /// boundary so one script path does not cover a sibling with the same
+    /// start; deny and ask rules keep plain starts-with matching, and every
+    /// other tool keeps it for paths and urls.
+    pub(crate) fn matches_rule(&self, tool_name: &str, input: &str, effect: Effect) -> bool {
+        match self {
+            Self::Prefix(s) if effect == Effect::Allow && is_shell_tool(tool_name) => {
+                prefix_matches(input, s)
+            }
+            other => other.matches(input),
         }
     }
 }
@@ -224,18 +243,32 @@ impl Rule {
             && self.tier == other.tier
             && self.scope == other.scope
     }
+
+    /// Whether this is an Allow rule whose stored prefix names only an
+    /// interpreter. Such a rule was written by an older build and would allow
+    /// every script the interpreter runs, so evaluation ignores it; a Deny or
+    /// Ask rule keeps its full scope.
+    pub(crate) fn is_legacy_allow_prefix(&self) -> bool {
+        is_shell_tool(&self.action)
+            && self.effect == Effect::Allow
+            && self
+                .content
+                .as_ref()
+                .is_some_and(RuleContent::is_legacy_interpreter_prefix)
+    }
 }
 
-/// Derive the prefix to scope a bash always-allow rule to, mirroring the
-/// reference yes-prefix-edited path (bashToolUseOptions.tsx:342-357), which
-/// NEVER writes a content-less rule. A content-less Rule::new(tool, Allow)
-/// matches every future bash call — after one always-allow on npm install,
-/// "rm -rf /" would auto-run. Scoping to a command prefix closes that
-/// privilege-escalation footgun.
+/// Derive the prefix to scope a bash always-allow rule to. A content-less
+/// allow rule would match every future bash call, so the rule names the
+/// program and, for a script interpreter or runner, the script or subcommand
+/// it runs.
 ///
-/// Returns None (refuse to persist) only when a prefix cannot be derived:
-/// - compound command (A && B) — a single prefix rule cannot scope it;
-/// - non-attestable segment (pipes, redirects) the gate cannot reason about.
+/// Returns None when a prefix cannot be derived:
+/// - a compound command, where one prefix cannot scope every segment;
+/// - a non-attestable segment (pipes, redirects) the gate cannot reason about;
+/// - interpreter code that is opaque or inline, an inline or stdin form, an
+///   option such as a module flag without a literal name, or a script operand
+///   that is not a literal word.
 ///
 /// Destructive first tokens (rm/sudo/...) ARE allowed to persist a prefix
 /// rule — a user may always-allow rm in default mode (the rule writes
@@ -265,27 +298,17 @@ pub fn bash_always_allow_prefix(command: &str) -> Option<String> {
         return None;
     }
     let tokens: Vec<&str> = cmd.split_whitespace().collect();
-    let first = tokens.first().copied()?;
-    if matches!(first, "python" | "python2" | "python3")
-        && let Some(flag) = tokens.get(1)
-    {
-        if *flag == "-m" {
-            let module = tokens.get(2)?;
-            return Some(format!("{first} -m {module}"));
-        }
-        if let Some(module) = flag.strip_prefix("-m").filter(|name| !name.is_empty()) {
-            return Some(format!("{first} -m{module}"));
-        }
-        if flag.starts_with('-') {
-            return None;
-        }
+    let first_token = tokens.first().copied()?;
+    let first = program_name(first_token).to_ascii_lowercase();
+    if is_script_interpreter(&first) {
+        return interpreter_scope(first_token, &first, tokens.get(1..).unwrap_or_default());
     }
-    if RUNNERS.contains(&first) && tokens.len() >= 2 {
+    if RUNNERS.contains(&first.as_str()) && tokens.len() >= 2 {
         // Scope to runner+subcommand (e.g. "npm run") — tighter than the
         // runner name alone.
-        return Some(format!("{first} {}", tokens[1]));
+        return Some(format!("{first_token} {}", tokens[1]));
     }
-    Some(first.to_string())
+    Some(first_token.to_string())
 }
 
 /// The git history-checkpoint subcommands that ship as builtin ask rules:
@@ -354,9 +377,131 @@ fn content_id(content: &RuleContent) -> String {
 /// Runners whose first subcommand is the meaningful scope unit (npm run,
 /// cargo build) — a compound prefix is tighter than just the runner name.
 const RUNNERS: &[&str] = &[
-    "npm", "pnpm", "yarn", "npx", "cargo", "go", "deno", "python", "python3", "pip", "pip3",
-    "make", "docker", "kubectl", "gh", "brew", "git", "rustup", "uv", "poetry",
+    "npm", "pnpm", "yarn", "npx", "cargo", "go", "pip", "pip3", "make", "docker", "kubectl", "gh",
+    "brew", "git", "rustup", "uv", "poetry",
 ];
+
+/// Interpreters whose first operand is a script file. A persisted prefix
+/// names the script as well as the interpreter, because the interpreter alone
+/// would allow every script in the workspace.
+fn is_script_interpreter(program: &str) -> bool {
+    let name = program.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "node"
+            | "deno"
+            | "bun"
+            | "ruby"
+            | "perl"
+            | "php"
+            | "bash"
+            | "sh"
+            | "zsh"
+            | "dash"
+            | "ash"
+            | "ksh"
+            | "mksh"
+            | "fish"
+            | "csh"
+            | "tcsh"
+            | "pwsh"
+            | "powershell"
+            | "lua"
+            | "luajit"
+            | "rscript"
+            | "ts-node"
+            | "tsx"
+    ) || name.starts_with("python")
+}
+
+/// Whether a stored prefix is a bare interpreter name written by an older
+/// build. Such a rule would allow every script in the workspace, so it is
+/// ignored instead of matching.
+fn legacy_interpreter_prefix(prefix: &str) -> bool {
+    let mut words = prefix.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let bare = program_name(first);
+    let program = bare
+        .strip_suffix(".exe")
+        .unwrap_or(bare)
+        .to_ascii_lowercase();
+    let rest: Vec<&str> = words.collect();
+    if rest.is_empty() {
+        return is_script_interpreter(&program);
+    }
+    // An older build saved a runner subcommand for these interpreters, which
+    // covers any script the subcommand runs. Only the three-word run form
+    // with a literal script is a scope this build writes.
+    if matches!(program.as_str(), "deno" | "bun") {
+        return match rest.as_slice() {
+            [subcommand, script, ..] => {
+                *subcommand != "run" || !is_literal_operand(script) || script.starts_with('-')
+            }
+            _ => true,
+        };
+    }
+    false
+}
+
+/// A stored prefix covers the same command with more arguments, requiring a
+/// word boundary after the prefix so a sibling script name does not match.
+fn prefix_matches(input: &str, prefix: &str) -> bool {
+    match input.strip_prefix(prefix) {
+        Some(rest) => {
+            rest.is_empty()
+                || prefix.ends_with(char::is_whitespace)
+                || rest.starts_with(char::is_whitespace)
+        }
+        None => false,
+    }
+}
+
+/// Whether an interpreter operand is a literal path or module name. A
+/// variable, substitution, or glob can name a different script on the next
+/// call, so it cannot be bound into a remembered prefix.
+fn is_literal_operand(arg: &str) -> bool {
+    !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|c| matches!(c, '$' | '`' | '*' | '?' | '[' | ']' | '"' | '\''))
+}
+
+/// The script scope a command names, or None when the interpreter's code or
+/// input cannot be bound to one script. Python's module flag scopes to the
+/// module; any other inline code, stdin marker, or option keeps the grant
+/// single-use.
+fn interpreter_scope(raw_program: &str, program: &str, args: &[&str]) -> Option<String> {
+    if matches!(program, "deno" | "bun") {
+        // Both take a subcommand before a script path; eval forms and other
+        // subcommands carry code or inputs a script scope cannot bind.
+        let subcommand = *args.first()?;
+        if subcommand != "run" {
+            return None;
+        }
+        let script = *args.get(1)?;
+        if script.starts_with('-') || !is_literal_operand(script) {
+            return None;
+        }
+        return Some(format!("{raw_program} run {script}"));
+    }
+    let arg = *args.first()?;
+    if program.starts_with("python") && arg == "-m" {
+        let module = args.get(1)?;
+        return is_literal_operand(module).then(|| format!("{raw_program} -m {module}"));
+    }
+    if program.starts_with("python")
+        && let Some(module) = arg.strip_prefix("-m")
+    {
+        return (is_literal_operand(module) && !module.is_empty())
+            .then(|| format!("{raw_program} -m{module}"));
+    }
+    if arg == "-" || arg.starts_with('-') || !is_literal_operand(arg) {
+        return None;
+    }
+    Some(format!("{raw_program} {arg}"))
+}
 
 /// Extract the primary content string from a tool call's JSON input. For shell
 /// tools this is the command; for file tools the path; for fetch tools the
@@ -408,7 +553,10 @@ pub fn evaluate_ask_tier(rules: &[Rule], tool_name: &str, input: &str) -> Option
     let mut last: Option<Option<AskTier>> = None;
     for r in rules {
         if r.action.eq_ignore_ascii_case(tool_name) && r.effect == Effect::Ask {
-            let matched = r.content.as_ref().is_none_or(|c| c.matches(input));
+            let matched = r
+                .content
+                .as_ref()
+                .is_none_or(|c| c.matches_rule(tool_name, input, Effect::Ask));
             if matched {
                 last = Some(r.tier);
             }
@@ -427,8 +575,11 @@ pub fn evaluate(rules: &[Rule], tool_name: &str, input: &str) -> Option<Effect> 
     let mut last: Option<Effect> = None;
     let mut any_deny = false;
     for r in rules {
-        if r.action.eq_ignore_ascii_case(tool_name) {
-            let matched = r.content.as_ref().is_none_or(|c| c.matches(input));
+        if r.action.eq_ignore_ascii_case(tool_name) && !r.is_legacy_allow_prefix() {
+            let matched = r
+                .content
+                .as_ref()
+                .is_none_or(|c| c.matches_rule(tool_name, input, r.effect));
             if matched {
                 if r.effect == Effect::Deny {
                     any_deny = true;

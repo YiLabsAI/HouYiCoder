@@ -9,14 +9,14 @@ use std::collections::HashMap;
 
 use crate::sandbox::{names_credential_path, protected_path_hits};
 
-use super::{CodeEffect, CodeFacts, record_shell_words};
+use super::{CodeEffect, CodeFacts, record_command_text, record_command_words};
 use syntax::{
     brace_expression, is_triple_quote, keyword_argument, literal_segment, parse_import_name,
     parse_module_item, parse_module_path, split_commas, split_token_args,
 };
 use tables::{
-    READ_MODES, READ_ONLY_MODULES, READ_ONLY_OS_ATTRS, READ_ONLY_SYS_ATTRS, attribute_is_dynamic,
-    bare_name_effect, module_effect, os_attr_effect,
+    READ_MODES, READ_ONLY_MODULES, READ_ONLY_OS_ATTRS, READ_ONLY_SYS_ATTRS, TEMPFILE_QUERY_ATTRS,
+    TEMPFILE_WRITE_ATTRS, attribute_is_dynamic, bare_name_effect, module_effect, os_attr_effect,
 };
 
 mod syntax;
@@ -359,14 +359,30 @@ impl Analyzer {
             self.record_import(module);
         }
         for (name, alias) in names {
-            let os_allowed = module == "os" && READ_ONLY_OS_ATTRS.contains(&name.as_str());
-            let allowed = readable && (!os_module || module == "os.path" || os_allowed);
-            if !allowed && os_module && module == "os" {
-                let effect = os_attr_effect(name);
-                self.record(effect, "module attribute spawns or writes");
-            } else if !allowed && readable {
-                let effect = module_effect(module);
-                self.record(effect, "module is outside the read-only set");
+            if top == "tempfile" {
+                if name != "*" && TEMPFILE_QUERY_ATTRS.contains(&name.as_str()) {
+                    // A query attribute reads a path prefix without creating.
+                } else if TEMPFILE_WRITE_ATTRS.contains(&name.as_str()) {
+                    self.record(
+                        CodeEffect::WritesFiles,
+                        "tempfile import creates paths or files",
+                    );
+                } else {
+                    self.record(
+                        CodeEffect::Unknown,
+                        "tempfile import name cannot be classified statically",
+                    );
+                }
+            } else {
+                let os_allowed = module == "os" && READ_ONLY_OS_ATTRS.contains(&name.as_str());
+                let allowed = readable && (!os_module || module == "os.path" || os_allowed);
+                if !allowed && os_module && module == "os" {
+                    let effect = os_attr_effect(name);
+                    self.record(effect, "module attribute spawns or writes");
+                } else if !allowed && readable {
+                    let effect = module_effect(module);
+                    self.record(effect, "module is outside the read-only set");
+                }
             }
             let bound = alias.clone().unwrap_or_else(|| name.clone());
             let qualified = if module.is_empty() {
@@ -416,6 +432,60 @@ impl Analyzer {
             return;
         }
         let top = full[0].as_str();
+        if full.len() == 1 && top == "__import__" {
+            if !call {
+                self.record(CodeEffect::Unknown, "dynamic import reference");
+                return;
+            }
+            match first_literal_argument(tokens, after) {
+                Some(module) => {
+                    self.import_module(&module, None);
+                    if let Some((attr, attr_call, attr_after)) = attribute_after_call(tokens, after)
+                    {
+                        self.analyze_full_chain(&[module, attr], attr_call, tokens, attr_after);
+                    }
+                }
+                None => self.record(
+                    CodeEffect::Unknown,
+                    "__import__ argument is not a literal module name",
+                ),
+            }
+            return;
+        }
+        if top == "tempfile" {
+            match full.get(1).map(String::as_str) {
+                Some(name) if TEMPFILE_QUERY_ATTRS.contains(&name) => {}
+                Some(name) if TEMPFILE_WRITE_ATTRS.contains(&name) => self.record(
+                    CodeEffect::WritesFiles,
+                    "tempfile call creates a temporary path or file",
+                ),
+                _ => self.record(
+                    CodeEffect::Unknown,
+                    "tempfile attribute cannot be classified",
+                ),
+            }
+            return;
+        }
+        if top == "subprocess"
+            && call
+            && matches!(
+                full.get(1).map(String::as_str),
+                Some("run" | "Popen" | "check_output" | "call" | "check_call")
+            )
+            && let Some(command) = literal_command(tokens, after)
+        {
+            match command {
+                LiteralCommand::Words(words) => {
+                    let text = words.join(" ");
+                    self.check_literal(&text);
+                    record_command_words(&mut self.facts, &words);
+                }
+                LiteralCommand::Shell(text) => {
+                    self.check_literal(&text);
+                    record_command_text(&mut self.facts, &text);
+                }
+            }
+        }
         let attr = full.get(1).map(String::as_str);
         if top == "os" {
             self.analyze_os(attr, call, tokens, after);
@@ -456,7 +526,7 @@ impl Analyzer {
                     && matches!(name, "system" | "popen")
                     && let Some(command) = first_literal_argument(tokens, after)
                 {
-                    record_shell_words(&mut self.facts, &command);
+                    record_command_text(&mut self.facts, &command);
                 }
             }
             None => self.record(CodeEffect::WritesFiles, "bare os module reference"),
@@ -530,26 +600,88 @@ impl Analyzer {
 }
 
 fn first_literal_argument(tokens: &[Token], open_at: usize) -> Option<String> {
+    let args = call_arguments(tokens, open_at)?;
+    literal_segment(args.first()?)
+}
+
+fn call_arguments(tokens: &[Token], open_at: usize) -> Option<Vec<Vec<Token>>> {
+    let end = call_end_index(tokens, open_at)?;
+    Some(split_token_args(&tokens[open_at + 1..end]))
+}
+
+fn call_end_index(tokens: &[Token], open_at: usize) -> Option<usize> {
     if tokens.get(open_at) != Some(&Token::Punct('(')) {
         return None;
     }
     let mut depth = 0i32;
-    let mut end = tokens.len();
     for (offset, token) in tokens.iter().enumerate().skip(open_at) {
         match token {
             Token::Punct('(') => depth += 1,
             Token::Punct(')') => {
                 depth -= 1;
                 if depth == 0 {
-                    end = offset;
-                    break;
+                    return Some(offset);
                 }
             }
             _ => {}
         }
     }
-    let args = split_token_args(&tokens[open_at + 1..end.min(tokens.len())]);
-    literal_segment(args.first()?)
+    None
+}
+
+/// The attribute read from the result of a call, such as an import call
+/// followed by an attribute access, with the call flag and open paren index.
+fn attribute_after_call(tokens: &[Token], open_at: usize) -> Option<(String, bool, usize)> {
+    let end = call_end_index(tokens, open_at)?;
+    if tokens.get(end + 1) != Some(&Token::Punct('.')) {
+        return None;
+    }
+    let Token::Ident(attr) = tokens.get(end + 2)? else {
+        return None;
+    };
+    let call_at = end + 3;
+    let call = tokens.get(call_at) == Some(&Token::Punct('('));
+    Some((attr.clone(), call, call_at))
+}
+
+enum LiteralCommand {
+    Shell(String),
+    Words(Vec<String>),
+}
+
+/// The literal command a subprocess call hands to its program, when its first
+/// positional argument is a string literal or a list of string literals. A
+/// dynamic later element ends the list but keeps the literal program word
+/// collected before it.
+fn literal_command(tokens: &[Token], open_at: usize) -> Option<LiteralCommand> {
+    let args = call_arguments(tokens, open_at)?;
+    let mut first = None;
+    for arg in &args {
+        if let Some((keyword, value)) = keyword_argument(arg) {
+            if keyword == "args" {
+                first = Some(value);
+                break;
+            }
+            continue;
+        }
+        first = Some(arg.clone());
+        break;
+    }
+    let first = first?;
+    match first.as_slice() {
+        [Token::Str(text)] if !text.trim().is_empty() => Some(LiteralCommand::Shell(text.clone())),
+        [Token::Punct('['), inner @ .., Token::Punct(']')] => {
+            let mut words = Vec::new();
+            for arg in split_token_args(inner) {
+                let Some(word) = literal_segment(&arg) else {
+                    break;
+                };
+                words.push(word);
+            }
+            (!words.is_empty()).then_some(LiteralCommand::Words(words))
+        }
+        _ => None,
+    }
 }
 
 fn is_string_prefix(word: &str) -> bool {

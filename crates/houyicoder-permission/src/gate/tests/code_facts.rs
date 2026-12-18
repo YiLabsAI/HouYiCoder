@@ -87,18 +87,38 @@ fn test_runtime_program_detail() {
 }
 
 /// A stored prefix rule naming an interpreter never waives inline code or a
-/// heredoc body handed to it.
+/// heredoc body handed to it. The prefixes here name the inline form so the
+/// code refusal, not the legacy-rule suppression, is what asks.
 #[test]
 fn test_prefix_rule_refuses_code() {
     let gate = auto_gate();
     gate.add_rule(
-        Rule::with_content("bash", RuleContent::Prefix("python3".into()), Effect::Allow).unwrap(),
+        Rule::with_content(
+            "bash",
+            RuleContent::Prefix("python3 -c".into()),
+            Effect::Allow,
+        )
+        .unwrap(),
     )
     .expect("saved");
     gate.add_rule(
-        Rule::with_content("bash", RuleContent::Prefix("bash".into()), Effect::Allow).unwrap(),
+        Rule::with_content("bash", RuleContent::Prefix("bash -c".into()), Effect::Allow).unwrap(),
     )
     .expect("saved");
+    gate.add_rule(
+        Rule::with_content(
+            "bash",
+            RuleContent::Prefix("python3 -".into()),
+            Effect::Allow,
+        )
+        .unwrap(),
+    )
+    .expect("saved");
+    assert!(RuleContent::Prefix("python3 -".into()).matches_rule(
+        "bash",
+        "python3 - <<'EOF'\nimport os\nEOF",
+        Effect::Allow
+    ));
     for command in [
         "python3 -c 'import os; os.system(\"id\")'",
         "python3 - <<'EOF'\nimport os\nos.system(\"id\")\nEOF",

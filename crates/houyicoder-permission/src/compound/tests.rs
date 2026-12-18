@@ -1196,3 +1196,48 @@ fn test_sed_expanded_script_denied() {
         assert!(is_readonly_compound(&refs), "quoted dollar reads: {cmd}");
     }
 }
+
+/// A declaration that assigns literal values to ordinary names does not touch
+/// the temporary directory or the loader, so the fence guard leaves it alone.
+#[test]
+fn test_literal_export_is_safe() {
+    for cmd in [
+        "export CARGO_TARGET_DIR=/tmp/t HOUYICODER_FAST_TOKENS=1",
+        "declare LOCAL_FLAG=1",
+        "typeset NAME=value",
+        "local TEMP_LABEL=on",
+    ] {
+        assert!(!sets_tmpdir(cmd), "{cmd}");
+    }
+}
+
+/// A dangerous name, a dynamic name, or a flag keeps the declaration covered
+/// by the temporary-directory guard.
+#[test]
+fn test_dangerous_export_is_held() {
+    for cmd in [
+        "export RUSTC_WRAPPER=/tmp/x",
+        "export RUSTC=/tmp/evil",
+        "export RUSTFLAGS=-C link-arg=/tmp/evil",
+        "export MAKEFLAGS=-j1",
+        "export HOUYICODER_SANDBOX_NO_ENFORCE=1",
+        "export HOUYICODER_PERMISSION_MODE=bypass",
+        "export HOUYICODER_CONFIG_HOME=/tmp/evil",
+        "env RUSTC_WRAPPER=/tmp/evil cargo check",
+        "env -u HOME RUSTC_WRAPPER=/tmp/evil cargo check",
+        "sudo RUSTC_WRAPPER=/tmp/evil cargo check",
+        "export HOUYICODER_SESSIONS_DIR=/tmp/evil",
+        "export NODE_PATH=/tmp/evil",
+        "export PYTHONHOME=/tmp/evil",
+        "export RUBYLIB=/tmp/evil",
+        "export RUSTUP_HOME=/tmp/evil",
+        "export PATH=/tmp",
+        "export PYTHONPATH=/tmp",
+        "export NODE_OPTIONS=--require=/tmp/x",
+        "export MODE=$(id)",
+        "export \"$NAME\"=1",
+        "declare -x LOCAL_FLAG=1",
+    ] {
+        assert!(sets_tmpdir(cmd), "{cmd}");
+    }
+}

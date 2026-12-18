@@ -388,6 +388,9 @@ impl FileRuleStore {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp = path.with_file_name(format!(".{name}.{}.{seq}.tmp", id()));
         let mut persisted = env.clone();
+        persisted
+            .rules
+            .retain(|rule| !rule.is_legacy_allow_prefix());
         persisted.version = CURRENT_VERSION;
         let bytes = serde_json::to_vec(&persisted).map_err(|_| StoreError::Encode)?;
         if write(&tmp, bytes).is_err() {
@@ -438,7 +441,18 @@ impl RuleStore for FileRuleStore {
         // each rule's scope from its file location (the single source of
         // truth), so a legacy or hand-edited rule lands in the right scope.
         for scope in [Scope::User, Scope::Project, Scope::Local] {
-            all.extend(self.read_envelope(scope)?.rules);
+            let loaded = self.read_envelope(scope)?.rules;
+            for rule in loaded {
+                if rule.is_legacy_allow_prefix() {
+                    tracing::warn!(
+                        scope = ?scope,
+                        action = %rule.action,
+                        "ignoring stored bare interpreter prefix rule; approve the script again to scope it"
+                    );
+                    continue;
+                }
+                all.push(rule);
+            }
         }
         Ok(all)
     }

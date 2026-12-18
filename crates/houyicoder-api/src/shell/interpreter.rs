@@ -7,7 +7,11 @@
 //! fails closed. The same rule decides which interpreter code a command walk
 //! may set aside, because that code carries the separators the walk splits on.
 
+use std::mem::take;
+use std::str::Chars;
+
 use super::heredoc::heredoc_starts;
+use super::launcher::{find_exec_ranges, is_assignment_word, wrapped_index, xargs_command_index};
 
 mod powershell;
 mod python;
@@ -119,7 +123,6 @@ const PRIVILEGED_WORDS: &[&str] = &["sudo", "doas", "pkexec", "dd", "truncate"];
 /// Network clients and dynamic loaders an opaque body can name to reach
 /// outside the machine while the network axis is open.
 const EGRESS_WORDS: &[&str] = &[
-    "__import__",
     "aiohttp",
     "ctypes",
     "curl",
@@ -153,11 +156,6 @@ const EGRESS_WORDS: &[&str] = &[
 /// Programs in a shell command that send a signal to another process.
 const SIGNAL_WORDS: &[&str] = &["kill", "pkill", "killall"];
 
-/// Commands that run the command named after their own arguments.
-const TRANSPARENT_PREFIXES: &[&str] = &[
-    "builtin", "command", "doas", "env", "nohup", "pkexec", "sudo", "time", "xargs",
-];
-
 /// Record the effects a body without a deterministic analyzer names. A body
 /// this scan cannot parse is still read conservatively for privilege, raw
 /// write, network, and signal words; prose comments are skipped so discussion
@@ -179,11 +177,7 @@ pub(super) fn record_shell_words(facts: &mut CodeFacts, text: &str) {
                     CodeEffect::Network,
                     "names a network client or dynamic loader",
                 );
-            }
-        }
-        for segment in trimmed.split([';', '|', '&', '(', ')', '`']) {
-            let words = split_words(segment);
-            if command_sends_signal(&words) {
+            } else if SIGNAL_WORDS.contains(&word.as_str()) {
                 facts.record(CodeEffect::SendsSignal, "names a signal-sending command");
             }
         }
@@ -197,24 +191,313 @@ fn split_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn command_sends_signal(words: &[String]) -> bool {
-    let Some(first) = words.first() else {
-        return false;
-    };
-    if first == "find" {
-        return words.windows(2).any(|pair| {
-            matches!(pair[0].as_str(), "-exec" | "-execdir" | "-ok")
-                && SIGNAL_WORDS.contains(&pair[1].as_str())
-        });
+/// Record the effects a literal shell command text names. Only the command
+/// position of each pipeline segment is read as a program, so an argument
+/// that happens to spell a program or client name is not a call. A launcher
+/// keeps its own effect and the command it wraps is checked as well.
+pub(super) fn record_command_text(facts: &mut CodeFacts, text: &str) {
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        for segment in split_shell_segments(trimmed) {
+            for program in command_programs(&segment) {
+                record_program_effect(facts, &program);
+            }
+        }
     }
-    if SIGNAL_WORDS.contains(&first.as_str()) {
-        return true;
+}
+
+/// Record the effects of an argument vector already split by its caller. No
+/// separator parsing runs, so an element carrying shell syntax stays an
+/// argument of the program the vector names.
+pub(super) fn record_command_words(facts: &mut CodeFacts, words: &[String]) {
+    for program in programs_in(words) {
+        record_program_effect(facts, &program);
     }
-    TRANSPARENT_PREFIXES.contains(&first.as_str())
-        && words
-            .iter()
-            .skip(1)
-            .any(|word| SIGNAL_WORDS.contains(&word.as_str()))
+}
+
+fn record_program_effect(facts: &mut CodeFacts, program: &str) {
+    if PRIVILEGED_WORDS.contains(&program) {
+        facts.record(
+            CodeEffect::EscalatesPrivilege,
+            "names a privilege or raw-write program",
+        );
+    } else if EGRESS_WORDS.contains(&program) {
+        facts.record(
+            CodeEffect::Network,
+            "names a network client or dynamic loader",
+        );
+    } else if SIGNAL_WORDS.contains(&program) {
+        facts.record(CodeEffect::SendsSignal, "names a signal-sending command");
+    } else if matches!(program, "rm" | "rmdir" | "unlink") {
+        facts.record(CodeEffect::WritesFiles, "spawned command deletes files");
+    }
+}
+
+/// The programs a segment runs at command position: the program itself,
+/// each launcher wrapping it, and the commands xargs or find run from their
+/// arguments. Leading environment assignments are skipped.
+fn command_programs(segment: &str) -> Vec<String> {
+    let words = split_shell_words(segment);
+    programs_in(&words)
+}
+
+fn programs_in(words: &[String]) -> Vec<String> {
+    let mut programs = Vec::new();
+    let mut index = 0;
+    while index < words.len() {
+        if is_assignment_word(&words[index]) || is_shell_control(&words[index]) {
+            index += 1;
+            continue;
+        }
+        let name = words[index]
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&words[index])
+            .to_ascii_lowercase();
+        programs.push(name.clone());
+        if let Some(next) = wrapped_index(words, index) {
+            index = next;
+            continue;
+        }
+        if let Some(next) = xargs_command_index(words, index) {
+            programs.extend(programs_in(&words[next..]));
+            break;
+        }
+        for (start, end) in find_exec_ranges(words, index) {
+            programs.extend(programs_in(&words[start..end]));
+        }
+        if let Some(script) = shell_inline_script(words, index) {
+            for segment in split_shell_segments(script) {
+                programs.extend(command_programs(&segment));
+            }
+        }
+        break;
+    }
+    programs
+}
+
+/// The script an interpreter runs through an inline-code flag, when the
+/// program is a shell and its options carry a c flag in any short-flag
+/// cluster. Options before the flag are skipped, including an option value
+/// such as the argument of -o or -O and the value of a long option that
+/// takes one.
+fn shell_inline_script(words: &[String], program_index: usize) -> Option<&str> {
+    let name = words[program_index]
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&words[program_index])
+        .to_ascii_lowercase();
+    if !matches!(
+        name.as_str(),
+        "sh" | "bash" | "zsh" | "dash" | "ash" | "ksh" | "mksh" | "fish" | "csh" | "tcsh"
+    ) {
+        return None;
+    }
+    let mut index = program_index + 1;
+    while let Some(word) = words.get(index) {
+        if word == "--" {
+            return None;
+        }
+        let flags = word.strip_prefix('-')?;
+        if flags.starts_with('-') {
+            let takes_value = matches!(flags, "-rcfile" | "-init-file");
+            index += if takes_value { 2 } else { 1 };
+            continue;
+        }
+        if flags.contains('c') {
+            return words.get(index + 1).map(String::as_str);
+        }
+        let takes_value = flags.contains('o') || flags.contains('O');
+        index += if takes_value { 2 } else { 1 };
+    }
+    None
+}
+
+/// A shell reserved word that introduces or closes a compound command rather
+/// than naming a program.
+fn is_shell_control(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "if" | "then"
+            | "else"
+            | "elif"
+            | "fi"
+            | "do"
+            | "done"
+            | "while"
+            | "until"
+            | "case"
+            | "esac"
+            | "{"
+            | "}"
+            | "!"
+            | "in"
+            | "for"
+            | "select"
+            | "coproc"
+    )
+}
+
+/// Split shell command text at unquoted separators, keeping a quoted or
+/// escaped separator inside its segment.
+fn split_shell_segments(text: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) => {
+                if open == '"' && c == '\\' {
+                    current.push(c);
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                    continue;
+                }
+                if c == open {
+                    current.push(c);
+                    quote = None;
+                    continue;
+                }
+                if open == '"' && c == '$' && chars.clone().next() == Some('(') {
+                    current.push(c);
+                    chars.next();
+                    let body = read_parenthesized(&mut chars);
+                    segments.extend(split_shell_segments(&body));
+                    continue;
+                }
+                if open == '"' && c == '`' {
+                    current.push(c);
+                    let body = read_until_backtick(&mut chars);
+                    segments.extend(split_shell_segments(&body));
+                    continue;
+                }
+                current.push(c);
+            }
+            None => {
+                if c == '\\'
+                    && let Some(next) = chars.next()
+                {
+                    current.push(next);
+                } else if c == '\'' || c == '"' {
+                    quote = Some(c);
+                    current.push(c);
+                } else if matches!(c, ';' | '|' | '&' | '(' | ')' | '`' | '\n') {
+                    segments.push(take(&mut current));
+                } else {
+                    current.push(c);
+                }
+            }
+        }
+    }
+    segments.push(current);
+    segments
+}
+
+/// Read the body of a command substitution whose opening parenthesis was
+/// already consumed, matching nested parentheses outside quotes and
+/// backticks and returning the inner text.
+fn read_parenthesized(chars: &mut Chars<'_>) -> String {
+    let mut body = String::new();
+    let mut depth = 1usize;
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) => {
+                body.push(c);
+                if open == '"' && c == '\\' {
+                    if let Some(next) = chars.next() {
+                        body.push(next);
+                    }
+                } else if c == open {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '\\' {
+                    body.push(c);
+                    if let Some(next) = chars.next() {
+                        body.push(next);
+                    }
+                } else if c == '\'' || c == '"' || c == '`' {
+                    quote = Some(c);
+                    body.push(c);
+                } else if c == '(' {
+                    depth += 1;
+                    body.push(c);
+                } else if c == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                    body.push(c);
+                } else {
+                    body.push(c);
+                }
+            }
+        }
+    }
+    body
+}
+
+/// Read the body of a backtick command substitution up to the closing
+/// backtick, returning the inner text.
+fn read_until_backtick(chars: &mut Chars<'_>) -> String {
+    let mut body = String::new();
+    for c in chars.by_ref() {
+        if c == '`' {
+            break;
+        }
+        body.push(c);
+    }
+    body
+}
+
+/// Split a shell command string into words, honoring quotes and escapes so a
+/// quoted script stays one word for the shell flag that consumes it.
+pub(super) fn split_shell_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) => {
+                if c == open {
+                    quote = None;
+                } else if c == '\\' && open == '"' {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else {
+                    current.push(c);
+                }
+            }
+            None => {
+                if c == '\'' || c == '"' {
+                    quote = Some(c);
+                } else if c == '\\' {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else if c.is_whitespace() {
+                    if !current.is_empty() {
+                        words.push(take(&mut current));
+                    }
+                } else {
+                    current.push(c);
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
 }
 
 /// Derive the typed effects of one interpreter program body.

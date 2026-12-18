@@ -12,13 +12,12 @@ use houyicoder_api::tool::is_shell_tool;
 
 use super::writes_confined;
 use crate::compound::removes_only_temp;
-use crate::decision::{AskReason, AskSource, Decision, RiskTier};
+use crate::decision::{AskReason, AskSource, Decision};
 use crate::mode::{PermissionMode, ToolRequest};
-use crate::pipeline::attribution::describe_destructive;
+use crate::pipeline::attribution::{assess_destructive, describe_destructive_scan};
 use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
 use crate::rule::{Effect, RuleContent};
 use crate::shell::{ShellCommand, ShellScan, canonical_scan, stage_runs_interpreter_code};
-
 /// Programs whose run destroys files or escalates privileges. The scan matches
 /// them in command position: a verb inside a quoted search pattern is data the
 /// shell passes to another program, not a call.
@@ -28,11 +27,11 @@ const DESTRUCTIVE_PROGRAMS: &[&str] = &[
 
 /// The launchers that run the following command with elevated privileges. A
 /// call headed by one, even with no following program spelled after its own
-/// options, opens a root shell, so it is held for a human by the tier below.
-const PRIVILEGE_LAUNCHERS: &[&str] = &["sudo", "su", "doas", "pkexec"];
+/// options, opens a root shell, so it is held for a human by the tier.
+pub(crate) const PRIVILEGE_LAUNCHERS: &[&str] = &["sudo", "su", "doas", "pkexec"];
 
 /// Programs that overwrite raw devices or truncate files in place.
-const RAW_WRITE_PROGRAMS: &[&str] = &["dd", "truncate"];
+pub(crate) const RAW_WRITE_PROGRAMS: &[&str] = &["dd", "truncate"];
 
 /// rm / sudo / un-attestable redirects and substitution. Consent-overridable.
 pub struct DestructiveCommandValidator {
@@ -83,42 +82,19 @@ impl Validator for DestructiveCommandValidator {
         if consent_allows(req, ctx) {
             return None;
         }
+        let scan = canonical_scan(ctx.content);
+        let assessment = assess_destructive(
+            &scan,
+            writes_confined(&self.containment),
+            network_confined(&self.containment),
+        );
         Some(Decision::Ask(AskReason {
             source: AskSource::Detection,
             validator: self.name(),
-            detail: describe_destructive(ctx.content),
-            tier: Some(destructive_tier(ctx.content, &self.containment)),
+            detail: describe_destructive_scan(&scan, &assessment),
+            tier: Some(assessment.tier),
             containment_note: None,
         }))
-    }
-}
-
-/// The autonomy level for a destructive ask. Only a countdown when a kernel
-/// write fence is in force: without it a removal or an opaque script reaches
-/// the whole filesystem, so it waits for a human. With the write fence on, the
-/// kernel bounds every local file write to the workspace and scratch roots, so
-/// only calls that reach past the write fence hold at confirm: a privilege
-/// launcher, a raw device write or truncation, code from an unreadable source,
-/// or a script body that reaches the network while the network axis is open.
-fn destructive_tier(content: &str, containment: &Option<Arc<dyn Containment>>) -> RiskTier {
-    if !writes_confined(containment) {
-        return RiskTier::Confirm;
-    }
-    let scan = canonical_scan(content);
-    if scan.unreadable_code() {
-        return RiskTier::Confirm;
-    }
-    let requires_confirm = scan.commands().iter().any(|command| {
-        command.escalated().is_some()
-            || command.is_one_of(PRIVILEGE_LAUNCHERS)
-            || command.is_one_of(RAW_WRITE_PROGRAMS)
-    }) || scan
-        .code_facts()
-        .reaches_past_write_fence(network_confined(containment));
-    if requires_confirm {
-        RiskTier::Confirm
-    } else {
-        RiskTier::Countdown
     }
 }
 
@@ -194,20 +170,22 @@ fn allowed_by_content_rule(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
     if ctx.rules.iter().any(|rule| {
         rule.action.eq_ignore_ascii_case(req.tool_name)
             && rule.effect == Effect::Deny
-            && rule.content.as_ref().is_none_or(|c| c.matches(ctx.content))
+            && rule
+                .content
+                .as_ref()
+                .is_none_or(|c| c.matches_rule(req.tool_name, ctx.content, Effect::Deny))
     }) {
         return false;
     }
     let mut decided = None;
     for rule in ctx.rules {
-        if !rule.action.eq_ignore_ascii_case(req.tool_name) {
+        if !rule.action.eq_ignore_ascii_case(req.tool_name) || rule.is_legacy_allow_prefix() {
             continue;
         }
-        if rule
-            .content
-            .as_ref()
-            .is_some_and(|c| content_names_command(c, ctx.content) && c.matches(ctx.content))
-        {
+        if rule.content.as_ref().is_some_and(|c| {
+            content_names_command(c, ctx.content)
+                && c.matches_rule(req.tool_name, ctx.content, Effect::Allow)
+        }) {
             decided = Some(rule.effect);
         }
     }

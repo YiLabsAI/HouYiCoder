@@ -333,14 +333,22 @@ pub(crate) fn unresolved_program(program: &str) -> bool {
     matches!(program, "CMD" | "CAPTURE") || program.starts_with('$')
 }
 
-/// Whether an awk program runs a command of its own: the system call, or a
-/// pipe its getline reads. Without either, awk only reads and prints.
-fn awk_runs_a_command(command: &ShellCommand) -> bool {
+/// Record what an awk program does: a system call or a piped getline runs a
+/// command, a plain getline reads a file, and an awk program with neither only
+/// reads and prints.
+fn record_awk_effect(command: &ShellCommand, scan: &mut ShellScan) {
     if !command.is_one_of(&["awk", "gawk", "mawk", "nawk"]) {
-        return false;
+        return;
     }
     let text = command.args().join(" ");
-    text.contains("system(") || (text.contains("getline") && text.contains('|'))
+    if text.contains("system(") || (text.contains("getline") && text.contains('|')) {
+        scan.code_facts
+            .record(CodeEffect::SpawnsProcess, "awk program runs a command");
+        scan.mark_unreadable();
+    } else if text.contains("getline") {
+        scan.code_facts
+            .record(CodeEffect::ReadsFiles, "awk program reads a file");
+    }
 }
 
 /// Whether a stage's program is one the shell resolves at run time.
@@ -403,7 +411,10 @@ fn scan_text(content: &str, depth: u8, escalation: Option<&str>, scan: &mut Shel
             }
         }
     }
-    let text = strip_heredoc_bodies(content);
+    let stripped = strip_heredoc_bodies(content);
+    // A literal assignment earlier in the command resolves a variable the
+    // command text reads, in source order, before the scan splits it.
+    let text = reader::substitute_in_order(&stripped);
     // A command substitution runs its body as a command wherever it sits: in
     // an assignment, in a loop generator, or inside double quotes.
     if let Some(bodies) = substitution_bodies(&text) {
@@ -435,11 +446,7 @@ fn scan_segment(segment: &str, depth: u8, escalation: Option<&str>, scan: &mut S
         if reads_code_from_input(segment, &command) {
             return;
         }
-        if awk_runs_a_command(&command) {
-            // The awk program carries a call this scan does not read, so the
-            // stage can do whatever that call does.
-            scan.mark_unreadable();
-        }
+        record_awk_effect(&command, scan);
         record_command(command, depth, escalation, scan);
     }
 }

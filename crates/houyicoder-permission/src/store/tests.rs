@@ -45,6 +45,58 @@ fn test_file_store_round_trip() {
     assert_eq!(loaded[0].effect, Effect::Allow);
 }
 
+/// A bare interpreter prefix stored by an older build is dropped on load, so
+/// it cannot allow any script the interpreter runs; a script-scoped prefix
+/// stays.
+#[test]
+fn test_legacy_interpreter_rule_dropped() {
+    let dir = tempdir();
+    let store = tmp_store(&dir, "legacy");
+    let bare =
+        Rule::with_content("bash", RuleContent::Prefix("python3".into()), Effect::Allow).unwrap();
+    fs::create_dir_all(dir.join("legacy")).expect("dir");
+    let seeded = serde_json::to_vec(&vec![bare.clone()]).expect("encode legacy");
+    fs::write(dir.join("legacy").join("project.json"), seeded).expect("seed legacy");
+    let loaded = tmp_store(&dir, "legacy").try_load().expect("load");
+    assert!(loaded.is_empty(), "bare interpreter rule must not load");
+    let scoped = Rule::with_content(
+        "bash",
+        RuleContent::Prefix("python3 scripts/a.py".into()),
+        Effect::Allow,
+    )
+    .unwrap();
+    store.add(&scoped).expect("add scoped");
+    let loaded = tmp_store(&dir, "legacy").try_load().expect("load");
+    assert_eq!(loaded.len(), 1);
+    let raw = fs::read_to_string(dir.join("legacy").join("project.json")).expect("raw");
+    assert!(
+        !raw.contains("\"python3\""),
+        "a legacy allow rule is dropped on the next write: {raw}"
+    );
+    let deny =
+        Rule::with_content("bash", RuleContent::Prefix("python3".into()), Effect::Deny).unwrap();
+    store.add(&deny).expect("add deny");
+    let loaded = tmp_store(&dir, "legacy").try_load().expect("load");
+    assert!(
+        loaded.iter().any(|rule| rule.effect == Effect::Deny),
+        "a legacy deny prefix keeps its scope"
+    );
+    let non_shell = Rule::with_content(
+        "read_file",
+        RuleContent::Prefix("node".into()),
+        Effect::Allow,
+    )
+    .unwrap();
+    store.add(&non_shell).expect("add non-shell");
+    let loaded = tmp_store(&dir, "legacy").try_load().expect("load");
+    assert!(
+        loaded
+            .iter()
+            .any(|rule| rule.action == "read_file" && rule.effect == Effect::Allow),
+        "a non-shell prefix that looks like an interpreter stays"
+    );
+}
+
 #[test]
 fn test_store_union_across_scopes() {
     let dir = tempdir();

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::attribution::{compound_unverified_step, describe_egress_reason};
 use crate::compound::{
     compound_safe, is_effect_safe, is_literal_output_segment, is_readonly_compound,
-    is_safe_ssh_keepalive, split_compound, ssh_prints_local_config,
+    is_safe_ssh_keepalive, rebinds_dangerous_env, split_compound, ssh_prints_local_config,
 };
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::egress::{egress_outputs_safe, egress_scope_list};
@@ -27,6 +27,8 @@ use crate::shell::{ShellCommand, canonical_scan, long_option_matches};
 mod credential;
 mod destructive;
 mod egress_read;
+
+pub(crate) use destructive::{PRIVILEGE_LAUNCHERS, RAW_WRITE_PROGRAMS};
 mod egress_send;
 mod egress_tier;
 mod gh;
@@ -543,10 +545,11 @@ impl Validator for CompoundCommandValidator {
         if refs.is_empty() {
             return None;
         }
-        if compound_safe(&refs)
-            || is_readonly_compound(&refs)
-            || (ctx.mode == PermissionMode::Auto
-                && is_effect_safe(ctx.content, writes_confined(&self.containment)))
+        if !rebinds_dangerous_env(ctx.content)
+            && (compound_safe(&refs)
+                || is_readonly_compound(&refs)
+                || (ctx.mode == PermissionMode::Auto
+                    && is_effect_safe(ctx.content, writes_confined(&self.containment))))
         {
             return None;
         }

@@ -1,7 +1,8 @@
 //! Tests for the read-only rule and the interpreter code removal.
 
 use super::{
-    CodeEffect, CodeFacts, analyze_interpreter_code, is_read_only_program, without_read_only_code,
+    CodeEffect, CodeFacts, analyze_interpreter_code, is_read_only_program, split_shell_segments,
+    without_read_only_code,
 };
 
 /// A program that reads what it is given and prints part of it is read-only:
@@ -238,10 +239,10 @@ fn test_builtin_compile_is_unknown() {
 fn test_fstring_expression_is_scanned() {
     let dynamic = analyze_interpreter_code("python", "import os\nf\"{os.system('id')}\"");
     assert!(dynamic.has(CodeEffect::SpawnsProcess), "{dynamic:?}");
-    let unknown = analyze_interpreter_code("python", "f\"{__import__('os')}\"");
+    let unknown = analyze_interpreter_code("python", "f\"{__import__('o' + 's')}\"");
     assert!(unknown.has(CodeEffect::Unknown), "{unknown:?}");
     let spawn = analyze_interpreter_code("python", "f\"{__import__('os').system('id')}\"");
-    assert!(spawn.has(CodeEffect::Unknown), "{spawn:?}");
+    assert!(spawn.has(CodeEffect::SpawnsProcess), "{spawn:?}");
     assert!(!spawn.is_read_only(), "{spawn:?}");
     let literal = analyze_interpreter_code("python", "print(f\"{'socket'}\")");
     assert!(!literal.has(CodeEffect::Network), "{literal:?}");
@@ -287,7 +288,7 @@ fn test_reach_past_fence_rules() {
         analyze_interpreter_code("python", "import socket; socket.connect(('1.2.3.4', 80))");
     assert!(network.reaches_past_write_fence(false));
     assert!(!network.reaches_past_write_fence(true));
-    let unknown = analyze_interpreter_code("python", "__import__('os')");
+    let unknown = analyze_interpreter_code("python", "__import__('o' + 's')");
     assert!(unknown.reaches_past_write_fence(false));
     assert!(!unknown.reaches_past_write_fence(true));
     let signal = analyze_interpreter_code("python", "import os; os.kill(1, 9)");
@@ -295,4 +296,265 @@ fn test_reach_past_fence_rules() {
     assert!(!signal.reaches_past_write_fence(true));
     let empty = CodeFacts::default();
     assert!(empty.is_read_only());
+}
+
+/// tempfile queries only read the configured directory, while the constructors
+/// that create a file or directory write.
+#[test]
+fn test_tempfile_queries_read_only() {
+    let query = analyze_interpreter_code("python", "import tempfile; print(tempfile.gettempdir())");
+    assert!(query.is_read_only(), "{query:?}");
+    for code in [
+        "import tempfile; tempfile.mkstemp()",
+        "import tempfile; tempfile.NamedTemporaryFile()",
+        "import tempfile; tempfile.TemporaryDirectory()",
+    ] {
+        let facts = analyze_interpreter_code("python", code);
+        assert!(facts.has(CodeEffect::WritesFiles), "{code}: {facts:?}");
+    }
+}
+
+/// An import call with a literal module name is analyzed like an import
+/// statement, and a dynamic one stays unknown.
+#[test]
+fn test_import_call_classifies() {
+    let literal = analyze_interpreter_code("python", "__import__('json')");
+    assert!(literal.is_read_only(), "{literal:?}");
+    let network = analyze_interpreter_code("python", "__import__('socket').socket()");
+    assert!(network.has(CodeEffect::Network), "{network:?}");
+    let dynamic = analyze_interpreter_code("python", "__import__('so' + 'cket')");
+    assert!(dynamic.has(CodeEffect::Unknown), "{dynamic:?}");
+}
+
+/// A subprocess call with literal words is judged by the command rules those
+/// words would reach in a shell.
+#[test]
+fn test_subprocess_command_checked() {
+    let escalate = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['sudo', 'rm', '-rf', '/'])",
+    );
+    assert!(escalate.has(CodeEffect::EscalatesPrivilege), "{escalate:?}");
+    assert!(escalate.has(CodeEffect::SpawnsProcess), "{escalate:?}");
+    let network = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.check_output(['curl', 'https://x'])",
+    );
+    assert!(network.has(CodeEffect::Network), "{network:?}");
+    let secret = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.call(['cat', '.git/config'])",
+    );
+    assert!(secret.has(CodeEffect::AccessesProtectedPath), "{secret:?}");
+    let keyword = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(args=['curl', 'https://x'])",
+    );
+    assert!(keyword.has(CodeEffect::Network), "{keyword:?}");
+    let deletes = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['rm', '-rf', 'build'])",
+    );
+    assert!(deletes.has(CodeEffect::WritesFiles), "{deletes:?}");
+    let shell = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['sh', '-c', 'curl https://x'])",
+    );
+    assert!(shell.has(CodeEffect::Network), "{shell:?}");
+}
+
+/// A program or client name in an argument is not a call to it; only the
+/// command position and each wrapping launcher are classified.
+#[test]
+fn test_command_program_position() {
+    let harmless = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['git', 'commit', '-m', 'truncate width'])",
+    );
+    assert!(
+        !harmless.has(CodeEffect::EscalatesPrivilege),
+        "{harmless:?}"
+    );
+    let echo = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['echo', 'curl'])",
+    );
+    assert!(!echo.has(CodeEffect::Network), "{echo:?}");
+    let system = analyze_interpreter_code("python", "import os; os.system('git log --grep sudo')");
+    assert!(!system.has(CodeEffect::EscalatesPrivilege), "{system:?}");
+    let wrapped =
+        analyze_interpreter_code("python", "import os; os.system('env A=1 curl https://x')");
+    assert!(wrapped.has(CodeEffect::Network), "{wrapped:?}");
+    let escalate = analyze_interpreter_code("python", "import os; os.system('sudo rm -rf /')");
+    assert!(escalate.has(CodeEffect::EscalatesPrivilege), "{escalate:?}");
+    let nested = analyze_interpreter_code(
+        "python",
+        "import os; os.system('bash -c \"sudo rm -rf /\"')",
+    );
+    assert!(nested.has(CodeEffect::EscalatesPrivilege), "{nested:?}");
+    for command in [
+        "import os; os.system('timeout 5 curl https://x')",
+        "import os; os.system('env -u HOME curl https://x')",
+        "import subprocess; subprocess.run(['xargs', '-n', '1', 'curl', 'https://x'])",
+        "import subprocess; subprocess.run(['curl', url])",
+        "import subprocess; subprocess.run(\"sh -c 'curl https://x'\")",
+        "import os; os.system('sh -c \"curl https://x\"')",
+        "import os; os.system('find . -exec env curl https://x \\\\;')",
+    ] {
+        let facts = analyze_interpreter_code("python", command);
+        assert!(facts.has(CodeEffect::Network), "{command}: {facts:?}");
+    }
+    let removed = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['sh', '-c', 'rm -rf build'])",
+    );
+    assert!(removed.has(CodeEffect::WritesFiles), "{removed:?}");
+    let message = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['git', 'commit', '-m', 'rm'])",
+    );
+    assert!(!message.has(CodeEffect::WritesFiles), "{message:?}");
+    let quoted_separator = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['git', 'commit', '-m', 'x; curl https://evil'])",
+    );
+    assert!(
+        !quoted_separator.has(CodeEffect::Network),
+        "{quoted_separator:?}"
+    );
+    let quoted_echo = analyze_interpreter_code(
+        "python",
+        "import os; os.system(\"echo 'a && sudo rm -rf /'\")",
+    );
+    assert!(
+        !quoted_echo.has(CodeEffect::EscalatesPrivilege),
+        "{quoted_echo:?}"
+    );
+}
+
+#[test]
+fn test_nested_shell_commands() {
+    let branch = analyze_interpreter_code(
+        "python",
+        "import os; os.system('if true; then sudo rm -rf /; fi')",
+    );
+    assert!(branch.has(CodeEffect::EscalatesPrivilege), "{branch:?}");
+    let nested_commands = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['sh', '-c', 'curl https://evil; sudo rm -rf /'])",
+    );
+    assert!(
+        nested_commands.has(CodeEffect::Network)
+            && nested_commands.has(CodeEffect::EscalatesPrivilege),
+        "{nested_commands:?}"
+    );
+    let nested_branch = analyze_interpreter_code(
+        "python",
+        "import subprocess; subprocess.run(['sh', '-c', 'if true; then curl https://x; fi'])",
+    );
+    assert!(nested_branch.has(CodeEffect::Network), "{nested_branch:?}");
+    let substituted =
+        analyze_interpreter_code("python", "import os; os.system('echo \"$(sudo rm)\"')");
+    assert!(
+        substituted.has(CodeEffect::EscalatesPrivilege),
+        "{substituted:?}"
+    );
+    let nested_substitution = analyze_interpreter_code(
+        "python",
+        "import os; os.system('bash -c \"echo \\\"$(curl https://x)\\\"\"')",
+    );
+    assert!(
+        nested_substitution.has(CodeEffect::Network),
+        "{nested_substitution:?}"
+    );
+    let combined_flags = analyze_interpreter_code(
+        "python",
+        "import os; os.system('bash -lc \"sudo rm -rf /\"')",
+    );
+    assert!(
+        combined_flags.has(CodeEffect::EscalatesPrivilege),
+        "{combined_flags:?}"
+    );
+    let option_before_c = analyze_interpreter_code(
+        "python",
+        "import os; os.system('sh -e -c \"curl https://x\"')",
+    );
+    assert!(
+        option_before_c.has(CodeEffect::Network),
+        "{option_before_c:?}"
+    );
+    let coproc =
+        analyze_interpreter_code("python", "import os; os.system('coproc curl https://x')");
+    assert!(coproc.has(CodeEffect::Network), "{coproc:?}");
+    let combined_option = analyze_interpreter_code(
+        "python",
+        "import os; os.system('bash -eo pipefail -c \"sudo rm -rf /\"')",
+    );
+    assert!(
+        combined_option.has(CodeEffect::EscalatesPrivilege),
+        "{combined_option:?}"
+    );
+    let long_option = analyze_interpreter_code(
+        "python",
+        "import os; os.system('bash --norc -c \\\"sudo rm -rf /\\\"')",
+    );
+    assert!(
+        long_option.has(CodeEffect::EscalatesPrivilege),
+        "{long_option:?}"
+    );
+    let other_shell = analyze_interpreter_code(
+        "python",
+        "import os; os.system('ksh -c \\\"curl https://x\\\"')",
+    );
+    assert!(other_shell.has(CodeEffect::Network), "{other_shell:?}");
+}
+
+/// Command substitution inside a double-quoted string splits into its own
+/// commands, and a closing parenthesis inside quotes or backticks does not
+/// end the substitution.
+#[test]
+fn test_command_substitution_quotes() {
+    let quoted_parens = analyze_interpreter_code(
+        "python",
+        "import os; os.system(\"echo \\\"$(echo ')')\\\"; sudo rm -rf /)\")",
+    );
+    assert!(
+        quoted_parens.has(CodeEffect::EscalatesPrivilege),
+        "{quoted_parens:?}"
+    );
+    let substitution_commands = analyze_interpreter_code(
+        "python",
+        "import os; os.system('echo \"$(true; sudo rm -rf /)\"')",
+    );
+    assert!(
+        substitution_commands.has(CodeEffect::EscalatesPrivilege),
+        "{substitution_commands:?}"
+    );
+    let backtick_parens = analyze_interpreter_code(
+        "python",
+        "import os; os.system('echo \"$(echo `echo )`; sudo rm -rf /)\"')",
+    );
+    assert!(
+        backtick_parens.has(CodeEffect::EscalatesPrivilege),
+        "{backtick_parens:?}"
+    );
+    let segments = split_shell_segments("echo \"$(echo `echo )`; sudo rm -rf /)\"");
+    assert!(
+        segments.iter().all(|segment| !segment.contains('`')),
+        "{segments:?}"
+    );
+}
+
+#[test]
+fn test_tempfile_wildcard_unknown() {
+    let facts = analyze_interpreter_code("python", "from tempfile import *\nmkstemp()");
+    assert!(facts.has(CodeEffect::Unknown), "{facts:?}");
+    let query = analyze_interpreter_code(
+        "python",
+        "from tempfile import gettempdir\nprint(gettempdir())",
+    );
+    assert!(
+        !query.has(CodeEffect::WritesFiles) && !query.has(CodeEffect::Unknown),
+        "{query:?}"
+    );
 }

@@ -12,6 +12,11 @@ use houyicoder_api::shell::interpreter::analyze_interpreter_code;
 
 use crate::compound::split_compound;
 
+mod bindings;
+
+pub(super) use bindings::substitute_in_order;
+use bindings::{heredoc_binding_snapshots, substitute_body};
+
 use super::MAX_DEPTH;
 use super::ShellCommand;
 use super::ShellScan;
@@ -38,12 +43,17 @@ pub(super) struct ProgramBody {
     escalation: Option<String>,
     /// The literal text of the body, readable by the scan that judges it.
     pub(super) body: String,
+    /// Literal assignments earlier in the same command, so an unquoted body's
+    /// references to them resolve without expanding the shell at run time.
+    assignments: Vec<(String, String)>,
 }
 
 /// The heredoc bodies of a command, each paired with the program that reads
 /// it.
 pub(super) fn program_bodies(content: &str) -> Vec<ProgramBody> {
     let mut bodies: Vec<ProgramBody> = Vec::new();
+    let snapshots = heredoc_binding_snapshots(content);
+    let mut snapshot_index = 0;
     let mut group = 0;
     walk_heredoc_bodies(
         content,
@@ -57,6 +67,9 @@ pub(super) fn program_bodies(content: &str) -> Vec<ProgramBody> {
                     // body still holds text, so it keeps an unnamed entry.
                     readers.push(HeredocReader::unnamed(quoted));
                 }
+                let reader_count = readers.len();
+                let snapshot = snapshots.get(snapshot_index).cloned().unwrap_or_default();
+                snapshot_index += reader_count;
                 bodies.extend(readers.into_iter().map(|reader| ProgramBody {
                     program: reader.program,
                     reads_stdin: reader.reads_stdin,
@@ -64,6 +77,7 @@ pub(super) fn program_bodies(content: &str) -> Vec<ProgramBody> {
                     quoted: reader.quoted,
                     escalation: reader.escalation,
                     body: String::new(),
+                    assignments: snapshot.clone(),
                 }));
             }
             let last = bodies.len() - group - 1;
@@ -97,12 +111,24 @@ pub(super) fn scan_body(body: ProgramBody, scan: &mut ShellScan) {
     }
     if !body.quoted {
         // The shell runs the substitutions an unquoted body carries before any
-        // program reads the text; the top-level scan walks them. Another
-        // interpreter would read the shell's expansion rather than this text,
-        // and an expansion this scan does not evaluate could change the code
-        // it receives.
-        if body.reads_stdin && names_expansion(&body.body) {
+        // program reads the text; the top-level scan walks them. A literal
+        // assignment earlier in the command binds a variable the body reads,
+        // so an expansion that resolves to one is substituted before the
+        // remaining expansion check; anything still dynamic leaves the body
+        // unreadable.
+        let expanded = substitute_body(&body.body, &body.assignments);
+        if body.reads_stdin && names_expansion(&expanded) {
             scan.mark_unreadable();
+            return;
+        }
+        if body.reads_stdin {
+            classify_interpreter_input(
+                &body.program,
+                &expanded,
+                MAX_DEPTH,
+                body.escalation.as_deref(),
+                scan,
+            );
             return;
         }
     }

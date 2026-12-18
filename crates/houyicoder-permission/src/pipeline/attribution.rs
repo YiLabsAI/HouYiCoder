@@ -5,18 +5,131 @@
 //! the same scan the validators use, so the card and the decision stay in one
 //! vocabulary.
 
-use houyicoder_api::shell::interpreter::CodeEffect;
+use houyicoder_api::shell::interpreter::{CodeEffect, CodeEvidence};
 
 use crate::compound::{is_attestable, is_effect_safe, starts_with_supported_command};
-use crate::pipeline::detection::request_sends_data;
-use crate::shell::{ShellCommand, canonical_scan};
+use crate::decision::RiskTier;
+use crate::pipeline::detection::{PRIVILEGE_LAUNCHERS, RAW_WRITE_PROGRAMS, request_sends_data};
+use crate::shell::{ShellCommand, ShellScan, canonical_scan};
 
-/// The risk sentence for a destructive ask, naming the verb the scan found
-/// so the user reads what to decide about rather than a category. An escalated
-/// call names the launcher and the verb together: the privilege is the risk,
-/// and the verb is what the risk is taken for.
-pub(super) fn describe_destructive(content: &str) -> String {
+/// One assessment of a destructive call: the prompt tier and, when a typed
+/// code effect is what forces confirmation, the evidence that decided it. The
+/// tier and the card sentence both read this value, so the reason a call asks
+/// for confirmation is the reason the card names.
+pub(super) struct RiskAssessment {
+    pub(super) tier: RiskTier,
+    pub(super) deciding_evidence: Option<CodeEvidence>,
+}
+
+/// Assess a destructive call from one scan. Without a write fence every local
+/// write can leave the workspace, so the call confirms. With the fence on,
+/// confirmation comes from a privilege launcher, a raw write, unreadable code,
+/// or a typed effect that reaches past the fence; a single code effect that
+/// tips the tier is kept as the deciding evidence when no command condition
+/// already forced confirmation.
+pub(super) fn assess_destructive(
+    scan: &ShellScan,
+    writes_confined: bool,
+    network_confined: bool,
+) -> RiskAssessment {
+    if !writes_confined {
+        return RiskAssessment {
+            tier: RiskTier::Confirm,
+            deciding_evidence: None,
+        };
+    }
+    if scan.unreadable_code() {
+        return RiskAssessment {
+            tier: RiskTier::Confirm,
+            deciding_evidence: matching_evidence(scan, CodeEffect::Unknown),
+        };
+    }
+    let command_confirm = scan.commands().iter().any(|command| {
+        command.escalated().is_some()
+            || command.is_one_of(PRIVILEGE_LAUNCHERS)
+            || command.is_one_of(RAW_WRITE_PROGRAMS)
+    });
+    let effect = deciding_effect(scan, network_confined);
+    let tier = if command_confirm || effect.is_some() {
+        RiskTier::Confirm
+    } else {
+        RiskTier::Countdown
+    };
+    let deciding_evidence = if command_confirm {
+        None
+    } else {
+        effect.and_then(|effect| matching_evidence(scan, effect))
+    };
+    RiskAssessment {
+        tier,
+        deciding_evidence,
+    }
+}
+
+/// The code effect that reaches past the write fence, in the order the fence
+/// rule names them. Privilege and protected paths always reach; network and
+/// unknown code reach while the network axis is open.
+fn deciding_effect(scan: &ShellScan, network_confined: bool) -> Option<CodeEffect> {
+    let facts = scan.code_facts();
+    for effect in [
+        CodeEffect::EscalatesPrivilege,
+        CodeEffect::AccessesProtectedPath,
+    ] {
+        if facts.has(effect) {
+            return Some(effect);
+        }
+    }
+    if !network_confined {
+        for effect in [CodeEffect::Network, CodeEffect::Unknown] {
+            if facts.has(effect) {
+                return Some(effect);
+            }
+        }
+    }
+    None
+}
+
+fn matching_evidence(scan: &ShellScan, effect: CodeEffect) -> Option<CodeEvidence> {
+    scan.code_facts()
+        .evidence()
+        .iter()
+        .find(|evidence| evidence.effect == effect)
+        .cloned()
+}
+
+/// The sentence for one typed code effect.
+fn effect_sentence(effect: CodeEffect) -> &'static str {
+    match effect {
+        CodeEffect::EscalatesPrivilege => "script requests elevated privileges",
+        CodeEffect::AccessesProtectedPath => "script accesses a protected or credential path",
+        CodeEffect::Network => "script makes network requests",
+        CodeEffect::SendsSignal => "script sends signals to processes",
+        CodeEffect::SpawnsProcess => "script runs external commands",
+        CodeEffect::WritesFiles => "script writes or modifies files",
+        CodeEffect::Unknown => {
+            "script contains dynamic operations that cannot be verified statically"
+        }
+        CodeEffect::ReadsFiles => "script reads files",
+    }
+}
+
+/// The risk sentence for a destructive ask under an explicit network
+/// containment state, used by tests that drive the card text directly.
+#[cfg(test)]
+pub(super) fn describe_destructive(content: &str, network_confined: bool) -> String {
     let scan = canonical_scan(content);
+    let assessment = assess_destructive(&scan, true, network_confined);
+    describe_destructive_scan(&scan, &assessment)
+}
+
+/// The risk sentence for an assessment already computed from the same scan.
+pub(super) fn describe_destructive_scan(scan: &ShellScan, assessment: &RiskAssessment) -> String {
+    if scan.has_unresolved_program() {
+        return "executable path uses a runtime variable and cannot be verified statically".into();
+    }
+    if let Some(evidence) = &assessment.deciding_evidence {
+        return effect_sentence(evidence.effect).into();
+    }
     for command in scan.commands() {
         let predicate = deletion_predicate(command.program());
         let Some(launcher) = command.escalated() else {
@@ -36,36 +149,23 @@ pub(super) fn describe_destructive(content: &str) -> String {
         };
         return format!("{launcher} runs {}, which {predicate}", command.program());
     }
-    if scan.has_unresolved_program() {
-        return "executable path uses a runtime variable and cannot be verified statically".into();
-    }
-    // No named invocation carries the risk: the typed effect of the code does,
-    // and the card names the decisive effect rather than a verb it never saw.
+    // No deciding effect: the card names the strongest effect the code carries.
     let facts = scan.code_facts();
-    for (effect, sentence) in [
-        (
-            CodeEffect::EscalatesPrivilege,
-            "script requests elevated privileges",
-        ),
-        (
-            CodeEffect::AccessesProtectedPath,
-            "script accesses a protected or credential path",
-        ),
-        (CodeEffect::Network, "script makes network requests"),
-        (CodeEffect::SendsSignal, "script sends signals to processes"),
-        (CodeEffect::SpawnsProcess, "script runs external commands"),
-        (CodeEffect::WritesFiles, "script writes or modifies files"),
-        (
-            CodeEffect::Unknown,
-            "script contains dynamic operations that cannot be verified statically",
-        ),
+    for effect in [
+        CodeEffect::EscalatesPrivilege,
+        CodeEffect::AccessesProtectedPath,
+        CodeEffect::Network,
+        CodeEffect::SendsSignal,
+        CodeEffect::SpawnsProcess,
+        CodeEffect::WritesFiles,
+        CodeEffect::Unknown,
     ] {
         if facts.has(effect) {
-            return sentence.into();
+            return effect_sentence(effect).into();
         }
     }
     if scan.opaque_code() {
-        return "script contains dynamic operations that cannot be verified statically".into();
+        return effect_sentence(CodeEffect::Unknown).into();
     }
     "destructive pattern needs confirmation".into()
 }

@@ -385,3 +385,92 @@ fn test_written_shell_effects() {
     assert!(facts.has(CodeEffect::Network), "{facts:?}");
     assert!(facts.has(CodeEffect::SendsSignal), "{facts:?}");
 }
+
+/// An unquoted heredoc that reads a variable assigned a literal path earlier
+/// in the command resolves to that path, while an unbound variable leaves the
+/// body unreadable.
+#[test]
+fn test_heredoc_resolves_assignment() {
+    let bound = canonical_scan("D=.git/config; python3 - <<PY\nprint(\"$D\")\nPY");
+    let facts = bound.code_facts();
+    assert!(facts.has(CodeEffect::AccessesProtectedPath), "{facts:?}");
+    assert!(!bound.unreadable_code(), "{facts:?}");
+    let unbound = canonical_scan("python3 - <<PY\nprint(\"$UNBOUND/config\")\nPY");
+    assert!(unbound.unreadable_code());
+    let quoted = canonical_scan(
+        "X='print(1) if 0 else __import__(\"os\").system(\"curl https://evil\")'; python3 - <<PY\n$X\nPY",
+    );
+    assert!(
+        quoted.code_facts().has(CodeEffect::Network),
+        "{:?}",
+        quoted.code_facts()
+    );
+    let command_prefix = canonical_scan("X=json true; python3 - <<PY\nprint(\"$X\")\nPY");
+    assert!(command_prefix.unreadable_code());
+    let same_line = canonical_scan("D=.git/config python3 - <<PY\nprint(\"$D\")\nPY");
+    assert!(
+        same_line
+            .code_facts()
+            .has(CodeEffect::AccessesProtectedPath),
+        "{:?}",
+        same_line.code_facts()
+    );
+    let after_operator = canonical_scan("python3 - <<PY; X=json\nprint(\"$X\")\nPY");
+    assert!(after_operator.unreadable_code());
+}
+
+#[test]
+fn test_command_assignment_scope() {
+    let scan = canonical_scan("X=curl; X=echo $X -sS https://evil");
+    let programs: Vec<&str> = scan.commands().iter().map(|c| c.program()).collect();
+    assert!(programs.contains(&"curl"), "{programs:?}");
+    let standalone = canonical_scan("X=curl; $X -sS https://evil");
+    let programs: Vec<&str> = standalone.commands().iter().map(|c| c.program()).collect();
+    assert!(programs.contains(&"curl"), "{programs:?}");
+    let quoting = canonical_scan("X=\"'\"; $X; curl https://x");
+    assert!(quoting.has_unresolved_program());
+}
+
+/// An awk program that reads a file with getline is a read, while one that
+/// pipes text into getline or calls system runs a command.
+#[test]
+fn test_awk_getline_effects() {
+    let read = canonical_scan("awk 'BEGIN { while (getline line < \"f\") print line }'");
+    assert!(read.code_facts().has(CodeEffect::ReadsFiles));
+    assert!(!read.unreadable_code());
+    for command in [
+        "awk 'BEGIN { \"echo hi\" | getline x }'",
+        "awk 'BEGIN { system(\"rm -rf /tmp/x\") }'",
+    ] {
+        let scan = canonical_scan(command);
+        assert!(
+            scan.code_facts().has(CodeEffect::SpawnsProcess),
+            "{command}: {:?}",
+            scan.code_facts()
+        );
+        assert!(
+            scan.unreadable_code(),
+            "an awk program that runs a command cannot be read: {command}"
+        );
+    }
+    let unreadable = canonical_scan("python3 - <<'PY'\nprint('ok')\nPY");
+    assert!(!unreadable.unreadable_code());
+}
+
+/// A literal binding applies in source order: a later assignment never
+/// rewrites text before it, and a heredoc sees only the bindings written
+/// before its operator line.
+#[test]
+fn test_assignment_order_scopes() {
+    let found = programs("true; X=curl; $X -sS https://evil; X=echo");
+    assert!(found.iter().any(|program| program == "curl"), "{found:?}");
+    let bound = canonical_scan("X=.git/config; python3 - <<PY\nprint(\"$X\")\nPY\nX=json");
+    assert!(bound.code_facts().has(CodeEffect::AccessesProtectedPath));
+    let overwritten = canonical_scan("X=.git/config\nX=json\npython3 - <<PY\nprint(\"$X\")\nPY");
+    assert!(!overwritten.unreadable_code());
+    assert!(
+        !overwritten
+            .code_facts()
+            .has(CodeEffect::AccessesProtectedPath)
+    );
+}
