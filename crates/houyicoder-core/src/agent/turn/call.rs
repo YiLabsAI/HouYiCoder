@@ -32,7 +32,7 @@ mod request;
 mod stream_recovery;
 #[cfg(test)]
 mod tests;
-use request::request_output_cap;
+pub(in crate::agent) use request::request_output_cap;
 use stream_recovery::{StreamRecovery, retry_wait, stall_recovery};
 
 /// What the stream select produced on one loop turn, so the recovery a stall

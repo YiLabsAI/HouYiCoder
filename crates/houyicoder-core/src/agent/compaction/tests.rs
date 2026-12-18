@@ -2,4 +2,5 @@
 
 mod compacting_status;
 mod compaction_hook;
+mod shared_prefix;
 mod suppression;

@@ -1,12 +1,14 @@
 //! Tests for this module.
 
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use houyicoder_api::cost_model::{AnthropicCostModel, CostModelProvider};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_session::SessionStore;
 
 use super::*;
+use crate::agent::compaction::LlmSummarizer;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{Runner, ToolRegistry};
 use crate::provider::test_support::FakeProvider;
@@ -61,6 +63,8 @@ fn test_no_shrink_skips() {
             remaining_turns: 10,
             summarizer_input_tokens: 0,
             summarizer_output_tokens: 0,
+            shared_prefix_live: false,
+            instruction_tail_tokens: 0,
         },
         &anthropic(),
     );
@@ -78,6 +82,8 @@ fn test_no_horizon_skips() {
             remaining_turns: 0,
             summarizer_input_tokens: 0,
             summarizer_output_tokens: 0,
+            shared_prefix_live: false,
+            instruction_tail_tokens: 0,
         },
         &anthropic(),
     );
@@ -96,6 +102,8 @@ fn test_economy_compacts_on_savings() {
             remaining_turns: 10,
             summarizer_input_tokens: 30_000,
             summarizer_output_tokens: 2_000,
+            shared_prefix_live: false,
+            instruction_tail_tokens: 0,
         },
         &anthropic(),
     );
@@ -128,6 +136,8 @@ fn test_short_horizon_skips_breakeven() {
             remaining_turns: 5,
             summarizer_input_tokens: 10_000,
             summarizer_output_tokens: 1_000,
+            shared_prefix_live: false,
+            instruction_tail_tokens: 0,
         },
         &anthropic(),
     );
@@ -150,6 +160,8 @@ fn test_clear_at_least_derived() {
             remaining_turns: 10,
             summarizer_input_tokens: 0,
             summarizer_output_tokens: 0,
+            shared_prefix_live: false,
+            instruction_tail_tokens: 0,
         },
         &anthropic(),
     );
@@ -174,6 +186,8 @@ fn test_thin_shrink_below_floor() {
             remaining_turns: 100,
             summarizer_input_tokens: 0,
             summarizer_output_tokens: 0,
+            shared_prefix_live: false,
+            instruction_tail_tokens: 0,
         },
         &anthropic(),
     );
@@ -244,5 +258,76 @@ async fn test_compaction_gate() {
     assert!(
         !runner.compaction_due(330_000, 1_000_000, 10, 10_000, true),
         "a suppressed session does not compact"
+    );
+}
+
+/// A live shared prefix prices the summarizer's input at the cache-read rate
+/// plus the instruction tail at the input rate; a cold cache or fallback
+/// bills the whole input at the input rate.
+#[test]
+fn test_shared_prefix_summary_cost() {
+    let live = CompactionEstimate {
+        old_tokens: 150_000,
+        new_tokens: 30_000,
+        remaining_turns: 10,
+        summarizer_input_tokens: 100_000,
+        summarizer_output_tokens: 1_000,
+        shared_prefix_live: true,
+        instruction_tail_tokens: 100,
+    };
+    let cost = anthropic();
+    let dec = economy_decision(live, &cost);
+    // 100_000 × cache_read 0.1 + 100 × input 1.0 + 1_000 × output 5.0.
+    let expected = 100_000.0 * cost.cache_read + 100.0 * cost.input + 1_000.0 * cost.output;
+    assert!(
+        (dec.summarizer_cost - expected).abs() < 1e-6,
+        "shared live cost: {} vs {expected}",
+        dec.summarizer_cost
+    );
+    let cold = CompactionEstimate {
+        shared_prefix_live: false,
+        ..live
+    };
+    let cold_dec = economy_decision(cold, &cost);
+    let expected_cold = 100_000.0 * cost.input + 1_000.0 * cost.output;
+    assert!(
+        (cold_dec.summarizer_cost - expected_cold).abs() < 1e-6,
+        "cold cost: {} vs {expected_cold}",
+        cold_dec.summarizer_cost
+    );
+}
+
+/// The live shared-prefix price applies only to the provider-backed
+/// summarizer and covers the whole re-read prefix, so a view that is not
+/// worth compacting cold becomes worth it when the cache is live.
+#[tokio::test]
+async fn test_live_price_follows_summarizer() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as u64;
+    let heuristic = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(FakeProvider::text("done")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    heuristic.cached_prefix.seed_turn(now, Some(800));
+    assert!(
+        !heuristic.compaction_due(230_000, 500_000, 10, 10_000, true),
+        "a heuristic summarizer never bills a shared prefix"
+    );
+    let provider = Arc::new(FakeProvider::text("done"));
+    let llm = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        provider.clone(),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    )
+    .with_summarizer(Arc::new(LlmSummarizer::new(provider, "test-model".into())));
+    llm.cached_prefix.seed_turn(now, Some(800));
+    assert!(
+        llm.compaction_due(230_000, 500_000, 10, 10_000, true),
+        "a live shared prefix prices the re-read at the cache rate"
     );
 }

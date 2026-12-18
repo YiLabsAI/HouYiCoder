@@ -28,6 +28,7 @@ pub(crate) mod recap;
 pub(crate) mod retention;
 pub(crate) mod selection;
 pub(crate) mod shell_history;
+mod summary_read;
 pub(crate) mod turn_group;
 
 use std::collections::hash_map::DefaultHasher;
@@ -651,8 +652,12 @@ impl ContextBuilder {
         };
         // Set the per-turn tool-result budget before materialize runs, so the
         // policy gates on a window-proportional token ceiling rather than a
-        // fixed constant. No-op for non-budgeted policies.
-        self.push_turn_budget();
+        // fixed constant. No-op for non-budgeted policies. A read-only
+        // assembly (a measurement or the shared-prefix summary read) must not
+        // rewrite the budget the next turn assembly will use.
+        if mode.mutating {
+            self.push_turn_budget();
+        }
         let assembly_id = if mode.mutating && !mode.continuation {
             self.assembly_seq.fetch_add(1, Ordering::Relaxed) + 1
         } else {

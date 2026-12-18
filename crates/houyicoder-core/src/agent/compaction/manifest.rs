@@ -7,6 +7,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::shared_prefix::SharedSummary;
 use crate::agent::context::Tokenizer;
 use houyicoder_async::PFut;
 use houyicoder_context::{
@@ -210,6 +211,51 @@ pub async fn build_manifest_from(
     summarizer: &dyn Summarizer,
     custom_instructions: Option<&str>,
 ) -> ManifestBuild {
+    let fold = plan_fold(events, prev, policy);
+    build_manifest_with_shared_summary(events, prev, fold, summarizer, custom_instructions, None)
+        .await
+}
+
+/// The disposition plan and folded span for one manifest build, computed once
+/// so the shared-prefix pass and the manifest builder read the same fold
+/// decision instead of planning it twice.
+pub(super) struct FoldPlan {
+    plan: Vec<TurnGroup>,
+    folded: Vec<SessionLogEntry>,
+}
+
+impl FoldPlan {
+    /// Whether the policy folds at least one event, so a summary is needed.
+    pub(super) fn has_folded_events(&self) -> bool {
+        !self.folded.is_empty()
+    }
+}
+
+/// Plan dispositions and turn groups for this log and policy.
+pub(super) fn plan_fold(
+    events: &[SessionLogEntry],
+    prev: Option<&CheckpointManifest>,
+    policy: &CompressPolicy,
+) -> FoldPlan {
+    let tokenizer = Tokenizer::new();
+    let (dispositions, folded) = plan_dispositions(events, prev, policy, &tokenizer);
+    FoldPlan {
+        plan: group_into_turn_groups(events, &dispositions),
+        folded,
+    }
+}
+
+/// Build a manifest with a summary already produced by the shared-prefix
+/// pass, or run the configured summarizer when that pass did not answer or
+/// produced no usable text. Spend from both calls merges into the pass total.
+pub(super) async fn build_manifest_with_shared_summary(
+    events: &[SessionLogEntry],
+    prev: Option<&CheckpointManifest>,
+    fold: FoldPlan,
+    summarizer: &dyn Summarizer,
+    custom_instructions: Option<&str>,
+    shared: Option<SharedSummary>,
+) -> ManifestBuild {
     let session = events.first().map(|e| e.session).unwrap_or_default();
     let last_event = events.last().map(|e| e.id).unwrap_or_default();
     let ts = SystemTime::now()
@@ -217,21 +263,24 @@ pub async fn build_manifest_from(
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let tokenizer = Tokenizer::new();
-    let (dispositions, folded_owned) = plan_dispositions(events, prev, policy, &tokenizer);
+    let FoldPlan {
+        plan,
+        folded: folded_owned,
+    } = fold;
 
-    let plan = group_into_turn_groups(events, &dispositions);
-
-    let mut summary_spend = None;
+    let mut summary_spend = shared.as_ref().and_then(|s| s.spend.clone());
+    let shared_text = shared.and_then(|s| s.text);
     let summary = if folded_owned.is_empty() {
         prev.and_then(|prior| prior.summary.clone())
+    } else if let Some(text) = shared_text {
+        Some(text)
     } else {
         match summarizer
             .summarize(&folded_owned, custom_instructions)
             .await
         {
             Ok(outcome) => {
-                summary_spend = outcome.spend;
+                summary_spend = combine_spend(summary_spend, outcome.spend);
                 Some(outcome.text)
             }
             Err(SummarizeError::Empty) => prev.and_then(|prior| prior.summary.clone()),
@@ -266,6 +315,32 @@ pub async fn build_manifest_from(
             ts,
         },
         summary_spend,
+    }
+}
+
+/// Add the spend of a second summary call to the pass total. Both calls bill
+/// the session, so their usage adds; a model switch between them keeps the
+/// first model as the attribution label and logs the mismatch.
+fn combine_spend(
+    first: Option<SummarizerSpend>,
+    second: Option<SummarizerSpend>,
+) -> Option<SummarizerSpend> {
+    match (first, second) {
+        (None, next) => next,
+        (Some(prior), None) => Some(prior),
+        (Some(prior), Some(next)) => {
+            if prior.model != next.model {
+                tracing::warn!(
+                    shared_model = %prior.model,
+                    fallback_model = %next.model,
+                    "compaction spend spans two models; attributing the pass to the first"
+                );
+            }
+            Some(SummarizerSpend {
+                model: prior.model,
+                usage: prior.usage.saturating_add(&next.usage),
+            })
+        }
     }
 }
 

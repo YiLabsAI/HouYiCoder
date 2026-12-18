@@ -1,7 +1,9 @@
 //! Assembling the request one model call sends.
 
+use houyicoder_context::{CheckpointManifest, SessionLogEntry};
 use houyicoder_protocol::llm::{CompletionRequest, ModelSettings};
 
+use crate::agent::RequestInferenceConfig;
 use crate::agent::Runner;
 use crate::agent::context::AssembledContext;
 use crate::agent::model_window::normalize_model_for_api;
@@ -30,7 +32,7 @@ const ESCALATED_OUTPUT_CAP: u32 = 64_000;
 /// after the input and a safety margin, so the request never exceeds the
 /// window on either side. The small positive floor keeps a window already past
 /// its limit from asking the provider for nothing.
-pub(super) fn request_output_cap(
+pub(in crate::agent) fn request_output_cap(
     resolved: u32,
     window: u32,
     input_tokens: u32,
@@ -61,7 +63,7 @@ impl Runner {
     /// cache declarations. The endpoint's cache convention is resolved here
     /// because the provider holds no resolver, and a model that declares none
     /// keeps the request default.
-    pub(super) fn build_request(
+    pub(in crate::agent) fn build_request(
         &self,
         model: &str,
         assembled: AssembledContext,
@@ -90,6 +92,25 @@ impl Runner {
         self.cache_policy
             .apply(&mut request.cache_breakpoints, &policy);
         request
+    }
+
+    /// Assemble the request prefix for the shared-prefix summary path. It
+    /// reads the same events, prompt, tools, and model window as the turn
+    /// request but never advances or records prefix state.
+    pub(in crate::agent) fn assemble_summary_request(
+        &self,
+        inference: RequestInferenceConfig,
+        events: &[SessionLogEntry],
+        manifest: Option<&CheckpointManifest>,
+    ) -> (RequestInferenceConfig, AssembledContext) {
+        let parts = self.assembly_parts();
+        let assembled = self.context_builder.build_for_summary(
+            events,
+            manifest,
+            Some(self.store.backend()),
+            &parts.input(),
+        );
+        (inference, assembled)
     }
 }
 

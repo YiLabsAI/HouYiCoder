@@ -144,6 +144,11 @@ pub trait RetentionPolicy: Send + Sync {
     /// using record_materialized_bytes.
     fn record_materialized_content(&self, _block_ref: &str, _content: &[u8]) {}
 
+    /// Report the content form a read-only assembly materialized, so a
+    /// budget policy can replay the turn's admission sequence from an empty
+    /// quota without touching the turn's counters. The default ignores it.
+    fn record_read_materialized_content(&self, _block_ref: &str, _content: &[u8]) {}
+
     /// Set the per-turn materialization budget in tokens. The assembler calls
     /// this each turn after measuring the window so a budget policy gates on a
     /// window-proportional ceiling rather than a fixed constant. The default
@@ -166,10 +171,12 @@ pub trait RetentionPolicy: Send + Sync {
 
     /// Charge tokens the assembly commits outside the retention path against
     /// this assembly's quota, so text the request already carries cannot be
-    /// spent twice. The charge replaces the previous one for the same
-    /// assembly, so measuring the same assembly again does not consume the
-    /// quota a second time. The default ignores it.
-    fn charge_assembly_tokens(&self, _assembly_id: u64, _tokens: u32) {}
+    /// spent twice. The scope tells a policy whether the assembly is the
+    /// turn request or a read-only view of it, so a view keeps its own
+    /// counters. The charge replaces the previous one for the same assembly,
+    /// so measuring the same assembly again does not consume the quota a
+    /// second time. The default ignores it.
+    fn charge_assembly_tokens(&self, _scope: AssemblyScope, _tokens: u32) {}
 
     /// The record the assembly reports the forms it carried to, or None for
     /// a policy that keeps no such record. The default reports nothing,
@@ -250,6 +257,11 @@ pub struct BudgetedRetentionPolicy {
     accumulated: AtomicU64,
     charged: AtomicU64,
     assembly: AtomicU64,
+    /// The turn-independent counters a read-only assembly replays against, so
+    /// a measurement or shared-prefix summary read starts from an empty
+    /// quota and leaves the turn's own counters alone.
+    read_accumulated: AtomicU64,
+    read_charged: AtomicU64,
     /// Where the assembler reports the forms it carried, once the host
     /// installs the record. None in tests that only exercise the budget.
     cas_views: Option<Arc<CasViewState>>,
@@ -264,6 +276,8 @@ impl BudgetedRetentionPolicy {
             accumulated: AtomicU64::new(0),
             charged: AtomicU64::new(0),
             assembly: AtomicU64::new(u64::MAX),
+            read_accumulated: AtomicU64::new(0),
+            read_charged: AtomicU64::new(0),
             cas_views: None,
         }
     }
@@ -300,6 +314,33 @@ impl BudgetedRetentionPolicy {
                 Some(held.saturating_sub(tokens))
             });
     }
+
+    /// Start a read-only pass with an empty quota plus the tokens the
+    /// assembly commits outside the retention path. Each read-only assembly
+    /// replays the turn's admission sequence from the same origin, so its
+    /// decisions match the request the turn sent.
+    fn start_read_assembly(&self, charged_tokens: u32) {
+        self.read_accumulated.store(0, Ordering::Relaxed);
+        self.read_charged
+            .store(u64::from(charged_tokens), Ordering::Relaxed);
+    }
+
+    fn release_read_charge(&self, tokens: u64) {
+        if tokens == 0 {
+            return;
+        }
+        let _ = self
+            .read_charged
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
+                Some(held.saturating_sub(tokens))
+            });
+    }
+
+    fn content_tokens(&self, content: &[u8]) -> u64 {
+        str::from_utf8(content)
+            .map(|s| u64::from(self.tokenizer.count(s)))
+            .unwrap_or(content.len() as u64)
+    }
 }
 
 impl RetentionPolicy for BudgetedRetentionPolicy {
@@ -308,8 +349,21 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
         if decision == RetentionDecision::Materialize {
             // The reset is checked here rather than on every call so a turn
             // whose first blocks summarize does not touch the counters until
-            // one wants to materialize.
-            self.start_assembly(ctx.assembly_id);
+            // one wants to materialize. A read-only assembly reads the
+            // separate counters the previous read-only pass left, reset by
+            // the assembly's charge at its start.
+            let (accumulated, charged) = if ctx.mutating {
+                self.start_assembly(ctx.assembly_id);
+                (
+                    self.accumulated.load(Ordering::Relaxed),
+                    self.charged.load(Ordering::Relaxed),
+                )
+            } else {
+                (
+                    self.read_accumulated.load(Ordering::Relaxed),
+                    self.read_charged.load(Ordering::Relaxed),
+                )
+            };
             let budget = self.budget_tokens.load(Ordering::Relaxed) as u64;
             // Pre-check: the stored byte length is a token upper bound, so a
             // block that would push the turn past its budget is demoted before
@@ -320,16 +374,16 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
             // accumulated total alone (the inner policy already bounds single
             // blocks upstream via the isolate and bash caps).
             let replaced = ctx.logged_result_tokens.unwrap_or(0);
-            let estimated = self.accumulated.load(Ordering::Relaxed)
-                + self
-                    .charged
-                    .load(Ordering::Relaxed)
-                    .saturating_sub(replaced)
-                + ctx.stored_bytes.unwrap_or(0);
+            let estimated =
+                accumulated + charged.saturating_sub(replaced) + ctx.stored_bytes.unwrap_or(0);
             if estimated >= budget {
                 return RetentionDecision::Summarize;
             }
-            self.release_charge(replaced);
+            if ctx.mutating {
+                self.release_charge(replaced);
+            } else {
+                self.release_read_charge(replaced);
+            }
         }
         decision
     }
@@ -344,10 +398,13 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
         // accumulator shares the budget's token unit, not a byte proxy. The
         // stored bytes are a UTF-8 JSON serialization; a decode failure falls
         // back to the byte count as a conservative upper bound.
-        let tokens = str::from_utf8(content)
-            .map(|s| u64::from(self.tokenizer.count(s)))
-            .unwrap_or(content.len() as u64);
-        self.accumulated.fetch_add(tokens, Ordering::Relaxed);
+        self.accumulated
+            .fetch_add(self.content_tokens(content), Ordering::Relaxed);
+    }
+
+    fn record_read_materialized_content(&self, _block_ref: &str, content: &[u8]) {
+        self.read_accumulated
+            .fetch_add(self.content_tokens(content), Ordering::Relaxed);
     }
 
     fn set_turn_budget(&self, tokens: u32) {
@@ -362,9 +419,13 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
         self.tokenizer.count(text) as usize
     }
 
-    fn charge_assembly_tokens(&self, assembly_id: u64, tokens: u32) {
-        self.start_assembly(assembly_id);
-        self.charged.store(u64::from(tokens), Ordering::Relaxed);
+    fn charge_assembly_tokens(&self, scope: AssemblyScope, tokens: u32) {
+        if scope.mutating {
+            self.start_assembly(scope.id);
+            self.charged.store(u64::from(tokens), Ordering::Relaxed);
+        } else {
+            self.start_read_assembly(tokens);
+        }
     }
 
     fn cas_views(&self) -> Option<&CasViewState> {
@@ -471,8 +532,17 @@ fn apply_tier(
             match pollster::block_on(backend.block_get(&hash)) {
                 Ok(bytes) => match serde_json::from_slice(&bytes) {
                     Ok(value) => {
-                        policy.record_materialized_bytes(hash_str, bytes.len());
-                        policy.record_materialized_content(hash_str, &bytes);
+                        // A read-only assembly reads the same form without
+                        // reporting it to the held set or the turn's budget;
+                        // the budget policy accounts the read in its own
+                        // read-only counters so the admission sequence
+                        // replays the turn's decisions.
+                        if ctx.mutating {
+                            policy.record_materialized_bytes(hash_str, bytes.len());
+                            policy.record_materialized_content(hash_str, &bytes);
+                        } else {
+                            policy.record_read_materialized_content(hash_str, &bytes);
+                        }
                         // The stored bytes are the JSON the model receives
                         // here, so the figure counts them rather than
                         // serializing the value again.

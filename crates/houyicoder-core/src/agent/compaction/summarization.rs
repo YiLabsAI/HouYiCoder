@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 use std::mem::take;
 
 /// Structured instructions emphasizing the information needed to resume work.
-const SUMMARIZER_INSTRUCTION: &str = "You are a helpful AI assistant tasked with \
+pub(super) const SUMMARIZER_INSTRUCTION: &str = "You are a helpful AI assistant tasked with \
 summarizing the conversation below. Respond with plain text ONLY — do NOT call any \
 tools and do NOT emit any tool-call or XML/DSML markup. Produce a plain-text summary \
 with these sections, each a labeled paragraph (skip a section if it is empty):\n\
@@ -38,6 +38,27 @@ the last result, and what was about to happen next.\n\
 3. Pending: outstanding tasks, unanswered questions, and next steps the user expects.\n\
 4. Key files and decisions: files read, changed, or written (concrete paths) and the \
 important decisions or constraints established. Use paths and values, not prose.";
+
+/// The trailing instruction the shared-prefix summary path appends to the
+/// assembled conversation. It names the kept tail so the model folds only
+/// the older history, and pins plain text so the reply never opens a tool
+/// loop on the shared tool list.
+pub(super) fn shared_summary_instruction(
+    custom_instructions: Option<&str>,
+    tail_turns: usize,
+) -> String {
+    let mut text = format!(
+        "The conversation so far is above. The most recent {tail_turns} assistant turns \
+         will be kept verbatim after this summary; summarize only the older history \
+         before them. Respond with plain text ONLY — do NOT call any tools and do NOT \
+         emit any tool-call or XML/DSML markup.\n\n{SUMMARIZER_INSTRUCTION}"
+    );
+    if let Some(extra) = custom_instructions.filter(|extra| !extra.trim().is_empty()) {
+        text.push_str("\n\n");
+        text.push_str(extra);
+    }
+    text
+}
 
 /// Default per-batch token budget for the LLM summarizer. The folded span is
 /// split into batches so each fits well under the context window, preventing
@@ -242,7 +263,7 @@ impl LlmSummarizer {
 }
 
 /// Extract the first text output from a completion response.
-fn extract_text(resp: &CompletionResponse) -> Option<String> {
+pub(super) fn extract_text(resp: &CompletionResponse) -> Option<String> {
     resp.output.iter().find_map(|item| match item {
         OutputItem::Text { text } => Some(text.clone()),
         _ => None,
@@ -251,7 +272,7 @@ fn extract_text(resp: &CompletionResponse) -> Option<String> {
 
 /// Detect leaked tool-call markup emitted instead of prose when a model treats
 /// a conversation batch as an open tool-use loop.
-fn contains_tool_markup(text: &str) -> bool {
+pub(super) fn contains_tool_markup(text: &str) -> bool {
     text.contains("<｜DSML｜")
         || text.contains("<|DSML|")
         || text.contains("<tool_call>")

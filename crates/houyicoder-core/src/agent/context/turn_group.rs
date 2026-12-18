@@ -306,7 +306,7 @@ pub(crate) fn assemble_model_input_cached(
 ) -> Vec<InputItem> {
     #[cfg(debug_assertions)]
     let mut seen_call_ids: HashSet<String> = HashSet::new();
-    let plan = charged_shell_plan(events, policy, scope.id);
+    let plan = charged_shell_plan(events, policy, scope);
     let index = RetentionIndex::new(events);
     let walk = RetentionWalk {
         backend,
@@ -487,13 +487,13 @@ fn fold_arguments(
 fn charged_shell_plan(
     events: &[SessionLogEntry],
     policy: &dyn RetentionPolicy,
-    assembly_id: u64,
+    scope: AssemblyScope,
 ) -> ShellHistoryPlan {
     let budget = policy.shell_history_budget();
     let plan = plan_shell_history(events, budget, &|text| policy.count_tokens(text));
-    policy.charge_assembly_tokens(assembly_id, plan.charged_tokens);
+    policy.charge_assembly_tokens(scope, plan.charged_tokens);
     tracing::debug!(
-        assembly = assembly_id,
+        assembly = scope.id,
         charged = plan.charged_tokens,
         budget,
         kept = plan.kept_count(),

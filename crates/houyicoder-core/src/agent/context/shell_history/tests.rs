@@ -217,7 +217,13 @@ fn test_kept_command_materializes() {
         .charged_result_tokens(&call_id)
         .expect("the plan reports the logged term of a kept command");
     assert!(logged > 0, "the logged marker costs something");
-    policy.charge_assembly_tokens(1, plan.charged_tokens);
+    policy.charge_assembly_tokens(
+        AssemblyScope {
+            id: 1,
+            mutating: true,
+        },
+        plan.charged_tokens,
+    );
     // A stored size admitted only because the logged term steps aside: with
     // both terms spent the pre-check would demote the block.
     let admitted = u64::from(TEST_BUDGET) - charge + logged - 1;
@@ -273,7 +279,13 @@ fn test_kept_command_demotes() {
     let logged = plan
         .charged_result_tokens(&call_id)
         .expect("the plan reports the logged term of a kept command");
-    policy.charge_assembly_tokens(1, plan.charged_tokens);
+    policy.charge_assembly_tokens(
+        AssemblyScope {
+            id: 1,
+            mutating: true,
+        },
+        plan.charged_tokens,
+    );
     let ctx = RetentionContext {
         age_in_turns: 0,
         is_superseded: false,

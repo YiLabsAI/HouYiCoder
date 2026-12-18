@@ -11,6 +11,7 @@ pub(crate) mod manifest;
 mod recording;
 
 pub(crate) use recording::pre_flight_threshold;
+mod shared_prefix;
 mod summarization;
 
 pub use recording::RecordedCompaction;
@@ -30,7 +31,8 @@ use crate::agent::hook::{
     CompactTrigger, HookContext, HookEvent, HookPayload, HookVerdict, combine_verdicts,
 };
 use crate::agent::manifest::{
-    CompressPolicy, ManifestBuild, SummarizerSpend, build_manifest_from, estimate_transcript_tokens,
+    CompressPolicy, ManifestBuild, SummarizerSpend, build_manifest_with_shared_summary,
+    estimate_transcript_tokens, plan_fold,
 };
 use crate::agent::selection;
 use crate::agent::{RunError, Runner};
@@ -286,30 +288,18 @@ impl Runner {
 
         let compaction_started = Instant::now();
         let _compacting = self.announce_compacting(pre_compact_tokens);
-        // Hooks may steer summarization but cannot block overflow recovery.
-        let custom_instructions = self
-            .fire_pre_compact(session, trigger, events.len(), pre_compact_tokens as usize)
-            .await;
-
-        let policy = CompressPolicy::default();
-        let mut build = pin!(build_manifest_from(
-            &events,
-            current.manifest.as_ref(),
-            &policy,
-            self.summarizer.as_ref(),
-            custom_instructions.as_deref(),
-        ));
-        let mut beat = interval(Duration::from_secs(60));
-        beat.tick().await;
         let ManifestBuild {
             mut manifest,
             summary_spend,
-        } = loop {
-            select! {
-                out = &mut build => break out,
-                _ = beat.tick() => self.heartbeat(LivenessPhase::Compacting),
-            }
-        };
+        } = self
+            .build_compaction_manifest(
+                session,
+                &events,
+                current.manifest.as_ref(),
+                trigger,
+                pre_compact_tokens,
+            )
+            .await;
         let folded_count = folded_event_count(&manifest);
         let recall_rate = self.take_recall_rate(folded_count);
         let conflict_rate = self.merge_backbone_summary(&events, &mut manifest);
@@ -382,9 +372,70 @@ impl Runner {
         })
     }
 
+    /// Fire PreCompact hooks, try the shared-prefix summary, and build the
+    /// manifest while keeping the compaction heartbeat alive.
+    async fn build_compaction_manifest(
+        &self,
+        session: SessionId,
+        events: &[SessionLogEntry],
+        manifest: Option<&CheckpointManifest>,
+        trigger: CompactTrigger,
+        pre_compact_tokens: u64,
+    ) -> ManifestBuild {
+        // Hooks may steer summarization but cannot block overflow recovery.
+        let custom_instructions = self
+            .fire_pre_compact(session, trigger, events.len(), pre_compact_tokens as usize)
+            .await;
+        let policy = CompressPolicy::default();
+        let build = async {
+            let fold = plan_fold(events, manifest, &policy);
+            let shared = if fold.has_folded_events() {
+                self.shared_summary(events, manifest, &policy, custom_instructions.as_deref())
+                    .await
+            } else {
+                None
+            };
+            build_manifest_with_shared_summary(
+                events,
+                manifest,
+                fold,
+                self.summarizer.as_ref(),
+                custom_instructions.as_deref(),
+                shared,
+            )
+            .await
+        };
+        let mut build = pin!(build);
+        let mut beat = interval(Duration::from_secs(60));
+        beat.tick().await;
+        loop {
+            select! {
+                out = &mut build => return out,
+                _ = beat.tick() => self.heartbeat(LivenessPhase::Compacting),
+            }
+        }
+    }
+
     fn take_recall_rate(&self, folded_count: usize) -> Option<f64> {
         let recalls = self.recall_meter.swap(0, Ordering::Relaxed);
         (folded_count > 0 && recalls > 0).then(|| recalls as f64 / folded_count as f64)
+    }
+
+    /// Run the preferred shared-prefix summary call when older history folds.
+    async fn shared_summary(
+        &self,
+        events: &[SessionLogEntry],
+        manifest: Option<&CheckpointManifest>,
+        policy: &CompressPolicy,
+        custom_instructions: Option<&str>,
+    ) -> Option<shared_prefix::SharedSummary> {
+        let selected = match manifest {
+            Some(manifest) => {
+                selection::apply_manifest(events, manifest, Some(self.store.backend()))
+            }
+            None => events.to_vec(),
+        };
+        shared_prefix::summarize(self, &selected, custom_instructions, policy.tail_turns).await
     }
 }
 

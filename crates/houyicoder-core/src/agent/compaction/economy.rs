@@ -17,6 +17,7 @@ use houyicoder_api::cost_model::ProviderCost;
 
 use crate::agent::Runner;
 use crate::agent::compaction::CompactionSuppression;
+use crate::agent::compaction::shared_prefix;
 
 /// The projected size of the assembled context AFTER a compaction (the
 /// verbatim tail + the summary). The economy decision runs BEFORE the
@@ -24,6 +25,7 @@ use crate::agent::compaction::CompactionSuppression;
 /// the gate is conservative, and an over-estimate of new under-counts
 /// savings (leans toward not compacting, which is safe).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct CompactionEstimate {
     /// The current input-token count (pre-compact).
     pub old_tokens: u64,
@@ -38,6 +40,12 @@ pub struct CompactionEstimate {
     pub summarizer_input_tokens: u64,
     /// The summarizer's output-token cost (the summary text length).
     pub summarizer_output_tokens: u64,
+    /// Whether the summary call reuses a live cached prefix, pricing the
+    /// summarizer input at the cache-read rate instead of the input rate.
+    pub shared_prefix_live: bool,
+    /// Fixed token estimate of the instruction tail appended to the shared
+    /// prefix, priced at the full input rate.
+    pub instruction_tail_tokens: u64,
 }
 
 /// The economy decision: whether a compaction is economically worthwhile,
@@ -137,6 +145,8 @@ pub fn estimate_compaction(
         remaining_turns: remaining_turns.min(ECONOMY_HORIZON_CAP),
         summarizer_input_tokens: folded as u64,
         summarizer_output_tokens: (folded / 10) as u64,
+        shared_prefix_live: false,
+        instruction_tail_tokens: 0,
     }
 }
 
@@ -222,11 +232,21 @@ pub fn economy_decision(estimate: CompactionEstimate, cost: &ProviderCost) -> Ec
     }
 }
 
-/// The summarizer's cost: the LLM call to produce the summary re-bills the
-/// folded span at the input rate + the summary text at the output rate.
+/// The summarizer's cost: with a briefed summary the shared cached prefix
+/// reads at the cache-read rate and only the appended instruction tail bills
+/// at the input rate; a cold cache or a batched fallback bills the whole
+/// folded span at the input rate, plus the summary text at the output rate.
+/// A live estimate assumes the shared call succeeds; a fallback after a
+/// failed shared call bills the folded span again at input, which this gate
+/// does not model.
 fn summarizer_cost(estimate: CompactionEstimate, cost: &ProviderCost) -> f64 {
-    (estimate.summarizer_input_tokens as f64) * cost.input
-        + (estimate.summarizer_output_tokens as f64) * cost.output
+    let input_cost = if estimate.shared_prefix_live {
+        (estimate.summarizer_input_tokens as f64) * cost.cache_read
+            + (estimate.instruction_tail_tokens as f64) * cost.input
+    } else {
+        (estimate.summarizer_input_tokens as f64) * cost.input
+    };
+    input_cost + (estimate.summarizer_output_tokens as f64) * cost.output
 }
 
 impl Runner {
@@ -254,11 +274,19 @@ impl Runner {
         if !soft_allowed || conservative_input_tokens <= economy_threshold(window) {
             return false;
         }
-        let estimate = estimate_compaction(
+        let mut estimate = estimate_compaction(
             conservative_input_tokens,
             u64::from(remaining_turns),
             static_overhead_tokens,
         );
+        let live = self.cached_prefix.cache_live() && self.summarizer_is_llm();
+        estimate.shared_prefix_live = live;
+        estimate.instruction_tail_tokens = shared_prefix::instruction_tail_tokens();
+        if live {
+            // The shared call re-reads the whole assembled prefix from the
+            // cache, not only the span the summary folds.
+            estimate.summarizer_input_tokens = estimate.old_tokens;
+        }
         economy_decision(estimate, &self.cost_model.cost()).compact
     }
 }

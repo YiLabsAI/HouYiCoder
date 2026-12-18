@@ -107,6 +107,26 @@ impl Runner {
         }
     }
 
+    /// Frozen per-request view of the inference config with resolved
+    /// capabilities, read without the request-boundary side effects. A model
+    /// switch invalidates cache state when the next real request snapshots, so
+    /// a reader outside the turn loop (the shared-prefix summary pass) peeks
+    /// instead of applying that switch ahead of the request. Because the
+    /// switch stays unapplied, cache-liveness state still reflects the prior
+    /// model until the next real request; a summary priced from it after a
+    /// model pick may overstate a cache hit.
+    pub(crate) fn peek_inference(&self) -> RequestInferenceConfig {
+        let cfg = self.inference.read().map(|c| c.clone()).unwrap_or_default();
+        let capabilities = self.resolve_request_capabilities(&cfg.model);
+        RequestInferenceConfig {
+            model: cfg.model,
+            effort: cfg.effort,
+            speed: cfg.speed,
+            context_window: capabilities.context_window,
+            max_output_tokens: capabilities.max_output_tokens,
+        }
+    }
+
     /// Apply a model pick atomically: choice, model, effort and speed land
     /// together under one write. Change detection is not done here — the
     /// next request boundary (snapshot_inference) compares against the id
