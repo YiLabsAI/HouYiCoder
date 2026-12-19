@@ -1,11 +1,14 @@
 //! Tests for what the trajectory pane says: the spans, counts, and units a
 //! rendered line states.
 
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+
 use super::super::list;
 use super::super::*;
 use super::fixtures::turn;
 use super::fixtures::{detail_of, lines_text, record_of, view_of};
 use crate::composition::app;
+use std::slice::from_ref;
 use unicode_width::UnicodeWidthStr;
 
 /// The session total reads as a duration: twelve days of wall time is a span,
@@ -384,4 +387,93 @@ fn test_record_read_shows_status() {
     assert!(render(&detail, RecordBodyRead::Pending).contains("reading this turn"));
     detail.state = TrajectoryDetailState::Failed;
     assert!(render(&detail, RecordBodyRead::Unavailable).contains("could not read this turn"));
+}
+
+/// A clean turn row ends with its duration and carries no checkmark; a failed
+/// turn keeps its explicit failure marker at the tail.
+#[test]
+fn test_turn_row_tails() {
+    let mut clean = turn(1, "done");
+    clean.duration_ms = 100;
+    clean.success = true;
+    let mut failed = turn(2, "failed");
+    failed.duration_ms = 100;
+    failed.success = false;
+    let view = view_of(vec![clean, failed]);
+    let (_, body, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 10),
+    );
+    let rows: Vec<String> = body.iter().map(|l| lines_text(from_ref(l))).collect();
+    let set = detect_glyph_set();
+    assert!(
+        !rows[0].trim_end().ends_with(set.gate_open()),
+        "a clean turn carries no checkmark: {:?}",
+        rows[0]
+    );
+    assert!(
+        rows[0].trim_end().ends_with("100ms"),
+        "the clean row ends at its duration: {:?}",
+        rows[0]
+    );
+    assert!(
+        rows[1].trim_end().ends_with(set.gate_blocked()),
+        "a failed turn keeps its failure marker: {:?}",
+        rows[1]
+    );
+}
+
+/// The level-two header names every non-Ok outcome in plain English and draws
+/// no symbol at all, so status stays readable without colour.
+#[test]
+fn test_detail_status_labels() {
+    let cases = [
+        (RecordOutcome::Ok, None),
+        (RecordOutcome::Failed, Some("failed")),
+        (RecordOutcome::Blocked, Some("blocked")),
+        (RecordOutcome::Refused, Some("refused")),
+        (RecordOutcome::Stopped, Some("stopped")),
+        (RecordOutcome::Pending, Some("pending")),
+        (RecordOutcome::Unknown, Some("unknown")),
+    ];
+    let set = detect_glyph_set();
+    for (outcome, expected) in cases {
+        let mut record = record_of(TrajectoryRecordKind::Tool, Some("out"));
+        record.outcome = outcome;
+        record.duration_ms = 10;
+        record.duration_measured = true;
+        record.summary = "command output".into();
+        let detail = detail_of(record);
+        let (header, _, _, _) = record_detail::draw_event_detail(
+            &turn(1, "ask"),
+            &detail,
+            0,
+            Rect::new(0, 0, 130, 20),
+            0,
+        );
+        let text = lines_text(&header);
+        let first = text.lines().next().unwrap_or("");
+        assert!(
+            !first.contains(set.gate_open())
+                && !first.contains(set.gate_blocked())
+                && !first.contains(set.warning_marker()),
+            "{outcome:?} draws no outcome symbol: {first}"
+        );
+        match expected {
+            Some(label) => assert!(
+                first.contains(&format!(" {label} ")),
+                "{outcome:?} states {label}: {first}"
+            ),
+            None => assert!(
+                [
+                    "failed", "blocked", "refused", "stopped", "pending", "unknown"
+                ]
+                .iter()
+                .all(|label| !first.contains(label)),
+                "a clean header carries no status word: {first}"
+            ),
+        }
+    }
 }

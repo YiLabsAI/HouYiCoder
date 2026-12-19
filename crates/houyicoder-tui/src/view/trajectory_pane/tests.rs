@@ -1000,15 +1000,17 @@ fn test_timing_and_cache_render() {
     assert!(body_text.contains("50.0% cached"));
 }
 
-/// Every outcome has its own glyph and colour, so a pending record never looks
-/// finished and a failure never looks clean.
+/// Every non-Ok outcome names itself in plain English while a clean record
+/// stays unlabeled, so status reads without colour or a trailing glyph.
 #[test]
-fn test_outcome_glyphs() {
-    let set = detect_glyph_set();
-    assert_eq!(RecordOutcome::Ok.glyph(), set.gate_open());
-    assert_eq!(RecordOutcome::Failed.glyph(), set.gate_blocked());
-    assert_eq!(RecordOutcome::Pending.glyph(), "-");
-    assert_eq!(RecordOutcome::Unknown.glyph(), "?");
+fn test_outcome_labels() {
+    assert_eq!(RecordOutcome::Ok.status_label(), None);
+    assert_eq!(RecordOutcome::Failed.status_label(), Some("failed"));
+    assert_eq!(RecordOutcome::Blocked.status_label(), Some("blocked"));
+    assert_eq!(RecordOutcome::Refused.status_label(), Some("refused"));
+    assert_eq!(RecordOutcome::Stopped.status_label(), Some("stopped"));
+    assert_eq!(RecordOutcome::Pending.status_label(), Some("pending"));
+    assert_eq!(RecordOutcome::Unknown.status_label(), Some("unknown"));
 }
 
 /// Every record kind has a stable label for the L1 kind column.

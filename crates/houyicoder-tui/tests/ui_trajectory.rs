@@ -797,16 +797,16 @@ fn test_trajectory_switch_visible_narrow() {
         s.screen().contents()
     );
     // The tail of the row is what a column added on the left can push off the
-    // edge, so the outcome and the counts are asserted on the same line as the
-    // model cell.
+    // edge, so the duration and the counts are asserted on the same line as the
+    // switch cell, and a clean turn carries no trailing checkmark.
     let screen = s.screen().contents();
     let row = screen
         .lines()
-        .find(|line| line.contains("+1") && line.contains(detect_glyph_set().gate_open()))
+        .find(|line| line.contains("+1") && line.contains("1 call"))
         .unwrap_or_else(|| panic!("no turn row with the model cell:\n{screen}"));
     assert!(
-        row.contains("1 call"),
-        "the row keeps its counts at 130 columns: {row:?}"
+        !row.trim_end().ends_with(detect_glyph_set().gate_open()),
+        "a clean turn carries no trailing checkmark: {row:?}"
     );
     assert!(
         !screen.contains('┃'),
@@ -837,18 +837,19 @@ fn test_trajectory_switch_visible_narrow() {
         !detail.contains('┃'),
         "an instant draws no vertical rule:\n{detail}"
     );
-    // A row's tail is what a narrow pane drops, so the model row must still end
-    // with its outcome on the real screen, not only in the accumulated output.
+    // A clean timeline row carries no trailing outcome symbol, so the model
+    // row's tail is its timing line on the real screen, not only in the
+    // accumulated output.
     let detail_screen = s.screen().contents();
     let model_row = detail_screen
         .lines()
         .find(|line| line.contains("model 1") && line.contains("TTFT"))
         .unwrap_or_else(|| panic!("no model row on the level 1 screen:\n{detail_screen}"));
     assert!(
-        model_row
+        !model_row
             .trim_end()
             .ends_with(detect_glyph_set().gate_open()),
-        "the model row keeps its outcome at 130 columns: {model_row:?}"
+        "the model row carries no outcome checkmark at 130 columns: {model_row:?}"
     );
     // The third level is where the raw identity is checked: the row above
     // shortens nothing, and the switch names the model it came from.
@@ -1005,12 +1006,17 @@ fn test_trajectory_drills_subagent() {
 }
 
 /// The trajectory markers follow the glyph grade the child runs under: an
-/// explicit safe terminal sees the ASCII cursor and key names and a rich one
-/// sees the symbol set, whatever the host terminal reports.
+/// explicit safe terminal sees the ASCII cursor and key names while console
+/// and rich see the symbol set, whatever the host terminal reports. No grade
+/// draws a checkmark on a clean turn or record.
 #[test]
 #[ignore]
 fn test_trajectory_glyph_grades() {
-    for (grade, cursor, up_down) in [("safe", "> ", "Up/Down"), ("rich", "▸ ", "↑↓")] {
+    for (grade, cursor, up_down, clean_mark) in [
+        ("safe", "> ", "Up/Down", "+"),
+        ("console", "▸ ", "↑↓", "+"),
+        ("rich", "▸ ", "↑↓", "✓"),
+    ] {
         let sessions_dir = fresh_temp_dir(&format!("sessions-traj-{grade}"));
         let sid = "2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b";
         let events = journey_events(&journey_reply());
@@ -1037,6 +1043,15 @@ fn test_trajectory_glyph_grades() {
             s.wait_for(&newest, RENDER_TIMEOUT),
             "the {grade} grade marks the newest turn:\n{}",
             s.screen().contents()
+        );
+        let screen = s.screen().contents();
+        let newest_row = screen
+            .lines()
+            .find(|line| line.contains(&newest))
+            .unwrap_or_else(|| panic!("the {grade} grade row is on screen:\n{screen}"));
+        assert!(
+            !newest_row.trim_end().ends_with(clean_mark),
+            "the {grade} grade draws no checkmark on a clean turn: {newest_row:?}"
         );
         s.send_key(&Key::Up);
         let middle = format!("{cursor}T2");
@@ -1074,6 +1089,13 @@ fn test_trajectory_glyph_grades() {
             s.wait_for_screen(&body_footer, RENDER_TIMEOUT),
             "the {grade} grade names the body keys:\n{}",
             s.screen().contents()
+        );
+        let body_screen = s.screen().contents();
+        assert!(
+            !body_screen
+                .lines()
+                .any(|line| line.trim_end().ends_with(clean_mark)),
+            "the {grade} grade draws no checkmark on a clean record:\n{body_screen}"
         );
         drop(s);
     }

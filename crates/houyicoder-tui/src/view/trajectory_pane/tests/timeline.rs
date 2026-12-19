@@ -101,9 +101,9 @@ fn test_timeline_name_aligns() {
     );
 }
 
-/// A narrow terminal gives up the summary before the duration and the outcome:
-/// every row still fits the width it is drawn in, and a measured suffix keeps
-/// its own columns where there is room for them.
+/// A narrow terminal gives up the summary before the duration: every row still
+/// fits the width it is drawn in, a clean row carries no outcome symbol, and a
+/// measured suffix keeps its own columns where there is room for them.
 #[test]
 fn test_timeline_fits_narrow() {
     let mut model = record_of(TrajectoryRecordKind::Model, None);
@@ -141,9 +141,15 @@ fn test_timeline_fits_narrow() {
                 drawn <= width as usize,
                 "width {width} drew {drawn}: {text:?}"
             );
+            let set = detect_glyph_set();
             assert!(
-                text.contains(detect_glyph_set().gate_open()),
-                "the outcome survives: {text:?}"
+                !text.trim_end().ends_with(set.gate_open())
+                    && !text.trim_end().ends_with(set.gate_blocked()),
+                "a clean row carries no outcome symbol: {text:?}"
+            );
+            assert!(
+                text.contains("10ms"),
+                "the duration keeps its room at {width}: {text:?}"
             );
             // The summary floor leaves twenty columns at 80, so the measured
             // split that needs more gives way there to the wider bar.
@@ -158,7 +164,7 @@ fn test_timeline_fits_narrow() {
 }
 
 /// A terminal too narrow for a time axis gets the row without one: the kind,
-/// the name, the duration, and the outcome are what a row is read for, and none
+/// the name, the duration, and the summary are what a row is read for, and none
 /// of them may be cut off the end.
 #[test]
 fn test_timeline_compact_narrow() {
@@ -188,9 +194,11 @@ fn test_timeline_compact_narrow() {
                 "the duration stays where there is room for it, {width} columns: {row}"
             );
         }
+        let set = detect_glyph_set();
         assert!(
-            row.contains(detect_glyph_set().gate_open()),
-            "and so does the outcome: {row}"
+            !row.trim_end().ends_with(set.gate_open())
+                && !row.trim_end().ends_with(set.gate_blocked()),
+            "a clean row carries no outcome symbol: {row}"
         );
         for line in body.iter() {
             assert!(
@@ -224,10 +232,11 @@ fn test_timeline_compact_narrow() {
     );
 }
 
-/// A compact row keeps the selection glyph and the outcome it carries, and a
-/// wide glyph in a name does not push the duration off the row.
+/// A compact row keeps the selection cursor and the explicit status word when
+/// its summary is cut, and a wide glyph in a name does not push the duration
+/// off the row.
 #[test]
-fn test_compact_row_keeps_marks() {
+fn test_compact_row_keeps_status() {
     let mut record = record_of(TrajectoryRecordKind::Tool, Some("测试工具"));
     record.summary = "运行测试".into();
     record.outcome = RecordOutcome::Failed;
@@ -252,16 +261,59 @@ fn test_compact_row_keeps_marks() {
         let marked: Vec<&String> = rows.iter().filter(|row| row.starts_with(cursor)).collect();
         assert_eq!(marked.len(), 1, "one row carries the cursor: {rows:?}");
         assert!(
-            marked[0].contains(detect_glyph_set().gate_blocked()),
+            marked[0].contains("[failed]"),
             "and it is the row the cursor is on: {rows:?}"
         );
         assert!(
-            rows.iter()
-                .all(|row| row.contains(detect_glyph_set().gate_blocked()) && row.contains("1.0s")),
-            "every row keeps its outcome and duration: {rows:?}"
+            rows.iter().all(|row| {
+                row.contains("[failed]")
+                    && row.contains("1.0s")
+                    && !row.trim_end().ends_with(detect_glyph_set().gate_blocked())
+            }),
+            "every row keeps its status word and duration: {rows:?}"
         );
         for line in body.iter() {
             assert!(line.width() <= 30, "the row fits: {rows:?}");
+        }
+    }
+}
+
+/// A compact row keeps the non-Ok status word whenever the row budget can hold
+/// it, even with a long tool name that used to squeeze the tag out.
+#[test]
+fn test_compact_status_survives_narrow() {
+    let outcomes = [
+        (RecordOutcome::Failed, "[failed]"),
+        (RecordOutcome::Blocked, "[blocked]"),
+        (RecordOutcome::Refused, "[refused]"),
+        (RecordOutcome::Stopped, "[stopped]"),
+        (RecordOutcome::Pending, "[pending]"),
+        (RecordOutcome::Unknown, "[unknown]"),
+    ];
+    for (outcome, tag) in outcomes {
+        let mut record = record_of(TrajectoryRecordKind::Tool, Some("memory_read"));
+        record.summary = "command output".into();
+        record.outcome = outcome;
+        record.duration_ms = 3_200;
+        let detail = detail_of_all(vec![record]);
+        for width in 19usize..=31 {
+            let app = app();
+            let (_, body, _, _) = detail::draw_turn_detail(
+                &turn(1, "ask"),
+                &detail,
+                0,
+                Rect::new(0, 0, width as u16, 20),
+                &app,
+            );
+            let row = lines_text(&body);
+            let need = 2 + UnicodeWidthStr::width(format!("{tag} ").as_str()) + 5;
+            if width >= need {
+                assert!(row.contains(tag), "width {width}: {tag} survives: {row}");
+            }
+            assert!(
+                body.iter().all(|line| line.width() <= width),
+                "width {width} fits: {row}"
+            );
         }
     }
 }
@@ -832,7 +884,7 @@ fn test_blocked_rows_match_label() {
     let row_span = |row: &str| {
         body.iter()
             .flat_map(|l| l.spans.iter())
-            .find(|s| s.content.trim() == row)
+            .find(|s| s.content.trim().ends_with(row))
             .map(|s| s.style.fg)
     };
     assert_eq!(
@@ -855,9 +907,18 @@ fn test_blocked_rows_match_label() {
         Some(Some(Color::White)),
         "cut off stays plain"
     );
-    let set = detect_glyph_set();
-    assert_eq!(RecordOutcome::Blocked.glyph(), set.warning_marker());
-    assert_eq!(RecordOutcome::Stopped.glyph(), "-");
+    let text = lines_text(&body);
+    for label in [
+        "[blocked] · row 5",
+        "[refused] · row 10",
+        "[stopped] · row 12",
+        "[failed] · row 20",
+    ] {
+        assert!(
+            text.contains(label),
+            "the row states {label} without relying on colour: {text}"
+        );
+    }
 
     let narrow =
         filter::filter_status_line(&detail.records, &facts, RecordFilter::Blocked, 0, 2, 20);
@@ -865,9 +926,9 @@ fn test_blocked_rows_match_label() {
 }
 
 /// At every common terminal width the bar keeps the larger share of the row
-/// through 200 columns, every row fits its width, the trailing outcome
-/// survives, and a 104s call draws far longer than a 1.1s call on the same
-/// 778s axis.
+/// through 200 columns, every row fits its width, the failed row states its
+/// status word while a clean row carries no symbol, and a 104s call draws far
+/// longer than a 1.1s call on the same 778s axis.
 #[test]
 fn test_timeline_wide_columns() {
     let mut long = record_of(TrajectoryRecordKind::Model, None);
@@ -909,19 +970,28 @@ fn test_timeline_wide_columns() {
             detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, width, 30), &app);
         assert_eq!(body.len(), 2, "width {width}: both records render");
         let row_texts: Vec<String> = body.iter().map(|l| lines_text(from_ref(l))).collect();
-        for (row, glyph) in [
-            (&row_texts[0], glyphs.gate_blocked()),
-            (&row_texts[1], glyphs.gate_open()),
-        ] {
+        for (row, failed) in [(&row_texts[0], true), (&row_texts[1], false)] {
             let drawn = UnicodeWidthStr::width(row.as_str());
             assert!(
                 drawn <= width as usize,
                 "width {width} drew {drawn}: {row:?}"
             );
-            assert!(
-                row.trim_end().ends_with(glyph),
-                "width {width}: the trailing outcome survives: {row:?}"
-            );
+            let tail = row.trim_end();
+            if failed {
+                assert!(
+                    row.contains("[failed]"),
+                    "width {width}: the failed status word survives: {row:?}"
+                );
+                assert!(
+                    !tail.ends_with(glyphs.gate_blocked()),
+                    "width {width}: the failed row drops the trailing symbol: {row:?}"
+                );
+            } else {
+                assert!(
+                    !tail.ends_with(glyphs.gate_open()) && !tail.ends_with(glyphs.gate_blocked()),
+                    "width {width}: a clean row carries no trailing symbol: {row:?}"
+                );
+            }
         }
         let long_cells = bar_cells(&row_texts[0]);
         let short_cells = bar_cells(&row_texts[1]);
@@ -1063,10 +1133,14 @@ fn test_layout_cache_reuses() {
     );
     let new_body = lines_text(&changed_body);
     assert!(
-        new_body
+        new_body.contains("[failed]"),
+        "the row's outcome updates: {new_body:?}"
+    );
+    assert!(
+        !new_body
             .trim_end()
             .ends_with(detect_glyph_set().gate_blocked()),
-        "the row's outcome updates: {new_body:?}"
+        "and the old trailing failure symbol stays gone: {new_body:?}"
     );
     let ruler = |header: &[Line<'static>]| -> Option<String> {
         header

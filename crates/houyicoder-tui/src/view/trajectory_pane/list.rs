@@ -171,7 +171,7 @@ fn max_cell_width<F: Fn(&TrajectoryTurn) -> String>(turns: &[&TrajectoryTurn], c
 
 /// A metric column split into a right-aligned figure slot and a left-aligned
 /// unit slot, so the unit word starts at one x on every row and the trailing
-/// status glyph after the columns lands at one x too.
+/// failure marker after the columns lands at one x too.
 struct SplitColumn {
     number: usize,
     unit: usize,
@@ -392,12 +392,6 @@ pub(super) fn turn_row(
     for boundary in &t.boundary_before {
         out.push(boundary_line(boundary, now_secs));
     }
-    let glyph = if t.success {
-        set.gate_open()
-    } else {
-        set.gate_blocked()
-    };
-    let gc = if t.success { Color::Green } else { Color::Red };
     let mut spans = vec![
         sp(prefix, Color::Cyan),
         sp(pad(&format!("T{}", t.n), cols.label_width), Color::Cyan),
@@ -437,9 +431,13 @@ pub(super) fn turn_row(
         spans.push(sp(split_cell(&number, &unit, col), Color::DarkGray));
     }
     let mut duration = pad_start(&format_span_ms(t.duration_ms), cols.duration_width);
-    duration.push(' ');
-    spans.push(sp(duration, Color::Gray));
-    spans.push(sp(glyph, gc));
+    if t.success {
+        spans.push(sp(duration, Color::Gray));
+    } else {
+        duration.push(' ');
+        spans.push(sp(duration, Color::Gray));
+        spans.push(sp(set.gate_blocked(), Color::Red));
+    }
     out.push(if selected {
         selected_row(line(spans))
     } else {

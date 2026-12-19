@@ -520,6 +520,153 @@ fn test_memory_recall_timing_measured() {
     assert!(!legacy.duration_measured);
 }
 
+/// A tool that finishes inside the clock tick still has a measured span, so
+/// its row reads as under a millisecond rather than blank. A call that never
+/// ran stays unmeasured even when its timestamps were recorded.
+#[test]
+fn test_fast_tool_measured() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::ToolCall {
+                call_id: "m1".into(),
+                tool: "memory_read".into(),
+                input: serde_json::json!({"key": "fact"}),
+            },
+        ),
+        ev(
+            115,
+            SessionEvent::ToolResult {
+                call_id: "m1".into(),
+                output: serde_json::json!({"content": "remembered"}),
+                duration_ms: 0,
+                started_at_ms: Some(115),
+                diff: None,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolCall {
+                call_id: "m2".into(),
+                tool: "read".into(),
+                input: serde_json::json!({"path": "a.rs"}),
+            },
+        ),
+        ev(
+            125,
+            SessionEvent::ToolResult {
+                call_id: "m2".into(),
+                output: serde_json::json!({"not_run": true}),
+                duration_ms: 0,
+                started_at_ms: Some(125),
+                diff: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let tools = records_of(&events, turn.n);
+    let fast = tools
+        .iter()
+        .find(|r| r.name.as_deref() == Some("memory_read"))
+        .expect("the memory row");
+    assert!(
+        fast.duration_measured,
+        "a zero millisecond span was measured"
+    );
+    assert_eq!(fast.duration_ms, 0);
+    let stopped = tools
+        .iter()
+        .find(|r| r.name.as_deref() == Some("read"))
+        .expect("the read row");
+    assert_eq!(stopped.outcome, RecordOutcome::Stopped);
+    assert!(
+        !stopped.duration_measured,
+        "a call that never ran has no span"
+    );
+}
+
+/// A hook block or a user refusal never ran, so a recorded timestamp must not
+/// turn it into a measured span.
+#[test]
+fn test_never_ran_unmeasured() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::ToolCall {
+                call_id: "m3".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+            },
+        ),
+        ev(
+            115,
+            SessionEvent::ToolResult {
+                call_id: "m3".into(),
+                output: serde_json::json!({"refused": {"by": "hook", "verdict": "deny"}}),
+                duration_ms: 0,
+                started_at_ms: Some(115),
+                diff: None,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolCall {
+                call_id: "m4".into(),
+                tool: "edit".into(),
+                input: serde_json::json!({"path": "a.rs"}),
+            },
+        ),
+        ev(
+            125,
+            SessionEvent::ToolResult {
+                call_id: "m4".into(),
+                output: serde_json::json!({"refused": {"by": "user", "verdict": "reject"}}),
+                duration_ms: 0,
+                started_at_ms: Some(125),
+                diff: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let tools = records_of(&events, turn.n);
+    let blocked = tools
+        .iter()
+        .find(|r| r.name.as_deref() == Some("bash"))
+        .expect("the blocked row");
+    assert_eq!(blocked.outcome, RecordOutcome::Blocked);
+    assert!(!blocked.duration_measured, "a hook block has no span");
+    let refused = tools
+        .iter()
+        .find(|r| r.name.as_deref() == Some("edit"))
+        .expect("the refused row");
+    assert_eq!(refused.outcome, RecordOutcome::Refused);
+    assert!(!refused.duration_measured, "a refusal has no span");
+}
+
 /// A model delegation is issued as a tool call. The turn shows one Agent record
 /// for the delegation, so the tool call it was spawned from must not also
 /// appear: that would count the same work twice, once as the mechanism and once

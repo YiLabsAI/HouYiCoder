@@ -158,9 +158,13 @@ fn test_token_column_sized() {
         "the full count is gone once the short figure carries the magnitude: {text}"
     );
     assert_eq!(
-        column_of(&body[0], |c| c.contains(detect_glyph_set().gate_open())),
-        column_of(&body[1], |c| c.contains(detect_glyph_set().gate_open())),
+        column_of(&body[0], |c| c.contains("100ms")),
+        column_of(&body[1], |c| c.contains("100ms")),
         "the rows close at one display column whatever the token counts"
+    );
+    assert!(
+        !text.contains(detect_glyph_set().gate_open()),
+        "a clean turn carries no trailing checkmark: {text}"
     );
 }
 
@@ -553,8 +557,12 @@ fn test_turn_list_keeps_tail() {
         let set = detect_glyph_set();
         let tail = text.trim_end();
         assert!(
-            tail.ends_with(set.gate_open()) || tail.ends_with(set.gate_blocked()),
-            "the outcome must survive at {width} columns: {text:?}"
+            !tail.ends_with(set.gate_open()),
+            "a clean turn carries no trailing checkmark at {width} columns: {text:?}"
+        );
+        assert!(
+            tail.ends_with("6m 30s"),
+            "the duration must survive at {width} columns: {text:?}"
         );
         assert!(
             text.contains("6 fails"),
@@ -587,7 +595,7 @@ fn rendered_column(buf: &Buffer, y: u16, needle: &str) -> Option<u16> {
     None
 }
 
-/// The last non-blank cell of a row, where the outcome glyph sits.
+/// The last non-blank cell of a row.
 fn last_drawn_column(buf: &Buffer, y: u16) -> u16 {
     let area = *buf.area();
     let mut last = 0u16;
@@ -604,7 +612,7 @@ fn last_drawn_column(buf: &Buffer, y: u16) -> u16 {
 /// The whole table holds one vertical alignment under real rendering: a title
 /// carrying a newline and double-width glyphs, cached shares, call and failure
 /// counts of different digit counts, and durations of different shapes all keep
-/// every column and the trailing outcome glyph at the same display column. The
+/// every column and the row's last column at the same display column. The
 /// row is drawn to a real buffer, so a cell that measures one width and draws
 /// another -- the newline counted as a column but dropped by the renderer -- is
 /// caught where a width-only check would pass.
@@ -663,10 +671,10 @@ fn test_columns_align_in_buffer() {
             "{needle:?} holds one display column across rows: {columns:?}"
         );
     }
-    let glyphs: Vec<u16> = (0..height).map(|y| last_drawn_column(&buf, y)).collect();
+    let tails: Vec<u16> = (0..height).map(|y| last_drawn_column(&buf, y)).collect();
     assert!(
-        glyphs.windows(2).all(|w| w[0] == w[1]),
-        "the outcome glyph holds one display column across rows: {glyphs:?}"
+        tails.windows(2).all(|w| w[0] == w[1]),
+        "the last column holds one display column across rows: {tails:?}"
     );
 }
 

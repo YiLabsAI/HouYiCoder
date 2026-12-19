@@ -3,8 +3,6 @@
 //! Plain data, so the composition root can build it and the render path can
 //! read it without either depending on the other.
 
-use houyicoder_platform::desktop::glyphs::detect_glyph_set;
-
 use crate::state::TrajectoryTurnKey;
 use crate::view::relative_time::format_span_ms;
 use houyicoder_protocol::llm::UsageProvenance;
@@ -455,9 +453,8 @@ pub struct EventTiming {
     pub response_ms: Option<u64>,
 }
 
-/// How a record ended. Three states, not a boolean: a tool call whose result
-/// has not landed yet is not a success, and claiming it succeeded would put a
-/// checkmark on work that may still fail.
+/// How a record ended. More than a boolean: a tool call whose result has not
+/// landed yet is not a success, and a blocked or refused call never ran.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RecordOutcome {
     Ok,
@@ -466,7 +463,7 @@ pub enum RecordOutcome {
     Pending,
     /// The outcome a durable record states when the log left it unreadable:
     /// not in progress, just unknowable. Distinct from Pending so a past read
-    /// does not borrow the in-progress glyph.
+    /// does not borrow the pending status.
     Unknown,
     /// A policy hook blocked the call or the work before it ran. Not a failed
     /// execution, so it is not counted as one; the transcript chip reads
@@ -480,16 +477,17 @@ pub enum RecordOutcome {
 }
 
 impl RecordOutcome {
-    /// The status glyph the timeline and the detail header show.
-    pub fn glyph(self) -> &'static str {
-        let set = detect_glyph_set();
+    /// The plain status word for a non-Ok outcome, so a row stays readable
+    /// without colour or a trailing glyph. None for a completed record.
+    pub fn status_label(self) -> Option<&'static str> {
         match self {
-            Self::Ok => set.gate_open(),
-            Self::Failed => set.gate_blocked(),
-            Self::Pending => "-",
-            Self::Unknown => "?",
-            Self::Blocked | Self::Refused => set.warning_marker(),
-            Self::Stopped => "-",
+            Self::Ok => None,
+            Self::Failed => Some("failed"),
+            Self::Blocked => Some("blocked"),
+            Self::Refused => Some("refused"),
+            Self::Stopped => Some("stopped"),
+            Self::Pending => Some("pending"),
+            Self::Unknown => Some("unknown"),
         }
     }
 }
@@ -613,8 +611,8 @@ pub enum ReadOutcome {
 }
 
 impl ReadOutcome {
-    /// The row glyph, on the same three-way scale every other record uses: a
-    /// read that delivered nothing is not a success.
+    /// The outcome a read maps to, on the same scale every other record uses:
+    /// a read that delivered nothing is not a success.
     pub fn outcome(self) -> RecordOutcome {
         match self {
             Self::Read => RecordOutcome::Ok,

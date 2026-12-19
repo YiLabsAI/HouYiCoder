@@ -176,7 +176,7 @@ const MIN_SUMMARY_ROOM: usize = 8;
 
 /// The level-two header line: the record's identity, its summary fitted to
 /// what the fixed parts leave on this width, its measured span, its outcome
-/// mark, and its place among the turn's records.
+/// word when it did not finish cleanly, and its place among the turn's records.
 fn detail_header_line(
     ev: &TrajectoryRecord,
     name: &str,
@@ -192,18 +192,14 @@ fn detail_header_line(
     } else {
         format!("  {duration_label}")
     };
-    // A context or cache row is a fact with no outcome to grade, so it carries
-    // no status mark; every other mark keeps a leading space so it never
-    // touches the text before it.
-    let show_mark = !matches!(
-        ev.kind,
-        TrajectoryRecordKind::Context | TrajectoryRecordKind::Cache
-    );
-    let mark_text = if show_mark {
-        format!(" {}", ev.outcome.glyph())
-    } else {
-        String::new()
-    };
+    // Every non-Ok outcome keeps a leading space before its word so it never
+    // touches the text before it. A clean record carries nothing, keeping the
+    // routine header quiet.
+    let status_text = ev
+        .outcome
+        .status_label()
+        .map(|label| format!(" {label}"))
+        .unwrap_or_default();
     let record_full = format!("  · Record {} of {}", idx + 1, detail.records.len());
     let record_short = format!("  · {}/{}", idx + 1, detail.records.len());
     let model_full = call_of.map(|n| {
@@ -230,7 +226,7 @@ fn detail_header_line(
     } else {
         let base_kind_w = UnicodeWidthStr::width(label) + 2;
         let fixed_base = UnicodeWidthStr::width(duration_text.as_str())
-            + UnicodeWidthStr::width(mark_text.as_str());
+            + UnicodeWidthStr::width(status_text.as_str());
         let full_suffix = fixed_base
             + UnicodeWidthStr::width(record_full.as_str())
             + model_full
@@ -270,8 +266,8 @@ fn detail_header_line(
     if !duration_text.is_empty() {
         ev_head.push(sp(duration_text, Color::Gray));
     }
-    if !mark_text.is_empty() {
-        ev_head.push(sp(mark_text, outcome_color(ev.outcome)));
+    if !status_text.is_empty() {
+        ev_head.push(sp(status_text, outcome_color(ev.outcome)));
     }
     ev_head.push(sp(record_text, Color::DarkGray));
     if let Some(model_text) = model_text {

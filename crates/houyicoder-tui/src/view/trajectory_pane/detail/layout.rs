@@ -230,7 +230,7 @@ impl ColumnPlan {
             .unwrap_or(0)
             .clamp(TIMELINE_NAME_MIN_W, TIMELINE_NAME_MAX_W);
         let prefix_w = 2 + kind_w + 1 + name_w;
-        let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W + TIMELINE_MARK_W;
+        let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W;
         let remaining = width.saturating_sub(prefix_w + suffix_w);
         let compact = remaining < TIMELINE_COMPACT_W;
         let (bar_area, summary_w) = if compact {
@@ -328,26 +328,14 @@ pub(super) fn compact_record_row(
     names: &ModelNames<'_>,
 ) -> Line<'static> {
     let bc = outcome_color(ev.outcome);
-    let mark = ev.outcome.glyph();
     let duration = record_duration_label(ev);
-    let instant = duration.is_empty()
-        && !matches!(
-            ev.kind,
-            TrajectoryRecordKind::Tool | TrajectoryRecordKind::Model | TrajectoryRecordKind::Agent
-        );
     let glyphs = detect_glyph_set();
     let cursor = glyphs.timeline_cursor();
     // The tail is what the row is read for, so it is the last thing to give
-    // way: the duration goes before the outcome, and the selection before that.
-    // A row is never wider than the terminal it is drawn in, however narrow.
-    let glyph_tail = if instant { "" } else { mark };
-    let tail = if !duration.is_empty() && width >= 4 + UnicodeWidthStr::width(duration.as_str()) + 2
-    {
-        format!(" {duration} {glyph_tail}")
-    } else if width >= 2 {
-        format!(" {glyph_tail}")
-    } else if width >= 1 {
-        glyph_tail.to_string()
+    // way: the duration goes before the selection, and a row is never wider
+    // than the terminal it is drawn in, however narrow.
+    let tail = if !duration.is_empty() && width >= 4 + UnicodeWidthStr::width(duration.as_str()) {
+        format!(" {duration}")
     } else {
         String::new()
     };
@@ -358,6 +346,16 @@ pub(super) fn compact_record_row(
     };
     let mut left = width
         .saturating_sub(UnicodeWidthStr::width(prefix) + UnicodeWidthStr::width(tail.as_str()));
+    // A non-Ok status word outranks the kind and name: without it the row
+    // would carry the outcome in colour alone, which a terminal without
+    // colour cannot show. It is kept whole when it fits the row budget.
+    let status = status_tag(ev.outcome);
+    let status = if UnicodeWidthStr::width(status.as_str()) <= left {
+        left -= UnicodeWidthStr::width(status.as_str());
+        status
+    } else {
+        String::new()
+    };
     let kind = kind_cell(ev, layout.kind_w);
     let kind = if left > UnicodeWidthStr::width(kind.as_str()) {
         left -= UnicodeWidthStr::width(kind.as_str()) + 1;
@@ -375,19 +373,21 @@ pub(super) fn compact_record_row(
     } else {
         String::new()
     };
-    let tag = cas_tag(ev);
-    // A tag cut in half reads as noise, so it is dropped whole when the room
-    // for it is not there; the detail still states the block.
-    let summary = if UnicodeWidthStr::width(tag.as_str()) <= left {
-        format!("{tag}{}", ev.summary)
+    // The store tag is optional information, so it is dropped whole when the
+    // room for it is not there; the detail still states the block.
+    let cas = cas_tag(ev);
+    let cas = if UnicodeWidthStr::width(cas.as_str()) <= left {
+        left -= UnicodeWidthStr::width(cas.as_str());
+        cas
     } else {
-        ev.summary.clone()
+        String::new()
     };
+    let summary = format!("{status}{cas}{}", truncate_width(&ev.summary, left));
     line(vec![
         sp(prefix, Color::Cyan),
         sp(kind, Color::DarkGray),
         sp(name, Color::Cyan),
-        sp(truncate_width(&summary, left), summary_color(ev.outcome)),
+        sp(summary, summary_color(ev.outcome)),
         sp(tail, bc),
     ])
 }
@@ -408,18 +408,13 @@ pub(super) fn record_row(
     let duration_label = record_duration_label(ev);
     let bar = positioned_bar(ev.start_ms, ev.duration_ms, axis, layout.bar_area);
     let bc = outcome_color(ev.outcome);
-    // An instant is a fact, not a task: it has no span to draw and no outcome
-    // to grade, so its row carries neither a duration nor a tick.
+    // An instant is a fact, not a task: it has no span to draw, so its row
+    // carries no duration.
     let instantaneous = duration_label.is_empty()
         && !matches!(
             ev.kind,
             TrajectoryRecordKind::Tool | TrajectoryRecordKind::Model | TrajectoryRecordKind::Agent
         );
-    let mark = if instantaneous {
-        " "
-    } else {
-        ev.outcome.glyph()
-    };
     let kind = kind_cell(ev, layout.kind_w);
     let name = name_cell(ev, names);
     let summary = row_summary(ev, names, &name, layout.summary_w);
@@ -451,8 +446,6 @@ pub(super) fn record_row(
         ),
         sp(" ", Color::DarkGray),
         sp(summary, summary_color(ev.outcome)),
-        sp(" ", Color::DarkGray),
-        sp(mark, bc),
     ])
 }
 
@@ -530,6 +523,16 @@ fn cas_tag(ev: &TrajectoryRecord) -> String {
     }
 }
 
+/// The status tag a non-Ok row leads its summary with. Ok rows carry no tag,
+/// so a successful row stays quiet while a failure, block, refusal, or stop
+/// stays readable without colour or a trailing glyph.
+fn status_tag(outcome: RecordOutcome) -> String {
+    outcome
+        .status_label()
+        .map(|label| format!("[{label}] "))
+        .unwrap_or_default()
+}
+
 /// The summary column: the switch and the measured split lead, because the
 /// tail is what a narrow column drops.
 fn row_summary(
@@ -554,10 +557,12 @@ fn row_summary(
         .as_ref()
         .map(|prior| format!("[switch: {} -> {}] ", names.short(prior), name))
         .unwrap_or_default();
+    let status = status_tag(ev.outcome);
+    let status_w = UnicodeWidthStr::width(status.as_str());
+    // A tag cut in half reads as noise, so the store tag is included only
+    // when it fits beside the status word whole.
     let tag = cas_tag(ev);
-    // A tag cut in half reads as noise, so it is dropped whole when the column
-    // leaves no room for it.
-    let tag = if UnicodeWidthStr::width(tag.as_str()) <= summary_w {
+    let tag = if status_w + UnicodeWidthStr::width(tag.as_str()) <= summary_w {
         tag
     } else {
         String::new()
@@ -568,7 +573,8 @@ fn row_summary(
         (true, false) => timing,
         (true, true) => String::new(),
     };
-    let prefix = format!("{tag}{lead}");
+    let prefix = format!("{status}{tag}{lead}");
+    let prefix = prefix.trim_end().to_string();
     let prefix_w = UnicodeWidthStr::width(prefix.as_str());
     if ev.summary.is_empty() {
         return truncate_width(&prefix, summary_w);

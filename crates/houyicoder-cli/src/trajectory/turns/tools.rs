@@ -130,7 +130,11 @@ impl TurnBuilder {
             record.output = Some(body);
         }
         record.duration_ms = duration_ms;
-        record.duration_measured = duration_ms > 0;
+        let never_ran = matches!(
+            outcome,
+            RecordOutcome::Stopped | RecordOutcome::Blocked | RecordOutcome::Refused
+        );
+        record.duration_measured = !never_ran && (duration_ms > 0 || started_at_ms.is_some());
         if let Some(start_ms) = start_ms {
             record.start_ms = start_ms;
         }

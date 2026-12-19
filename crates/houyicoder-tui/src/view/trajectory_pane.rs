@@ -643,9 +643,6 @@ const TIMELINE_GAP_W: usize = 1;
 /// The duration column, including the space after it.
 const TIMELINE_DUR_W: usize = 7;
 
-/// The width of the outcome glyph and the space before it.
-const TIMELINE_MARK_W: usize = 2;
-
 /// The room left for the bar and the summary below which the row drops the
 /// axis: what a row is read for is what it did, how long it took, and how it
 /// ended.

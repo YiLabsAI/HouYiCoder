@@ -1,5 +1,7 @@
 //! Cache-break rows, measured duration labels, and the cache filter.
 
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+
 use super::super::filter::visible_indices;
 use super::super::filter::{TurnFacts, cycle_filter, filter_status_line, overview_line};
 use super::super::*;
@@ -73,7 +75,7 @@ fn test_cache_row_explains_miss() {
         record_detail::draw_event_detail(&ask, &detail, 0, Rect::new(0, 0, 130, 20), 0);
     let head = lines_text(&header);
     assert!(
-        !head.contains(RecordOutcome::Ok.glyph()),
+        !head.contains(detect_glyph_set().gate_open()),
         "a cache row carries no status tick: {head}"
     );
     assert!(!head.contains("0ms"), "no unmeasured span: {head}");
@@ -125,8 +127,12 @@ fn test_detail_header_width_budget() {
         );
         prev_room = room;
         assert!(
-            first.contains(&format!("10ms {}", RecordOutcome::Ok.glyph())),
-            "a measured span and its mark keep one separator: {first}"
+            first.contains("10ms  · Record"),
+            "a measured span and the record count keep their separator: {first}"
+        );
+        assert!(
+            !first.contains(detect_glyph_set().gate_open()),
+            "a clean record carries no status symbol: {first}"
         );
     }
     let mut unmeasured = record_of(TrajectoryRecordKind::Tool, Some("out"));
@@ -139,8 +145,12 @@ fn test_detail_header_width_budget() {
     let first = lines_text(&header);
     let first = first.lines().next().unwrap_or("");
     assert!(
-        first.contains(&format!("preview {}", RecordOutcome::Ok.glyph())),
-        "an unmeasured row still keeps a space before its mark: {first}"
+        first.contains("preview  · Record"),
+        "an unmeasured row keeps its separator too: {first}"
+    );
+    assert!(
+        !first.contains(detect_glyph_set().gate_open()),
+        "an unmeasured clean row carries no status symbol: {first}"
     );
 
     let mut model = record_of(TrajectoryRecordKind::Model, Some("answer"));
@@ -163,7 +173,7 @@ fn test_detail_header_width_budget() {
             record_detail::draw_event_detail(&ask, &detail, 0, Rect::new(0, 0, 130, 20), 0);
         let text = lines_text(&header);
         assert!(
-            !text.contains(RecordOutcome::Ok.glyph()),
+            !text.contains(detect_glyph_set().gate_open()),
             "a {kind:?} row carries no status tick: {text}"
         );
     }
