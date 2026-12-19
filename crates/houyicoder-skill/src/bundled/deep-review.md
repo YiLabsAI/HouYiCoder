@@ -22,7 +22,7 @@ Three layers:
 2. **Read the full diff, drafted commit message, and design doc** (`git diff --cached` per commit, or `git diff <base>..HEAD` holistic). Review the commit message as a first-class artifact of the change.
 3. **Audit every new or renamed name first (Concern 2)** before reading implementation bodies - authorial familiarity blinds reviewers once they trace control flow. Build the **Naming audit** table up front.
 4. **Determine triggered checklists** (`T`, `U`, `C`) from `git diff --name-only` and added lines; record the triggering `file:line` or symbol.
-5. **Run the project's gates and discriminating tests** (including interactive/PTY and cross-target checks when lifecycle, key routing, or platform code changes).
+5. **Run the project's gates and discriminating tests** (including interactive/PTY and cross-target checks when lifecycle, key routing, or platform code changes, `cargo deny check advisories licenses bans` for dependency or advisory changes, and the `Safe`, `Console`, and `Rich` glyph grades for TUI output that renders glyph-set-dependent cells).
 6. **Try to break the code (Concern 4)** with concrete counterexamples traced to `file:line`, then walk the remaining concerns.
 7. **Emit the structured report** (see Output format). Verify - do not silently perform - delivery-doc updates.
 
@@ -36,6 +36,7 @@ Three layers:
 
 - Trace causality one hop past the diff (the producer of a consumed event, the caller of a changed signature, the reader of a written format). Deeper hops are listed under **Unverified**, never silently assumed.
 - Triggered checklists audit only the files/symbols that triggered them and their direct counterparts.
+- **Release-range scaling.** A small or medium diff audits every added or renamed declaration inline in the mandatory Naming audit table. A release range with more than 500 added declarations requires an automated full vocabulary scan over the whole range: run `python3 scripts/report_structure_facts.py --base <release-base>` (or the repository's equivalent identifier scanner) and add one Naming audit row for every `unfamiliar` and `restricted` word it reports. A sampled audit may not claim zero defects across the range; state the scan command, its count, and every hit it produced.
 
 ---
 
@@ -142,6 +143,7 @@ Assume the diff is wrong and construct inputs that break it. Trace at least thre
 ### 9. Compatibility and dependencies
 - Wire DTOs, persisted logs, settings keys, CLI flags, and public APIs preserve backward compatibility or state an explicit migration (Checklist `C`).
 - New external dependencies justify why std cannot serve, license, maintenance health, transitive weight, advisory status, and release age.
+- The supply-chain gate `cargo deny check advisories licenses bans` exits 0 for any dependency change and before a release.
 
 ### 10. Cross-platform portability
 - Paths built with `Path`/`PathBuf`; comparisons normalize separators and strip Windows `\\?\` verbatim prefixes consistently (`dunce`).
@@ -183,6 +185,7 @@ Report every item with `file:line` evidence when triggered; a blanket "pass" is 
 - **U5 Cross-view consistency**: shared labels, units, and sort order across views of the same entity.
 - **U6 Human copy**: zero raw JSON, prompt tags, internal enum names, or banned jargon (`hunk`, `pill`, `seam`, `surface`) in UI strings.
 - **U7 Constrained terminals**: narrow widths (80 cols), resize redraw, alternate-screen safety (zero stray stdout/stderr writes).
+- **U8 Glyph grades**: arrows, selection markers, and other glyph-set-dependent cells are asserted in Safe, Console, and Rich grades; run the focused PTY tests with `HOUYICODER_GLYPHS=safe`, `HOUYICODER_GLYPHS=console`, and `HOUYICODER_GLYPHS=rich`.
 
 ### C - Contract & persisted format
 - **C1 Backward read**: old payloads, logs, and `settings.json` deserialize cleanly (`#[serde(default)]` preserves old meaning).
@@ -202,6 +205,7 @@ Findings first; boilerplate last. Omitting **Section 3 (Naming audit)** or **Sec
    - Markdown table covering every added or renamed symbol (types, traits, modules, files, functions, variants, non-trivial fields, config/wire keys, CLI flags, env vars) plus the drafted commit subject verb:
      `| Symbol / Verb | Kind & file:line | Plain-English Role | OSS Canon / Precedent | Verdict |`
    - If zero declarations were added or renamed, state `0 new/renamed declarations` and still audit the commit subject verb and any new prose terms.
+   - **Release-range scaling:** a small or medium diff lists every added or renamed declaration inline. A release range with more than 500 added declarations runs the repository's automated vocabulary scan over the whole range and lists one row per reported `unfamiliar` or `restricted` word; a sampled audit may not claim zero defects for the full range.
 4. **Counterexamples traced (Concern 4 - mandatory)** - each adversarial input (tie/boundary, mid-await drop/cancel, wrong/stale identity) traced to its `file:line` outcome, including cases that held.
 5. **Triggered checklists** - per-item verdict + `file:line` evidence for each triggered checklist; one `N/A - not triggered` line for others.
 6. **Commands run** - gates and tests executed with results; anything skipped with reason.

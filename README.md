@@ -86,9 +86,14 @@ independent adversarial pass that requires concrete counterexample
 traces and enforces top-tier open-source naming canons before commit.
 
 ### 4. Measured token economy, compiler-grade LSP & kernel isolation
-- **Zero-guess context:** `/context` decomposes every served token across
-  system instructions, tools, recalled memory, skills, and conversation
-  history, backed by cache-aware prefix ordering and lossless compaction.
+- **Measured context accounting:** `/context` reports session occupancy
+  against the model window, measured from the last provider turn or
+  estimated locally and labeled as estimated, a category-level local token
+  estimate for system instructions, tools, recalled memory, skills, and
+  conversation history, the cache-prefix size and provider-reported hit
+  rate when available, and the compaction summary. Compaction folds the
+  model view only: the raw append-only event log is retained and
+  recoverable.
 - **Compiler-grade code intelligence:** configured LSP servers answer
   definitions, references, workspace symbols, and call hierarchies with
   compiler precision instead of blind text search.
