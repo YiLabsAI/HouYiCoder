@@ -23,8 +23,8 @@ from typing import Any, Iterable
 CACHE_PCT_DIVISOR = 10
 MIN_MISS_TOKENS = 4096
 RECALL_WINDOW_STEPS = 10
-BYTES_100K = 100_000
-BYTES_220K = 220_000
+TOKENS_100K = 100_000
+TOKENS_220K = 220_000
 
 # Relative per-token rates: (uncached input, cache read, output). A model
 # family absent from the table uses the default, so every log yields a
@@ -60,6 +60,11 @@ PREFIX_CHANGE_CAUSES = {
     "system-date-changed",
     "system-prompt-changed",
 }
+
+# A break on the step right after one of these is a secondary invalidation of
+# the same prefix, not a fresh independent cause.
+ACTIVE_BREAK_CAUSES = {"payload-fold", "ttl-expired"}
+SECONDARY_BREAK_CAUSES = {None, "payload-fold", "retention-demoted", "unknown"}
 
 
 def load_events(path: str) -> list[dict[str, Any]]:
@@ -122,6 +127,7 @@ class UsageStep:
     event: dict[str, Any]
     cache_read: int
     input: int
+    turn: int = 0
     cause: str | None = None
     after_compaction: bool = False
 
@@ -146,18 +152,35 @@ def collect_steps(events: list[dict[str, Any]]) -> list[UsageStep]:
     steps: list[UsageStep] = []
     last_recorded: UsageStep | None = None
     awaiting_first = False
+    turn = 0
+    input_open = False
     for index, event in enumerate(events):
         kind = event.get("type")
-        if kind == "CompactionBoundary":
+        if kind == "UserInput":
+            if not input_open:
+                input_open = True
+                turn += 1
+        elif kind == "TurnStarted":
+            stated = event.get("turn")
+            if isinstance(stated, int):
+                turn = stated
+            elif not input_open:
+                turn += 1
+            input_open = False
+        elif kind == "CompactionBoundary":
             awaiting_first = True
             last_recorded = None
         elif kind == "TurnUsage":
+            stated = event.get("turn")
+            if isinstance(stated, int):
+                turn = stated
             if is_main_usage(event):
                 step = UsageStep(
                     index=index,
                     event=event,
                     input=int(event.get("input_tokens", 0)),
                     cache_read=int(event.get("cache_read_input_tokens", 0)),
+                    turn=turn,
                     after_compaction=awaiting_first,
                 )
                 steps.append(step)
@@ -171,43 +194,49 @@ def collect_steps(events: list[dict[str, Any]]) -> list[UsageStep]:
     return steps
 
 
-def classify_miss(
-    step: UsageStep,
-    cause: str | None,
-    turn_already_broke: bool,
-    last_missed: bool,
-) -> str:
+def classify_miss(step: UsageStep, cause: str | None, prev_active_break: bool) -> str:
+    """Name the source of a miss.
+
+    A break on the step immediately after an active fold or an idle expiry is
+    a secondary invalidation: the cache was just rewritten, and the next call
+    still missed because retention dropped or the rewrite repeated. The check
+    runs before the prefix-change table so a retention-demoted break right
+    after an active fold is attributed to the fold, not to an outside change.
+    """
+    if cause is None and step.after_compaction:
+        return "compaction_first_call"
+    if prev_active_break and cause in SECONDARY_BREAK_CAUSES:
+        return "secondary_invalidation"
     if cause is None:
-        if step.after_compaction:
-            return "compaction_first_call"
-        if last_missed:
-            return "secondary_invalidation"
         return "new_append"
     if cause == "payload-fold":
-        return "secondary_invalidation" if turn_already_broke else "active_fold"
+        return "active_fold"
     if cause == "ttl-expired":
         return "idle_expired"
     if cause == "compact":
         return "compaction_summary"
-    if cause == "unknown":
-        return "secondary_invalidation" if turn_already_broke else "unknown_cause"
     if cause in PREFIX_CHANGE_CAUSES:
         return "prefix_changed"
     return "unknown_cause"
 
 
-def cache_metrics(steps: list[UsageStep]) -> dict[str, Any]:
+def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[str, Any]:
     total_input = sum(step.input for step in steps)
     total_cache = sum(step.cache_read for step in steps)
+    compaction_input = 0
+    compaction_cache = 0
+    compaction_calls = 0
+    for event in events:
+        if event.get("type") == "TurnUsage" and event.get("compaction"):
+            compaction_calls += 1
+            compaction_input += int(event.get("input_tokens", 0))
+            compaction_cache += int(event.get("cache_read_input_tokens", 0))
     uncached = [float(step.input - step.cache_read) for step in steps]
     normal_reuse: list[float] = []
     miss_tokens: Counter[str] = Counter()
     miss_counts: Counter[str] = Counter()
-    broke_turns: set[Any] = set()
     prev: UsageStep | None = None
-    last_missed = False
     for step in steps:
-        turn = step.event.get("turn")
         cause = step.cause
         if prev is not None:
             expected = min(prev.input, step.input)
@@ -217,20 +246,22 @@ def cache_metrics(steps: list[UsageStep]) -> dict[str, Any]:
             # it; only these measure steady-state prefix reuse.
             if expected > 0 and cause is None and not step.after_compaction:
                 normal_reuse.append(min(1.0, step.cache_read / expected))
+            prev_active_break = prev.cause in ACTIVE_BREAK_CAUSES
             # An old log without the reported flag says nothing about cache
             # reads, so it cannot contribute a miss.
             if step.event.get("cache_read_reported") is True and shortfall > threshold:
-                source = classify_miss(step, cause, turn in broke_turns, last_missed)
+                source = classify_miss(step, cause, prev_active_break)
                 miss_tokens[source] += shortfall
                 miss_counts[source] += 1
-                if cause == "payload-fold":
-                    broke_turns.add(turn)
-                last_missed = True
-            else:
-                last_missed = False
-        else:
-            last_missed = False
         prev = step
+    # Compaction summary calls are billed model calls outside the main loop.
+    # Their uncached input belongs to the compaction miss source in the
+    # all-inclusive view.
+    compaction_uncached = max(0, compaction_input - compaction_cache)
+    if compaction_uncached > 0:
+        miss_tokens["compaction_summary"] += compaction_uncached
+    all_input = total_input + compaction_input
+    all_cache = total_cache + compaction_cache
     avoidable = (
         miss_tokens["active_fold"]
         + miss_tokens["secondary_invalidation"]
@@ -241,7 +272,10 @@ def cache_metrics(steps: list[UsageStep]) -> dict[str, Any]:
         "steps": len(steps),
         "total_input": total_input,
         "total_cache_read": total_cache,
-        "overall_hit_rate": total_cache / total_input if total_input else None,
+        "main_loop_hit_rate": total_cache / total_input if total_input else None,
+        "all_inclusive_input": all_input,
+        "all_inclusive_cache_read": all_cache,
+        "all_inclusive_hit_rate": all_cache / all_input if all_input else None,
         "normal_prefix_reuse_mean": mean(normal_reuse),
         "normal_prefix_reuse_p50": percentile(normal_reuse, 50),
         "normal_prefix_reuse_steps": len(normal_reuse),
@@ -249,6 +283,7 @@ def cache_metrics(steps: list[UsageStep]) -> dict[str, Any]:
         "uncached_p95": percentile(uncached, 95),
         "miss_tokens": {k: miss_tokens[k] for k in MISS_SOURCES},
         "miss_counts": {k: miss_counts[k] for k in MISS_SOURCES},
+        "compaction_calls": compaction_calls,
         "avoidable_miss_tokens": avoidable,
     }
 
@@ -297,9 +332,11 @@ def cost_metrics(events: list[dict[str, Any]]) -> dict[str, Any]:
 def latency_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[str, Any]:
     """Pair each model step timing with the usage record it produced.
 
-    Timing and usage are appended back to back for one model call. A step
-    carrying a recorded cache break is bucketed under cache_break as well as
-    its request-size bucket, using the timing from that same call.
+    Timing and usage are appended back to back for one model call. The
+    latency buckets split on the call's input token count, not on request
+    bytes, which run roughly four times larger and would misplace every
+    ordinary call into the top bucket. A step carrying a recorded cache
+    break is bucketed under cache_break as well as its size bucket.
     """
     broken_steps = {step.index for step in steps if step.cause is not None}
     pairs: list[tuple[dict[str, Any], dict[str, Any], bool]] = []
@@ -322,8 +359,8 @@ def latency_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dic
         "cache_break": {"ttft": [], "tok_s": []},
     }
     for timing, usage, broke in pairs:
-        size = float(timing.get("request_bytes", 0))
-        key = "<100k" if size < BYTES_100K else "100k-220k" if size <= BYTES_220K else ">220k"
+        size = float(usage.get("input_tokens", 0))
+        key = "<100k" if size < TOKENS_100K else "100k-220k" if size <= TOKENS_220K else ">220k"
         targets = [key] + (["cache_break"] if broke else [])
         ttft = timing.get("ttft_ms")
         decode_ms = timing.get("decode_ms")
@@ -424,7 +461,7 @@ def reuse_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[
         elif kind == "ToolResult":
             call_id = str(event.get("call_id", ""))
             result_tokens[call_id] = estimate_tokens(event.get("output", ""))
-    last_turn = max((int(step.event.get("turn", 0)) for step in steps), default=0)
+    last_turn = max((step.turn for step in steps), default=0)
     folded = fold_entries(events)
     retrieved = 0
     stale = 0
@@ -641,7 +678,7 @@ def health_metrics(events: list[dict[str, Any]]) -> dict[str, Any]:
 def analyze(events: list[dict[str, Any]]) -> dict[str, Any]:
     steps = collect_steps(events)
     return {
-        "cache": cache_metrics(steps),
+        "cache": cache_metrics(steps, events),
         "cost": cost_metrics(events),
         "latency": latency_metrics(events, steps),
         "reuse": reuse_metrics(events, steps),
@@ -673,8 +710,13 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
         f"({cache['normal_prefix_reuse_steps']} steps)"
     )
     out.append(
-        f"token hit rate: overall {format_ratio(cache['overall_hit_rate'])} "
+        f"token hit rate: main-loop {format_ratio(cache['main_loop_hit_rate'])} "
         f"({cache['total_cache_read']} / {cache['total_input']} input tokens)"
+    )
+    out.append(
+        f"token hit rate: all-inclusive {format_ratio(cache['all_inclusive_hit_rate'])} "
+        f"({cache['all_inclusive_cache_read']} / {cache['all_inclusive_input']} input tokens, "
+        f"includes compaction calls)"
     )
     out.append(
         f"new uncached tokens per step: p50 {format_number(cache['uncached_p50'], 0)} "
@@ -682,13 +724,17 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
     )
     out.append("miss sources:")
     for source in MISS_SOURCES:
-        if cache["miss_counts"][source] == 0:
+        tokens = cache["miss_tokens"][source]
+        steps = cache["miss_counts"][source]
+        if source == "compaction_summary" and cache["compaction_calls"] > 0:
+            out.append(
+                f"  {source}: {tokens} tokens "
+                f"({steps} steps, {cache['compaction_calls']} compaction calls)"
+            )
+        elif steps == 0:
             out.append(f"  {source}: n/a")
         else:
-            out.append(
-                f"  {source}: {cache['miss_tokens'][source]} tokens "
-                f"({cache['miss_counts'][source]} steps)"
-            )
+            out.append(f"  {source}: {tokens} tokens ({steps} steps)")
     if cache["steps"] == 0:
         out.append("avoidable misses total: n/a")
     else:

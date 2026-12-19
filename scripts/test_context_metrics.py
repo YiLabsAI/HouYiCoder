@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from report_context_metrics import (  # noqa: E402
     analyze,
+    collect_steps,
     estimate_tokens,
     format_report,
     main,
@@ -130,16 +131,18 @@ def test_cost_counts_recovery_and_compaction():
 def test_latency_buckets_and_breaks():
     events = [
         {"type": "ModelStepTiming", "total_ms": 100, "ttft_ms": 50, "decode_ms": 50, "request_bytes": 50000},
-        _usage(1, 10000, 9000, output=100),
-        {"type": "ModelStepTiming", "total_ms": 200, "ttft_ms": 100, "decode_ms": 100, "request_bytes": 150000},
-        _usage(2, 30000, 5000, output=200),
+        _usage(1, 60000, 59000, output=100),
+        {"type": "ModelStepTiming", "total_ms": 200, "ttft_ms": 100, "decode_ms": 100, "request_bytes": 80000},
+        _usage(2, 150000, 5000, output=200),
         {"type": "CacheBreak", "cause": "ttl-expired"},
-        {"type": "ModelStepTiming", "total_ms": 300, "ttft_ms": 150, "decode_ms": 150, "request_bytes": 300000},
-        _usage(3, 60000, 30000, output=300),
+        {"type": "ModelStepTiming", "total_ms": 300, "ttft_ms": 150, "decode_ms": 150, "request_bytes": 120000},
+        _usage(3, 300000, 30000, output=300),
     ]
     latency = analyze(events)["latency"]
-    assert latency["request_bytes_total_mb"] == (50000 + 150000 + 300000) / (1024 * 1024)
+    assert latency["request_bytes_total_mb"] == (50000 + 80000 + 120000) / (1024 * 1024)
     buckets = latency["buckets"]
+    # Buckets split on input tokens, not request bytes: step 2 carries 80 KB
+    # but 150k tokens, and step 3 carries 120 KB but 300k tokens.
     assert buckets["<100k"]["steps"] == 1
     assert buckets["100k-220k"]["steps"] == 1
     assert buckets[">220k"]["steps"] == 1
@@ -148,6 +151,104 @@ def test_latency_buckets_and_breaks():
     assert buckets["cache_break"]["ttft_p50"] == 100
     assert buckets["<100k"]["ttft_p50"] == 50
     assert buckets["<100k"]["tok_s_p50"] == 2000
+    assert buckets["100k-220k"]["ttft_p50"] == 100
+    assert buckets[">220k"]["ttft_p50"] == 150
+
+
+def test_secondary_after_active_break():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 200000, 199000),
+        _usage(2, 180000, 170000),
+        _usage(3, 120000, 40000),
+        {"type": "CacheBreak", "cause": "payload-fold"},
+        _usage(4, 122000, 80000),
+        {"type": "CacheBreak", "cause": "retention-demoted"},
+        _usage(5, 250000, 240000),
+        _usage(6, 130000, 90000),
+        {"type": "CacheBreak", "cause": "retention-demoted"},
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["miss_tokens"]["active_fold"] == 80000
+    # Step 4 follows the fold with retention-demoted, so it is a secondary
+    # invalidation, not an outside prefix change.
+    assert cache["miss_tokens"]["secondary_invalidation"] == 40000
+    assert cache["miss_counts"]["secondary_invalidation"] == 1
+    # Step 6 has no active break right before it, so its demotion stays an
+    # ordinary prefix change.
+    assert cache["miss_tokens"]["prefix_changed"] == 40000
+    assert cache["avoidable_miss_tokens"] == 120000
+
+
+def test_secondary_after_idle_break():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 200000, 199000),
+        _usage(2, 150000, 100000),
+        {"type": "CacheBreak", "cause": "ttl-expired"},
+        _usage(3, 152000, 110000),
+        {"type": "CacheBreak", "cause": "retention-demoted"},
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["miss_tokens"]["idle_expired"] == 50000
+    assert cache["miss_tokens"]["secondary_invalidation"] == 40000
+    assert cache["miss_tokens"]["prefix_changed"] == 0
+
+
+def test_turn_tracking_without_turn_field():
+    events = [
+        {"type": "UserInput"},
+        {"type": "TurnStarted"},
+        _usage(None, 200000, 199000),
+        _usage(None, 150000, 100000),
+        {"type": "CacheBreak", "cause": "payload-fold"},
+        _usage(None, 152000, 110000),
+        {"type": "CacheBreak", "cause": "retention-demoted"},
+        {"type": "UserInput"},
+        {"type": "TurnStarted"},
+        _usage(None, 160000, 159000),
+    ]
+    for event in events:
+        if event.get("type") == "TurnUsage":
+            event.pop("turn", None)
+    steps = collect_steps(events)
+    assert [step.turn for step in steps] == [1, 1, 1, 2]
+    cache = analyze(events)["cache"]
+    assert cache["miss_tokens"]["active_fold"] == 50000
+    assert cache["miss_tokens"]["secondary_invalidation"] == 40000
+
+
+def test_hit_rates_include_compaction_calls():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 10000, 9000),
+        _usage(2, 10000, 9500),
+        {
+            "type": "TurnUsage",
+            "turn": 3,
+            "call_in_turn": 0,
+            "input_tokens": 50000,
+            "output_tokens": 1000,
+            "cache_read_input_tokens": 0,
+            "model": "deepseek-v4.1-flash-1214",
+            "recovery": False,
+            "compaction": True,
+            "cache_read_reported": True,
+        },
+    ]
+    cache = analyze(events)["cache"]
+    assert abs(cache["main_loop_hit_rate"] - 18500 / 20000) < 1e-9
+    assert abs(cache["all_inclusive_hit_rate"] - 18500 / 70000) < 1e-9
+    assert cache["all_inclusive_input"] == 70000
+    assert cache["all_inclusive_cache_read"] == 18500
+    assert cache["miss_tokens"]["compaction_summary"] == 50000
+    assert cache["miss_counts"]["compaction_summary"] == 0
+    assert cache["compaction_calls"] == 1
+    assert cache["avoidable_miss_tokens"] == 50000
+    text = format_report(["log.jsonl"], analyze(events))
+    assert (
+        "compaction_summary: 50000 tokens (0 steps, 1 compaction calls)" in text
+    )
 
 
 def test_reuse_counts_recall_rerun_and_args():
