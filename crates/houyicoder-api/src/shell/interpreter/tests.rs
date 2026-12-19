@@ -44,9 +44,9 @@ fn test_credential_path_refused() {
     // A credential read is still the user's decision: a secret line or a
     // startup file is not a plain read however the open is spelled.
     for code in [
-        "print(open('/Users/von/.ssh/id_rsa').read())",
-        "print(open('/Users/von/.aws/credentials').read())",
-        "print(open('/Users/von/.bashrc').read())",
+        "print(open('/home/alice/.ssh/id_rsa').read())",
+        "print(open('/home/alice/.aws/credentials').read())",
+        "print(open('/home/alice/.bashrc').read())",
     ] {
         assert!(!is_read_only_program(code), "not a plain read: {code}");
     }
@@ -147,7 +147,7 @@ fn test_unterminated_heredoc_refused() {
 /// input rather than the command line the other checks read.
 #[test]
 fn test_credential_heredoc_refused() {
-    let command = "python3 - <<'EOF'\nprint(open('/Users/von/.ssh/id_rsa').read())\nEOF";
+    let command = "python3 - <<'EOF'\nprint(open('/home/alice/.ssh/id_rsa').read())\nEOF";
     assert!(without_read_only_code(command).is_none());
 }
 

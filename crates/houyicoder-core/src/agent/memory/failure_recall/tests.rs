@@ -41,7 +41,7 @@ fn signal(tool: &str, command: &str, output: &str) -> FailureSignal {
 fn test_error_features() {
     let features = error_features(&signal(
         "bash",
-        "cargo check /Users/von/project/src/io.rs:42:5",
+        "cargo check /workspace/project/src/io.rs:42:5",
         "error[E0308]: mismatched types in sandbox_apply (see NOK.out)",
     ));
     assert!(features.contains(&"bash".to_string()));
@@ -51,7 +51,7 @@ fn test_error_features() {
     assert!(features.contains(&"NOK.out".to_string()));
     assert!(features.contains(&"io.rs".to_string()));
     assert!(
-        !features.contains(&"Users".to_string()),
+        !features.contains(&"workspace".to_string()),
         "directory segments must not take feature slots: {features:?}"
     );
     assert_eq!(features.iter().filter(|f| *f == "cargo").count(), 1);

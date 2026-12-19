@@ -68,16 +68,16 @@ from hook_commit_gate import runs_commit  # noqa: E402
 GATED = [
     "git commit -m x",
     "git commit --amend --no-edit",
-    "git -C /Users/von/workspace/hicoder/wiki commit -F msg.txt",
-    "git -c user.name=vongosling commit -m x",
-    "cd /Users/von/workspace/hicoder/wiki && git commit -m x",
+    "git -C /workspace/project/wiki commit -F msg.txt",
+    "git -c user.name=maintainer commit -m x",
+    "cd /workspace/project/wiki && git commit -m x",
     "/usr/bin/git commit -m x",
     "git --no-pager commit -m x",
     # A commit wrapped in a shell or in eval is a commit. The nested line is
     # a separate command line to read, not one word to compare, and a shell
     # takes options of its own before the flag that carries it.
     "bash -c 'git commit -m x'",
-    "sh -c 'git -C /Users/von/workspace/hicoder/wiki commit -F msg'",
+    "sh -c 'git -C /workspace/project/wiki commit -F msg'",
     "bash -lc 'git commit -m x'",
     "bash -euo pipefail -c 'git commit -m x'",
     "bash --norc -c 'git commit -m x'",
@@ -85,8 +85,8 @@ GATED = [
     # A backslash at the end of a line continues it. The shell runs the
     # joined words, so a gate reading the line as written reads two lines
     # where the shell runs one.
-    "git -C /Users/von/workspace/hicoder/wiki \\\n  commit -F msg.txt",
-    "git \\\n  -C /Users/von/workspace/hicoder/wiki commit -m x",
+    "git -C /workspace/project/wiki \\\n  commit -F msg.txt",
+    "git \\\n  -C /workspace/project/wiki commit -m x",
     "bash -c \\\n  'git commit -m x'",
     # The message mentions a flag; the flag is not the command's own help
     # request, so the commit still runs and must still be gated. The same
@@ -110,8 +110,8 @@ GATED = [
 
 NOT_GATED = [
     "git status --short",
-    "git -C /Users/von/workspace/hicoder/wiki status --short",
-    "git -C /Users/von/workspace/hicoder/wiki add -A",
+    "git -C /workspace/project/wiki status --short",
+    "git -C /workspace/project/wiki add -A",
     "git log --oneline -20",
     "git log --grep=commit",
     "git config --get user.name",
@@ -126,7 +126,7 @@ NOT_GATED = [
     # below are real subcommands that begin with the commit letters, which
     # a prefix comparison would read as a commit.
     "git commi -m x",
-    "git -C /Users/von/workspace/hicoder/wiki commi -m x",
+    "git -C /workspace/project/wiki commi -m x",
     "git commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m x",
     "git commit-graph write",
     "bash -c 'git status --short'",

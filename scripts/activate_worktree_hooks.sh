@@ -3,7 +3,7 @@
 # from the main checkout, then the user re-enters the worktree to reload.
 # Tracked scripts (hook_rust.py etc.) are already in the worktree checkout.
 set -euo pipefail
-MAIN_CHECKOUT="/Users/von/workspace/hicoder"
+MAIN_CHECKOUT="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 WORKTREE="$(pwd)"
 
 # Write-time hooks are configured per settings file, and this product reads

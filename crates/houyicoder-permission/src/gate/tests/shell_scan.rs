@@ -321,10 +321,10 @@ fn test_data_body_allows() {
 fn test_credential_body_asks() {
     let gate = gate();
     for command in [
-        "python3 - <<'EOF'\nprint(open('/Users/von/.bashrc').read())\nEOF",
-        "python3 - <<'EOF'\nprint(open('/Users/von/.ssh/id_rsa').read())\nEOF",
-        "python3 - <<'EOF'\nprint(open('/Users/von/.aws/credentials').read())\nEOF",
-        "python3 - <<'EOF'\nprint(open('/Users/von/.houyicoder/settings.json').read())\nEOF",
+        "python3 - <<'EOF'\nprint(open('/home/alice/.bashrc').read())\nEOF",
+        "python3 - <<'EOF'\nprint(open('/home/alice/.ssh/id_rsa').read())\nEOF",
+        "python3 - <<'EOF'\nprint(open('/home/alice/.aws/credentials').read())\nEOF",
+        "python3 - <<'EOF'\nprint(open('/home/alice/.houyicoder/settings.json').read())\nEOF",
     ] {
         assert_eq!(
             gate.decide(&bash_req(command)).outcome(),

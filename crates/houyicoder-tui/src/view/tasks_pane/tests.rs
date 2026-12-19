@@ -717,7 +717,7 @@ fn kill_request_sent(events: &Receiver<TransportEvent>) -> bool {
 fn test_detail_wraps_long_command() {
     let mut app = tasks_app();
     let mut record = detail(1, BackgroundTaskStatus::Running);
-    let head = "cd /Users/von/workspace/hicoder";
+    let head = "cd /workspace/project/hicoder";
     let tail = "grep -iE 'total|passed|failed' run.log";
     let filler = " && step-".repeat(30);
     record.command = format!("{head}{filler}{tail}");

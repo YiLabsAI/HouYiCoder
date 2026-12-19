@@ -106,12 +106,12 @@ fn test_snapshot_stores_skip_tools() {
 #[test]
 fn test_component_case_ignored() {
     assert!(same_or_below(
-        Path::new("/users/von/workspace/.houyicoder"),
-        Path::new("/Users/von/workspace"),
+        Path::new("/users/alice/workspace/.houyicoder"),
+        Path::new("/Users/alice/workspace"),
     ));
     assert!(!same_or_below(
         Path::new("/users/other/workspace/.houyicoder"),
-        Path::new("/Users/von/workspace"),
+        Path::new("/Users/alice/workspace"),
     ));
 }
 

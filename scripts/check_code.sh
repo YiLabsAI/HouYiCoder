@@ -105,6 +105,23 @@ run_rust_check() {
 
 run_rust_check "fmt-check"  "fmt-check"   "$CARGO" fmt --all -- --check
 run_rust_check "clippy"     "clippy"      "$CARGO" clippy --workspace --all-targets --no-deps -- -D warnings
+# Tracked files must not carry a developer's home directory or this machine's
+# temp path. Bracket classes keep this checker's own pattern out of its hits.
+check_machine_paths() {
+  local hits status=0
+  hits=$(git grep -n -i -E '/Users/v[o]n|dblg1fws4731glk[1]' -- .) || status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "$hits" >&2
+    echo "tracked files carry a local machine path" >&2
+    return 1
+  fi
+  if [ "$status" -gt 1 ]; then
+    echo "machine-paths check could not run (git grep exit $status)" >&2
+    return 1
+  fi
+  return 0
+}
+run_check "machine-paths" check_machine_paths
 run_check "comments"    python3 scripts/check_rs_comments.py $RS_FILES
 run_check "no-cjk"      python3 scripts/check_no_cjk.py
 # The script suites run one file per step, so a red file names itself instead

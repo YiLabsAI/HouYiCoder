@@ -577,7 +577,7 @@ fn test_self_hosted_calls_allow() {
         "cp .git/BISECT_LOG $TMPDIR/bisect.log",
         "cp .git/COMMIT_EDITMSG \"$TMPDIR/last-commit.txt\"",
         // A read-only sed paging a protected skill file.
-        "sed -n '1,120p' /Users/von/.claude/skills/deep-review/SKILL.md",
+        "sed -n '1,120p' /home/alice/.claude/skills/deep-review/SKILL.md",
         // A double-quoted argument with an escaped quote, which the scan once
         // misread as a closing quote.
         "grep -rn \"restore\\\"\" crates/",
@@ -607,7 +607,7 @@ fn test_self_hosted_writes_ask() {
     );
     assert_eq!(
         gate.decide(&bash_req(
-            "sed -i 's/x/y/' /Users/von/.claude/skills/deep-review/SKILL.md"
+            "sed -i 's/x/y/' /home/alice/.claude/skills/deep-review/SKILL.md"
         ))
         .outcome(),
         Outcome::Ask,
@@ -615,7 +615,7 @@ fn test_self_hosted_writes_ask() {
     );
     assert_eq!(
         gate.decide(&bash_req(
-            "sed '/pat/w /tmp/out' /Users/von/.claude/skills/deep-review/SKILL.md"
+            "sed '/pat/w /tmp/out' /home/alice/.claude/skills/deep-review/SKILL.md"
         ))
         .outcome(),
         Outcome::Ask,

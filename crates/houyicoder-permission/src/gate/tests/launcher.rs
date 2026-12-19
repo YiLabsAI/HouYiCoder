@@ -130,8 +130,8 @@ fn test_substitution_program_asks() {
 fn test_capture_value_stays_local() {
     let gate = gate();
     for command in [
-        "cd /Users/von/workspace/hicoder && h=$(git rev-parse --short HEAD) && echo $h",
-        "cd /Users/von/workspace/hicoder && s=$(git log -1 --format=%s) && printf '%s' \"$s\"",
+        "cd /workspace/project && h=$(git rev-parse --short HEAD) && echo $h",
+        "cd /workspace/project && s=$(git log -1 --format=%s) && printf '%s' \"$s\"",
     ] {
         assert_eq!(
             gate.decide(&bash_req(command)).outcome(),

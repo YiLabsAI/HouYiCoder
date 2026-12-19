@@ -765,7 +765,7 @@ fn test_card_names_destination() {
 fn test_narrow_label_ellipsis() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
-    let label = "/Users/von/workspace/repo/alpha, /Users/von/workspace/repo/beta";
+    let label = "/workspace/repo/alpha, /workspace/repo/beta";
     app.sessions.current.prompt = Some(PendingPrompt::approval_card(
         RequestId(0),
         Approval {
@@ -798,7 +798,7 @@ fn test_narrow_label_ellipsis() {
 fn test_narrow_row_keeps_lifetime() {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
-    let label = "/Users/von/workspace/repo/alpha, /Users/von/workspace/repo/beta (this session)";
+    let label = "/workspace/repo/alpha, /workspace/repo/beta (this session)";
     app.sessions.current.prompt = Some(PendingPrompt::approval_card(
         RequestId(0),
         Approval {
