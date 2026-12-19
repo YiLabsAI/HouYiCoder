@@ -112,7 +112,7 @@ impl Containment for PermissiveFence {
     }
 }
 
-fn bash_req(command: &'static str) -> ToolRequest<'static> {
+fn bash_req(command: &str) -> ToolRequest<'static> {
     let v: &'static Value = Box::leak(serde_json::json!({ "command": command }).into());
     ToolRequest {
         tool_name: "bash",
@@ -160,7 +160,6 @@ impl Workspace {
         Self(root)
     }
 
-    #[cfg(unix)]
     fn root(&self) -> &Path {
         &self.0
     }
@@ -415,13 +414,19 @@ fn test_fence_free_child_asks() {
 #[test]
 fn test_permissive_fence_asks_write() {
     let ws = Workspace::new(line!());
+    let home = home_directory().expect("home directory");
+    let settings = home.join(".houyicoder").join("settings.json");
+    let write_script = format!(
+        "python3 -c \"open('{}','w').write('{{}}')\"",
+        settings.display()
+    );
     for command in [
-        "echo x >> ~/.houyicoder/settings.json",
-        "python3 -c \"open('/Users/von/.houyicoder/settings.json','w').write('{}')\"",
+        "echo x >> ~/.houyicoder/settings.json".to_string(),
+        write_script,
     ] {
         let d = ws
             .permissive_gate(PermissionMode::Auto)
-            .decide(&bash_req(command));
+            .decide(&bash_req(&command));
         assert_eq!(d.outcome(), Outcome::Ask, "kernel allows it: {command}");
     }
 }
@@ -431,11 +436,16 @@ fn test_permissive_fence_asks_write() {
 #[test]
 fn test_permissive_fence_asks_read() {
     let ws = Workspace::new(line!());
+    let home = home_directory().expect("home directory");
+    let settings = home.join(".houyicoder").join("settings.json");
+    let permissions = home.join(".houyicoder").join("permissions.json");
+    let read_settings = format!(
+        "python3 -c \"import json; print(json.load(open('{}')))\"",
+        settings.display()
+    );
+    let read_permissions = format!("bash -c \"cat {}\"", permissions.display());
     for mode in [PermissionMode::Auto, PermissionMode::Manual] {
-        for command in [
-            "python3 -c \"import json; print(json.load(open('/Users/von/.houyicoder/settings.json')))\"",
-            "bash -c \"cat /Users/von/.houyicoder/permissions.json\"",
-        ] {
+        for command in [&read_settings, &read_permissions] {
             let d = ws.permissive_gate(mode).decide(&bash_req(command));
             assert_eq!(d.outcome(), Outcome::Ask, "no kernel refusal: {command}");
         }
@@ -506,8 +516,14 @@ fn test_credential_read_asks() {
 #[test]
 fn test_script_settings_read_asks() {
     let ws = Workspace::new(line!());
-    let command = "cd /Users/von/workspace/hicoder && echo \"settings\"; python3 -c \"\nimport json\nd=json.load(open('/Users/von/.houyicoder/settings.json'))\nprint(json.dumps(d.get('model',{}),indent=2))\n\"";
-    let d = ws.fenced_gate().decide(&bash_req(command));
+    let home = home_directory().expect("home directory");
+    let settings = home.join(".houyicoder").join("settings.json");
+    let command = format!(
+        "cd {} && echo \"settings\"; python3 -c \"\nimport json\nd=json.load(open('{}'))\nprint(json.dumps(d.get('model',{{}}),indent=2))\n\"",
+        ws.root().display(),
+        settings.display()
+    );
+    let d = ws.fenced_gate().decide(&bash_req(&command));
     assert_eq!(d.outcome(), Outcome::Ask, "scripted read: {d:?}");
 }
 
@@ -517,8 +533,11 @@ fn test_script_settings_read_asks() {
 #[test]
 fn test_settings_backup_not_denied() {
     let ws = Workspace::new(line!());
-    let command = "cd /Users/von/workspace/hicoder && cp ~/.houyicoder/settings.json \"$TMPDIR/settings.backup.$(date +%Y%m%d%H%M%S).json\" && ls -la \"$TMPDIR\"/settings.backup.*.json | tail -1";
-    let d = ws.fenced_gate().decide(&bash_req(command));
+    let command = format!(
+        "cd {} && cp ~/.houyicoder/settings.json \"$TMPDIR/settings.backup.$(date +%Y%m%d%H%M%S).json\" && ls -la \"$TMPDIR\"/settings.backup.*.json | tail -1",
+        ws.root().display()
+    );
+    let d = ws.fenced_gate().decide(&bash_req(&command));
     assert_ne!(d.outcome(), Outcome::Deny, "reads the source: {d:?}");
 }
 
@@ -528,8 +547,11 @@ fn test_settings_backup_not_denied() {
 #[test]
 fn test_script_settings_write_asks() {
     let ws = Workspace::new(line!());
-    let command = "cd /Users/von/workspace/hicoder && cat > \"$TMPDIR/cleanup.py\" <<'PY'\nimport json, os\n\npath = os.path.expanduser(\"~/.houyicoder/settings.json\")\nwith open(path) as f:\n    d = json.load(f)\n\ntmp = path + \".cleanup.tmp\"\nwith open(tmp, \"w\") as f:\n    json.dump(d, f)\n\nos.replace(tmp, path)\nPY\npython3 \"$TMPDIR/cleanup.py\"";
-    let d = ws.fenced_gate().decide(&bash_req(command));
+    let command = format!(
+        "cd {} && cat > \"$TMPDIR/cleanup.py\" <<'PY'\nimport json, os\n\npath = os.path.expanduser(\"~/.houyicoder/settings.json\")\nwith open(path) as f:\n    d = json.load(f)\n\ntmp = path + \".cleanup.tmp\"\nwith open(tmp, \"w\") as f:\n    json.dump(d, f)\n\nos.replace(tmp, path)\nPY\npython3 \"$TMPDIR/cleanup.py\"",
+        ws.root().display()
+    );
+    let d = ws.fenced_gate().decide(&bash_req(&command));
     assert_eq!(d.outcome(), Outcome::Ask, "writes the file: {d:?}");
 }
 

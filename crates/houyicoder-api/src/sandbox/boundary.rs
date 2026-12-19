@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::fs::{read_link, symlink_metadata};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use houyicoder_platform::host::fs::BACKSLASH_SEPARATOR;
 use serde_json::Value;
@@ -17,6 +17,39 @@ pub fn is_within_bounds(candidate: &Path, root: &Path, additional: &[PathBuf]) -
     candidate.starts_with(root) || additional.iter().any(|dir| candidate.starts_with(dir))
 }
 
+/// Whether a parent-directory step leaves a component that is missing or is
+/// not a plain directory.
+///
+/// POSIX refuses to resolve a parent step through a directory that does not
+/// exist. Windows collapses parent steps as text before checking existence, so
+/// a traversal through a missing name can resolve to an ancestor. Checking
+/// every parent step against the file system before it is popped keeps the
+/// fail-closed contract on each platform.
+fn has_missing_parent_step(path: &Path) -> bool {
+    if !path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return false;
+    }
+    let mut check = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => check.push(prefix.as_os_str()),
+            Component::RootDir => check.push(Component::RootDir),
+            Component::CurDir => {}
+            Component::ParentDir => match symlink_metadata(&check) {
+                Ok(meta) if meta.is_dir() => {
+                    check.pop();
+                }
+                _ => return true,
+            },
+            Component::Normal(name) => check.push(name),
+        }
+    }
+    false
+}
+
 /// Canonicalize a tool path, following links to the final target and resolving
 /// the nearest existing ancestor when the trailing segments are absent.
 ///
@@ -28,13 +61,17 @@ pub fn is_within_bounds(candidate: &Path, root: &Path, additional: &[PathBuf]) -
 /// sees an out-of-bounds path.
 ///
 /// Returns None when the path cannot be resolved safely: a link cycle, a
-/// missing intermediate directory, or more hops than a bounded follow allows.
+/// missing intermediate directory, a parent step through a component that is
+/// not a plain directory, or more hops than a bounded follow allows.
 /// None is a fail-closed signal; every caller must refuse rather than fall back
 /// to the spelling it supplied.
 pub fn normalize_tool_path(base: &Path) -> Option<PathBuf> {
     const MAX_LINK_HOPS: u8 = 40;
     let mut current = base.to_path_buf();
     for _ in 0..MAX_LINK_HOPS {
+        if has_missing_parent_step(&current) {
+            return None;
+        }
         if let Ok(canonical) = dunce::canonicalize(&current) {
             return Some(canonical);
         }

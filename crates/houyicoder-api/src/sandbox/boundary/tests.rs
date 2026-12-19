@@ -11,7 +11,10 @@ use std::process::id;
 
 #[cfg(unix)]
 use super::{BoundaryAccess, BoundaryGrant, boundary_grants_for};
-use super::{normalize_tool_path, remap_stale_session_tmpdir, same_parent_ignoring_private};
+use super::{
+    has_missing_parent_step, normalize_tool_path, remap_stale_session_tmpdir,
+    same_parent_ignoring_private,
+};
 use dunce::canonicalize;
 
 /// A stale session temporary directory left by an earlier process is re-rooted
@@ -176,6 +179,48 @@ fn test_missing_parent_step_unresolved() {
     let scratch = Scratch::new(line!());
     assert_eq!(
         normalize_tool_path(&scratch.root().join("missing/../../etc/passwd")),
+        None
+    );
+}
+
+/// The parent-step guard rejects a traversal through a missing directory on
+/// every platform, including hosts that would collapse the path text first.
+#[test]
+fn test_parent_step_rejected() {
+    let scratch = Scratch::new(line!());
+    let missing = scratch.root().join("missing/../../etc/passwd");
+    assert!(has_missing_parent_step(&missing));
+    let existing = scratch.root().join("present");
+    create_dir_all(&existing).expect("present dir");
+    assert!(!has_missing_parent_step(
+        &scratch.root().join("present/../target.txt")
+    ));
+}
+
+/// A parent step through a directory that exists still resolves to the
+/// ancestor it names, so the guard rejects only missing ones.
+#[test]
+fn test_existing_parent_resolves() {
+    let scratch = Scratch::new(line!());
+    create_dir_all(scratch.root().join("present")).expect("present dir");
+    assert_eq!(
+        normalize_tool_path(&scratch.root().join("present/../target.txt")),
+        Some(scratch.root().join("target.txt"))
+    );
+}
+
+/// A parent step through a link is rejected rather than resolved, because the
+/// textual ancestor is not the link target's parent.
+#[test]
+#[cfg(unix)]
+fn test_symlink_parent_rejected() {
+    let scratch = Scratch::new(line!());
+    let present = scratch.root().join("present");
+    create_dir_all(&present).expect("present dir");
+    let link = scratch.root().join("dirlink");
+    symlink(&present, &link).expect("dir symlink");
+    assert_eq!(
+        normalize_tool_path(&scratch.root().join("dirlink/../target.txt")),
         None
     );
 }
