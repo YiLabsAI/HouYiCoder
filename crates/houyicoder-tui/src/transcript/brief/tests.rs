@@ -150,6 +150,35 @@ fn test_memory_lifecycle_labels() {
     );
 }
 
+/// A memory read names its scope on the call row when one was passed, so
+/// two scopes holding copies of the same key do not look identical. A call
+/// missing its key keeps the raw JSON fallback so the scope stays visible.
+#[test]
+fn test_memory_brief_scope() {
+    assert_eq!(
+        tool_call_brief(
+            "memory_read",
+            &serde_json::json!({"key": "rule-z", "scope": "project"})
+        ),
+        "rule-z, scope=project"
+    );
+    assert_eq!(
+        tool_call_brief(
+            "show_memory",
+            &serde_json::json!({"key": "rule-z", "scope": "user"})
+        ),
+        "rule-z, scope=user"
+    );
+    assert_eq!(
+        tool_call_brief("memory_read", &serde_json::json!({"key": "rule-z"})),
+        "rule-z"
+    );
+    assert_eq!(
+        tool_call_brief("memory_read", &serde_json::json!({"scope": "project"})),
+        r#"{"scope":"project"}"#
+    );
+}
+
 #[test]
 fn test_write_brief_is_path() {
     // A Write call's input embeds the file content; the chip must show

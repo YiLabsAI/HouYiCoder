@@ -14,8 +14,9 @@ pub(crate) const MEMORY_RECALL_BUDGET: usize = 2000;
 
 /// Render recalled memories as untrusted model context.
 ///
-/// Entries include source, age, description, content, and a freshness warning
-/// when current code should be rechecked.
+/// Each header names the type and storage scope with explicit key-value
+/// labels, then the age, description, and content. A freshness warning
+/// follows when current code should be rechecked.
 pub(crate) fn render_recall_text(entries: &[MemoryEntry]) -> String {
     if entries.is_empty() {
         return String::new();
@@ -28,20 +29,20 @@ pub(crate) fn render_recall_text(entries: &[MemoryEntry]) -> String {
     for entry in entries {
         let age_days = memory_age_days(entry.mtime_secs, now_secs);
         let age_label = memory_age_label(age_days);
-        let header = if entry.description.is_empty() {
-            format!(
-                "- [{}] {} ({})\n",
+        let labels = match entry.scope {
+            Some(scope) => format!(
+                "(type: {}, scope: {})",
                 entry.memory_type.as_label(),
-                entry.key,
-                age_label
-            )
+                scope.as_label()
+            ),
+            None => format!("(type: {})", entry.memory_type.as_label()),
+        };
+        let header = if entry.description.is_empty() {
+            format!("- {labels} {} ({})\n", entry.key, age_label)
         } else {
             format!(
-                "- [{}] {} ({}): {}\n",
-                entry.memory_type.as_label(),
-                entry.key,
-                age_label,
-                entry.description
+                "- {labels} {} ({}): {}\n",
+                entry.key, age_label, entry.description
             )
         };
         text.push_str(&header);

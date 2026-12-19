@@ -5,7 +5,7 @@ use crate::agent::multi_agent::registry::built_in_general_purpose;
 use crate::agent::skill::listing::format_skill_listing;
 use houyicoder_api::skill::{SkillDescriptor, SkillUsage};
 use houyicoder_context::{
-    EventId, MemoryEntry, MemoryType, SessionEvent, SessionId, SessionLogEntry,
+    EventId, MemoryEntry, MemoryScope, MemoryType, SessionEvent, SessionId, SessionLogEntry,
 };
 use houyicoder_protocol::llm::ToolDef;
 use prompt::SystemPrompt;
@@ -347,12 +347,13 @@ fn test_memory_behavior_section_present() {
 }
 
 /// The render helper produces a system-reminder-wrapped attachment whose
-/// body carries the manifest header (type tag in brackets, key, age in
-/// parentheses, description hook), the entry body, and a staleness caveat
-/// for entries older than a day. Scan format so the model reads the
-/// same shape it expects. The wrapper marks the content
-/// as injected context, and the assembly merges this text into the user
-/// turn — the system prompt itself stays free of recalled memory.
+/// body carries the manifest header (explicit type and scope key-value
+/// labels, key, age in parentheses, description hook), the entry body, and
+/// a staleness caveat for entries older than a day. The labels keep a type
+/// such as user or project from reading as the storage scope. The wrapper
+/// marks the content as injected context, and the assembly merges this
+/// text into the user turn while the system prompt stays free of recalled
+/// memory.
 #[test]
 fn test_memory_manifest_format_aligned() {
     let entry = MemoryEntry::new(
@@ -360,7 +361,8 @@ fn test_memory_manifest_format_aligned() {
         "make check must stay green",
         MemoryType::Project,
     )
-    .with_meta("the build must pass before commit", 0);
+    .with_meta("the build must pass before commit", 0)
+    .with_scope(MemoryScope::Auto);
     let text = render_recall_text(&[entry]);
     assert!(
         text.contains("<system-reminder>"),
@@ -371,8 +373,8 @@ fn test_memory_manifest_format_aligned() {
         "Recalled memories heading present"
     );
     assert!(
-        text.contains("- [project] build-gate"),
-        "manifest header: type tag + key, got: {text}"
+        text.contains("- (type: project, scope: auto) build-gate"),
+        "manifest header names type and scope explicitly, got: {text}"
     );
     assert!(
         text.contains("the build must pass before commit"),
@@ -392,6 +394,23 @@ fn test_memory_manifest_format_aligned() {
     );
 }
 
+/// A recalled entry with no recorded scope names its type alone rather
+/// than inventing a storage scope.
+#[test]
+fn test_memory_unscoped_header() {
+    let entry = MemoryEntry::new("typed-note", "body", MemoryType::Feedback)
+        .with_meta("no scope recorded", 0);
+    let text = render_recall_text(&[entry]);
+    assert!(
+        text.contains("- (type: feedback) typed-note"),
+        "header names type without inventing scope, got: {text}"
+    );
+    assert!(
+        !text.contains("scope:"),
+        "no scope label when the scope is unknown, got: {text}"
+    );
+}
+
 /// A fresh entry renders without a staleness caveat.
 #[test]
 fn test_memory_manifest_no_caveat() {
@@ -400,11 +419,12 @@ fn test_memory_manifest_no_caveat() {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let entry = MemoryEntry::new("fresh-note", "just saved a fact", MemoryType::User)
-        .with_meta("a recent fact", now);
+        .with_meta("a recent fact", now)
+        .with_scope(MemoryScope::Project);
     let text = render_recall_text(&[entry]);
     assert!(
-        text.contains("- [user] fresh-note (today)"),
-        "fresh entry shows today, got: {text}"
+        text.contains("- (type: user, scope: project) fresh-note (today)"),
+        "fresh entry shows type, scope, and today, got: {text}"
     );
     assert!(
         !text.contains("point-in-time"),

@@ -3,7 +3,8 @@
 //! which own the read path, so there is no path-escape surface for the agent
 //! to probe and the result is the parsed entry rather than raw file text. A
 //! key stored in more than one scope is an error naming the scopes, never a
-//! silent newest.
+//! silent newest. A requested scope that does not hold the key resolves to
+//! the one scope that does, and the result reports the scope it came from.
 //!
 //! Read-only by construction, so the approval gate stays off.
 
@@ -34,9 +35,11 @@ impl Tool for MemoryReadTool {
     }
     fn description(&self) -> &str {
         "Read the full body of one stored memory by its key. Returns the key, \
-         description, type, mtime, and content. Use it when a memory listing \
-         shows a candidate you need to inspect in full before acting on it. \
-         Pass scope when the same key is stored in more than one scope."
+         description, type, scope when known, mtime, and content. Use it when \
+         a memory listing shows a candidate you need to inspect in full \
+         before acting on it. Pass scope when the same key is stored in more \
+         than one scope; a scope that lacks the key resolves to the unique \
+         scope that holds it."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -75,13 +78,18 @@ impl Tool for MemoryReadTool {
                 None => None,
             };
             let entry = read_body(&*provider, key, scope)?;
-            Ok(json!({
+            let scope_label = entry.scope.or(scope).map(MemoryScope::as_label);
+            let mut result = json!({
                 "key": entry.key,
                 "description": entry.description,
                 "type": entry.memory_type.as_label(),
                 "mtime": entry.mtime_secs,
                 "content": entry.content,
-            }))
+            });
+            if let Some(label) = scope_label {
+                result["scope"] = json!(label);
+            }
+            Ok(result)
         })
     }
     fn is_read_only(&self) -> bool {
@@ -118,12 +126,35 @@ fn read_body(
     scope: Option<MemoryScope>,
 ) -> Result<MemoryEntry, ToolError> {
     if let Some(scope) = scope {
-        return provider.show_memory_in_scope(key, scope).ok_or_else(|| {
-            ToolError::Failed(format!(
+        if let Some(entry) = provider.show_memory_in_scope(key, scope) {
+            return Ok(attach_scope(entry, scope));
+        }
+        let scopes = provider.scopes_for_key(key);
+        return match scopes.as_slice() {
+            [] => Err(ToolError::Failed(format!(
                 "memory_read: no memory with key '{key}' in scope '{}'",
                 scope.as_label()
-            ))
-        });
+            ))),
+            [actual] => provider
+                .show_memory_in_scope(key, *actual)
+                .map(|entry| attach_scope(entry, *actual))
+                .ok_or_else(|| {
+                    ToolError::Failed(format!(
+                        "memory_read: no memory with key '{key}' in scope '{}' or '{}'",
+                        scope.as_label(),
+                        actual.as_label()
+                    ))
+                }),
+            _ => {
+                let names: Vec<&str> = scopes.iter().map(|s| s.as_label()).collect();
+                Err(ToolError::InvalidInput(format!(
+                    "memory_read: '{key}' is not in scope '{}' but is stored in {} scopes ({}); pass scope to choose one",
+                    scope.as_label(),
+                    scopes.len(),
+                    names.join(", ")
+                )))
+            }
+        };
     }
     let scopes = provider.scopes_for_key(key);
     if scopes.len() > 1 {
@@ -134,9 +165,23 @@ fn read_body(
             names.join(", ")
         )));
     }
-    provider
+    let entry = provider
         .show_memory(key)
-        .ok_or_else(|| ToolError::Failed(format!("memory_read: no memory with key '{key}'")))
+        .ok_or_else(|| ToolError::Failed(format!("memory_read: no memory with key '{key}'")))?;
+    Ok(match (entry.scope, scopes.first()) {
+        (None, Some(actual)) => attach_scope(entry, *actual),
+        _ => entry,
+    })
+}
+
+/// Record the scope a read resolved to when the provider did not already
+/// stamp the entry, so the result names the copy it returned.
+fn attach_scope(entry: MemoryEntry, scope: MemoryScope) -> MemoryEntry {
+    if entry.scope.is_some() {
+        entry
+    } else {
+        entry.with_scope(scope)
+    }
 }
 
 #[cfg(test)]

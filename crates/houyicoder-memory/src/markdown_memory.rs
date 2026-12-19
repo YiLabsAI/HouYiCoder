@@ -304,9 +304,9 @@ impl MarkdownMemoryProvider {
         Ok(fm)
     }
 
-    /// Read the full topic record (frontmatter plus body) and map it
-    /// into a MemoryEntry.
-    fn read_topic(&self, path: &Path) -> Result<MemoryEntry, MemoryError> {
+    /// Read the full topic record (frontmatter plus body) and map it into a
+    /// MemoryEntry tagged with the scope its root belongs to.
+    fn read_topic(&self, path: &Path, scope: MemoryScope) -> Result<MemoryEntry, MemoryError> {
         let text = fs::read_to_string(path).map_err(|e| match e.kind() {
             ErrorKind::NotFound => MemoryError::NotFound,
             _ => MemoryError::Io,
@@ -325,7 +325,8 @@ impl MarkdownMemoryProvider {
             .unwrap_or(0);
         Ok(MemoryEntry::new(key, body, fm.memory_type)
             .with_meta(fm.description.clone(), mtime_secs)
-            .with_origin(fm.origin))
+            .with_origin(fm.origin)
+            .with_scope(scope))
     }
 
     /// Republish the given root's index after a topic write. Re-rendering the
@@ -399,7 +400,7 @@ impl MemoryProvider for MarkdownMemoryProvider {
         let filename = format!("{key}.md");
         // Direct probe first across all roots (explicit scopes outrank auto scope,
         // then newest mtime wins) matching scan_candidates priority.
-        let mut best: Option<(u8, u64, PathBuf)> = None;
+        let mut best: Option<(u8, u64, PathBuf, MemoryScope)> = None;
         for (root_index, root) in self.roots.iter().enumerate() {
             let path = root.join(&filename);
             if let Ok(meta) = fs::metadata(&path)
@@ -414,17 +415,17 @@ impl MemoryProvider for MarkdownMemoryProvider {
                     .unwrap_or(0);
                 let is_better = match &best {
                     None => true,
-                    Some((best_rank, best_mtime, _)) => {
+                    Some((best_rank, best_mtime, _, _)) => {
                         (rank, Reverse(mtime)) < (*best_rank, Reverse(*best_mtime))
                     }
                 };
                 if is_better {
-                    best = Some((rank, mtime, path));
+                    best = Some((rank, mtime, path, MemoryScope::for_root_index(root_index)));
                 }
             }
         }
-        if let Some((_, _, path)) = best {
-            return self.read_topic(&path).ok();
+        if let Some((_, _, path, scope)) = best {
+            return self.read_topic(&path, scope).ok();
         }
         None
     }

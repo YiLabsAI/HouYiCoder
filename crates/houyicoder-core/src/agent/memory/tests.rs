@@ -86,11 +86,12 @@ fn test_index_stops_at_budget() {
     assert!(count > 0, "some rows still fit");
 }
 
-/// Keys stored in multiple scopes carry a scope tag in the index so a
-/// reader can pass scope directly to memory_read instead of hitting an
-/// ambiguity error first.
+/// Every index row carries its scope tag beside the type group so a reader
+/// can pass the storage scope directly to memory_read. A type label such as
+/// user or project shares words with the scope vocabulary, so it cannot
+/// stand in for the scope even when the key is unique.
 #[test]
-fn test_index_marks_duplicate_scopes() {
+fn test_index_rows_show_scope() {
     let rows = vec![
         summary("shared-rule", MemoryType::Feedback, MemoryScope::User),
         summary("shared-rule", MemoryType::Feedback, MemoryScope::Auto),
@@ -99,12 +100,23 @@ fn test_index_marks_duplicate_scopes() {
         summary("unique-rule", MemoryType::Feedback, MemoryScope::Project),
     ];
     let text = render_index(&rows);
-    assert!(text.contains("[scope: user]"), "got:\n{text}");
-    assert!(text.contains("[scope: auto]"), "got:\n{text}");
+    assert!(
+        text.contains("- shared-rule: one line [scope: user]"),
+        "got:\n{text}"
+    );
+    assert!(
+        text.contains("- shared-rule: one line [scope: auto]"),
+        "got:\n{text}"
+    );
     assert!(text.contains("- empty-desc: [scope: user]"), "got:\n{text}");
     assert!(
-        !text.contains("unique-rule: one line [scope:"),
-        "unique keys stay compact:\n{text}"
+        text.contains("- unique-rule: one line [scope: project]"),
+        "unique keys name their scope too:\n{text}"
+    );
+    assert_eq!(
+        text.matches("[scope: ").count(),
+        rows.len(),
+        "every row carries one scope tag:\n{text}"
     );
 }
 

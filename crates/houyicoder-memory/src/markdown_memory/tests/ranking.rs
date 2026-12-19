@@ -541,6 +541,7 @@ fn test_index_cap_char_boundary() {
                 description: String::new(),
                 mtime_secs: 0,
                 origin: MemoryOrigin::User,
+                scope: None,
             },
             MemoryScope::Auto,
             None,

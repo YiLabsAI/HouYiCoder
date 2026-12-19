@@ -16,9 +16,18 @@ pub fn tool_invocation(tool: &str, input: &Value) -> String {
         "bash" => scalar_or_json(input, "command"),
         "read" | "write" | "edit" | "multiedit" => scalar_or_json(input, "path"),
         "grep" | "glob" => scalar_or_json(input, "pattern"),
-        "memory_write" | "memory_read" | "memory_delete" | "memory_archive" | "memory_promote"
+        "memory_write" | "memory_delete" | "memory_archive" | "memory_promote"
         | "memory_demote" | "save_memory" | "delete_memory" | "promote_memory"
-        | "demote_memory" | "show_memory" => scalar_or_json(input, "key"),
+        | "demote_memory" => scalar_or_json(input, "key"),
+        "memory_read" | "show_memory" => {
+            let key = scalar(input, "key");
+            let scope = scalar(input, "scope");
+            if key.is_empty() || scope.is_empty() {
+                scalar_or_json(input, "key")
+            } else {
+                format!("{key}, scope={scope}")
+            }
+        }
         "memory_search" | "search_memory" => scalar_or_json(input, "query"),
         "WebFetch" | "webfetch" => scalar_or_json(input, "url"),
         "skill" => {

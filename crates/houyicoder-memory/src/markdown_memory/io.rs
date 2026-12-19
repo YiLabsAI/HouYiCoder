@@ -547,7 +547,7 @@ pub(super) fn show_memory_in_scope_impl(
     let topic = MarkdownMemoryProvider::scan_root(provider.root_for_scope(scope))
         .into_iter()
         .find(|t| t.key == key)?;
-    provider.read_topic(&topic.path).ok()
+    provider.read_topic(&topic.path, scope).ok()
 }
 
 /// The scopes holding a key, in root order. Reads every root instead of the

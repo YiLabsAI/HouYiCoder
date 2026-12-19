@@ -80,14 +80,9 @@ fn rule_card_text(body: &str) -> String {
 }
 
 /// Render the injected index under one token budget, prioritizing explicit
-/// scopes before automatic entries. Keys stored in more than one scope carry
-/// their scope tag so memory_read callers can pass scope without hitting an
-/// ambiguity error first.
+/// scopes before automatic entries. Every row carries its scope tag beside
+/// the type group so memory_read callers can pass the storage scope directly.
 pub(crate) fn render_index(summaries: &[MemorySummary]) -> String {
-    let mut key_counts: HashMap<&str, usize> = HashMap::new();
-    for summary in summaries {
-        *key_counts.entry(summary.key.as_str()).or_default() += 1;
-    }
     let mut selected: Vec<(&MemorySummary, String)> = Vec::new();
     let mut used = 0usize;
     for scope in [MemoryScope::User, MemoryScope::Project, MemoryScope::Auto] {
@@ -95,18 +90,14 @@ pub(crate) fn render_index(summaries: &[MemorySummary]) -> String {
             if selected.len() >= INDEX_ENTRY_CAP {
                 break;
             }
-            let desc = if key_counts.get(summary.key.as_str()).copied().unwrap_or(0) > 1 {
-                if summary.description.is_empty() {
-                    format!("[scope: {}]", summary.scope.as_label())
-                } else {
-                    format!(
-                        "{} [scope: {}]",
-                        summary.description,
-                        summary.scope.as_label()
-                    )
-                }
+            let desc = if summary.description.is_empty() {
+                format!("[scope: {}]", summary.scope.as_label())
             } else {
-                summary.description.clone()
+                format!(
+                    "{} [scope: {}]",
+                    summary.description,
+                    summary.scope.as_label()
+                )
             };
             let cost = tokens_for(&format!("{}\n", memory_index_row(&summary.key, &desc)));
             if used + cost > INDEX_TOKEN_BUDGET {

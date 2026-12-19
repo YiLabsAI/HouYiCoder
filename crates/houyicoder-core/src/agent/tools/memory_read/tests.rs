@@ -53,6 +53,7 @@ impl MemoryProvider for TwoScopeMemory {
                 format!("body stored in {}", scope.as_label()),
                 MemoryType::Feedback,
             )
+            .with_scope(scope)
         })
     }
     fn scopes_for_key(&self, key: &str) -> Vec<MemoryScope> {
@@ -65,7 +66,8 @@ impl MemoryProvider for TwoScopeMemory {
 }
 
 /// A provider holding a key in exactly one scope — an unscoped read of it
-/// must go straight through to the merged read rather than refuse.
+/// goes straight through, and a read naming another scope resolves to the
+/// one scope that actually stores the key.
 struct SingleScopeMemory;
 
 impl MemoryProvider for SingleScopeMemory {
@@ -78,7 +80,13 @@ impl MemoryProvider for SingleScopeMemory {
         Ok(MemoryWriteOutcome::Created)
     }
     fn show_memory(&self, key: &str) -> Option<MemoryEntry> {
-        (key == "rule-one").then(|| MemoryEntry::new(key, "the only copy", MemoryType::Feedback))
+        self.show_memory_in_scope(key, MemoryScope::User)
+    }
+    fn show_memory_in_scope(&self, key: &str, scope: MemoryScope) -> Option<MemoryEntry> {
+        (key == "rule-one" && scope == MemoryScope::User).then(|| {
+            MemoryEntry::new(key, "the only copy", MemoryType::Feedback)
+                .with_scope(MemoryScope::User)
+        })
     }
     fn scopes_for_key(&self, key: &str) -> Vec<MemoryScope> {
         if key == "rule-one" {
@@ -173,7 +181,8 @@ fn test_memory_schema_pins_fields() {
     assert!(props.contains_key("key") && props.contains_key("scope"));
 }
 
-/// A named scope reads that scope's copy, not whichever one is newest.
+/// A named scope reads that scope's copy, not whichever one is newest, and
+/// the result reports the scope it came from.
 #[tokio::test]
 async fn test_memory_scope_selects_copy() {
     let tool = MemoryReadTool::new(Arc::new(TwoScopeMemory) as Arc<dyn MemoryProvider>);
@@ -181,10 +190,12 @@ async fn test_memory_scope_selects_copy() {
         .await
         .expect("scoped read");
     assert_eq!(out["content"], "body stored in project");
+    assert_eq!(out["scope"], "project");
     let out = run(&tool, json!({"key": "rule-x", "scope": "auto"}))
         .await
         .expect("scoped read");
     assert_eq!(out["content"], "body stored in auto");
+    assert_eq!(out["scope"], "auto");
 }
 
 /// A key in two scopes with no scope named is an error listing them, so a
@@ -208,18 +219,52 @@ async fn test_memory_ambiguous_key_errors() {
     assert!(msg.contains("pass scope"), "error names the way out: {msg}");
 }
 
-/// A named scope that does not hold the key reports that scope, with no
-/// fallback to another root that would answer with a different body.
+/// A named scope that lacks the key while other scopes hold it lists the
+/// scopes that do, with no silent pick that would answer with a different
+/// body than the caller asked for.
 #[tokio::test]
-async fn test_memory_scope_absent_key() {
+async fn test_memory_scope_miss_lists() {
     let tool = MemoryReadTool::new(Arc::new(TwoScopeMemory) as Arc<dyn MemoryProvider>);
     let err = run(&tool, json!({"key": "rule-x", "scope": "user"}))
         .await
-        .expect_err("absent scope errors");
+        .expect_err("multi-scope miss errors");
     assert!(
-        err.to_string().contains("in scope 'user'"),
-        "error names the scope that was read: {err}"
+        matches!(err, ToolError::InvalidInput(_)),
+        "the listed scopes make it a caller error: {err:?}"
     );
+    let msg = err.to_string();
+    assert!(msg.contains("in scope 'user'"), "names the miss: {msg}");
+    assert!(
+        msg.contains("project") && msg.contains("auto"),
+        "lists the real scopes: {msg}"
+    );
+}
+
+/// A named scope that no scope stores resolves to an absence error naming
+/// the requested scope, with no fallback to another scope.
+#[tokio::test]
+async fn test_memory_scope_absent() {
+    let tool = MemoryReadTool::new(Arc::new(TwoScopeMemory) as Arc<dyn MemoryProvider>);
+    let err = run(&tool, json!({"key": "absent", "scope": "user"}))
+        .await
+        .expect_err("absent key errors");
+    assert!(
+        err.to_string()
+            .contains("no memory with key 'absent' in scope 'user'"),
+        "error names key and scope: {err}"
+    );
+}
+
+/// A named scope that misses while another scope uniquely holds the key
+/// resolves to that scope and reports the actual scope that was read.
+#[tokio::test]
+async fn test_memory_scope_falls_back() {
+    let tool = MemoryReadTool::new(Arc::new(SingleScopeMemory) as Arc<dyn MemoryProvider>);
+    let out = run(&tool, json!({"key": "rule-one", "scope": "project"}))
+        .await
+        .expect("unique scope resolves");
+    assert_eq!(out["content"], "the only copy");
+    assert_eq!(out["scope"], "user");
 }
 
 /// A scope label the provider does not know is rejected rather than
@@ -237,7 +282,8 @@ async fn test_memory_unknown_scope_errors() {
 }
 
 /// A key living in exactly one scope reads without naming it — the
-/// ambiguity refusal starts at a second copy, not at the first.
+/// ambiguity refusal starts at a second copy, not at the first — and the
+/// result reports the scope that holds it.
 #[tokio::test]
 async fn test_memory_single_scope_reads() {
     let tool = MemoryReadTool::new(Arc::new(SingleScopeMemory) as Arc<dyn MemoryProvider>);
@@ -245,6 +291,7 @@ async fn test_memory_single_scope_reads() {
         .await
         .expect("single-scope read succeeds");
     assert_eq!(out["content"], "the only copy");
+    assert_eq!(out["scope"], "user");
 }
 
 #[test]

@@ -187,6 +187,10 @@ pub struct MemoryEntry {
     pub description: String,
     pub mtime_secs: u64,
     pub origin: MemoryOrigin,
+    /// The storage scope the reader resolved this copy from, when known.
+    /// A recall header names it beside the type so a caller can ask for the
+    /// same copy without guessing which scope holds it.
+    pub scope: Option<MemoryScope>,
 }
 
 impl MemoryEntry {
@@ -206,6 +210,7 @@ impl MemoryEntry {
             description: String::new(),
             mtime_secs: 0,
             origin: MemoryOrigin::User,
+            scope: None,
         }
     }
 
@@ -221,6 +226,12 @@ impl MemoryEntry {
     /// construction (the LLM never provides origin).
     pub fn with_origin(mut self, origin: MemoryOrigin) -> Self {
         self.origin = origin;
+        self
+    }
+
+    /// Attach the storage scope the reader resolved this entry from.
+    pub fn with_scope(mut self, scope: MemoryScope) -> Self {
+        self.scope = Some(scope);
         self
     }
 }

@@ -70,17 +70,20 @@ fn test_show_scoped_body() {
         1,
         "the merged listing shows one row, so only scopes_for_key sees the second"
     );
+    let user_copy = p
+        .show_memory_in_scope("rule-x", MemoryScope::User)
+        .expect("user copy");
+    assert_eq!(user_copy.content, "body from the user root");
+    assert_eq!(user_copy.scope, Some(MemoryScope::User));
+    let auto_copy = p
+        .show_memory_in_scope("rule-x", MemoryScope::Auto)
+        .expect("auto copy");
+    assert_eq!(auto_copy.content, "body from the auto root");
+    assert_eq!(auto_copy.scope, Some(MemoryScope::Auto));
     assert_eq!(
-        p.show_memory_in_scope("rule-x", MemoryScope::User)
-            .expect("user copy")
-            .content,
-        "body from the user root"
-    );
-    assert_eq!(
-        p.show_memory_in_scope("rule-x", MemoryScope::Auto)
-            .expect("auto copy")
-            .content,
-        "body from the auto root"
+        p.show_memory("rule-x").expect("merged copy").scope,
+        Some(MemoryScope::User),
+        "the merged read names the explicit scope it preferred"
     );
     assert!(
         p.show_memory_in_scope("rule-x", MemoryScope::Project)

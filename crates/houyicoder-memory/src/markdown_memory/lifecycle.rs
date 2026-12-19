@@ -327,7 +327,7 @@ impl MarkdownMemoryProvider {
             .root_for_scope(scope)
             .join(ARCHIVE_DIR)
             .join(format!("{key}.md"));
-        self.read_topic(&path).ok()
+        self.read_topic(&path, scope).ok()
     }
 
     pub(super) fn replace_in_scope_impl(

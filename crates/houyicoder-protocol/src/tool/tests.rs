@@ -67,6 +67,27 @@ fn test_memory_tools_key_field() {
     }
 }
 
+/// A memory read that names a scope shows it beside the key, so two copies
+/// of the same key resolve to different invocation text for the chip, the
+/// verbose view, and the search index alike.
+#[test]
+fn test_memory_scope_invocation() {
+    for tool in ["memory_read", "show_memory"] {
+        let scoped = serde_json::json!({ "key": "rule-x", "scope": "project" });
+        assert_eq!(
+            tool_invocation(tool, &scoped),
+            "rule-x, scope=project",
+            "{tool} should show its scope"
+        );
+        let unscoped = serde_json::json!({ "key": "rule-x" });
+        assert_eq!(
+            tool_invocation(tool, &unscoped),
+            "rule-x",
+            "{tool} without scope keeps the plain key"
+        );
+    }
+}
+
 #[test]
 fn test_search_pulls_query() {
     // search_memory takes a free-text query rather than a key; the chip
