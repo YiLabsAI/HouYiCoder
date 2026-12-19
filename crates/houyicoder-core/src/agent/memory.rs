@@ -319,10 +319,11 @@ impl MemoryRuntime {
     }
 
     /// Format the memory index for the session prompt suffix. The first result
-    /// is held until clear or compact so background memory writes cannot change
-    /// the provider prefix between ordinary turns. A disabled auto-memory gate
-    /// injects nothing and leaves the snapshot untouched, so re-enabling
-    /// rebuilds from the store instead of replaying the disabled era.
+    /// is held for the session until clear so background memory writes and
+    /// compaction cannot change the provider prefix between ordinary turns. A
+    /// disabled auto-memory gate injects nothing and leaves the snapshot
+    /// untouched, so re-enabling rebuilds from the store instead of replaying
+    /// the disabled era.
     pub(crate) fn format_index(&self) -> Option<String> {
         self.index_snapshot()
     }
@@ -346,8 +347,8 @@ impl MemoryRuntime {
     }
 
     /// Format high-priority feedback rules from explicit scopes for the
-    /// session prompt suffix. Held alongside the index snapshot until clear
-    /// or compact so ordinary turns keep a byte-stable prompt.
+    /// session prompt suffix. Held alongside the index snapshot for the session
+    /// until clear so ordinary turns and compaction keep a byte-stable prompt.
     pub(crate) fn format_active_rules(&self) -> Option<String> {
         if !self.gates.auto_memory_enabled() {
             return None;

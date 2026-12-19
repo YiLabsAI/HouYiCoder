@@ -31,8 +31,7 @@ use crate::agent::hook::{
     CompactTrigger, HookContext, HookEvent, HookPayload, HookVerdict, combine_verdicts,
 };
 use crate::agent::manifest::{
-    CompressPolicy, ManifestBuild, SummarizerSpend, build_manifest_with_shared_summary,
-    estimate_transcript_tokens, plan_fold,
+    CompressPolicy, ManifestBuild, SummarizerSpend, build_manifest_with_shared_summary, plan_fold,
 };
 use crate::agent::selection;
 use crate::agent::{RunError, Runner};
@@ -41,6 +40,7 @@ use houyicoder_context::{
     CheckpointId, CheckpointManifest, ContextError, Disposition, EventId, SessionEvent, SessionId,
     SessionLogEntry,
 };
+use houyicoder_protocol::frontend::status::OccupancySource;
 
 /// Consecutive transient failures become sticky to prevent retry churn.
 const MAX_CONSECUTIVE_TRANSIENT_FAILURES: u32 = 3;
@@ -157,7 +157,9 @@ impl Runner {
     }
 }
 
-/// Compaction result and selected-transcript token estimates.
+/// Compaction result and the context token counts before and after it: the
+/// last provider measurement when one exists, else the full assembled request
+/// measured by the tokenizer.
 pub struct CompactionOutcome {
     pub made_progress: bool,
     pub folded_count: usize,
@@ -268,11 +270,17 @@ impl Runner {
         trigger: CompactTrigger,
     ) -> Result<CompactionOutcome, RunError> {
         let current = self.store.current_view(session).await?;
-        let pre_compact_tokens =
-            estimate_selected_transcript(&current.events, current.manifest.as_ref());
+        let previous_manifest = current.manifest;
         let events = current.events;
+        // Prefer the last provider measurement: it is what the provider
+        // actually billed and what the gauge showed. Without one, measure the
+        // full request the tokenizer counts, system prompt, tools, memory, and
+        // the selected transcript included.
+        let pre_compact_tokens = self
+            .measured_occupancy_tokens()
+            .unwrap_or_else(|| self.full_context_tokens(&events, previous_manifest.as_ref()));
         if trigger == CompactTrigger::Manual
-            && let Some(prev) = current.manifest.as_ref()
+            && let Some(prev) = previous_manifest.as_ref()
             && !has_compaction_work(&events, prev)
         {
             return Ok(CompactionOutcome {
@@ -295,7 +303,7 @@ impl Runner {
             .build_compaction_manifest(
                 session,
                 &events,
-                current.manifest.as_ref(),
+                previous_manifest.as_ref(),
                 trigger,
                 pre_compact_tokens,
             )
@@ -308,9 +316,9 @@ impl Runner {
         let summary = manifest.summary.clone().unwrap_or_default();
         let manifest_id = manifest.id;
         // Measured before the boundary is written so the event can carry both
-        // counts: the estimate depends only on the events and the manifest,
+        // counts: the full request depends only on the events and the manifest,
         // not on the store writes.
-        let post_compact_tokens = estimate_selected_transcript(&events, Some(&manifest));
+        let post_compact_tokens = self.full_context_tokens(&events, Some(&manifest));
         let result = self
             .record_compaction_boundary(
                 session,
@@ -330,9 +338,10 @@ impl Runner {
         if let Ok(mut ol) = self.observability.lock() {
             ol.clear_last_turn_delta();
         }
-        // The rebuilt transcript invalidates the prior cache baseline.
+        // The rebuilt transcript invalidates the prior cache baseline. The
+        // frozen memory index and active rules stay in place: compaction must
+        // not rewrite the session-stable part of the system prompt.
         self.cached_prefix.invalidate();
-        self.memory.invalidate_index_snapshot();
 
         // Reinject active memory recalls and skills so they survive the compaction boundary.
         if result.made_progress {
@@ -436,6 +445,31 @@ impl Runner {
             None => events.to_vec(),
         };
         shared_prefix::summarize(self, &selected, custom_instructions, policy.tail_turns).await
+    }
+
+    /// Tokens of the full request the tokenizer counts: system prompt, tools,
+    /// memory, skills, and the transcript selected through the manifest.
+    fn full_context_tokens(
+        &self,
+        events: &[SessionLogEntry],
+        manifest: Option<&CheckpointManifest>,
+    ) -> u64 {
+        let parts = self.assembly_parts();
+        let assembled = self.context_builder.measure(
+            events,
+            manifest,
+            Some(self.store.backend()),
+            &parts.input(),
+        );
+        u64::from(assembled.measurement.token_count())
+    }
+
+    /// The last provider-reported occupancy, when the current figure came from
+    /// a provider response rather than a local estimate.
+    fn measured_occupancy_tokens(&self) -> Option<u64> {
+        let usage = self.usage.lock().ok()?;
+        let occupancy = usage.occupancy()?;
+        (occupancy.source == OccupancySource::Measured).then_some(u64::from(occupancy.tokens))
     }
 }
 
@@ -560,17 +594,6 @@ fn folded_event_count(manifest: &CheckpointManifest) -> usize {
         .filter(|group| group.disposition == Disposition::Summarized)
         .map(|group| group.event_ids.len())
         .sum()
-}
-
-fn estimate_selected_transcript(
-    events: &[SessionLogEntry],
-    manifest: Option<&CheckpointManifest>,
-) -> u64 {
-    let selected = match manifest {
-        Some(manifest) => selection::apply_manifest(events, manifest, None),
-        None => events.to_vec(),
-    };
-    estimate_transcript_tokens(&selected)
 }
 
 #[cfg(test)]

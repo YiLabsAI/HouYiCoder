@@ -234,8 +234,8 @@ async fn test_gate_off_skips_reconcile() {
 }
 
 /// Background scope promotion and primary-agent saves keep the active-rules
-/// snapshot frozen until an explicit clear or compaction boundary so ordinary
-/// turns preserve their prompt cache prefix.
+/// snapshot frozen until an explicit clear so ordinary turns and compaction
+/// preserve their prompt cache prefix.
 #[tokio::test]
 async fn test_reconcile_keeps_rules_frozen() {
     let (root, provider) = temp_roots("active-inval");
@@ -266,10 +266,10 @@ async fn test_reconcile_keeps_rules_frozen() {
         .await;
     runtime.join_background(Duration::from_secs(1)).await;
 
-    // Background reconcile must keep the session snapshot frozen until clear or compact.
+    // Background reconcile keeps the session snapshot frozen until clear.
     assert!(
         runtime.format_active_rules().is_none(),
-        "promoted rule must wait for clear/compact instead of breaking the prompt prefix"
+        "promoted rule must wait for clear instead of breaking the prompt prefix"
     );
     runtime.before_clear(SessionId::new()).await;
     let rules = runtime

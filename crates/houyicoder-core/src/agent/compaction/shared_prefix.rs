@@ -3,9 +3,9 @@
 //! A compaction summary normally runs on its own instructions and empty tool
 //! list, so the call misses the prompt cache the turn loop just warmed. This
 //! path reads the conversation with the same model, instructions, tools, and
-//! assembled history as the next turn request, appends the summary instruction
-//! to the trailing user item, and falls back to the batched summarizer when the
-//! reply is unusable.
+//! assembled history the last turn call cached, without the new turn's
+//! unanswered user input, appends the summary instruction, and falls back to
+//! the batched summarizer when the reply is unusable.
 
 use houyicoder_context::SessionLogEntry;
 use houyicoder_protocol::frontend::model::SpeedMode;
@@ -13,6 +13,7 @@ use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, InputItem, ModelSettings, OutputItem,
 };
 
+use super::manifest::unanswered_user_boundary;
 use super::summarization::{contains_tool_markup, extract_text, shared_summary_instruction};
 use crate::agent::Runner;
 use crate::agent::compaction::manifest::{CompressPolicy, SummarizerSpend};
@@ -98,7 +99,8 @@ fn build_request(
     custom_instructions: Option<&str>,
     tail_turns: usize,
 ) -> CompletionRequest {
-    let (mut inference, assembled) = runner.assemble_summary_request(inference, selected, None);
+    let cached = cached_view(selected);
+    let (mut inference, assembled) = runner.assemble_summary_request(inference, cached, None);
     // The summary is a step near the window: like the turn request it asks
     // for the working output cap bounded by the room left after the input,
     // rather than the model's full ceiling.
@@ -133,6 +135,14 @@ fn build_request(
         }),
     }
     request
+}
+
+/// The selected view a summary request reads: the history the last provider
+/// call saw, without the trailing unanswered user input a new turn appended.
+/// That input has not been sent yet, so keeping it would bill fresh tokens
+/// and place the summary instruction behind a rewritten last user item.
+fn cached_view(selected: &[SessionLogEntry]) -> &[SessionLogEntry] {
+    &selected[..unanswered_user_boundary(selected)]
 }
 
 /// The summary text when the reply can serve as one, else why it cannot.

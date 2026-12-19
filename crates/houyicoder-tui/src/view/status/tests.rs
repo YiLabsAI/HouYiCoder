@@ -430,37 +430,89 @@ fn test_gauge_label_hint() {
     assert!(calm.0.contains("14% context used"), "{}", calm.0);
     assert!(!calm.0.contains("/compact"), "{}", calm.0);
     assert_eq!(calm.1.fg, Some(Color::DarkGray));
-    // 800k of 1M is 80% used: yellow band.
-    let warn = context_gauge(&snap(Some(800_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(warn.0.contains("80% context used"), "{}", warn.0);
-    assert_eq!(warn.1.fg, Some(Color::Yellow));
-    // 75% is the yellow boundary.
-    let edge = context_gauge(&snap(Some(750_000), 320_000, 1_000_000, true)).expect("gauge label");
+    // With automatic compaction on, the yellow band starts at 85 percent of
+    // the economy threshold (220k): 187k tokens.
+    let warn = context_gauge(&snap(Some(186_999), 320_000, 1_000_000, true)).expect("gauge label");
+    assert_eq!(warn.1.fg, Some(Color::DarkGray));
+    let edge = context_gauge(&snap(Some(187_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(edge.0.contains("19% context used"), "{}", edge.0);
     assert_eq!(edge.1.fg, Some(Color::Yellow));
-    assert!(edge.0.contains("75% context used"), "{}", edge.0);
-    // 920k of 1M is 92% used: red band with /compact hint.
-    let hot = context_gauge(&snap(Some(920_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(hot.0.contains("92% used"), "{}", hot.0);
+    // The red band starts at 95 percent of the force threshold (320k): 304k.
+    let warm = context_gauge(&snap(Some(303_999), 320_000, 1_000_000, true)).expect("gauge label");
+    assert_eq!(warm.1.fg, Some(Color::Yellow));
+    let hot = context_gauge(&snap(Some(304_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(hot.0.contains("30% used"), "{}", hot.0);
     assert!(hot.0.contains("/compact"), "{}", hot.0);
     assert_eq!(hot.1.fg, Some(Color::Red));
     assert!(hot.1.add_modifier.contains(Modifier::BOLD));
-    // 90% is the red boundary.
-    let edge = context_gauge(&snap(Some(900_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert_eq!(edge.1.fg, Some(Color::Red));
-    assert!(edge.0.contains("90% used"), "{}", edge.0);
+    // A small window halves into the same economy and force threshold, so
+    // the automatic bands land at 85 and 95 thousand tokens.
+    let small_warn =
+        context_gauge(&snap(Some(85_000), 100_000, 200_000, true)).expect("gauge label");
+    assert_eq!(small_warn.1.fg, Some(Color::Yellow));
+    let small_hot =
+        context_gauge(&snap(Some(95_000), 100_000, 200_000, true)).expect("gauge label");
+    assert_eq!(small_hot.1.fg, Some(Color::Red));
+    // With automatic compaction off, the bands are 75 and 90 percent of the
+    // window.
+    let manual_edge =
+        context_gauge(&snap(Some(750_000), 320_000, 1_000_000, false)).expect("gauge label");
+    assert!(
+        manual_edge.0.contains("75% context used"),
+        "{}",
+        manual_edge.0
+    );
+    assert_eq!(manual_edge.1.fg, Some(Color::Yellow));
+    let manual_below =
+        context_gauge(&snap(Some(749_999), 320_000, 1_000_000, false)).expect("gauge label");
+    assert_eq!(manual_below.1.fg, Some(Color::DarkGray));
+    let manual_hot =
+        context_gauge(&snap(Some(900_000), 320_000, 1_000_000, false)).expect("gauge label");
+    assert!(
+        manual_hot.0.contains("90% used · /compact"),
+        "{}",
+        manual_hot.0
+    );
+    assert_eq!(manual_hot.1.fg, Some(Color::Red));
     // Over-window use clamps to 100 like the context view.
     let over =
         context_gauge(&snap(Some(1_200_000), 320_000, 1_000_000, true)).expect("gauge label");
     assert!(over.0.contains("100% used"), "{}", over.0);
     assert_eq!(over.1.fg, Some(Color::Red));
-    // The wording does not depend on the auto-compaction toggle.
-    let manual =
-        context_gauge(&snap(Some(800_000), 320_000, 1_000_000, false)).expect("gauge label");
-    assert!(manual.0.contains("80% context used"), "{}", manual.0);
     // No figure hides the gauge; a zero window falls back to the budget.
     assert!(context_gauge(&snap(None, 320_000, 1_000_000, true)).is_none());
     let fallback = context_gauge(&snap(Some(160_000), 320_000, 0, true)).expect("budget fallback");
     assert!(fallback.0.contains("50%"), "{}", fallback.0);
+    assert_eq!(fallback.1.fg, Some(Color::Red));
+}
+
+/// The gauge's color bands reach the rendered cells, not only the style
+/// value: the right-aligned gauge cell carries the band color on screen.
+#[test]
+fn test_gauge_renders_band_color() {
+    let mut app = app();
+    app.sessions.current.capabilities.model.catalog.applied.id = "test-model".into();
+    let mut draw = |used: u32, auto: bool| -> Color {
+        app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {
+            model: "test-model".into(),
+            context_used_tokens: Some(used),
+            context_window: 1_000_000,
+            context_budget_tokens: 320_000,
+            auto_compact_enabled: auto,
+            ..StatusSnapshot::default()
+        });
+        let backend = TestBackend::new(80, 1);
+        let mut term = Terminal::new(backend).unwrap();
+        term.draw(|f| draw_agent_status_bar(f, f.area(), &app))
+            .unwrap();
+        let buf = term.backend().buffer();
+        buf.cell((79, 0)).expect("gauge cell").style().fg.unwrap()
+    };
+    assert_eq!(draw(100_000, true), Color::DarkGray);
+    assert_eq!(draw(187_000, true), Color::Yellow);
+    assert_eq!(draw(304_000, true), Color::Red);
+    assert_eq!(draw(750_000, false), Color::Yellow);
+    assert_eq!(draw(900_000, false), Color::Red);
 }
 
 #[test]

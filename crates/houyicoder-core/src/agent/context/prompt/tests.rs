@@ -211,6 +211,28 @@ fn test_walk_up_finds_parent() {
     assert!(p.text.contains("parent rules"));
 }
 
+/// The session-stable project context precedes the frozen rules and memory
+/// index, extending the bytes a sibling session in the same project shares.
+#[test]
+fn test_project_context_precedes_rules() {
+    let dir = scratch_dir("order");
+    fs::write(dir.join("AGENTS.md"), "project rules block").expect("write");
+    let freeze = FrozenPrompt::read(&dir);
+    let p = SystemPrompt::build_with_mcp_instructions(
+        &dir,
+        Some("- [r1] a rule"),
+        Some("- a memory row"),
+        None,
+        None,
+        &freeze,
+    );
+    let project = p.text.find("# Project context").expect("project block");
+    let rules = p.text.find("# Active Rules").expect("rules block");
+    let index = p.text.find("## Memory index").expect("index block");
+    assert!(project < rules, "project context comes before rules");
+    assert!(rules < index, "rules come before the memory index");
+}
+
 #[test]
 fn test_byte_stable_across_turns() {
     let dir = scratch_dir("stable");

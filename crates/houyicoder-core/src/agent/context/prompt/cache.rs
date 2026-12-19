@@ -43,7 +43,9 @@ impl SystemPromptHashes {
         hasher.finish()
     }
 
-    /// The section digests in prefix order, for persisting beside a turn.
+    /// The section digests in their persisted slot order, for storing beside
+    /// a turn. The slots are fixed by section identity, not prompt layout, so
+    /// a prompt reorder keeps old logs readable under the same mapping.
     pub(crate) fn to_array(self) -> [u64; 8] {
         [
             self.static_prefix,
@@ -57,7 +59,7 @@ impl SystemPromptHashes {
         ]
     }
 
-    /// Rebuild section digests persisted in prefix order.
+    /// Rebuild section digests persisted in the fixed slot order.
     pub(crate) fn from_array(values: [u64; 8]) -> Self {
         Self {
             static_prefix: values[0],
@@ -76,12 +78,12 @@ impl SystemPromptHashes {
     pub(crate) fn diff_cause(self, previous: Self) -> &'static str {
         if self.static_prefix != previous.static_prefix {
             "system-static-changed"
+        } else if self.project_context != previous.project_context {
+            "system-project-context-changed"
         } else if self.active_rules != previous.active_rules {
             "system-active-rules-changed"
         } else if self.memory_index != previous.memory_index {
             "system-memory-index-changed"
-        } else if self.project_context != previous.project_context {
-            "system-project-context-changed"
         } else if self.agent_directory != previous.agent_directory {
             "system-agent-directory-changed"
         } else if self.mcp_instructions != previous.mcp_instructions {

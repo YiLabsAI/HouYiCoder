@@ -84,9 +84,9 @@ impl SystemPrompt {
     }
 
     /// Build the system prompt from the session's frozen inputs. MemoryRuntime
-    /// freezes the supplied index until clear or compact, and the caller
-    /// freezes the project memory and date the same way, so the prefix remains
-    /// byte-stable across ordinary turns.
+    /// freezes the supplied index until clear, and the caller freezes the
+    /// project memory and date the same way, so the prefix remains byte-stable
+    /// across ordinary turns and compaction.
     pub fn build_with_memory_index(
         cwd: &Path,
         index: Option<&str>,
@@ -161,6 +161,18 @@ impl SystemPrompt {
             date_line: SystemPromptHashes::digest_section(Some(freeze.date_line())),
         };
 
+        // Project context (AGENTS.md and the local overlay) is frozen for the
+        // session, so it sits first after the static prefix: the longest
+        // session-stable run of the prompt is shared across sessions in the
+        // same project before the per-session rules and memory index begin.
+        if let Some(block) = &project_block {
+            text.push_str("\n\n");
+            text.push_str(block);
+        }
+
+        // Active rules and the memory index are frozen per session, so their
+        // order only decides how much of a session prompt a sibling session
+        // can reuse; both ride the dynamic suffix.
         let rules_block = active_rules_slice.map(|rules| {
             text.push_str("\n\n# Active Rules\n\n");
             text.push_str(rules);
@@ -191,13 +203,6 @@ impl SystemPrompt {
                 text: idx.to_string(),
             }
         });
-
-        // Dynamic suffix — not byte-stable across sessions, appended after the
-        // boundary so the static prefix stays a clean cacheable prefix.
-        if let Some(block) = &project_block {
-            text.push_str("\n\n");
-            text.push_str(block);
-        }
 
         // Agent directory (session-stable: the registry is fixed for the
         // session, no hot reload). Sits in the dynamic suffix so the static
@@ -233,7 +238,8 @@ impl SystemPrompt {
         text.push_str(freeze.date_line());
 
         // Report the memory blocks in reading order: the project files the
-        // user maintains, then the frozen index of stored memories.
+        // user maintains, then the frozen rules and index of stored memories,
+        // matching the order their text appears in the prompt.
         let mut memory_blocks: Vec<MemoryBlock> = Vec::new();
         if let Some(project) = project_memory {
             for file in &project.files {

@@ -3,6 +3,7 @@
 //! One occupancy figure serves the status bar, the context pane, and the
 //! compaction gate, so a gauge and the gate cannot disagree.
 
+use houyicoder_protocol::frontend::context::force_compact_threshold;
 use houyicoder_protocol::frontend::status::OccupancySource;
 use houyicoder_protocol::llm::Usage;
 use houyicoder_resilience::BreakerState;
@@ -13,7 +14,6 @@ use crate::agent::ContextMeasurement;
 use crate::agent::RunError;
 use crate::agent::Runner;
 use crate::agent::compaction::CompactionSuppression;
-use crate::agent::compaction::economy::force_threshold;
 use crate::agent::compaction::pre_flight_threshold;
 use crate::agent::model_window::resolve_capabilities;
 use crate::agent::turn::outcome_counts::ToolOutcomeCounts;
@@ -69,7 +69,7 @@ fn budget(
         }
     } else {
         ContextBudget {
-            tokens: force_threshold(window),
+            tokens: force_compact_threshold(window),
             auto_compact: true,
         }
     }

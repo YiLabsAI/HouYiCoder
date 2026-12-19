@@ -306,11 +306,15 @@ async fn test_summary_prefix_matches_turn() {
     );
 }
 
-/// The summary instruction merges into a trailing user item instead of
-/// appending a second user item the provider would reject.
+/// A summary pass at the start of a new user turn reads the history the last
+/// turn request cached: the unanswered input stays out of the summary request,
+/// and the instruction lands as its own trailing user item.
 #[tokio::test]
-async fn test_summary_merges_trailing_user() {
+async fn test_summary_skips_unanswered_turn() {
     let (store, session) = seeded_store().await;
+    let provider = Arc::new(ScriptedProvider::new(vec![Ok(shared_reply())]));
+    let runner = production_runner(store.clone(), provider.clone());
+    runner.run(session, "first turn".into()).await.unwrap();
     store
         .append(SessionLogEntry {
             id: EventId::new(),
@@ -318,7 +322,54 @@ async fn test_summary_merges_trailing_user() {
             ts: 0,
             prev_hash: None,
             event: SessionEvent::UserInput {
-                text: "follow up".into(),
+                text: "next turn input".into(),
+            },
+        })
+        .await
+        .unwrap();
+    runner.compact(session).await.unwrap();
+    let requests = provider.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "one turn call and one shared summary call"
+    );
+    let turn_request = &requests[0];
+    let request = &requests[1];
+    assert_eq!(request.instructions, turn_request.instructions);
+    assert_eq!(request.tools, turn_request.tools);
+    assert!(
+        request.input.starts_with(&turn_request.input),
+        "the summary request reuses the last turn request prefix"
+    );
+    assert!(
+        !request.input.iter().any(|item| matches!(
+            item,
+            InputItem::User { content } if content.contains("next turn input")
+        )),
+        "the unanswered new input stays out of the summary request"
+    );
+    let Some(InputItem::User { content }) = request.input.last() else {
+        panic!("the summary instruction is the trailing user item");
+    };
+    assert_eq!(content, &shared_summary_instruction(None, 4));
+    assert_no_adjacent_user(&request.input, "summary request");
+}
+
+/// The summary instruction merges into a trailing user item instead of
+/// appending a second user item the provider would reject.
+#[tokio::test]
+async fn test_summary_merges_meta_user() {
+    let (store, session) = seeded_store().await;
+    let reminder = "resume directly";
+    store
+        .append(SessionLogEntry {
+            id: EventId::new(),
+            session,
+            ts: 0,
+            prev_hash: None,
+            event: SessionEvent::MetaUser {
+                text: reminder.into(),
             },
         })
         .await
@@ -333,14 +384,10 @@ async fn test_summary_merges_trailing_user() {
     let Some(InputItem::User { content }) = request.input.last() else {
         panic!("the merged instruction stays on the trailing user item");
     };
-    assert!(
-        content.starts_with("follow up"),
-        "the user's text stays at the start of the merged item: {content}"
-    );
-    let expected = format!("follow up\n\n{}", shared_summary_instruction(None, 4));
+    let expected = format!("{reminder}\n\n{}", shared_summary_instruction(None, 4));
     assert_eq!(
         content, &expected,
-        "the merged item is the turn's trailing user text plus the instruction"
+        "the merged item is the trailing user text plus the instruction"
     );
 }
 

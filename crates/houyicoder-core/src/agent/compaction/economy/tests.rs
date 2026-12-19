@@ -5,6 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use houyicoder_api::cost_model::{AnthropicCostModel, CostModelProvider};
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_protocol::frontend::context::{
+    ECONOMY_COMPACT_TOKENS, FORCE_COMPACT_TOKENS, economy_compact_threshold,
+    force_compact_threshold,
+};
 use houyicoder_session::SessionStore;
 
 use super::*;
@@ -43,14 +47,18 @@ fn test_estimate_never_grows() {
 /// so a large window compacts earlier than half of it.
 #[test]
 fn test_limits_scale() {
-    assert_eq!(economy_threshold(200_000), 100_000, "half a small window");
-    assert_eq!(force_threshold(200_000), 100_000);
     assert_eq!(
-        economy_threshold(1_000_000),
+        economy_compact_threshold(200_000),
+        100_000,
+        "half a small window"
+    );
+    assert_eq!(force_compact_threshold(200_000), 100_000);
+    assert_eq!(
+        economy_compact_threshold(1_000_000),
         ECONOMY_COMPACT_TOKENS,
         "the economy cap"
     );
-    assert_eq!(force_threshold(1_000_000), FORCE_COMPACT_TOKENS);
+    assert_eq!(force_compact_threshold(1_000_000), FORCE_COMPACT_TOKENS);
 }
 
 #[test]

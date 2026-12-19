@@ -555,34 +555,50 @@ fn verbatim_boundary(events: &[SessionLogEntry], tail_turns: usize) -> usize {
     0
 }
 
+/// Index of the trailing unanswered user input: the last UserInput when no
+/// assistant message follows it, else events.len(). The verbatim tail never
+/// starts after this index, so the prompt the next call carries always stays
+/// in the request instead of folding into the summary. The shared-prefix
+/// summary reads the same boundary to leave that prompt out of its request.
+pub(super) fn unanswered_user_boundary(events: &[SessionLogEntry]) -> usize {
+    let Some(user) = events
+        .iter()
+        .rposition(|entry| matches!(entry.event, SessionEvent::UserInput { .. }))
+    else {
+        return events.len();
+    };
+    let answered = events[user + 1..]
+        .iter()
+        .any(|entry| matches!(entry.event, SessionEvent::AssistantMessage { .. }));
+    if answered { events.len() } else { user }
+}
+
 /// Shrink the verbatim tail (advance the boundary forward past assistant
-/// turns) until its token estimate fits the ceiling. If the tail never fits,
-/// everything is Summarized (boundary reaches events.len()).
+/// turns) until its token estimate fits the ceiling. The trailing unanswered
+/// user input is never folded, and when the tail never fits the boundary
+/// stops at that input so the summary covers the rest.
 fn apply_token_ceiling(
     events: &[SessionLogEntry],
-    mut boundary: usize,
+    boundary: usize,
     ceiling: usize,
     tokenizer: &Tokenizer,
 ) -> usize {
+    let floor = unanswered_user_boundary(events);
+    let mut boundary = boundary.min(floor);
     while boundary < events.len() {
         let tokens = estimate_tokens(&events[boundary..], tokenizer);
-        if tokens <= ceiling {
+        if tokens <= ceiling || boundary >= floor {
             return boundary;
         }
         // Advance past the assistant turn that currently starts the verbatim tail.
-        let next = (boundary + 1..events.len())
+        let next = (boundary + 1..floor)
             .find(|&i| matches!(events[i].event, SessionEvent::AssistantMessage { .. }));
         match next {
             Some(i) => boundary = i,
-            None => return events.len(),
+            None => return floor,
         }
     }
     boundary
-}
-
-/// Estimate model-visible payload tokens without materializing external blocks.
-pub(crate) fn estimate_transcript_tokens(events: &[SessionLogEntry]) -> u64 {
-    estimate_tokens(events, &Tokenizer::new()) as u64
 }
 
 fn estimate_tokens(events: &[SessionLogEntry], tokenizer: &Tokenizer) -> usize {
@@ -597,9 +613,9 @@ fn estimate_tokens(events: &[SessionLogEntry], tokenizer: &Tokenizer) -> usize {
 /// Counts what the model sees after assembly: user/assistant text, tool
 /// names and inputs, tool results, skill bodies, injected notifications.
 /// Reasoning, summaries, and lifecycle markers are excluded because
-/// the assembly skips them. Shared by the compaction pre/post measurement
-/// and by apply_token_ceiling, so the verbatim-tail boundary is placed
-/// against the same model-visible token budget the estimator reports.
+/// the assembly skips them. Used by the verbatim-tail budget, so the tail
+/// boundary is placed against the same model-visible token count the
+/// estimator reports.
 fn estimate_event_tokens(event: &SessionLogEntry, tokenizer: &Tokenizer) -> usize {
     let count = |s: &str| tokenizer.count(s) as usize;
     match &event.event {

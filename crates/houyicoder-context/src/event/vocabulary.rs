@@ -263,11 +263,13 @@ pub enum SessionEvent {
         text: String,
     },
     /// Marks a context boundary; the checkpoint holds the plan + summary.
-    /// The token counts bracket the fold: what the selected transcript
-    /// measured before it and what it measures after, so a reader can see how
-    /// much the compaction actually reclaimed. Old logs carry neither and
-    /// deserialize to zero. The duration is how long the compaction ran; old
-    /// logs carry none and the field is omitted when serialising.
+    /// The token counts bracket the fold in full-request terms: the last
+    /// provider measurement when one exists, else the assembled prompt, tools,
+    /// memory, and selected transcript before and after. Old logs carry the
+    /// transcript-only estimate under the same fields and still deserialize;
+    /// a log without counts reads zero. The duration is how long the
+    /// compaction ran; old logs carry none and the field is omitted when
+    /// serialising.
     CompactionBoundary {
         checkpoint: CheckpointId,
         #[serde(default)]

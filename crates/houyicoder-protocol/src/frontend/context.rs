@@ -302,6 +302,29 @@ pub fn used_percent(used: u32, basis: u32) -> u32 {
     ((used as f64 / basis as f64).clamp(0.0, 1.0) * 100.0).round() as u32
 }
 
+/// The context the economy threshold allows before a compaction is
+/// considered, whatever the window.
+pub const ECONOMY_COMPACT_TOKENS: u32 = 220_000;
+
+/// The context past which a large-window session compacts regardless of the
+/// economy estimate.
+pub const FORCE_COMPACT_TOKENS: u32 = 320_000;
+
+/// The size at which the economy compaction gate considers a compaction.
+///
+/// For a window of 440 thousand tokens or less this equals the force
+/// threshold: half such a window is already past the cap, so crossing it
+/// compacts without the estimate. The estimate only has a band on larger
+/// windows, where the caps stay below half the window.
+pub fn economy_compact_threshold(window: u32) -> u32 {
+    (window / 2).min(ECONOMY_COMPACT_TOKENS)
+}
+
+/// The size at which a large-window session compacts regardless of cost.
+pub fn force_compact_threshold(window: u32) -> u32 {
+    (window / 2).min(FORCE_COMPACT_TOKENS)
+}
+
 impl ContextBreakdown {
     /// Full-scale token count the grid, headline, and percentages share:
     /// the model window when one is reported, otherwise the compaction

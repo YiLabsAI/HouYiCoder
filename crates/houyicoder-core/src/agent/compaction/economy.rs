@@ -14,6 +14,7 @@
 //! (one passes, the other blocks), contradicting the decision.
 
 use houyicoder_api::cost_model::ProviderCost;
+use houyicoder_protocol::frontend::context::{economy_compact_threshold, force_compact_threshold};
 
 use crate::agent::Runner;
 use crate::agent::compaction::CompactionSuppression;
@@ -94,32 +95,9 @@ pub enum EconomyReason {
 /// a reader would recognise rather than to a configuration number.
 pub const ECONOMY_HORIZON_CAP: u64 = 50;
 
-/// The context the economy threshold allows before a compaction is
-/// considered, whatever the window.
-pub const ECONOMY_COMPACT_TOKENS: u32 = 220_000;
-
-/// The context past which a large-window session compacts regardless of the
-/// economy estimate.
-pub const FORCE_COMPACT_TOKENS: u32 = 320_000;
-
 /// The verbatim tail a compaction leaves behind, in tokens. The tail keeps
 /// the recent rounds; the rest of the request is the static prompt.
 pub const POST_COMPACT_TAIL_TOKENS: u32 = 8_000;
-
-/// The size at which the economy gate considers a compaction.
-///
-/// For a window of 440 thousand tokens or less this equals the force
-/// threshold: half such a window is already past the cap, so crossing it
-/// compacts without the estimate. The estimate only has a band on larger
-/// windows, where the caps stay below half the window.
-pub fn economy_threshold(window: u32) -> u32 {
-    (window / 2).min(ECONOMY_COMPACT_TOKENS)
-}
-
-/// The size at which a large-window session compacts regardless of cost.
-pub fn force_threshold(window: u32) -> u32 {
-    (window / 2).min(FORCE_COMPACT_TOKENS)
-}
 
 /// Build a compaction estimate from the current input-token count, the
 /// remaining turns, and the tokens the static prompt keeps. After compaction
@@ -268,10 +246,10 @@ impl Runner {
         if remaining_turns == 0 || self.compaction_suppression() != CompactionSuppression::None {
             return false;
         }
-        if conservative_input_tokens > force_threshold(window) {
+        if conservative_input_tokens > force_compact_threshold(window) {
             return true;
         }
-        if !soft_allowed || conservative_input_tokens <= economy_threshold(window) {
+        if !soft_allowed || conservative_input_tokens <= economy_compact_threshold(window) {
             return false;
         }
         let mut estimate = estimate_compaction(
