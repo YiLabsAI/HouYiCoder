@@ -11,10 +11,11 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
-# Local wall-clock labels: the time zone rules belong to the operating system,
-# and keeping the lookup here is what keeps upper crates free of a platform
-# conditional for it. The crate is already in the workspace graph.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Local wall-clock labels consult the operating system's time zone rules on
+# Unix and the bundled platform database on Windows, both supplied by the
+# default features. Keeping the lookup here keeps upper crates free of a
+# platform conditional for it.
+jiff = "0.2"
 dunce = "1"
 # The local IPC listener is an asynchronous stream on both targets, and each
 # platform's stream type is its own. Owning that here is what keeps every upper
