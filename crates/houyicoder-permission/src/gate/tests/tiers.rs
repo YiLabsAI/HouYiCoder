@@ -381,7 +381,7 @@ fn test_push_cd_glance() {
 /// bounded removal recovers. Without the fence, an ordinary rm reaches the whole
 /// filesystem, so even a bare rm of a workspace path waits for a human.
 #[test]
-fn test_destructive_glance_needs_fence() {
+fn test_delete_countdown_requires_fence() {
     let unfenced = auto_gate();
     unfenced.set_mode(PermissionMode::Auto, "test");
     assert_eq!(

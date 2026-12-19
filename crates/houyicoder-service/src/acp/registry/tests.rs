@@ -133,6 +133,21 @@ async fn wait_for_result(rx: &mut mpsc::Receiver<String>, id: i64) -> Vec<String
     }
 }
 
+/// Wait until a session task on the bus subscribes to a topic, so a
+/// broadcast published next is not dropped for lack of a receiver.
+async fn wait_for_subscriber(bus: &AgentBus, topic: &str) {
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if bus.receiver_count(topic) > 0 {
+                break;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a session task subscribes to the bus topic");
+}
+
 /// A prompt on each of two sessions is answered on that session: each echo
 /// carries the matching session id, so a frame never crosses to the other.
 #[tokio::test]
@@ -250,10 +265,10 @@ async fn test_registry_serves_child_ask() {
 
     let (handle, tx, mut client_rx) = spawn_registry(vec![server]);
 
-    // The bus receiver is created on the first idle wait, so give the session
-    // task a moment to reach that wait before publishing (a broadcast has no
-    // backlog for a fresh receiver).
-    sleep(Duration::from_millis(50)).await;
+    // The bus receiver is created on the first idle wait, so wait until the
+    // session task subscribes before publishing (a broadcast has no backlog
+    // for a fresh receiver).
+    wait_for_subscriber(&bus, permission_request_topic()).await;
     bus.publish(
         permission_request_topic(),
         BusMessage::PermissionRequest {
@@ -484,9 +499,9 @@ async fn test_idle_streams_child_card() {
         .with_client_subagents(true);
     let (handle, _tx, mut client_rx) = spawn_registry(vec![server]);
 
-    // A broadcast has no backlog, so let the session task reach its first idle
-    // wait before publishing.
-    sleep(Duration::from_millis(50)).await;
+    // The subagent feed subscribes when the server is built. Confirm its
+    // receiver is on the progress topic before publishing.
+    wait_for_subscriber(&bus, global_progress_topic()).await;
     bus.publish(
         global_progress_topic(),
         BusMessage::ChildStarted {

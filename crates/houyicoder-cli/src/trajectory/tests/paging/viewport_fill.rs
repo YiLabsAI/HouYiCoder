@@ -1,6 +1,6 @@
 //! The auto-fill chain: a window that ends at the tail but holds too few
 //! turns to fill a viewport reads older pages until it does, keeps the tail
-//! pinned, and re-arms when the user returns to the tail.
+//! pinned, and resumes when the user returns to the tail.
 
 use super::*;
 
@@ -79,12 +79,12 @@ fn test_open_fills_wide_tail() {
     );
 }
 
-/// Returning to the tail re-arms the auto-fill budget, so a later visit can
+/// Returning to the tail resumes the auto-fill budget, so a later visit can
 /// still grow the window after the reads from the first visit were spent.
 #[test]
-fn test_tail_return_rearms_fill() {
+fn test_tail_return_resumes_fill() {
     let root = temp_dir().join(format!(
-        "houyi_viewport_fill_rearm_{}_{}",
+        "houyi_viewport_fill_resume_{}_{}",
         SessionId::new(),
         id()
     ));
@@ -112,9 +112,9 @@ fn test_tail_return_rearms_fill() {
     assert_eq!(
         reader.auto_fill_reads(),
         0,
-        "returning to the tail re-arms the fill budget"
+        "returning to the tail resumes the fill budget"
     );
-    // Keep drawing so the re-armed chain can dispatch one fill after another.
+    // Keep drawing so the resumed chain can dispatch one fill after another.
     let mut back = reader.trajectory();
     for _ in 0..200 {
         back = reader.trajectory();
@@ -127,6 +127,6 @@ fn test_tail_return_rearms_fill() {
     );
     assert!(
         reader.auto_fill_reads() > 0,
-        "the re-armed fill runs again after the return"
+        "the resumed fill runs again after the return"
     );
 }

@@ -1,12 +1,12 @@
 //! Background reads report readiness: the event loop polls the reader so a
-//! page that lands while the agent is idle redraws without a timer tick.
+//! page that loads while the agent is idle redraws without a timer tick.
 
 use super::*;
 
-/// A page read in flight reports not ready, and once it lands the reader
+/// A page read in flight reports not ready, and once it loads the reader
 /// reports ready so the loop redraws immediately.
 #[test]
-fn test_poll_reports_page_landed() {
+fn test_poll_reports_loaded_page() {
     let root = temp_dir().join(format!("houyi_poll_ready_{}_{}", SessionId::new(), id()));
     create_dir_all(&root).expect("create temp root");
     let store = Arc::new(SessionStore::new(Box::new(
@@ -24,19 +24,19 @@ fn test_poll_reports_page_landed() {
     }));
     let (reader, _history) = reader_of(&store, sid);
     // The first draw dispatches the tail read; the worker needs a moment to
-    // land it, so the poll waits for the same signal the loop would.
+    // load it, so the poll waits for the same signal the loop would.
     drop(reader.trajectory());
-    let mut landed = false;
+    let mut loaded = false;
     for _ in 0..200 {
         if reader.poll_ready() {
-            landed = true;
+            loaded = true;
             break;
         }
         sleep(Duration::from_millis(5));
     }
     assert!(
-        landed,
-        "the landed tail page reports ready so the loop redraws"
+        loaded,
+        "the loaded tail page reports ready so the loop redraws"
     );
     assert!(
         !reader.poll_ready(),
