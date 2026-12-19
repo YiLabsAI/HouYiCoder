@@ -313,7 +313,7 @@ fn test_context_reports_measured_cost() {
     // satisfy the wait from a stale frame.
     for marker in [
         "Bash results using",
-        "File reads using",
+        "Read results using",
         "In context:",
         "1 completed task",
         "Subagent work:",
