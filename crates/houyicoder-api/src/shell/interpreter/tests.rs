@@ -276,9 +276,10 @@ fn test_effects_classify_calls() {
     }
 }
 
-/// A write confined by the kernel stays below confirm, while a network call
-/// or an unreadable dynamic operation reaches past the write fence when the
-/// network axis is open.
+/// A write confined by the kernel stays below confirm, and network reaches
+/// past the write fence only while the network axis is open. Dynamic code the
+/// scan cannot follow records no reaching effect, so it keeps the countdown
+/// tier instead of escalating.
 #[test]
 fn test_reach_past_fence_rules() {
     let writes = analyze_interpreter_code("python", "open('x', 'w')");
@@ -289,7 +290,8 @@ fn test_reach_past_fence_rules() {
     assert!(network.reaches_past_write_fence(false));
     assert!(!network.reaches_past_write_fence(true));
     let unknown = analyze_interpreter_code("python", "__import__('o' + 's')");
-    assert!(unknown.reaches_past_write_fence(false));
+    assert!(unknown.has(CodeEffect::Unknown));
+    assert!(!unknown.reaches_past_write_fence(false));
     assert!(!unknown.reaches_past_write_fence(true));
     let signal = analyze_interpreter_code("python", "import os; os.kill(1, 9)");
     assert!(signal.has(CodeEffect::SendsSignal));

@@ -84,14 +84,15 @@ impl CodeFacts {
     /// Whether the code can act beyond what a kernel write fence bounds.
     ///
     /// Privilege escalation and a protected path always reach past it. A
-    /// network call or an operation this scan cannot verify reaches past it
-    /// only while the network axis is open; with that axis confined the
-    /// kernel bounds the same escape.
+    /// network call reaches past it only while the network axis is open; with
+    /// that axis confined the kernel bounds the same escape. Dynamic code the
+    /// scan cannot verify records no reaching effect of its own, so it stays
+    /// under the write fence and keeps the countdown tier. Code from an
+    /// unreadable source is decided by the caller before this check.
     pub fn reaches_past_write_fence(&self, network_confined: bool) -> bool {
         self.has(CodeEffect::EscalatesPrivilege)
             || self.has(CodeEffect::AccessesProtectedPath)
-            || (!network_confined
-                && (self.has(CodeEffect::Network) || self.has(CodeEffect::Unknown)))
+            || (!network_confined && self.has(CodeEffect::Network))
     }
 
     /// Record an effect and the evidence that produced it.

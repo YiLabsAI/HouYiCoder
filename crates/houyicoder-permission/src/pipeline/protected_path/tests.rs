@@ -8,10 +8,10 @@
 
 use crate::Decision;
 use crate::decision::Outcome;
-#[cfg(unix)]
 use crate::decision::RiskTier;
 use crate::mode::{PermissionMode, ToolRequest};
 use crate::{DefaultModeGate, ModeGate};
+use houyicoder_api::path::home_directory;
 use houyicoder_api::sandbox::{Containment, Coverage, FenceCapability, SideEffect};
 #[cfg(unix)]
 use houyicoder_protocol::config_dir::config_dir_under;
@@ -126,6 +126,17 @@ fn write_req(path: &str) -> ToolRequest<'_> {
     let v: &'static Value = Box::leak(serde_json::json!({ "path": path }).into());
     ToolRequest {
         tool_name: "write",
+        input: Some(v),
+        is_destructive: true,
+        is_read_only: false,
+        native_requires_approval: false,
+    }
+}
+
+fn tool_req(tool: &'static str, path: &str) -> ToolRequest<'static> {
+    let v: &'static Value = Box::leak(serde_json::json!({ "path": path }).into());
+    ToolRequest {
+        tool_name: tool,
         input: Some(v),
         is_destructive: true,
         is_read_only: false,
@@ -712,4 +723,133 @@ fn test_temp_fixture_not_control() {
         "a temporary fixture is not a control path: {d:?}"
     );
     remove_dir_all(&foreign).ok();
+}
+
+/// A structured edit of a workspace instruction file counts down, not a
+/// confirm: the file is version-controlled text with no executable or control
+/// effect, while control files, agent configuration directories, files
+/// outside the workspace root, and shell writes keep the confirm tier.
+#[test]
+fn test_workspace_instruction_counts_down() {
+    let ws = Workspace::new(line!());
+    for tool in ["write", "edit", "multiedit"] {
+        let d = ws.gate().decide(&tool_req(tool, "AGENTS.md"));
+        assert!(
+            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+            "{tool} on a workspace instruction file counts down: {d:?}"
+        );
+    }
+    let d = ws
+        .fenced_gate()
+        .decide(&tool_req("multiedit", "docs/CLAUDE.md"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+        "a nested workspace instruction file counts down under a fence: {d:?}"
+    );
+}
+
+/// Control files, agent configuration directories, global instruction files
+/// outside the workspace root, and shell writes to an instruction file all
+/// hold at confirm even when a structured tool names one.
+#[test]
+fn test_instruction_confirm_paths() {
+    let ws = Workspace::new(line!());
+    let global = home_directory()
+        .expect("home directory")
+        .join(".claude")
+        .join("CLAUDE.md");
+    let paths = [
+        ".houyicoder/skills/x/SKILL.md".to_string(),
+        ".houyicoder/settings.json".to_string(),
+        ".houyicoder/AGENTS.md".to_string(),
+        ".claude/CLAUDE.md".to_string(),
+        ".git/AGENTS.md".to_string(),
+        ".mcp.json".to_string(),
+        ".lsp.json".to_string(),
+        global.to_string_lossy().into_owned(),
+    ];
+    for path in &paths {
+        let d = ws.gate().decide(&tool_req("write", path));
+        assert!(
+            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+            "{path} stays confirm: {d:?}"
+        );
+    }
+    let d = ws.gate().decide(&bash_req("echo x > AGENTS.md"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+        "a shell write to an instruction file stays confirm: {d:?}"
+    );
+}
+
+/// A fence that reports no writable root allows no workspace instruction
+/// write, and a path in an extra writable root outside the workspace root is
+/// not a workspace instruction file either.
+#[test]
+fn test_outer_root_instruction_confirms() {
+    struct ExtraWritable(PathBuf, PathBuf);
+    impl Containment for ExtraWritable {
+        fn coverage(&self) -> Coverage {
+            Coverage::Fenced {
+                writable_roots: vec![self.0.clone(), self.1.clone()],
+            }
+        }
+        fn would_block(&self, _effect: SideEffect) -> Option<String> {
+            None
+        }
+        fn boundary_root(&self) -> Option<Arc<Path>> {
+            Some(Arc::from(self.0.as_path()))
+        }
+    }
+    struct ClosedWritable(PathBuf);
+    impl Containment for ClosedWritable {
+        fn coverage(&self) -> Coverage {
+            Coverage::Fenced {
+                writable_roots: Vec::new(),
+            }
+        }
+        fn would_block(&self, _effect: SideEffect) -> Option<String> {
+            None
+        }
+        fn boundary_root(&self) -> Option<Arc<Path>> {
+            Some(Arc::from(self.0.as_path()))
+        }
+    }
+
+    let ws = Workspace::new(line!());
+    let extra = temp_dir().join(format!("houyi-extra-{}-{}", id(), line!()));
+    create_dir_all(&extra).expect("extra dir");
+    let extra = dunce::canonicalize(&extra).expect("canonical extra dir");
+    let wide = DefaultModeGate::with_mode(PermissionMode::Auto)
+        .with_containment(Arc::new(ExtraWritable(ws.0.clone(), extra.clone())));
+    let outside = extra.join("AGENTS.md");
+    let d = wide.decide(&tool_req("write", &outside.to_string_lossy()));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+        "an instruction file in an extra writable root stays confirm: {d:?}"
+    );
+    remove_dir_all(&extra).ok();
+    let closed = DefaultModeGate::with_mode(PermissionMode::Auto)
+        .with_containment(Arc::new(ClosedWritable(ws.0.clone())));
+    let d = closed.decide(&tool_req("write", "AGENTS.md"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+        "a fence with no writable root holds an instruction write at confirm: {d:?}"
+    );
+}
+
+/// A structured multiedit of a markdown note in the memory directory counts
+/// down like a write or edit of the same note.
+#[cfg(unix)]
+#[test]
+fn test_memory_note_multiedit_counts() {
+    let ws = Workspace::new(line!());
+    create_dir_all(ws.root().join(".houyicoder/memory")).expect("memory dir");
+    let d = ws
+        .gate()
+        .decide(&tool_req("multiedit", ".houyicoder/memory/note.md"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+        "a memory note multiedit counts down: {d:?}"
+    );
 }

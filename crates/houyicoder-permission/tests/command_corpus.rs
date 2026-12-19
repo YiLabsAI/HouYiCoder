@@ -217,11 +217,12 @@ fn test_corpus_allows_commands() {
 }
 
 /// The card sentence names the effect that decided the tier: a fenced script
-/// that writes and also reaches past the fence shows the reaching effect.
+/// that writes and also reaches past the fence shows the reaching effect,
+/// while a dynamic call that records no reaching effect keeps the countdown
+/// tier.
 #[test]
 fn test_corpus_card_matches() {
     for command in [
-        "python3 -c \"import shutil; shutil.rmtree('x'); __import__('so' + 'cket')\"",
         "python3 -c \"import shutil; shutil.rmtree('x'); import socket; socket.socket()\"",
         "rm -rf x && python3 -c \"import socket; socket.socket()\"",
     ] {
@@ -231,9 +232,8 @@ fn test_corpus_card_matches() {
         };
         assert_eq!(reason.tier, Some(RiskTier::Confirm), "{command}");
         assert!(
-            reason.detail.contains("dynamic operations")
-                || reason.detail.contains("makes network requests"),
-            "card names the decisive effect: {command}: {}",
+            reason.detail.contains("makes network requests"),
+            "card names the reaching effect: {command}: {}",
             reason.detail
         );
         assert!(
@@ -242,6 +242,17 @@ fn test_corpus_card_matches() {
             reason.detail
         );
     }
+    let dynamic = "python3 -c \"import shutil; shutil.rmtree('x'); __import__('so' + 'cket')\"";
+    let Decision::Ask(reason) = decide(&gate(), dynamic) else {
+        panic!("expected a countdown ask: {dynamic}");
+    };
+    assert_eq!(reason.tier, Some(RiskTier::Countdown), "{dynamic}");
+    assert!(
+        reason.detail.contains("writes or modifies files")
+            || reason.detail.contains("dynamic operations"),
+        "card names the script's own effect: {dynamic}: {}",
+        reason.detail
+    );
 }
 
 /// The two tables partition the corpus: no command repeats and no command sits

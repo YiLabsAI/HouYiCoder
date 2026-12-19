@@ -303,11 +303,13 @@ fn test_code_effect_sentence() {
     }
 }
 
-/// When a script both writes and reaches past the write fence, the tier is
-/// confirm and the card names the reaching effect, not the plain write.
+/// When a script both writes and reaches past the write fence over the
+/// network, the tier is confirm and the card names the network effect, not
+/// the plain write.
 #[test]
 fn test_deciding_effect_names_card() {
-    let command = "python3 -c \"import shutil; shutil.rmtree('x'); __import__('so' + 'cket')\"";
+    let command =
+        "python3 -c \"import shutil; shutil.rmtree('x'); import socket; socket.socket()\"";
     let scan = canonical_scan(command);
     let assessment = assess_destructive(&scan, true, false);
     assert_eq!(assessment.tier, RiskTier::Confirm);
@@ -316,11 +318,38 @@ fn test_deciding_effect_names_card() {
             .deciding_evidence
             .as_ref()
             .map(|evidence| evidence.effect),
-        Some(CodeEffect::Unknown)
+        Some(CodeEffect::Network)
     );
     let detail = describe_destructive_scan(&scan, &assessment);
-    assert!(detail.contains("dynamic operations"), "{detail}");
+    assert!(detail.contains("network requests"), "{detail}");
     assert!(!detail.contains("writes or modifies files"), "{detail}");
+}
+
+/// Dynamic code the scan cannot follow records no network effect, so it
+/// counts down instead of holding at confirm; a script with no recorded
+/// network effect keeps the countdown tier even when it writes and calls a
+/// dynamic name together.
+#[test]
+fn test_unknown_code_counts_down() {
+    for command in [
+        "python3 -c \"__import__('o' + 's')\"",
+        "python3 -c \"import shutil; shutil.rmtree('x'); __import__('so' + 'cket')\"",
+        "python3 - <<'EOF'\nimport test_context_metrics as t\ngetattr(t, 'run')()\nEOF",
+    ] {
+        let scan = canonical_scan(command);
+        let assessment = assess_destructive(&scan, true, false);
+        assert_eq!(assessment.tier, RiskTier::Countdown, "{command}");
+        assert!(
+            assessment.deciding_evidence.is_none(),
+            "{command}: no effect reaches past the fence"
+        );
+    }
+    let dynamic_only = canonical_scan("python3 -c \"__import__('o' + 's')\"");
+    let detail = describe_destructive_scan(
+        &dynamic_only,
+        &assess_destructive(&dynamic_only, true, false),
+    );
+    assert!(detail.contains("dynamic operations"), "{detail}");
 }
 
 /// A write-fenced script with no reaching effect still counts down, and the

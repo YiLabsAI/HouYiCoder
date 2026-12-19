@@ -26,7 +26,9 @@ pub(super) struct RiskAssessment {
 /// confirmation comes from a privilege launcher, a raw write, unreadable code,
 /// or a typed effect that reaches past the fence; a single code effect that
 /// tips the tier is kept as the deciding evidence when no command condition
-/// already forced confirmation.
+/// already forced confirmation. Dynamic code the scan cannot follow records
+/// no reaching effect of its own, so it keeps the countdown tier; only code
+/// whose source cannot be read at all holds at confirm.
 pub(super) fn assess_destructive(
     scan: &ShellScan,
     writes_confined: bool,
@@ -67,8 +69,9 @@ pub(super) fn assess_destructive(
 }
 
 /// The code effect that reaches past the write fence, in the order the fence
-/// rule names them. Privilege and protected paths always reach; network and
-/// unknown code reach while the network axis is open.
+/// rule names them. Privilege and protected paths always reach; network
+/// reaches while the network axis is open. Unknown dynamic code stays under
+/// the fence and keeps the countdown tier.
 fn deciding_effect(scan: &ShellScan, network_confined: bool) -> Option<CodeEffect> {
     let facts = scan.code_facts();
     for effect in [
@@ -79,12 +82,8 @@ fn deciding_effect(scan: &ShellScan, network_confined: bool) -> Option<CodeEffec
             return Some(effect);
         }
     }
-    if !network_confined {
-        for effect in [CodeEffect::Network, CodeEffect::Unknown] {
-            if facts.has(effect) {
-                return Some(effect);
-            }
-        }
+    if !network_confined && facts.has(CodeEffect::Network) {
+        return Some(CodeEffect::Network);
     }
     None
 }

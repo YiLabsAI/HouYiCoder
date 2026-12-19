@@ -86,6 +86,41 @@ fn test_runtime_program_detail() {
     }
 }
 
+/// A local script that imports a workspace test module and dispatches by
+/// name makes only dynamic local calls under a kernel write fence, so it
+/// keeps the countdown tier instead of blocking at confirm.
+#[test]
+fn test_fenced_unknown_counts_down() {
+    let gate = auto_gate().with_containment(Arc::new(WriteFence));
+    let command = "python3 - <<'EOF'\nimport test_context_metrics as t\nfor n in dir(t):\n    getattr(t, n)()\nEOF";
+    match gate.decide(&bash_req(command)) {
+        Decision::Ask(reason) => {
+            assert_eq!(reason.tier, Some(RiskTier::Countdown), "{reason:?}");
+            assert_eq!(reason.validator, "destructive_command", "{reason:?}");
+        }
+        other => panic!("a dynamic local script must ask at countdown: {other:?}"),
+    }
+}
+
+/// A script that names a real network client still holds at confirm while
+/// the network axis is open, and the card names the network effect.
+#[test]
+fn test_fenced_network_confirms() {
+    let gate = auto_gate().with_containment(Arc::new(WriteFence));
+    let command = "python3 -c \"import socket; socket.socket()\"";
+    match gate.decide(&bash_req(command)) {
+        Decision::Ask(reason) => {
+            assert_eq!(reason.tier, Some(RiskTier::Confirm), "{reason:?}");
+            assert!(
+                reason.detail.contains("network requests"),
+                "the detail names the network: {}",
+                reason.detail
+            );
+        }
+        other => panic!("a network script must confirm: {other:?}"),
+    }
+}
+
 /// A stored prefix rule naming an interpreter never waives inline code or a
 /// heredoc body handed to it. The prefixes here name the inline form so the
 /// code refusal, not the legacy-rule suppression, is what asks.

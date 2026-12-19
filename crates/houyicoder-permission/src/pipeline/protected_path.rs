@@ -7,15 +7,17 @@
 //! so the resolved pass catches it. The host-process file tools are not fenced
 //! by the kernel, so this stage is their backstop.
 
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::OnceLock;
 
 use houyicoder_api::path::home_directory;
 use houyicoder_api::path::join_host_path;
-use houyicoder_api::sandbox::{AuthorityRoots, Containment, FenceAxis, config_home_from_env};
+use houyicoder_api::sandbox::{
+    AuthorityRoots, Containment, Coverage, FenceAxis, config_home_from_env,
+};
 use houyicoder_api::tool::{is_shell_tool, writes_files};
+use houyicoder_protocol::config_dir::{DEFAULT_CONFIG_DIR_NAME, config_dir_name};
 
 use crate::compound::{
     protected_segments_waived, reads_credential_content, writes_fence_denied_path_in,
@@ -210,7 +212,11 @@ impl ProtectedPathValidator {
     /// The autonomy level for this ask. A direct write or edit that updates a
     /// markdown note inside the agent memory directory, touching no control,
     /// startup, instruction, or credential path, is the agent keeping a note
-    /// and is a glance. Every other protected write is a hard confirm.
+    /// and counts down. A structured edit of a workspace AGENTS.md or
+    /// CLAUDE.md whose resolved target sits inside the session's workspace
+    /// root and writable roots also counts down: version-controlled workspace
+    /// text that cannot execute or change a control file. Every other
+    /// protected write is a hard confirm.
     ///
     /// The resolved target decides, not the supplied spelling: a memory note
     /// that links to a hook or control file writes to that file, so it is a
@@ -224,10 +230,18 @@ impl ProtectedPathValidator {
     ) -> RiskTier {
         match resolved {
             ResolvedTarget::Unresolvable => RiskTier::Confirm,
-            ResolvedTarget::Path(p)
-                if names_credential_path(p) || requires_confirm_path(p, roots) =>
-            {
-                RiskTier::Confirm
+            ResolvedTarget::Path(p) => {
+                if names_credential_path(p) {
+                    RiskTier::Confirm
+                } else if self.workspace_instruction_edit(req, p, roots) {
+                    RiskTier::Countdown
+                } else if requires_confirm_path(p, roots) {
+                    RiskTier::Confirm
+                } else if memory_note_write(req) {
+                    RiskTier::Countdown
+                } else {
+                    RiskTier::Confirm
+                }
             }
             _ => {
                 if memory_note_write(req) {
@@ -238,6 +252,83 @@ impl ProtectedPathValidator {
             }
         }
     }
+
+    /// Whether a structured file tool directly edits a workspace agent
+    /// instruction file (AGENTS.md or CLAUDE.md), with the resolved target
+    /// inside the session's workspace root and writable roots. Control files,
+    /// startup files, agent configuration directories such as a user-level
+    /// tool directory, and shell writes never take this path and keep the
+    /// confirm tier.
+    fn workspace_instruction_edit(
+        &self,
+        req: &ToolRequest<'_>,
+        resolved: &str,
+        roots: Option<&AuthorityRoots>,
+    ) -> bool {
+        if !matches!(
+            req.tool_name.to_ascii_lowercase().as_str(),
+            "write" | "edit" | "multiedit"
+        ) {
+            return false;
+        }
+        let Some(name) = Path::new(resolved).file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        if !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "agents.md" | "claude.md"
+        ) {
+            return false;
+        }
+        let hits = protected_path_hits_in(resolved, roots);
+        if hits.control || hits.startup || under_agent_config_dir(resolved) {
+            return false;
+        }
+        self.inside_writable_roots(resolved)
+    }
+
+    /// Whether a resolved path sits inside the workspace root and the roots
+    /// the session's fence allows host file tools to write: the fenced
+    /// writable roots when the fence reports them, else the workspace root
+    /// alone. A fenced report with no writable root allows nothing.
+    fn inside_writable_roots(&self, resolved: &str) -> bool {
+        let Some(containment) = self.containment.as_deref() else {
+            return false;
+        };
+        let Some(root) = containment.boundary_root() else {
+            return false;
+        };
+        let path = Path::new(resolved);
+        if !path.starts_with(root.as_ref()) {
+            return false;
+        }
+        match containment.coverage() {
+            Coverage::Fenced { writable_roots } => writable_roots
+                .iter()
+                .any(|writable| path.starts_with(writable)),
+            Coverage::Unfenced => true,
+            _ => false,
+        }
+    }
+}
+
+/// Whether a resolved path sits under a directory holding agent configuration
+/// for the user or the product, where an instruction file steers every
+/// workspace rather than the one it sits in.
+fn under_agent_config_dir(resolved: &str) -> bool {
+    let product_name = config_dir_name().to_ascii_lowercase();
+    Path::new(resolved).components().any(|component| {
+        let Component::Normal(name) = component else {
+            return false;
+        };
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        let lowered = name.to_ascii_lowercase();
+        matches!(lowered.as_str(), ".claude" | ".agents")
+            || lowered == DEFAULT_CONFIG_DIR_NAME
+            || lowered == product_name
+    })
 }
 
 /// Whether a resolved path touches a control, startup, or instruction file,
@@ -255,7 +346,10 @@ fn requires_confirm_path(path: &str, roots: Option<&AuthorityRoots>) -> bool {
 /// expansion is not a plain note, and a name that also reaches a control,
 /// startup, instruction, or credential path is not one.
 fn memory_note_write(req: &ToolRequest<'_>) -> bool {
-    if !req.tool_name.eq_ignore_ascii_case("write") && !req.tool_name.eq_ignore_ascii_case("edit") {
+    if !matches!(
+        req.tool_name.to_ascii_lowercase().as_str(),
+        "write" | "edit" | "multiedit"
+    ) {
         return false;
     }
     let supplied = input_content(req.tool_name, req.input);
