@@ -2,20 +2,21 @@
 //! write through the decorator while a stand-in receiver plays the drive loop,
 //! so the delegation and the fallback are both exercised.
 
-use std::path::Path;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::AtomicI64;
+use std::env::temp_dir;
+use std::fs::{create_dir_all, remove_dir_all};
+use std::path::{Path, PathBuf};
+use std::process::id;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
+use dunce::canonicalize;
 use houyicoder_api::sandbox::{FenceStatus, SandboxSession};
 use houyicoder_api::shell::Shell;
 use houyicoder_async::PFut;
-use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
+use houyicoder_context::{DirEntry, ExecConfig, ExecResult, SandboxError};
 use houyicoder_platform::host::text::OutputEncoding;
 use houyicoder_protocol::acp_wire::FileSystemCapabilities;
 use tokio::sync::mpsc::Receiver;
-
-use std::sync::Mutex;
 
 use super::ClientFsSession;
 use super::bridge::{ClientFsBridge, ClientFsRequest};
@@ -40,6 +41,36 @@ fn write_only_caps() -> FileSystemCapabilities {
         read_text_file: false,
         write_text_file: true,
         ..Default::default()
+    }
+}
+
+/// A canonical temporary workspace directory removed when dropped.
+struct TempWorkspace {
+    root: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new() -> Self {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let raw = temp_dir().join(format!("houyi-client-fs-{}-{n}", id()));
+        create_dir_all(&raw).expect("create temp workspace");
+        let root = canonicalize(&raw).expect("canonicalize temp workspace");
+        Self { root }
+    }
+
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn join(&self, rel: &str) -> PathBuf {
+        self.root.join(rel)
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        drop(remove_dir_all(&self.root));
     }
 }
 
@@ -86,12 +117,9 @@ impl SandboxSession for MemorySession {
         Box::pin(async move { Ok(()) })
     }
 
-    fn list_dir(
-        &self,
-        _path: &str,
-    ) -> PFut<'_, Result<Vec<houyicoder_context::DirEntry>, SandboxError>> {
+    fn list_dir(&self, _path: &str) -> PFut<'_, Result<Vec<DirEntry>, SandboxError>> {
         Box::pin(async move {
-            Ok(vec![houyicoder_context::DirEntry {
+            Ok(vec![DirEntry {
                 name: "inner-entry".into(),
                 is_dir: false,
             }])
@@ -107,9 +135,9 @@ impl SandboxSession for MemorySession {
     }
 }
 
-fn session_with(root: &str) -> ClientFsSession {
+fn session_in(ws: &TempWorkspace) -> ClientFsSession {
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from(root),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, _rx) = ClientFsBridge::channel(4, read_write_caps());
     ClientFsSession::new(inner, bridge)
@@ -119,8 +147,10 @@ fn session_with(root: &str) -> ClientFsSession {
 /// bytes, so an unsaved edit is what the tool sees.
 #[tokio::test]
 async fn test_read_prefers_client() {
+    let ws = TempWorkspace::new();
+    let expected = ws.join("a.rs").to_string_lossy().into_owned();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, mut rx) = ClientFsBridge::channel(4, read_only_caps());
     let session = ClientFsSession::new(inner, bridge);
@@ -130,7 +160,7 @@ async fn test_read_prefers_client() {
             panic!("expected a delegated read");
         };
         assert_eq!(
-            path, "/ws/a.rs",
+            path, expected,
             "the resolved absolute path reaches the client"
         );
         reply.send(Some(b"buffer-text".to_vec())).ok();
@@ -145,7 +175,8 @@ async fn test_read_prefers_client() {
 /// inner session, so a detached client never breaks a read.
 #[tokio::test]
 async fn test_read_falls_back() {
-    let session = session_with("/ws");
+    let ws = TempWorkspace::new();
+    let session = session_in(&ws);
     let bytes = session.read_file("a.rs", 1024).await.expect("read");
     assert_eq!(bytes, b"from-disk", "no client means the disk read wins");
 }
@@ -154,8 +185,10 @@ async fn test_read_falls_back() {
 /// buffer, so the disk stays current and the editor records the change.
 #[tokio::test]
 async fn test_write_notifies_client() {
+    let ws = TempWorkspace::new();
+    let expected = ws.join("a.rs").to_string_lossy().into_owned();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
@@ -164,7 +197,7 @@ async fn test_write_notifies_client() {
         let Some(ClientFsRequest::Write { path, text, reply }) = rx.recv().await else {
             panic!("expected a delegated write");
         };
-        assert_eq!(path, "/ws/a.rs");
+        assert_eq!(path, expected);
         assert_eq!(text, "new body");
         reply.send(true).ok();
     });
@@ -221,9 +254,10 @@ impl SandboxSession for RecordingSession {
 /// means the disk is left to the client, not written twice with the new body.
 #[tokio::test]
 async fn test_write_asks_client_first() {
+    let ws = TempWorkspace::new();
     let writes = Arc::new(Mutex::new(Vec::new()));
     let inner: Arc<dyn SandboxSession> = Arc::new(RecordingSession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
         writes: Arc::clone(&writes),
     });
     let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
@@ -256,9 +290,10 @@ async fn test_write_asks_client_first() {
 /// on disk through the wrapped session, so the write still succeeds.
 #[tokio::test]
 async fn test_declined_write_persists() {
+    let ws = TempWorkspace::new();
     let writes = Arc::new(Mutex::new(Vec::new()));
     let inner: Arc<dyn SandboxSession> = Arc::new(RecordingSession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
         writes: Arc::clone(&writes),
     });
     let (bridge, mut rx) = ClientFsBridge::channel(4, write_only_caps());
@@ -287,8 +322,9 @@ async fn test_declined_write_persists() {
 /// to disk even though a bridge is attached.
 #[tokio::test]
 async fn test_read_gated_by_cap() {
+    let ws = TempWorkspace::new();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, mut rx): (ClientFsBridge, Receiver<ClientFsRequest>) =
         ClientFsBridge::channel(4, write_only_caps());
@@ -309,8 +345,9 @@ async fn test_read_gated_by_cap() {
 /// persists on disk and the client is not asked to mirror it.
 #[tokio::test]
 async fn test_write_gated_by_cap() {
+    let ws = TempWorkspace::new();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, mut rx): (ClientFsBridge, Receiver<ClientFsRequest>) =
         ClientFsBridge::channel(4, read_only_caps());
@@ -330,8 +367,9 @@ async fn test_write_gated_by_cap() {
 /// the client step is skipped and the write still succeeds.
 #[tokio::test]
 async fn test_write_binary_skips_client() {
+    let ws = TempWorkspace::new();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, mut rx): (ClientFsBridge, Receiver<ClientFsRequest>) =
         ClientFsBridge::channel(4, write_only_caps());
@@ -352,8 +390,9 @@ async fn test_write_binary_skips_client() {
 /// queries all report what the inner session reports.
 #[tokio::test]
 async fn test_forwards_other_operations() {
+    let ws = TempWorkspace::new();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, _rx) = ClientFsBridge::channel(4, read_write_caps());
     let session = ClientFsSession::new(inner, bridge);
@@ -371,7 +410,7 @@ async fn test_forwards_other_operations() {
         "exec count forwards to inner"
     );
     assert!(session.as_containment().is_none(), "containment forwards");
-    assert_eq!(session.workspace_root().as_ref(), Path::new("/ws"));
+    assert_eq!(session.workspace_root().as_ref(), ws.root());
     let _: OutputEncoding = session.output_encoding();
 
     // Command execution forwards to the inner session.
@@ -405,13 +444,13 @@ async fn test_forwards_other_operations() {
     // Path resolution and fence forwards reach the inner session's defaults.
     assert_eq!(
         session.resolve("a.rs").expect("resolve forwards"),
-        PathBuf::from("/ws/a.rs")
+        ws.join("a.rs")
     );
     assert_eq!(
         session
             .resolve_write("a.rs")
             .expect("resolve_write forwards"),
-        PathBuf::from("/ws/a.rs")
+        ws.join("a.rs")
     );
     assert!(
         session
@@ -442,8 +481,9 @@ async fn test_forwards_other_operations() {
 /// child reading a file after its parent prompt returned.
 #[tokio::test(start_paused = true)]
 async fn test_read_times_out() {
+    let ws = TempWorkspace::new();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, _rx) = ClientFsBridge::channel(4, read_only_caps());
     let session = ClientFsSession::new(inner, bridge);
@@ -456,8 +496,9 @@ async fn test_read_times_out() {
 /// returns, rather than waiting forever for a reply.
 #[tokio::test(start_paused = true)]
 async fn test_write_times_out() {
+    let ws = TempWorkspace::new();
     let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
-        root: PathBuf::from("/ws"),
+        root: ws.root().to_path_buf(),
     });
     let (bridge, _rx) = ClientFsBridge::channel(4, write_only_caps());
     let session = ClientFsSession::new(inner, bridge);
@@ -476,7 +517,7 @@ async fn test_write_without_loop() {
     let (bridge, rx) = ClientFsBridge::channel(4, write_only_caps());
     drop(rx);
     assert!(
-        !bridge.write_text(Path::new("/ws/a.rs"), "body").await,
+        !bridge.write_text(Path::new("a.rs"), "body").await,
         "a closed channel falls back to the disk write"
     );
 }
@@ -492,8 +533,32 @@ async fn test_write_reply_dropped() {
     });
 
     assert!(
-        !bridge.write_text(Path::new("/ws/a.rs"), "body").await,
+        !bridge.write_text(Path::new("a.rs"), "body").await,
         "a dropped reply falls back to the disk write"
     );
     drive.await.expect("drive loop");
+}
+
+/// A traversal path is refused by the inner resolver before any request
+/// crosses to the client, on both read and write.
+#[tokio::test]
+async fn test_escape_skips_client() {
+    let ws = TempWorkspace::new();
+    let inner: Arc<dyn SandboxSession> = Arc::new(MemorySession {
+        root: ws.root().to_path_buf(),
+    });
+    let (bridge, mut rx) = ClientFsBridge::channel(4, read_write_caps());
+    let session = ClientFsSession::new(inner, bridge);
+
+    let read_err = session.read_file("../escape.rs", 1024).await.unwrap_err();
+    assert!(matches!(read_err, SandboxError::PathTraversal(_)));
+    let write_err = session
+        .write_file("../escape.rs", b"bad".to_vec())
+        .await
+        .unwrap_err();
+    assert!(matches!(write_err, SandboxError::PathTraversal(_)));
+    assert!(
+        rx.try_recv().is_err(),
+        "an escaping path never reaches the client bridge"
+    );
 }

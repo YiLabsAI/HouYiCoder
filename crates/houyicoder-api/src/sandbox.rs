@@ -334,6 +334,7 @@ pub trait Containment: Send + Sync {
 }
 
 mod boundary;
+use boundary::validate_workspace_root;
 pub use boundary::{
     BoundaryAccess, BoundaryGrant, boundary_grants_for, boundary_path_uses_parent,
     is_within_bounds, normalize_tool_path, path_args_for_boundary, remap_stale_session_tmpdir,
@@ -647,6 +648,7 @@ pub trait SandboxSession: Send + Sync {
     /// override to admit absolute paths landing in an allowed root.
     fn resolve(&self, path: &str) -> Result<PathBuf, SandboxError> {
         let workspace = self.workspace_root();
+        validate_workspace_root(&workspace)?;
         let p = normalize_host_path(path);
         if p.is_absolute() {
             return Err(SandboxError::PathTraversal(format!(

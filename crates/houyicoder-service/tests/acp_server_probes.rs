@@ -85,7 +85,7 @@ async fn test_unknown_method_not_found() {
         1,
         SessionLeaseStore::new(),
     ));
-    let (mut io, tx, mut rx) = pair();
+    let (io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
     let h = tokio::spawn(async move { srv.serve(io).await });
     send(&tx, &AcpRequest::new(99, "bogus", serde_json::json!({}))).await;
@@ -106,7 +106,7 @@ async fn test_malformed_frame_parse_error() {
         1,
         SessionLeaseStore::new(),
     ));
-    let (mut io, tx, mut rx) = pair();
+    let (io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
     let h = tokio::spawn(async move { srv.serve(io).await });
     tx.send("not json at all\n".into()).await.unwrap();
@@ -126,7 +126,7 @@ async fn test_prompt_missing_params_invalid() {
         1,
         SessionLeaseStore::new(),
     ));
-    let (mut io, tx, mut rx) = pair();
+    let (io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
     let h = tokio::spawn(async move { srv.serve(io).await });
     // No params field.
@@ -152,7 +152,7 @@ async fn test_string_request_id_echoed() {
         1,
         SessionLeaseStore::new(),
     ));
-    let (mut io, tx, mut rx) = pair();
+    let (io, tx, mut rx) = pair();
     let srv = server(adapter, runner, session);
     let h = tokio::spawn(async move { srv.serve(io).await });
     let req = AcpRequest {

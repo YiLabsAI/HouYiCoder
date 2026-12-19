@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs::{read_link, symlink_metadata};
 use std::path::{Component, Path, PathBuf};
 
+use houyicoder_context::SandboxError;
 use houyicoder_platform::host::fs::BACKSLASH_SEPARATOR;
 use serde_json::Value;
 
@@ -48,6 +49,27 @@ fn has_missing_parent_step(path: &Path) -> bool {
         }
     }
     false
+}
+
+/// Refuse a workspace root that is relative, absent, not a directory, or
+/// not in canonical form. A non-canonical workspace happens to pass on
+/// POSIX when normalization walks up to the root directory, yet fails on
+/// Windows once canonicalization adds a drive prefix. An invalid root
+/// reports PathTraversal so callers handle it like any other boundary
+/// refusal from resolve.
+pub(super) fn validate_workspace_root(workspace: &Path) -> Result<(), SandboxError> {
+    let valid = workspace.is_absolute()
+        && workspace.is_dir()
+        && dunce::canonicalize(workspace)
+            .as_deref()
+            .is_ok_and(|canonical| canonical == workspace);
+    if !valid {
+        return Err(SandboxError::PathTraversal(format!(
+            "workspace root must be an existing canonical directory: {}",
+            workspace.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Canonicalize a tool path, following links to the final target and resolving

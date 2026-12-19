@@ -120,6 +120,40 @@ async fn test_resolve_rejects_traversal() {
     remove_dir_all(&ws).ok();
 }
 
+fn assert_invalid_root(stub: &FsStub) {
+    let err = stub.resolve("a.txt").expect_err("invalid root rejected");
+    assert!(
+        matches!(&err, SandboxError::PathTraversal(message) if message.starts_with("workspace root")),
+        "expected workspace root refusal: {err:?}"
+    );
+}
+
+#[test]
+fn test_invalid_root_rejected() {
+    let missing = FsStub {
+        ws: PathBuf::from("/nonexistent-houyi-ws-probe"),
+    };
+    assert_invalid_root(&missing);
+
+    let relative = FsStub {
+        ws: PathBuf::from("relative-ws"),
+    };
+    assert_invalid_root(&relative);
+
+    let real = fs_stub();
+    create_dir_all(real.ws.join("sub")).unwrap();
+    let uncanonical = FsStub {
+        ws: real.ws.join("sub").join(".."),
+    };
+    assert_invalid_root(&uncanonical);
+
+    let file_path = real.ws.join("plain-file");
+    write(&file_path, b"x").unwrap();
+    let file_root = FsStub { ws: file_path };
+    assert_invalid_root(&file_root);
+    remove_dir_all(&real.ws).ok();
+}
+
 #[test]
 fn test_discover_default_empty() {
     let stub = fs_stub();
