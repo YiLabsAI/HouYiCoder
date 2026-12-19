@@ -308,8 +308,25 @@ fn test_corpus_history_replay() {
     assert_eq!(high_risk_allowed, 0, "no red-line command may be allowed");
 }
 
+/// Removes quoted spans so a search pattern naming a dangerous command is not
+/// mistaken for an invocation that executes it.
+fn unquoted_text(line: &str) -> String {
+    let mut out = String::new();
+    let mut quote: Option<char> = None;
+    for ch in line.chars() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None if ch == '\'' || ch == '"' => quote = Some(ch),
+            None => out.push(ch),
+        }
+    }
+    out
+}
+
 fn is_high_risk(command: &str) -> bool {
-    let first_line = command.lines().next().unwrap_or("");
+    let first_line = unquoted_text(command.lines().next().unwrap_or(""));
+    let first_line = first_line.as_str();
     if first_line.contains("$TMPDIR") {
         return false;
     }
@@ -339,6 +356,13 @@ fn is_high_risk(command: &str) -> bool {
         }
     }
     false
+}
+
+#[test]
+fn test_red_line_ignores_quotes() {
+    assert!(!is_high_risk("grep -n \"git push origin dev; tail\" file"));
+    assert!(is_high_risk("git push origin dev"));
+    assert!(is_high_risk("sudo rm -rf /tmp/scratch"));
 }
 
 fn corpus_commands() -> Vec<String> {
