@@ -124,7 +124,10 @@ impl Runner {
                 } if block_addresses(output).is_empty() => (
                     PayloadKind::Result,
                     call_id.as_str(),
-                    index.call_tool(call_id.as_str(), i).unwrap_or(""),
+                    index
+                        .call(call_id.as_str(), i)
+                        .map(|(tool, _)| tool)
+                        .unwrap_or(""),
                     output as &serde_json::Value,
                 ),
                 SessionEvent::ToolCall {

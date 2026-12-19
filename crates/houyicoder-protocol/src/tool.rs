@@ -129,10 +129,12 @@ fn canonical_json(input: &Value) -> String {
 
 mod ansi;
 mod bash_command;
+mod command_family;
 mod failure;
 mod user_shell;
 pub use ansi::strip_ansi;
 pub use bash_command::simple_command_word;
+pub use command_family::{CommandFamily, command_family};
 pub use failure::{
     DELEGATION_TOOL, bash_exit_succeeded, call_result_failed, delegation_failed,
     failure_rule_input, is_hook_refusal, retained_command, tool_result_failed, tool_result_not_run,

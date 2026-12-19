@@ -21,6 +21,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use crate::agent::context::fold::{PayloadKind, folded_args, folded_result};
+use crate::agent::context::output_summary;
 use crate::agent::context::retention::AssemblyScope;
 use crate::agent::context::retention::RetentionContext;
 use crate::agent::context::retention::RetentionIndex;
@@ -588,6 +589,9 @@ fn materialize_result(
     walk: RetentionWalk<'_>,
     plan: &ShellHistoryPlan,
 ) -> serde_json::Value {
+    let SessionEvent::ToolResult { call_id, .. } = &events[i].event else {
+        return output.clone();
+    };
     let age_in_turns = walk.index.assistant_after(i);
     let is_superseded = walk.index.is_superseded(i);
     // A payload a fold batch replaced is served as a compact stand-in. A
@@ -607,7 +611,11 @@ fn materialize_result(
         {
             return value.clone();
         }
-        let tool = walk.index.call_tool(call_id, i).unwrap_or("");
+        let tool = walk
+            .index
+            .call(call_id, i)
+            .map(|(tool, _)| tool)
+            .unwrap_or("");
         let bytes = serde_json::to_vec(output)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
@@ -635,7 +643,11 @@ fn materialize_result(
         assembly_id: walk.scope.id,
         mutating: walk.scope.mutating,
     };
-    materialize_block(output, &events[i].id, walk.backend, walk.policy, &ctx)
+    let served = materialize_block(output, &events[i].id, walk.backend, walk.policy, &ctx);
+    let Some((tool, input)) = walk.index.call(call_id, i) else {
+        return served;
+    };
+    output_summary::summarize_tool_result(tool, input, output, &served, call_id).unwrap_or(served)
 }
 
 #[cfg(test)]

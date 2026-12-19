@@ -172,7 +172,7 @@ fn command_after_cd(command: &str) -> Option<&str> {
 
 /// Whether an unquoted single ampersand runs a command in the background. The
 /// and operator pairs and redirection ampersands are not background markers.
-fn has_background_ampersand(command: &str) -> bool {
+pub(super) fn has_background_ampersand(command: &str) -> bool {
     let bytes = command.as_bytes();
     let mut in_single = false;
     let mut in_double = false;
@@ -388,7 +388,7 @@ fn redirects_only_to_null_or_dup(command: &str) -> bool {
 /// refused, since its commands cannot be read here, a script containing q or
 /// Q is refused because that command sets the process exit status without
 /// writing to stderr, and in-place options are refused because they mutate.
-fn sed_display_only(stage: &str) -> bool {
+pub(super) fn sed_display_only(stage: &str) -> bool {
     let mut words = stage.split_whitespace().skip(1);
     let mut script_seen = false;
     while let Some(word) = words.next() {
@@ -535,7 +535,7 @@ fn split_top_level_and(command: &str) -> Option<(&str, &str)> {
 
 /// Whether the head is exactly a cd into one literal directory: either a plain
 /// word, or a single- or double-quoted word whose inside carries no expansion.
-fn is_one_literal_cd(head: &str) -> bool {
+pub(super) fn is_one_literal_cd(head: &str) -> bool {
     let head = head.trim();
     let Some(rest) = head.strip_prefix("cd") else {
         return false;

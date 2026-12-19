@@ -34,6 +34,7 @@ use crate::snapshot::is_destructive_command;
 #[cfg(test)]
 use budget::wall_budget_ms;
 use budget::{BackgroundOutcome, background_or_wait, resolve_run_budgets};
+pub(crate) use output::TRUNCATION_NOTE_PREFIX;
 use output::{complete_run, completion_output};
 use std::future::{Future, pending};
 use std::sync::atomic::AtomicI64;

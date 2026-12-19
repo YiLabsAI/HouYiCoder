@@ -178,9 +178,9 @@ impl<'a> RetentionIndex<'a> {
         self.superseded.get(i).copied().unwrap_or(false)
     }
 
-    /// The tool name of the call a result at a position answers.
-    pub(crate) fn call_tool(&self, call_id: &str, before: usize) -> Option<&'a str> {
-        own_call(&self.calls, self.events, call_id, before).map(|(tool, _)| tool)
+    /// The tool name and input of the call a result at a position answers.
+    pub(crate) fn call(&self, call_id: &str, before: usize) -> Option<(&'a str, &'a Value)> {
+        own_call(&self.calls, self.events, call_id, before)
     }
 
     /// The first result for a call at or after a position.

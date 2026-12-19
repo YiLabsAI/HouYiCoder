@@ -303,6 +303,11 @@ async fn finish_capture(
 /// but no stored bytes.
 pub(super) const BASH_MAX_OUTPUT_CHARS: usize = 30_000;
 
+/// The opening words of the note appended when the bash output bound cuts a
+/// result down. Context assembly reads this marker to leave an already-bounded
+/// result alone: its stored text no longer holds the full output.
+pub(crate) const TRUNCATION_NOTE_PREFIX: &str = "Output truncated (";
+
 /// Chars kept from the head of an over-cap output, before the truncation
 /// marker. A head-heavy listing (a log or a grep) keeps its newest context at
 /// the top, which a tail-only bound discarded entirely.
@@ -352,10 +357,10 @@ pub(super) fn bound_bash_output(
     let body = head_tail_chars(&stdout, BASH_HEAD_CHARS, BASH_TAIL_CHARS);
     if !kept.is_empty() {
         let suffix = if is_user_shell {
-            format!("\n\nOutput truncated ({kb}KB total).\n")
+            format!("\n\n{TRUNCATION_NOTE_PREFIX}{kb}KB total).\n")
         } else {
             format!(
-                "\n\nOutput truncated ({kb}KB total). {}\n",
+                "\n\n{TRUNCATION_NOTE_PREFIX}{kb}KB total). {}\n",
                 kept_note(kept, stopped)
             )
         };
@@ -382,7 +387,7 @@ pub(super) fn bound_bash_output(
         None => format!("{kb}KB total"),
     };
     (
-        format!("{body}\n\nOutput truncated ({why}); the rest was not kept.\n"),
+        format!("{body}\n\n{TRUNCATION_NOTE_PREFIX}{why}); the rest was not kept.\n"),
         stderr_tail,
     )
 }

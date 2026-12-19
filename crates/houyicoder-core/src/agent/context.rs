@@ -22,6 +22,7 @@ pub(crate) mod conversation;
 pub(crate) mod fold;
 mod instructions;
 pub(crate) mod measurement;
+mod output_summary;
 pub(crate) mod prompt;
 pub(crate) mod recall;
 pub(crate) mod recap;
