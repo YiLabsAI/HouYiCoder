@@ -45,7 +45,7 @@ pub fn remove_leftover(
 ) -> Result<PathBuf, WorktreeError> {
     let repo_root = canonicalize(repo_root)?;
     let resolved = canonicalize(path)?;
-    let slot = slot_of(&repo_root, &resolved)?;
+    let slot = resolve_slot(&repo_root, &resolved)?;
     if listed_in_git(&repo_root, &resolved)? {
         return Err(WorktreeError::NotLeftover {
             path: resolved,
@@ -76,7 +76,7 @@ pub fn remove_leftover(
 /// slots a caller may sweep. The slot is anchored to the repository first: a
 /// slot replaced by a link would otherwise let a sweep delete outside the
 /// repository while every check agreed the directory sat under its own slot.
-fn slot_of(repo_root: &Path, resolved: &Path) -> Result<PathBuf, WorktreeError> {
+fn resolve_slot(repo_root: &Path, resolved: &Path) -> Result<PathBuf, WorktreeError> {
     let parent = resolved.parent();
     for (outer, inner) in SLOTS {
         if let Ok(slot) = canonicalize(&repo_root.join(outer).join(inner))

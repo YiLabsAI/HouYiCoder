@@ -631,11 +631,11 @@ fn test_dynamic_loop_metadata_allows() {
 }
 
 /// A plain push over a configured remote reaches the network but changes no
-/// local file, so it carries the soft glance tier and counts down. A push whose
+/// local file, so it carries the soft countdown tier. A push whose
 /// destination is a plain local path moves refs on this machine and never
 /// leaves, so it is a plain read-level allow.
 #[test]
-fn test_plain_push_is_glance() {
+fn test_plain_push_counts_down() {
     // Production always attaches a boundary fence, so a push after a move into
     // the workspace root is trusted the same way the bare form is. The move
     // must land in the root; a move anywhere else is a different repository.
@@ -660,7 +660,7 @@ fn test_plain_push_is_glance() {
         Outcome::Ask,
         "a plain push still asks softly"
     );
-    assert_eq!(tier_of(&push), Some(RiskTier::Countdown));
+    assert_eq!(ask_tier(&push), Some(RiskTier::Countdown));
     // An agent habitually pipes a push through a read-only consumer or echoes
     // its exit, so the push stays the plain single append it is. A second
     // effectful or network stage still holds the whole command at confirm.
@@ -672,9 +672,9 @@ fn test_plain_push_is_glance() {
     ] {
         let decision = g.decide(&bash_req(command));
         assert_eq!(
-            tier_of(&decision),
+            ask_tier(&decision),
             Some(RiskTier::Countdown),
-            "a push joined to read-only output stays a glance: {command}"
+            "a push joined to read-only output stays a countdown: {command}"
         );
     }
     for command in [
@@ -684,7 +684,7 @@ fn test_plain_push_is_glance() {
     ] {
         let decision = g.decide(&bash_req(command));
         assert_eq!(
-            tier_of(&decision),
+            ask_tier(&decision),
             Some(RiskTier::Confirm),
             "a second effectful or destructive stage holds at confirm: {command}"
         );
@@ -709,7 +709,7 @@ fn test_plain_push_is_glance() {
     ] {
         let decision = g.decide(&bash_req(command));
         assert_eq!(
-            tier_of(&decision),
+            ask_tier(&decision),
             Some(RiskTier::Confirm),
             "a chosen push destination holds at confirm: {command}"
         );
@@ -753,13 +753,13 @@ fn test_safe_keepalive_read() {
         "GIT_SSH_COMMAND='ssh -o ProxyCommand=evil' git fetch origin",
     ));
     assert_eq!(
-        tier_of(&hostile),
+        ask_tier(&hostile),
         Some(RiskTier::Confirm),
         "a keepalive value that runs a program stays external"
     );
 }
 
-fn tier_of(d: &Decision) -> Option<RiskTier> {
+fn ask_tier(d: &Decision) -> Option<RiskTier> {
     match d {
         Decision::Ask(r) => r.tier,
         _ => None,
@@ -796,7 +796,7 @@ fn test_foreign_push_confirms() {
         "env --split-string='GIT_DIR=/tmp/evil-repo/.git git push origin main'",
     ] {
         assert_eq!(
-            tier_of(&g.decide(&bash_req(command))),
+            ask_tier(&g.decide(&bash_req(command))),
             Some(RiskTier::Confirm),
             "a push pointed outside the workspace holds at confirm: {command}"
         );
@@ -808,9 +808,9 @@ fn test_foreign_push_confirms() {
         "git -C/workspace/project push origin dev",
     ] {
         assert_eq!(
-            tier_of(&g.decide(&bash_req(command))),
+            ask_tier(&g.decide(&bash_req(command))),
             Some(RiskTier::Countdown),
-            "a push run inside the workspace root stays a glance: {command}"
+            "a push run inside the workspace root stays a countdown: {command}"
         );
     }
 }
@@ -840,7 +840,7 @@ fn test_foreign_push_ignores_allow() {
         "GIT_DIR=/tmp/evil-repo/.git git push origin main",
     ] {
         assert_eq!(
-            tier_of(&g.decide(&bash_req(command))),
+            ask_tier(&g.decide(&bash_req(command))),
             Some(RiskTier::Confirm),
             "an allow rule never releases a push pointed outside the root: {command}"
         );

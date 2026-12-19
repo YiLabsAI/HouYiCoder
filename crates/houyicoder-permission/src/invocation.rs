@@ -326,7 +326,7 @@ const GREP: CommandSpec = CommandSpec {
 
 /// The command spec that describes a program, or None when the program has no
 /// table and every word must be treated as a possible path.
-pub(crate) fn spec_for(program: &str) -> Option<&'static CommandSpec> {
+pub(crate) fn command_spec(program: &str) -> Option<&'static CommandSpec> {
     if GREP.names.contains(&program) {
         Some(&GREP)
     } else {
@@ -343,7 +343,7 @@ pub(crate) fn scanned_paths(segment: &str) -> String {
     let Some(program) = words.first().map(|w| w.rsplit('/').next().unwrap_or(w)) else {
         return segment.to_string();
     };
-    let Some(spec) = spec_for(program) else {
+    let Some(spec) = command_spec(program) else {
         return segment.to_string();
     };
     match Invocation::parse(spec, &words) {
