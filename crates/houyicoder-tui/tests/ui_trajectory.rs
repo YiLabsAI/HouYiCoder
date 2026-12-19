@@ -11,12 +11,23 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use houyicoder_core::SessionEvent;
-use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use houyicoder_platform::desktop::glyphs::{GLYPH_SET_ENV, detect_glyph_set};
 
 use crate::common::{
     self, Key, PtySession, RENDER_TIMEOUT, fresh_temp_dir, parse_scroll_status, run_slash_command,
     seed_large_session_on_disk,
 };
+
+/// The marker that prefixes the selected turn on the turn list at the active
+/// glyph grade.
+fn selected_turn(label: &str) -> String {
+    format!("{}{label}", detect_glyph_set().timeline_cursor())
+}
+
+/// The key row under a record body at the active glyph grade.
+fn record_body_footer() -> String {
+    format!("{} scroll · Esc back", detect_glyph_set().up_down_label())
+}
 
 /// After --resume <sid>, the /trajectory pane lists the seeded turn: the
 /// header reads "1 turn" (not "0 turns") + the turn row renders the seeded
@@ -100,7 +111,7 @@ fn test_trajectory_no_wrap_nav() {
     s.send_key(&Key::Home);
     sleep(Duration::from_millis(200));
     assert!(
-        s.screen().contents().contains("▸ T1"),
+        s.screen().contents().contains(&selected_turn("T1")),
         "Home selects the oldest turn:\n{}",
         s.screen().contents()
     );
@@ -108,14 +119,14 @@ fn test_trajectory_no_wrap_nav() {
     sleep(Duration::from_millis(200));
     let screen = s.screen().contents();
     assert!(
-        screen.contains("▸ T1"),
+        screen.contains(&selected_turn("T1")),
         "Up at the oldest turn stays there instead of wrapping to the newest:\n{screen}"
     );
     // End selects the newest, and Down there must not wrap to the oldest.
     s.send_key(&Key::End);
     sleep(Duration::from_millis(200));
     assert!(
-        s.screen().contents().contains("▸ T3"),
+        s.screen().contents().contains(&selected_turn("T3")),
         "End selects the newest turn:\n{}",
         s.screen().contents()
     );
@@ -123,7 +134,7 @@ fn test_trajectory_no_wrap_nav() {
     sleep(Duration::from_millis(200));
     let screen = s.screen().contents();
     assert!(
-        screen.contains("▸ T3"),
+        screen.contains(&selected_turn("T3")),
         "Down at the newest turn stays there instead of wrapping to the oldest:\n{screen}"
     );
     drop(s);
@@ -228,7 +239,7 @@ fn test_trajectory_esc_restores_turn() {
     // The pane opens on the tail with the newest turn selected, which is also
     // how the test knows the first page has landed.
     assert!(
-        s.wait_for("▸ T3", RENDER_TIMEOUT),
+        s.wait_for(&selected_turn("T3"), RENDER_TIMEOUT),
         "the pane opens on the newest turn:\n{}",
         s.screen().contents()
     );
@@ -237,7 +248,7 @@ fn test_trajectory_esc_restores_turn() {
     s.send_key(&Key::Up);
     sleep(Duration::from_millis(200));
     assert!(
-        s.screen().contents().contains("▸ T2"),
+        s.screen().contents().contains(&selected_turn("T2")),
         "Up selects the second turn:\n{}",
         s.screen().contents()
     );
@@ -263,7 +274,7 @@ fn test_trajectory_esc_restores_turn() {
     sleep(Duration::from_millis(200));
     let back = s.screen().contents();
     assert!(
-        back.contains("▸ T2"),
+        back.contains(&selected_turn("T2")),
         "Esc returns to the turn the drill opened:\n{back}"
     );
     drop(s);
@@ -277,11 +288,11 @@ const BODY_LINE_PREFIX: &str = "paged-line-";
 /// which level the pane has drawn without reading the pane's own state.
 const TURN_LIST_FOOTER: &str = "Esc close";
 const RECORD_LIST_FOOTER: &str = "Enter open · Esc back";
-const RECORD_BODY_FOOTER: &str = "↑↓ scroll · Esc back";
 
 /// The record-list row the cursor is on, or None while no row carries it.
 fn selected_row(screen: &str) -> Option<&str> {
-    screen.lines().find(|row| row.contains('▸'))
+    let cursor = detect_glyph_set().timeline_cursor();
+    screen.lines().find(|row| row.contains(cursor))
 }
 
 /// The body lines the pane is showing, each as the screen row it sits on and
@@ -355,7 +366,7 @@ fn open_model_record(s: &mut PtySession) {
     );
     s.send_key(&Key::Enter);
     assert!(
-        s.wait_for_screen(RECORD_BODY_FOOTER, RENDER_TIMEOUT),
+        s.wait_for_screen(&record_body_footer(), RENDER_TIMEOUT),
         "Enter opens the record the cursor is on:\n{}",
         s.screen().contents()
     );
@@ -441,7 +452,7 @@ fn open_journey_pane(sessions_dir: &Path, sid: &str) -> PtySession {
     // The pane opens on the newest turn, which is also how the test knows the
     // first page has landed.
     assert!(
-        s.wait_for_screen("▸ T3", RENDER_TIMEOUT),
+        s.wait_for_screen(&selected_turn("T3"), RENDER_TIMEOUT),
         "the pane opens on the newest turn:\n{}",
         s.screen().contents()
     );
@@ -452,7 +463,7 @@ fn open_journey_pane(sessions_dir: &Path, sid: &str) -> PtySession {
     );
     s.send_key(&Key::Up);
     assert!(
-        wait_until(&mut s, |screen| screen.contains("▸ T2")),
+        wait_until(&mut s, |screen| screen.contains(&selected_turn("T2"))),
         "Up selects the second turn:\n{}",
         s.screen().contents()
     );
@@ -479,7 +490,7 @@ fn test_trajectory_record_body_pages() {
     );
     let body = s.screen().contents();
     assert!(
-        body.contains(RECORD_BODY_FOOTER),
+        body.contains(&record_body_footer()),
         "the footer names the keys that act on the body:\n{body}"
     );
 
@@ -512,7 +523,7 @@ fn test_trajectory_record_body_pages() {
     s.send_key(&Key::PageDown);
     assert!(
         wait_until(&mut s, |screen| first_body_line(screen) == bottom
-            && screen.contains(RECORD_BODY_FOOTER)),
+            && screen.contains(&record_body_footer())),
         "one more page at the end changes nothing:\n{}",
         s.screen().contents()
     );
@@ -521,14 +532,14 @@ fn test_trajectory_record_body_pages() {
     // the turn it opened.
     s.send_key(&Key::Esc);
     assert!(
-        wait_until(&mut s, |screen| !screen.contains(RECORD_BODY_FOOTER)
+        wait_until(&mut s, |screen| !screen.contains(&record_body_footer())
             && selected_row(screen).is_some_and(|row| row.contains("model"))),
         "Esc returns to the record the drill opened:\n{}",
         s.screen().contents()
     );
     s.send_key(&Key::Esc);
     assert!(
-        wait_until(&mut s, |screen| screen.contains("▸ T2")),
+        wait_until(&mut s, |screen| screen.contains(&selected_turn("T2"))),
         "and again to the turn it opened:\n{}",
         s.screen().contents()
     );
@@ -943,7 +954,7 @@ fn test_trajectory_drills_subagent() {
     );
     run_slash_command(&mut s, "trajectory");
     assert!(
-        s.wait_for_screen("▸ T1", RENDER_TIMEOUT),
+        s.wait_for_screen(&selected_turn("T1"), RENDER_TIMEOUT),
         "the turn list opens on T1:\n{}",
         s.screen().contents()
     );
@@ -987,8 +998,83 @@ fn test_trajectory_drills_subagent() {
     );
     s.send_key(&Key::Esc);
     assert!(
-        s.wait_for_screen("▸ T1", RENDER_TIMEOUT),
+        s.wait_for_screen(&selected_turn("T1"), RENDER_TIMEOUT),
         "third Esc returns to parent L0:\n{}",
         s.screen().contents()
     );
+}
+
+/// The trajectory markers follow the glyph grade the child runs under: an
+/// explicit safe terminal sees the ASCII cursor and key names and a rich one
+/// sees the symbol set, whatever the host terminal reports.
+#[test]
+#[ignore]
+fn test_trajectory_glyph_grades() {
+    for (grade, cursor, up_down) in [("safe", "> ", "Up/Down"), ("rich", "▸ ", "↑↓")] {
+        let sessions_dir = fresh_temp_dir(&format!("sessions-traj-{grade}"));
+        let sid = "2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b";
+        let events = journey_events(&journey_reply());
+        common::seed_session_events(&sessions_dir, sid, "traj-model", &events);
+        let env = [(GLYPH_SET_ENV.to_string(), grade.to_string())];
+        let mut s = PtySession::launch_with_sessions_dir_env(
+            None,
+            None,
+            None,
+            None,
+            &["--resume".to_string(), sid.to_string()],
+            sessions_dir,
+            &env,
+        );
+        assert!(
+            s.wait_for("let's build, or / for commands", RENDER_TIMEOUT),
+            "working screen after sid resume:\n{}",
+            s.output()
+        );
+        s.clear_output();
+        run_slash_command(&mut s, "trajectory");
+        let newest = format!("{cursor}T3");
+        assert!(
+            s.wait_for(&newest, RENDER_TIMEOUT),
+            "the {grade} grade marks the newest turn:\n{}",
+            s.screen().contents()
+        );
+        s.send_key(&Key::Up);
+        let middle = format!("{cursor}T2");
+        assert!(
+            wait_until(&mut s, |screen| screen.contains(&middle)),
+            "the {grade} grade selects the second turn:\n{}",
+            s.screen().contents()
+        );
+        s.send_key(&Key::Enter);
+        assert!(
+            s.wait_for_screen(RECORD_LIST_FOOTER, RENDER_TIMEOUT),
+            "the {grade} grade opens the record list:\n{}",
+            s.screen().contents()
+        );
+        let mut on_model = false;
+        for _ in 0..3 {
+            s.send_key(&Key::Down);
+            if wait_until(&mut s, |screen| {
+                screen
+                    .lines()
+                    .any(|row| row.contains(cursor) && row.contains("model"))
+            }) {
+                on_model = true;
+                break;
+            }
+        }
+        assert!(
+            on_model,
+            "the {grade} grade selects the model record:\n{}",
+            s.screen().contents()
+        );
+        s.send_key(&Key::Enter);
+        let body_footer = format!("{up_down} scroll · Esc back");
+        assert!(
+            s.wait_for_screen(&body_footer, RENDER_TIMEOUT),
+            "the {grade} grade names the body keys:\n{}",
+            s.screen().contents()
+        );
+        drop(s);
+    }
 }

@@ -15,6 +15,7 @@
 
 use crate::common::{self, Key, PtySession, RENDER_TIMEOUT};
 use common::{make_temp_repo, run_slash_command};
+use houyicoder_platform::desktop::glyphs::{GLYPH_SET_ENV, detect_glyph_set};
 use std::fs::{create_dir_all, write};
 
 /// A minimal external tool server: it answers the handshake, lists one tool
@@ -73,6 +74,12 @@ for line in sys.stdin:
 /// child server, plus the stub provider the session talks to. The working
 /// directory is a fresh throwaway repo.
 fn launch_with_server() -> PtySession {
+    launch_with_server_env(&[])
+}
+
+/// Launch the binary with an isolated home mounting one real child server and
+/// the extra environment for the child process.
+fn launch_with_server_env(env: &[(String, String)]) -> PtySession {
     let home = common::fresh_temp_dir("mcp-home");
     let config_dir = home.join(".houyicoder");
     create_dir_all(&config_dir).expect("create config dir");
@@ -99,12 +106,14 @@ fn launch_with_server() -> PtySession {
             [{"type":"Text","text":"ok"}]
         ]
     "#;
-    let mut s = PtySession::launch_with_args(
+    let mut s = PtySession::launch_with_sessions_dir_env(
         Some(script.to_string()),
         None,
         Some(home.clone()),
         Some(cwd),
         &[],
+        common::fresh_temp_dir("sessions"),
+        env,
     );
     assert!(
         s.wait_for("sign in to houyicoder", RENDER_TIMEOUT),
@@ -159,8 +168,9 @@ fn test_pty_mcp_pane_lifecycle() {
 
     // Esc returns to the list, not out of the pane.
     s.send_key(&Key::Esc);
+    let select_hint = format!("{} select", detect_glyph_set().up_down_label());
     assert!(
-        s.wait_for_screen("↑↓ select", RENDER_TIMEOUT),
+        s.wait_for_screen(&select_hint, RENDER_TIMEOUT),
         "Esc at the detail should return to the list:\n{}",
         s.screen().contents()
     );
@@ -217,4 +227,22 @@ fn test_pty_mcp_pane_lifecycle() {
         s.output()
     );
     drop(s);
+}
+
+/// The list's key hint follows the glyph grade the process runs under: an
+/// explicit safe terminal shows ASCII key names and a rich one shows arrows.
+#[test]
+#[ignore]
+fn test_mcp_glyph_grades() {
+    for (grade, hint) in [("safe", "Up/Down select"), ("rich", "↑↓ select")] {
+        let env = [(GLYPH_SET_ENV.to_string(), grade.to_string())];
+        let mut s = launch_with_server_env(&env);
+        run_slash_command(&mut s, "mcp");
+        assert!(
+            s.wait_for_screen(hint, RENDER_TIMEOUT),
+            "the {grade} grade shows its list key hint:\n{}",
+            s.screen().contents()
+        );
+        drop(s);
+    }
 }

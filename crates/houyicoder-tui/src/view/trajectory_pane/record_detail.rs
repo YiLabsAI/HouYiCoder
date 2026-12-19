@@ -204,8 +204,9 @@ fn detail_header_line(
     } else {
         String::new()
     };
-    let record_text = format!("  · Record {} of {}", idx + 1, detail.records.len());
-    let model_text = call_of.map(|n| {
+    let record_full = format!("  · Record {} of {}", idx + 1, detail.records.len());
+    let record_short = format!("  · {}/{}", idx + 1, detail.records.len());
+    let model_full = call_of.map(|n| {
         // A detail read can stop at a byte budget, so the loaded records may be
         // the turn's beginning. The total is then a floor, not the count.
         let total = if detail.truncated {
@@ -215,34 +216,52 @@ fn detail_header_line(
         };
         format!(" · model call {n} of {total}")
     });
-    let suffix_w = UnicodeWidthStr::width(duration_text.as_str())
-        + UnicodeWidthStr::width(mark_text.as_str())
-        + UnicodeWidthStr::width(record_text.as_str())
-        + model_text
-            .as_deref()
-            .map(UnicodeWidthStr::width)
-            .unwrap_or(0);
     let label = ev.kind.label();
+    let target = width as usize;
     // A zero width is the unconstrained test area, which keeps the full name
     // and the historical summary budget.
-    let (kind_text, summary_room) = if width == 0 {
+    let (kind_text, summary_room, record_text, model_text) = if width == 0 {
         let kind_text = if name.is_empty() {
             format!(" {label} ")
         } else {
             format!(" {label} {name} ")
         };
-        (kind_text, 48)
+        (kind_text, 48, record_full, model_full)
     } else {
         let base_kind_w = UnicodeWidthStr::width(label) + 2;
-        let name_room =
-            (width as usize).saturating_sub(base_kind_w + suffix_w + MIN_SUMMARY_ROOM + 1);
+        let fixed_base = UnicodeWidthStr::width(duration_text.as_str())
+            + UnicodeWidthStr::width(mark_text.as_str());
+        let full_suffix = fixed_base
+            + UnicodeWidthStr::width(record_full.as_str())
+            + model_full
+                .as_deref()
+                .map(UnicodeWidthStr::width)
+                .unwrap_or(0);
+        let (record_text, model_text) = if base_kind_w + full_suffix + MIN_SUMMARY_ROOM > target {
+            let full_record_suffix = fixed_base + UnicodeWidthStr::width(record_full.as_str());
+            if base_kind_w + full_record_suffix + MIN_SUMMARY_ROOM > target {
+                (record_short, None)
+            } else {
+                (record_full, None)
+            }
+        } else {
+            (record_full, model_full)
+        };
+        let suffix_w = fixed_base
+            + UnicodeWidthStr::width(record_text.as_str())
+            + model_text
+                .as_deref()
+                .map(UnicodeWidthStr::width)
+                .unwrap_or(0);
+        let name_room = target.saturating_sub(base_kind_w + suffix_w + MIN_SUMMARY_ROOM + 1);
         let kind_text = if name.is_empty() || name_room == 0 {
             format!(" {label} ")
         } else {
             format!(" {label} {} ", truncate_width(name, name_room))
         };
         let fixed_w = UnicodeWidthStr::width(kind_text.as_str()) + suffix_w;
-        (kind_text, (width as usize).saturating_sub(fixed_w).max(1))
+        let summary_room = target.saturating_sub(fixed_w);
+        (kind_text, summary_room, record_text, model_text)
     };
     let mut ev_head = vec![
         sp(kind_text, Color::Cyan),
@@ -257,6 +276,9 @@ fn detail_header_line(
     ev_head.push(sp(record_text, Color::DarkGray));
     if let Some(model_text) = model_text {
         ev_head.push(sp(model_text, Color::DarkGray));
+    }
+    if width > 0 {
+        ev_head = truncate_spans(ev_head, target);
     }
     line(ev_head)
 }

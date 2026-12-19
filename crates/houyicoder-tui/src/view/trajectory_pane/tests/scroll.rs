@@ -2,7 +2,7 @@
 //! what the pane draws is the part they scrolled to.
 
 use super::super::*;
-use super::fixtures::{detail_of_all, record_of, turn, view_of};
+use super::fixtures::{detail_of_all, lines_text, record_of, turn, view_of};
 use crate::composition::app;
 use crate::keys::handle_working;
 use crate::state::Pane;
@@ -14,6 +14,7 @@ use crossterm::event::KeyCode;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use std::cell::Cell;
+use std::slice::from_ref;
 use std::sync::Mutex;
 
 /// A trajectory log serving one turn whose record carries a body longer than
@@ -429,5 +430,67 @@ fn test_record_body_built_once() {
         builds.get(),
         4,
         "leaving the record level releases the body"
+    );
+}
+
+/// A narrow detail header keeps within its width: it drops the model-call
+/// ordinal first, then shortens the record ordinal, and only then cuts the
+/// summary.
+#[test]
+fn test_detail_header_narrow_fits() {
+    let mut first = record_of(TrajectoryRecordKind::Model, None);
+    first.name = Some("deepseek-v4-pro-0813".into());
+    first.ordinal = 1;
+    first.summary = "a long model call summary that must fit".into();
+    first.duration_ms = 1_000;
+    let mut second = first.clone();
+    second.name = Some("deepseek-v4.1-flash".into());
+    second.ordinal = 2;
+    let detail = detail_of_all(vec![first, second]);
+    let mut turn = turn(1, "ask");
+    turn.models = vec![
+        "deepseek-v4-pro-0813".to_string(),
+        "deepseek-v4.1-flash".to_string(),
+    ];
+    let render = |width: u16| {
+        let (header, _, _, _) =
+            record_detail::draw_event_detail(&turn, &detail, 1, Rect::new(0, 0, width, 20), 0);
+        header[0].clone()
+    };
+    let wide = render(80);
+    let wide_text = lines_text(from_ref(&wide));
+    assert!(
+        wide_text.contains("Record 2 of 2") && wide_text.contains("model call 2 of 2"),
+        "a wide header keeps both ordinals: {wide_text:?}"
+    );
+    let forty = render(40);
+    let forty_text = lines_text(from_ref(&forty));
+    assert!(
+        !forty_text.contains("model call"),
+        "the model ordinal gives way first: {forty_text:?}"
+    );
+    assert!(
+        forty_text.contains("Record 2 of 2"),
+        "the full record ordinal still fits at 40: {forty_text:?}"
+    );
+    assert!(
+        forty.width() <= 40,
+        "the 40-column header fits: {forty_text:?} width {}",
+        forty.width()
+    );
+    let thirty = render(30);
+    let thirty_text = lines_text(from_ref(&thirty));
+    assert!(
+        !thirty_text.contains("model call"),
+        "the model ordinal stays dropped at 30: {thirty_text:?}"
+    );
+    assert!(
+        thirty_text.contains("2/2") && !thirty_text.contains("Record 2"),
+        "the record ordinal shortens at 30: {thirty_text:?}"
+    );
+    assert!(
+        thirty.width() <= 30,
+        "the 30-column header fits: {thirty_text:?} width {}",
+        thirty.width()
     );
 }

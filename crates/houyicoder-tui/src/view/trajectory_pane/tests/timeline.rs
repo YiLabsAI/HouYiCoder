@@ -4,6 +4,7 @@
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::model::ModelCatalogEntry;
 
+use super::super::axis::ActiveAxis;
 use super::super::detail::layout::{ModelNames, layout_widths_for_test};
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
@@ -13,6 +14,7 @@ use crate::view::trajectory_pane::filter::{
 };
 use crate::view::trajectory_pane::state::RecordFilter;
 use ratatui::style::Color;
+use ratatui::text::Line;
 use std::slice::from_ref;
 use std::time::{Duration, Instant};
 
@@ -1329,4 +1331,131 @@ fn test_footer_hides_jump() {
     for label in ["failures", "blocked", "slow calls"] {
         assert!(!text.contains(label), "a calm turn hides {label}: {text:?}");
     }
+}
+
+/// The display width of the bar drawn in one rendered timeline row.
+fn rendered_bar_width(line: &Line<'static>) -> usize {
+    let marks = bar_marks();
+    line.spans
+        .iter()
+        .filter(|span| {
+            let text = span.content.as_ref();
+            text.chars().all(|c| c == ' ' || marks.contains(&c))
+                && text.chars().any(|c| marks.contains(&c))
+        })
+        .max_by_key(|span| span.content.chars().count())
+        .map(|span| span.content.chars().filter(|c| marks.contains(c)).count())
+        .expect("a bar span")
+}
+
+/// A long multi-page turn scales each visible row's bar to the viewport
+/// slice, not the whole-turn axis: first-screen records whose durations
+/// differ must not collapse to the same one-column mark.
+#[test]
+fn test_viewport_scales_bars() {
+    let mut records = Vec::with_capacity(338);
+    let mut start = 0u64;
+    for dur in [54u64, 287, 1_500, 4_500] {
+        let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+        record.start_ms = start;
+        record.duration_ms = dur;
+        records.push(record);
+        start += dur;
+    }
+    while records.len() < 12 {
+        let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+        record.start_ms = start;
+        record.duration_ms = 10;
+        records.push(record);
+        start += 10;
+    }
+    let total_span = 20 * 60 * 1000 + 45 * 1000;
+    let tail = 338 - records.len();
+    for i in 0..tail {
+        let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+        record.start_ms = 7_000 + (total_span - 10 - 7_000) * i as u64 / (tail as u64 - 1);
+        record.duration_ms = 10;
+        records.push(record);
+    }
+    assert_eq!(records.len(), 338);
+    assert_eq!(
+        records.last().expect("last record").start_ms + 10 - records[0].start_ms,
+        total_span,
+        "the turn spans 20m 45s"
+    );
+    let mut turn = turn(1, "long turn");
+    turn.duration_ms = total_span;
+    let detail = detail_of_all(records);
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 18), &app);
+    assert!(body.len() >= 4, "the first screen shows four rows");
+    let widths: Vec<usize> = body.iter().take(4).map(rendered_bar_width).collect();
+    assert!(
+        widths.windows(2).all(|pair| pair[0] < pair[1]),
+        "bar widths strictly increase across the first screen: {widths:?}"
+    );
+    let mut unique = widths.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), 4, "all four widths differ: {widths:?}");
+}
+
+/// A viewport slice anchors its axis at the first visible interval: idle time
+/// before the slice does not widen the active span.
+#[test]
+fn test_visible_axis_anchors_slice() {
+    let mut first = record_of(TrajectoryRecordKind::Tool, None);
+    first.start_ms = 600_000;
+    first.duration_ms = 1_000;
+    let mut second = record_of(TrajectoryRecordKind::Tool, None);
+    second.start_ms = 601_000;
+    second.duration_ms = 1_000;
+    let axis = ActiveAxis::from_visible([&first, &second]);
+    assert_eq!(axis.total(), 2_000, "the slice spans its own two seconds");
+    assert_eq!(
+        axis.map(600_000),
+        0,
+        "the first visible interval starts the axis"
+    );
+}
+
+/// A page of zero-duration rows keeps the full-turn axis positions instead
+/// of collapsing every mark onto the first column.
+#[test]
+fn test_instant_page_spreads_marks() {
+    let mark = detect_glyph_set().timeline_instant();
+    let mut records = Vec::new();
+    let mut span = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    span.start_ms = 0;
+    span.duration_ms = 100_000;
+    records.push(span);
+    for i in 1..=20u64 {
+        let mut instant = record_of(TrajectoryRecordKind::Context, None);
+        instant.start_ms = 5_000 * i;
+        instant.duration_ms = 0;
+        instant.duration_measured = false;
+        records.push(instant);
+    }
+    let mut turn = turn(1, "long turn");
+    turn.duration_ms = 100_000;
+    let detail = detail_of_all(records);
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 20, Rect::new(0, 0, 120, 12), &app);
+    let columns: Vec<usize> = body
+        .iter()
+        .filter_map(|line| lines_text(from_ref(line)).chars().position(|c| c == mark))
+        .collect();
+    assert!(
+        columns.len() >= 2,
+        "the page draws instant marks: {columns:?}"
+    );
+    let mut unique = columns.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert!(
+        unique.len() > 1,
+        "instants on the page keep distinct columns: {columns:?}"
+    );
 }

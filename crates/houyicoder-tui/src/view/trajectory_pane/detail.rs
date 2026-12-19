@@ -139,7 +139,7 @@ pub(super) fn draw_turn_detail(
             plan.unwrap_or_else(|| ColumnPlan::of(&detail.records, &names, area.width as usize));
         TurnLayout::build(&detail.records, plan, filter)
     });
-    let (clamped, viewport) = push_nav_and_ruler(
+    let (clamped, viewport, view_axis) = push_nav_and_ruler(
         &mut header,
         turn,
         detail,
@@ -150,6 +150,7 @@ pub(super) fn draw_turn_detail(
         show_nav,
         filter,
     );
+    let row_axis = view_axis.as_ref().unwrap_or(&layout.axis);
     match detail.state {
         TrajectoryDetailState::Ready => {
             for row_idx in viewport {
@@ -159,7 +160,7 @@ pub(super) fn draw_turn_detail(
                 let row = if layout.compact {
                     compact_record_row(ev, selected, area.width as usize, &layout, &names)
                 } else {
-                    record_row(ev, selected, &layout, &names)
+                    record_row(ev, selected, &layout, &names, row_axis)
                 };
                 body.push(if selected { selected_row(row) } else { row });
             }
@@ -349,7 +350,7 @@ fn push_nav_and_ruler(
     ready: bool,
     show_nav: bool,
     filter: RecordFilter,
-) -> (usize, Range<usize>) {
+) -> (usize, Range<usize>, Option<ActiveAxis>) {
     let footer_len = 2usize;
     let ruler_rows = usize::from(!layout.compact && ready);
     let facts = &layout.facts;
@@ -388,15 +389,25 @@ fn push_nav_and_ruler(
             header.push(heat);
         }
     }
+    let view_axis = (show_nav && !layout.compact && !viewport.is_empty())
+        .then(|| {
+            ActiveAxis::from_visible(
+                viewport
+                    .clone()
+                    .map(|row_idx| &detail.records[visible[row_idx]]),
+            )
+        })
+        .filter(|axis| axis.total() > 0);
     if !layout.compact && ready {
-        let scale = if layout.axis.total() > 0 {
-            layout.axis.total()
+        let axis = view_axis.as_ref().unwrap_or(&layout.axis);
+        let scale = if axis.total() > 0 {
+            axis.total()
         } else {
             turn.duration_ms
         };
         header.push(ruler_line_at(scale, layout.prefix_w, layout.bar_area));
     }
-    (clamped, viewport)
+    (clamped, viewport, view_axis)
 }
 
 /// The number of rows the active filter keeps on level 1, served from the

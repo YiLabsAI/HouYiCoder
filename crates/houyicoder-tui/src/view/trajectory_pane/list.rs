@@ -382,12 +382,16 @@ pub(super) fn turn_row(
     cols: &TurnColumns,
     now_secs: u64,
 ) -> Vec<Line<'static>> {
-    let prefix = if selected { "▸ " } else { "  " };
+    let set = detect_glyph_set();
+    let prefix = if selected {
+        set.timeline_cursor()
+    } else {
+        "  "
+    };
     let mut out = Vec::new();
     for boundary in &t.boundary_before {
         out.push(boundary_line(boundary, now_secs));
     }
-    let set = detect_glyph_set();
     let glyph = if t.success {
         set.gate_open()
     } else {
@@ -624,9 +628,10 @@ pub(super) fn draw_turn_list(
     let floors = state.column_floors(area.width, traj.history_generation);
     let cols = TurnColumns::for_rows(&traj.rows, width, show_per_turn_model, floors);
     state.note_column_floors(cols.floors(floors));
+    let cursor_mark = detect_glyph_set().timeline_cursor();
     for (i, row) in traj.rows.iter().enumerate() {
         let sel = i == clamped;
-        let prefix = if sel { "▸ " } else { "  " };
+        let prefix = if sel { cursor_mark } else { "  " };
         match row {
             TrajectoryRow::Turn(t) => {
                 for extra in turn_row(t, sel, &cols, now_secs) {

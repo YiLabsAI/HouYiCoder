@@ -400,12 +400,13 @@ pub(super) fn record_row(
     selected: bool,
     layout: &TurnLayout,
     names: &ModelNames<'_>,
+    axis: &ActiveAxis,
 ) -> Line<'static> {
     let glyphs = detect_glyph_set();
     let cursor = glyphs.timeline_cursor();
     let prefix = if selected { cursor } else { "  " };
     let duration_label = record_duration_label(ev);
-    let bar = positioned_bar(ev.start_ms, ev.duration_ms, &layout.axis, layout.bar_area);
+    let bar = positioned_bar(ev.start_ms, ev.duration_ms, axis, layout.bar_area);
     let bc = outcome_color(ev.outcome);
     // An instant is a fact, not a task: it has no span to draw and no outcome
     // to grade, so its row carries neither a duration nor a tick.

@@ -24,20 +24,42 @@ pub(crate) struct ActiveAxis {
     /// Working intervals, merged, as (source start, source end, mapped start).
     segments: Vec<(u64, u64, u64)>,
     total: u64,
+    /// Clock position that maps to the axis start: zero for the whole turn,
+    /// or the first visible interval's start for a viewport slice.
+    anchor: u64,
+}
+
+/// Where an active axis begins on the turn's clock.
+#[derive(Clone, Copy)]
+enum AxisOrigin {
+    /// The turn's clock zero.
+    TurnStart,
+    /// The first interval in the slice, so earlier idle does not widen it.
+    SliceStart,
 }
 
 impl ActiveAxis {
     pub(crate) fn new(records: &[TrajectoryRecord]) -> Self {
-        let mut spans: Vec<(u64, u64)> = records
-            .iter()
-            .filter(|record| record.duration_ms > 0)
-            .map(|record| {
-                (
-                    record.start_ms,
-                    record.start_ms.saturating_add(record.duration_ms),
-                )
-            })
-            .collect();
+        Self::from_spans(
+            records.iter().filter_map(record_span),
+            AxisOrigin::TurnStart,
+        )
+    }
+
+    /// The axis for one viewport slice of the turn. The first visible
+    /// interval anchors at the axis start, so idle time before it does not
+    /// consume the columns available to the rows on screen.
+    pub(crate) fn from_visible<'a>(
+        records: impl IntoIterator<Item = &'a TrajectoryRecord>,
+    ) -> Self {
+        Self::from_spans(
+            records.into_iter().filter_map(record_span),
+            AxisOrigin::SliceStart,
+        )
+    }
+
+    fn from_spans(spans: impl IntoIterator<Item = (u64, u64)>, origin: AxisOrigin) -> Self {
+        let mut spans: Vec<(u64, u64)> = spans.into_iter().collect();
         spans.sort_unstable();
         let mut merged: Vec<(u64, u64)> = Vec::new();
         for (start, end) in spans {
@@ -46,9 +68,13 @@ impl ActiveAxis {
                 _ => merged.push((start, end)),
             }
         }
+        let anchor = match origin {
+            AxisOrigin::TurnStart => 0,
+            AxisOrigin::SliceStart => merged.first().map(|(start, _)| *start).unwrap_or(0),
+        };
         let mut segments = Vec::with_capacity(merged.len());
         let mut mapped = 0u64;
-        let mut previous_end = 0u64;
+        let mut previous_end = anchor;
         for (start, end) in merged {
             mapped += start.saturating_sub(previous_end).min(IDLE_CAP_MS);
             segments.push((start, end, mapped));
@@ -58,6 +84,7 @@ impl ActiveAxis {
         Self {
             segments,
             total: mapped,
+            anchor,
         }
     }
 
@@ -72,7 +99,7 @@ impl ActiveAxis {
                     .take_while(|(s, _, _)| s < start)
                     .map(|(_, e, _)| *e)
                     .max()
-                    .unwrap_or(0);
+                    .unwrap_or(self.anchor);
                 return *mapped - (start - previous_end).min(IDLE_CAP_MS)
                     + ms.saturating_sub(previous_end).min(IDLE_CAP_MS);
             }
@@ -86,6 +113,15 @@ impl ActiveAxis {
     pub(crate) fn total(&self) -> u64 {
         self.total
     }
+}
+
+fn record_span(record: &TrajectoryRecord) -> Option<(u64, u64)> {
+    (record.duration_ms > 0).then(|| {
+        (
+            record.start_ms,
+            record.start_ms.saturating_add(record.duration_ms),
+        )
+    })
 }
 
 /// The bar for one record on the active axis, in eighth-block resolution so a

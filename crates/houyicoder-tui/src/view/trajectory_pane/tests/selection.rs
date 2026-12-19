@@ -9,6 +9,7 @@ use crate::keys::handle_working;
 use crate::state::Pane;
 use crate::view::working;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::SlashCommand;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, backend::TestBackend};
@@ -209,9 +210,7 @@ fn test_draw_follows_new_turn() {
         Some(4),
         "the selection follows the turn that opened"
     );
-    let marked = screen_text(&terminal)
-        .lines()
-        .find(|line| line.contains('▸'))
+    let marked = marked_line(&screen_text(&terminal))
         .map(str::to_string)
         .expect("a marked row");
     assert!(
@@ -235,9 +234,7 @@ fn test_draw_follows_new_turn() {
         Some(2),
         "a reader who walked back keeps the turn in view"
     );
-    let marked = screen_text(&terminal)
-        .lines()
-        .find(|line| line.contains('▸'))
+    let marked = marked_line(&screen_text(&terminal))
         .map(str::to_string)
         .expect("a marked row");
     assert!(
@@ -302,9 +299,7 @@ fn test_home_holds_focus() {
         Some(1),
         "a turn that opens later does not move the reader off the head"
     );
-    let marked = screen_text(&terminal)
-        .lines()
-        .find(|line| line.contains('▸'))
+    let marked = marked_line(&screen_text(&terminal))
         .map(str::to_string)
         .expect("a marked row");
     assert!(
@@ -357,9 +352,7 @@ fn test_drill_holds_focus() {
         Some(3),
         "the drilled turn stays selected after newer turns arrive"
     );
-    let marked = screen_text(&terminal)
-        .lines()
-        .find(|line| line.contains('▸'))
+    let marked = marked_line(&screen_text(&terminal))
         .map(str::to_string)
         .expect("a marked row");
     assert!(
@@ -629,6 +622,12 @@ fn test_level1_up_keeps_window() {
         1,
         "the turn list loads the older page"
     );
+}
+
+/// The selected row marker under the active glyph grade.
+fn marked_line(text: &str) -> Option<&str> {
+    let cursor = detect_glyph_set().timeline_cursor();
+    text.lines().find(|line| line.contains(cursor))
 }
 
 /// The pane's rendered screen text, cells joined row by row.
