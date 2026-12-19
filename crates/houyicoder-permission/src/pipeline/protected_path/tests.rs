@@ -838,6 +838,57 @@ fn test_outer_root_instruction_confirms() {
     );
 }
 
+/// A linked worktree lives under a configuration directory's worktrees/<slug>
+/// path, and an instruction edit inside it counts down: the hosting prefix
+/// names where the worktree sits, not a configuration directory steering the
+/// worktree.
+#[test]
+fn test_linked_worktree_instructions() {
+    let base = temp_dir().join(format!("houyi-linked-{}-{}", id(), line!()));
+    create_dir_all(base.join(".houyicoder/worktrees/industrial-polish")).expect("houyi worktree");
+    create_dir_all(base.join(".claude/worktrees/x")).expect("claude worktree");
+    let base = dunce::canonicalize(&base).expect("canonical base");
+    let gate = DefaultModeGate::with_mode(PermissionMode::Auto)
+        .with_containment(Arc::new(RootFence(base.clone())));
+    for path in [
+        ".houyicoder/worktrees/industrial-polish/AGENTS.md",
+        ".claude/worktrees/x/CLAUDE.md",
+    ] {
+        let d = gate.decide(&tool_req("edit", path));
+        assert!(
+            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+            "{path} counts down: {d:?}"
+        );
+    }
+    remove_dir_all(&base).ok();
+}
+
+/// A configuration directory still holds instruction edits at confirm when it
+/// sits inside writable roots, and one nested inside a linked worktree after
+/// the worktree root still counts as a configuration directory.
+#[test]
+fn test_config_dir_instruction_confirms() {
+    let base = temp_dir().join(format!("houyi-configdir-{}-{}", id(), line!()));
+    create_dir_all(base.join(".houyicoder")).expect("houyi config dir");
+    create_dir_all(base.join("home/.claude")).expect("user config dir");
+    create_dir_all(base.join("repo/.houyicoder/worktrees/x/.claude")).expect("nested config dir");
+    let base = dunce::canonicalize(&base).expect("canonical base");
+    let gate = DefaultModeGate::with_mode(PermissionMode::Auto)
+        .with_containment(Arc::new(RootFence(base.clone())));
+    for path in [
+        ".houyicoder/AGENTS.md",
+        "home/.claude/CLAUDE.md",
+        "repo/.houyicoder/worktrees/x/.claude/CLAUDE.md",
+    ] {
+        let d = gate.decide(&tool_req("write", path));
+        assert!(
+            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+            "{path} stays confirm: {d:?}"
+        );
+    }
+    remove_dir_all(&base).ok();
+}
+
 /// A structured multiedit of a markdown note in the memory directory counts
 /// down like a write or edit of the same note.
 #[cfg(unix)]

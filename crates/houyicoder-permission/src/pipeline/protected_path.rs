@@ -314,21 +314,38 @@ impl ProtectedPathValidator {
 
 /// Whether a resolved path sits under a directory holding agent configuration
 /// for the user or the product, where an instruction file steers every
-/// workspace rather than the one it sits in.
+/// workspace rather than the one it sits in. A linked worktree is hosted
+/// under a configuration directory's worktrees/<slug> path, so that hosting
+/// prefix is skipped and any configuration component after the worktree root
+/// still counts.
 fn under_agent_config_dir(resolved: &str) -> bool {
     let product_name = config_dir_name().to_ascii_lowercase();
-    Path::new(resolved).components().any(|component| {
-        let Component::Normal(name) = component else {
-            return false;
-        };
-        let Some(name) = name.to_str() else {
-            return false;
-        };
-        let lowered = name.to_ascii_lowercase();
-        matches!(lowered.as_str(), ".claude" | ".agents")
-            || lowered == DEFAULT_CONFIG_DIR_NAME
-            || lowered == product_name
-    })
+    let components: Vec<String> = Path::new(resolved)
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => name.to_str().map(str::to_ascii_lowercase),
+            _ => None,
+        })
+        .collect();
+    let names_config = |name: &str| {
+        matches!(name, ".claude" | ".agents" | DEFAULT_CONFIG_DIR_NAME) || name == product_name
+    };
+    let mut index = 0;
+    while index < components.len() {
+        if !names_config(&components[index]) {
+            index += 1;
+            continue;
+        }
+        let hosts_worktree = components.get(index + 1).map(String::as_str) == Some("worktrees")
+            && components.get(index + 2).is_some()
+            && components.get(index + 3).is_some();
+        if hosts_worktree {
+            index += 3;
+            continue;
+        }
+        return true;
+    }
+    false
 }
 
 /// Whether a resolved path touches a control, startup, or instruction file,
