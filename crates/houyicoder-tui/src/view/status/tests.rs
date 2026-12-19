@@ -424,41 +424,42 @@ fn test_gauge_label_hint() {
         auto_compact_enabled: auto,
         ..StatusSnapshot::default()
     };
-    // Comfortable headroom: the used share of the budget, no /compact hint.
-    let calm = context_gauge(&snap(Some(80_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(calm.0.contains("25% context used"), "{}", calm.0);
+    // Comfortable headroom: the used share of the model window, no /compact
+    // hint. The compaction budget does not shrink the denominator.
+    let calm = context_gauge(&snap(Some(142_800), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(calm.0.contains("14% context used"), "{}", calm.0);
     assert!(!calm.0.contains("/compact"), "{}", calm.0);
     assert_eq!(calm.1.fg, Some(Color::DarkGray));
-    // 260k of 320k is 81% used: yellow band.
-    let warn = context_gauge(&snap(Some(260_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(warn.0.contains("81% context used"), "{}", warn.0);
+    // 800k of 1M is 80% used: yellow band.
+    let warn = context_gauge(&snap(Some(800_000), 320_000, 1_000_000, true)).expect("gauge label");
+    assert!(warn.0.contains("80% context used"), "{}", warn.0);
     assert_eq!(warn.1.fg, Some(Color::Yellow));
     // 75% is the yellow boundary.
-    let edge = context_gauge(&snap(Some(240_000), 320_000, 1_000_000, true)).expect("gauge label");
+    let edge = context_gauge(&snap(Some(750_000), 320_000, 1_000_000, true)).expect("gauge label");
     assert_eq!(edge.1.fg, Some(Color::Yellow));
     assert!(edge.0.contains("75% context used"), "{}", edge.0);
-    // 295k of 320k is 92% used: red band with /compact hint.
-    let hot = context_gauge(&snap(Some(295_000), 320_000, 1_000_000, true)).expect("gauge label");
+    // 920k of 1M is 92% used: red band with /compact hint.
+    let hot = context_gauge(&snap(Some(920_000), 320_000, 1_000_000, true)).expect("gauge label");
     assert!(hot.0.contains("92% used"), "{}", hot.0);
     assert!(hot.0.contains("/compact"), "{}", hot.0);
     assert_eq!(hot.1.fg, Some(Color::Red));
     assert!(hot.1.add_modifier.contains(Modifier::BOLD));
     // 90% is the red boundary.
-    let edge = context_gauge(&snap(Some(288_000), 320_000, 1_000_000, true)).expect("gauge label");
+    let edge = context_gauge(&snap(Some(900_000), 320_000, 1_000_000, true)).expect("gauge label");
     assert_eq!(edge.1.fg, Some(Color::Red));
     assert!(edge.0.contains("90% used"), "{}", edge.0);
-    // Over-budget use clamps to 100 like the context view.
-    let over = context_gauge(&snap(Some(350_000), 320_000, 1_000_000, true)).expect("gauge label");
+    // Over-window use clamps to 100 like the context view.
+    let over =
+        context_gauge(&snap(Some(1_200_000), 320_000, 1_000_000, true)).expect("gauge label");
     assert!(over.0.contains("100% used"), "{}", over.0);
     assert_eq!(over.1.fg, Some(Color::Red));
     // The wording does not depend on the auto-compaction toggle.
     let manual =
-        context_gauge(&snap(Some(260_000), 320_000, 1_000_000, false)).expect("gauge label");
-    assert!(manual.0.contains("81% context used"), "{}", manual.0);
-    // No figure hides the gauge; a zero budget falls back to the window.
+        context_gauge(&snap(Some(800_000), 320_000, 1_000_000, false)).expect("gauge label");
+    assert!(manual.0.contains("80% context used"), "{}", manual.0);
+    // No figure hides the gauge; a zero window falls back to the budget.
     assert!(context_gauge(&snap(None, 320_000, 1_000_000, true)).is_none());
-    let fallback =
-        context_gauge(&snap(Some(500_000), 0, 1_000_000, true)).expect("window fallback");
+    let fallback = context_gauge(&snap(Some(160_000), 320_000, 0, true)).expect("budget fallback");
     assert!(fallback.0.contains("50%"), "{}", fallback.0);
 }
 

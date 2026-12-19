@@ -313,6 +313,7 @@ pub(crate) fn map_context_breakdown(
         context_window: bd.context_window,
         occupancy_source: bd.occupancy_source,
         auto_compact_budget_tokens: bd.auto_compact_budget_tokens,
+        auto_compact_enabled: bd.auto_compact_enabled,
         categories: bd
             .categories
             .iter()

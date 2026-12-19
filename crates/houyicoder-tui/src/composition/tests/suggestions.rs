@@ -31,6 +31,7 @@ fn breakdown(
         context_window: window,
         occupancy_source: None,
         auto_compact_budget_tokens: 0,
+        auto_compact_enabled: false,
         categories: Vec::new(),
         grid: Vec::new(),
         cache_breakpoint: None,
@@ -84,20 +85,61 @@ fn test_near_capacity_warns() {
     assert!(
         titles(&at)
             .iter()
-            .any(|t| t.contains("Context is 80% full")),
+            .any(|t| t.contains("Context is 80% of the window")),
         "80% is at the band: {:?}",
         titles(&at)
     );
 }
 
-/// Over the compaction budget the suggestion title clamps like the gauge.
+/// A compaction budget below the window does not shrink the near-capacity
+/// band: the share stays window-based and the detail names the budget when
+/// automatic compaction folds there.
+#[test]
+fn test_near_capacity_window_basis() {
+    let mut bd = breakdown(1_000_000, vec![footprint("bash", 0, 142_800)], Vec::new());
+    bd.auto_compact_budget_tokens = 320_000;
+    bd.auto_compact_enabled = true;
+    assert!(
+        titles(&bd).iter().all(|t| !t.contains("Context is")),
+        "14% of the window stays silent: {:?}",
+        titles(&bd)
+    );
+    bd.total_tokens = 256_000;
+    assert!(
+        titles(&bd).iter().all(|t| !t.contains("Context is")),
+        "26% of the window stays silent: {:?}",
+        titles(&bd)
+    );
+    bd.total_tokens = 800_000;
+    let found = suggestions_for(&bd);
+    assert!(
+        found
+            .iter()
+            .any(|s| s.title.contains("Context is 80% of the window")
+                && s.detail.contains("320k compaction budget")),
+        "80% of the window warns and names the budget: {found:?}"
+    );
+    bd.auto_compact_enabled = false;
+    let found = suggestions_for(&bd);
+    assert!(
+        found
+            .iter()
+            .any(|s| s.detail.contains("320k pre-flight ceiling")),
+        "suppressed compaction names the pre-flight ceiling: {found:?}"
+    );
+}
+
+/// Over the window the suggestion title clamps like the gauge.
 #[test]
 fn test_near_capacity_clamps() {
-    let mut bd = breakdown(1_000_000, vec![footprint("bash", 0, 350_000)], Vec::new());
+    let mut bd = breakdown(1_000_000, vec![footprint("bash", 0, 1_090_000)], Vec::new());
     bd.auto_compact_budget_tokens = 320_000;
+    bd.auto_compact_enabled = true;
     let found = titles(&bd);
     assert!(
-        found.iter().any(|t| t.contains("Context is 100% full")),
+        found
+            .iter()
+            .any(|t| t.contains("Context is 100% of the window")),
         "{found:?}"
     );
     assert!(!found.iter().any(|t| t.contains("109%")), "{found:?}");

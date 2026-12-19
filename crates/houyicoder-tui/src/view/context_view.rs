@@ -237,29 +237,39 @@ fn grid_row_spans(
         .collect()
 }
 
-/// The context window size as the headline writes it: one decimal for a
-/// million tokens so the window figure stays short beside the budget.
-fn window_label(tokens: u32) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}m", tokens as f64 / 1_000_000.0)
-    } else {
-        format_tokens(u64::from(tokens))
+/// The occupancy source annotation appended to the summary line. A measured
+/// or absent source adds nothing; only an estimate names itself, because the
+/// figure then comes from the local assembly.
+fn occupancy_annotation(bd: &ContextBreakdown) -> String {
+    match bd.occupancy_source {
+        Some(OccupancySource::Estimated) => " \u{00b7} estimated".to_string(),
+        Some(OccupancySource::Measured) | None => String::new(),
     }
 }
 
-/// The occupancy source annotation appended to the summary line. Empty when
-/// the backend reported none.
-fn occupancy_annotation(bd: &ContextBreakdown) -> String {
-    let mut tail = String::new();
-    if let Some(source) = bd.occupancy_source {
-        let label = match source {
-            OccupancySource::Measured => "measured",
-            OccupancySource::Estimated => "estimated",
-        };
-        tail.push_str(" \u{00b7} ");
-        tail.push_str(label);
+/// The summary line above the grid: model, used tokens over the scale basis
+/// with the rounded share, the automatic-compaction threshold when it fires
+/// below the window, and the occupancy source when the figure is an estimate.
+fn headline_text(bd: &ContextBreakdown) -> String {
+    let basis = bd.basis_tokens();
+    let mut line = format!(
+        "{} \u{00b7} {} / {} tokens ({}%)",
+        bd.model,
+        format_tokens(u64::from(bd.total_tokens)),
+        format_tokens(u64::from(basis)),
+        bd.used_percent(),
+    );
+    if bd.auto_compact_enabled
+        && bd.auto_compact_budget_tokens > 0
+        && bd.auto_compact_budget_tokens < basis
+    {
+        line.push_str(&format!(
+            " \u{00b7} auto-compact at {}",
+            format_tokens(u64::from(bd.auto_compact_budget_tokens))
+        ));
     }
-    tail
+    line.push_str(&occupancy_annotation(bd));
+    line
 }
 
 /// A clamped share of the scale basis for one category row.
@@ -277,34 +287,13 @@ fn share_pct(tokens: u32, basis: u32) -> f64 {
 fn legend_rows(bd: &ContextBreakdown) -> Vec<Vec<Span<'static>>> {
     let basis = bd.basis_tokens();
     let categories = bd.display_categories();
-    let pct = bd.used_percent();
     let dim = Style::new().fg(Color::Gray);
     let dim_dark = Style::new().fg(Color::DarkGray);
     let italic = Style::new()
         .fg(Color::DarkGray)
         .add_modifier(Modifier::ITALIC);
     let mut rows: Vec<Vec<Span>> = Vec::new();
-    let headline = if bd.auto_compact_budget_tokens > 0 {
-        format!(
-            "{} \u{00b7} {} / {} ({}%) \u{00b7} window {}{}",
-            bd.model,
-            format_tokens(u64::from(bd.total_tokens)),
-            format_tokens(u64::from(bd.auto_compact_budget_tokens)),
-            pct,
-            window_label(bd.context_window),
-            occupancy_annotation(bd),
-        )
-    } else {
-        format!(
-            "{} \u{00b7} {}/{} tokens ({}%){}",
-            bd.model,
-            format_tokens(u64::from(bd.total_tokens)),
-            format_tokens(u64::from(bd.context_window)),
-            pct,
-            occupancy_annotation(bd),
-        )
-    };
-    rows.push(vec![Span::styled(headline, dim)]);
+    rows.push(vec![Span::styled(headline_text(bd), dim)]);
     rows.push(vec![Span::raw("")]);
     rows.push(vec![Span::styled("Estimated usage by category", italic)]);
     for cat in &categories {
@@ -540,28 +529,8 @@ pub(crate) fn context_grid_text(view: &ContextView) -> String {
     let bd = &view.breakdown;
     let basis = bd.basis_tokens();
     let categories = bd.display_categories();
-    let pct = bd.used_percent();
     let mut s = String::from("\u{23BF} Context Usage\n");
-    if bd.auto_compact_budget_tokens > 0 {
-        s.push_str(&format!(
-            "  {} \u{00b7} {} / {} ({}%) \u{00b7} window {}{}\n",
-            bd.model,
-            format_tokens(u64::from(bd.total_tokens)),
-            format_tokens(u64::from(bd.auto_compact_budget_tokens)),
-            pct,
-            window_label(bd.context_window),
-            occupancy_annotation(bd),
-        ));
-    } else {
-        s.push_str(&format!(
-            "  {} \u{00b7} {}/{} tokens ({}%){}\n",
-            bd.model,
-            bd.total_tokens,
-            bd.context_window,
-            pct,
-            occupancy_annotation(bd),
-        ));
-    }
+    s.push_str(&format!("  {}\n", headline_text(bd)));
     s.push_str("  Estimated usage by category\n");
     for cat in &categories {
         if cat.tokens == 0 {

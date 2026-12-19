@@ -1,3 +1,4 @@
+use super::occupancy::effective_occupancy;
 use super::*;
 use houyicoder_context::{CheckpointId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
@@ -32,6 +33,28 @@ use houyicoder_protocol::llm::ModelCapabilities;
 use std::collections::HashSet;
 use std::path::Path;
 use std::thread;
+
+/// A measured value stays reported while the assembly estimate stays at or
+/// below it; once the estimate exceeds it, the figure is reported as estimated.
+#[test]
+fn test_occupancy_estimate_above_measured() {
+    let measured = OccupancyState {
+        tokens: 12_000,
+        source: OccupancySource::Measured,
+    };
+    let below = effective_occupancy(10_000, Some(measured));
+    assert_eq!(below.tokens, 12_000);
+    assert_eq!(below.source, OccupancySource::Measured);
+    let equal = effective_occupancy(12_000, Some(measured));
+    assert_eq!(equal.tokens, 12_000);
+    assert_eq!(equal.source, OccupancySource::Measured);
+    let above = effective_occupancy(14_000, Some(measured));
+    assert_eq!(above.tokens, 14_000);
+    assert_eq!(above.source, OccupancySource::Estimated);
+    let first = effective_occupancy(9_000, None);
+    assert_eq!(first.tokens, 9_000);
+    assert_eq!(first.source, OccupancySource::Estimated);
+}
 
 fn usage(input: u32, output: u32, cache_read: u32) -> Usage {
     Usage {

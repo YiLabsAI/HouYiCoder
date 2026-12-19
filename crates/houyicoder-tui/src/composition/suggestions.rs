@@ -2,8 +2,10 @@
 //! nearing capacity, a tool whose call and result tokens crowd it, a file-read
 //! habit, and memory files grown past their band. Each band is a share of the
 //! scale basis paired with a token floor, so a small window does not raise
-//! advice about a harmless cost. Shared by the preview path and the real
-//! /context path so the logic is not duplicated.
+//! advice about a harmless cost. The near-capacity row measures against the
+//! model window like the gauge and names the compaction threshold when one is
+//! reported. Shared by the preview path and the real /context path so the
+//! logic is not duplicated.
 
 use crate::command::render::format_tokens;
 use crate::records::{ContextSuggestion, SuggestionSeverity};
@@ -66,19 +68,48 @@ fn severity_rank(severity: SuggestionSeverity) -> u8 {
     }
 }
 
-/// A basis nearing its cap: the point where the session folds older turns on
-/// its own, so the user can choose what to keep instead of losing the choice.
+/// A model window nearing its cap, so the user can choose what to keep
+/// before the session reaches the limit. The detail names the compaction
+/// threshold when one is reported, either the automatic fold budget or the
+/// pre-flight refusal ceiling.
 fn push_near_capacity(breakdown: &ContextBreakdown, out: &mut Vec<ContextSuggestion>) {
-    let pct = share_pct(breakdown.total_tokens, breakdown.basis_tokens());
+    let basis = breakdown.basis_tokens();
+    let pct = share_pct(breakdown.total_tokens, basis);
     if pct < NEAR_CAPACITY_PERCENT {
         return;
     }
+    let basis_label = if breakdown.context_window > 0 {
+        "window"
+    } else {
+        "compaction budget"
+    };
+    let title = format!("Context is {pct:.0}% of the {basis_label}");
+    let budget = breakdown.auto_compact_budget_tokens;
+    let budget_below =
+        budget > 0 && (breakdown.context_window == 0 || budget < breakdown.context_window);
+    let detail = if breakdown.auto_compact_enabled && budget_below {
+        format!(
+            "Older turns fold automatically at the {} compaction budget. \
+             Use /compact now to choose what gets kept.",
+            format_tokens(u64::from(budget))
+        )
+    } else if budget_below {
+        format!(
+            "A request above the {} pre-flight ceiling is refused. \
+             Use /compact now to choose what gets kept.",
+            format_tokens(u64::from(budget))
+        )
+    } else {
+        format!(
+            "The model window is {} tokens. \
+             Use /compact now to choose what gets kept.",
+            format_tokens(u64::from(basis))
+        )
+    };
     out.push(ContextSuggestion {
         severity: SuggestionSeverity::Warning,
-        title: format!("Context is {}% full", breakdown.used_percent()),
-        detail: "Older turns fold automatically once the context budget fills. \
-                 Use /compact now to choose what gets kept."
-            .to_string(),
+        title,
+        detail,
         savings_tokens: None,
     });
 }

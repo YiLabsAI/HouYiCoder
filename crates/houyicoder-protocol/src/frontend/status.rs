@@ -155,13 +155,13 @@ pub struct StatusSnapshot {
 
 impl StatusSnapshot {
     /// The full-scale token count the status gauge and the context view
-    /// share: the compaction budget or pre-flight ceiling when one is
-    /// reported, otherwise the context window.
+    /// share: the model window when one is reported, otherwise the
+    /// compaction budget or pre-flight ceiling.
     pub fn context_basis_tokens(&self) -> u32 {
-        if self.context_budget_tokens > 0 {
-            self.context_budget_tokens
-        } else {
+        if self.context_window > 0 {
             self.context_window
+        } else {
+            self.context_budget_tokens
         }
     }
 }

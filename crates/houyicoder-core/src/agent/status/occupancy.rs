@@ -39,14 +39,16 @@ struct ContextBudget {
 }
 
 /// Combine this assembly's estimate with the last provider measurement.
-/// A measured high-water mark stays the floor until compaction or clear drops
-/// it, so the reported gauge and the compaction gate read one number.
+/// The measured value stays reported while the assembly estimate stays at or
+/// below it; once the estimate is larger, the stale measurement no longer
+/// covers the assembled request and the estimate is reported as estimated.
 pub(crate) fn effective_occupancy(estimated: u32, last: Option<OccupancyState>) -> OccupancyState {
     match last {
-        Some(previous) if previous.source == OccupancySource::Measured => OccupancyState {
-            tokens: estimated.max(previous.tokens),
-            source: OccupancySource::Measured,
-        },
+        Some(previous)
+            if previous.source == OccupancySource::Measured && estimated <= previous.tokens =>
+        {
+            previous
+        }
         _ => OccupancyState {
             tokens: estimated,
             source: OccupancySource::Estimated,
@@ -224,8 +226,9 @@ impl Runner {
     }
 
     /// Advance the occupancy for one assembled request and return it. The
-    /// estimate is the floor of a live provider measurement until a compaction
-    /// or clear replaces it, and the result is written back so every reader
+    /// measured value stays reported while the assembly estimate stays at or
+    /// below it; an estimate above it is reported as estimated until the next
+    /// provider measurement, and the result is written back so every reader
     /// sees one figure.
     pub(crate) fn record_assembled_occupancy(&self, estimated: u32) -> OccupancyState {
         match self.usage.lock() {

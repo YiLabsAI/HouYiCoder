@@ -47,23 +47,3 @@ fn test_with_cost_model_overrides() {
         "Anthropic cache_read 0.1x"
     );
 }
-
-/// The compact summary preview truncates at 80 chars. The truncation is
-/// char-safe (char_indices) so a multi-byte CJK/emoji summary whose 80th
-/// byte landed mid-char does not panic -- the prior byte slice did.
-#[test]
-fn test_truncate_summary_preview_safe() {
-    // ASCII > 80 chars: truncated + ellipsis + quoted.
-    let long = "x".repeat(100);
-    let p = truncate_summary_preview(Some(&long));
-    assert!(p.contains('…') && p.starts_with('"'), "truncated: {p}");
-    // Short: no truncation.
-    assert_eq!(truncate_summary_preview(Some("short")), "\"short\"");
-    // None: empty preview.
-    assert_eq!(truncate_summary_preview(None), "");
-    // CJK > 80 chars (= 300 bytes): truncates WITHOUT panic (char-safe).
-    // The prior byte slice at 80 would panic here (byte 80 is mid-char).
-    let cjk = "字".repeat(100);
-    let p = truncate_summary_preview(Some(&cjk));
-    assert!(p.contains('…'), "CJK truncated without panic: {p}");
-}

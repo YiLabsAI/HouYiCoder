@@ -164,6 +164,7 @@ impl ContextMeasurement {
             context_window,
             occupancy_source: None,
             auto_compact_budget_tokens: 0,
+            auto_compact_enabled: false,
             categories,
             grid,
             cache_breakpoint: None,

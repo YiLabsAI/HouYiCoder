@@ -69,6 +69,7 @@ fn fixture() -> ContextBreakdown {
         context_window: 200000,
         occupancy_source: None,
         auto_compact_budget_tokens: 0,
+        auto_compact_enabled: false,
         categories,
         grid,
         cache_breakpoint: Some(2),
@@ -114,12 +115,17 @@ fn test_context_breakdown_round_trips() {
 fn test_occupancy_fields_backward_compatible() {
     let mut payload = serde_json::to_value(fixture()).expect("serialize");
     let object = payload.as_object_mut().expect("breakdown object");
-    for key in ["occupancySource", "autoCompactBudgetTokens"] {
+    for key in [
+        "occupancySource",
+        "autoCompactBudgetTokens",
+        "autoCompactEnabled",
+    ] {
         object.remove(key);
     }
     let legacy: ContextBreakdown = serde_json::from_value(payload).expect("deserialize");
     assert_eq!(legacy.occupancy_source, None);
     assert_eq!(legacy.auto_compact_budget_tokens, 0);
+    assert!(!legacy.auto_compact_enabled);
 }
 
 #[test]
@@ -198,8 +204,9 @@ fn test_stub_breakdown_renders_grid() {
     );
 }
 
-/// Claimed tokens past the basis shrink proportionally, so the displayed rows
-/// tile the budget instead of overflowing it.
+/// The model window is the scale basis while it is reported, even when the
+/// compaction budget is lower; claimed tokens past the basis still shrink
+/// proportionally, and a breakdown with no window falls back to the budget.
 #[test]
 fn test_display_categories_fit_basis() {
     let bd = ContextBreakdown {
@@ -231,14 +238,15 @@ fn test_display_categories_fit_basis() {
         ],
         ..Default::default()
     };
+    assert_eq!(bd.basis_tokens(), 200_000, "the window is the basis");
     let rows = bd.display_categories();
     let total: u32 = rows.iter().map(|c| c.tokens).sum();
-    assert_eq!(total, 100_000, "rows tile the budget: {rows:?}");
+    assert_eq!(total, 200_000, "rows tile the window: {rows:?}");
     let free = rows
         .iter()
         .find(|c| c.label == "Free space")
         .expect("free row");
-    assert_eq!(free.tokens, 0);
+    assert_eq!(free.tokens, 97_000);
     let content = rows
         .iter()
         .find(|c| c.label == "System prompt")
@@ -248,7 +256,7 @@ fn test_display_categories_fit_basis() {
         content.tokens > reserved.tokens && reserved.tokens > 0,
         "shares keep their relative size: {rows:?}"
     );
-    assert_eq!(bd.used_percent(), 70);
+    assert_eq!(bd.used_percent(), 35);
 
     let no_free = ContextBreakdown {
         auto_compact_budget_tokens: 100_000,
@@ -261,6 +269,11 @@ fn test_display_categories_fit_basis() {
         }],
         ..Default::default()
     };
+    assert_eq!(
+        no_free.basis_tokens(),
+        100_000,
+        "without a window the budget is the fallback basis"
+    );
     let scaled = no_free.display_categories();
     assert_eq!(
         scaled[0].tokens, 100_000,

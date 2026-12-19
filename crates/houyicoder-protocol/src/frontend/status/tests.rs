@@ -106,3 +106,21 @@ fn test_sandbox_field_optional() {
     let absent: StatusSnapshot = serde_json::from_value(legacy).expect("decode");
     assert_eq!(absent.sandbox, None);
 }
+
+/// The model window is the scale basis whenever it is reported; the
+/// compaction budget is only the fallback for a snapshot without a window.
+#[test]
+fn test_context_basis_prefers_window() {
+    let snapshot = StatusSnapshot {
+        context_window: 1_000_000,
+        context_budget_tokens: 320_000,
+        ..Default::default()
+    };
+    assert_eq!(snapshot.context_basis_tokens(), 1_000_000);
+    let fallback = StatusSnapshot {
+        context_window: 0,
+        context_budget_tokens: 320_000,
+        ..Default::default()
+    };
+    assert_eq!(fallback.context_basis_tokens(), 320_000);
+}

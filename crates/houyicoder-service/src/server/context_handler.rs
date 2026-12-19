@@ -68,13 +68,14 @@ fn fill_compaction_categories(bd: &mut ContextBreakdown, window: u32, summary_to
 
 /// Copy the snapshot's occupancy figures onto the breakdown: the headline
 /// total, the source annotation, and the compaction budget or pre-flight
-/// ceiling the status gauge also divides by.
+/// ceiling together with whether automatic compaction is enabled.
 pub(super) fn apply_snapshot_occupancy(bd: &mut ContextBreakdown, snap: &StatusSnapshot) {
     if let Some(used) = snap.context_used_tokens {
         bd.total_tokens = used;
     }
     bd.occupancy_source = snap.context_source;
     bd.auto_compact_budget_tokens = snap.context_budget_tokens;
+    bd.auto_compact_enabled = snap.auto_compact_enabled;
 }
 
 impl Server {

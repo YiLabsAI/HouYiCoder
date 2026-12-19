@@ -39,6 +39,7 @@ fn test_breakpoint_uses_basis() {
         context_window: 200_000,
         occupancy_source: None,
         auto_compact_budget_tokens: 100_000,
+        auto_compact_enabled: true,
         categories: Vec::new(),
         grid: vec![
             vec![
@@ -63,8 +64,8 @@ fn test_breakpoint_uses_basis() {
     let out = map_context_breakdown(&bd);
     assert_eq!(
         out.cache_breakpoint,
-        Some(20),
-        "the breakpoint scales by the budget basis, not the window"
+        Some(10),
+        "the breakpoint scales by the window basis, not the budget"
     );
 }
 

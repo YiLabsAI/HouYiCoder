@@ -72,8 +72,7 @@ async fn test_compact_summary_formats_manifest() {
     let summary = runner.compact_summary(session).await;
     assert!(summary.is_some(), "compact summary should be Some");
     let s = summary.unwrap();
-    assert!(s.contains("1 earlier turns (1x)"), "{s}");
-    assert!(s.contains("folded earlier turns"), "{s}");
+    assert_eq!(s, "1 earlier steps (1x)", "{s}");
 }
 
 #[tokio::test]
@@ -157,6 +156,59 @@ async fn test_compact_summary_tokens_counts() {
     assert!(
         tokens > 0,
         "summary text produces non-zero tokens: {tokens}"
+    );
+}
+
+/// Both the summary lookup and the context snapshot render the same folded
+/// step count, without previewing the summary body.
+#[tokio::test]
+async fn test_context_snapshot_formats_summary() {
+    let (runner, session) = runner_with_store();
+    let event = SessionLogEntry {
+        id: EventId::new(),
+        session,
+        ts: 0,
+        prev_hash: None,
+        event: SessionEvent::AssistantMessage {
+            text: "folded".into(),
+            thinking: None,
+        },
+    };
+    runner.store().append(event.clone()).await.unwrap();
+    let manifest = CheckpointManifest {
+        id: CheckpointId::new(),
+        session,
+        last_event: event.id,
+        summary: Some("1. Primary intent: keep the summary body out".into()),
+        plan: vec![
+            TurnGroup {
+                turn_id: event.id,
+                disposition: Disposition::Summarized,
+                event_ids: vec![event.id],
+            },
+            TurnGroup {
+                turn_id: event.id,
+                disposition: Disposition::Verbatim,
+                event_ids: vec![event.id],
+            },
+        ],
+        ts: 0,
+    };
+    runner
+        .store()
+        .backend()
+        .write_checkpoint(manifest)
+        .await
+        .unwrap();
+    let (_, summary, _) = runner
+        .session_context_snapshot(session)
+        .await
+        .expect("snapshot succeeds");
+    let summary = summary.expect("a compaction produced a summary");
+    assert_eq!(summary, "1 earlier steps (1x)");
+    assert!(
+        !summary.contains("Primary intent"),
+        "the summary body stays out of the context view: {summary}"
     );
 }
 

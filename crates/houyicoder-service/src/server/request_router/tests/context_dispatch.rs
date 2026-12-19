@@ -194,9 +194,9 @@ async fn test_query_matches_occupancy() {
         .map(|c| c.tokens)
         .sum();
     assert_eq!(category_total, basis, "categories tile the scale basis");
-    assert_ne!(
+    assert_eq!(
         basis, bd.context_window,
-        "the stub budget differs from the window"
+        "the model window is the scale basis"
     );
     let total_cells: usize = bd.grid.iter().map(|row| row.len()).sum();
     for (idx, cat) in bd.categories.iter().enumerate() {
@@ -213,14 +213,14 @@ async fn test_query_matches_occupancy() {
             .count();
         assert_eq!(
             actual, expected,
-            "grid cells for {} follow the budget basis",
+            "grid cells for {} follow the window basis",
             cat.label
         );
     }
 }
 
 /// Under Sticky compaction suppression the budget is the pre-flight ceiling
-/// and auto-compaction is off; the /context basis still takes that ceiling,
+/// and auto-compaction is off; the /context basis is still the model window,
 /// so it prints the same percentage as the status gauge.
 #[test]
 fn test_sticky_budget_matches_gauge() {
@@ -248,14 +248,18 @@ fn test_sticky_budget_matches_gauge() {
     apply_snapshot_occupancy(&mut bd, &snap);
     assert_eq!(
         bd.auto_compact_budget_tokens, snap.context_budget_tokens,
-        "the suppressed pre-flight ceiling is still the basis"
+        "the suppressed pre-flight ceiling is still reported as the budget"
     );
-    assert_eq!(bd.basis_tokens(), snap.context_budget_tokens);
+    assert!(
+        !bd.auto_compact_enabled,
+        "suppression reaches the breakdown so the ceiling is not labelled auto-compact"
+    );
+    assert_eq!(bd.basis_tokens(), snap.context_window);
     assert_eq!(
         bd.used_percent(),
-        used_percent(870_000, snap.context_budget_tokens)
+        used_percent(870_000, snap.context_window)
     );
-    assert_eq!(bd.used_percent(), 90, "870k of 967k is 90%");
+    assert_eq!(bd.used_percent(), 87, "870k of 1m is 87%");
 }
 
 /// A session whose history is loaded but whose turn ran in another process

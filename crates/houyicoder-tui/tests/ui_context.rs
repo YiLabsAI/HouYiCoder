@@ -265,11 +265,11 @@ fn test_context_renders_drilldown_rows() {
 fn test_context_reports_measured_cost() {
     let sessions_dir = fresh_temp_dir("sessions-ctx-cost");
     let sid = "66666666-6666-6666-6666-666666666666";
-    // Sized against the fallback window a test model resolves to: the shell
-    // result takes more than the tool band, the read stays under it and over
-    // the read band.
+    // Sized against the fallback window a test model resolves to: both the
+    // shell and read results take more than the tool band of that window, so
+    // each produces a tool row rather than the generic file-read row.
     let bash_result = "findings from the shell command\n".repeat(6_000);
-    let read_result = "a line of the file the model read\n".repeat(3_000);
+    let read_result = "a line of the file the model read\n".repeat(4_000);
     common::seed_session_with_context_cost(
         &sessions_dir,
         sid,

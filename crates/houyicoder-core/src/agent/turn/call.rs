@@ -184,8 +184,8 @@ impl Runner {
             // provider-omits-usage, passed to record_turn at turn end.
             let estimated_input_tokens = assembled.measurement.token_count();
             // One figure serves the gauge and the compaction gate: the
-            // estimate is the floor of a live provider measurement until a
-            // compaction or clear replaces it.
+            // measured value stays reported while the estimate stays at or
+            // below it, and an estimate above it is reported as estimated.
             let occupancy = self.record_assembled_occupancy(estimated_input_tokens);
             // The two-tier output cap. A normal step asks for a working cap, not
             // the model's full ceiling, so the near-cap detector's threshold

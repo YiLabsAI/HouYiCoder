@@ -140,10 +140,15 @@ pub struct ContextBreakdown {
     pub occupancy_source: Option<OccupancySource>,
     /// The compaction threshold the host reports: the automatic-compaction
     /// budget, or the pre-flight ceiling when automatic compaction is
-    /// suppressed. When non-zero it is the full-scale basis the grid,
-    /// headline, and percentages share.
+    /// suppressed. The headline names it as auto-compaction only when the
+    /// host reports automatic compaction enabled and the budget sits below
+    /// the model window.
     #[serde(default)]
     pub auto_compact_budget_tokens: u32,
+    /// Whether the host runs automatic compaction. When false the budget is
+    /// the pre-flight refusal ceiling rather than an automatic fold threshold.
+    #[serde(default)]
+    pub auto_compact_enabled: bool,
     /// Per-category token footprints.
     pub categories: Vec<CategoryBreakdown>,
     /// The proportional-area grid the renderer draws, scaled to the basis.
@@ -164,10 +169,9 @@ pub struct ContextBreakdown {
     /// is configured.
     #[serde(default)]
     pub skills: Vec<ContextSkillEntry>,
-    /// When a compaction has run, a human-readable summary of what was folded
-    /// (e.g. "2 compacts · 8 turns → 3.2k summary · recoverable via /search").
-    /// None before the first compaction. Surfaces the lossless/recoverable
-    /// nature of houyi's view-over-raw compaction in the /context view itself.
+    /// When a compaction has run, the count of folded model steps and how
+    /// many times compaction ran (for example "3 earlier steps (1x)"). None
+    /// before the first compaction.
     #[serde(default)]
     pub compact_summary: Option<String>,
     /// Cache prefix token count (the byte-stable system prompt + tools that
@@ -300,13 +304,13 @@ pub fn used_percent(used: u32, basis: u32) -> u32 {
 
 impl ContextBreakdown {
     /// Full-scale token count the grid, headline, and percentages share:
-    /// the compaction budget or pre-flight ceiling when one is reported,
-    /// otherwise the window.
+    /// the model window when one is reported, otherwise the compaction
+    /// budget or pre-flight ceiling.
     pub fn basis_tokens(&self) -> u32 {
-        if self.auto_compact_budget_tokens > 0 {
-            self.auto_compact_budget_tokens
-        } else {
+        if self.context_window > 0 {
             self.context_window
+        } else {
+            self.auto_compact_budget_tokens
         }
     }
 
@@ -526,6 +530,7 @@ pub fn stub_breakdown() -> ContextBreakdown {
         context_window: window,
         occupancy_source: None,
         auto_compact_budget_tokens: 0,
+        auto_compact_enabled: false,
         categories: cats,
         grid,
         cache_breakpoint: None,

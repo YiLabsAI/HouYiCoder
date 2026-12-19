@@ -101,6 +101,7 @@ fn base_breakdown() -> ContextBreakdown {
         context_window: 200_000,
         occupancy_source: None,
         auto_compact_budget_tokens: 0,
+        auto_compact_enabled: false,
         categories: vec![CategoryBreakdown {
             label: "System prompt".into(),
             color_hint: 244,
@@ -175,10 +176,10 @@ fn test_grid_renders_rate_suffix() {
 #[test]
 fn test_grid_renders_folded_summary() {
     let mut bd = base_breakdown();
-    bd.compact_summary = Some("3 runs · 5 turns · \"preview\"".into());
+    bd.compact_summary = Some("5 earlier steps (2x)".into());
     let text = rows_text(bd);
     assert!(
-        text.contains("Compacted:") && text.contains("3 runs"),
+        text.contains("Compacted:") && text.contains("5 earlier steps"),
         "compacted summary row renders:\n{text}"
     );
 }
@@ -213,7 +214,7 @@ fn test_grid_renders_prefix_folded() {
     let mut bd = base_breakdown();
     bd.cache_prefix_tokens = Some(21_900);
     bd.cache_hit_rate = None;
-    bd.compact_summary = Some("3 runs · 5 turns · \"preview\"".into());
+    bd.compact_summary = Some("5 earlier steps (2x)".into());
     let text = rows_text(bd);
     assert!(
         text.contains("Cache prefix: 21.9k tokens"),
@@ -224,25 +225,25 @@ fn test_grid_renders_prefix_folded() {
         "no rate suffix when hit_rate is None even with compacted present:\n{text}"
     );
     assert!(
-        text.contains("Compacted:") && text.contains("3 runs"),
+        text.contains("Compacted:") && text.contains("5 earlier steps"),
         "compacted renders with prefix present:\n{text}"
     );
 }
 
-/// The model line: "test · 100k/200k tokens (50%)". The most-seen
+/// The model line: "test · 100k / 200k tokens (50%)". The most-seen
 /// legend row but never asserted — guards a regression that drops it or
 /// misformats the pct.
 #[test]
 fn test_legend_renders_model_line() {
     let text = rows_text(base_breakdown());
     assert!(
-        text.contains("test ") && text.contains("tokens (50%)"),
+        text.contains("test \u{00b7} 100k / 200k tokens (50%)"),
         "model line missing/misformatted (want model + 50% pct):\n{text}"
     );
 }
 
-/// The summary line names where the occupancy came from and, when automatic
-/// compaction runs, the budget it fires at.
+/// The summary line names the compaction threshold only when it fires below
+/// the window, and it names the occupancy source only when estimated.
 #[test]
 fn test_legend_annotates_source() {
     let mut bd = base_breakdown();
@@ -250,30 +251,45 @@ fn test_legend_annotates_source() {
     bd.auto_compact_budget_tokens = 320_000;
     let text = rows_text(bd);
     assert!(
-        text.contains("measured") && text.contains("100k / 320k (31%) \u{00b7} window 200k"),
-        "measured source and budget headline missing:\n{text}"
+        text.contains("test \u{00b7} 100k / 200k tokens (50%)")
+            && !text.contains("measured")
+            && !text.contains("auto-compact"),
+        "measured source stays silent and a budget above the window hides:\n{text}"
     );
     let mut estimated = base_breakdown();
     estimated.occupancy_source = Some(OccupancySource::Estimated);
+    estimated.context_window = 1_000_000;
+    estimated.auto_compact_budget_tokens = 320_000;
+    let suppressed = rows_text(estimated.clone());
+    assert!(
+        suppressed.contains("test \u{00b7} 100k / 1m tokens (10%) \u{00b7} estimated")
+            && !suppressed.contains("auto-compact"),
+        "suppressed compaction does not label the ceiling as auto-compact:\n{suppressed}"
+    );
+    estimated.auto_compact_enabled = true;
     let text = rows_text(estimated);
     assert!(
-        text.contains("estimated"),
-        "estimated source missing:\n{text}"
+        text.contains(
+            "test \u{00b7} 100k / 1m tokens (10%) \u{00b7} auto-compact at 320k \u{00b7} estimated"
+        ),
+        "budget headline and estimated source missing:\n{text}"
     );
+    let plain = rows_text(base_breakdown());
     assert!(
-        !text.contains("window"),
-        "no budget headline when compaction is disabled:\n{text}"
+        !plain.contains("auto-compact"),
+        "no budget suffix when compaction reports none:\n{plain}"
     );
 }
 
-/// With auto-compaction enabled the headline and grid share the budget as
-/// their full scale, so the percentage matches the status bar gauge.
+/// The headline and grid share the model window as their scale, so the
+/// percentage matches the status bar gauge while the budget names itself.
 #[test]
-fn test_grid_scales_to_compact() {
+fn test_grid_scales_to_window() {
     let mut bd = base_breakdown();
     bd.total_tokens = 35_000;
     bd.context_window = 1_000_000;
     bd.auto_compact_budget_tokens = 320_000;
+    bd.auto_compact_enabled = true;
     bd.categories[0].tokens = 35_000;
     bd.grid = vec![
         vec![GridCell {
@@ -284,23 +300,24 @@ fn test_grid_scales_to_compact() {
     ];
     let text = rows_text(bd);
     assert!(
-        text.contains("35k / 320k (11%) \u{00b7} window 1.0m"),
-        "budget headline missing:\n{text}"
+        text.contains("35k / 1m tokens (4%) \u{00b7} auto-compact at 320k"),
+        "window headline with budget suffix missing:\n{text}"
     );
     assert!(
-        text.contains("10.9%"),
-        "category share uses the budget:\n{text}"
+        text.contains("3.5%"),
+        "category share uses the window:\n{text}"
     );
 }
 
-/// Under a compaction budget the free-space row and category shares normalize
-/// to that budget, so the rows sum to 100% and the flat text agrees.
+/// The free-space row and category shares normalize to the model window, so
+/// the rows sum to 100% and the flat text agrees.
 #[test]
-fn test_budget_free_space_sums() {
+fn test_free_space_fills_window() {
     let mut bd = base_breakdown();
     bd.total_tokens = 20_000;
     bd.context_window = 200_000;
     bd.auto_compact_budget_tokens = 100_000;
+    bd.auto_compact_enabled = true;
     bd.categories = vec![
         CategoryBreakdown {
             label: "Messages".into(),
@@ -331,34 +348,38 @@ fn test_budget_free_space_sums() {
     };
     let rendered = rows_text(bd);
     let flat = context_grid_text(&view);
-    assert!(rendered.contains("20k / 100k (20%)"), "{rendered}");
     assert!(
-        rendered.contains("Messages: 20k tokens (20.0%)"),
+        rendered.contains("20k / 200k tokens (10%) \u{00b7} auto-compact at 100k"),
         "{rendered}"
     );
     assert!(
-        rendered.contains("Free space: 47k tokens (47.0%)"),
+        rendered.contains("Messages: 20k tokens (10.0%)"),
         "{rendered}"
     );
     assert!(
-        rendered.contains("Autocompact buffer: 33k tokens (33.0%)"),
+        rendered.contains("Free space: 147k tokens (73.5%)"),
         "{rendered}"
     );
-    assert!(!rendered.contains("147k"), "{rendered}");
-    assert!(flat.contains("20k / 100k (20%)"), "{flat}");
-    assert!(flat.contains("Messages: 20000 tokens (20.0%)"), "{flat}");
-    assert!(flat.contains("Free space: 47000 tokens (47.0%)"), "{flat}");
     assert!(
-        flat.contains("Autocompact buffer: 33000 tokens (33.0%)"),
+        rendered.contains("Autocompact buffer: 33k tokens (16.5%)"),
+        "{rendered}"
+    );
+    assert!(
+        flat.contains("20k / 200k tokens (10%) \u{00b7} auto-compact at 100k"),
         "{flat}"
     );
-    assert!(!flat.contains("147000"), "{flat}");
+    assert!(flat.contains("Messages: 20000 tokens (10.0%)"), "{flat}");
+    assert!(flat.contains("Free space: 147000 tokens (73.5%)"), "{flat}");
+    assert!(
+        flat.contains("Autocompact buffer: 33000 tokens (16.5%)"),
+        "{flat}"
+    );
 }
 
-/// Content plus the window-sized reserve can exceed the budget; the rows
-/// scale onto it so the legend, the flat text, and the grid still agree.
+/// Content plus the window-sized reserve still tiles the model window; the
+/// legend, the flat text, and the grid agree on the window basis.
 #[test]
-fn test_budget_overflow_rows() {
+fn test_window_overflow_rows() {
     let mut bd = base_breakdown();
     bd.total_tokens = 70_000;
     bd.context_window = 200_000;
@@ -396,7 +417,7 @@ fn test_budget_overflow_rows() {
     });
     let pct_total: f64 = rows
         .iter()
-        .map(|c| 100.0 * f64::from(c.tokens) / 100_000.0)
+        .map(|c| 100.0 * f64::from(c.tokens) / 200_000.0)
         .sum();
     assert!(
         (pct_total - 100.0).abs() < 0.2,
@@ -405,7 +426,7 @@ fn test_budget_overflow_rows() {
     for cat in rows.iter().filter(|c| c.tokens > 0) {
         let line = format!("{}: {} tokens", cat.label, cat.tokens);
         assert!(flat.contains(&line), "flat missing {line}:\n{flat}");
-        let pct = format!("({:.1}%)", 100.0 * f64::from(cat.tokens) / 100_000.0);
+        let pct = format!("({:.1}%)", 100.0 * f64::from(cat.tokens) / 200_000.0);
         assert!(
             rendered.contains(&pct),
             "rendered missing {pct}:\n{rendered}"
@@ -419,7 +440,7 @@ fn test_budget_overflow_rows() {
             continue;
         }
         let count = cells.iter().filter(|c| c.category_idx == idx).count();
-        let expected = ((f64::from(cat.tokens) / 100_000.0) * 100.0).round() as usize;
+        let expected = ((f64::from(cat.tokens) / 200_000.0) * 100.0).round() as usize;
         assert!(
             count.abs_diff(expected) <= 1,
             "{}: {count} cells for {expected}",
@@ -532,16 +553,20 @@ fn test_supplied_grid_kept() {
     );
 }
 
-/// Over-budget usage clamps to 100 in the headline like the status gauge.
+/// Over-window usage clamps to 100 in the headline like the status gauge.
 #[test]
-fn test_budget_over_clamps() {
+fn test_window_over_clamps() {
     let mut bd = base_breakdown();
-    bd.total_tokens = 350_000;
+    bd.total_tokens = 1_200_000;
     bd.context_window = 1_000_000;
     bd.auto_compact_budget_tokens = 320_000;
+    bd.auto_compact_enabled = true;
     let text = rows_text(bd);
-    assert!(text.contains("350k / 320k (100%)"), "{text}");
-    assert!(!text.contains("109%"), "{text}");
+    assert!(
+        text.contains("1.2m / 1m tokens (100%) \u{00b7} auto-compact at 320k"),
+        "{text}"
+    );
+    assert!(!text.contains("120%"), "{text}");
 }
 
 /// A non-free category row: the base fixture has "System prompt" but no
@@ -571,6 +596,7 @@ fn test_legend_renders_reserved_row() {
         context_window: 200_000,
         occupancy_source: None,
         auto_compact_budget_tokens: 0,
+        auto_compact_enabled: false,
         categories: vec![CategoryBreakdown {
             label: "Output cap".into(),
             color_hint: 196,
@@ -675,6 +701,7 @@ fn full_context_breakdown() -> ContextBreakdown {
         context_window: 100_000,
         occupancy_source: None,
         auto_compact_budget_tokens: 0,
+        auto_compact_enabled: false,
         categories: vec![
             CategoryBreakdown {
                 label: "System prompt".into(),

@@ -350,18 +350,19 @@ fn tasks_hint(app: &App) -> Option<String> {
     Some(format!("{label} \u{00b7} /tasks"))
 }
 
-/// The context gauge label and style, from the occupancy figure and its
-/// compaction budget. The percentage is the used share of that budget,
-/// matching the /context view. Yellow starts at 75 percent used, red at 90,
-/// and only the red band advertises /compact; steering users to it earlier
-/// would spend the prompt cache too soon.
+/// The context gauge label and style, from the occupancy figure and the
+/// model window (the compaction budget only when no window is reported).
+/// The percentage is the used share of that basis, matching the /context
+/// view. Yellow starts at 75 percent used, red at 90, and only the red band
+/// advertises /compact; steering users to it earlier would spend the prompt
+/// cache too soon.
 fn context_gauge(snap: &StatusSnapshot) -> Option<(String, Style)> {
-    let budget = snap.context_basis_tokens();
-    if budget == 0 {
+    let basis = snap.context_basis_tokens();
+    if basis == 0 {
         return None;
     }
     let used = snap.context_used_tokens?;
-    let used_pct = used_percent(used, budget);
+    let used_pct = used_percent(used, basis);
     if used_pct >= 90 {
         return Some((
             format!(" {used_pct}% used · /compact "),

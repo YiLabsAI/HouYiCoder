@@ -35,6 +35,7 @@ use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::result_catalog::ResultCatalog;
 use houyicoder_api::skill::{SkillRegistry, SkillSnapshot};
 use houyicoder_api::trust::TrustState;
+use houyicoder_context::CheckpointManifest;
 use houyicoder_context::Disposition;
 use houyicoder_context::MemoryOrigin;
 use houyicoder_protocol::llm::ProviderError;
@@ -500,8 +501,8 @@ impl Runner {
 
     /// Format a compact summary for the /context view. Returns None when no
     /// compaction describes the context the session holds, which includes the
-    /// case where the latest one predates a clear. Counts folded turn groups +
-    /// truncates the summary preview to one line.
+    /// case where the latest one predates a clear. Counts the folded model
+    /// steps and compactions.
     pub async fn compact_summary(&self, session: SessionId) -> Option<String> {
         let view = self.store.current_view(session).await.ok()?;
         let compact_count = view.rewind_points.len();
@@ -509,19 +510,7 @@ impl Runner {
             return None;
         }
         let manifest = view.manifest.as_ref()?;
-        let folded: usize = manifest
-            .plan
-            .iter()
-            .filter(|g| matches!(g.disposition, Disposition::Summarized))
-            .count();
-        let summary_preview = truncate_summary_preview(manifest.summary.as_deref());
-        if summary_preview.is_empty() {
-            Some(format!("{folded} earlier turns ({compact_count}x)"))
-        } else {
-            Some(format!(
-                "{folded} earlier turns ({compact_count}x) · {summary_preview}"
-            ))
-        }
+        Some(format_compact_summary(manifest, compact_count))
     }
 
     /// Measure the session and extract its compaction summary and summary token
@@ -547,44 +536,23 @@ impl Runner {
         let compact_summary = if view.rewind_points.is_empty() {
             None
         } else {
-            view.manifest.as_ref().map(|manifest| {
-                let compact_count = view.rewind_points.len();
-                let folded: usize = manifest
-                    .plan
-                    .iter()
-                    .filter(|g| matches!(g.disposition, Disposition::Summarized))
-                    .count();
-                let summary_preview = truncate_summary_preview(manifest.summary.as_deref());
-                if summary_preview.is_empty() {
-                    format!("{folded} earlier turns ({compact_count}x)")
-                } else {
-                    format!("{folded} earlier turns ({compact_count}x) · {summary_preview}")
-                }
-            })
+            view.manifest
+                .as_ref()
+                .map(|manifest| format_compact_summary(manifest, view.rewind_points.len()))
         };
         Ok((assembled.measurement, compact_summary, summary_tokens))
     }
 }
 
-/// Truncate a compact summary to a one-line preview for /context. Takes the
-/// first line + caps it at 80 chars, appending an ellipsis when truncated.
-/// Char-safe (char_indices) so a multi-byte boundary never panics -- the
-/// prior byte slice at 80 would panic on a CJK/emoji summary whose 80th
-/// byte landed mid-char. None in -> empty preview (no summary yet).
-fn truncate_summary_preview(summary: Option<&str>) -> String {
-    let Some(s) = summary else {
-        return String::new();
-    };
-    let line = s.lines().next().unwrap_or("").trim();
-    if line.is_empty() || line.starts_with("Earlier conversation context (") {
-        return String::new();
-    }
-    // char_indices().nth(80) is the byte offset of the 81st char; if present,
-    // the line has >80 chars and we slice at that char boundary (safe).
-    match line.char_indices().nth(80) {
-        Some((boundary, _)) => format!("\"{}…\"", &line[..boundary]),
-        None => format!("\"{line}\""),
-    }
+/// Format the compaction history for the context view: folded model steps
+/// and how many times compaction ran.
+fn format_compact_summary(manifest: &CheckpointManifest, compact_count: usize) -> String {
+    let folded: usize = manifest
+        .plan
+        .iter()
+        .filter(|g| matches!(g.disposition, Disposition::Summarized))
+        .count();
+    format!("{folded} earlier steps ({compact_count}x)")
 }
 
 #[cfg(test)]
