@@ -169,7 +169,7 @@ make install   # stable + rustfmt + clippy
 make install       # one-time toolchain setup
 make quick-check   # fmt-check + clippy (fast, during dev)
 make check         # full pre-commit gate (fmt + clippy + typecheck + test)
-make check-full    # check + coverage gate (what the pre-push hook runs)
+make check-full    # check + coverage + all-features + cross-target (pre-push)
 make verify        # deterministic gates + ignored sandbox and PTY suites
 make test unit     # correctness tests selected by scope
 make suite ui      # capability suites: ui, sandbox, or live
@@ -622,17 +622,18 @@ check; the words live in scripts/rules/vocabulary.py.
 
 CI gates Windows, but a round trip per defect is the wrong loop. Verify
 locally: `brew install llvm` (for clang-cl) + `cargo install cargo-xwin`,
-then `cargo xwin check --target x86_64-pc-windows-msvc --workspace
---all-targets` (and `cargo xwin test` for runtime defects). xwin fetches the
-Microsoft CRT and Windows SDK, the sysroot the TLS stack needs to build from
-a non-Windows host. Use a separate `CARGO_TARGET_DIR` so it does not clobber
-the native build cache. Relocating imports to module scope -- whether
+then `cargo xwin clippy --target x86_64-pc-windows-msvc --workspace
+--all-targets --all-features --no-deps` (and `cargo xwin test` for runtime
+defects). xwin fetches the Microsoft CRT and Windows SDK, the sysroot the
+TLS stack needs to build from a non-Windows host. Use a separate
+`CARGO_TARGET_DIR` so it does not clobber the native build cache. Relocating
+imports to module scope -- whether
 lifting a function-local use statement to the file top or moving a whole
 file -- must re-run the windows check before it lands: the relocation
 turns a gate the enclosing cfg block carried for free into a per-line
 responsibility, and that is exactly the step that gets forgotten.
 
-Five patterns fail on Windows and cannot be seen on macOS, where
+Six patterns fail on Windows and cannot be seen on macOS, where
 `cfg(unix)` is always true and paths have no backslashes:
 
 - **`format!` building JSON around a path.** A backslash is an invalid JSON
@@ -659,6 +660,9 @@ Five patterns fail on Windows and cannot be seen on macOS, where
   `std::fs::canonicalize` adds a `\\?\` verbatim prefix on Windows that a
   `dunce::canonicalize` path lacks — a substring match between them fails.
   Use `dunce` on both sides.
+- **Root-only POSIX paths (`/tmp/x`) as absolute fixtures.** Without a drive
+  prefix, `Path::is_absolute()` is `false` on Windows. Derive absolute test
+  roots from `std::env::temp_dir()` (canonicalized via `dunce` when matched).
 
 Reference implementations are platform-correct, not portable: copying a
 crate's `cfg(windows)` body into a shared helper breaks Unix. Read the cfg

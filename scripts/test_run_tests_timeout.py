@@ -193,6 +193,25 @@ def main() -> int:
         failures.append(f"integration pre_cmd wrong: {pre_cmd!r}")
     if "--lib" in cmd or "--test" not in cmd or "--bins" not in cmd:
         failures.append(f"integration cmd wrong: {cmd!r}")
+    if "--no-fail-fast" not in cmd or cmd.index("--no-fail-fast") > cmd.index("--"):
+        failures.append(f"integration cmd missing --no-fail-fast before --: {cmd!r}")
+
+    unit_pre, unit_cmd, _scope = run_tests.build_commands(
+        integration=False,
+        full=False,
+        use_nextest=False,
+        use_cov=False,
+        force_full_cov=False,
+        crates=[],
+        cov_dir="/tmp/cov",
+        lcov_out="/tmp/cov/lcov",
+    )
+    if unit_pre != ["cargo", "test", "--workspace", "--no-run", "--lib"]:
+        failures.append(f"unit pre_cmd wrong: {unit_pre!r}")
+    if "--no-fail-fast" not in unit_cmd or unit_cmd.index("--no-fail-fast") > unit_cmd.index("--"):
+        failures.append(f"unit cmd missing --no-fail-fast before --: {unit_cmd!r}")
+    if "--lib" not in unit_cmd:
+        failures.append(f"unit cmd missing --lib: {unit_cmd!r}")
 
     # Combined compile+test runs (e.g. llvm-cov) keep a 120s compile timeout
     # while preserving the 25s unit execution gate on parsed binary durations.

@@ -33,7 +33,7 @@ jobs:
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   test:
     strategy:
@@ -67,7 +67,7 @@ jobs:
       - name: test (acp-cross-decode)
         if: runner.os == 'Linux'
         shell: bash
-        run: cargo test --locked -p houyicoder-service --features acp-cross-decode --test acp_drop_in --test acp_equivalence --test acp_server_probes --test acpx_cross_decode
+        run: cargo test --locked -p houyicoder-service --features acp-cross-decode --lib --test acp_drop_in --test acp_equivalence --test acp_server_probes --test acpx_cross_decode
         env:
           HOUYICODER_FAST_TOKENS: "1"
           HOUYICODER_SANDBOX_NO_ENFORCE: "1"

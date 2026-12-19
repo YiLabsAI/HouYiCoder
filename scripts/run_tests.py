@@ -229,7 +229,7 @@ def build_commands(
         pre_cmd = [cargo, "test", "--workspace", *resolved, "--no-run"]
         if use_nextest:
             return None, [cargo, "nextest", "run", "--workspace", *resolved], "integration targets"
-        cmd = [cargo, "test", "--workspace", *resolved, "--", "--format", "terse"]
+        cmd = [cargo, "test", "--workspace", *resolved, "--no-fail-fast", "--", "--format", "terse"]
         return pre_cmd, cmd, "integration targets"
 
     if use_nextest:
@@ -258,7 +258,7 @@ def build_commands(
         return None, cmd, "changed crates only; full suite runs at push"
 
     pre_cmd = [cargo, "test", "--workspace", "--no-run"]
-    cmd = [cargo, "test", "--workspace"]
+    cmd = [cargo, "test", "--workspace", "--no-fail-fast"]
     if not full:
         pre_cmd.append("--lib")
         cmd.append("--lib")

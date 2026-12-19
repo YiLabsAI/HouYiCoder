@@ -24,7 +24,7 @@ help:
 	@echo "  make quick-check      Fast checks (fmt-check + clippy, no tests)"
 	@echo "  make check            Full pre-commit gate (fmt + clippy + comments + naming +"
 	@echo "                        file-size + dep-graph + stderr + unit tests + diff-cov)"
-	@echo "  make check-full       Pre-push: check + workspace coverage gate"
+	@echo "  make check-full       Pre-push: check + coverage + all-features + cross-target"
 	@echo "  make format           Auto-format (cargo fmt)"
 	@echo "  make fmt-check        Verify formatting (--check)"
 	@echo "  make lint             Clippy with -D warnings"
@@ -112,19 +112,32 @@ quick-check:
 check:
 	@./scripts/check_code.sh
 
-# Full gate: make check + the workspace coverage total + the cross-target
-# compile. One instrumented unit-suite pass, whose lcov the diff gate in make
-# check reuses rather than compiling a second instrumented build. Integration
-# tests are deliberately outside the number: they validate end-to-end
-# journeys, which are reviewed as story coverage rather than as a line
-# percentage. The cross-target pass keeps a push from carrying a cfg-gated
-# module that only the other platforms' CI compiles, which the macOS gate
-# cannot see; it is here rather than in make check because it compiles the
-# whole workspace for another target and would multiply every commit's gate
-# time. Run before a merge or push.
+# Full gate: make check + the workspace coverage total + the all-features
+# lint + the cross-target compile. One instrumented unit-suite pass, whose
+# lcov the diff gate in make check reuses rather than compiling a second
+# instrumented build. Integration tests are deliberately outside the number:
+# they validate end-to-end journeys, which are reviewed as story coverage
+# rather than as a line percentage. The cross-target pass keeps a push from
+# carrying a cfg-gated module that only the other platforms' CI compiles,
+# which the macOS gate cannot see; it is here rather than in make check
+# because it compiles the whole workspace for another target and would
+# multiply every commit's gate time. Feature-gated targets and optional
+# feature warnings stay dark under the default gate, so the all-features
+# lint runs here as well; the feature-gated protocol suite runs in make
+# verify with the other integration suites. When target is not writable
+# (a fenced checkout), one shell redirects the plain and instrumented caches
+# to a worktree-specific directory so coverage, clippy, and the cross-target
+# pass agree. Run before a merge or push.
 check-full: check
-	@./scripts/check_coverage.sh
-	@python3 scripts/check_cross_target.py
+	@if ! mkdir -p target 2>/dev/null || [ ! -w target ]; then \
+		_BUILD_ROOT="$${TMPDIR:-/tmp}/houyi-gate-target-$$(printf '%s' "$$PWD" | cksum | awk '{print $$1}')"; \
+		mkdir -p "$$_BUILD_ROOT" || exit 1; \
+		export CARGO_TARGET_DIR="$${CARGO_TARGET_DIR:-$$_BUILD_ROOT}"; \
+		export HOUYICODER_COV_DIR="$${HOUYICODER_COV_DIR:-$$_BUILD_ROOT/cov}"; \
+	fi; \
+	./scripts/check_coverage.sh && \
+	$(CARGO) clippy --workspace --all-targets --all-features --no-deps -- -D warnings && \
+	python3 scripts/check_cross_target.py
 
 # Verify combines deterministic gates with ignored PTY and sandbox suites.
 # Real-provider tests, expected-failure reproductions, and benchmarks remain
@@ -154,6 +167,10 @@ verify: check-full
 	@$(CARGO) build --tests --workspace
 	@echo "▶ Running non-ignored integration and bin suites..."
 	@CARGO=$(CARGO) python3 scripts/run_tests.py --integration
+	@echo "▶ Running the feature-gated ACP protocol suite..."
+	@HOUYICODER_FAST_TOKENS=1 HOUYICODER_SANDBOX_NO_ENFORCE=1 \
+		$(CARGO) test -p houyicoder-service --features acp-cross-decode --no-fail-fast \
+		--lib --test acp_drop_in --test acp_equivalence --test acp_server_probes --test acpx_cross_decode
 	@echo "▶ Running ignored suites per crate (package-group discovery)."
 	@start=$$(date +%s); status=0; \
 	nested_sandbox=0; \

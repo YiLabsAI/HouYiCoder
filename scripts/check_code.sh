@@ -11,7 +11,7 @@ set -euo pipefail
 # land, never what the gate verifies. A caller that already chose a directory
 # keeps it.
 if ! mkdir -p target 2>/dev/null || [ ! -w target ]; then
-	_BUILD_ROOT="${TMPDIR:-/tmp}/houyi-gate-target"
+	_BUILD_ROOT="${TMPDIR:-/tmp}/houyi-gate-target-$(printf '%s' "$PWD" | cksum | awk '{print $1}')"
 	mkdir -p "$_BUILD_ROOT"
 	export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$_BUILD_ROOT}"
 	export HOUYICODER_COV_DIR="${HOUYICODER_COV_DIR:-$_BUILD_ROOT/cov}"

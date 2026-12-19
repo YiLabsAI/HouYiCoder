@@ -117,6 +117,7 @@ def test_per_crate_pass_runs_clippy_with_no_deps():
     assert len(calls) == 2
     for cmd in calls:
         assert cmd[1] == "clippy"
+        assert "--all-features" in cmd
         assert "--no-deps" in cmd
 
 
@@ -139,6 +140,7 @@ def test_workspace_pass_runs_clippy_with_no_deps():
         total = workspace_error_count("x86_64-pc-windows-msvc", Path("."))
     assert total == 0
     assert captured["cmd"][2] == "clippy"
+    assert "--all-features" in captured["cmd"]
     assert "--no-deps" in captured["cmd"]
 
 
