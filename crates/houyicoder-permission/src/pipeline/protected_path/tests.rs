@@ -19,6 +19,7 @@ use serde_json::Value;
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::remove_dir_all;
+use std::fs::write;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -735,7 +736,7 @@ fn test_workspace_instruction_counts_down() {
     for tool in ["write", "edit", "multiedit"] {
         let d = ws.gate().decide(&tool_req(tool, "AGENTS.md"));
         assert!(
-            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown) && reason.detail == "updating workspace instructions"),
             "{tool} on a workspace instruction file counts down: {d:?}"
         );
     }
@@ -743,7 +744,7 @@ fn test_workspace_instruction_counts_down() {
         .fenced_gate()
         .decide(&tool_req("multiedit", "docs/CLAUDE.md"));
     assert!(
-        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown) && reason.detail == "updating workspace instructions"),
         "a nested workspace instruction file counts down under a fence: {d:?}"
     );
 }
@@ -771,13 +772,13 @@ fn test_instruction_confirm_paths() {
     for path in &paths {
         let d = ws.gate().decide(&tool_req("write", path));
         assert!(
-            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+            matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm) && reason.detail == "accessing a protected path needs confirmation"),
             "{path} stays confirm: {d:?}"
         );
     }
     let d = ws.gate().decide(&bash_req("echo x > AGENTS.md"));
     assert!(
-        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm)),
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm) && reason.detail == "accessing a protected path needs confirmation"),
         "a shell write to an instruction file stays confirm: {d:?}"
     );
 }
@@ -900,7 +901,47 @@ fn test_memory_note_multiedit_counts() {
         .gate()
         .decide(&tool_req("multiedit", ".houyicoder/memory/note.md"));
     assert!(
-        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown)),
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown) && reason.detail == "updating agent memory note"),
         "a memory note multiedit counts down: {d:?}"
+    );
+}
+
+/// A gate with no workspace root cannot resolve the target, so the supplied
+/// memory note path decides the countdown tier on its own.
+#[test]
+fn test_unfenced_memory_note_counts() {
+    let gate = DefaultModeGate::with_mode(PermissionMode::Auto);
+    let d = gate.decide(&write_req(".houyicoder/memory/note.md"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Countdown) && reason.detail == "updating agent memory note"),
+        "a memory note write with no root counts down: {d:?}"
+    );
+}
+
+/// A path through a regular file cannot be resolved and fails closed at the
+/// confirm tier with the generic card reason.
+#[test]
+fn test_unresolvable_path_confirms() {
+    let ws = Workspace::new(line!());
+    write(ws.0.join("src/plain"), "x").expect("plain file");
+    let d = ws.gate().decide(&write_req("src/plain/child"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm) && reason.detail == "accessing a protected path needs confirmation"),
+        "an unresolvable path confirms: {d:?}"
+    );
+}
+
+/// An instruction spelling that links to an ordinary file resolves to that
+/// file and keeps the confirm tier with the generic card reason.
+#[cfg(unix)]
+#[test]
+fn test_instruction_symlink_confirms() {
+    let ws = Workspace::new(line!());
+    symlink(ws.root().join("src/plain.md"), ws.root().join("AGENTS.md"))
+        .expect("instruction symlink");
+    let d = ws.gate().decide(&write_req("AGENTS.md"));
+    assert!(
+        matches!(&d, Decision::Ask(reason) if reason.validator == "protected_path" && reason.tier == Some(RiskTier::Confirm) && reason.detail == "accessing a protected path needs confirmation"),
+        "a symlinked instruction name confirms: {d:?}"
     );
 }

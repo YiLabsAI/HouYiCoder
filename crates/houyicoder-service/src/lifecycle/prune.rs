@@ -468,14 +468,14 @@ pub fn store_backlog_notice(
     if count > cap {
         return Some(format!(
             "session store holds {count} sessions, over the retention count \
-             of {cap} — run houyi cleanup to review"
+             of {cap} — run houyi cleanup to preview"
         ));
     }
     if sessions.len() > threshold && gap_route_taken(sessions.len()) {
         let plan = plan_prune(sessions_root, policy);
         if plan.len() >= threshold {
             return Some(
-                "sessions are past their retention window — run houyi cleanup to review".into(),
+                "stored sessions past retention window — run houyi cleanup to preview".into(),
             );
         }
     }

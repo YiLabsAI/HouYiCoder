@@ -65,8 +65,8 @@ fn test_backlog_notice_over_cap() {
         "count route states the size and the rule: {notice}"
     );
     assert!(
-        notice.contains("houyi cleanup"),
-        "notice points at the review path: {notice}"
+        notice.ends_with("houyi cleanup to preview"),
+        "notice points at the preview path: {notice}"
     );
     let _r = fs::remove_dir_all(&root);
 }
@@ -84,8 +84,12 @@ fn test_backlog_routes_on_dirs() {
     let notice = store_backlog_notice(&root, 2, 3, &default_policy())
         .expect("4 directories over threshold 3 with 3 past their window");
     assert!(
-        notice.contains("retention window"),
+        notice.contains("stored sessions past retention window"),
         "the gap route carries no number, it routes: {notice}"
+    );
+    assert!(
+        notice.ends_with("houyi cleanup to preview"),
+        "the notice names cleanup as a preview: {notice}"
     );
     // The same shape with nothing expired is silent: the route fires on size,
     // but the notice still needs prunable work behind it.
@@ -142,7 +146,7 @@ fn test_backlog_gap_ttl_backlog() {
     let notice = store_backlog_notice(&root, 1000, 100, &default_policy())
         .expect("150 TTL-expired sessions in the gap range fire the notice");
     assert!(
-        notice.contains("retention window") && notice.contains("houyi cleanup"),
+        notice.contains("retention window") && notice.contains("houyi cleanup to preview"),
         "gap notice routes without a number: {notice}"
     );
     assert!(

@@ -194,11 +194,12 @@ impl Validator for ProtectedPathValidator {
         {
             return None;
         }
+        let (tier, detail) = self.classify_ask(req, &resolved, authority);
         Some(Decision::Ask(AskReason {
             source: AskSource::SystemSafety,
             validator: self.name(),
-            detail: "accessing a protected path needs confirmation".into(),
-            tier: Some(self.risk_tier(req, &resolved, authority)),
+            detail: detail.into(),
+            tier: Some(tier),
             containment_note: fence_write.then(|| {
                 "the execution fence blocks the kernel from writing this protected \
                  control file, so an approval here cannot take effect"
@@ -209,45 +210,52 @@ impl Validator for ProtectedPathValidator {
 }
 
 impl ProtectedPathValidator {
-    /// The autonomy level for this ask. A direct write or edit that updates a
-    /// markdown note inside the agent memory directory, touching no control,
-    /// startup, instruction, or credential path, is the agent keeping a note
-    /// and counts down. A structured edit of a workspace AGENTS.md or
-    /// CLAUDE.md whose resolved target sits inside the session's workspace
-    /// root and writable roots also counts down: version-controlled workspace
-    /// text that cannot execute or change a control file. Every other
-    /// protected write is a hard confirm.
+    /// The autonomy level for this ask and the reason shown on the approval
+    /// card. A direct write or edit that updates a markdown note inside the
+    /// agent memory directory, touching no control, startup, instruction, or
+    /// credential path, is the agent keeping a note and counts down. A
+    /// structured edit of a workspace AGENTS.md or CLAUDE.md whose resolved
+    /// target sits inside the session's workspace root and writable roots
+    /// also counts down: version-controlled workspace text that cannot
+    /// execute or change a control file. Every other protected write is a
+    /// hard confirm.
     ///
     /// The resolved target decides, not the supplied spelling: a memory note
     /// that links to a hook or control file writes to that file, so it is a
     /// confirm even though its name reads as a note. An unresolvable path is
     /// also a confirm, because there is no safe target to vouch for.
-    fn risk_tier(
+    ///
+    /// The card reason is produced by the same classification as the tier so
+    /// the two cannot drift apart.
+    fn classify_ask(
         &self,
         req: &ToolRequest<'_>,
         resolved: &ResolvedTarget,
         roots: Option<&AuthorityRoots>,
-    ) -> RiskTier {
+    ) -> (RiskTier, &'static str) {
+        const CONFIRM_DETAIL: &str = "accessing a protected path needs confirmation";
+        const INSTRUCTION_DETAIL: &str = "updating workspace instructions";
+        const MEMORY_DETAIL: &str = "updating agent memory note";
         match resolved {
-            ResolvedTarget::Unresolvable => RiskTier::Confirm,
+            ResolvedTarget::Unresolvable => (RiskTier::Confirm, CONFIRM_DETAIL),
             ResolvedTarget::Path(p) => {
                 if names_credential_path(p) {
-                    RiskTier::Confirm
+                    (RiskTier::Confirm, CONFIRM_DETAIL)
                 } else if self.workspace_instruction_edit(req, p, roots) {
-                    RiskTier::Countdown
+                    (RiskTier::Countdown, INSTRUCTION_DETAIL)
                 } else if requires_confirm_path(p, roots) {
-                    RiskTier::Confirm
+                    (RiskTier::Confirm, CONFIRM_DETAIL)
                 } else if memory_note_write(req) {
-                    RiskTier::Countdown
+                    (RiskTier::Countdown, MEMORY_DETAIL)
                 } else {
-                    RiskTier::Confirm
+                    (RiskTier::Confirm, CONFIRM_DETAIL)
                 }
             }
             _ => {
                 if memory_note_write(req) {
-                    RiskTier::Countdown
+                    (RiskTier::Countdown, MEMORY_DETAIL)
                 } else {
-                    RiskTier::Confirm
+                    (RiskTier::Confirm, CONFIRM_DETAIL)
                 }
             }
         }
