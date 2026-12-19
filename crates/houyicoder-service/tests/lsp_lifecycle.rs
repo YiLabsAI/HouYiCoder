@@ -23,10 +23,6 @@ use std::fs::remove_dir_all;
 use std::fs::write;
 use std::path::Path;
 #[cfg(unix)]
-use std::process::Command;
-#[cfg(unix)]
-use std::process::Stdio;
-#[cfg(unix)]
 use std::process::id;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -34,6 +30,8 @@ use std::time::Duration;
 use std::time::Instant;
 use tokio::time::sleep;
 
+#[cfg(unix)]
+use houyicoder_platform::process::alive;
 use houyicoder_service::lsp::{LspConnections, LspTimings};
 use lsp_server::{Behavior, Counters, SocketLauncher};
 
@@ -360,15 +358,8 @@ while True:
 
 /// Whether one process is still present. A reaped process answers failure.
 #[cfg(unix)]
-#[allow(clippy::disallowed_methods)]
 fn process_alive(pid: u32) -> bool {
-    Command::new("kill")
-        .arg("-0")
-        .arg(pid.to_string())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    i32::try_from(pid).is_ok_and(alive)
 }
 
 /// A wedged server ignores shutdown and exit. The stop stays bounded, and

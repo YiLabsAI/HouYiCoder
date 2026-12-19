@@ -1542,6 +1542,7 @@ dependencies = [
  "houyicoder-session",
  "houyicoder-skill",
  "ignore",
+ "nix 0.31.3",
  "notify",
  "reqwest",
  "rmcp",

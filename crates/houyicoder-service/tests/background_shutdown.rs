@@ -6,8 +6,12 @@
 use houyicoder_api::background::{
     BackgroundCommandLauncher, CommandCompletion, CommandTail, DetachedCommand,
 };
+use houyicoder_platform::process::alive;
 use houyicoder_service::composition::background_tasks::BackgroundTasks;
 use houyicoder_service::composition::host_lifecycle::HostLifecycle;
+use nix::errno::Errno;
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
 use std::env::temp_dir;
 use std::fs;
 use std::future::pending;
@@ -26,19 +30,9 @@ struct SleepGroupGuard {
     pidfile: PathBuf,
 }
 
-fn sh_succeeds(script: &str) -> bool {
-    Command::new("sh")
-        .args(["-c", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
 impl Drop for SleepGroupGuard {
     fn drop(&mut self) {
-        let _ = sh_succeeds(&format!("kill -KILL -- -{}", self.pgid));
+        let _ = killpg(Pid::from_raw(self.pgid), Signal::SIGKILL);
         drop(self.child.kill());
         drop(self.child.wait());
         drop(fs::remove_file(&self.pidfile));
@@ -53,16 +47,17 @@ struct ProcessGroupGuard {
 
 impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
-        let _ = sh_succeeds(&format!("kill -KILL -- -{}", self.pgid));
+        let _ = killpg(Pid::from_raw(self.pgid), Signal::SIGKILL);
     }
 }
 
-fn alive(pid: i32) -> bool {
-    sh_succeeds(&format!("kill -0 -- {pid}"))
-}
-
+/// A group with any live member answers success, while a permission refusal
+/// still proves the group exists.
 fn group_alive(pgid: i32) -> bool {
-    sh_succeeds(&format!("kill -0 -- -{pgid}"))
+    matches!(
+        killpg(Pid::from_raw(pgid), None),
+        Ok(()) | Err(Errno::EPERM)
+    )
 }
 
 fn pidfile_path() -> PathBuf {

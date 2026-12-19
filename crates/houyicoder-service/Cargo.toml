@@ -186,3 +186,9 @@ path = "tests/lsp_rust_analyzer_live.rs"
 tokio = { version = "1", features = ["rt", "macros", "time", "test-util"] }
 serde = { version = "1", features = ["derive"] }
 houyicoder-client = { path = "../houyicoder-client" }
+
+# Unix process-group probes use the kernel directly: a shell builtin kill
+# rejects the leading option terminator on shells whose builtin grammar differs,
+# so a probe routed through the shell reports a live group as gone.
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", features = ["signal"] }
