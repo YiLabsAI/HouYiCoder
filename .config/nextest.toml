@@ -22,3 +22,11 @@ slow-timeout = { period = "200ms", terminate-after = 100 }
 [[profile.default.overrides]]
 filter = 'test(test_history_loads_without_keys) | test(test_smaller_budget_drains_front)'
 slow-timeout = { period = "10s", terminate-after = 12 }
+
+# The ignored history replay runs tens of thousands of recorded commands
+# through the full rule pipeline in a debug build. On a full session store
+# that takes over a minute, well past the default kill line, so the stall
+# budget and the kill line both sit above the replay's own runtime.
+[[profile.default.overrides]]
+filter = 'test(test_corpus_history_replay)'
+slow-timeout = { period = "15s", terminate-after = 8 }
