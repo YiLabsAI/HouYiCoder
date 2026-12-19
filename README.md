@@ -2,11 +2,9 @@
 
 # houyicoder
 
-### Models converge. Engineering compounds.
+### CLI composability. Editor control points. Host-enforced engineering.
 
-An AI software engineering system built around any model — enforced
-workflow, decoupled runtime, governed extensibility, and verifiable
-execution from a single local binary to cloud deployment.
+A Rust software engineering harness built for engineers who want the speed, SSH reach, and scriptability of a Unix CLI alongside compiler-grade code intelligence, granular diff and approval controls, a cache-aware token economy, and OS-sandboxed execution.
 
 [![CI](https://github.com/YiLabsAI/HouYiCoder/actions/workflows/ci.yml/badge.svg)](https://github.com/YiLabsAI/HouYiCoder/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/YiLabsAI/HouYiCoder/branch/main/graph/badge.svg)](https://codecov.io/gh/YiLabsAI/HouYiCoder)
@@ -14,193 +12,149 @@ execution from a single local binary to cloud deployment.
 [![Rust](https://img.shields.io/badge/rust-1.96-orange.svg)](rust-toolchain.toml)
 [![MCP](https://img.shields.io/badge/MCP-compatible-blue)](https://modelcontextprotocol.io)
 [![ACP](https://img.shields.io/badge/ACP-compatible-blue)](https://agentclientprotocol.com)
+[![Agent Skills](https://img.shields.io/badge/Agent_Skills-SKILL.md-blue)](https://agentskills.io)
 
 </div>
 
-The first generation of coding agents traded away fifty years of
-software engineering infrastructure for a chat loop. Compiler-grade
-symbol navigation, adversarial code review, tamper-evident audit trails,
-durable repository knowledge — abandoned, because text in and diffs out
-was enough to demo, and raw model capability covered the gap.
+---
 
-That trade stops paying. Models are converging: whichever frontier model
-you rent this quarter, everyone rents next quarter. A system prompt can
-*request* discipline, but it cannot enforce boundaries, cannot survive a
-client crash, and accumulates nothing across sessions.
+## Design Premise
 
-**houyicoder** puts the engineering in the host system, not the prompt:
-design and acceptance criteria before code, independent adversarial
-review before commit, OS-level sandboxing and fail-closed permissions
-the model cannot talk its way past, a hash-chained log of every action,
-and structured memory that compounds in your repository over time.
+Coding tools usually force a trade-off between two shapes. Terminal CLIs compose cleanly over SSH, tmux, and CI, yet reduce interaction to scrolling text and blind regex search. GUI editor forks provide structural navigation and visual review, yet tie execution to a local window heap and cannot run headless or survive disconnects. Both often rely on system prompts to ask a stochastic model to respect boundaries, remember repository rules, and audit its own work.
+
+**houyicoder** puts those guarantees in the Rust host instead of the prompt, pairing terminal ergonomics with editor-level structural control:
+
+- **CLI reach with editor control points:** inspect compiler-exact definitions, references, and call hierarchies via LSP, review syntax-colored word-level diffs, govern execution with two-tier risk-calibrated approvals, promote blocking foreground commands to the background mid-run (`b` to detach, `s` to stop), and steer an active turn without aborting it.
+- **Control plane separated from model plane:** workspace trust, symlink-safe path canonicalization, OS kernel write fences, token budgets, and deterministic lifecycle hooks execute in Rust outside model control.
+- **First-class token and cache mechanics:** byte-stable prompt prefixes, cross-turn reasoning retention, shared-prefix forked compaction that reuses warm conversation prefixes, source-time output shaping, and content-addressed demand paging treat context and TTFT as explicit systems budgets.
 
 ```mermaid
 flowchart LR
-    US["Task / Story"] --> DS["Design +<br/>acceptance"] --> A1(["adversarial<br/>audit"]) --> IM["Implement"] --> A2(["deterministic<br/>gates + hooks"]) --> RV(["adversarial<br/>deep-review"]) --> SH["Ship"]
+    US["Task / Spec"] --> DS["Design +<br/>Acceptance"] --> A1(["Adversarial<br/>Audit"]) --> IM["Isolated<br/>Implementation"] --> A2(["Deterministic<br/>Hooks + Gates"]) --> RV(["Adversarial<br/>deep-review"]) --> SH["Verified<br/>Ship"]
 ```
 
 ---
 
-## Architectural differentiators
+## Core Architecture
 
-### 1. Decoupled Client ↔ Session Host ↔ SessionLog
-Most CLI agents entangle terminal UI state directly with the agent loop
-in one process heap: close the terminal and the run dies; add an IDE or
-cloud mode and you rewrite the product.
+### 1. One Host, Many Guests
+Rather than entangling terminal state with the agent loop in one process, houyicoder separates stateless frontends (`tui`, `ACP` editors, headless runners), the sequenced protocol client (`client`), the session host (`service` + `core`), and the append-only store (`session`) across 21 Rust crates.
+- **In-process locally, daemon-ready by protocol:** runs as a single binary over an in-memory transport for zero-setup local work, or as a background host (`houyi --detached`) speaking versioned JSON-RPC with sequence-cursor resume.
+- **Crash and disconnect survival:** detach at any time, inspect live hosts via `houyi ps`, reattach a TUI or attach an ACP editor via `houyi attach <session-id>`, and `--continue` or `--fork-session` from durable logs.
+- **Process-isolated extensions:** MCP servers, LSP language servers, and lifecycle command hooks run out-of-process behind workspace trust and capability gates, never inside the host heap.
 
-houyicoder strictly separates **Frontend Clients** (`tui`, `ACP`), the
-**Protocol Client** (`client` with sequence cursors), the **Session
-Host** (`service` + `core`), and the **Append-Only SessionLog**
-(`session`).
-- **One binary locally, cloud-ready by topology:** ships as a single
-  zero-dependency Rust binary using an in-memory transport for instant
-  local startup, while speaking the exact versioned protocol needed to
-  host sessions remotely in the cloud and attach thin clients (Terminal,
-  IDE, Editor, Web, CI) from anywhere.
-- **Detach, reattach, and crash survival:** launch `--detached` (or
-  detach mid-work), survive terminal disconnects or UI crashes, list
-  live hosts with `houyi ps`, reattach a TUI or bridge an ACP editor
-  via `houyi attach <session-id>`, and `--continue` or `--fork-session`
-  from durable logs after a machine reboot.
+### 2. Interactive Control & Observability
+- **Compiler-grade LSP intelligence:** configured language servers resolve definitions, references, implementations, workspace symbols, and incoming/outgoing call hierarchies directly for the agent.
+- **Risk-calibrated two-tier permissions:** shell AST and script-interpreter analysis pairs with the OS write fence so safe reads and bounded workspace edits flow cleanly, reversible workspace deletions use a cancellable L1 countdown, and privilege, credential, or unfenced network actions require explicit L2 confirmation.
+- **Three-level `/trajectory` & `/context`:** drill from turn-level cost and cache summaries into a viewport-scaled Gantt waterfall with TTFT, throughput, and miss-cause attribution, down to raw redacted payloads. `/context` tracks measured window occupancy, category breakdowns, and compaction thresholds live.
 
-### 2. Native, governed extensibility — zero-friction ecosystem migration
-Where other harnesses bolt capabilities onto unverified plugins sharing
-host memory, houyicoder builds extensibility into its governed control
-plane: **Skills** (`SKILL.md`), **Custom Subagents**, **Lifecycle
-Hooks** (`PreToolUse`, `PostToolUse`, `PostToolUseFailure`), **MCP**
-tool servers, and **LSP** language servers all execute behind workspace
-trust, capability grants, and OS sandboxes.
+### 3. Cache-Liveness & Demand-Paged Context
+- **Byte-stable prefix & liveness state:** frozen session headers, deterministic tool schemas, and generation-tracked retention keep prefixes stable across steps and log exact shortfall causes whenever a miss occurs.
+- **Shared-prefix forked compaction:** summarization forks off the warm conversation prefix instead of sending an uncached side prompt, reusing the warm prefix while preserving the active request and recent turns verbatim.
+- **Output shaping & CAS demand paging:** verbose build and test logs enter model context as compact deterministic summaries while every raw byte is stored in a content-addressed block store (CAS) for on-demand byte-range paging via `conversation_search`.
 
-Teams migrate from Claude Code and compatible ecosystems **without
-rewriting existing assets** — houyicoder natively discovers and loads:
-- `.claude/skills/`, `.agents/skills/`, and `.houyicoder/skills/`
-- `.claude/agents/` and `.houyicoder/agents/` subagent definitions
-- `.claude/settings.json` and `.houyicoder/settings.json` lifecycle hooks
-- `CLAUDE.md` and `AGENTS.md` project instructions, `.mcp.json`, and `.lsp.json`
-
-### 3. Enforced SDLC & built-in adversarial review
-Every non-trivial change moves through explicit design contracts,
-isolated child-agent execution (with optional per-agent git worktrees),
-deterministic hook gates, and the compiled-in `deep-review` skill — an
-independent adversarial pass that requires concrete counterexample
-traces and enforces top-tier open-source naming canons before commit.
-
-### 4. Measured token economy, compiler-grade LSP & kernel isolation
-- **Measured context accounting:** `/context` reports session occupancy
-  against the model window, measured from the last provider turn or
-  estimated locally and labeled as estimated, a category-level local token
-  estimate for system instructions, tools, recalled memory, skills, and
-  conversation history, the cache-prefix size and provider-reported hit
-  rate when available, and the compaction summary. Compaction folds the
-  model view only: the raw append-only event log is retained and
-  recoverable.
-- **Compiler-grade code intelligence:** configured LSP servers answer
-  definitions, references, workspace symbols, and call hierarchies with
-  compiler precision instead of blind text search.
-- **Defense-in-depth security:** canonicalized path checks backed by
-  macOS Seatbelt, Linux Landlock, and Windows Job Objects; credentials
-  load from OS Keychain (macOS/Windows) or `apiKeyHelper` so plaintext
-  API keys never touch disk, and repository configs can never supply
-  secret-fetching commands.
-
----
-
-## Architecture
+### 4. Adversarial Review, Compounding Memory & Kernel Security
+- **Built-in `deep-review`:** compiled-in adversarial review workflow requiring a twelve-concern audit, OSS naming verification, and concrete `file:line` counterexample traces before commit.
+- **Three-scope structured memory:** `user`, `project`, and `auto` memories with provenance, recall tracking, and failure distillation — compatible out of the box with `.houyicoder/`, `.claude/`, and `.agents/` skills, `.houyicoder/` and `.claude/` subagents and hooks, and `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, and `.lsp.json`.
+- **Three-OS sandboxing & keychain secrets:** enforced by **macOS Seatbelt**, **Linux Landlock**, and **Windows Job Objects**, with credentials loaded from macOS Keychain, Windows Credential Manager, or `apiKeyHelper` so API keys never need to sit on disk in plaintext.
 
 ```mermaid
 flowchart TB
-    subgraph C["CLIENTS — stateless frontends, attach or detach at any time"]
+    subgraph C["STATELESS CLIENTS — attach, detach, or switch frontends mid-run"]
         direction LR
-        TUI["Terminal TUI"] ~~~ IDE["IDE / Editor (ACP)"] ~~~ PIPE["CI & Future GUI / Web"]
+        TUI["Terminal TUI<br/>diffs · tasks · trajectory"] ~~~ IDE["Editors & IDEs<br/>native ACP"] ~~~ PIPE["Headless CI &<br/>Remote Clients"]
     end
 
-    PROTO["VERSIONED PROTOCOL — typed frames + resume cursor · ACP + ACPX over JSON-RPC"]
+    PROTO["VERSIONED WIRE PROTOCOL — sequenced frames + resume cursors · ACP + ACPX over JSON-RPC"]
 
-    subgraph H["SESSION HOST (HARNESS) — in-process locally today, local or cloud daemon by design"]
+    subgraph H["RUST SESSION HOST — deterministic control plane"]
         direction TB
-        subgraph WF["ENGINEERING WORKFLOW"]
+        subgraph WF["WORKFLOW & ISOLATED FLEET"]
             direction LR
-            SPEC["Design +<br/>acceptance"] ~~~ IMPL["Implement"] ~~~ REV["Adversarial<br/>deep-review"] ~~~ AGT["Child agents<br/>isolated session · git worktree"]
+            SPEC["Spec &<br/>Acceptance"] ~~~ IMPL["Worktree-Isolated<br/>Child Agents"] ~~~ REV["Adversarial<br/>deep-review"]
         end
-        subgraph CP["CONTROL PLANE — deterministic, replayable"]
+        subgraph CP["CONTROL PLANE"]
             direction LR
-            BUD["Token budget"] ~~~ PRM["Permission gate<br/>workspace trust · fail-closed"] ~~~ EXT["Extension gate<br/>skills · hooks · MCP · LSP"]
+            PRM["Two-Tier Permission Gate<br/>AST effect scan · workspace trust"] ~~~ BUD["Cache-Liveness &<br/>Compaction Economy"] ~~~ EXT["Governed Extension Gate<br/>Skills · Hooks · MCP · LSP"]
         end
-        subgraph MP["EXECUTION PLANE — one bounded model step per turn"]
+        subgraph MP["EXECUTION PLANE"]
             direction LR
-            CTX["Context engine<br/>memory · LSP · skills"] ~~~ RUN["Agent core"] ~~~ TLS["Tools + hooks"]
+            CTX["Demand-Paged Context<br/>CAS · Memory · LSP · Skills"] ~~~ RUN["Streaming Agent Core<br/>live steering · task promotion"] ~~~ TLS["Guarded Tool &<br/>Hook Dispatch"]
         end
         subgraph EV["SELF-EVOLUTION"]
             direction LR
-            OBS["Measure every turn"] --> RWD["Reward gate"] --> MEM["Durable lesson"]
+            OBS["Per-Step Telemetry<br/>TTFT · cache ledger · outcomes"] --> RWD["Failure & Waste<br/>Distillation"] --> MEM["Three-Scope<br/>Durable Memory"]
         end
         WF ==> CP
         CP ==> MP
         MP ==> EV
-        EV -.->|"lessons feed the next task"| MP
+        EV -.->|"recalled rules & lessons"| CTX
     end
 
-    LOG["DURABLE STORAGE — append-only SHA-256 hash-chained SessionLog + undo snapshots"]
-    SBX["OS SANDBOX — macOS Seatbelt · Linux Landlock · Windows Job Objects"]
+    LOG["IMMUTABLE STORAGE — SHA-256 hash-chained SessionLog + CAS block store + file undo transactions"]
+    SBX["ISOLATION SUBSTRATE — macOS Seatbelt · Linux Landlock · Windows Job Objects"]
 
-    subgraph W["WORKSPACE, ECOSYSTEM & PROVIDERS"]
+    subgraph W["WORKSPACE & OUT-OF-PROCESS SERVERS"]
         direction LR
-        FS["Repository + worktrees<br/>.houyicoder · .claude · .agents"] ~~~ SRV["MCP & LSP servers"] ~~~ LLM["Model endpoints<br/>any OpenAI-compatible"]
+        FS["Repository & Git Worktrees<br/>.houyicoder · .claude · .agents"] ~~~ SRV["MCP & LSP<br/>Out-of-Process Servers"]
     end
+
+    LLM["MODEL ENDPOINTS — any OpenAI-compatible chat completions API"]
 
     C <==> PROTO
     PROTO <==> H
     H <==> LOG
     H ==> SBX
     SBX ==> W
+    H <==>|"HTTPS, streamed"| LLM
 ```
-
-## Open standards
-
-| Standard | Role | What it gives you |
-|---|---|---|
-| **[ACP](https://agentclientprotocol.com)** | Drive the host | Any ACP-compatible editor, IDE, or pipeline connects to houyicoder as its agent backend |
-| **ACPX** | Stream rich telemetry | Open extension namespace over ACP (such as token-level streaming deltas); stock ACP clients ignore unknown notifications and keep working |
-| **[MCP](https://modelcontextprotocol.io)** | Extend tools | External stdio and HTTP MCP servers register alongside native tools behind the same permission and trust gates |
-| **[LSP](https://microsoft.github.io/language-server-protocol/)** | Understand code | Language servers supply symbol definitions, references, implementations, and call hierarchies |
-| **Skills (`SKILL.md`)** | Package procedures | Portable, on-demand engineering workflows budgeted and measured like all other context |
-
-## Capabilities
-
-| Area | Capability | Mechanism |
-|---|---|---|
-| **Workflow & Multi-Agent** | Isolated delegation | Child agents run in their own session and optional git worktree (`--worktree`), inheriting budgets and permission gates |
-| | Deterministic hooks | `PreToolUse`, `PostToolUse`, and `PostToolUseFailure` command hooks allow, deny, or amend tool calls |
-| | Human-in-the-loop & steering | Per-edit diff approval, scoped directory grants, and live mid-turn steering without aborting the run |
-| **Memory & Evolution** | Three-scope structured memory | User, repository-local, and auto-recalled memories with provenance tracking and promote/demote lifecycle |
-| | Closed-loop self-evolution | Wasted turns and tool failures are distilled into durable repository lessons recalled on matching future tasks |
-| **Observability & Audit** | Hash-chained `SessionLog` | Every event links via SHA-256 `prev_hash`; tampering or truncation is detected on replay |
-| | `/trajectory` & redacted `/export` | Inspect turn → event → payload with latency, cache-hit rate, and cost; export shareable records with secrets redacted |
 
 ---
 
-## Quick start
+## Open Standards
 
-Signed installers for macOS, Linux, and Windows are in preparation for
-the `1.0.0` release. Build from source today:
+houyicoder builds on open specifications rather than proprietary lock-in. MCP, Agent Skills, and AGENTS.md are hosted by the [Agentic AI Foundation (AAIF)](https://aaif.io) under the Linux Foundation.
+
+| Standard | Role | Implementation |
+|---|---|---|
+| **[ACP](https://agentclientprotocol.com)** | Client ↔ Agent protocol | Any ACP-compatible editor, IDE, or automation pipeline drives `houyi` as its agent backend |
+| **ACPX** | Streaming telemetry | Backward-compatible ACP extension notifications for token-level deltas and live tool state |
+| **[MCP](https://modelcontextprotocol.io)** | Tool connectivity | AAIF standard connecting stdio and HTTP MCP servers behind workspace trust and permission gates |
+| **[Agent Skills (`SKILL.md`)](https://agentskills.io)** | Procedural workflows | [AAIF open standard](https://aaif.io/projects/agent-skills) ([spec](https://agentskills.io/specification)) with progressive disclosure — compact metadata at startup, full `SKILL.md` body and `scripts/` or `references/` loaded on demand under token budgets |
+| **[LSP](https://microsoft.github.io/language-server-protocol/)** | Code intelligence | Language servers provide symbol definitions, references, diagnostics, and call hierarchies |
+| **[`AGENTS.md`](https://agents.md)** | Repository instructions | AAIF project-instruction standard loaded alongside `CLAUDE.md` with edits guarded by the permission gate |
+
+---
+
+## Capabilities
+
+| Domain | Capability | Mechanism |
+|---|---|---|
+| **Interactive Control** | Live task & child-agent control | Foreground shell commands and subagents appear live in `/tasks` and `/agents` with `b` to background and `s` to stop |
+| | Mid-turn steering & queueing | Send steering instructions into an active turn or queue follow-ups without dropping the warm KV cache |
+| | Word-diff & scoped approvals | Syntax-highlighted diffs, directory capability grants, and L1 countdown vs L2 confirmation tiers |
+| **Multi-Agent & Safety** | Worktree-isolated delegation | Child agents execute in isolated sessions and optional git worktrees with serialized merges |
+| | File undo transactions | Structured file edits record prepared/committed snapshots for `/sandbox` inspection and restore |
+| **Observability & Audit** | Hash-chained `SessionLog` | Every event links via SHA-256 `prev_hash` so truncation or tampering is detected on load |
+| | `/trajectory` & redacted `/export` | Inspect turns, viewport-scaled waterfalls, and raw payloads, or export transcripts with secrets redacted |
+
+---
+
+## Quick Start
+
+Signed installers for macOS, Linux, and Windows are planned for the `1.0.0` release. Build from source with Rust `1.96` (pinned in [rust-toolchain.toml](rust-toolchain.toml)):
 
 ```bash
-# 1. Build (Rust 1.96, pinned in rust-toolchain.toml)
 git clone https://github.com/YiLabsAI/HouYiCoder.git
 cd HouYiCoder && cargo build --release
 
-# 2. Configure any OpenAI-compatible endpoint
 export OPENAI_API_KEY=sk-...
 export OPENAI_BASE_URL=https://api.example.com/v1
 
-# 3. Run in your project
 ./target/release/houyi --model <model-id>
 ```
 
-Persist configuration in `~/.houyicoder/settings.json`
-(`%USERPROFILE%\.houyicoder\settings.json` on Windows; full reference in
-[docs/configuration.md](docs/configuration.md) and JSON Schema in
-[docs/settings.schema.json](docs/settings.schema.json)):
+Persist configuration in `~/.houyicoder/settings.json` (`%USERPROFILE%\.houyicoder\settings.json` on Windows — see [docs/configuration.md](docs/configuration.md) and [docs/settings.schema.json](docs/settings.schema.json)):
 
 ```json
 {
@@ -211,68 +165,48 @@ Persist configuration in `~/.houyicoder/settings.json`
 }
 ```
 
-Session, detached-host, import, MCP, and LSP commands:
+Common CLI commands:
 
 ```bash
 houyi                                  # start an interactive TUI session
 houyi --continue                       # resume the latest free session in this workspace
-houyi --resume <sid> --fork-session    # branch a new session from an existing session ID
-houyi import --from claude-code <file> # import an external JSONL transcript into sessions/
+houyi --resume <sid> --fork-session    # fork a new session from an existing session ID
+houyi import --from claude-code <file> # import an external JSONL transcript
 houyi --detached                       # start a background session host
-houyi ps                               # list live and stale detached hosts
-houyi attach <session-id>              # attach a TUI to a detached host (add --acp for stdio ACP bridge)
-houyi mcp list                         # list resolved MCP servers across user, project, and env scopes
-houyi mcp doctor                       # verify enabled MCP servers with a live handshake
-houyi lsp doctor                       # verify enabled language servers with a live handshake
-houyi cleanup                          # preview session retention pruning (--apply to execute)
+houyi ps                               # list live and recoverable detached hosts
+houyi attach <session-id>              # attach a TUI to a host (pass --acp for editor stdio bridge)
+houyi mcp doctor                       # handshake-verify enabled MCP servers
+houyi lsp doctor                       # handshake-verify enabled language servers
+houyi cleanup                          # preview session retention pruning (pass --apply to delete)
 ```
 
-Inside the TUI, type `/` to open the command palette: `/context`
-inspects token budgets, `/skills` and `/agents` inspect loaded
-extensions, `/mcp` and `/lsp` manage servers live, `/trajectory` drills
-into turn and event history, and `/status` reports model, sandbox, and
-endpoint state.
+Inside the TUI, press `/` to open `/context`, `/trajectory`, `/tasks`, `/agents`, `/skills`, `/memory`, `/permissions`, `/sandbox`, `/mcp`, `/lsp`, and `/status`.
 
 ---
 
-## Engineering quality gates
+## Engineering Quality Gates
 
-houyicoder is built by houyicoder under machine-checked architectural
-invariants on every commit:
+Every commit in this repository is checked by deterministic structural and behavioral gates:
 
-- **Enforced architecture & naming:** crate dependency whitelist,
-  directory-module topology, file-size and struct-field ratchets,
-  dead-code ratchets, and comment hygiene fail the build on violation.
-- **Rendered buffer & real-PTY suites:** unit tests, cross-layer
-  protocol integration suites, rendered terminal-cell assertions, and
-  real-binary PTY keystroke journeys; cross-path invariants are
-  mutation-verified.
-- **Dual coverage gates:** workspace line-coverage floor plus a strict
-  diff-coverage gate on modified lines.
-- **Three-OS CI & supply-chain checks:** Linux, macOS, and Windows CI
-  matrices plus `cargo deny` license and RUSTSEC advisory audits.
+- **Architecture & naming ratchets:** crate dependency whitelists, directory-module rules, file-size and struct-field ratchets, dead-code ratchets, and plain-English comment lints.
+- **Rendered buffer & PTY suites:** unit tests, wire-protocol integration suites, rendered terminal-cell assertions across `Safe`, `Console`, and `Rich` glyph grades, and real-binary PTY keystroke journeys.
+- **Coverage & cross-OS gates:** workspace line-coverage floor (85%), modified-line diff coverage, Linux/macOS/Windows CI matrices, and `cargo deny` license and RUSTSEC checks.
 
 ```bash
-make check   # commit gate: fmt, clippy (-D warnings), structure rules, unit tests, diff coverage
-make verify  # full gate: adds PTY, OS sandbox, and cross-layer integration suites
+make check       # pre-commit gate: fmt, clippy (-D warnings), structure rules, unit suite, diff coverage
+make check-full  # pre-push gate: adds workspace coverage floor, all-feature lint, and cross-target checks
+make verify      # full gate: adds PTY journeys, native OS sandbox suites, and ACP cross-decode
 ```
 
-## Terminal notes
+## Terminal Notes
 
-**iTerm2 (macOS)**: for mouse-wheel transcript scrolling, open
-Preferences → Profiles → [profile] → Terminal, **uncheck** "Save lines
-to scrollback in alternate screen mode", and **check** "Mouse
-Reporting". Ghostty and other modern terminals work without extra
-configuration. Keyboard scrolling: `PageUp` / `PageDown`, `End` to
-return to the latest output.
+**Glyph detection**: Ghostty, WezTerm, iTerm2, Apple Terminal, and the VS Code terminal select rich Unicode glyphs automatically on macOS and Linux, while Windows Terminal selects console Unicode glyphs on Windows. Unrecognized terminals default to portable ASCII (`Safe`). Override at any time with `HOUYICODER_GLYPHS=rich|console|safe`.
+
+**iTerm2 (macOS)**: for mouse-wheel transcript scrolling, open Preferences → Profiles → [profile] → Terminal, **uncheck** "Save lines to scrollback in alternate screen mode", and **check** "Mouse Reporting". Keyboard scrolling (`PageUp`, `PageDown`, `Home`, `End`) works everywhere.
 
 ## Contributing
 
-Start with [CONTRIBUTING.md](CONTRIBUTING.md); engineering, testing,
-naming, and commit standards live in [AGENTS.md](AGENTS.md). Open an
-[issue](https://github.com/YiLabsAI/HouYiCoder/issues) for bug reports
-or a [discussion](https://github.com/YiLabsAI/HouYiCoder/discussions)
-for architecture and roadmap discussions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for architecture rules, naming canons, testing standards, and commit conventions. Open an [issue](https://github.com/YiLabsAI/HouYiCoder/issues) for bugs or a [discussion](https://github.com/YiLabsAI/HouYiCoder/discussions) for design proposals.
 
 ## License
 
