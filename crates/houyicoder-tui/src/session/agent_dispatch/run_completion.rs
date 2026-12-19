@@ -104,6 +104,14 @@ impl super::App {
         if !was_final {
             self.ui.input.queue.demote_to_parked();
         }
+        // The final usage is visible on the host now; drop the poll timestamp
+        // so the next tick fetches a fresh snapshot instead of waiting out the
+        // remaining interval.
+        self.sessions
+            .current
+            .capabilities
+            .status
+            .expire_poll_timer();
     }
 }
 

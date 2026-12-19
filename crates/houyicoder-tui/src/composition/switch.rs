@@ -275,19 +275,19 @@ impl App {
 
         // Ask for a status reply after the replay and keep the replay flag
         // set until that reply lands, so restored frames stay cold.
-        let status_sent = self
-            .sessions
-            .current
-            .connection
-            .as_ref()
-            .is_some_and(|conn| {
-                conn.next_request_id().ok().is_some_and(|req_id| {
-                    conn.enqueue(ClientCommand::StatusQuery { req_id }).is_ok()
-                })
-            });
-        if status_sent {
+        let status_sent = self.sessions.current.connection.as_ref().and_then(|conn| {
+            let req_id = conn.next_request_id().ok()?;
+            conn.enqueue(ClientCommand::StatusQuery { req_id })
+                .ok()
+                .map(|_| req_id)
+        });
+        if let Some(req_id) = status_sent {
             self.sessions.current.todos.set_replaying_history(true);
-            self.sessions.current.capabilities.status.mark_poll_sent();
+            self.sessions
+                .current
+                .capabilities
+                .status
+                .mark_poll_sent(req_id);
         }
         self.bump_transcript_version();
         parked.park_session(leaving, leaving_view);

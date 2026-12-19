@@ -24,6 +24,7 @@ use crate::composition::ResumeBuilderRef;
 use crate::input::terminal_events::EventReader;
 use crate::keys::filter::KeyFilter;
 use crate::selection::region::edge_scroll_if_at_edge;
+use crate::session::ConnectionStatus;
 use crate::state::{App, Pane};
 use crate::terminal_guard::set_terminal_progress;
 use crate::termination::TerminationWatch;
@@ -367,12 +368,11 @@ fn wait_timeout(
     {
         within(FLEET_CLOCK_INTERVAL);
     }
-    if !app.agent_busy()
+    if matches!(app.connection_status(), ConnectionStatus::Ready)
         && !app.reverse_request_in_flight()
-        && app.sessions.current.connection.is_some()
     {
-        // The status bar refreshes from a periodic query, so an otherwise
-        // idle session still wakes once per poll interval.
+        // The status bar refreshes from a periodic query, so a live session
+        // still wakes once per poll interval while a turn runs.
         within(app.sessions.current.capabilities.status.poll_remaining());
     }
     if dragging(app) {

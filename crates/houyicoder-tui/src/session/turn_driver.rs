@@ -15,7 +15,7 @@ use crate::agent_message::{ClientCommand, ServerEvent, SessionMessage};
 use crate::input::queue::InputItem;
 use crate::records::TranscriptLine;
 use crate::scroll::RowRelease;
-use crate::session::PollOutcome;
+use crate::session::{ConnectionStatus, PollOutcome};
 use crate::state::App;
 use crate::state::enums::LiveBlock;
 use crate::transcript::SequencedFrame;
@@ -278,19 +278,25 @@ impl App {
             }
         }
         self.flush_pending_rebuild();
-        // Refresh status while idle. Active runs and reverse requests retain
-        // exclusive ownership of response frames.
+        // Refresh status in every live turn state: the host answers
+        // StatusQuery concurrently while a run is active, so the gauge tracks
+        // occupancy instead of freezing at the last idle snapshot. A reverse
+        // request still keeps response-frame ownership to itself.
         let poll_due = self.sessions.current.capabilities.status.poll_due();
-        if !self.agent_busy() && !self.reverse_request_in_flight() && poll_due {
-            self.sessions.current.capabilities.status.mark_poll_sent();
+        if matches!(self.connection_status(), ConnectionStatus::Ready)
+            && !self.reverse_request_in_flight()
+            && poll_due
+        {
             // A request-id search that finds none is reported once the
             // connection borrow ends, so the report and the sends cannot
             // interleave.
             let mut request_ids_exhausted = false;
+            let mut status_poll_sent = None;
             if let Some(s) = self.sessions.current.connection.as_ref() {
                 match s.next_request_id() {
                     Ok(req_id) => {
                         if s.enqueue(ClientCommand::StatusQuery { req_id }).is_ok() {
+                            status_poll_sent = Some(req_id);
                             // Seed the mode cache once so the status label renders at
                             // startup. A refused enqueue stays quiet: the
                             // ConnectionLost event announces the loss.
@@ -322,6 +328,13 @@ impl App {
                     }
                     Err(_) => request_ids_exhausted = true,
                 }
+            }
+            if let Some(req_id) = status_poll_sent {
+                self.sessions
+                    .current
+                    .capabilities
+                    .status
+                    .mark_poll_sent(req_id);
             }
             if request_ids_exhausted {
                 self.note_request_id_exhausted();

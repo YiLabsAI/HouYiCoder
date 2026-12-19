@@ -36,6 +36,11 @@ impl App {
         if !first {
             return false;
         }
+        self.sessions
+            .current
+            .capabilities
+            .status
+            .clear_in_flight_poll();
         // Distinguish not sent (never attempted) from unknown (a flush may
         // have partially delivered); the run line tells the user which.
         let run_req = self.active_run_req_id();

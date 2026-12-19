@@ -97,10 +97,10 @@ fn auto_approve_delay_secs() -> u64 {
 }
 
 /// The session's status caches and poll bookkeeping as the wire reports them:
-/// the last context breakdown, the latest status snapshot, the stamp of the
-/// last periodic status poll, and whether a command-initiated status request
-/// is in flight. All of it is wire-refreshed cache or poll bookkeeping; the
-/// server owns the truth.
+/// the last context breakdown, the latest status snapshot, the send time of
+/// the last periodic status poll, the poll awaiting its reply, and whether a
+/// command-initiated status request is in flight. All of it is wire-refreshed
+/// cache or poll bookkeeping; the server owns the truth.
 #[derive(Debug, Default)]
 pub(crate) struct StatusCapability {
     /// The /context cache: the last breakdown, rendered immediately on a
@@ -112,6 +112,10 @@ pub(crate) struct StatusCapability {
     /// When the last periodic StatusQuery was sent. Re-fires on the poll
     /// interval so the status bar and the sandbox pane stay recent.
     pub(crate) last_status_poll: Option<Instant>,
+    /// The periodic StatusQuery waiting for its reply. While this is set a
+    /// slow connection cannot queue a second poll; the reply, an error, or a
+    /// lost connection clears it.
+    pub(crate) in_flight_poll: Option<RequestId>,
     /// Set when a /status command enqueues its query and cleared when the
     /// reply's snapshot is recorded. No production reader is connected yet:
     /// the path that would render the full status block as a transcript line
@@ -135,26 +139,35 @@ impl StatusCapability {
     }
 
     /// Whether the poll interval has elapsed since the last periodic poll, or
-    /// no poll has run yet.
+    /// no poll has run yet, and no earlier poll is still awaiting its reply.
     pub(crate) fn poll_due(&self) -> bool {
-        self.last_status_poll
-            .map(|t| t.elapsed() >= Self::POLL_INTERVAL)
-            .unwrap_or(true)
+        self.in_flight_poll.is_none()
+            && self
+                .last_status_poll
+                .map(|t| t.elapsed() >= Self::POLL_INTERVAL)
+                .unwrap_or(true)
     }
 
     /// How long until the next periodic poll is due, zero when it is due now.
     /// The run loop uses this to sleep exactly to the poll instead of waking
-    /// early and finding nothing to send.
+    /// early and finding nothing to send. A poll awaiting its reply holds the
+    /// loop on the poll interval so it cannot spin on a zero timeout.
     pub(crate) fn poll_remaining(&self) -> Duration {
+        if self.in_flight_poll.is_some() {
+            return Self::POLL_INTERVAL;
+        }
         self.last_status_poll
             .map(|t| Self::POLL_INTERVAL.saturating_sub(t.elapsed()))
             .unwrap_or_default()
     }
 
-    /// Absorb a status reply: cache the snapshot and clear the pending-command
-    /// flag together, so a command poll cannot stay pending past its reply.
-    pub(crate) fn record_snapshot(&mut self, snapshot: StatusSnapshot) {
+    /// Absorb a status reply: cache the snapshot, clear the pending-command
+    /// flag, and release the in-flight poll only when this reply answers it.
+    pub(crate) fn record_snapshot(&mut self, req_id: RequestId, snapshot: StatusSnapshot) {
         self.pending_status_command = false;
+        if self.in_flight_poll == Some(req_id) {
+            self.in_flight_poll = None;
+        }
         self.status_cache = Some(snapshot);
     }
 
@@ -166,9 +179,35 @@ impl StatusCapability {
         self.pending_status_command = true;
     }
 
-    /// Stamp the last periodic poll, throttling the next one by the interval.
-    pub(crate) fn mark_poll_sent(&mut self) {
+    /// Record the send time of the last periodic poll and its request id,
+    /// throttling the next poll by the interval and holding it back until
+    /// this one replies.
+    pub(crate) fn mark_poll_sent(&mut self, req_id: RequestId) {
         self.last_status_poll = Some(Instant::now());
+        self.in_flight_poll = Some(req_id);
+    }
+
+    /// Clear the poll timestamp so the next turn completion refreshes the
+    /// status immediately instead of waiting out the remaining interval.
+    pub(crate) fn expire_poll_timer(&mut self) {
+        self.last_status_poll = None;
+    }
+
+    /// Clear the in-flight poll when its request reports an error, returning
+    /// whether the request was the poll. A background poll failure stays quiet.
+    pub(crate) fn fail_poll(&mut self, req_id: RequestId) -> bool {
+        if self.in_flight_poll == Some(req_id) {
+            self.in_flight_poll = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clear the in-flight poll when the connection dies; no reply can arrive
+    /// for it.
+    pub(crate) fn clear_in_flight_poll(&mut self) {
+        self.in_flight_poll = None;
     }
 }
 

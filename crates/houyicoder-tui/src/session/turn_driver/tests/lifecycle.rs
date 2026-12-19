@@ -10,6 +10,7 @@ use crate::composition;
 use crate::keys::handle_working;
 use crate::pending_prompt::PendingPrompt;
 use crate::records::{Approval, TranscriptLine};
+use crate::session::ConnectionStatus;
 use crate::state::Screen;
 use crate::test_harness::{connect_session, dump_buffer, render_buffer, render_text};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -27,6 +28,7 @@ use houyicoder_protocol::llm::ModelCapabilities;
 use houyicoder_protocol::llm::Usage;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, ProviderError};
 use houyicoder_provider::FakeProvider;
+use std::sync::mpsc;
 use std::time::Duration;
 
 /// Pump the event loop until the predicate holds, or the budget runs out.
@@ -396,6 +398,139 @@ fn test_status_snapshot_accumulates_live() {
         .iter()
         .any(|l| matches!(l, TranscriptLine::ContextGrid(_)));
     assert!(has_grid, "/context should push an inline ContextGrid line");
+}
+
+/// A long first turn keeps the agent busy; the status gauge must still
+/// receive a snapshot while the turn is running, not after it finishes.
+#[test]
+fn test_busy_turn_refreshes_status() {
+    let p = Arc::new(HangingProvider::new(vec![LlmEvent::TextDelta {
+        id: "t1".into(),
+        text: "working".into(),
+    }]));
+    let mut app = app_with_provider(p, ToolRegistry::new());
+    app.ui.navigation.screen = Screen::Working;
+    assert!(app.spawn_run("long task".into()), "the run starts");
+    let refreshed = pump_until(&mut app, 400, |a| {
+        a.agent_busy()
+            && a.sessions
+                .current
+                .capabilities
+                .status
+                .status_cache
+                .as_ref()
+                .and_then(|s| s.context_used_tokens)
+                .is_some_and(|used| used > 0)
+    });
+    assert!(
+        refreshed,
+        "a status snapshot with a nonzero context gauge must arrive while the turn runs"
+    );
+    assert!(app.agent_busy(), "the turn is still running");
+    let screen = render_text(&app, 120, 30);
+    assert!(
+        screen.contains("context used"),
+        "the status bar shows the gauge while busy:\n{screen}"
+    );
+}
+
+/// A failed background status poll releases its slot quietly; the next poll
+/// after the interval retries instead of printing an error.
+#[test]
+fn test_poll_error_stays_quiet() {
+    let p = Arc::new(FakeProvider::new(vec![]));
+    let mut app = app_with_provider(p, ToolRegistry::new());
+    let before = app.sessions.current.transcript.len();
+    let req_id = RequestId(77);
+    app.sessions
+        .current
+        .capabilities
+        .status
+        .mark_poll_sent(req_id);
+    app.handle_agent_message(SessionMessage::Response {
+        request: req_id,
+        response: ServerResponse::Error {
+            message: "status unavailable".into(),
+        },
+    });
+    assert!(
+        app.sessions
+            .current
+            .capabilities
+            .status
+            .in_flight_poll
+            .is_none(),
+        "a poll error releases the poll slot"
+    );
+    assert_eq!(
+        app.sessions.current.transcript.len(),
+        before,
+        "a failed background poll writes no transcript line"
+    );
+}
+
+/// A lost connection clears a poll awaiting its reply and stays quiet on
+/// repeated polls.
+#[test]
+fn test_lost_connection_stays_quiet() {
+    let (_tx, rx) = mpsc::channel();
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    app.sessions.current.connection = Some(SessionConnection::from_receiver(rx));
+    let req_id = RequestId(88);
+    app.sessions
+        .current
+        .capabilities
+        .status
+        .mark_poll_sent(req_id);
+    assert!(
+        app.sessions
+            .current
+            .capabilities
+            .status
+            .in_flight_poll
+            .is_some(),
+        "the poll starts awaiting its reply"
+    );
+    app.handle_agent_message(SessionMessage::Connection(ConnectionEvent::Lost {
+        cause: "transport closed".into(),
+        not_sent: vec![],
+    }));
+    assert!(
+        app.sessions
+            .current
+            .capabilities
+            .status
+            .in_flight_poll
+            .is_none(),
+        "losing the connection clears the poll awaiting a reply"
+    );
+    assert!(matches!(app.connection_status(), ConnectionStatus::Lost(_)));
+    let before = app.sessions.current.transcript.len();
+    for _ in 0..3 {
+        assert!(
+            !app.poll_agent(),
+            "a lost connection does not mark state dirty"
+        );
+    }
+    assert_eq!(app.sessions.current.transcript.len(), before);
+}
+
+/// A completed turn drops the poll timestamp so the next tick fetches the
+/// final usage instead of waiting out the interval.
+#[test]
+fn test_completion_expires_poll() {
+    let p = Arc::new(FakeProvider::new(vec![]));
+    let mut app = app_with_provider(p, ToolRegistry::new());
+    let status = &mut app.sessions.current.capabilities.status;
+    status.mark_poll_sent(RequestId(9));
+    status.clear_in_flight_poll();
+    assert!(!status.poll_due(), "the recent poll interval throttles");
+    app.handle_run_completion(Err("done".into()));
+    assert!(
+        app.sessions.current.capabilities.status.poll_due(),
+        "a turn completion drops the poll timestamp for an immediate refresh"
+    );
 }
 
 /// A provider that streams the scripted events then hangs forever (pending

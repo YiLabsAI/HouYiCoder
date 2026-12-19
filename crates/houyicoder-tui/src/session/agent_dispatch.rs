@@ -315,7 +315,7 @@ impl App {
             ServerResponse::Ack => {
                 self.sessions.current.shell.complete(request);
             }
-            ServerResponse::Status { snapshot } => self.apply_status_snapshot(*snapshot),
+            ServerResponse::Status { snapshot } => self.apply_status_snapshot(request, *snapshot),
             ServerResponse::Trajectory { entries, redundant } => {
                 self.system_line(render_trajectory_wire(&entries, &redundant));
             }
@@ -420,13 +420,13 @@ impl App {
     /// Cache the snapshot for the status bar and status pane. Rename's reply
     /// rides this variant, so a racing status request is swallowed. Sync the
     /// terminal tab title on change only, not on every status update.
-    fn apply_status_snapshot(&mut self, snapshot: StatusSnapshot) {
+    fn apply_status_snapshot(&mut self, request: RequestId, snapshot: StatusSnapshot) {
         if let Some(label) = snapshot.sandbox.as_deref() {
             self.sessions.current.sandbox = label.to_string();
         }
         let status = &mut self.sessions.current.capabilities.status;
         sync_terminal_title(&snapshot, &mut self.ui.last_title);
-        status.record_snapshot(snapshot);
+        status.record_snapshot(request, snapshot);
         self.sessions.current.todos.set_replaying_history(false);
     }
 
@@ -434,6 +434,11 @@ impl App {
     /// resolves its Done; a memory pane mutation's error keeps the action
     /// context; anything else becomes a plain system line.
     fn apply_response_error(&mut self, request: RequestId, message: String) {
+        if self.sessions.current.capabilities.status.fail_poll(request) {
+            // A background status poll that failed is retried after the
+            // interval; it does not print an error into the transcript.
+            return;
+        }
         if self
             .sessions
             .current

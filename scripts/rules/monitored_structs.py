@@ -77,8 +77,8 @@ ACTIVE_OWNERS = {
         "fields": 8,
     },
     "crates/houyicoder-tui/src/session/capabilities.rs:StatusCapability": {
-        # The status caches and poll bookkeeping the status paths read.
-        "fields": 4,
+        # The status caches and poll bookkeeping the status paths read. Grew by one for the periodic StatusQuery awaiting its reply, the single-flight mark that keeps a slow link from queuing duplicate polls.
+        "fields": 5,
     },
     "crates/houyicoder-tui/src/session/capabilities.rs:SessionCapabilities": {
         # The static composition of a session's named capabilities; the connection, run, and transcript sit beside it, not inside it. The tasks capability joins the static set because background tasks outlive a turn and every frontend view that reports them reads the same snapshot cache.
