@@ -644,8 +644,9 @@ impl Region for StatusRegion<'_> {
 /// in the range is painted, including diff section gaps, so the
 /// highlight stays one continuous block; the rows that carry no copyable text
 /// are filtered when the selection is extracted, not here. Endpoint columns
-/// stay tied to their own rows. Applied after the view draw, before the
-/// buffer flushes.
+/// stay tied to their own rows, and an empty row paints one column rather
+/// than the blank width. Applied after the view draw, before the buffer
+/// flushes.
 pub(crate) fn paint_overlay(
     buf: &mut Buffer,
     rect: Rect,

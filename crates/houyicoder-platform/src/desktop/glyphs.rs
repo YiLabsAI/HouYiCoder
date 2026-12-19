@@ -12,6 +12,8 @@
 use std::env::var;
 use std::sync::OnceLock;
 
+use super::terminal::env::TerminalEnv;
+
 /// Plain ASCII spinner frames for unknown terminals and legacy consoles.
 pub const SAFE_SPINNER_FRAMES: &[&str] = &["|", "/", "-", "\\"];
 
@@ -395,39 +397,8 @@ pub enum HostFonts {
     SystemSymbols,
 }
 
-fn is_known_terminal(
-    program: Option<&str>,
-    wt_session: Option<&str>,
-    wezterm: Option<&str>,
-    ghostty: Option<&str>,
-) -> bool {
-    fn non_empty(value: Option<&str>) -> Option<&str> {
-        value.filter(|value| !value.is_empty())
-    }
-    let (program, wt_session, wezterm, ghostty) = (
-        non_empty(program),
-        non_empty(wt_session),
-        non_empty(wezterm),
-        non_empty(ghostty),
-    );
-    matches!(
-        program,
-        Some("ghostty" | "WezTerm" | "iTerm.app" | "Apple_Terminal" | "vscode")
-    ) || wt_session.is_some()
-        || wezterm.is_some()
-        || ghostty.is_some()
-}
-
-/// The grade the running terminal should draw static markers with, decided
-/// from the identifiers the terminal carries and the fonts the host resolves
-/// to. Pure over its inputs so the decision is testable without the process
-/// environment.
-#[must_use]
-pub fn resolve_glyph_set(
-    program: Option<&str>,
-    wt_session: Option<&str>,
-    wezterm: Option<&str>,
-    ghostty: Option<&str>,
+fn resolve_glyph_set_from(
+    env: &TerminalEnv,
     preference: GlyphPreference,
     fonts: HostFonts,
 ) -> GlyphSet {
@@ -437,13 +408,32 @@ pub fn resolve_glyph_set(
         GlyphPreference::Rich => return GlyphSet::Rich,
         GlyphPreference::Auto => {}
     }
-    if !is_known_terminal(program, wt_session, wezterm, ghostty) {
+    if !env.known_modern_terminal() {
         GlyphSet::Safe
     } else if fonts == HostFonts::Windows {
         GlyphSet::Console
     } else {
         GlyphSet::Rich
     }
+}
+
+/// The grade the running terminal should draw static markers with, decided
+/// from the identifiers the terminal carries and the fonts the host resolves
+/// to. Pure over its inputs so the decision is testable without the process
+/// environment. Process detection reads the full marker set, including the
+/// window-id and term variables; this entry point stays pure over the four
+/// program identifiers a caller supplies.
+#[must_use]
+pub fn resolve_glyph_set(
+    program: Option<&str>,
+    wt_session: Option<&str>,
+    wezterm: Option<&str>,
+    ghostty: Option<&str>,
+    preference: GlyphPreference,
+    fonts: HostFonts,
+) -> GlyphSet {
+    let env = TerminalEnv::from_parts(program, wt_session, wezterm, ghostty, None, None, None);
+    resolve_glyph_set_from(&env, preference, fonts)
 }
 
 /// Resolve the spinner frame slice for the given terminal and host fonts.
@@ -468,11 +458,9 @@ pub fn resolve_spinner_frames(
 pub fn detect_glyph_set() -> GlyphSet {
     static SET: OnceLock<GlyphSet> = OnceLock::new();
     *SET.get_or_init(|| {
-        resolve_glyph_set(
-            env_var("TERM_PROGRAM").as_deref(),
-            env_var("WT_SESSION").as_deref(),
-            env_var("WezTerm").as_deref(),
-            env_var("GHOSTTY_RESOURCES_DIR").as_deref(),
+        let env = TerminalEnv::from_process();
+        resolve_glyph_set_from(
+            &env,
             preference_from(env_var("HOUYICODER_GLYPHS").as_deref()),
             host_fonts(),
         )

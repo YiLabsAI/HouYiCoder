@@ -16,6 +16,7 @@ use crate::windows::terminal::{
     watch_close_event,
 };
 
+use self::env::TerminalEnv;
 use self::vt::VtEvent;
 
 /// The begin marker of a synchronized output frame.
@@ -47,14 +48,11 @@ impl TerminalCaps {
     pub fn detect() -> Self {
         static CAPS: OnceLock<TerminalCaps> = OnceLock::new();
         *CAPS.get_or_init(|| {
-            caps_for(
-                env_str("TERM_PROGRAM"),
-                env_str("TMUX").filter(|value| !value.is_empty()),
-                env_str("WT_SESSION"),
-                env_str("WezTerm"),
-                env_str("GHOSTTY_RESOURCES_DIR"),
-                env_str("VSCODE_INJECTION").is_some() || env_str("VSCODE_GIT_IPC_HANDLE").is_some(),
-            )
+            let env = TerminalEnv::from_process();
+            let multiplexer = env_str("TMUX").is_some_and(|value| !value.is_empty());
+            let vscode_embedded =
+                env_str("VSCODE_INJECTION").is_some() || env_str("VSCODE_GIT_IPC_HANDLE").is_some();
+            caps_for(&env, multiplexer, vscode_embedded)
         })
     }
 }
@@ -67,26 +65,21 @@ fn env_str(name: &str) -> Option<String> {
 /// The synchronized-output decision over the identifying variables a process
 /// carries. Separated from the environment read so every branch is testable
 /// without the process environment polluting the result.
-fn sync_output_for(
-    program: Option<String>,
-    multiplexer: Option<String>,
-    wt_session: Option<String>,
-    wezterm: Option<String>,
-    ghostty: Option<String>,
-    vscode_embedded: bool,
-) -> bool {
-    if multiplexer.is_some() {
+fn supports_sync_output(env: &TerminalEnv, multiplexer: bool, vscode_embedded: bool) -> bool {
+    if multiplexer {
         return false;
     }
     // The terminals that accept the synchronized-frame protocol, by the
     // direct variable each one sets.
-    let sync_terminals = [wt_session, wezterm, ghostty]
-        .into_iter()
-        .any(|v| v.is_some_and(|value| !value.is_empty()));
-    if sync_terminals || vscode_embedded {
+    if env.wt_session.is_some()
+        || env.wezterm.is_some()
+        || env.ghostty.is_some()
+        || env.has_window_marker()
+        || vscode_embedded
+    {
         return true;
     }
-    let Some(program) = program else {
+    let Some(program) = env.term_program.as_deref() else {
         return false;
     };
     const KNOWN: [&str; 14] = [
@@ -105,9 +98,7 @@ fn sync_output_for(
         "rio",
         "WarpTerminal",
     ];
-    KNOWN
-        .into_iter()
-        .any(|name| program.eq_ignore_ascii_case(name))
+    KNOWN.iter().any(|name| program.eq_ignore_ascii_case(name))
 }
 
 /// The progress-indicator decision over the identifying variables a process
@@ -115,46 +106,27 @@ fn sync_output_for(
 /// not every terminal implements, so it is gated on the terminals that
 /// do, not on the sync-frame set: Windows Terminal owns its own progress
 /// surface and does not need the indicator written through the stream.
-fn progress_indicator_for(
-    program: Option<String>,
-    wezterm: Option<String>,
-    ghostty: Option<String>,
-) -> bool {
-    let sync_terminals = [wezterm, ghostty]
-        .into_iter()
-        .any(|v| v.is_some_and(|value| !value.is_empty()));
-    if sync_terminals {
+fn supports_progress_indicator(env: &TerminalEnv) -> bool {
+    if env.wezterm.is_some() || env.ghostty.is_some() {
         return true;
     }
-    let Some(program) = program else {
+    let Some(program) = env.term_program.as_deref() else {
         return false;
     };
     const KNOWN: [&str; 2] = ["iTerm.app", "ghostty"];
-    KNOWN
-        .into_iter()
-        .any(|name| program.eq_ignore_ascii_case(name))
+    KNOWN.iter().any(|name| program.eq_ignore_ascii_case(name))
 }
 
 /// The capabilities the test environment reports for the process. Separated
 /// from detect() so the progress indicator can be asserted independently.
 pub(crate) fn caps_for(
-    program: Option<String>,
-    multiplexer: Option<String>,
-    wt_session: Option<String>,
-    wezterm: Option<String>,
-    ghostty: Option<String>,
+    env: &TerminalEnv,
+    multiplexer: bool,
     vscode_embedded: bool,
 ) -> TerminalCaps {
     TerminalCaps {
-        sync_output: sync_output_for(
-            program.clone(),
-            multiplexer,
-            wt_session,
-            wezterm.clone(),
-            ghostty.clone(),
-            vscode_embedded,
-        ),
-        progress_indicator: progress_indicator_for(program, wezterm, ghostty),
+        sync_output: supports_sync_output(env, multiplexer, vscode_embedded),
+        progress_indicator: supports_progress_indicator(env),
     }
 }
 
@@ -408,4 +380,5 @@ fn pipe_terminal_environment() -> bool {
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod env;
 pub mod vt;

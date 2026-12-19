@@ -83,8 +83,13 @@ fn substring_by_display(s: &str, c0: usize, c1: usize) -> String {
 /// A wide glyph occupies two columns, so a range whose edge falls inside one
 /// names columns no glyph owns: the extractor takes the whole glyph while a
 /// cell-by-cell paint covers only the half the range named. Both sides call
-/// this first, so the highlight and the clipboard cover the same glyphs.
+/// this first, so the highlight and the clipboard cover the same glyphs. An
+/// empty row has no glyph to widen to; a range over it covers the leftmost
+/// single column, the cell that stands for the line break.
 pub(crate) fn snap_to_glyphs(row: &str, c0: usize, c1: usize) -> (usize, usize) {
+    if row.is_empty() {
+        return (0, 1);
+    }
     let mut w = 0usize;
     let mut first: Option<usize> = None;
     let mut last = c1;

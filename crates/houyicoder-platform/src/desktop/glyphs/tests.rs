@@ -6,9 +6,10 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{
     CONSOLE_SPINNER_FRAMES, GlyphPreference, GlyphSet, HostFonts, RICH_SPINNER_FRAMES,
-    SAFE_SPINNER_FRAMES, preference_from, resolve_glyph_set, resolve_mode_marks,
-    resolve_spinner_frames,
+    SAFE_SPINNER_FRAMES, preference_from, resolve_glyph_set, resolve_glyph_set_from,
+    resolve_mode_marks, resolve_spinner_frames,
 };
+use crate::desktop::terminal::env::TerminalEnv;
 
 /// The arrow key labels stay ASCII in the safe grade and use the arrow
 /// glyphs in the symbol grades, two key glyphs beside each other.
@@ -307,6 +308,46 @@ fn test_known_terminal_rich() {
     assert_eq!(case(None, Some("session"), None, None), GlyphSet::Rich);
     assert_eq!(case(None, None, Some("1"), None), GlyphSet::Rich);
     assert_eq!(case(Some("ghostty"), None, None, None), GlyphSet::Rich);
+    assert_eq!(case(Some("kitty"), None, None, None), GlyphSet::Rich);
+    assert_eq!(case(Some("Alacritty"), None, None, None), GlyphSet::Rich);
+}
+
+/// A Kitty or Alacritty terminal is recognized from its window id or term
+/// name when the program variable is absent, and empty markers count as none.
+/// The new markers also follow the preference and host-font rules.
+#[test]
+fn test_terminal_markers_detected() {
+    let rich = |kitty, alacritty, term| {
+        let env = TerminalEnv::from_parts(None, None, None, None, kitty, alacritty, term);
+        resolve_glyph_set_from(&env, GlyphPreference::Auto, HostFonts::SystemSymbols)
+    };
+    assert_eq!(rich(Some("1"), None, None), GlyphSet::Rich, "kitty window");
+    assert_eq!(rich(None, Some("1"), None), GlyphSet::Rich, "alacritty id");
+    assert_eq!(
+        rich(None, None, Some("xterm-kitty")),
+        GlyphSet::Rich,
+        "kitty term"
+    );
+    assert_eq!(
+        rich(None, None, Some("alacritty")),
+        GlyphSet::Rich,
+        "alacritty term"
+    );
+    assert_eq!(
+        rich(Some(""), Some(""), None),
+        GlyphSet::Safe,
+        "empty markers"
+    );
+    assert_eq!(rich(None, None, Some("xterm-256color")), GlyphSet::Safe);
+    let kitty = TerminalEnv::from_parts(None, None, None, None, Some("1"), None, None);
+    assert_eq!(
+        resolve_glyph_set_from(&kitty, GlyphPreference::Safe, HostFonts::SystemSymbols),
+        GlyphSet::Safe
+    );
+    assert_eq!(
+        resolve_glyph_set_from(&kitty, GlyphPreference::Auto, HostFonts::Windows),
+        GlyphSet::Console
+    );
 }
 
 /// An unknown terminal program answers Safe, which is the set that cannot

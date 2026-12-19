@@ -14,7 +14,7 @@ use crate::records::{ToolOutcome, TranscriptLine};
 use crate::selection::region::{
     RegionIntent, clear_stale_click, edge_scroll_if_at_edge, paint_overlay,
 };
-use crate::selection::{CopyReceipt, CopyReport, RowRole, Selection, snap_to_glyphs};
+use crate::selection::{CopyReceipt, CopyReport, RowRole, Selection, extract_text, snap_to_glyphs};
 use crate::state::App;
 use crate::test_harness::{render_text, working_app};
 
@@ -28,9 +28,10 @@ fn sel_with(anchor: (u16, usize), focus: (u16, usize)) -> Selection {
     }
 }
 
-/// A drag that crosses a non-content row and diff section gap keeps one continuous
-/// highlight because those rows carry no copyable text but are still painted.
-/// Copying them out is the extraction step job, not the paint step job.
+/// A drag that crosses a non-content row and diff section gap keeps one
+/// continuous highlight across rows that carry text, because those rows are
+/// still painted; copying them out is the extraction step job, not the paint
+/// step job. A blank row in the middle paints one column for the line break.
 #[test]
 fn test_overlay_covers_diff() {
     let rect = Rect::new(0, 0, 10, 4);
@@ -43,14 +44,39 @@ fn test_overlay_covers_diff() {
     ];
     let sel = sel_with((0, 0), (3, 3));
     paint_overlay(&mut buf, rect, &rows, &sel, 0);
-    for y in 0..4 {
+    let sel_bg = Color::Indexed(24);
+    for y in [0, 2, 3] {
         let cell = buf.cell(Position::new(1, y)).expect("cell in range");
-        assert_eq!(
-            cell.bg,
-            Color::Indexed(24),
-            "row {y} is painted as part of the block"
-        );
+        assert_eq!(cell.bg, sel_bg, "row {y} is painted as part of the block");
     }
+    let blank = buf.cell(Position::new(0, 1)).expect("first cell of blank");
+    assert_eq!(blank.bg, sel_bg, "a blank row keeps its leftmost column");
+    let past = buf.cell(Position::new(1, 1)).expect("second cell of blank");
+    assert_ne!(past.bg, sel_bg, "a blank row is not filled across");
+}
+
+/// A multi-line drag over a blank content row paints only one left column on
+/// that row; the copied text still spells the blank line between the two
+/// rows.
+#[test]
+fn test_overlay_empty_row_cap() {
+    let rect = Rect::new(0, 0, 10, 3);
+    let mut buf = Buffer::empty(rect);
+    let rows = vec![
+        (RowRole::Plain, "top".to_string()),
+        (RowRole::Plain, String::new()),
+        (RowRole::Plain, "bot".to_string()),
+    ];
+    let sel = sel_with((0, 0), (2, 2));
+    paint_overlay(&mut buf, rect, &rows, &sel, 0);
+    let sel_bg = Color::Indexed(24);
+    assert_eq!(buf.cell(Position::new(0, 1)).expect("cell").bg, sel_bg);
+    for x in 1..10 {
+        let cell = buf.cell(Position::new(x, 1)).expect("cell");
+        assert_ne!(cell.bg, sel_bg, "column {x} of the blank row stays clear");
+    }
+    let copied = extract_text(&rows, rect, &sel);
+    assert_eq!(copied, "top\n\nbot");
 }
 
 /// The paint widens a range edge that falls inside a wide glyph, so the
@@ -91,7 +117,8 @@ fn test_glyph_widen_in_bounds() {
     // Empty row, range past the row, empty range, and a right-straddling wide
     // glyph: the last one is the case the step exists for.
     let cases = [
-        ("", 0usize, 5usize, (0usize, 5usize)),
+        ("", 0usize, 5usize, (0usize, 1usize)),
+        ("", 5, 9, (0, 1)),
         ("abc", 10, 20, (10, 20)),
         ("\u{4e00}\u{4e8c}", 0, 0, (0, 0)),
         // Columns 0 is "a"; the wide glyph spans 1..3, so a range ending at

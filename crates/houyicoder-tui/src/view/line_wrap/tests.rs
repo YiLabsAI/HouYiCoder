@@ -429,3 +429,27 @@ fn test_truncate_spans_widths() {
         "narrow cut fits width: {narrow_text}"
     );
 }
+
+/// A tab advances to the next four-column stop measured in display columns,
+/// so a tab after a wide glyph lands on the same stop the terminal uses.
+#[test]
+fn test_expand_tabs_counts_columns() {
+    assert_eq!(expand_tabs("a\tb"), "a   b");
+    assert_eq!(expand_tabs("\u{4e2d}\u{6587}\tb"), "\u{4e2d}\u{6587}    b");
+    assert_eq!(expand_tabs("\t\tx"), "        x");
+    assert_eq!(wrap_line("a\tb", 20), vec!["a   b"]);
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+    assert_eq!(expand_tabs(&format!("{family}\tx")), format!("{family}  x"));
+}
+
+/// Styled spans keep their style while a tab crossing a span boundary still
+/// advances from the column the previous span left the cursor at.
+#[test]
+fn test_styled_line_expands_tabs() {
+    let style = Style::new().fg(Color::Red);
+    let line = Line::from(vec![Span::styled("a\t".to_string(), style), Span::raw("b")]);
+    let rows = wrap_styled_line(line, 20);
+    let joined: String = rows[0].spans.iter().map(|s| s.content.as_ref()).collect();
+    assert_eq!(joined, "a   b");
+    assert_eq!(rows[0].spans[0].style.fg, Some(Color::Red));
+}

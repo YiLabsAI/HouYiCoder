@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use unicode_width::UnicodeWidthStr;
 
+use super::super::user_row;
 use crate::agent_message::{ServerEvent, SessionMessage};
 use crate::app::handle_mouse;
 use crate::composition;
@@ -688,6 +689,63 @@ fn test_user_row_band_intact() {
             .and_then(|c| c.style().bg),
         Some(Color::Reset),
         "rightmost edge column keeps default background"
+    );
+}
+
+/// A tab in a user prompt expands to the next four-column stop before the
+/// band padding is measured, so a row mixing a tab and wide glyphs keeps its
+/// background flush to the right edge and leaves the last column clear.
+#[test]
+fn test_user_row_tab_band() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    app.push_transcript_line(TranscriptLine::User("a\t\u{4e2d}\u{6587}".into()));
+    let buf = render_buffer(&app, 40, 12);
+    let t = app.ui.frame.layout.transcript_rect.get();
+    let row_text = |y: u16| -> String {
+        (t.x..t.x + t.width)
+            .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+            .collect()
+    };
+    let y = (t.y..t.y + t.height)
+        .find(|&y| row_text(y).contains('\u{4e2d}'))
+        .expect("prompt row");
+    let text = row_text(y);
+    assert!(text.contains("> a   \u{4e2d}"), "tab expanded: {text:?}");
+    for x in t.x..t.x + t.width - 1 {
+        let cont = x > t.x
+            && buf
+                .cell((x - 1, y))
+                .is_some_and(|c| UnicodeWidthStr::width(c.symbol()) > 1);
+        if cont {
+            continue;
+        }
+        let bg = buf.cell((x, y)).and_then(|c| c.style().bg);
+        assert_eq!(
+            bg,
+            Some(Color::Indexed(238)),
+            "column {x} of the band is filled: {text:?}"
+        );
+    }
+    assert_eq!(
+        buf.cell((t.x + t.width - 1, y)).and_then(|c| c.style().bg),
+        Some(Color::Reset),
+        "rightmost edge column keeps the default background"
+    );
+}
+
+/// A row handed directly to the user band renderer still expands its tabs
+/// before measuring the padding, so the band padding reaches the right edge.
+#[test]
+fn test_user_row_tab_direct() {
+    let line = user_row("a\t\u{4e2d}\u{6587}", "", false, 20);
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    let expected = format!("a   \u{4e2d}\u{6587}{}", " ".repeat(12));
+    assert_eq!(text, expected);
+    assert_eq!(UnicodeWidthStr::width(text.as_str()), 20);
+    assert_eq!(
+        line.spans.last().expect("edge").style.bg,
+        Some(Color::Reset)
     );
 }
 

@@ -3,12 +3,17 @@
 #[cfg(unix)]
 use std::time::Duration;
 
+use super::env::TerminalEnv;
 use super::{
     SYNC_BEGIN, SYNC_END, TerminalCaps, TerminationWatch, caps_for, control_letter,
     paste_arrives_as_keystrokes,
 };
 #[cfg(unix)]
 use super::{wait_console_input, wait_consumes_record};
+
+fn env_with_program(name: &str) -> TerminalEnv {
+    TerminalEnv::from_parts(Some(name), None, None, None, None, None, None)
+}
 
 /// The frame markers are the protocol contract: a terminal that accepts
 /// synchronized output turns it on with the set form and off with the reset
@@ -54,37 +59,46 @@ fn test_sync_decision_known() {
     ];
     for name in known {
         assert!(
-            caps_for(Some(String::from(name)), None, None, None, None, false).sync_output,
+            caps_for(&env_with_program(name), false, false).sync_output,
             "{name} recognized"
         );
     }
     assert!(
-        !caps_for(
-            Some(String::from("unknown-term")),
-            None,
-            None,
-            None,
-            None,
-            false
-        )
-        .sync_output,
+        !caps_for(&env_with_program("unknown-term"), false, false).sync_output,
         "an unknown terminal reports no sync"
     );
     assert!(
-        !caps_for(None, None, None, None, None, false).sync_output,
+        !caps_for(&TerminalEnv::default(), false, false).sync_output,
         "no terminal reports no sync"
     );
     assert!(
-        !caps_for(
-            Some(String::from("WezTerm")),
-            Some(String::from("1")),
-            None,
-            None,
-            None,
-            false
-        )
-        .sync_output,
+        !caps_for(&env_with_program("WezTerm"), true, false).sync_output,
         "a multiplexer overrides the inner terminal"
+    );
+}
+
+/// A Kitty or Alacritty window-id or term marker selects synchronized output
+/// even when the program variable is unset, matching the glyph grade.
+#[test]
+fn test_sync_window_markers() {
+    let env = |kitty, alacritty, term| {
+        TerminalEnv::from_parts(None, None, None, None, kitty, alacritty, term)
+    };
+    assert!(
+        caps_for(&env(Some("1"), None, None), false, false).sync_output,
+        "kitty window id"
+    );
+    assert!(
+        caps_for(&env(None, Some("1"), None), false, false).sync_output,
+        "alacritty window id"
+    );
+    assert!(
+        caps_for(&env(None, None, Some("xterm-kitty")), false, false).sync_output,
+        "kitty term"
+    );
+    assert!(
+        !caps_for(&env(None, None, Some("xterm-256color")), false, false).sync_output,
+        "a plain term name reports no sync"
     );
 }
 
@@ -94,16 +108,18 @@ fn test_sync_decision_known() {
 /// stream.
 #[test]
 fn test_progress_gated() {
+    let wezterm = TerminalEnv::from_parts(None, None, Some("WezTerm"), None, None, None, None);
     assert!(
-        caps_for(None, None, None, Some(String::from("WezTerm")), None, false).progress_indicator,
+        caps_for(&wezterm, false, false).progress_indicator,
         "WezTerm reads the progress indicator"
     );
+    let windows_terminal = TerminalEnv::from_parts(None, Some("1"), None, None, None, None, None);
     assert!(
-        !caps_for(None, None, Some(String::from("1")), None, None, false).progress_indicator,
+        !caps_for(&windows_terminal, false, false).progress_indicator,
         "Windows Terminal does not read the indicator from the stream"
     );
     assert!(
-        !caps_for(None, None, None, None, None, false).progress_indicator,
+        !caps_for(&TerminalEnv::default(), false, false).progress_indicator,
         "an unknown terminal reports no progress"
     );
 }

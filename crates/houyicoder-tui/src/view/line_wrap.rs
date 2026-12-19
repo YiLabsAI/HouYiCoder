@@ -218,12 +218,70 @@ pub(crate) fn elide_start(s: &str, max_width: usize) -> String {
     out
 }
 
+/// Columns between tab stops when a tab is expanded for display.
+const TAB_STOP: usize = 4;
+
+/// Expand tab characters to the next tab stop measured in display columns, so
+/// a tab after a wide glyph advances the same way the terminal cursor does.
+/// Newlines reset the column; other control characters pass through.
+pub(crate) fn expand_tabs(text: &str) -> String {
+    if !text.contains('\t') {
+        return text.to_string();
+    }
+    let mut col = 0;
+    expand_tabs_at(text, &mut col)
+}
+
+/// Expand tabs in one piece of a longer line whose cursor starts at col, and
+/// leave col at the display column after the piece. Pieces without a tab are
+/// still measured so the next piece starts from the right column.
+pub(crate) fn expand_tabs_at(text: &str, col: &mut usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    for grapheme in text.graphemes(true) {
+        match grapheme {
+            "\t" => {
+                let stop = (*col / TAB_STOP + 1) * TAB_STOP;
+                out.push_str(&" ".repeat(stop - *col));
+                *col = stop;
+            }
+            _ if grapheme.chars().any(|c| c == '\n' || c == '\r') => {
+                out.push_str(grapheme);
+                *col = 0;
+            }
+            _ => {
+                out.push_str(grapheme);
+                *col += UnicodeWidthStr::width(grapheme);
+            }
+        }
+    }
+    out
+}
+
+/// Expand tabs inside each styled span without losing its style; the tab stop
+/// carries across span boundaries because the cursor does not reset there.
+fn expand_styled_tabs(spans: Vec<Span<'static>>) -> Vec<Span<'static>> {
+    if !spans.iter().any(|s| s.content.contains('\t')) {
+        return spans;
+    }
+    let mut col = 0;
+    spans
+        .into_iter()
+        .map(|span| {
+            let text = expand_tabs_at(span.content.as_ref(), &mut col);
+            Span::styled(text, span.style)
+        })
+        .collect()
+}
+
 /// Split a single logical line into display rows each no wider than the avail
-/// display columns. Returns at least one row (the input unchanged when it
-/// fits, when avail is 0, or when the input is empty). Trailing whitespace is
-/// trimmed per wrapped row so a line does not end in a space that would push
-/// the next word to its own row.
+/// display columns. Tabs are expanded before measuring. Returns at least one
+/// row (the expanded input returned whole when it fits, when avail is 0, or
+/// when the input is empty). Trailing whitespace is trimmed per wrapped row
+/// so a line does not end in a space that would push the next word to its own
+/// row.
 pub fn wrap_line(text: &str, avail: usize) -> Vec<String> {
+    let expanded = expand_tabs(text);
+    let text = expanded.as_str();
     if avail == 0 || text.is_empty() {
         return vec![text.to_string()];
     }
@@ -329,8 +387,10 @@ pub fn wrap_indented_block(text: &str, prefix: &str, width: u16) -> Vec<String> 
 /// the same way plain diff/stdout lines do — one wrap helper, three content
 /// kinds. The wrap is word-boundary greedy (a space token at the wrap point
 /// is dropped); a single non-space token wider than the column is
-/// hard-broken on grapheme boundaries. avail == 0 returns the line whole.
-pub fn wrap_styled_line(line: Line<'static>, avail: usize) -> Vec<Line<'static>> {
+/// hard-broken on grapheme boundaries. Tabs are expanded first; avail == 0
+/// returns the expanded line whole.
+pub fn wrap_styled_line(mut line: Line<'static>, avail: usize) -> Vec<Line<'static>> {
+    line.spans = expand_styled_tabs(line.spans);
     if avail == 0 {
         return vec![line];
     }
@@ -419,7 +479,8 @@ fn split_display_prefix(
 /// its continuations end at the same column. Wrapping the full width and
 /// re-adding the indent afterwards makes every continuation wider than the
 /// row above it by the indent, which is the clipping this exists to prevent.
-pub fn wrap_hanging(line: Line<'static>, indent_w: usize, avail: usize) -> Vec<Line<'static>> {
+pub fn wrap_hanging(mut line: Line<'static>, indent_w: usize, avail: usize) -> Vec<Line<'static>> {
+    line.spans = expand_styled_tabs(line.spans);
     if avail == 0 {
         return vec![line];
     }

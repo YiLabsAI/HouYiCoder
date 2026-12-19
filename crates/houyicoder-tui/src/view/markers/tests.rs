@@ -1200,3 +1200,41 @@ fn test_result_pathological_blanks() {
     let last = rows.last().expect("hint");
     assert!(last.1.contains('+'), "{last:?}");
 }
+
+/// A diff row with a tab and wide glyphs expands the tab to the next
+/// four-column stop before padding, so the coloured bar reaches the right
+/// edge without a gap.
+#[test]
+fn test_diff_row_tab_bar() {
+    let line = diff_row(
+        "+ 1 \ta\t\u{4e2d}\u{6587}",
+        RowRole::DiffAdded,
+        30,
+        None,
+        None,
+    );
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(!text.contains('\t'), "tab expanded: {text:?}");
+    let expected = format!("+ 1     a   \u{4e2d}\u{6587}{}", " ".repeat(14));
+    assert_eq!(text, expected, "gutter, expanded content, then padding");
+    let drawn: usize = line
+        .spans
+        .iter()
+        .map(|s| UnicodeWidthStr::width(s.content.as_ref()))
+        .sum();
+    assert_eq!(drawn, 30, "the add bar reaches the panel edge");
+    assert_eq!(
+        line.spans.last().expect("padding span").style.bg,
+        Some(Color::Rgb(28, 38, 32))
+    );
+}
+
+/// Parsing a unified diff expands tabs in the stored row text, so wrapping
+/// and word diffing measure the same columns the renderer draws.
+#[test]
+fn test_diff_plan_expands_tabs() {
+    let body = "summary\n@@ -1,1 +1,1 @@\n-\told\n+\tnew\n";
+    let plan = plan_diff_body(body, 80).expect("parses");
+    assert_eq!(plan[1].text, "    old");
+    assert_eq!(plan[2].text, "    new");
+}

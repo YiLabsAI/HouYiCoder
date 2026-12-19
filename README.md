@@ -200,7 +200,7 @@ make verify      # full gate: adds PTY journeys, native OS sandbox suites, and A
 
 ## Terminal Notes
 
-**Glyph detection**: Ghostty, WezTerm, iTerm2, Apple Terminal, and the VS Code terminal select rich Unicode glyphs automatically on macOS and Linux, while Windows Terminal selects console Unicode glyphs on Windows. Unrecognized terminals default to portable ASCII (`Safe`). Override at any time with `HOUYICODER_GLYPHS=rich|console|safe`.
+**Glyph detection**: Ghostty, WezTerm, iTerm2, Apple Terminal, Kitty, Alacritty, and the VS Code terminal select rich Unicode glyphs automatically on macOS and Linux, while Windows Terminal selects console Unicode glyphs on Windows. Unrecognized terminals default to portable ASCII (`Safe`). Override at any time with `HOUYICODER_GLYPHS=rich|console|safe`.
 
 **iTerm2 (macOS)**: for mouse-wheel transcript scrolling, open Preferences → Profiles → [profile] → Terminal, **uncheck** "Save lines to scrollback in alternate screen mode", and **check** "Mouse Reporting". Keyboard scrolling (`PageUp`, `PageDown`, `Home`, `End`) works everywhere.
 

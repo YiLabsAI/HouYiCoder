@@ -19,7 +19,7 @@ use unicode_width::UnicodeWidthStr;
 
 mod diff_plan;
 use crate::selection::diff_gutter_skip;
-use crate::view::line_wrap::wrap_line;
+use crate::view::line_wrap::{expand_tabs, expand_tabs_at, wrap_line};
 use diff_plan::{DiffKind, PlanKind, PlanRow, plan_diff_body};
 use std::mem::take;
 
@@ -575,7 +575,8 @@ fn diff_row_with(
     {
         spans.extend(word_diff_spans(parts, role, style, word_green, word_red));
     } else {
-        spans.extend(content_spans(&row[content_start..], style, highlighter));
+        let content = expand_tabs(&row[content_start..]);
+        spans.extend(content_spans(&content, style, highlighter));
     }
 
     // Pad to the pane width with bg-styled spaces so the bar fills the row
@@ -657,6 +658,7 @@ fn word_diff_spans(
     word_red: Style,
 ) -> Vec<Span<'static>> {
     let mut out = Vec::new();
+    let mut col = 0;
     for part in parts {
         let show = match role {
             RowRole::DiffRemoved => !part.added,
@@ -677,7 +679,7 @@ fn word_diff_spans(
         } else {
             style
         };
-        out.push(Span::styled(part.value.clone(), ws));
+        out.push(Span::styled(expand_tabs_at(&part.value, &mut col), ws));
     }
     out
 }

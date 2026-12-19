@@ -5,7 +5,7 @@
 //! the layout is unit-testable in isolation. Extracted from markers.rs so
 //! that file stays under the size gate.
 
-use crate::view::line_wrap::wrap_line;
+use crate::view::line_wrap::{expand_tabs, wrap_line};
 use crate::view::word_diff::WordDiffPart;
 use crate::view::word_diff::word_diff;
 
@@ -70,7 +70,7 @@ pub(super) struct PlanRow {
 /// caller falls back to plain line-by-line rendering.
 pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
     let mut lines = body.trim_end_matches('\n').split('\n');
-    let summary = lines.next()?.to_string();
+    let summary = expand_tabs(lines.next()?);
     let mut sections: Vec<DiffSectionPlan> = Vec::new();
     let mut cur: Option<DiffSectionPlan> = None;
     for line in lines {
@@ -112,7 +112,7 @@ pub(super) fn plan_diff_body(body: &str, width: u16) -> Option<Vec<PlanRow>> {
             // bare-empty context line stays empty.
             (DiffKind::Context, line.get(1..).unwrap_or("").to_string())
         };
-        section.lines.push((kind, text));
+        section.lines.push((kind, expand_tabs(&text)));
     }
     if let Some(h) = cur.take() {
         sections.push(h);
