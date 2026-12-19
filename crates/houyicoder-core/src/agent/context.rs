@@ -38,13 +38,12 @@ use std::hash::{Hash, Hasher};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::agent::context::conversation::ConversationCost;
 use crate::agent::context::measurement::split_total;
-use crate::agent::context::retention::AssemblyScope;
-use crate::agent::context::turn_group::AssemblyMode;
+use crate::agent::context::turn_group::{AssemblyMode, HistoryReasoning};
 use crate::agent::multi_agent::registry::{AgentDefinition, agent_directory_section};
 use crate::agent::skill::listing::listing_entry;
 use houyicoder_api::skill::SkillSnapshot;
@@ -278,6 +277,10 @@ pub struct ContextBuilder {
     /// model switch so the per-turn tool-result budget tracks the window rather
     /// than a fixed constant. Zero means unset; the budget then keeps its cap.
     model_window: AtomicU32,
+    /// Whether the active model family echoes prior reasoning when tools are
+    /// present. The runner refreshes it with the model on every request so
+    /// assembly keeps history the endpoint will send back into the prefix.
+    reasoning_echo: AtomicBool,
     /// Configured static instructions appended after assembly. Charged to the
     /// system prompt section so the measured request matches the sent bytes.
     static_instructions: StaticInstructions,
@@ -299,6 +302,7 @@ impl ContextBuilder {
             assembly_seq: AtomicU64::new(0),
             epoch_start_ms: AtomicU64::new(0),
             model_window: AtomicU32::new(0),
+            reasoning_echo: AtomicBool::new(false),
             static_instructions: StaticInstructions::new(),
         }
     }
@@ -454,7 +458,13 @@ impl ContextBuilder {
             }
             None => events,
         };
-        let messages = self.assemble_messages(filtered, backend, mode);
+        let history_reasoning =
+            if self.reasoning_echo.load(Ordering::Relaxed) && !input.tool_defs.is_empty() {
+                HistoryReasoning::Retain
+            } else {
+                HistoryReasoning::Drop
+            };
+        let messages = self.assemble_messages(filtered, backend, mode, history_reasoning);
         let msg_tokens: u32 = messages
             .iter()
             .map(|message| self.message_tokens(message))
@@ -634,45 +644,6 @@ impl ContextBuilder {
             });
         }
         (memory_files, block_tokens + recall_tokens, recall_tokens)
-    }
-
-    fn assemble_messages(
-        &self,
-        events: &[SessionLogEntry],
-        backend: Option<&dyn houyicoder_context::ContextBackend>,
-        mode: AssemblyMode,
-    ) -> Vec<InputItem> {
-        let policy = self
-            .retention_policy
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let Some(policy) = policy else {
-            return turn_group::assemble_model_input(events, backend);
-        };
-        // Set the per-turn tool-result budget before materialize runs, so the
-        // policy gates on a window-proportional token ceiling rather than a
-        // fixed constant. No-op for non-budgeted policies. A read-only
-        // assembly (a measurement or the shared-prefix summary read) must not
-        // rewrite the budget the next turn assembly will use.
-        if mode.mutating {
-            self.push_turn_budget();
-        }
-        let assembly_id = if mode.mutating && !mode.continuation {
-            self.assembly_seq.fetch_add(1, Ordering::Relaxed) + 1
-        } else {
-            self.assembly_seq.load(Ordering::Relaxed)
-        };
-        turn_group::assemble_model_input_cached(
-            events,
-            backend,
-            &*policy,
-            AssemblyScope {
-                id: assembly_id,
-                mutating: mode.mutating,
-            },
-            Some(&self.folded_forms),
-        )
     }
 
     /// The measurement of the most recent turn. None before the first turn.

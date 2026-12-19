@@ -31,7 +31,8 @@ use crate::observability::evolution::REDUNDANCY_INPUT_PREVIEW_CAP;
 use crate::observability::truncate_str;
 use houyicoder_api::agent_event::{AgentEventHandlers, RunCompletionStatus, RunLifecycleEvent};
 use houyicoder_context::{
-    EventId, NotificationTopic, SessionEvent, SessionId, SessionLogEntry, ToolDiff,
+    EventId, NotificationTopic, PromptFingerprintFields, SessionEvent, SessionId, SessionLogEntry,
+    ToolDiff,
 };
 use houyicoder_protocol::llm::{OutputItem, Usage};
 use houyicoder_protocol::tool::is_user_shell_call_id;
@@ -546,6 +547,7 @@ impl Runner {
             Ok(ol) => ol.turn_coords(),
             Err(_) => (0, 0),
         };
+        let fingerprint = self.context_builder.prompt_hash();
         self.store
             .append(new_event(
                 session,
@@ -568,6 +570,18 @@ impl Runner {
                 },
             ))
             .await?;
+        if let Some(fingerprint) = fingerprint {
+            self.store
+                .append(new_event(
+                    session,
+                    SessionEvent::PromptFingerprint(PromptFingerprintFields {
+                        system: fingerprint.system,
+                        sections: fingerprint.sections.to_array(),
+                        tools: fingerprint.tools,
+                    }),
+                ))
+                .await?;
+        }
         // Cache-break detection compares cache_read against the expected shared
         // prefix min(prev_input, current_input) and records the cause with the
         // figures it measured.

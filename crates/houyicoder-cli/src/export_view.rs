@@ -318,6 +318,7 @@ fn collect_checkpoints_and_errors(
             | SessionEvent::ToolCall { .. }
             | SessionEvent::ToolResult { .. }
             | SessionEvent::TurnUsage { .. }
+            | SessionEvent::PromptFingerprint(_)
             | SessionEvent::RewardObservation { .. }
             | SessionEvent::Reasoning { .. }
             | SessionEvent::PermissionAsked { .. }

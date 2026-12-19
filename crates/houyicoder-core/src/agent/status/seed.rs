@@ -3,10 +3,11 @@
 
 use std::sync::Mutex;
 
-use houyicoder_context::{SessionEvent, SessionLogEntry};
+use houyicoder_context::{PromptFingerprintFields, SessionEvent, SessionLogEntry};
 
 use crate::agent::append::cache_break::CacheBreakBaseline;
 use crate::agent::context::cache_liveness::CachedPrefixState;
+use crate::agent::context::prompt::cache::{PromptHash, SystemPromptHashes};
 
 /// The running facts one log walk needs to restore the cache state.
 #[derive(Default)]
@@ -14,6 +15,9 @@ pub(super) struct SeedState {
     pub(super) first_ts: Option<u64>,
     pub(super) epoch_ts: Option<u64>,
     pub(super) last_model: Option<String>,
+    /// The prompt fingerprint the last call carried, so a reopened session
+    /// can attribute the first break to an upgraded prompt or tool schema.
+    pub(super) prev_prefix: Option<(PromptHash, u64)>,
 }
 
 impl SeedState {
@@ -28,12 +32,14 @@ impl SeedState {
         match &entry.event {
             SessionEvent::ContextCleared { .. } => {
                 cached.clear_decisions();
+                self.prev_prefix = None;
                 if let Ok(mut slot) = break_baseline.lock() {
                     *slot = CacheBreakBaseline::default();
                 }
             }
             SessionEvent::CompactionBoundary { .. } => {
                 cached.clear_decisions();
+                self.prev_prefix = None;
             }
             // A compaction pass is not a turn call: it must not become the
             // cache baseline or break-detection predecessor a reopened
@@ -69,6 +75,20 @@ impl SeedState {
                 }
             }
             SessionEvent::PayloadFolds { folds, .. } => cached.add_payload_folds(folds),
+            SessionEvent::PromptFingerprint(PromptFingerprintFields {
+                system,
+                sections,
+                tools,
+            }) => {
+                self.prev_prefix = Some((
+                    PromptHash {
+                        system: *system,
+                        sections: SystemPromptHashes::from_array(*sections),
+                        tools: *tools,
+                    },
+                    entry.ts,
+                ));
+            }
             SessionEvent::CacheDecisions { decisions, model } => {
                 if model.is_empty() || self.last_model.as_deref() == Some(model.as_str()) {
                     cached.replace_decisions(decisions);

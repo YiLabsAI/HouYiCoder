@@ -564,6 +564,7 @@ pub fn map_session_update(kind: &SessionEvent) -> Option<SessionUpdate> {
         | SessionEvent::WorktreeEnter { .. }
         | SessionEvent::WorktreeExit { .. }
         | SessionEvent::TurnUsage { .. }
+        | SessionEvent::PromptFingerprint(_)
         | SessionEvent::HookSignal { .. }
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::CacheBreak { .. }
@@ -676,6 +677,7 @@ pub fn map_acpx_notification(kind: &SessionEvent) -> Option<AcpxNotification> {
         | SessionEvent::WorktreeEnter { .. }
         | SessionEvent::WorktreeExit { .. }
         | SessionEvent::TurnUsage { .. }
+        | SessionEvent::PromptFingerprint(_)
         | SessionEvent::HookSignal { .. }
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::CacheBreak { .. }

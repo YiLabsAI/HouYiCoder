@@ -221,10 +221,68 @@ fn push_tool_call(items: &mut Vec<InputItem>, call: AssistantToolCall) {
     }
 }
 
+/// Ceiling on historical reasoning kept across user turns, in bytes. A
+/// reasoning-echo provider that receives tool definitions feeds every earlier
+/// assistant's reasoning back into the cached prefix, so keeping the chain is
+/// what makes that prefix reusable. Past this ceiling, earlier turns lose
+/// their reasoning once so the per-request input stays bounded.
+pub const MAX_HISTORICAL_REASONING_BYTES: usize = 256_000;
+
+/// Whether an assembly keeps reasoning from completed turns ahead of the
+/// active one. Retaining applies only to a reasoning-echo model whose request
+/// carries tool definitions; every other request drops it at the turn edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HistoryReasoning {
+    Drop,
+    Retain,
+}
+
+/// Reasoning bytes carried by assistant messages before the active turn.
+fn historical_reasoning_bytes(events: &[SessionLogEntry], turn_start: usize) -> usize {
+    events[..turn_start]
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            SessionEvent::AssistantMessage {
+                thinking: Some(text),
+                ..
+            } if !text.is_empty() => Some(text.len()),
+            _ => None,
+        })
+        .sum()
+}
+
+/// How one assembly treats reasoning from earlier turns.
+struct ReasoningRetention {
+    /// Earlier turns exceed the ceiling and lose their reasoning.
+    strip_history: bool,
+    /// Earlier turns stay inside the ceiling and keep their reasoning.
+    keep_all: bool,
+}
+
+fn reasoning_retention(
+    events: &[SessionLogEntry],
+    turn_start: usize,
+    history: HistoryReasoning,
+) -> ReasoningRetention {
+    if history != HistoryReasoning::Retain {
+        return ReasoningRetention {
+            strip_history: false,
+            keep_all: false,
+        };
+    }
+    let strip = historical_reasoning_bytes(events, turn_start) > MAX_HISTORICAL_REASONING_BYTES;
+    ReasoningRetention {
+        strip_history: strip,
+        keep_all: !strip,
+    }
+}
+
 /// Index where the active turn opened. Reasoning produced in earlier
 /// completed turns is stripped to preserve cross-turn input budget and cache
 /// stability, while reasoning inside the active tool-calling turn stays
-/// attached so subsequent steps keep their chain of thought.
+/// attached so subsequent steps keep their chain of thought. A
+/// reasoning-echo model with tool definitions keeps the history instead,
+/// subject to the byte ceiling.
 fn active_turn_start(events: &[SessionLogEntry]) -> usize {
     let mut start = 0;
     let mut last_asst_had_tools = false;
@@ -294,7 +352,7 @@ pub fn assemble_model_input_with(
     policy: &dyn RetentionPolicy,
     scope: AssemblyScope,
 ) -> Vec<InputItem> {
-    assemble_model_input_cached(events, backend, policy, scope, None)
+    assemble_model_input_cached(events, backend, policy, scope, None, HistoryReasoning::Drop)
 }
 
 pub(crate) fn assemble_model_input_cached(
@@ -303,6 +361,7 @@ pub(crate) fn assemble_model_input_cached(
     policy: &dyn RetentionPolicy,
     scope: AssemblyScope,
     folded_cache: Option<&Mutex<HashMap<String, serde_json::Value>>>,
+    history_reasoning: HistoryReasoning,
 ) -> Vec<InputItem> {
     #[cfg(debug_assertions)]
     let mut seen_call_ids: HashSet<String> = HashSet::new();
@@ -317,6 +376,7 @@ pub(crate) fn assemble_model_input_cached(
     };
     let mut items = Vec::with_capacity(events.len());
     let turn_start = active_turn_start(events);
+    let retention = reasoning_retention(events, turn_start, history_reasoning);
     let mut i = 0;
     let mut held = HeldUserText::default();
     while i < events.len() {
@@ -336,7 +396,7 @@ pub(crate) fn assemble_model_input_cached(
                 for call in &tool_calls {
                     held.open_call(&call.id);
                 }
-                let reasoning = (i >= turn_start)
+                let reasoning = (i >= turn_start || retention.keep_all)
                     .then(|| thinking.as_ref().filter(|s| !s.is_empty()).cloned())
                     .flatten();
                 items.push(InputItem::Assistant {
@@ -408,6 +468,9 @@ pub(crate) fn assemble_model_input_cached(
     }
     held.finish_open_group(&mut items, events, events.len(), walk, &plan);
     append_shell_notice(&mut items, &plan);
+    if retention.strip_history && scope.mutating {
+        policy.note_reasoning_strip();
+    }
     items
 }
 

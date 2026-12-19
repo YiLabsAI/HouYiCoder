@@ -157,6 +157,9 @@ impl Runner {
             if self.cached_prefix.retention_demoted() {
                 return Some(("retention-demoted", None));
             }
+            if self.cached_prefix.reasoning_stripped() {
+                return Some(("turn-reasoning-strip", None));
+            }
             // The prefix is identical, so the miss is the provider letting
             // its cache expire while the session sat idle.
             let idle = now_millis().saturating_sub(previous_at);
@@ -170,6 +173,9 @@ impl Runner {
         }
         if self.cached_prefix.retention_demoted() {
             return Some(("retention-demoted", None));
+        }
+        if self.cached_prefix.reasoning_stripped() {
+            return Some(("turn-reasoning-strip", None));
         }
         // A reopened session has no prefix hash from this process yet, but it
         // restored the last completion's clock. An idle gap at or past the

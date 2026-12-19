@@ -452,6 +452,9 @@ fn cache_break_effect(cause: &str) -> &'static str {
         "payload-fold" => "folded payloads replaced inline content, so the prefix changed once",
         "ttl-expired" => "the provider cache expired while the session sat idle",
         "retention-demoted" => "a retention decision dropped part of the cached prefix",
+        "turn-reasoning-strip" => {
+            "historical reasoning was stripped, so the cached prefix changed once"
+        }
         "tools-changed" => "the tool schemas changed, so the cached prefix no longer matches",
         _ => "the provider reused less of the prefix than the previous call",
     }

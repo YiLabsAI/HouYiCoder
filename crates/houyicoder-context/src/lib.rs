@@ -93,6 +93,7 @@ pub use durable::{WriteError, write_atomic};
 mod event;
 pub use event::{
     CachedBlockDecision, CachedModelView, CachedRead, ContextRecallMode, MemoryRecallOrigin,
-    NotificationTopic, PermissionVerdict, ReadActor, ReadOutcome, RecapSource, RecapUsage,
-    RunCompletionStatus, SessionEvent, SessionLogEntry, ToolDiff, TruncationSignal, ViewForm,
+    NotificationTopic, PermissionVerdict, PromptFingerprintFields, ReadActor, ReadOutcome,
+    RecapSource, RecapUsage, RunCompletionStatus, SessionEvent, SessionLogEntry, ToolDiff,
+    TruncationSignal, ViewForm,
 };

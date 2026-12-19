@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::PromptFingerprintFields;
 use super::cas::CachedBlockDecision;
 use super::cas::CachedModelView;
 use super::cas::CachedRead;
@@ -217,6 +218,11 @@ pub enum SessionEvent {
         #[serde(default)]
         compaction: bool,
     },
+    /// The request-prefix digests the last model call carried: whole system
+    /// prompt, per-section digests, and tool schema set. Written beside
+    /// TurnUsage so a reopened session names an upgraded prompt or tool change.
+    #[serde(rename = "PromptFingerprint")]
+    PromptFingerprint(PromptFingerprintFields),
     /// A reward-loop observation: redundant + blind-retry counts flagged this
     /// batch. Durable so a later dream can scan cross-session reward trends
     /// from the trajectory log without re-deriving from the in-memory tracker
@@ -402,10 +408,11 @@ pub enum SessionEvent {
     /// "system-memory-index-changed", "system-project-context-changed",
     /// "system-agent-directory-changed", "system-mcp-instructions-changed",
     /// "system-date-changed", "system-prompt-changed"), "tools-changed",
-    /// "retention-demoted", "ttl-expired", or "unknown". Recorded when
-    /// cache_read falls below the shared prefix min(prev, current) input. A
-    /// resumed session can name only the idle gap until it records a prefix
-    /// hash in this process.
+    /// "retention-demoted", "turn-reasoning-strip", "ttl-expired", or
+    /// "unknown". Recorded when cache_read falls below the shared prefix
+    /// min(prev, current) input. A resumed session compares against the
+    /// persisted PromptFingerprint, so a post-upgrade prompt or tool change is
+    /// named; with no fingerprint only an idle gap can be attributed.
     CacheBreak {
         cause: String,
         /// Previous call's reported input tokens, the baseline compared against.

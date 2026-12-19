@@ -43,6 +43,34 @@ impl SystemPromptHashes {
         hasher.finish()
     }
 
+    /// The section digests in prefix order, for persisting beside a turn.
+    pub(crate) fn to_array(self) -> [u64; 8] {
+        [
+            self.static_prefix,
+            self.active_rules,
+            self.memory_index,
+            self.project_context,
+            self.agent_directory,
+            self.mcp_instructions,
+            self.working_directory,
+            self.date_line,
+        ]
+    }
+
+    /// Rebuild section digests persisted in prefix order.
+    pub(crate) fn from_array(values: [u64; 8]) -> Self {
+        Self {
+            static_prefix: values[0],
+            active_rules: values[1],
+            memory_index: values[2],
+            project_context: values[3],
+            agent_directory: values[4],
+            mcp_instructions: values[5],
+            working_directory: values[6],
+            date_line: values[7],
+        }
+    }
+
     /// Name the earliest section in prefix order whose digest differs from
     /// previous, or the generic system-prompt cause when only outer framing moved.
     pub(crate) fn diff_cause(self, previous: Self) -> &'static str {

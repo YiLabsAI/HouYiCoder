@@ -104,6 +104,7 @@ impl Runner {
         manifest: Option<&CheckpointManifest>,
     ) -> (RequestInferenceConfig, AssembledContext) {
         let parts = self.assembly_parts();
+        self.context_builder.set_model_reasoning(&inference.model);
         let assembled = self.context_builder.build_for_summary(
             events,
             manifest,

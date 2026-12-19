@@ -102,8 +102,14 @@ impl Runner {
                 state.fold(entry, &self.cached_prefix, &self.cache_break_baseline);
             }
         }
+        let prev_prefix = state.prev_prefix.take();
         if let Some(ts) = state.finish() {
             self.context_builder.set_epoch_start_ms(ts);
+        }
+        if let Some((prefix, ts)) = prev_prefix
+            && let Ok(mut slot) = self.cache_prev_prefix.lock()
+        {
+            *slot = Some((prefix, ts));
         }
         let static_overhead = if has_boundary {
             self.static_overhead_tokens()

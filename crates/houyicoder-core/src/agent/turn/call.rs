@@ -119,6 +119,7 @@ impl Runner {
         let parts = self.assembly_parts();
         self.context_builder
             .set_model_window(inference.context_window);
+        self.context_builder.set_model_reasoning(&inference.model);
         let assembled = self.context_builder.build_for_turn(
             events,
             manifest,

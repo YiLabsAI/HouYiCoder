@@ -42,6 +42,17 @@ pub trait ModelProvider: Send + Sync {
     }
 }
 
+/// Whether a model family echoes prior reasoning when tools are present.
+/// Mirrors the provider's reasoning-echo policy for the families whose chat
+/// API documents the field, so assembly and the provider agree on which
+/// history enters the cached prefix.
+pub fn echoes_reasoning(model: &str) -> bool {
+    let lowered = model.to_lowercase();
+    ["deepseek", "qwen", "kimi", "glm"]
+        .iter()
+        .any(|family| lowered.contains(family))
+}
+
 /// Adapt a complete (non-streaming) response into a stream of LlmEvents, so a
 /// provider that only knows how to produce a CompletionResponse can still satisfy
 /// the stream() seam — and so tests with scripted responses plug into the

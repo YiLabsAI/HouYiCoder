@@ -597,6 +597,7 @@ fn transcript_item(event: &SessionLogEntry) -> Option<(&'static str, Cow<'_, str
         | SessionEvent::PermissionDecision { .. }
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::TurnUsage { .. }
+        | SessionEvent::PromptFingerprint(_)
         | SessionEvent::HookSignal { .. }
         | SessionEvent::TurnAborted { .. }
         | SessionEvent::TruncationVerdict { .. }

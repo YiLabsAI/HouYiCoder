@@ -22,6 +22,8 @@ use houyicoder_context::CachedBlockDecision;
 use crate::agent::context::fold::FOLD_LABEL;
 use crate::agent::context::retention::RetentionDecision;
 
+mod strip;
+
 /// How many over-age materialized blocks trigger one batch demotion.
 const BATCH_DEMOTE_MIN_BLOCKS: usize = 4;
 
@@ -86,6 +88,13 @@ struct CacheState {
     /// The change above was a retention demotion, not a supersession or a
     /// block re-entering the window. Reported as its own break cause.
     retention_demoted: bool,
+    /// The historical-reasoning ceiling dropped reasoning from earlier turns
+    /// in the assembly that just ran. Reported as its own break cause.
+    reasoning_stripped: bool,
+    /// A strip notification already reached this prefix. Repeated assemblies
+    /// over the same ceiling keep stripping the same bytes, so the prefix does
+    /// not change again until a clear or compaction resets this.
+    reasoning_strip_seen: bool,
     /// Inline payloads were folded on the current turn before the request ran,
     /// so a cache shortfall not caused by TTL or system change attributes here.
     payload_folded_turn: u32,
@@ -107,6 +116,8 @@ impl CacheState {
             prefix_changed: false,
             fold_intent_pending: false,
             retention_demoted: false,
+            reasoning_stripped: false,
+            reasoning_strip_seen: false,
             payload_folded_turn: 0,
             fold_pending: false,
         }
@@ -249,6 +260,8 @@ impl CachedPrefixState {
             state.prefix_changed = false;
             state.fold_intent_pending = false;
             state.retention_demoted = false;
+            state.reasoning_stripped = false;
+            state.reasoning_strip_seen = false;
             state.payload_folded_turn = 0;
             state.fold_pending = true;
         }
@@ -271,6 +284,8 @@ impl CachedPrefixState {
             state.prefix_changed = false;
             state.fold_intent_pending = false;
             state.retention_demoted = false;
+            state.reasoning_stripped = false;
+            state.reasoning_strip_seen = false;
             state.payload_folded_turn = 0;
         }
     }
@@ -643,6 +658,8 @@ impl CachedPrefixState {
             state.prefix_changed = false;
             state.fold_intent_pending = false;
             state.retention_demoted = false;
+            state.reasoning_stripped = false;
+            state.reasoning_strip_seen = false;
         }
     }
 
@@ -659,6 +676,8 @@ impl CachedPrefixState {
             state.prefix_changed = false;
             state.fold_intent_pending = false;
             state.retention_demoted = false;
+            state.reasoning_stripped = false;
+            state.reasoning_strip_seen = false;
             state.fold_pending = false;
         }
     }

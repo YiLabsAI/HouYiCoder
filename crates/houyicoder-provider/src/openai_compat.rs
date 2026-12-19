@@ -31,7 +31,7 @@ use crate::{
     usage::parse_usage,
 };
 use futures::StreamExt;
-use houyicoder_api::provider::ModelProvider;
+use houyicoder_api::provider::{ModelProvider, echoes_reasoning};
 use houyicoder_async::PFut;
 use houyicoder_platform::host::net::ProxyConfigCache;
 use houyicoder_protocol::cache_policy::{BreakpointKind, PromptCacheFormat};
@@ -465,17 +465,6 @@ fn clamp_thinking_budget(budget: u32, max_output_tokens: Option<u32>) -> u32 {
         Some(cap) if cap > 0 => budget.min(cap - 1),
         _ => budget,
     }
-}
-
-/// Whether the endpoint for a model id accepts prior reasoning on an
-/// assistant message as reasoning_content. Only families whose chat API
-/// documents the field receive it; any other endpoint gets the plain message
-/// shape, so a strict server never sees a field it may reject.
-pub(crate) fn echoes_reasoning(model: &str) -> bool {
-    let m = model.to_lowercase();
-    ["deepseek", "qwen", "kimi", "glm"]
-        .iter()
-        .any(|family| m.contains(family))
 }
 
 /// Convert input items to OpenAI chat message JSON values.

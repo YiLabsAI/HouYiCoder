@@ -192,6 +192,12 @@ pub trait RetentionPolicy: Send + Sync {
     fn payload_folded(&self, _key: &str) -> bool {
         false
     }
+
+    /// Report that the historical-reasoning ceiling dropped reasoning from
+    /// earlier turns in this assembly. The prefix bytes changed on purpose, so
+    /// the next break is attributed to the strip rather than a server miss.
+    /// The default ignores the report.
+    fn note_reasoning_strip(&self) {}
 }
 
 /// Default policy: superseded results evict regardless of age; recent
@@ -434,6 +440,10 @@ impl RetentionPolicy for BudgetedRetentionPolicy {
 
     fn payload_folded(&self, key: &str) -> bool {
         self.inner.payload_folded(key)
+    }
+
+    fn note_reasoning_strip(&self) {
+        self.inner.note_reasoning_strip();
     }
 }
 

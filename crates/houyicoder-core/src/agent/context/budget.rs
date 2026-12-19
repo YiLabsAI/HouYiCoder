@@ -10,10 +10,15 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use houyicoder_api::provider::echoes_reasoning;
+use houyicoder_context::SessionLogEntry;
+use houyicoder_protocol::llm::InputItem;
+
 use super::ContextBuilder;
 use super::SectionKind;
 use super::Tokenizer;
-use super::retention::{RetentionPolicy, TURN_RESULT_BUDGET_CAP_TOKENS};
+use super::retention::{AssemblyScope, RetentionPolicy, TURN_RESULT_BUDGET_CAP_TOKENS};
+use super::turn_group::{self, AssemblyMode, HistoryReasoning};
 
 impl ContextBuilder {
     /// Install the retention policy the serve path uses for block_ref
@@ -39,6 +44,57 @@ impl ContextBuilder {
     /// budget can scale with it. The runner calls this on a model switch.
     pub(crate) fn set_model_window(&self, window: u32) {
         self.model_window.store(window, Ordering::Relaxed);
+    }
+
+    /// Refresh the active model family's reasoning-echo policy. Called with
+    /// each request's model so assembly retains or drops historical reasoning
+    /// to match what the endpoint echoes into its cached prefix.
+    pub(crate) fn set_model_reasoning(&self, model: &str) {
+        self.reasoning_echo
+            .store(echoes_reasoning(model), Ordering::Relaxed);
+    }
+
+    /// Assemble the model-input history under the installed retention policy.
+    /// A builder with no policy keeps the default age-only assembly.
+    pub(crate) fn assemble_messages(
+        &self,
+        events: &[SessionLogEntry],
+        backend: Option<&dyn houyicoder_context::ContextBackend>,
+        mode: AssemblyMode,
+        history_reasoning: HistoryReasoning,
+    ) -> Vec<InputItem> {
+        let policy = self
+            .retention_policy
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let Some(policy) = policy else {
+            return turn_group::assemble_model_input(events, backend);
+        };
+        // Set the per-turn tool-result budget before materialize runs, so the
+        // policy gates on a window-proportional token ceiling rather than a
+        // fixed constant. No-op for non-budgeted policies. A read-only
+        // assembly (a measurement or the shared-prefix summary read) must not
+        // rewrite the budget the next turn assembly will use.
+        if mode.mutating {
+            self.push_turn_budget();
+        }
+        let assembly_id = if mode.mutating && !mode.continuation {
+            self.assembly_seq.fetch_add(1, Ordering::Relaxed) + 1
+        } else {
+            self.assembly_seq.load(Ordering::Relaxed)
+        };
+        turn_group::assemble_model_input_cached(
+            events,
+            backend,
+            &*policy,
+            AssemblyScope {
+                id: assembly_id,
+                mutating: mode.mutating,
+            },
+            Some(&self.folded_forms),
+            history_reasoning,
+        )
     }
 
     /// Compute the per-turn tool-result budget B = min(8192, floor(0.10 * W))

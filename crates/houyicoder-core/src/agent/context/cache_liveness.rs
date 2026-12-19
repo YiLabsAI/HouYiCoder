@@ -59,6 +59,7 @@ impl Runner {
             self.cached_prefix
                 .record_turn(now_ms, usage.cache_read_input_tokens as u64);
             self.cached_prefix.clear_retention_demoted();
+            self.cached_prefix.clear_reasoning_stripped();
         } else {
             self.cached_prefix.touch_timestamp(now_ms);
         }
@@ -166,6 +167,10 @@ impl RetentionPolicy for CacheLivenessRetentionPolicy {
                 .store_decision(hash, decision, ctx.age_in_turns, ctx.assembly_id);
         }
         decision
+    }
+
+    fn note_reasoning_strip(&self) {
+        self.cached.mark_reasoning_stripped();
     }
 
     fn record_materialized_bytes(&self, block_ref: &str, bytes: usize) {

@@ -278,6 +278,7 @@ impl TrajectorySummaryState {
                     // either opens between the measurements, not mid-run.
                     | SessionEvent::CasModelView { .. }
                     | SessionEvent::CasRead { .. }
+                    | SessionEvent::PromptFingerprint(_)
             )
             && !entry.event.is_lineage_record()
         {

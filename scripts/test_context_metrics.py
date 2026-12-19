@@ -528,6 +528,18 @@ def test_cli_reports_json_and_missing_file():
         assert "missing session log" in errors.getvalue()
 
 
+def test_reasoning_strip_is_prefix_change():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 200000, 199000),
+        _usage(2, 150000, 60000),
+        {"type": "CacheBreak", "cause": "turn-reasoning-strip"},
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["miss_tokens"]["prefix_changed"] == 90000
+    assert cache["miss_counts"]["prefix_changed"] == 1
+
+
 if __name__ == "__main__":
     from test_runner import run
 

@@ -630,6 +630,7 @@ fn estimate_event_tokens(event: &SessionLogEntry, tokenizer: &Tokenizer) -> usiz
         SessionEvent::WorktreeEnter { .. } | SessionEvent::WorktreeExit { .. } => 0,
         SessionEvent::NotificationInjected { summary, .. } => count(summary),
         SessionEvent::TurnUsage { .. }
+        | SessionEvent::PromptFingerprint(_)
         | SessionEvent::HookSignal { .. }
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::SubagentSpawn { .. }

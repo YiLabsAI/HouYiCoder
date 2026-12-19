@@ -44,6 +44,10 @@ pub use recap::{RecapSource, RecapUsage};
 mod notification;
 pub use notification::NotificationTopic;
 
+/// The request-prefix digests a session persists beside a turn's usage.
+mod fingerprint;
+pub use fingerprint::PromptFingerprintFields;
+
 /// The event vocabulary the log stores.
 mod vocabulary;
 pub use vocabulary::SessionEvent;

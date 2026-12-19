@@ -51,6 +51,7 @@ PREFIX_CHANGE_CAUSES = {
     "model-switch",
     "tools-changed",
     "retention-demoted",
+    "turn-reasoning-strip",
     "system-static-changed",
     "system-active-rules-changed",
     "system-memory-index-changed",
@@ -64,7 +65,7 @@ PREFIX_CHANGE_CAUSES = {
 # A break on the step right after one of these is a secondary invalidation of
 # the same prefix, not a fresh independent cause.
 ACTIVE_BREAK_CAUSES = {"payload-fold", "ttl-expired"}
-SECONDARY_BREAK_CAUSES = {None, "payload-fold", "retention-demoted", "unknown"}
+SECONDARY_BREAK_CAUSES = {None, "payload-fold", "retention-demoted", "turn-reasoning-strip", "unknown"}
 
 
 def load_events(path: str) -> list[dict[str, Any]]:

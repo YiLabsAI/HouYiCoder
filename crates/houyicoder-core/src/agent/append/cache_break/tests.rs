@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
-use houyicoder_protocol::llm::{Usage, UsageProvenance};
+use houyicoder_protocol::llm::{ToolDef, Usage, UsageProvenance};
 use houyicoder_session::SessionStore;
 
 use super::now_millis;
@@ -444,5 +444,73 @@ async fn test_payload_fold_break_attributed() {
         folded,
         vec![Some(1), Some(1), None],
         "each break records the payloads folded this turn"
+    );
+}
+
+/// A reopened session compares its first request against the persisted
+/// prefix fingerprint, so a tool-schema change is named instead of unknown.
+#[tokio::test]
+async fn test_resume_names_tools_change() {
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runner = test_runner(store.clone());
+    let session = SessionId::new();
+    let assemble = |runner: &Runner, tools: &[ToolDef]| {
+        runner.context_builder.build_for_turn(
+            &[],
+            None,
+            None,
+            &AssemblyInput {
+                tool_defs: tools,
+                active_rules: None,
+                memory_index: None,
+                announced_skills: &[],
+                discovered_skills: &[],
+                mcp_instructions: None,
+            },
+            false,
+        );
+    };
+    assemble(&runner, &[]);
+    runner
+        .append_turn_usage(session, "m", &reported_usage(20_000, 19_500), false, None)
+        .await
+        .expect("first session hit");
+
+    let reopened = test_runner(store.clone());
+    reopened.seed_session_from_log(session);
+    let tool = ToolDef {
+        name: "extra_tool".into(),
+        description: "desc".into(),
+        input_schema: serde_json::json!({"type": "object"}),
+    };
+    assemble(&reopened, &[tool]);
+    reopened
+        .append_turn_usage(session, "m", &reported_usage(20_000, 3_000), false, None)
+        .await
+        .expect("reopened miss");
+
+    let events = store.replay(session).await.expect("replay");
+    assert_eq!(break_causes(&events), vec!["tools-changed".to_string()]);
+}
+
+/// A historical-reasoning strip names its own cache break cause.
+#[tokio::test]
+async fn test_reasoning_strip_break_cause() {
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let runner = test_runner(store.clone());
+    let session = SessionId::new();
+    runner
+        .append_turn_usage(session, "m", &reported_usage(20_000, 19_500), false, None)
+        .await
+        .expect("first hit");
+    runner.cached_prefix().mark_reasoning_stripped();
+    runner
+        .append_turn_usage(session, "m", &reported_usage(20_000, 3_000), false, None)
+        .await
+        .expect("strip miss");
+    let events = store.replay(session).await.expect("replay");
+    assert_eq!(
+        break_causes(&events),
+        vec!["turn-reasoning-strip".to_string()]
     );
 }

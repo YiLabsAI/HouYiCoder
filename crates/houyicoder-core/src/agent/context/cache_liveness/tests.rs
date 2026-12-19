@@ -799,3 +799,32 @@ fn assert_reset_clears_fold_intent(name: &str, reset: impl FnOnce(&CachedPrefixS
         "{name} clears the pending fold intent"
     );
 }
+
+/// A historical-reasoning strip changes the prefix on purpose. The partial
+/// cache read that follows is that change's cost, so record_turn must not
+/// arm a full recompute or another fold batch.
+#[test]
+fn test_reasoning_strip_keeps_prefix() {
+    let s = Arc::new(CachedPrefixState::new());
+    s.record_turn(1_000, 100_000);
+    let policy = CacheLivenessRetentionPolicy::new(Arc::clone(&s));
+    assert_eq!(
+        policy.decide(&ctx(0, Some("b1"), 1)),
+        RetentionDecision::Materialize
+    );
+    s.mark_reasoning_stripped();
+    s.record_turn(2_000, 20_000);
+    assert!(
+        !s.take_fold_pending(),
+        "an attributed strip does not arm another fold batch"
+    );
+    assert!(
+        s.reasoning_stripped(),
+        "the break detector can still name the strip"
+    );
+    assert_eq!(
+        policy.decide(&ctx(7, Some("b1"), 2)),
+        RetentionDecision::Materialize,
+        "the strip change is not treated as a server collapse"
+    );
+}

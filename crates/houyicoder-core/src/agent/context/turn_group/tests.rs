@@ -4,6 +4,7 @@ use super::*;
 use std::sync::Arc;
 
 use crate::agent::context::Tokenizer;
+use crate::agent::context::cache_liveness::{CacheLivenessRetentionPolicy, CachedPrefixState};
 use crate::agent::context::retention::BudgetedRetentionPolicy;
 use crate::agent::context::retention::RetentionDecision;
 use houyicoder_context::{EventId, NotificationTopic, RecapSource, SessionId};
@@ -927,4 +928,137 @@ fn test_notify_turn_drops_reasoning() {
         })
         .collect();
     assert_eq!(reasonings, vec![None, Some("fresh wake thought".into())]);
+}
+
+/// A reasoning-echo model with tool definitions keeps earlier turns'
+/// reasoning, so the next user turn reuses the exact prefix the previous
+/// request ended on instead of re-sending a changed one.
+#[test]
+fn test_tool_session_keeps_history() {
+    let events = vec![
+        evt(user("first")),
+        evt(SessionEvent::AssistantMessage {
+            text: "checking".into(),
+            thinking: Some("first thought".into()),
+        }),
+        evt(SessionEvent::ToolCall {
+            call_id: "c1".into(),
+            tool: "read".into(),
+            input: serde_json::json!({"path": "a.rs"}),
+        }),
+        evt(SessionEvent::tool_result(
+            "c1",
+            serde_json::json!({"ok": true}),
+        )),
+        evt(SessionEvent::AssistantMessage {
+            text: "done".into(),
+            thinking: Some("second thought".into()),
+        }),
+    ];
+    let scope = AssemblyScope {
+        id: 1,
+        mutating: true,
+    };
+    let policy = AgeRetentionPolicy::default();
+    let turn_one = assemble_model_input_cached(
+        &events,
+        None,
+        &policy,
+        scope,
+        None,
+        HistoryReasoning::Retain,
+    );
+    let mut with_second = events.clone();
+    with_second.push(evt(user("second")));
+    let turn_two = assemble_model_input_cached(
+        &with_second,
+        None,
+        &policy,
+        scope,
+        None,
+        HistoryReasoning::Retain,
+    );
+    let reasonings: Vec<Option<String>> = turn_two
+        .iter()
+        .filter_map(|item| match item {
+            InputItem::Assistant { reasoning, .. } => Some(reasoning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasonings,
+        vec![
+            Some("first thought".to_string()),
+            Some("second thought".to_string())
+        ]
+    );
+    assert_eq!(
+        &turn_two[..turn_one.len()],
+        &turn_one[..],
+        "the second turn reuses the first turn's exact prefix"
+    );
+}
+
+/// Past the historical-reasoning ceiling, earlier turns lose their reasoning
+/// once and the policy is told the prefix changed on purpose.
+#[test]
+fn test_history_reasoning_cap_strips() {
+    let big = "x".repeat(MAX_HISTORICAL_REASONING_BYTES + 1);
+    let events = vec![
+        evt(user("first")),
+        evt(SessionEvent::AssistantMessage {
+            text: "answered".into(),
+            thinking: Some(big),
+        }),
+        evt(user("second")),
+        evt(SessionEvent::AssistantMessage {
+            text: "continued".into(),
+            thinking: Some("kept thought".into()),
+        }),
+    ];
+    let scope = AssemblyScope {
+        id: 1,
+        mutating: true,
+    };
+    let cached = Arc::new(CachedPrefixState::new());
+    let policy = CacheLivenessRetentionPolicy::new(cached.clone());
+    let items = assemble_model_input_cached(
+        &events,
+        None,
+        &policy,
+        scope,
+        None,
+        HistoryReasoning::Retain,
+    );
+    let reasonings: Vec<Option<String>> = items
+        .iter()
+        .filter_map(|item| match item {
+            InputItem::Assistant { reasoning, .. } => Some(reasoning.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasonings, vec![None, Some("kept thought".to_string())]);
+    assert_eq!(
+        historical_reasoning_bytes(&events, 2),
+        MAX_HISTORICAL_REASONING_BYTES + 1
+    );
+    assert!(
+        cached.reasoning_stripped(),
+        "the strip is registered as an attributed prefix change"
+    );
+    // A later assembly over the same over-cap history strips the same bytes,
+    // so after the attributed response the prefix is not marked again.
+    cached.clear_reasoning_stripped();
+    drop(assemble_model_input_cached(
+        &events,
+        None,
+        &policy,
+        scope,
+        None,
+        HistoryReasoning::Retain,
+    ));
+    assert!(
+        !cached.reasoning_stripped(),
+        "repeated assemblies over the same ceiling do not re-mark the prefix"
+    );
 }

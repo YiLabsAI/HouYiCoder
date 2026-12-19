@@ -115,6 +115,7 @@ fn build_page_meta(page: &mut ResidentPage) {
             SessionEvent::ContextCleared { .. }
             | SessionEvent::CompactionBoundary { .. }
             | SessionEvent::TurnUsage { .. }
+            | SessionEvent::PromptFingerprint(_)
             | SessionEvent::ModelStepTiming { .. }
             | SessionEvent::CacheBreak { .. }
             | SessionEvent::ContextRecall { .. }
@@ -218,6 +219,7 @@ fn extend_meta(page: &mut ResidentPage, delta: &[LocatedEvent]) {
             SessionEvent::ContextCleared { .. }
             | SessionEvent::CompactionBoundary { .. }
             | SessionEvent::TurnUsage { .. }
+            | SessionEvent::PromptFingerprint(_)
             | SessionEvent::ModelStepTiming { .. }
             | SessionEvent::CacheBreak { .. }
             | SessionEvent::ContextRecall { .. }

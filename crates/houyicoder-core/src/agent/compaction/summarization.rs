@@ -383,6 +383,7 @@ fn event_byte_len(event: &SessionLogEntry) -> usize {
         SessionEvent::TruncationVerdict { .. } => 0,
         SessionEvent::WorktreeEnter { .. } | SessionEvent::WorktreeExit { .. } => 0,
         SessionEvent::TurnUsage { .. }
+        | SessionEvent::PromptFingerprint(_)
         | SessionEvent::HookSignal { .. }
         | SessionEvent::TurnStarted { .. }
         | SessionEvent::SubagentSpawn { .. }
