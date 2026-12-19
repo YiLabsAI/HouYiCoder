@@ -12,10 +12,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from report_context_metrics import (  # noqa: E402
     analyze,
+    bash_command_succeeded,
     collect_steps,
     estimate_tokens,
     format_report,
+    has_background_ampersand,
     main,
+    strip_trailing_null_redirect,
 )
 
 
@@ -249,6 +252,28 @@ def test_hit_rates_include_compaction_calls():
     assert (
         "compaction_summary: 50000 tokens (0 steps, 1 compaction calls)" in text
     )
+
+
+def test_bash_command_chain_queries():
+    assert bash_command_succeeded("cd /work && sed -n '1,20p' a.rs && grep -n \"x\" b.rs", 1, True)
+    assert bash_command_succeeded("cd /work && grep -rn foo crates/ 2>/dev/null", 1, True)
+    assert bash_command_succeeded("grep -rn foo crates/ 2>/dev/null", 1, True)
+    assert bash_command_succeeded("cd /work && echo hi &>/dev/null && grep pat f", 1, True)
+    assert bash_command_succeeded("cd /work && grep pat f < data", 1, True)
+    assert bash_command_succeeded("cd /work && grep pat f > out", 1, True)
+    assert bash_command_succeeded("cd /work && grep pat f 2>&1", 1, True)
+    assert bash_command_succeeded("cd /work && git diff --exit-code", 1, True)
+    assert not bash_command_succeeded("cd /missing && grep pat file", 1, False)
+    assert not bash_command_succeeded("cd /work && grep pat file &", 1, True)
+    assert not bash_command_succeeded("cd /work && sed -n '1,2p' a.rs && rm b", 1, True)
+    assert not bash_command_succeeded("cd $DIR && grep pat file", 1, True)
+    assert not bash_command_succeeded("cd /work && grep '[' file", 2, True)
+    assert strip_trailing_null_redirect("foo 12>/dev/null") == "foo 12"
+    assert strip_trailing_null_redirect("foo2>/dev/null") == "foo2"
+    assert strip_trailing_null_redirect("grep pat f 2>/dev/null") == "grep pat f"
+    assert not has_background_ampersand("echo hi &>/dev/null")
+    assert not has_background_ampersand("echo hi >&2")
+    assert has_background_ampersand("echo hi &")
 
 
 def test_reuse_counts_recall_rerun_and_args():

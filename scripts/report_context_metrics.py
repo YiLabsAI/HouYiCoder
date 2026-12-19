@@ -519,17 +519,163 @@ def reuse_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[
     }
 
 
+def strip_trailing_null_redirect(stage: str) -> str:
+    """Drop a trailing null redirect so a query stage keeps its command word.
+
+    The digit form only matches a standalone descriptor: a descriptor digit
+    glued to a word is part of that word, not a redirect.
+    """
+    trimmed = stage.strip()
+    for suffix in ("2>/dev/null", ">/dev/null"):
+        if trimmed.endswith(suffix):
+            head = trimmed[: -len(suffix)]
+            last = head[-1:]
+            glued = suffix.startswith("2") and (last.isalnum() or last == "_")
+            stripped = head.rstrip()
+            if not glued and stripped and not stripped.endswith(("|", "&", ";", "<", ">")):
+                return stripped
+    return trimmed
+
+
 def single_command_words(command: str) -> list[str] | None:
-    """Words of a plain single command, or None for a chain, pipe, or redirect."""
-    if any(token in command for token in ("|", "&", ";", "\n", "<", ">")):
+    """Words of a plain single command, or None for a chain or pipeline.
+
+    Mirrors the canonical rule: a pipe or an and-or-semicolon separator yields
+    None, while a redirect stays part of the line and does not by itself
+    refuse it.
+    """
+    stage = strip_trailing_null_redirect(command)
+    if any(token in stage for token in ("|", ";", "&&", "||")):
         return None
-    words = command.split()
+    words = stage.split()
     while words and "=" in words[0] and not words[0].startswith(("-", "=")):
         name = words[0].split("=", 1)[0]
         if not name.isidentifier():
             break
         words = words[1:]
     return words or None
+
+
+def split_top_level_stages(command: str) -> list[str] | None:
+    """Split on double-ampersand and semicolons outside quotes; None on newline or open quote."""
+    stages: list[str] = []
+    start = 0
+    in_single = False
+    in_double = False
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char == "\n" and not in_single and not in_double:
+            return None
+        elif (
+            char == "&"
+            and not in_single
+            and not in_double
+            and command[index + 1 : index + 2] == "&"
+        ):
+            stages.append(command[start:index])
+            index += 2
+            start = index
+            continue
+        elif char == ";" and not in_single and not in_double:
+            stages.append(command[start:index])
+            start = index + 1
+        index += 1
+    if in_single or in_double:
+        return None
+    stages.append(command[start:])
+    return stages
+
+
+def has_top_level_pipe(command: str) -> bool:
+    in_single = False
+    in_double = False
+    for char in command:
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char == "|" and not in_single and not in_double:
+            return True
+    return False
+
+
+def has_background_ampersand(command: str) -> bool:
+    in_single = False
+    in_double = False
+    for index, char in enumerate(command):
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char == "&" and not in_single and not in_double:
+            prev = command[index - 1] if index > 0 else ""
+            nxt = command[index + 1] if index + 1 < len(command) else ""
+            if prev != "&" and nxt != "&" and prev not in (">", "<") and nxt != ">":
+                return True
+    return False
+
+
+def is_literal_dir(word: str) -> bool:
+    if len(word) >= 2 and word[0] == "'" and word[-1] == "'":
+        inner = word[1:-1]
+        return bool(inner) and "'" not in inner
+    if len(word) >= 2 and word[0] == '"' and word[-1] == '"':
+        inner = word[1:-1]
+        return bool(inner) and not any(mark in inner for mark in ('"', "$", "`", "\\"))
+    return bool(word) and not any(
+        mark in word for mark in ("$", "`", ">", "<", "(", ")", '"', "'", ";", "|", "&")
+    )
+
+
+def literal_cd_dir(stage: str) -> str | None:
+    """The directory word when the stage is exactly cd with one literal token."""
+    trimmed = stage.strip()
+    if not trimmed.startswith("cd") or len(trimmed) <= 2 or not trimmed[2].isspace():
+        return None
+    rest = trimmed[2:].strip()
+    if not rest:
+        return None
+    if rest[0] in "\"'":
+        quote = rest[0]
+        end = rest.find(quote, 1)
+        if end < 0 or rest[end + 1 :].strip():
+            return None
+        word = rest[: end + 1]
+    else:
+        if any(char.isspace() for char in rest):
+            return None
+        word = rest
+    return word if is_literal_dir(word) else None
+
+
+def command_after_cd(command: str) -> str | None:
+    """The chain after a leading literal cd, when that cd is proven successful."""
+    trimmed = command.strip()
+    split_at = -1
+    in_single = False
+    in_double = False
+    index = 0
+    while index + 1 < len(trimmed):
+        char = trimmed[index]
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char == "&" and not in_single and not in_double and trimmed[index + 1] == "&":
+            split_at = index
+            break
+        index += 1
+    if split_at < 0 or literal_cd_dir(trimmed[:split_at]) is None:
+        return None
+    tail = trimmed[split_at + 2 :].strip()
+    if not tail or "\n" in tail or has_background_ampersand(tail):
+        return None
+    return tail
 
 
 def git_diff_reports_change(words: list[str]) -> bool:
@@ -564,35 +710,59 @@ def exit_is_semantic_success(words: list[str], exit_code: int) -> bool:
 
 
 def last_chain_stage(command: str) -> str | None:
-    if "|" in command or "\n" in command or "\"" in command or "'" in command:
+    if has_top_level_pipe(command):
         return None
-    stages = command.replace(";", "&&").split("&&")
-    if len(stages) < 2:
+    stages = split_top_level_stages(command)
+    if stages is None or len(stages) < 2:
         return None
     tail = stages[-1].strip()
-    if not tail or "&" in tail:
+    if not tail or has_background_ampersand(tail):
         return None
     return tail
 
 
-def bash_command_succeeded(command: str, exit_code: int, stderr_empty: bool) -> bool:
-    """Approximate the canonical bash success rule for semantic exits.
+def contains_cd_stage(command: str) -> bool:
+    stages = split_top_level_stages(command)
+    if stages is None:
+        return True
+    return any(stage.strip().split()[:1] == ["cd"] for stage in stages)
 
-    A plain single command is judged by its own first word. A chain without a
-    pipeline is judged by its trailing stage only when stderr is empty, since
-    an empty stderr is the evidence the earlier stages did not fail. Quoted
-    and redirected commands fall back to the plain failure rule.
+
+def trailing_query_succeeded(command: str, exit_code: int) -> bool:
+    if has_top_level_pipe(command) or contains_cd_stage(command):
+        return False
+    tail = last_chain_stage(command)
+    if tail is None:
+        return False
+    words = single_command_words(tail)
+    return words is not None and exit_is_semantic_success(words, exit_code)
+
+
+def bash_command_succeeded(command: str, exit_code: int, stderr_empty: bool) -> bool:
+    """Mirror the canonical bash success rule for semantic exits.
+
+    A plain single command is judged by its own first word after a trailing
+    null redirect is dropped. A chain without a pipeline is judged by its
+    trailing query only when stderr is empty, since empty stderr is the
+    evidence the earlier stages did not fail. A leading literal cd is
+    stripped first, matching the Rust rule this report summarizes.
     """
+    if exit_code == 0:
+        return True
     plain = single_command_words(command)
     if plain is not None:
         return exit_is_semantic_success(plain, exit_code)
     if not stderr_empty:
         return False
-    tail = last_chain_stage(command)
-    if tail is None:
+    tail = command_after_cd(command)
+    if tail is not None:
+        tail_words = single_command_words(tail)
+        if tail_words is not None:
+            return exit_is_semantic_success(tail_words, exit_code)
+        return trailing_query_succeeded(tail, exit_code)
+    if contains_cd_stage(command):
         return False
-    tail_words = single_command_words(tail)
-    return tail_words is not None and exit_is_semantic_success(tail_words, exit_code)
+    return trailing_query_succeeded(command, exit_code)
 
 
 def tool_result_failed(output: Any, tool_name: str, call_input: Any) -> bool:

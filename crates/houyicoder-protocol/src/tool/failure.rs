@@ -153,20 +153,67 @@ fn stderr_is_empty(output: &Value) -> bool {
 
 /// The simple command after a leading cd into one literal directory and the and
 /// operator, when the call is exactly that shape. None when the head is not a
-/// plain cd into one token, the directory carries an expansion or redirect, or
-/// the tail carries an ampersand or a newline (a command boundary this check
-/// rejects). A pipeline or sequence operator in the tail is left to the
-/// semantic-exit check, which returns None for any compound tail.
+/// plain cd into one token, the directory carries an expansion or redirect, the
+/// tail carries a background ampersand or a newline, or the tail is empty. An
+/// and-or-semicolon chain after the cd is allowed: the trailing query check
+/// judges its last stage when the earlier stages wrote no stderr.
 fn command_after_cd(command: &str) -> Option<&str> {
     let (head, tail) = split_top_level_and(command.trim())?;
     if !is_one_literal_cd(head) {
         return None;
     }
     let tail = tail.trim();
-    if tail.contains(['&', '\n']) {
+    if tail.is_empty() || tail.contains('\n') || has_background_ampersand(tail) {
         return None;
     }
     Some(tail)
+}
+
+/// Whether an unquoted single ampersand runs a command in the background. The
+/// and operator pairs and redirection ampersands are not background markers.
+fn has_background_ampersand(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    for (index, byte) in bytes.iter().enumerate() {
+        match *byte {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'&' if !in_single && !in_double => {
+                let prev = index.checked_sub(1).and_then(|i| bytes.get(i)).copied();
+                let next = bytes.get(index + 1).copied();
+                let is_and_pair = prev == Some(b'&') || next == Some(b'&');
+                let is_redirect = prev == Some(b'>') || prev == Some(b'<') || next == Some(b'>');
+                if !is_and_pair && !is_redirect {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The command with a trailing harmless null redirect removed, so a query
+/// command word survives a redirect sent to /dev/null. The digit form only
+/// matches a standalone descriptor: a descriptor digit glued to a word is
+/// part of that word, not a redirect.
+fn strip_trailing_null_redirect(command: &str) -> &str {
+    let trimmed = command.trim();
+    for suffix in ["2>/dev/null", ">/dev/null"] {
+        if let Some(head) = trimmed.strip_suffix(suffix) {
+            let glued_digit = suffix.starts_with('2')
+                && trimmed[..head.len()]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let head = head.trim_end();
+            if !glued_digit && !head.is_empty() && !head.ends_with(['|', '&', ';', '<', '>']) {
+                return head;
+            }
+        }
+    }
+    trimmed
 }
 
 /// Whether a chained command's last stage is a read-only query whose non-zero
@@ -212,7 +259,7 @@ fn last_chain_stage(command: &str) -> Option<&str> {
         return None;
     }
     let tail = stages.last()?.trim();
-    if tail.is_empty() || tail.contains('&') {
+    if tail.is_empty() || has_background_ampersand(tail) {
         return None;
     }
     Some(tail)
@@ -337,6 +384,7 @@ pub fn is_hook_refusal(output: &Value) -> bool {
 /// failing. A compound command yields no command word (its exit code belongs
 /// to the last stage), so it stays a failure on non-zero.
 fn exit_is_semantic_success(command: &str, exit_code: i64) -> bool {
+    let command = strip_trailing_null_redirect(command);
     let Some(word) = simple_command_word(command) else {
         return false;
     };

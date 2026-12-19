@@ -278,6 +278,71 @@ fn test_cd_grep_exit() {
     ));
 }
 
+/// A cd-led chain may carry several stages before its trailing query, and a
+/// query may end in a null redirect. With empty stderr the trailing search
+/// owns the exit, while a non-query ending, a background job, a failed cd, or
+/// exit 2 stays a failure.
+#[test]
+fn test_cd_chain_query_exit() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for command in [
+        "cd /work && sed -n '1,20p' a.rs && grep -n \"x\" b.rs",
+        "cd /work && grep -rn foo crates/ 2>/dev/null",
+        "grep -rn foo crates/ 2>/dev/null",
+        "cd /work && echo hi &>/dev/null && grep pat f",
+        "cd /work && grep pat f < data",
+        "cd /work && grep pat f > out",
+        "cd /work && grep pat f 2>&1",
+        "cd /work && grep \"a&b\" f",
+        "cd /work && git status; rg missing file",
+    ] {
+        assert!(
+            !tool_result_failed(&out, "bash", &bash(command)),
+            "trailing query owns the exit: {command:?}"
+        );
+    }
+    for command in [
+        "cd /work && sed -n '1,20p' a.rs && rm b.rs",
+        "cd /work && grep pat file &",
+        "cd /work && grep pat f 2>/dev/null && cat missing",
+        "cd \"$DIR\" && sed -n '1,2p' a.rs && grep pat f",
+    ] {
+        assert!(
+            tool_result_failed(&out, "bash", &bash(command)),
+            "stays a failure: {command:?}"
+        );
+    }
+    let failed_cd = serde_json::json!({
+        "success": false, "exit_code": 1, "stderr": "cd: no such file or directory"
+    });
+    assert!(tool_result_failed(
+        &failed_cd,
+        "bash",
+        &bash("cd /missing && grep pat file")
+    ));
+    let exit_two = serde_json::json!({"success": false, "exit_code": 2, "stderr": ""});
+    assert!(tool_result_failed(
+        &exit_two,
+        "bash",
+        &bash("cd /work && grep pat file 2>/dev/null")
+    ));
+}
+
+/// A redirection ampersand is not a background marker, and a null redirect
+/// glued to a descriptor or word is not stripped as fd 2.
+#[test]
+fn test_redirect_ampersand_edges() {
+    assert!(!has_background_ampersand("echo hi &>/dev/null"));
+    assert!(!has_background_ampersand("echo hi >&2"));
+    assert!(has_background_ampersand("echo hi &"));
+    assert_eq!(strip_trailing_null_redirect("foo 12>/dev/null"), "foo 12");
+    assert_eq!(strip_trailing_null_redirect("foo2>/dev/null"), "foo2");
+    assert_eq!(
+        strip_trailing_null_redirect("grep pat f 2>/dev/null"),
+        "grep pat f"
+    );
+}
+
 /// A leading literal cd followed by a status print and a trailing search owns
 /// the search's no-match exit, the common agent shape where the last stage
 /// still answers rather than fails. A dynamic cd, a non-empty stderr, a pipe,
