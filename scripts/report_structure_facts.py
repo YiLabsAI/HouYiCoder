@@ -36,10 +36,11 @@ reviewer spends 10 min on known facts, not 30 min digging):
   - clone delta >0 (vs CLONE_BASELINE)
   - suppression without-reason >0
 
-Run: python3 scripts/report_structure_facts.py  (always exit 0)
+Run: python3 scripts/report_structure_facts.py [--base REV]  (always exit 0)
 """
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -325,10 +326,52 @@ def module_dead_code_ratchet() -> dict:
 # rules/identifiers.py so this report and the identifier gate share one source.
 
 
-def new_word_introductions() -> dict:
-    """Identifiers introduced by the current change (working tree vs the dev
-    merge-base) whose words are NOT in the repo's vocabulary or the standard
-    systems canon.
+def merge_base(reference: str) -> str:
+    """The merge-base hash of HEAD and a reference, or empty when unknown."""
+    try:
+        result = subprocess.run(
+            ["git", "merge-base", "HEAD", reference],
+            capture_output=True, text=True, cwd=str(REPO),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout.strip()
+
+
+def head_commit() -> str:
+    """The current HEAD hash, or empty when git is unavailable."""
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True, text=True, cwd=str(REPO),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout.strip()
+
+
+def resolve_base(explicit: str | None) -> str:
+    """Resolve the diff base revision for the vocabulary comparison.
+
+    An explicit --base wins. Otherwise compare against the dev merge-base, and
+    when dev is already contained in HEAD fall back to the upstream merge-base
+    so a branch merged with dev before push still audits the whole release
+    range; without an upstream ref the dev result stands.
+    """
+    if explicit:
+        return explicit
+    base = merge_base("dev")
+    if base and base == head_commit():
+        upstream = merge_base("@{u}")
+        if upstream:
+            return upstream
+    return base or "HEAD"
+
+
+def new_word_introductions(base: str | None = None) -> dict:
+    """Identifiers introduced by the current change (working tree vs the base
+    revision resolved by resolve_base) whose words are NOT in the repo's
+    vocabulary or the standard systems canon.
 
     The codebase IS the glossary, and the canon (rules.vocabulary) is the floor
     of standard systems terms every reviewer already knows. A word absent from
@@ -341,13 +384,7 @@ def new_word_introductions() -> dict:
     impl + let are excluded (impl names an existing trait; let locals are
     noise). Words of len < 2 or pure-numeric are dropped.
     """
-    try:
-        base = subprocess.run(
-            ["git", "merge-base", "HEAD", "dev"],
-            capture_output=True, text=True, cwd=str(REPO),
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        base = ""
+    base = base if base is not None else resolve_base(None)
     if not base:
         base = "HEAD"
     # Vocabulary: words in declarations at the base tree (the codebase before
@@ -479,13 +516,27 @@ def test_health_census() -> dict:
     }
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line: only --base selects the vocabulary diff base."""
+    parser = argparse.ArgumentParser(
+        description="Structure facts report for the deep-review standard."
+    )
+    parser.add_argument(
+        "--base",
+        help="base revision for the unfamiliar-word comparison; defaults to "
+        "the dev merge-base with an upstream fallback",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
     sup = suppression_inventory()
     enums = enum_match_sites()
     bands = file_line_bands()
     structs = struct_field_counts()
     clones = clone_ratchet()
-    new_words = new_word_introductions()
+    new_words = new_word_introductions(resolve_base(args.base))
     mod_dead = module_dead_code_ratchet()
     health = test_health_census()
 

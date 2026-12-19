@@ -152,28 +152,14 @@ def collect_steps(events: list[dict[str, Any]]) -> list[UsageStep]:
     steps: list[UsageStep] = []
     last_recorded: UsageStep | None = None
     awaiting_first = False
-    turn = 0
-    input_open = False
+    turns = TurnTracker()
     for index, event in enumerate(events):
+        turn = turns.advance(event)
         kind = event.get("type")
-        if kind == "UserInput":
-            if not input_open:
-                input_open = True
-                turn += 1
-        elif kind == "TurnStarted":
-            stated = event.get("turn")
-            if isinstance(stated, int):
-                turn = stated
-            elif not input_open:
-                turn += 1
-            input_open = False
-        elif kind == "CompactionBoundary":
+        if kind == "CompactionBoundary":
             awaiting_first = True
             last_recorded = None
         elif kind == "TurnUsage":
-            stated = event.get("turn")
-            if isinstance(stated, int):
-                turn = stated
             if is_main_usage(event):
                 step = UsageStep(
                     index=index,
@@ -214,7 +200,7 @@ def classify_miss(step: UsageStep, cause: str | None, prev_active_break: bool) -
     if cause == "ttl-expired":
         return "idle_expired"
     if cause == "compact":
-        return "compaction_summary"
+        return "compaction_first_call"
     if cause in PREFIX_CHANGE_CAUSES:
         return "prefix_changed"
     return "unknown_cause"
@@ -226,30 +212,41 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
     compaction_input = 0
     compaction_cache = 0
     compaction_calls = 0
+    compaction_reported_calls = 0
     for event in events:
         if event.get("type") == "TurnUsage" and event.get("compaction"):
             compaction_calls += 1
-            compaction_input += int(event.get("input_tokens", 0))
-            compaction_cache += int(event.get("cache_read_input_tokens", 0))
+            if event.get("cache_read_reported") is True:
+                compaction_reported_calls += 1
+                compaction_input += int(event.get("input_tokens", 0))
+                compaction_cache += int(event.get("cache_read_input_tokens", 0))
     uncached = [float(step.input - step.cache_read) for step in steps]
     normal_reuse: list[float] = []
     miss_tokens: Counter[str] = Counter()
     miss_counts: Counter[str] = Counter()
+    reported_steps = 0
+    reported_input = 0
+    reported_cache = 0
     prev: UsageStep | None = None
     for step in steps:
+        reported = step.event.get("cache_read_reported") is True
+        if reported:
+            reported_steps += 1
+            reported_input += step.input
+            reported_cache += step.cache_read
         cause = step.cause
         if prev is not None:
             expected = min(prev.input, step.input)
             shortfall = max(0, expected - step.cache_read)
             threshold = max(MIN_MISS_TOKENS, expected // CACHE_PCT_DIVISOR)
             # A normal step has no recorded break and no compaction in front of
-            # it; only these measure steady-state prefix reuse.
-            if expected > 0 and cause is None and not step.after_compaction:
+            # it; only reported readings measure steady-state prefix reuse.
+            if expected > 0 and cause is None and not step.after_compaction and reported:
                 normal_reuse.append(min(1.0, step.cache_read / expected))
             prev_active_break = prev.cause in ACTIVE_BREAK_CAUSES
             # An old log without the reported flag says nothing about cache
             # reads, so it cannot contribute a miss.
-            if step.event.get("cache_read_reported") is True and shortfall > threshold:
+            if reported and shortfall > threshold:
                 source = classify_miss(step, cause, prev_active_break)
                 miss_tokens[source] += shortfall
                 miss_counts[source] += 1
@@ -260,8 +257,8 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
     compaction_uncached = max(0, compaction_input - compaction_cache)
     if compaction_uncached > 0:
         miss_tokens["compaction_summary"] += compaction_uncached
-    all_input = total_input + compaction_input
-    all_cache = total_cache + compaction_cache
+    all_input = reported_input + compaction_input
+    all_cache = reported_cache + compaction_cache
     avoidable = (
         miss_tokens["active_fold"]
         + miss_tokens["secondary_invalidation"]
@@ -272,10 +269,21 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
         "steps": len(steps),
         "total_input": total_input,
         "total_cache_read": total_cache,
-        "main_loop_hit_rate": total_cache / total_input if total_input else None,
+        "main_loop_hit_rate": (
+            reported_cache / reported_input if reported_input else None
+        ),
+        "reported_steps": reported_steps,
+        "reported_input": reported_input,
+        "reported_cache_read": reported_cache,
         "all_inclusive_input": all_input,
         "all_inclusive_cache_read": all_cache,
         "all_inclusive_hit_rate": all_cache / all_input if all_input else None,
+        "compaction_input": compaction_input,
+        "compaction_cache_read": compaction_cache,
+        "compaction_reported_calls": compaction_reported_calls,
+        "compaction_summary_hit_rate": (
+            compaction_cache / compaction_input if compaction_input else None
+        ),
         "normal_prefix_reuse_mean": mean(normal_reuse),
         "normal_prefix_reuse_p50": percentile(normal_reuse, 50),
         "normal_prefix_reuse_steps": len(normal_reuse),
@@ -392,34 +400,67 @@ def latency_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dic
     }
 
 
-def fold_entries(events: list[dict[str, Any]]) -> list[tuple[int, Any, str, str, str]]:
+class TurnTracker:
+    """Turn numbers in the same sequence collect_steps uses.
+
+    UserInput opens a turn, TurnStarted takes its stated turn when present and
+    otherwise advances a new turn, and TurnUsage adopts its stated turn. The
+    floor of one keeps legacy logs without turn markers on turn one.
+    """
+
+    def __init__(self) -> None:
+        self.turn = 0
+        self.input_open = False
+
+    def advance(self, event: dict[str, Any]) -> int:
+        kind = event.get("type")
+        if kind == "UserInput":
+            if not self.input_open:
+                self.input_open = True
+                self.turn += 1
+        elif kind == "TurnStarted":
+            stated = event.get("turn")
+            if isinstance(stated, int):
+                self.turn = stated
+            elif not self.input_open:
+                self.turn += 1
+            self.input_open = False
+        elif kind == "TurnUsage":
+            stated = event.get("turn")
+            if isinstance(stated, int):
+                self.turn = stated
+        return max(1, self.turn)
+
+
+def fold_entries(events: list[dict[str, Any]]) -> list[tuple[int, int, str, str, str]]:
     """Folded payloads as (event index, turn, block ref, call id, payload kind).
 
-    Turn comes from the most recent TurnStarted event, since a fold record
-    carries no turn of its own. Each block ref stands for one folded payload:
-    a call whose arguments and result are both folded yields two entries.
+    Turn comes from the event's own turn when stated and otherwise from the
+    shared turn tracker, since a fold record may carry no turn of its own.
+    Each block ref stands for one folded payload: a call whose arguments and
+    result are both folded yields two entries.
     """
-    entries: list[tuple[int, Any, str, str, str]] = []
+    entries: list[tuple[int, int, str, str, str]] = []
     seen: set[str] = set()
-    turn: Any = 1
+    turns = TurnTracker()
     for index, event in enumerate(events):
-        kind = event.get("type")
-        if kind == "TurnStarted" and "turn" in event:
-            turn = event["turn"]
-        elif kind == "PayloadFolds":
-            fold_turn = event.get("turn", turn)
-            for fold in event.get("folds", []):
-                if not isinstance(fold, dict) or fold.get("decision") != "fold":
-                    continue
-                ref = str(fold.get("block_ref", ""))
-                if not ref or ref in seen:
-                    continue
-                seen.add(ref)
-                payload_kind, _, call_id = ref.partition(":")
-                if not call_id:
-                    call_id = payload_kind
-                    payload_kind = "result"
-                entries.append((index, fold_turn, ref, call_id, payload_kind))
+        current = turns.advance(event)
+        if event.get("type") != "PayloadFolds":
+            continue
+        stated = event.get("turn")
+        fold_turn = stated if isinstance(stated, int) else current
+        for fold in event.get("folds", []):
+            if not isinstance(fold, dict) or fold.get("decision") != "fold":
+                continue
+            ref = str(fold.get("block_ref", ""))
+            if not ref or ref in seen:
+                continue
+            seen.add(ref)
+            payload_kind, _, call_id = ref.partition(":")
+            if not call_id:
+                call_id = payload_kind
+                payload_kind = "result"
+            entries.append((index, fold_turn, ref, call_id, payload_kind))
     return entries
 
 
@@ -448,24 +489,40 @@ def estimate_tokens(value: Any) -> int:
 
 
 def reuse_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[str, Any]:
+    """Folded payload reuse, recalling and rerunning, and residency integrals.
+
+    Counts are folded payload entries: the args and result of one call fold
+    separately and each is an entry. The folded_recalled, folded_reran,
+    folded_recall_rate, folded_rerun_rate, original_residency_integral, and
+    folded_savings_integral fields replace the old combined retrieved, stale,
+    and residency keys. The original integral counts turns before the fold
+    with a one-turn floor and the savings integral counts the fold turn
+    through the last turn; a payload folded in its creation turn counts one
+    turn in each.
+    """
     calls: dict[str, tuple[str, Any]] = {}
+    call_turns: dict[str, int] = {}
     arg_tokens: dict[str, int] = {}
     result_tokens: dict[str, int] = {}
+    turns = TurnTracker()
     for event in events:
+        current = turns.advance(event)
         kind = event.get("type")
         if kind == "ToolCall":
             call_id = str(event.get("call_id", ""))
             payload = event.get("input", {})
             calls[call_id] = (str(event.get("tool", "")), payload)
+            call_turns[call_id] = current
             arg_tokens[call_id] = estimate_tokens(payload)
         elif kind == "ToolResult":
             call_id = str(event.get("call_id", ""))
             result_tokens[call_id] = estimate_tokens(event.get("output", ""))
     last_turn = max((step.turn for step in steps), default=0)
     folded = fold_entries(events)
-    retrieved = 0
-    stale = 0
-    residency = 0
+    folded_recalled = 0
+    folded_reran = 0
+    original_residency = 0
+    savings_integral = 0
     folded_tokens = 0
     for index, fold_turn, _, call_id, payload_kind in folded:
         recalled = recalled_by_search(events, index, call_id)
@@ -479,15 +536,18 @@ def reuse_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[
                 lambda event, tool=tool, payload=payload: event.get("tool") == tool
                 and event.get("input") == payload,
             )
-        if recalled or reran:
-            retrieved += 1
+        if recalled:
+            folded_recalled += 1
         if reran:
-            stale += 1
+            folded_reran += 1
         tokens = (arg_tokens if payload_kind == "args" else result_tokens).get(call_id, 0)
-        turn_value = int(fold_turn) if isinstance(fold_turn, int) else 1
-        retained = max(1, last_turn - turn_value + 1) if last_turn else 1
+        fold_value = fold_turn
+        created_value = call_turns.get(call_id, fold_value)
+        original_turns = max(1, fold_value - created_value)
+        saved_turns = max(1, last_turn - fold_value + 1) if last_turn else 1
         folded_tokens += tokens
-        residency += tokens * retained
+        original_residency += tokens * original_turns
+        savings_integral += tokens * saved_turns
     recalls = sum(1 for event in events if event.get("type") == "ContextRecall")
     boundaries = [i for i, e in enumerate(events) if e.get("type") == "CompactionBoundary"]
     per_compaction = [0 for _ in boundaries]
@@ -508,11 +568,12 @@ def reuse_metrics(events: list[dict[str, Any]], steps: list[UsageStep]) -> dict[
     return {
         "folded_payloads": len(folded),
         "folded_tokens": folded_tokens if folded else None,
-        "retrieved_folded": retrieved,
-        "retrieval_rate": retrieved / len(folded) if folded else None,
-        "stale_folded": stale,
-        "stale_payload_share": stale / len(folded) if folded else None,
-        "residency_integral": residency if folded else None,
+        "folded_recalled": folded_recalled,
+        "folded_reran": folded_reran,
+        "folded_recall_rate": folded_recalled / len(folded) if folded else None,
+        "folded_rerun_rate": folded_reran / len(folded) if folded else None,
+        "original_residency_integral": original_residency if folded else None,
+        "folded_savings_integral": savings_integral if folded else None,
         "context_recalls": recalls,
         "compaction_window_recalls": sum(per_compaction),
         "per_compaction_recalls": per_compaction,
@@ -1081,14 +1142,38 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
         f"p50 {format_ratio(cache['normal_prefix_reuse_p50'])} "
         f"({cache['normal_prefix_reuse_steps']} steps)"
     )
+    reported_note = (
+        f", reported {cache['reported_steps']}/{cache['steps']} steps"
+        if cache["reported_steps"] < cache["steps"]
+        else ""
+    )
     out.append(
         f"token hit rate: main-loop {format_ratio(cache['main_loop_hit_rate'])} "
-        f"({cache['total_cache_read']} / {cache['total_input']} input tokens)"
+        f"({cache['reported_cache_read']} / {cache['reported_input']} input tokens"
+        f"{reported_note})"
     )
+    all_note_parts = []
+    if cache["reported_steps"] < cache["steps"]:
+        all_note_parts.append(f"reported {cache['reported_steps']}/{cache['steps']} main steps")
+    if cache["compaction_reported_calls"] < cache["compaction_calls"]:
+        all_note_parts.append(
+            f"reported {cache['compaction_reported_calls']}/{cache['compaction_calls']} compaction calls"
+        )
+    all_note = f", {'; '.join(all_note_parts)}" if all_note_parts else ""
     out.append(
         f"token hit rate: all-inclusive {format_ratio(cache['all_inclusive_hit_rate'])} "
         f"({cache['all_inclusive_cache_read']} / {cache['all_inclusive_input']} input tokens, "
-        f"includes compaction calls)"
+        f"includes compaction calls{all_note})"
+    )
+    compaction_note = (
+        f", reported {cache['compaction_reported_calls']}/{cache['compaction_calls']} compaction calls"
+        if cache["compaction_reported_calls"] < cache["compaction_calls"]
+        else ""
+    )
+    out.append(
+        f"compaction summary hit rate: {format_ratio(cache['compaction_summary_hit_rate'])} "
+        f"({cache['compaction_cache_read']} / {cache['compaction_input']} input tokens"
+        f"{compaction_note})"
     )
     out.append(
         f"new uncached tokens per step: p50 {format_number(cache['uncached_p50'], 0)} "
@@ -1099,10 +1184,22 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
         tokens = cache["miss_tokens"][source]
         steps = cache["miss_counts"][source]
         if source == "compaction_summary" and cache["compaction_calls"] > 0:
-            out.append(
-                f"  {source}: {tokens} tokens "
-                f"({steps} steps, {cache['compaction_calls']} compaction calls)"
-            )
+            if cache["compaction_reported_calls"] == 0:
+                out.append(
+                    f"  {source}: n/a "
+                    f"(0 reported of {cache['compaction_calls']} compaction calls)"
+                )
+            elif cache["compaction_reported_calls"] < cache["compaction_calls"]:
+                out.append(
+                    f"  {source}: {tokens} tokens "
+                    f"({steps} steps, {cache['compaction_reported_calls']}/"
+                    f"{cache['compaction_calls']} reported compaction calls)"
+                )
+            else:
+                out.append(
+                    f"  {source}: {tokens} tokens "
+                    f"({steps} steps, {cache['compaction_calls']} compaction calls)"
+                )
         elif steps == 0:
             out.append(f"  {source}: n/a")
         else:
@@ -1140,15 +1237,20 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
         f"({format_number(reuse['folded_tokens'], 0)} tokens)"
     )
     out.append(
-        f"folded retrieval: rate {format_number(reuse['retrieval_rate'], 3)} "
-        f"({reuse['retrieved_folded']} of {reuse['folded_payloads']})"
+        f"folded recalls: {reuse['folded_recalled']} of {reuse['folded_payloads']} payloads "
+        f"(rate {format_number(reuse['folded_recall_rate'], 3)})"
     )
     out.append(
-        f"stale payload share: {format_number(reuse['stale_payload_share'], 3)} "
-        f"({reuse['stale_folded']} of {reuse['folded_payloads']} rerun unchanged)"
+        f"folded reruns: {reuse['folded_reran']} of {reuse['folded_payloads']} payloads "
+        f"(rate {format_number(reuse['folded_rerun_rate'], 3)})"
     )
     out.append(
-        f"payload retention integral: {format_number(reuse['residency_integral'], 0)} tokens*turns"
+        f"original residency integral: {format_number(reuse['original_residency_integral'], 0)} tokens*turns "
+        "(creation to fold)"
+    )
+    out.append(
+        f"folded savings integral: {format_number(reuse['folded_savings_integral'], 0)} tokens*turns "
+        f"(fold to end)"
     )
     out.append(
         f"context recalls: {reuse['context_recalls']} total, "

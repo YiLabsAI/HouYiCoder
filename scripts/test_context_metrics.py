@@ -84,8 +84,8 @@ def test_miss_sources_split():
     assert cache["miss_tokens"]["active_fold"] == 19000
     assert cache["miss_tokens"]["secondary_invalidation"] == 29000
     assert cache["miss_tokens"]["idle_expired"] == 29000
-    assert cache["miss_tokens"]["compaction_summary"] == 15000
-    assert cache["miss_tokens"]["compaction_first_call"] == 15000
+    assert cache["miss_tokens"]["compaction_summary"] == 0
+    assert cache["miss_tokens"]["compaction_first_call"] == 30000
     assert cache["miss_tokens"]["prefix_changed"] == 35000
 
 
@@ -113,8 +113,27 @@ def test_unreported_cache_read_skips_miss():
         _usage(1, 20000, 19000),
         _usage(2, 30000, 0, cache_read_reported=False),
     ]
-    assert sum(analyze(missing_flag)["cache"]["miss_tokens"].values()) == 0
-    assert sum(analyze(explicit_false)["cache"]["miss_tokens"].values()) == 0
+    missing_cache = analyze(missing_flag)["cache"]
+    false_cache = analyze(explicit_false)["cache"]
+    assert sum(missing_cache["miss_tokens"].values()) == 0
+    assert sum(false_cache["miss_tokens"].values()) == 0
+    # Unreported steps stay out of both hit-rate and reuse denominators.
+    for cache in (missing_cache, false_cache):
+        assert abs(cache["main_loop_hit_rate"] - 19000 / 20000) < 1e-9
+        assert cache["normal_prefix_reuse_steps"] == 0
+        assert cache["reported_steps"] == 1
+        assert cache["all_inclusive_input"] == 20000
+    text = format_report(["log.jsonl"], analyze(missing_flag))
+    assert "reported 1/2 steps" in text
+    assert "reported 1/2 main steps" in text
+    reported = [
+        _usage(1, 10000, 9000),
+        _usage(2, 12000, 10001),
+        _usage(3, 14000, 0, cache_read_reported=False),
+    ]
+    reuse_cache = analyze(reported)["cache"]
+    assert reuse_cache["normal_prefix_reuse_steps"] == 1
+    assert abs(reuse_cache["main_loop_hit_rate"] - 19001 / 22000) < 1e-9
 
 
 def test_cost_counts_recovery_and_compaction():
@@ -247,11 +266,24 @@ def test_hit_rates_include_compaction_calls():
     assert cache["miss_tokens"]["compaction_summary"] == 50000
     assert cache["miss_counts"]["compaction_summary"] == 0
     assert cache["compaction_calls"] == 1
+    assert cache["compaction_summary_hit_rate"] == 0.0
     assert cache["avoidable_miss_tokens"] == 50000
     text = format_report(["log.jsonl"], analyze(events))
     assert (
         "compaction_summary: 50000 tokens (0 steps, 1 compaction calls)" in text
     )
+    assert "compaction summary hit rate: 0.00% (0 / 50000 input tokens)" in text
+    legacy = [
+        {"type": "TurnUsage", "turn": 1, "input_tokens": 50000, "output_tokens": 10,
+         "cache_read_input_tokens": 0, "model": "x", "compaction": True},
+    ]
+    old_cache = analyze(legacy)["cache"]
+    assert old_cache["compaction_reported_calls"] == 0
+    assert old_cache["compaction_summary_hit_rate"] is None
+    assert old_cache["miss_tokens"]["compaction_summary"] == 0
+    old_text = format_report(["log.jsonl"], analyze(legacy))
+    assert "reported 0/1 compaction calls" in old_text
+    assert "compaction_summary: n/a (0 reported of 1 compaction calls)" in old_text
 
 
 def test_bash_command_chain_queries():
@@ -337,11 +369,13 @@ def test_reuse_counts_recall_rerun_and_args():
         + estimate_tokens({"stdout": "z" * 200, "success": True})
     )
     assert reuse["folded_tokens"] == expected_tokens
-    assert reuse["retrieved_folded"] == 2
-    assert reuse["stale_folded"] == 1
-    assert reuse["stale_payload_share"] == 1 / 3
-    # Turns retained through turn 3: a for 3 turns, w for 2, e for 1.
-    assert reuse["residency_integral"] == (
+    assert reuse["folded_recalled"] == 1
+    assert reuse["folded_reran"] == 1
+    assert reuse["folded_recall_rate"] == 1 / 3
+    assert reuse["folded_rerun_rate"] == 1 / 3
+    assert reuse["original_residency_integral"] == expected_tokens
+    # Folded through turn 3: a for 3 turns, w for 2, e for 1.
+    assert reuse["folded_savings_integral"] == (
         estimate_tokens({"stdout": "x" * 400, "success": True}) * 3
         + estimate_tokens({"path": "f", "content": "y" * 800}) * 2
         + estimate_tokens({"stdout": "z" * 200, "success": True}) * 1
@@ -360,9 +394,50 @@ def test_recall_requires_search_call():
     ]
     reuse = analyze(events)["reuse"]
     assert reuse["folded_payloads"] == 1
-    assert reuse["retrieved_folded"] == 0
+    assert reuse["folded_recalled"] == 0
+    assert reuse["folded_reran"] == 0
     events.append({"type": "ToolCall", "call_id": "s", "tool": "conversation_search", "input": {"call_id": "q"}})
-    assert analyze(events)["reuse"]["retrieved_folded"] == 1
+    recalled = analyze(events)["reuse"]
+    assert recalled["folded_recalled"] == 1
+    assert recalled["folded_reran"] == 0
+
+
+def test_reuse_separates_residency_periods():
+    events = [
+        {"type": "TurnStarted", "turn": 1},
+        {"type": "ToolCall", "call_id": "a", "tool": "bash", "input": {"command": "ls"}},
+        {"type": "ToolResult", "call_id": "a", "duration_ms": 1,
+         "output": {"stdout": "data", "success": True}},
+        {"type": "TurnStarted", "turn": 2},
+        {"type": "TurnStarted", "turn": 3},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "result:a", "decision": "fold"}]},
+        {"type": "TurnStarted", "turn": 4},
+        _usage(4, 10000, 9000),
+    ]
+    reuse = analyze(events)["reuse"]
+    tokens = estimate_tokens({"stdout": "data", "success": True})
+    assert reuse["original_residency_integral"] == tokens * 2
+    assert reuse["folded_savings_integral"] == tokens * 2
+
+
+def test_reuse_tracks_turns_without_stated_numbers():
+    events = [
+        {"type": "UserInput"},
+        {"type": "ToolCall", "call_id": "a", "tool": "bash", "input": {"command": "ls"}},
+        {"type": "ToolResult", "call_id": "a", "duration_ms": 1,
+         "output": {"stdout": "data", "success": True}},
+        {"type": "TurnStarted"},
+        {"type": "UserInput"},
+        {"type": "TurnStarted"},
+        {"type": "PayloadFolds", "folds": [{"block_ref": "result:a", "decision": "fold"}]},
+        {"type": "UserInput"},
+        {"type": "TurnStarted"},
+        _usage(None, 10000, 9000),
+    ]
+    reuse = analyze(events)["reuse"]
+    tokens = estimate_tokens({"stdout": "data", "success": True})
+    assert reuse["original_residency_integral"] == tokens
+    assert reuse["folded_savings_integral"] == tokens * 2
 
 
 def test_legacy_ref_counts_as_result():
