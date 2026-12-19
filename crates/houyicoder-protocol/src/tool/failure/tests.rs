@@ -566,6 +566,60 @@ fn test_chain_query_counter_fails() {
     assert!(tool_result_failed(&out, "bash", &bash("cat f | grep pat")));
 }
 
+/// A stage joined by && ahead of the trailing query must be a known read-only
+/// command: a stage that can exit 1 with empty stderr short-circuits the query
+/// before it runs, so the no-match exit belongs to the stage, not the query.
+#[test]
+fn test_chain_short_circuit_fails() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for command in [
+        "cd . && false && grep x README.md",
+        "grep a f1 && grep b f2",
+        "echo hi && test -f f && grep x f",
+        "ls src && [ -d x ] && grep pat f",
+        "cd /work && rg pat && grep x f",
+        "cat f && diff a b && grep x f",
+        "cd /work && cargo check && grep x f",
+        "cd /work && python3 script.py && grep x f",
+        "echo hi & false && grep x f",
+        "cat missing 2>/dev/null && grep x f",
+        "sed -n '1q1' f && grep x f",
+        "sed -e '1q1' f && grep x f",
+        "sed -ne'1q1' f && grep x f",
+        "sed -f script.sed f && grep x f",
+        "echo hi 2>/dev/null > /nonexistent/f && grep x f",
+    ] {
+        assert!(
+            tool_result_failed(&out, "bash", &bash(command)),
+            "short-circuiting stage stays a failure: {command:?}"
+        );
+    }
+}
+
+/// Every read-only locating or display stage joined by && lets the trailing
+/// query own its no-match exit, and a semicolon restarts an independent
+/// segment judged by its own last stage.
+#[test]
+fn test_read_only_stages_pass() {
+    let out = serde_json::json!({"success": false, "exit_code": 1, "stderr": ""});
+    for command in [
+        "cd /dir && sed -n '1,20p' a.rs && grep -n \"x\" b.rs 2>/dev/null",
+        "git status --short && GIT_PAGER=cat git log --oneline -3 && grep pat f",
+        "GIT_PAGER=cat git log --oneline && grep pat f",
+        "sed --quiet '1,20p' f && grep pat f",
+        "true && pwd && echo hi && printf x && grep pat f",
+        "echo hi 2>&1 && grep pat f",
+        "cat f && head -1 f && tail -1 f && wc -l f && nl f && stat f && grep pat f",
+        "ls src && cd sub && grep pat f",
+        "false ; grep pat f",
+    ] {
+        assert!(
+            !tool_result_failed(&out, "bash", &bash(command)),
+            "safe stage keeps the query verdict: {command:?}"
+        );
+    }
+}
+
 /// The folded path keeps a read-only chain whole, so it judges the same as the
 /// live path: the two never disagree on one call.
 #[test]
@@ -580,4 +634,80 @@ fn test_chain_query_retained_whole() {
         tool_result_failed(&out, "bash", &bash(cmd)),
         "folded and live verdicts agree"
     );
+}
+
+/// Chain splitting keeps separators inside quotes and refuses lines it cannot
+/// split with confidence.
+#[test]
+fn test_chain_split_quotes() {
+    assert_eq!(
+        split_chain_stages("a && b ; c").map(|stages| stages.len()),
+        Some(3)
+    );
+    assert_eq!(
+        split_chain_stages("echo \"a; b\"").map(|stages| stages.len()),
+        Some(1)
+    );
+    assert_eq!(
+        split_chain_stages("echo 'a && b'").map(|stages| stages.len()),
+        Some(1)
+    );
+    assert!(split_chain_stages("a\nb").is_none());
+    assert!(split_chain_stages("echo \"a").is_none());
+    assert!(split_chain_stages("echo 'a").is_none());
+    assert!(!trailing_query_succeeded("a\nb", 1));
+}
+
+/// Quoted redirect signs do not count, and git global options still select
+/// the status or log subcommand.
+#[test]
+fn test_read_only_stage_shapes() {
+    assert!(!is_read_only_stage("cat f | wc -l"));
+    assert!(!is_read_only_stage("cat f || true"));
+    assert!(!has_shell_redirect("echo \"a > b\""));
+    assert!(!has_shell_redirect("echo 'a > b'"));
+    assert!(has_shell_redirect("echo a > b"));
+    assert!(is_read_only_stage("git -C repo log --oneline"));
+    assert!(is_read_only_stage("git --no-pager status --short"));
+    assert!(!is_read_only_stage("git diff"));
+    assert!(!is_read_only_stage("git"));
+    assert!(is_read_only_stage("cd /work"));
+    assert!(is_read_only_stage("echo hi 2>/dev/null"));
+}
+
+/// Only null and descriptor-dup redirect targets stay read-only.
+#[test]
+fn test_redirect_target_shapes() {
+    assert!(redirects_only_to_null_or_dup("echo hi 2>/dev/null"));
+    assert!(redirects_only_to_null_or_dup("echo hi > /dev/null"));
+    assert!(redirects_only_to_null_or_dup("echo hi >> /dev/null"));
+    assert!(redirects_only_to_null_or_dup("echo hi 2>&1"));
+    assert!(redirects_only_to_null_or_dup("echo 'a > b'"));
+    assert!(redirects_only_to_null_or_dup("echo \"a > b\""));
+    assert!(!redirects_only_to_null_or_dup("echo hi > out"));
+    assert!(!redirects_only_to_null_or_dup("echo hi >&3"));
+    assert!(!redirects_only_to_null_or_dup("echo hi <<EOF"));
+}
+
+/// A sed display stage accepts range scripts and refuses scripts that can set
+/// the exit status, read a script file, or edit in place.
+#[test]
+fn test_sed_display_shapes() {
+    assert!(sed_display_only("sed -n '1,20p' f"));
+    assert!(sed_display_only("sed -E -u '1,20p' f"));
+    assert!(sed_display_only("sed -e'1,20p' f"));
+    assert!(sed_display_only("sed --quiet '1,20p' f"));
+    assert!(sed_display_only("sed --expression '1,20p' f"));
+    assert!(sed_display_only("sed --expression='1,20p' f"));
+    assert!(sed_display_only("sed -n -e '1,20p' -e 's/a/b/' f"));
+    assert!(!sed_display_only("sed --expression='1q1' f"));
+    assert!(!sed_display_only("sed --expression '1q1' f"));
+    assert!(!sed_display_only("sed --expression"));
+    assert!(!sed_display_only("sed --sandbox '1,20p' f"));
+    assert!(!sed_display_only("sed -ne'1q1' f"));
+    assert!(!sed_display_only("sed -n -e"));
+    assert!(!sed_display_only("sed -l 70 '1,20p' f"));
+    assert!(!sed_display_only("sed -f script.sed f"));
+    assert!(!sed_display_only("sed -i.bak '1,20p' f"));
+    assert!(!sed_display_only("sed"));
 }

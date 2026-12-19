@@ -591,6 +591,44 @@ def split_top_level_stages(command: str) -> list[str] | None:
     return stages
 
 
+def split_chain_stages(command: str) -> list[tuple[str | None, str]] | None:
+    """Split stages with the separator before each stage; None on newline or open quote."""
+    stages: list[tuple[str | None, str]] = []
+    start = 0
+    op: str | None = None
+    in_single = False
+    in_double = False
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char == "\n" and not in_single and not in_double:
+            return None
+        elif (
+            char == "&"
+            and not in_single
+            and not in_double
+            and command[index + 1 : index + 2] == "&"
+        ):
+            stages.append((op, command[start:index]))
+            op = "&&"
+            index += 2
+            start = index
+            continue
+        elif char == ";" and not in_single and not in_double:
+            stages.append((op, command[start:index]))
+            op = ";"
+            start = index + 1
+        index += 1
+    if in_single or in_double:
+        return None
+    stages.append((op, command[start:]))
+    return stages
+
+
 def has_top_level_pipe(command: str) -> bool:
     in_single = False
     in_double = False
@@ -709,30 +747,196 @@ def exit_is_semantic_success(words: list[str], exit_code: int) -> bool:
     return False
 
 
-def last_chain_stage(command: str) -> str | None:
-    if has_top_level_pipe(command):
-        return None
-    stages = split_top_level_stages(command)
-    if stages is None or len(stages) < 2:
-        return None
-    tail = stages[-1].strip()
-    if not tail or has_background_ampersand(tail):
-        return None
-    return tail
+READ_ONLY_STAGE_WORDS = frozenset(
+    {
+        "true",
+        "pwd",
+        "echo",
+        "printf",
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "nl",
+        "ls",
+        "stat",
+    }
+)
 
 
-def contains_cd_stage(command: str) -> bool:
+def git_status_or_log(words: list[str]) -> bool:
+    """Whether a git invocation selects status or log after global options."""
+    rest = words[1:]
+    position = 0
+    while position < len(rest):
+        word = rest[position]
+        if word in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"):
+            position += 2
+            continue
+        if word.startswith("-"):
+            position += 1
+            continue
+        return word in ("status", "log")
+    return False
+
+
+def has_shell_redirect(command: str) -> bool:
+    """Whether a command carries an unquoted redirection operator."""
+    in_single = False
+    in_double = False
+    for char in command:
+        if char == "'" and not in_double:
+            in_single = not in_single
+        elif char == '"' and not in_single:
+            in_double = not in_double
+        elif char in ("<", ">") and not in_single and not in_double:
+            return True
+    return False
+
+
+def redirects_only_to_null_or_dup(command: str) -> bool:
+    """Whether every unquoted redirect target is /dev/null or a descriptor dup."""
+    in_single = False
+    in_double = False
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if char == "'" and not in_double:
+            in_single = not in_single
+            index += 1
+        elif char == '"' and not in_single:
+            in_double = not in_double
+            index += 1
+        elif char in ("<", ">") and not in_single and not in_double:
+            cursor = index + 1
+            if cursor < len(command) and command[cursor] in ("<", ">"):
+                cursor += 1
+            while cursor < len(command) and command[cursor].isspace():
+                cursor += 1
+            start = cursor
+            while cursor < len(command) and not command[cursor].isspace() and command[cursor] not in (";", "|", "<", ">"):
+                cursor += 1
+            target = command[start:cursor]
+            if target not in ("/dev/null", "&1", "&2"):
+                return False
+            index = cursor
+        else:
+            index += 1
+    return True
+
+
+def sed_display_only(words: list[str]) -> bool:
+    """Whether sed carries a display script with no quit or in-place flag."""
+    words = words[1:]
+    script_seen = False
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word.startswith("--"):
+            long = word[2:]
+            if long.startswith("expression="):
+                script = long[len("expression=") :]
+                if "q" in script or "Q" in script:
+                    return False
+                script_seen = True
+            elif long == "expression":
+                if index >= len(words):
+                    return False
+                script = words[index]
+                index += 1
+                if "q" in script or "Q" in script:
+                    return False
+                script_seen = True
+            elif long == "file" or long.startswith("file=") or long == "in-place" or long.startswith("in-place="):
+                return False
+            elif long not in ("quiet", "silent", "posix", "separate", "unbuffered", "null-data"):
+                return False
+            continue
+        if word.startswith("-") and len(word) > 1:
+            flags = word[1:]
+            flag_index = 0
+            while flag_index < len(flags):
+                flag = flags[flag_index]
+                flag_index += 1
+                if flag == "e":
+                    rest = flags[flag_index:]
+                    if rest:
+                        script = rest
+                    else:
+                        if index >= len(words):
+                            return False
+                        script = words[index]
+                        index += 1
+                    if "q" in script or "Q" in script:
+                        return False
+                    script_seen = True
+                    break
+                if flag in ("f", "i"):
+                    return False
+                if flag not in ("n", "E", "r", "u", "s", "z"):
+                    return False
+            continue
+        if not script_seen:
+            if "q" in word or "Q" in word:
+                return False
+            script_seen = True
+    return script_seen
+
+
+def is_read_only_stage(stage: str) -> bool:
+    """Whether a stage is an allowlisted read-only stage before a && query."""
+    trimmed = stage.strip()
+    if has_background_ampersand(trimmed):
+        return False
+    if literal_cd_dir(trimmed) is not None:
+        return True
+    words = single_command_words(trimmed)
+    if words is None:
+        return False
+    word = words[0]
+    if has_shell_redirect(trimmed) and not (
+        word in ("echo", "printf") and redirects_only_to_null_or_dup(trimmed)
+    ):
+        return False
+    if word in READ_ONLY_STAGE_WORDS:
+        return True
+    if word == "sed":
+        return sed_display_only(words)
+    return word == "git" and git_status_or_log(words)
+
+
+def chain_stages_are_read_only(stages: list[tuple[str | None, str]]) -> bool:
+    """Whether the contiguous && run ending at the query has safe stages."""
+    index = len(stages) - 1
+    while index > 0 and stages[index][0] == "&&":
+        if not is_read_only_stage(stages[index - 1][1]):
+            return False
+        index -= 1
+    return True
+
+
+def contains_dynamic_cd_stage(command: str) -> bool:
+    """Whether a stage is a cd that is not one literal directory."""
     stages = split_top_level_stages(command)
     if stages is None:
         return True
-    return any(stage.strip().split()[:1] == ["cd"] for stage in stages)
+    return any(
+        stage.strip().split()[:1] == ["cd"] and literal_cd_dir(stage) is None
+        for stage in stages
+    )
 
 
 def trailing_query_succeeded(command: str, exit_code: int) -> bool:
-    if has_top_level_pipe(command) or contains_cd_stage(command):
+    if has_top_level_pipe(command) or contains_dynamic_cd_stage(command):
         return False
-    tail = last_chain_stage(command)
-    if tail is None:
+    stages = split_chain_stages(command)
+    if stages is None or len(stages) < 2:
+        return False
+    tail = stages[-1][1].strip()
+    if not tail or has_background_ampersand(tail):
+        return False
+    if not chain_stages_are_read_only(stages):
         return False
     words = single_command_words(tail)
     return words is not None and exit_is_semantic_success(words, exit_code)
@@ -760,8 +964,6 @@ def bash_command_succeeded(command: str, exit_code: int, stderr_empty: bool) -> 
         if tail_words is not None:
             return exit_is_semantic_success(tail_words, exit_code)
         return trailing_query_succeeded(tail, exit_code)
-    if contains_cd_stage(command):
-        return False
     return trailing_query_succeeded(command, exit_code)
 
 

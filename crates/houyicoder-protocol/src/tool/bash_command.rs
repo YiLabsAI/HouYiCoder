@@ -31,7 +31,7 @@ pub fn simple_command_word(command: &str) -> Option<&str> {
 /// Strip leading VAR=value assignments so the command word is reachable.
 /// Stops at the first token that is not a well-formed assignment, so a bare
 /// word or a value containing an equals sign does not consume the command.
-fn strip_env_prefix(cmd: &str) -> &str {
+pub(crate) fn strip_env_prefix(cmd: &str) -> &str {
     let mut rest = cmd;
     loop {
         let trimmed = rest.trim_start();

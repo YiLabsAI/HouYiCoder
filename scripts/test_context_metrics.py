@@ -276,6 +276,39 @@ def test_bash_command_chain_queries():
     assert has_background_ampersand("echo hi &")
 
 
+def test_bash_chain_requires_safe_stages():
+    for command in (
+        "cd . && false && grep x README.md",
+        "grep a f1 && grep b f2",
+        "echo hi && test -f f && grep x f",
+        "ls src && [ -d x ] && grep pat f",
+        "cd /work && rg pat && grep x f",
+        "cat f && diff a b && grep x f",
+        "cd /work && cargo check && grep x f",
+        "cd /work && python3 script.py && grep x f",
+        "echo hi & false && grep x f",
+        "cat missing 2>/dev/null && grep x f",
+        "sed -n '1q1' f && grep x f",
+        "sed -e '1q1' f && grep x f",
+        "sed -ne'1q1' f && grep x f",
+        "sed -f script.sed f && grep x f",
+        "echo hi 2>/dev/null > /nonexistent/f && grep x f",
+    ):
+        assert not bash_command_succeeded(command, 1, True), command
+    for command in (
+        "cd /dir && sed -n '1,20p' a.rs && grep -n \"x\" b.rs 2>/dev/null",
+        "git status --short && GIT_PAGER=cat git log --oneline -3 && grep pat f",
+        "GIT_PAGER=cat git log --oneline && grep pat f",
+        "sed --quiet '1,20p' f && grep pat f",
+        "true && pwd && echo hi && printf x && grep pat f",
+        "echo hi 2>&1 && grep pat f",
+        "cat f && head -1 f && tail -1 f && wc -l f && nl f && stat f && grep pat f",
+        "ls src && cd sub && grep pat f",
+        "false ; grep pat f",
+    ):
+        assert bash_command_succeeded(command, 1, True), command
+
+
 def test_reuse_counts_recall_rerun_and_args():
     events = [
         {"type": "TurnStarted", "turn": 1},

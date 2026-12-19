@@ -11,7 +11,9 @@
 
 use serde_json::Value;
 
-use super::bash_command::{has_top_level_pipe, simple_command_word, split_top_level_stages};
+use super::bash_command::{
+    has_top_level_pipe, simple_command_word, split_top_level_stages, strip_env_prefix,
+};
 
 /// How much of a command a fold keeps for the failure rule. One entry exists
 /// per call still awaiting its result, so a command carrying a long body must
@@ -114,12 +116,13 @@ pub fn tool_result_failed(output: &Value, tool_name: &str, call_input: &Value) -
 ///
 /// A compound command's exit belongs to its last stage. When that last stage
 /// is a read-only query whose non-zero exit is itself the answer (grep, rg,
-/// diff), and every earlier stage wrote nothing to stderr, the exit is the
-/// query's verdict and not an earlier failure the operator swallowed. A
-/// pipeline is left out: its exit is the last pipe stage's, but a non-query
-/// upstream can still be the cause, and the shape is rarer than the plain
-/// chain. A cd into a missing directory writes to stderr, so requiring empty
-/// stderr keeps that exit a failure too.
+/// diff), every earlier stage joined to it by && is a known read-only stage,
+/// and the whole call wrote nothing to stderr, the exit is the query's verdict
+/// and not an earlier failure the operator swallowed. A pipeline is left out:
+/// its exit is the last pipe stage's, but a non-query upstream can still be
+/// the cause, and the shape is rarer than the plain chain. A cd into a missing
+/// directory writes to stderr, so requiring empty stderr keeps that exit a
+/// failure too.
 fn command_succeeded(command: &str, exit_code: i64, stderr_empty: bool) -> bool {
     if exit_code == 0 || exit_is_semantic_success(command, exit_code) {
         return true;
@@ -134,9 +137,6 @@ fn command_succeeded(command: &str, exit_code: i64, stderr_empty: bool) -> bool 
     if let Some(tail) = command_after_cd(command) {
         return exit_is_semantic_success(tail, exit_code)
             || trailing_query_succeeded(tail, exit_code);
-    }
-    if contains_cd_stage(command) {
-        return false;
     }
     trailing_query_succeeded(command, exit_code)
 }
@@ -156,7 +156,8 @@ fn stderr_is_empty(output: &Value) -> bool {
 /// plain cd into one token, the directory carries an expansion or redirect, the
 /// tail carries a background ampersand or a newline, or the tail is empty. An
 /// and-or-semicolon chain after the cd is allowed: the trailing query check
-/// judges its last stage when the earlier stages wrote no stderr.
+/// judges its last stage when the earlier &&-linked stages are read-only and
+/// wrote no stderr.
 fn command_after_cd(command: &str) -> Option<&str> {
     let (head, tail) = split_top_level_and(command.trim())?;
     if !is_one_literal_cd(head) {
@@ -225,28 +226,274 @@ fn strip_trailing_null_redirect(command: &str) -> &str {
 /// command_succeeded, a chain like a status print followed by a search that
 /// found nothing counts as the search's own verdict, not a failure.
 fn trailing_query_succeeded(command: &str, exit_code: i64) -> bool {
-    if has_top_level_pipe(command) || contains_cd_stage(command) {
+    if has_top_level_pipe(command) || contains_dynamic_cd_stage(command) {
         return false;
     }
-    let Some(tail) = last_chain_stage(command) else {
+    let Some(stages) = split_chain_stages(command) else {
         return false;
     };
+    let tail = stages.last().map(|(_, stage)| stage.trim()).unwrap_or("");
+    if stages.len() < 2 || tail.is_empty() || has_background_ampersand(tail) {
+        return false;
+    }
+    if !chain_stages_are_read_only(&stages) {
+        return false;
+    }
     exit_is_semantic_success(tail, exit_code)
 }
 
-/// Whether any and-or-semicolon stage of the command is a cd. A cd-led chain
-/// is judged only by the strict literal-directory rule in command_after_cd: a
-/// dynamic cd can silently change directory (an empty expansion sends cd to
-/// the home directory and succeeds), so its trailing query's no-match exit is
-/// not proof the search ran where the caller meant. A chain with no cd stage
-/// carries no such ambiguity, so its trailing query's exit is its own verdict.
-fn contains_cd_stage(command: &str) -> bool {
+/// A top-level separator before a chain stage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChainOp {
+    And,
+    Semicolon,
+}
+
+/// Split a command into its stages together with the separator before each
+/// stage. The first stage carries None. None when the command carries a line
+/// break or an unbalanced quote, neither of which can be split with
+/// confidence; a separator inside quotes stays within its stage.
+fn split_chain_stages(command: &str) -> Option<Vec<(Option<ChainOp>, &str)>> {
+    let bytes = command.as_bytes();
+    let mut stages = Vec::new();
+    let mut start = 0;
+    let mut op = None;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'\n' if !in_single && !in_double => return None,
+            b'&' if !in_single && !in_double && bytes.get(i + 1) == Some(&b'&') => {
+                stages.push((op, &command[start..i]));
+                op = Some(ChainOp::And);
+                i += 2;
+                start = i;
+                continue;
+            }
+            b';' if !in_single && !in_double => {
+                stages.push((op, &command[start..i]));
+                op = Some(ChainOp::Semicolon);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if in_single || in_double {
+        return None;
+    }
+    stages.push((op, &command[start..]));
+    Some(stages)
+}
+
+/// Whether a stage is a locating or read-only display command from the
+/// allowlist that precedes a trailing && query. A stage carrying a background
+/// ampersand is refused, and a stage carrying a redirect other than echo or
+/// printf is refused so an allowlisted command cannot hide a silent failure
+/// behind a redirect. sed is allowed for display ranges only: a script using
+/// its quit command can choose the exit status, so that shape is refused.
+fn is_read_only_stage(stage: &str) -> bool {
+    let stage = stage.trim();
+    if has_background_ampersand(stage) {
+        return false;
+    }
+    if is_one_literal_cd(stage) {
+        return true;
+    }
+    let Some(word) = simple_command_word(stage) else {
+        return false;
+    };
+    if has_shell_redirect(stage)
+        && !(matches!(word, "echo" | "printf") && redirects_only_to_null_or_dup(stage))
+    {
+        return false;
+    }
+    if matches!(
+        word,
+        "true" | "pwd" | "echo" | "printf" | "cat" | "head" | "tail" | "wc" | "nl" | "ls" | "stat"
+    ) {
+        return true;
+    }
+    if word == "sed" {
+        return sed_display_only(strip_env_prefix(stage));
+    }
+    word == "git" && git_status_or_log(strip_env_prefix(stage))
+}
+
+/// Whether a command carries an unquoted redirection operator.
+fn has_shell_redirect(command: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    for byte in command.bytes() {
+        match byte {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'<' | b'>' if !in_single && !in_double => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether every unquoted redirection target is /dev/null or a descriptor
+/// duplicate. A redirect to any other target can fail without writing to the
+/// command stderr once stderr is redirected, so such a stage is not treated
+/// as read-only.
+fn redirects_only_to_null_or_dup(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if !in_double => {
+                in_single = !in_single;
+                i += 1;
+            }
+            b'"' if !in_single => {
+                in_double = !in_double;
+                i += 1;
+            }
+            b'<' | b'>' if !in_single && !in_double => {
+                let mut j = i + 1;
+                if bytes.get(j).is_some_and(|b| *b == b'>' || *b == b'<') {
+                    j += 1;
+                }
+                while bytes.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
+                    j += 1;
+                }
+                let start = j;
+                while bytes.get(j).is_some_and(|b| {
+                    !b.is_ascii_whitespace() && !matches!(b, b';' | b'|' | b'<' | b'>')
+                }) {
+                    j += 1;
+                }
+                let target = &command[start..j];
+                if !matches!(target, "/dev/null" | "&1" | "&2") {
+                    return false;
+                }
+                i = j;
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
+/// Whether a sed invocation carries a display script with no quit command.
+/// The stage is the env-stripped command. A script read from a file is
+/// refused, since its commands cannot be read here, a script containing q or
+/// Q is refused because that command sets the process exit status without
+/// writing to stderr, and in-place options are refused because they mutate.
+fn sed_display_only(stage: &str) -> bool {
+    let mut words = stage.split_whitespace().skip(1);
+    let mut script_seen = false;
+    while let Some(word) = words.next() {
+        if let Some(long) = word.strip_prefix("--") {
+            if let Some(script) = long.strip_prefix("expression=") {
+                if script.contains(['q', 'Q']) {
+                    return false;
+                }
+                script_seen = true;
+            } else if long == "expression" {
+                let Some(script) = words.next() else {
+                    return false;
+                };
+                if script.contains(['q', 'Q']) {
+                    return false;
+                }
+                script_seen = true;
+            } else if !matches!(
+                long,
+                "quiet" | "silent" | "posix" | "separate" | "unbuffered" | "null-data"
+            ) {
+                return false;
+            }
+            continue;
+        }
+        if let Some(short) = word.strip_prefix('-').filter(|s| !s.is_empty()) {
+            let mut flags = short.chars();
+            while let Some(flag) = flags.next() {
+                match flag {
+                    'e' => {
+                        let rest: String = flags.collect();
+                        let script = if rest.is_empty() {
+                            let Some(script) = words.next() else {
+                                return false;
+                            };
+                            script.to_string()
+                        } else {
+                            rest
+                        };
+                        if script.contains(['q', 'Q']) {
+                            return false;
+                        }
+                        script_seen = true;
+                        break;
+                    }
+                    'f' | 'i' => return false,
+                    'n' | 'E' | 'r' | 'u' | 's' | 'z' => {}
+                    _ => return false,
+                }
+            }
+            continue;
+        }
+        if !script_seen {
+            if word.contains(['q', 'Q']) {
+                return false;
+            }
+            script_seen = true;
+        }
+    }
+    script_seen
+}
+
+/// Whether a git invocation selects the status or log subcommand, after the
+/// global options that take a value.
+fn git_status_or_log(stage: &str) -> bool {
+    let mut words = stage.split_whitespace().skip(1);
+    while let Some(word) = words.next() {
+        match word {
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--exec-path" => {
+                words.next();
+            }
+            w if w.starts_with('-') => {}
+            w => return matches!(w, "status" | "log"),
+        }
+    }
+    false
+}
+
+/// Whether every stage joined by && ahead of the final query is a known
+/// read-only stage. A semicolon starts an independent segment, so only the
+/// contiguous run that ends at the final query is checked.
+fn chain_stages_are_read_only(stages: &[(Option<ChainOp>, &str)]) -> bool {
+    let mut index = stages.len().saturating_sub(1);
+    while index > 0 && stages[index].0 == Some(ChainOp::And) {
+        if !is_read_only_stage(stages[index - 1].1) {
+            return false;
+        }
+        index -= 1;
+    }
+    true
+}
+
+/// Whether any chain stage is a cd that is not one literal directory. A
+/// literal cd either succeeds or writes to stderr, so with empty stderr it
+/// cannot short-circuit silently; a dynamic cd can change directory without a
+/// word on stderr (an empty expansion sends cd to the home directory and
+/// succeeds), so its trailing query's no-match exit is not proof the search
+/// ran where the caller meant.
+fn contains_dynamic_cd_stage(command: &str) -> bool {
     let Some(stages) = split_top_level_stages(command) else {
         return true;
     };
     stages
         .iter()
-        .any(|stage| stage.split_whitespace().next() == Some("cd"))
+        .any(|stage| stage.split_whitespace().next() == Some("cd") && !is_one_literal_cd(stage))
 }
 
 /// The text after the last top-level and-or-semicolon separator, or None when
