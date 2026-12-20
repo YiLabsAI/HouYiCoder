@@ -14,6 +14,7 @@ from report_context_metrics import (  # noqa: E402
     analyze,
     bash_command_succeeded,
     collect_steps,
+    discover_child_logs,
     estimate_tokens,
     format_report,
     has_background_ampersand,
@@ -61,7 +62,10 @@ def test_normal_steps_exclude_breaks():
     assert abs(cache["normal_prefix_reuse_mean"] - (1.0 + 13000 / 14000) / 2) < 1e-9
     assert cache["miss_tokens"]["active_fold"] == 10000
     assert cache["miss_counts"]["active_fold"] == 1
-    assert cache["avoidable_miss_tokens"] == 10000
+    assert cache["policy_miss_tokens"] == 10000
+    assert cache["avoidable_miss_tokens"] == 0
+    assert abs(cache["hit_rate_ceiling"] - (1 - 6999 / 52000)) < 1e-9
+    assert abs(cache["ceiling_gap"] - 11000 / 52000) < 1e-9
 
 
 def test_miss_sources_split():
@@ -199,7 +203,9 @@ def test_secondary_after_active_break():
     # Step 6 has no active break right before it, so its demotion stays an
     # ordinary prefix change.
     assert cache["miss_tokens"]["prefix_changed"] == 40000
-    assert cache["avoidable_miss_tokens"] == 120000
+    assert cache["miss_tokens"]["new_append"] == 0
+    assert cache["policy_miss_tokens"] == 120000
+    assert cache["avoidable_miss_tokens"] == 40000
 
 
 def test_secondary_after_idle_break():
@@ -267,7 +273,8 @@ def test_hit_rates_include_compaction_calls():
     assert cache["miss_counts"]["compaction_summary"] == 0
     assert cache["compaction_calls"] == 1
     assert cache["compaction_summary_hit_rate"] == 0.0
-    assert cache["avoidable_miss_tokens"] == 50000
+    assert cache["policy_miss_tokens"] == 50000
+    assert cache["avoidable_miss_tokens"] == 0
     text = format_report(["log.jsonl"], analyze(events))
     assert (
         "compaction_summary: 50000 tokens (0 steps, 1 compaction calls)" in text
@@ -526,6 +533,155 @@ def test_cli_reports_json_and_missing_file():
             missing = main([str(Path(directory) / "absent.jsonl")])
         assert missing == 1
         assert "missing session log" in errors.getvalue()
+
+
+def test_avoidable_ceiling_split():
+    events = [
+        _usage(1, 10000, 9000),
+        _usage(2, 12000, 10001),
+        _usage(3, 14000, 2000),
+        {"type": "CacheBreak", "cause": "unknown"},
+        _usage(4, 16000, 3000),
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["policy_miss_tokens"] == 0
+    assert cache["avoidable_miss_tokens"] == 21000
+    assert cache["first_seen_tokens"] == 6999
+    assert abs(cache["main_loop_hit_rate"] - 24001 / 52000) < 1e-9
+    assert abs(cache["hit_rate_ceiling"] - (1 - 6999 / 52000)) < 1e-9
+    assert abs(cache["ceiling_gap"] - 21000 / 52000) < 1e-9
+    report = analyze(events)
+    assert report["all_sessions"]["sessions"] == 1
+    assert report["all_sessions"]["ceiling_gap"] == cache["ceiling_gap"]
+
+
+def test_child_resume_discovered():
+    with tempfile.TemporaryDirectory() as root:
+        sessions = Path(root) / "sessions"
+        parent_dir = sessions / "parent-session"
+        child_dir = sessions / "child-session"
+        parent_dir.mkdir(parents=True)
+        child_dir.mkdir(parents=True)
+        parent_events = [
+            {"type": "SubagentSpawn", "child_session_id": "child-session"},
+            _usage(1, 10000, 9000),
+        ]
+        with open(parent_dir / "log.jsonl", "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"session": "parent-session", "event": parent_events[0]}) + "\n")
+            handle.write(json.dumps({"session": "parent-session", "event": parent_events[1]}) + "\n")
+        child_events = [
+            {"type": "ChildDelegated", "parent_session_id": "parent-session", "subagent_type": "general-purpose"},
+            {"type": "UserInput", "text": "first run"},
+            {"type": "TurnStarted", "turn": 1},
+            _usage(1, 50000, 10000),
+            _usage(1, 52000, 50000),
+            {"type": "RunCompleted"},
+            {"type": "UserInput", "text": "resume"},
+            {"type": "TurnStarted", "turn": 1},
+            _usage(1, 55000, 20000),
+        ]
+        with open(child_dir / "log.jsonl", "w", encoding="utf-8") as handle:
+            for index, event in enumerate(child_events):
+                handle.write(json.dumps({"ts": 1000 + index, "event": event}) + "\n")
+        parent_path = str(parent_dir / "log.jsonl")
+        out = Path(root) / "report.json"
+        with open(out, "w", encoding="utf-8") as handle:
+            saved, sys.stdout = sys.stdout, handle
+            try:
+                code = main([parent_path, "--json"])
+            finally:
+                sys.stdout = saved
+        assert code == 0
+        report = json.loads(out.read_text())
+        assert report["all_sessions"]["sessions"] == 2
+        assert report["all_sessions"]["child_resume_shortfall"] == 32000
+        assert report["all_sessions"]["avoidable_miss_tokens"] == 32000
+        assert report["cache"]["child_resume_shortfall"] == 0
+        text = format_report([parent_path], report)
+        assert "Parent Main-Loop hit_rate_ceiling" in text
+        assert "All-Sessions hit_rate_ceiling" in text
+        assert "All-Sessions child_resume_shortfall: 32000 tokens" in text
+
+
+def test_discover_child_by_parent():
+    with tempfile.TemporaryDirectory() as root:
+        sessions = Path(root) / "sessions"
+        parent_dir = sessions / "parent-session"
+        child_dir = sessions / "child-session"
+        other_dir = sessions / "other-child"
+        for directory in (parent_dir, child_dir, other_dir):
+            directory.mkdir(parents=True)
+        parent_log = parent_dir / "log.jsonl"
+        parent_log.write_text(
+            json.dumps({"session": "parent-session", "event": {"type": "UserInput", "text": "hi"}}) + "\n",
+            encoding="utf-8",
+        )
+        (child_dir / "log.jsonl").write_text(
+            json.dumps(
+                {
+                    "session": "child-session",
+                    "event": {"type": "ChildDelegated", "parent_session_id": "parent-session"},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (other_dir / "log.jsonl").write_text(
+            json.dumps(
+                {
+                    "session": "other-child",
+                    "event": {"type": "ChildDelegated", "parent_session_id": "other-session"},
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        found = discover_child_logs(str(parent_log), [{"type": "UserInput"}])
+        assert found == [str(child_dir / "log.jsonl")]
+
+
+def test_child_resume_turn_reset():
+    events = [
+        {"type": "ChildDelegated", "parent_session_id": "parent"},
+        {"type": "TurnStarted", "turn": 2},
+        _usage(2, 50000, 10000),
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 52000, 10000),
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["child_resume_shortfall"] == 40000
+    assert cache["avoidable_miss_tokens"] == 40000
+
+
+def test_parent_completion_not_resume():
+    events = [
+        {"type": "UserInput", "text": "hi"},
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 50000, 10000),
+        {"type": "RunCompleted"},
+        _usage(2, 52000, 20000),
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["child_resume_shortfall"] == 0
+    assert cache["miss_tokens"]["new_append"] == 30000
+
+
+def test_child_resume_before_policy():
+    events = [
+        {"type": "ChildDelegated", "parent_session_id": "parent"},
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 50000, 10000),
+        {"type": "RunCompleted"},
+        {"type": "CompactionBoundary"},
+        {"type": "TurnStarted", "turn": 1},
+        _usage(1, 50100, 49900),
+        {"type": "CacheBreak", "cause": "payload-fold"},
+    ]
+    cache = analyze(events)["cache"]
+    assert cache["child_resume_shortfall"] == 100
+    assert cache["policy_miss_tokens"] == 0
+    assert cache["avoidable_miss_tokens"] == 100
+    assert cache["miss_counts"]["new_append"] == 1
 
 
 def test_reasoning_strip_is_prefix_change():

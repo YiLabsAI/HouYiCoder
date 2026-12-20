@@ -47,6 +47,15 @@ MISS_SOURCES = (
     "unknown_cause",
 )
 
+# Misses bought deliberately to keep the working band light. Every other
+# source is a defect or external loss and counts as an avoidable miss.
+POLICY_MISS_SOURCES = (
+    "active_fold",
+    "secondary_invalidation",
+    "compaction_summary",
+    "compaction_first_call",
+)
+
 PREFIX_CHANGE_CAUSES = {
     "model-switch",
     "tools-changed",
@@ -207,7 +216,41 @@ def classify_miss(step: UsageStep, cause: str | None, prev_active_break: bool) -
     return "unknown_cause"
 
 
-def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[str, Any]:
+def resumed_step_indices(
+    steps: list[UsageStep], events: list[dict[str, Any]]
+) -> set[int]:
+    """Main-loop steps that open a resumed run in a child session.
+
+    A RunCompleted between two main-loop steps ends the prior run, so the
+    next call is the resumed run's first call. A turn counter resets to one
+    after a prior turn above one without RunCompleted also marks a resume.
+    """
+    step_by_index = {step.index: step for step in steps}
+    resumed: set[int] = set()
+    completed = False
+    seen_step = False
+    previous_turn: int | None = None
+    for index, event in enumerate(events):
+        if event.get("type") == "RunCompleted":
+            completed = True
+        step = step_by_index.get(index)
+        if step is None:
+            continue
+        reset_turn = previous_turn is not None and previous_turn > 1 and step.turn == 1
+        if seen_step and (completed or reset_turn):
+            resumed.add(index)
+        seen_step = True
+        completed = False
+        previous_turn = step.turn
+    return resumed
+
+
+def cache_metrics(
+    steps: list[UsageStep],
+    events: list[dict[str, Any]],
+    resume_indices: set[int] | None = None,
+) -> dict[str, Any]:
+    resumed = resume_indices or set()
     total_input = sum(step.input for step in steps)
     total_cache = sum(step.cache_read for step in steps)
     compaction_input = 0
@@ -228,6 +271,9 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
     reported_steps = 0
     reported_input = 0
     reported_cache = 0
+    first_seen_tokens = 0
+    prev_reported_input = 0
+    child_resume_shortfall = 0
     prev: UsageStep | None = None
     for step in steps:
         reported = step.event.get("cache_read_reported") is True
@@ -235,6 +281,9 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
             reported_steps += 1
             reported_input += step.input
             reported_cache += step.cache_read
+            cacheable = min(step.input, max(prev_reported_input, step.cache_read))
+            first_seen_tokens += max(0, step.input - cacheable)
+            prev_reported_input = step.input
         cause = step.cause
         if prev is not None:
             expected = min(prev.input, step.input)
@@ -246,8 +295,18 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
                 normal_reuse.append(min(1.0, step.cache_read / expected))
             prev_active_break = prev.cause in ACTIVE_BREAK_CAUSES
             # An old log without the reported flag says nothing about cache
-            # reads, so it cannot contribute a miss.
-            if reported and shortfall > threshold:
+            # reads, so it cannot contribute a miss. Resume detection runs
+            # before cause classification because a child runner without its
+            # log seed reports the loss as a payload fold or prefix break,
+            # so classifying that first call as policy would hide the seeding
+            # defect. Any positive shortfall counts because that defect can
+            # sit below the noise threshold.
+            if reported and step.index in resumed:
+                child_resume_shortfall += shortfall
+                if shortfall > 0:
+                    miss_tokens["new_append"] += shortfall
+                    miss_counts["new_append"] += 1
+            elif reported and shortfall > threshold:
                 source = classify_miss(step, cause, prev_active_break)
                 miss_tokens[source] += shortfall
                 miss_counts[source] += 1
@@ -260,19 +319,29 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
         miss_tokens["compaction_summary"] += compaction_uncached
     all_input = reported_input + compaction_input
     all_cache = reported_cache + compaction_cache
-    avoidable = (
-        miss_tokens["active_fold"]
-        + miss_tokens["secondary_invalidation"]
-        + miss_tokens["compaction_summary"]
-        + miss_tokens["compaction_first_call"]
+    actual_hit_rate = reported_cache / reported_input if reported_input else None
+    hit_rate_ceiling = (
+        1.0 - first_seen_tokens / reported_input if reported_input else None
+    )
+    ceiling_gap = (
+        hit_rate_ceiling - actual_hit_rate
+        if hit_rate_ceiling is not None and actual_hit_rate is not None
+        else None
+    )
+    policy_miss_tokens = sum(miss_tokens[source] for source in POLICY_MISS_SOURCES)
+    avoidable_miss_tokens = sum(
+        miss_tokens[source]
+        for source in MISS_SOURCES
+        if source not in POLICY_MISS_SOURCES
     )
     return {
         "steps": len(steps),
         "total_input": total_input,
         "total_cache_read": total_cache,
-        "main_loop_hit_rate": (
-            reported_cache / reported_input if reported_input else None
-        ),
+        "main_loop_hit_rate": actual_hit_rate,
+        "first_seen_tokens": first_seen_tokens,
+        "hit_rate_ceiling": hit_rate_ceiling,
+        "ceiling_gap": ceiling_gap,
         "reported_steps": reported_steps,
         "reported_input": reported_input,
         "reported_cache_read": reported_cache,
@@ -293,7 +362,43 @@ def cache_metrics(steps: list[UsageStep], events: list[dict[str, Any]]) -> dict[
         "miss_tokens": {k: miss_tokens[k] for k in MISS_SOURCES},
         "miss_counts": {k: miss_counts[k] for k in MISS_SOURCES},
         "compaction_calls": compaction_calls,
-        "avoidable_miss_tokens": avoidable,
+        "policy_miss_tokens": policy_miss_tokens,
+        "avoidable_miss_tokens": avoidable_miss_tokens,
+        "child_resume_shortfall": child_resume_shortfall,
+    }
+
+
+def combine_all_sessions(
+    parent_cache: dict[str, Any],
+    child_caches: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Aggregate the parent and child sessions on the same ceiling basis."""
+    caches = [parent_cache, *child_caches]
+    reported_input = sum(cache["reported_input"] for cache in caches)
+    reported_cache = sum(cache["reported_cache_read"] for cache in caches)
+    first_seen = sum(cache["first_seen_tokens"] for cache in caches)
+    actual = reported_cache / reported_input if reported_input else None
+    ceiling = 1.0 - first_seen / reported_input if reported_input else None
+    gap = ceiling - actual if ceiling is not None and actual is not None else None
+    return {
+        "sessions": len(caches),
+        "steps": sum(cache["steps"] for cache in caches),
+        "reported_steps": sum(cache["reported_steps"] for cache in caches),
+        "input_tokens": reported_input,
+        "cache_read_tokens": reported_cache,
+        "actual_hit_rate": actual,
+        "first_seen_tokens": first_seen,
+        "hit_rate_ceiling": ceiling,
+        "ceiling_gap": gap,
+        "policy_miss_tokens": sum(
+            cache["policy_miss_tokens"] for cache in caches
+        ),
+        "avoidable_miss_tokens": sum(
+            cache["avoidable_miss_tokens"] for cache in caches
+        ),
+        "child_resume_shortfall": sum(
+            cache["child_resume_shortfall"] for cache in caches
+        ),
     }
 
 
@@ -1109,10 +1214,23 @@ def health_metrics(events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def analyze(events: list[dict[str, Any]]) -> dict[str, Any]:
+def analyze(
+    events: list[dict[str, Any]],
+    child_sessions: list[list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     steps = collect_steps(events)
+    is_child = any(event.get("type") == "ChildDelegated" for event in events)
+    resume_indices = resumed_step_indices(steps, events) if is_child else set()
+    cache = cache_metrics(steps, events, resume_indices)
+    child_caches: list[dict[str, Any]] = []
+    for child_events in child_sessions or []:
+        child_steps = collect_steps(child_events)
+        child_resume = resumed_step_indices(child_steps, child_events)
+        child_caches.append(cache_metrics(child_steps, child_events, child_resume))
+    all_sessions = combine_all_sessions(cache, child_caches)
     return {
-        "cache": cache_metrics(steps, events),
+        "cache": cache,
+        "all_sessions": all_sessions,
         "cost": cost_metrics(events),
         "latency": latency_metrics(events, steps),
         "reuse": reuse_metrics(events, steps),
@@ -1125,6 +1243,73 @@ def default_log_path() -> str | None:
     if not candidates:
         return None
     return max(candidates, key=os.path.getmtime)
+
+
+def first_event(path: str) -> dict[str, Any] | None:
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            event = record.get("event", record)
+            return event if isinstance(event, dict) else None
+    return None
+
+
+def session_id_in_log(path: str) -> str | None:
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and isinstance(record.get("session"), str):
+                return record["session"]
+            return None
+    return None
+
+
+def discover_child_logs(
+    parent_path: str, parent_events: list[dict[str, Any]]
+) -> list[str]:
+    """Find sibling session logs whose ChildDelegated names this parent."""
+    parent = os.path.abspath(parent_path)
+    parent_dir = os.path.dirname(parent)
+    session_id = session_id_in_log(parent)
+    parent_id = session_id or os.path.basename(parent_dir)
+    direct_ids = {
+        str(event.get("child_session_id"))
+        for event in parent_events
+        if event.get("child_session_id")
+    }
+    roots = os.path.dirname(parent_dir)
+    candidates: set[str] = set()
+    for child_id in direct_ids:
+        candidate = os.path.join(roots, child_id, "log.jsonl")
+        if os.path.isfile(candidate):
+            candidates.add(os.path.abspath(candidate))
+    if not candidates and session_id is not None:
+        for candidate in glob.glob(os.path.join(roots, "*", "log.jsonl")):
+            if os.path.isfile(candidate):
+                candidates.add(os.path.abspath(candidate))
+    children: list[str] = []
+    for candidate in sorted(candidates):
+        if candidate == parent:
+            continue
+        first = first_event(candidate)
+        if first is None or first.get("type") != "ChildDelegated":
+            continue
+        if str(first.get("parent_session_id")) != parent_id:
+            continue
+        children.append(candidate)
+    return children
 
 
 def format_report(paths: list[str], report: dict[str, Any]) -> str:
@@ -1166,6 +1351,23 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
         f"({cache['all_inclusive_cache_read']} / {cache['all_inclusive_input']} input tokens, "
         f"includes compaction calls{all_note})"
     )
+    out.append(
+        f"Parent Main-Loop hit_rate_ceiling: {format_ratio(cache['hit_rate_ceiling'])} "
+        f"ceiling_gap: {format_ratio(cache['ceiling_gap'])} "
+        f"(first_seen_tokens {cache['first_seen_tokens']})"
+    )
+    all_sessions = report.get("all_sessions")
+    if all_sessions is not None:
+        out.append(
+            f"All-Sessions token hit rate: {format_ratio(all_sessions['actual_hit_rate'])} "
+            f"({all_sessions['cache_read_tokens']} / {all_sessions['input_tokens']} input tokens, "
+            f"{all_sessions['sessions']} sessions)"
+        )
+        out.append(
+            f"All-Sessions hit_rate_ceiling: {format_ratio(all_sessions['hit_rate_ceiling'])} "
+            f"ceiling_gap: {format_ratio(all_sessions['ceiling_gap'])} "
+            f"(first_seen_tokens {all_sessions['first_seen_tokens']})"
+        )
     compaction_note = (
         f", reported {cache['compaction_reported_calls']}/{cache['compaction_calls']} compaction calls"
         if cache["compaction_reported_calls"] < cache["compaction_calls"]
@@ -1206,9 +1408,21 @@ def format_report(paths: list[str], report: dict[str, Any]) -> str:
         else:
             out.append(f"  {source}: {tokens} tokens ({steps} steps)")
     if cache["steps"] == 0:
+        out.append("policy_miss_tokens: n/a")
         out.append("avoidable misses total: n/a")
     else:
+        out.append(f"policy_miss_tokens: {cache['policy_miss_tokens']} tokens")
         out.append(f"avoidable misses total: {cache['avoidable_miss_tokens']} tokens")
+    if all_sessions is not None:
+        out.append(
+            f"All-Sessions child_resume_shortfall: {all_sessions['child_resume_shortfall']} tokens"
+        )
+        out.append(
+            f"All-Sessions policy_miss_tokens: {all_sessions['policy_miss_tokens']} tokens"
+        )
+        out.append(
+            f"All-Sessions avoidable_miss_tokens: {all_sessions['avoidable_miss_tokens']} tokens"
+        )
     out.append("")
     out.append("== 2. Effective cost factor ==")
     for model, values in sorted(cost["models"].items()):
@@ -1287,17 +1501,30 @@ def main(argv: Iterable[str] | None = None) -> int:
             print("no session log found under ~/.houyicoder/sessions", file=sys.stderr)
             return 1
         paths = [latest]
-    events: list[dict[str, Any]] = []
+    loaded: list[tuple[str, list[dict[str, Any]]]] = []
     for path in paths:
         if not os.path.isfile(path):
             print(f"missing session log: {path}", file=sys.stderr)
             return 1
-        events.extend(load_events(path))
-    report = analyze(events)
+        loaded.append((path, load_events(path)))
+    events: list[dict[str, Any]] = []
+    for _, parent_events in loaded:
+        events.extend(parent_events)
+    child_sessions: list[list[dict[str, Any]]] = []
+    child_paths: list[str] = []
+    seen_paths = {os.path.abspath(path) for path in paths}
+    for path, parent_events in loaded:
+        for child_path in discover_child_logs(path, parent_events):
+            if child_path in seen_paths:
+                continue
+            seen_paths.add(child_path)
+            child_paths.append(child_path)
+            child_sessions.append(load_events(child_path))
+    report = analyze(events, child_sessions)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        print(format_report(paths, report))
+        print(format_report([*paths, *child_paths], report))
     return 0
 
 
