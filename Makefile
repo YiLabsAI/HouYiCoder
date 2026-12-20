@@ -44,7 +44,7 @@ help:
 	@echo ""
 	@echo "Benchmarks (evaluation workload):"
 	@echo "  make benchmark reward Reward-loop ON/OFF comparison with a real provider"
-	@echo "  make benchmark cache  Steady-state prompt-cache hit rate against a real endpoint"
+	@echo "  make benchmark cache  Live prompt-cache hit rate, agentic scenarios, long-session TTFT"
 	@echo "  make benchmark ttft   Live A/B TTFT comparison folded vs unfolded context"
 	@echo "  make benchmark ttft-cas  Live A/B TTFT comparison inline vs CAS-isolated outputs"
 	@echo ""

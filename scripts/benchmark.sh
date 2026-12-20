@@ -31,10 +31,12 @@ case "$BENCHMARK" in
             --test reward_bench test_reward_off_pair -- --ignored --nocapture
         ;;
     cache)
-        # Live: one endpoint, one ratio. The model and the credential come from
-        # the resolved settings, so point HOUYICODER_CONFIG_HOME at a settings
-        # file to measure a model other than the default one; the run prints the
-        # endpoint, the key origin, and the model it actually measured.
+        # Live prompt-cache benchmarks: the steady-state ratio, the agentic
+        # resume and preview scenarios, and the long reasoning-and-tool session.
+        # The model and the credential come from the resolved settings, so point
+        # HOUYICODER_CONFIG_HOME at a settings file to measure a model other than
+        # the default one; the run prints the endpoint, the key origin, and the
+        # model it actually measured.
         run "$CARGO" test -p houyicoder-service --test cache_hit_rate \
             -- --ignored --nocapture
         ;;

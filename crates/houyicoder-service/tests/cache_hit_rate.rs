@@ -74,6 +74,10 @@
 //! counter that reads the prefix must fall on that call and recover on the next;
 //! a counter that stayed where it was would not be reading the prefix at all,
 //! and every row above it would be void.
+//!
+//! The same binary also holds two live agentic benchmarks: one drives a
+//! resumed session through held blocks and over-budget previews, and one
+//! builds a long reasoning-and-tool session to measure cross-turn prefix reuse.
 
 use std::collections::VecDeque;
 use std::env::{temp_dir, var};
@@ -86,6 +90,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use houyicoder_api::provider::ModelProvider;
+use houyicoder_api::provider::echoes_reasoning;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_async::{PFut, PStream};
 use houyicoder_context::SessionId;
@@ -1162,17 +1167,54 @@ fn test_ending_call_follows_retry() {
     assert_eq!(ended.input, 1100);
 }
 
+/// The reasoning an endpoint request carried, so a long-session test can tell
+/// retained reasoning from a request that silently dropped it.
+#[derive(Debug, Clone, Copy)]
+struct RequestTrace {
+    reasoning_items: usize,
+    reasoning_bytes: usize,
+}
+
 /// A provider that answers a scripted number of calls itself and delegates the
 /// rest to the real endpoint. Used by the agentic scenarios to force a tool
 /// call without asking the model to cooperate.
 struct AgenticProvider {
     endpoint: Arc<dyn ModelProvider>,
     scripts: Mutex<VecDeque<CompletionResponse>>,
+    traces: Mutex<Vec<RequestTrace>>,
 }
 
 impl AgenticProvider {
     fn take_script(&self) -> Option<CompletionResponse> {
         self.scripts.lock().ok()?.pop_front()
+    }
+
+    fn record_request(&self, req: &CompletionRequest) {
+        let mut trace = RequestTrace {
+            reasoning_items: 0,
+            reasoning_bytes: 0,
+        };
+        for item in &req.input {
+            if let InputItem::Assistant {
+                reasoning: Some(text),
+                ..
+            } = item
+                && !text.is_empty()
+            {
+                trace.reasoning_items += 1;
+                trace.reasoning_bytes += text.len();
+            }
+        }
+        if let Ok(mut traces) = self.traces.lock() {
+            traces.push(trace);
+        }
+    }
+
+    fn traces(&self) -> Vec<RequestTrace> {
+        self.traces
+            .lock()
+            .map(|traces| traces.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -1184,6 +1226,7 @@ impl ModelProvider for AgenticProvider {
         if let Some(response) = self.take_script() {
             return Box::pin(async move { Ok(response) });
         }
+        self.record_request(&req);
         self.endpoint.complete(req)
     }
 
@@ -1191,6 +1234,7 @@ impl ModelProvider for AgenticProvider {
         if let Some(response) = self.take_script() {
             return stream_from_response(response);
         }
+        self.record_request(&req);
         self.endpoint.stream(req)
     }
 
@@ -1212,6 +1256,7 @@ fn open_agentic(
     let provider = Arc::new(AgenticProvider {
         endpoint: Arc::clone(&resolved.provider),
         scripts: Mutex::new(scripts.into()),
+        traces: Mutex::new(Vec::new()),
     });
     let mut options = BuildRunnerOptions::disk_at(root.clone(), Some(project.to_string()), None);
     // The home lives inside the session root the caller already owns, so
@@ -1256,12 +1301,16 @@ fn tool_call_response(model: &str, files: &[&str]) -> CompletionResponse {
     }
 }
 
-fn print_agentic_row(label: &str, call: &Call) {
-    let share = if call.input == 0 {
+fn hit_share(cached: u64, input: u64) -> f64 {
+    if input == 0 {
         0.0
     } else {
-        call.cached as f64 * 100.0 / call.input as f64
-    };
+        cached as f64 * 100.0 / input as f64
+    }
+}
+
+fn print_agentic_row(label: &str, call: &Call) {
+    let share = hit_share(call.cached, call.input);
     println!(
         "{label}: turn {} input {} cache-read {} hit {share:.2}%",
         call.turn, call.input, call.cached
@@ -1276,7 +1325,8 @@ fn last_call(runner: &Runner, session: SessionId) -> Call {
 
 /// The agentic scenarios the steady-state harness cannot reach: a large
 /// block_ref held across a local clock that crossed the old TTL, a second
-/// process resuming the same log, and the batch demotion's single break.
+/// process resuming the same log, and the per-turn budget serving those
+/// over-budget blocks as previews without a demotion break.
 #[tokio::test]
 #[ignore]
 #[expect(
@@ -1285,6 +1335,10 @@ fn last_call(runner: &Runner, session: SessionId) -> Call {
 )]
 async fn test_live_agentic_cache_scenarios() {
     let model = var(MODEL_ENV).unwrap_or_else(|_| "deepseek-v4.1-flash".into());
+    // A prompt-cache hit rounds down to the endpoint's block quantum, which
+    // can be 1024 tokens; two quanta cover one block boundary's remainder
+    // plus the appended prompt.
+    const CACHE_BLOCK_TOKENS: u64 = 2_048;
     let root = temp_dir().join(format!("agentic-cache-{}", id()));
     let project = root.join("workspace");
     create_dir_all(&project).expect("workspace");
@@ -1342,7 +1396,7 @@ async fn test_live_agentic_cache_scenarios() {
     let c1 = last_call(runner, session);
     print_agentic_row("scenario 1 (block_ref + 2h local clock)", &c1);
     assert!(
-        c1.cached * 100 >= c1.input * 98,
+        c1.input.saturating_sub(c1.cached) <= CACHE_BLOCK_TOKENS,
         "a held block_ref must keep the prefix after the local clock passes the old TTL"
     );
 
@@ -1369,37 +1423,323 @@ async fn test_live_agentic_cache_scenarios() {
     let c2 = last_call(&resumed.runner, session);
     print_agentic_row("scenario 2 (resume first hop)", &c2);
     assert!(
-        c2.cached * 100 >= c2.input * 98,
+        c2.input.saturating_sub(c2.cached) <= CACHE_BLOCK_TOKENS,
         "a resumed process must reuse the previous process prefix"
     );
 
-    // Scenario 3: the next assembly pays the batch demotion once; the turn
-    // after it must hold the new tiers and recover.
+    // Scenario 3: each block exceeds the per-turn budget, so budgeted
+    // retention serves previews from the first assembly and no held
+    // materialization can age into a batch demotion. The next assembly must
+    // keep that small preview prefix stable rather than paying a break.
     resumed
         .runner
         .run(session, turn_prompt(9))
         .await
-        .expect("demote turn");
+        .expect("follow-up turn");
     let c3 = last_call(&resumed.runner, session);
-    print_agentic_row("scenario 3 (batch demote turn)", &c3);
+    print_agentic_row("scenario 3 (over-budget follow-up)", &c3);
     assert!(
-        c3.input * 2 < c2.input,
-        "the batch demotion must release at least half of the context"
+        c3.input <= c2.input + 1_000,
+        "over-budget blocks must stay previews instead of materializing"
+    );
+    assert!(
+        c3.input.saturating_sub(c3.cached) <= CACHE_BLOCK_TOKENS,
+        "the preview prefix must stay cached across the next assembly"
     );
     resumed
         .runner
         .run(session, turn_prompt(10))
         .await
-        .expect("recover turn");
+        .expect("preview follow-up turn");
     let c4 = last_call(&resumed.runner, session);
-    print_agentic_row("scenario 3 (turn after demote)", &c4);
+    print_agentic_row("scenario 3 (turn after previews)", &c4);
     assert!(
-        c4.cached * 100 >= c4.input * 95,
-        "the turn after the demotion must recover without a second full recompute"
+        c4.input.saturating_sub(c4.cached) <= CACHE_BLOCK_TOKENS,
+        "the turn after the previews must keep the prefix without a full recompute"
+    );
+    let (baseline, _) = open_agentic(
+        root.clone(),
+        project.to_str().expect("utf8"),
+        &model,
+        Vec::new(),
+    );
+    baseline
+        .runner
+        .run(baseline.session, turn_prompt(0))
+        .await
+        .expect("baseline turn");
+    let base = last_call(&baseline.runner, baseline.session);
+    assert!(
+        c3.input <= base.input + 2_000,
+        "over-budget blocks must add only their previews: {} over a {} token baseline",
+        c3.input,
+        base.input
     );
 
     println!(
         "old behavior: the 2h local clock recomputed the block under the dead band; a resume without the decision record and epoch would have missed both the block and the date line"
     );
     remove_dir_all(&root).ok();
+}
+
+/// A scripted response carrying real reasoning and one file read, so a long
+/// session has the assistant reasoning shape a live reasoning model produces.
+/// The closing sentence names the next action so a live model continues from
+/// a completed read instead of extending the scripted pattern.
+fn reasoning_read_response(
+    model: &str,
+    step: usize,
+    total: usize,
+    path: &str,
+) -> CompletionResponse {
+    let mut reasoning = String::new();
+    for record in 0..28 {
+        reasoning.push_str(&format!(
+            "Record {record} in {path} has values and checks within the expected range. "
+        ));
+    }
+    if step + 1 == total {
+        reasoning.push_str(
+            "Every listed file has been read, so the next reply is the single word ack and no further tool call is needed.",
+        );
+    } else {
+        reasoning.push_str(
+            "This file review is complete, so the next step is to read the next listed file.",
+        );
+    }
+    CompletionResponse {
+        output: vec![
+            OutputItem::Reasoning { text: reasoning },
+            OutputItem::ToolCall {
+                id: format!("call_{step}"),
+                name: "read".into(),
+                input: serde_json::json!({ "path": path }),
+            },
+        ],
+        usage: Usage::default(),
+        model: model.to_string(),
+        finish_reason: None,
+    }
+}
+
+/// A deterministic file body that makes the session long while staying below
+/// the tool-output isolation threshold so the history remains inline.
+fn session_file(step: usize) -> String {
+    let mut body = String::new();
+    let mut line = 0;
+    while body.len() < 20_000 {
+        body.push_str(&format!(
+            "file {step} line {line:04}: value {:08} check {:08}\n",
+            line * 37 + step * 11,
+            (line * 19) ^ (step * 7)
+        ));
+        line += 1;
+    }
+    body
+}
+
+#[derive(Debug)]
+struct LongCall {
+    turn: u32,
+    user_turn: usize,
+    input: u64,
+    cached: u64,
+    ttft_ms: Option<u64>,
+    total_ms: Option<u64>,
+}
+
+/// Read the endpoint-reported calls of the long session, paired with the
+/// timing of the same model step. Scripted steps have no reported usage and
+/// drop out, and compaction rows are skipped because they answer no user turn
+/// and carry no paired timing. Length-recovery rows stay because each is a
+/// real endpoint call under the same user turn.
+fn live_long_calls(runner: &Runner, session: SessionId) -> Vec<LongCall> {
+    let entries = runner.store().trajectory_tail(session);
+    let mut timing: Option<(u32, u32, Option<u64>, Option<u64>)> = None;
+    let mut calls = Vec::new();
+    let mut user_turn = 0usize;
+    for entry in &entries {
+        match &entry.event {
+            SessionEvent::UserInput { .. } => user_turn += 1,
+            SessionEvent::ModelStepTiming {
+                turn,
+                step,
+                ttft_ms,
+                total_ms,
+                ..
+            } => {
+                timing = Some((*turn, *step, *ttft_ms, Some(*total_ms)));
+            }
+            SessionEvent::TurnUsage {
+                turn,
+                call_in_turn,
+                compaction,
+                input_tokens,
+                cache_read_input_tokens,
+                input_reported,
+                cache_read_reported,
+                ..
+            } if !*compaction && *input_reported && *cache_read_reported && *input_tokens > 0 => {
+                let (ttft_ms, total_ms) = match timing.take() {
+                    Some((timing_turn, timing_step, ttft_ms, total_ms))
+                        if timing_turn == *turn && timing_step == *call_in_turn =>
+                    {
+                        (ttft_ms, total_ms)
+                    }
+                    _ => (None, None),
+                };
+                calls.push(LongCall {
+                    turn: *turn,
+                    user_turn,
+                    input: *input_tokens,
+                    cached: *cache_read_input_tokens,
+                    ttft_ms,
+                    total_ms,
+                });
+            }
+            _ => {}
+        }
+    }
+    calls
+}
+
+fn print_long_calls(model: &str, calls: &[LongCall]) {
+    println!("\n=== long session cache on {model} ===");
+    for call in calls {
+        let share = hit_share(call.cached, call.input);
+        println!(
+            "user turn {} (turn {}): input {} cache-read {} hit {:.2}% ttft {:?} ms total {:?} ms",
+            call.user_turn, call.turn, call.input, call.cached, share, call.ttft_ms, call.total_ms
+        );
+    }
+}
+
+/// Drive a long tool-and-reasoning session through the live endpoint: a
+/// scripted reasoning-and-read chain builds the long active turn, the live
+/// reply writes that prefix, then two user turns measure whether the prior
+/// reasoning stays in the cached prefix.
+#[tokio::test]
+#[ignore = "spends real tokens against the configured endpoint"]
+async fn test_long_session_cache() {
+    let model = var(MODEL_ENV).unwrap_or_else(|_| "deepseek-v4.1-flash".into());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let root = temp_dir().join(format!("long-session-cache-{}-{nanos}", id()));
+    let project = root.join("workspace");
+    create_dir_all(&project).expect("workspace");
+    const STEPS: usize = 12;
+    let mut scripts = Vec::new();
+    for step in 0..STEPS {
+        let name = format!("long_{step:02}.txt");
+        write(project.join(&name), session_file(step)).expect("fixture file");
+        scripts.push(reasoning_read_response(&model, step, STEPS, &name));
+    }
+    let (assembled, provider) = open_agentic(
+        root.clone(),
+        project.to_str().expect("utf8"),
+        &model,
+        scripts,
+    );
+    let runner = &assembled.runner;
+    let session = assembled.session;
+    runner
+        .run(
+            session,
+            "Read each listed file, then reply with the single word ack and do not call any tools."
+                .into(),
+        )
+        .await
+        .expect("long turn 1");
+    runner
+        .run(
+            session,
+            "Reply with the single word ack and do not call any tools. Follow-up one.".into(),
+        )
+        .await
+        .expect("long turn 2");
+    runner
+        .run(
+            session,
+            "Reply with the single word ack and do not call any tools. Follow-up two.".into(),
+        )
+        .await
+        .expect("long turn 3");
+    let calls = live_long_calls(runner, session);
+    let traces = provider.traces();
+    print_long_calls(&model, &calls);
+    assert_long_session(&calls, &traces, echoes_reasoning(&model));
+    remove_dir_all(&root).ok();
+}
+
+/// Check the long session reached long-token size, kept the long prefix on
+/// both follow-up turns, and carried the scripted reasoning in each trace
+/// when the model echoes reasoning across turns.
+fn assert_long_session(calls: &[LongCall], traces: &[RequestTrace], retains_reasoning: bool) {
+    assert!(
+        calls.len() >= 3,
+        "at least three endpoint calls were measured: {calls:?}"
+    );
+    assert!(
+        calls[0].input >= 50_000,
+        "the long session reached long-token size: {}",
+        calls[0].input
+    );
+    for user_turn in [2usize, 3] {
+        let follow: Vec<&LongCall> = calls
+            .iter()
+            .filter(|call| call.user_turn == user_turn)
+            .collect();
+        assert!(
+            !follow.is_empty(),
+            "follow-up user turn {user_turn} reached the endpoint: {calls:?}"
+        );
+        for call in follow {
+            assert!(
+                call.cached * 100 >= call.input * 95,
+                "follow-up user turn {user_turn} should reuse the long prefix, got {}/{}",
+                call.cached,
+                call.input
+            );
+        }
+    }
+    assert_eq!(
+        traces.len(),
+        calls.len(),
+        "every endpoint call records a request trace"
+    );
+    let first_trace = traces[0];
+    assert!(
+        first_trace.reasoning_items > 0 && first_trace.reasoning_bytes > 0,
+        "the long active turn carries scripted reasoning: {first_trace:?}"
+    );
+    for (call, trace) in calls.iter().zip(traces) {
+        if call.user_turn >= 2 && retains_reasoning {
+            assert!(
+                call.input > calls[0].input,
+                "follow-up user turn {} input must not shrink below the first long call, got {} vs {}",
+                call.user_turn,
+                call.input,
+                calls[0].input
+            );
+            assert!(
+                trace.reasoning_items >= first_trace.reasoning_items
+                    && trace.reasoning_bytes >= first_trace.reasoning_bytes,
+                "follow-up user turn {} must carry the scripted reasoning: {:?} vs {:?}",
+                call.user_turn,
+                trace,
+                first_trace
+            );
+        }
+    }
+    let follow: Vec<&LongCall> = calls.iter().filter(|call| call.user_turn >= 2).collect();
+    println!(
+        "follow-up hit rates: {}",
+        follow
+            .iter()
+            .map(|c| format!("{:.2}%", hit_share(c.cached, c.input)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
