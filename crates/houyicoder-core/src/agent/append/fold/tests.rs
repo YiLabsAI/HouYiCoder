@@ -19,6 +19,7 @@ use houyicoder_context::{
 use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
 use houyicoder_protocol::llm::{InputItem, Usage, UsageProvenance};
 use houyicoder_session::SessionStore;
+use serde_json::{Map, Value};
 
 use crate::agent::append::cache_break::now_millis;
 use crate::agent::context::cache_liveness::CacheLivenessRetentionPolicy;
@@ -337,8 +338,9 @@ async fn test_fold_plan_folds_args() {
     assert_eq!(folded["path"], "src/lib.rs", "the field names survive");
     let folded_text = folded["old_string"].as_str().expect("the value is a note");
     assert!(
-        folded_text.starts_with("[folded 1502 bytes; read original via conversation_search"),
-        "the long field names the original call: {folded_text}"
+        folded_text.starts_with("[folded 1502 bytes, read original via conversation_search")
+            && folded_text.contains("with event_id "),
+        "the long field names the event to read: {folded_text}"
     );
     assert_eq!(folded["new_string"], folded["old_string"]);
     assert!(
@@ -1018,6 +1020,134 @@ async fn test_fold_form_never_grows() {
     assert!(
         folded_len < orig_len,
         "the folded form ({folded_len}) is smaller than the payload ({orig_len})"
+    );
+}
+
+/// An emergency fold takes the largest oversized inline payload remaining in
+/// the request, one item at a time, and stops when none is left.
+#[tokio::test]
+async fn test_oversized_payload_folds_largest() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = vec![
+        ev(session, SessionEvent::UserInput { text: "go".into() }),
+        ev(
+            session,
+            SessionEvent::ToolCall {
+                call_id: "bigcall".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "x".repeat(40_000)}),
+            },
+        ),
+        ev(
+            session,
+            SessionEvent::ToolResult {
+                call_id: "bigcall".into(),
+                output: serde_json::json!({"stdout": "y".repeat(50_000)}),
+                duration_ms: 1,
+                started_at_ms: None,
+                diff: None,
+            },
+        ),
+    ];
+    assert_eq!(
+        runner
+            .fold_oversized_tail(session, &events, "test")
+            .await
+            .expect("first fold runs"),
+        1,
+        "the largest payload folds first"
+    );
+    assert!(
+        runner.cached_prefix().payload_folded("result:bigcall"),
+        "the result key is held"
+    );
+    assert!(
+        !runner.cached_prefix().payload_folded("args:bigcall"),
+        "the smaller argument payload waits"
+    );
+    assert_eq!(
+        runner
+            .fold_oversized_tail(session, &events, "test")
+            .await
+            .expect("second fold runs"),
+        1,
+        "the next oversized payload folds on the next pass"
+    );
+    assert!(
+        runner.cached_prefix().payload_folded("args:bigcall"),
+        "the argument key is held"
+    );
+    assert_eq!(
+        runner
+            .fold_oversized_tail(session, &events, "test")
+            .await
+            .expect("third fold runs"),
+        0,
+        "nothing oversized and unfolded remains"
+    );
+    assert_eq!(
+        fold_records(&runner, session),
+        2,
+        "each emergency fold writes one decision record"
+    );
+}
+
+/// A payload whose folded form is not smaller is skipped, and the control
+/// switch disables emergency folding.
+#[tokio::test]
+async fn test_oversized_fold_skips() {
+    let enabled = runner();
+    let session = SessionId::new();
+    let mut fields = Map::new();
+    for index in 0..2_000 {
+        fields.insert(format!("field_{index}"), serde_json::json!("short value"));
+    }
+    let input = Value::Object(fields);
+    assert!(serde_json::to_string(&input).expect("serialize").len() >= 32_768);
+    let events = vec![
+        ev(
+            session,
+            SessionEvent::UserInput {
+                text: "x".repeat(40_000),
+            },
+        ),
+        ev(
+            session,
+            SessionEvent::ToolCall {
+                call_id: "wide".into(),
+                tool: "edit".into(),
+                input,
+            },
+        ),
+    ];
+    assert_eq!(
+        enabled
+            .fold_oversized_tail(session, &events, "test")
+            .await
+            .expect("fold runs"),
+        1,
+        "the foldable user input wins over the non-shrinking tool arguments"
+    );
+    assert!(
+        enabled
+            .cached_prefix()
+            .payload_folded(&format!("user:{}", events[0].id)),
+        "the user input is folded"
+    );
+    assert!(
+        !enabled.cached_prefix().payload_folded("args:wide"),
+        "non-shrinking arguments are never folded"
+    );
+    let disabled = runner();
+    disabled.cached_prefix().set_folding_enabled(false);
+    assert_eq!(
+        disabled
+            .fold_oversized_tail(session, &events, "test")
+            .await
+            .expect("disabled fold returns"),
+        0,
+        "folding disabled refuses the emergency path"
     );
 }
 

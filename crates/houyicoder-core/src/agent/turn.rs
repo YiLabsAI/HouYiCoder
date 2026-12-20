@@ -9,6 +9,7 @@ pub(crate) mod fallback;
 pub(crate) mod incomplete_tasks;
 pub(crate) mod input_queue;
 pub(crate) mod outcome_counts;
+pub(crate) mod overflow_recovery;
 pub(crate) mod recover;
 pub(crate) mod resolve;
 pub(crate) mod result;

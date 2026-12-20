@@ -5,10 +5,10 @@
 //! real window depends on the active model id, resolved in priority
 //! order: a [1m] suffix opts into the long-context window (authoritative);
 //! a per-family version-aware catalog covers open-weight models whose
-//! models-list omits context-length; an error-response learner corrects
-//! a stale entry when the provider enforces the real limit; unknown
-//! models fall back to a conservative default so context ceiling never
-//! bricks.
+//! models-list omits context-length, and an error-response learner corrects
+//! a stale entry from a provider-enforced limit or a conservative estimate
+//! inferred from a refused request. Unknown models fall back to a
+//! conservative default so the context ceiling never bricks.
 //!
 //! Effective-token accounting normalizes the two provider reporting
 //! styles: split-accounting (input_tokens is the uncached remainder;
@@ -251,11 +251,11 @@ fn catalog_window(model: &str) -> Option<u32> {
 }
 
 /// Per-model learned context windows, recorded from a provider's enforced
-/// limit in a context-overflow error body. Keyed on the normalized model id
-/// (suffix-stripped, lowercased) so the same model resolves regardless of
-/// opt-in suffix. In-memory: cleared on restart, relearned on the first
-/// overflow after restart — a learned value is the provider's enforced truth
-/// so it overrides the [1m] opt-in and the static catalog alike.
+/// limit or inferred conservatively when a rejection names no number. Keyed
+/// on the normalized model id (suffix-stripped, lowercased) so the same model
+/// resolves regardless of opt-in suffix. Kept in memory, cleared on restart,
+/// and relearned on the first overflow after restart. A learned value
+/// overrides the [1m] opt-in and the static catalog alike.
 static LEARNED_WINDOWS: OnceLock<RwLock<HashMap<String, u32>>> = OnceLock::new();
 
 fn learned_store() -> &'static RwLock<HashMap<String, u32>> {
@@ -267,7 +267,8 @@ fn learned_store() -> &'static RwLock<HashMap<String, u32>> {
 /// limit (carried on the ContextOverflow error variant). The enforced value
 /// is ground truth, so it overwrites any prior learned value and overrides
 /// the static catalog on the next resolution. A no-op when the limit is
-/// None (the body carried no parseable number).
+/// None. The inferred-window companion handles a rejection that names no
+/// number.
 pub fn record_learned_context_window(model: &str, enforced_limit: Option<u32>) {
     let Some(limit) = enforced_limit else {
         return;
@@ -278,6 +279,22 @@ pub fn record_learned_context_window(model: &str, enforced_limit: Option<u32>) {
     }
 }
 
+/// Record a conservative context limit inferred from a rejected request when
+/// the provider named no numeric limit. The value only lowers an existing
+/// learned limit, since a provider-reported enforced limit stays authoritative
+/// against a later inference that could be larger.
+pub(crate) fn record_inferred_context_window(model: &str, inferred_limit: u32) {
+    if inferred_limit == 0 {
+        return;
+    }
+    let key = normalize_model_for_api(model).to_lowercase();
+    if let Ok(mut map) = learned_store().write() {
+        map.entry(key)
+            .and_modify(|existing| *existing = (*existing).min(inferred_limit))
+            .or_insert(inferred_limit);
+    }
+}
+
 fn lookup_learned_context_window(model: &str) -> Option<u32> {
     let key = normalize_model_for_api(model).to_lowercase();
     let map = learned_store().read().ok()?;
@@ -285,10 +302,11 @@ fn lookup_learned_context_window(model: &str) -> Option<u32> {
 }
 
 /// Resolve the context window for a model id when the id carries a signal.
-/// Priority: a learned enforced limit (provider's ground truth) > the [1m]
-/// opt-in suffix > the per-family catalog. None for an unknown model with
-/// no learned value — the caller then trusts the provider's negotiated
-/// window (which in production is the same conservative default). A learned
+/// Priority order is a learned limit (provider-enforced or conservative
+/// inference), then the [1m] opt-in suffix, then the per-family catalog. None
+/// for an unknown model with no learned value, since the caller then trusts
+/// the provider's negotiated window, which in production is the same
+/// conservative default. A learned
 /// value wins over the [1m] opt-in because a provider that will not serve
 /// 1M cannot be opted into it.
 pub fn resolve_context_window_opt(model: &str) -> Option<u32> {
@@ -313,7 +331,7 @@ pub fn resolve_context_window(model: &str) -> u32 {
 /// Resolve the context window the next request is measured against, with its
 /// provenance. One chain serves both the pane's display row and the
 /// pre-flight gate, so the number the user reads is the number the request
-/// uses: learned (provider-enforced limits) first, then the [1m] suffix
+/// uses a learned limit (provider-enforced or inferred), then the [1m] suffix
 /// opt-in, the user's per-model override, the shipped family table, the
 /// provider's negotiated window, and the conservative default last.
 pub fn resolve_window_info(
@@ -343,7 +361,7 @@ pub fn resolve_window_info(
 /// resolve_window_info so the display row and the request gate never
 /// disagree: a provider that reports a non-zero context window is one source
 /// in the chain, not an override — the user's explicit override and a
-/// provider-enforced learned limit both rank above it. The other capability
+/// provider-enforced or inferred learned limit both rank above it. The other capability
 /// flags always come from the provider.
 pub fn resolve_capabilities(
     model: &str,

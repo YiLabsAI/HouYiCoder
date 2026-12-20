@@ -103,10 +103,11 @@ impl Runner {
         self.events
             .emit_run_lifecycle(RunLifecycleEvent::Completed { status, summary });
     }
-    /// Surface the one overflow case the catalog cannot self-heal: the
+    /// Surface the one overflow case the catalog cannot self-heal, when the
     /// provider rejected an over-long request but its error body carried no
-    /// parseable limit, so record_learned_context_window learned nothing. The
-    /// notice points the user at the catalog override rather than guessing.
+    /// parseable limit and the request had no measurable input, so no window
+    /// could be learned. The notice points the user at the catalog override
+    /// rather than guessing.
     /// Dedup-per-(model,session) is a follow-up; the case is rare.
     pub(crate) fn emit_unactionable_overflow(&self, model: &str) {
         self.emit_system_line(format!(

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use crate::agent::context::fold::{PayloadKind, folded_args, folded_result};
+use crate::agent::context::fold::{PayloadKind, folded_args, folded_result, folded_user_input};
 use crate::agent::context::output_summary;
 use crate::agent::context::retention::AssemblyScope;
 use crate::agent::context::retention::RetentionContext;
@@ -209,6 +209,23 @@ pub(crate) fn user_text_of(event: &SessionEvent) -> Option<String> {
     }
 }
 
+/// The text a user-role event contributes to the request. A folded user
+/// input serves its compact head and tail preview. The log keeps the full
+/// input.
+fn served_user_text(entry: &SessionLogEntry, policy: &dyn RetentionPolicy) -> Option<String> {
+    if let SessionEvent::UserInput { text } = &entry.event {
+        let event_id = entry.id.to_string();
+        return Some(
+            if policy.payload_folded(&PayloadKind::UserInput.key(&event_id)) {
+                folded_user_input(&event_id, text.len() as u64, text)
+            } else {
+                text.clone()
+            },
+        );
+    }
+    user_text_of(&entry.event)
+}
+
 /// Join a bare tool call onto the trailing assistant message when one is open,
 /// or start a new assistant message when the window began mid-group.
 fn push_tool_call(items: &mut Vec<InputItem>, call: AssistantToolCall) {
@@ -381,7 +398,7 @@ pub(crate) fn assemble_model_input_cached(
     let mut i = 0;
     let mut held = HeldUserText::default();
     while i < events.len() {
-        if let Some(text) = user_text_of(&events[i].event) {
+        if let Some(text) = served_user_text(&events[i], walk.policy) {
             held.push(&mut items, &text);
             i += 1;
             continue;
@@ -497,10 +514,11 @@ fn gather_tool_calls(
             break;
         };
         if !is_user_shell_call_id(call_id) || plan.keeps(call_id) {
+            let event_id = events[index].id.to_string();
             calls.push(AssistantToolCall {
                 id: call_id.clone(),
                 name: tool.clone(),
-                input: fold_arguments(walk, call_id, input),
+                input: fold_arguments(walk, call_id, &event_id, input),
             });
         }
         index += 1;
@@ -513,6 +531,7 @@ fn gather_tool_calls(
 fn fold_arguments(
     walk: RetentionWalk<'_>,
     call_id: &str,
+    event_id: &str,
     input: &serde_json::Value,
 ) -> serde_json::Value {
     let key = PayloadKind::Arguments.key(call_id);
@@ -528,7 +547,7 @@ fn fold_arguments(
         let bytes = serde_json::to_vec(input)
             .map(|b| b.len() as u64)
             .unwrap_or(0);
-        let value = folded_args(call_id, bytes, input);
+        let value = folded_args(event_id, bytes, input);
         if let Some(cache) = walk.folded_cache
             && let Ok(mut map) = cache.lock()
         {

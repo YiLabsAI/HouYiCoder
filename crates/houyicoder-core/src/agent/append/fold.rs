@@ -4,14 +4,17 @@
 //! process restores the same decisions from the log, so the request bytes
 //! stay identical across processes while the cache is live.
 
-use houyicoder_context::{ContextSnapshot, SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_context::{
+    CachedBlockDecision, ContextSnapshot, SessionEvent, SessionId, SessionLogEntry,
+};
 use houyicoder_protocol::block_ref::block_addresses;
 
 use super::Runner;
 use crate::agent::RunError;
 use crate::agent::apply_manifest;
 use crate::agent::context::fold::{
-    FOLD_PROTECTED_TURNS, FOLD_SUPERSEDED_TURNS, PayloadKind, folded_args, folded_result,
+    FOLD_LABEL, FOLD_PROTECTED_TURNS, FOLD_SUPERSEDED_TURNS, PayloadKind, folded_args,
+    folded_result, folded_user_input,
 };
 use crate::agent::context::retention::RetentionIndex;
 
@@ -36,6 +39,11 @@ const BYTES_PER_TOKEN: u64 = 4;
 fn live_reclaim_floor(observed: u64) -> u64 {
     FOLD_PRESSURE_RECLAIM_TOKENS.max(observed / FOLD_PRESSURE_RECLAIM_DIVISOR)
 }
+
+/// A single inline payload at least this large may be folded to recover from
+/// an overflow that compaction cannot shrink. Smaller items are left for the
+/// ordinary age-driven planner.
+const FOLD_OVERSIZED_MIN_BYTES: u64 = 32_768;
 
 /// One payload a batch would fold: its decision key and net saved bytes.
 struct FoldPayload {
@@ -108,6 +116,95 @@ impl Runner {
         Ok(())
     }
 
+    /// Fold the largest oversized, unfolded inline payload in the verbatim
+    /// request to recover from an overflow compaction cannot shrink. Writes
+    /// the decision to the log before the request is rebuilt so a resumed turn
+    /// serves the same compact prefix. Returns the number of payloads folded.
+    pub(crate) async fn fold_oversized_tail(
+        &self,
+        session: SessionId,
+        events: &[SessionLogEntry],
+        model: &str,
+    ) -> Result<usize, RunError> {
+        if !self.cached_prefix.folding_enabled() {
+            return Ok(0);
+        }
+        let Some(key) = self.largest_oversized_payload(events) else {
+            return Ok(0);
+        };
+        let mut folds = self.cached_prefix.payload_fold_snapshot();
+        if !folds.iter().any(|row| row.block_ref == key) {
+            folds.push(CachedBlockDecision {
+                block_ref: key.clone(),
+                decision: FOLD_LABEL.to_string(),
+            });
+            folds.sort_by(|a, b| a.block_ref.cmp(&b.block_ref));
+        }
+        self.store
+            .append(super::new_event(
+                session,
+                SessionEvent::PayloadFolds {
+                    folds,
+                    model: model.to_string(),
+                },
+            ))
+            .await?;
+        self.cached_prefix.hold_payload_fold(&key);
+        if let Ok(mut ol) = self.observability.lock() {
+            ol.clear_last_turn_delta();
+        }
+        Ok(1)
+    }
+
+    /// The largest inline payload in the verbatim request that is not yet
+    /// folded, would actually shrink, and is large enough to be worth folding
+    /// to escape an overflow.
+    fn largest_oversized_payload(&self, events: &[SessionLogEntry]) -> Option<String> {
+        let index = RetentionIndex::new(events);
+        let mut best: Option<(u64, String)> = None;
+        for (position, entry) in events.iter().enumerate() {
+            let (key, bytes, folded_bytes) = match &entry.event {
+                SessionEvent::UserInput { text } => {
+                    let event_id = entry.id.to_string();
+                    let key = PayloadKind::UserInput.key(&event_id);
+                    let bytes = text.len() as u64;
+                    let folded = folded_user_input(&event_id, bytes, text);
+                    (key, bytes, folded.len() as u64)
+                }
+                SessionEvent::ToolResult {
+                    call_id, output, ..
+                } if block_addresses(output).is_empty() => {
+                    let key = PayloadKind::Result.key(call_id);
+                    let tool = index
+                        .call(call_id.as_str(), position)
+                        .map(|(tool, _)| tool)
+                        .unwrap_or("");
+                    let bytes = serialized_len(output);
+                    let folded = folded_result(tool, call_id, bytes, output);
+                    (key, bytes, serialized_len(&folded))
+                }
+                SessionEvent::ToolCall { call_id, input, .. } => {
+                    let key = PayloadKind::Arguments.key(call_id);
+                    let event_id = entry.id.to_string();
+                    let bytes = serialized_len(input);
+                    let folded = folded_args(&event_id, bytes, input);
+                    (key, bytes, serialized_len(&folded))
+                }
+                _ => continue,
+            };
+            if bytes < FOLD_OVERSIZED_MIN_BYTES
+                || folded_bytes >= bytes
+                || self.cached_prefix.payload_folded(&key)
+            {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(largest, _)| bytes > *largest) {
+                best = Some((bytes, key));
+            }
+        }
+        best.map(|(_, key)| key)
+    }
+
     /// The payloads still eligible and not yet folded, in one index pass.
     fn fold_candidates(
         &self,
@@ -164,9 +261,10 @@ impl Runner {
             if bytes < kind.min_bytes() {
                 continue;
             }
-            let folded = match kind {
-                PayloadKind::Result => folded_result(tool, call_id, bytes, payload),
-                PayloadKind::Arguments => folded_args(call_id, bytes, payload),
+            let folded = if kind == PayloadKind::Arguments {
+                folded_args(&entry.id.to_string(), bytes, payload)
+            } else {
+                folded_result(tool, call_id, bytes, payload)
             };
             let folded_bytes = serialized_len(&folded);
             if folded_bytes >= bytes {

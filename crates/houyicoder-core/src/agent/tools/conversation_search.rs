@@ -88,6 +88,10 @@ struct SearchInput {
     /// request carries as a folded stub.
     #[serde(default)]
     call_id: Option<String>,
+    /// The event whose user input or embedded resource to read verbatim, for
+    /// an oversized item the live request carries as a folded stub.
+    #[serde(default)]
+    event_id: Option<String>,
     /// First character of the result to return.
     #[serde(default)]
     offset: Option<usize>,
@@ -116,8 +120,10 @@ impl Tool for ConversationSearchTool {
          detail a compaction folded out of the live view) by keyword, or \
          retrieve a range of turns. A tool result that named kept output is \
          readable here too: list what was kept, read a window of one stream, \
-         or search inside it. Use this to recall compacted or truncated detail \
-         without re-reading the whole transcript."
+         or search inside it. A folded tool result or user input is readable \
+         verbatim by call_id or event_id, paged with offset and len. Use this \
+         to recall compacted or truncated detail without re-reading the whole \
+         transcript."
     }
 
     fn input_schema(&self) -> Value {
@@ -197,13 +203,18 @@ impl Tool for ConversationSearchTool {
                     "minLength": 1,
                     "description": "Tool call id whose result to read verbatim. Use for a result the request shows as a folded stub. Page with offset and len, in characters."
                 },
+                "event_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Event id whose recorded transcript text to read verbatim. Use for an oversized item the request shows as a folded stub. Page with offset and len, in characters."
+                },
                 "offset": {
                     "type": "integer",
-                    "description": "First character to read when call_id names a result."
+                    "description": "First character to read when call_id or event_id names content."
                 },
                 "len": {
                     "type": "integer",
-                    "description": "Characters to read when call_id names a result, at most 8000."
+                    "description": "Characters to read when call_id or event_id names content, at most 8000."
                 }
             },
             "additionalProperties": false
@@ -223,19 +234,25 @@ impl Tool for ConversationSearchTool {
                 + usize::from(params.turns.is_some())
                 + usize::from(params.stats.is_some())
                 + usize::from(params.results.is_some())
-                + usize::from(params.call_id.is_some());
+                + usize::from(params.call_id.is_some())
+                + usize::from(params.event_id.is_some());
             if families > 1 {
                 // The request families answer different questions, and
                 // quietly preferring one would drop the other without saying
                 // so.
                 return Err(ToolError::InvalidInput(
-                    "conversation_search: ask for one of query, turns, stats, results or call_id, not several"
+                    "conversation_search: ask for one of query, turns, stats, results, call_id or event_id, not several"
                         .to_string(),
                 ));
             }
             if let Some(call_id) = params.call_id.as_deref() {
                 return self
                     .read_call_result(session, call_id, params.offset, params.len)
+                    .await;
+            }
+            if let Some(event_id) = params.event_id.as_deref() {
+                return self
+                    .read_event_text(session, event_id, params.offset, params.len)
                     .await;
             }
             if let Some(request) = params.results {
@@ -439,8 +456,9 @@ impl TranscriptScan {
             output.push_str(
                 "Provide a query (string) to search, a turns range \
                  {start, end} to retrieve events, stats: true for \
-                 conversation statistics, or results: {op} for output a \
-                 tool kept beyond what you read.",
+                 conversation statistics, results: {op} for output a \
+                 tool kept beyond what you read, or call_id / event_id for one \
+                 folded result or input.",
             );
         }
         output

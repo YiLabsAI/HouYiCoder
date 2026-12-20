@@ -8,7 +8,7 @@ use crate::agent::cache_liveness::CACHE_TTL_MS;
 use crate::agent::context::AssemblyInput;
 use houyicoder_context::SessionEvent;
 use houyicoder_protocol::llm::{
-    CompletionResponse, ModelCapabilities, OutputItem, ProviderError, ToolDef,
+    CompletionResponse, InputItem, ModelCapabilities, OutputItem, ProviderError, ToolDef,
 };
 use houyicoder_protocol::llm::{LlmEvent, Usage, UsageProvenance};
 use std::env::temp_dir;
@@ -19,8 +19,10 @@ use std::process::id;
 
 use super::compaction::CompactionSuppression;
 use super::{GuardedTool, runner_with};
+use crate::agent::ConversationSearchTool;
 use futures::stream::iter;
 use houyicoder_api::provider::stream_from_response;
+use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_context::EventId;
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
@@ -901,5 +903,333 @@ async fn test_cache_break_retention_demoted() {
             SessionEvent::CacheBreak { cause, .. } if cause == "retention-demoted"
         )),
         "a retention demotion is named instead of unknown"
+    );
+}
+
+/// A conservative token estimate over a request body, matching the
+/// tokenizer's large-text path closely enough for a provider limit stub.
+fn estimate_request_tokens(req: &CompletionRequest) -> usize {
+    let mut bytes = req.instructions.len();
+    for item in &req.input {
+        match item {
+            InputItem::User { content } => bytes += content.len(),
+            InputItem::Assistant {
+                content,
+                reasoning,
+                tool_calls,
+            } => {
+                bytes += content.len();
+                if let Some(reasoning) = reasoning {
+                    bytes += reasoning.len();
+                }
+                for call in tool_calls {
+                    bytes += call.name.len() + call.input.to_string().len();
+                }
+            }
+            InputItem::ToolResult { output, .. } => bytes += output.to_string().len(),
+        }
+    }
+    bytes / 4
+}
+
+const UNNUMBERED_LIMIT_TOKENS: usize = 128_000;
+
+/// A provider that rejects requests over a fixed token count without naming
+/// that limit, so the runner must infer it from the rejected request.
+struct UnnumberedOverflowProvider {
+    rejects: AtomicU32,
+    responses: AtomicU32,
+    response: CompletionResponse,
+}
+
+impl UnnumberedOverflowProvider {
+    fn new(text: &str) -> Self {
+        Self {
+            rejects: AtomicU32::new(0),
+            responses: AtomicU32::new(0),
+            response: CompletionResponse {
+                output: vec![OutputItem::Text {
+                    text: text.to_string(),
+                }],
+                usage: Usage::default(),
+                model: "test".into(),
+                finish_reason: None,
+            },
+        }
+    }
+}
+
+impl ModelProvider for UnnumberedOverflowProvider {
+    fn complete(
+        &self,
+        req: CompletionRequest,
+    ) -> houyicoder_async::PFut<'_, Result<CompletionResponse, ProviderError>> {
+        let over = estimate_request_tokens(&req) > UNNUMBERED_LIMIT_TOKENS;
+        let response = self.response.clone();
+        Box::pin(async move {
+            if over {
+                return Err(ProviderError::ContextOverflow {
+                    enforced_limit: None,
+                });
+            }
+            Ok(response)
+        })
+    }
+    fn stream(
+        &self,
+        req: CompletionRequest,
+    ) -> houyicoder_async::PStream<'_, Result<LlmEvent, ProviderError>> {
+        if estimate_request_tokens(&req) > UNNUMBERED_LIMIT_TOKENS {
+            self.rejects.fetch_add(1, Ordering::SeqCst);
+            Box::pin(iter(vec![Err(ProviderError::ContextOverflow {
+                enforced_limit: None,
+            })]))
+        } else {
+            self.responses.fetch_add(1, Ordering::SeqCst);
+            stream_from_response(self.response.clone())
+        }
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// The folded user-input preview in one recorded request, if present.
+fn folded_user_preview(req: &CompletionRequest) -> Option<String> {
+    req.input.iter().find_map(|item| match item {
+        InputItem::User { content } if content.contains("folded user input") => {
+            Some(content.clone())
+        }
+        _ => None,
+    })
+}
+
+/// The event id a folded preview names for its recall handle.
+fn preview_event_id(folded: &str) -> String {
+    folded
+        .split("event_id ")
+        .nth(1)
+        .expect("preview names the event id")
+        .split(|c: char| c == ']' || c.is_whitespace())
+        .next()
+        .expect("event id token")
+        .to_string()
+}
+
+/// Every user-role item in a recorded request joined for inspection.
+fn request_user_text(req: &CompletionRequest) -> String {
+    req.input
+        .iter()
+        .filter_map(|item| match item {
+            InputItem::User { content } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A provider that records every request it accepts and answers with text.
+struct RequestRecordingProvider {
+    requests: Mutex<Vec<CompletionRequest>>,
+    response: CompletionResponse,
+}
+
+impl RequestRecordingProvider {
+    fn new(text: &str) -> Self {
+        Self {
+            requests: Mutex::new(Vec::new()),
+            response: CompletionResponse {
+                output: vec![OutputItem::Text {
+                    text: text.to_string(),
+                }],
+                usage: Usage::default(),
+                model: "test".into(),
+                finish_reason: None,
+            },
+        }
+    }
+}
+
+impl ModelProvider for RequestRecordingProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> houyicoder_async::PFut<'_, Result<CompletionResponse, ProviderError>> {
+        let response = self.response.clone();
+        Box::pin(async move { Ok(response) })
+    }
+    fn stream(
+        &self,
+        req: CompletionRequest,
+    ) -> houyicoder_async::PStream<'_, Result<LlmEvent, ProviderError>> {
+        self.requests.lock().expect("requests lock").push(req);
+        stream_from_response(self.response.clone())
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+}
+
+/// A provider limit without a numeric limit is learned from the rejected
+/// request, so only the first of three rounds is rejected and then the
+/// conversation converges under the inferred window.
+#[tokio::test]
+async fn test_unnumbered_overflow_learns() {
+    let provider = Arc::new(UnnumberedOverflowProvider::new("ok"));
+    let runner = runner_with_overflow(provider.clone(), ToolRegistry::new());
+    runner.set_model("stub-overflow-learn-test".to_string());
+    let session = SessionId::new();
+    runner
+        .store()
+        .append(houyicoder_context::SessionLogEntry {
+            id: EventId::new(),
+            session,
+            ts: 0,
+            prev_hash: None,
+            event: SessionEvent::UserInput {
+                text: "seed the session".into(),
+            },
+        })
+        .await
+        .unwrap();
+    for round in 0..8 {
+        runner
+            .store()
+            .append(houyicoder_context::SessionLogEntry {
+                id: EventId::new(),
+                session,
+                ts: 0,
+                prev_hash: None,
+                event: SessionEvent::AssistantMessage {
+                    text: format!("round {round} {}", "x".repeat(70_000)),
+                    thinking: None,
+                },
+            })
+            .await
+            .unwrap();
+    }
+    for round in 0..3 {
+        let result = runner
+            .run(session, format!("round {round}"))
+            .await
+            .expect("the learned window recovers the turn");
+        match result.outcome {
+            RunOutcome::FinalOutput(text) => assert_eq!(text, "ok"),
+            other => panic!("expected final output, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        provider.rejects.load(Ordering::SeqCst),
+        1,
+        "only the first over-limit request is rejected"
+    );
+    assert_eq!(
+        provider.responses.load(Ordering::SeqCst),
+        3,
+        "each of the three rounds ends with one accepted response"
+    );
+    let learned = runner.snapshot_inference().context_window;
+    assert!(
+        learned > 130_000 && learned < 150_000,
+        "the unnumbered overflow learns nine tenths of the rejected input: {learned}"
+    );
+}
+
+/// A single oversized user input is folded in place, reaching the model as a
+/// head-and-tail preview with an event id that pages the full text back, and
+/// the next turn resumes from the same compact prefix.
+#[tokio::test]
+async fn test_oversized_input_folds() {
+    let provider = Arc::new(RequestRecordingProvider::new("ok"));
+    let runner = runner_with_overflow(provider.clone(), ToolRegistry::new());
+    runner.set_model("stub-overflow-fold-test".to_string());
+    let session = SessionId::new();
+    let mut giant = String::with_capacity(1_200_100);
+    giant.push_str("HEAD_MARKER\n");
+    giant.push_str(&"a".repeat(600_000));
+    let middle_offset = giant.chars().count();
+    giant.push_str("MIDDLE_MARKER\n");
+    giant.push_str(&"b".repeat(590_000));
+    giant.push_str("TAIL_MARKER");
+    let giant_chars = giant.chars().count();
+    let result = runner
+        .run(session, giant.clone())
+        .await
+        .expect("an oversized input must not fail the turn");
+    match result.outcome {
+        RunOutcome::FinalOutput(text) => assert_eq!(text, "ok"),
+        other => panic!("expected final output, got {other:?}"),
+    }
+    let folded = {
+        let requests = provider.requests.lock().expect("requests lock");
+        assert_eq!(
+            requests.len(),
+            1,
+            "the folded request reaches the model once"
+        );
+        folded_user_preview(&requests[0]).expect("the model receives the folded user input")
+    };
+    assert!(folded.contains("HEAD_MARKER"), "opening preview: {folded}");
+    assert!(folded.contains("TAIL_MARKER"), "closing preview: {folded}");
+    assert!(
+        !folded.contains("MIDDLE_MARKER"),
+        "body is folded: {folded}"
+    );
+    assert!(folded.len() < 2_000, "the preview is compact");
+    let event_id = preview_event_id(&folded);
+    let events = runner.store().replay(session).await.unwrap();
+    assert!(
+        events.iter().any(|entry| {
+            matches!(&entry.event, SessionEvent::PayloadFolds { folds, .. } if folds.iter().any(|row| row.block_ref == format!("user:{event_id}") && row.decision == "fold"))
+        }),
+        "the fold decision is persisted in the log"
+    );
+    assert!(
+        events.iter().any(|entry| {
+            matches!(&entry.event, SessionEvent::UserInput { text } if text.len() == giant.len())
+        }),
+        "the full user input stays immutable in the log"
+    );
+    let meter = Arc::new(AtomicU32::new(0));
+    let tool = ConversationSearchTool::new(runner.store(), meter.clone());
+    let ctx = ToolCtx::new("recall_1").with_session(session);
+    let page = tool
+        .execute(
+            ctx,
+            serde_json::json!({"event_id": event_id, "offset": middle_offset, "len": 200}),
+        )
+        .await
+        .expect("conversation_search pages the folded input by event id");
+    assert_eq!(page["result"]["offset"], middle_offset);
+    assert_eq!(page["result"]["total"], giant_chars);
+    assert!(
+        page["result"]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("MIDDLE_MARKER")),
+        "the middle is readable through the event id: {page}"
+    );
+    assert_eq!(
+        meter.load(Ordering::Relaxed),
+        1,
+        "reading a folded input counts as a recall"
+    );
+    let follow = runner
+        .run(session, "follow up".into())
+        .await
+        .expect("the next turn continues");
+    match follow.outcome {
+        RunOutcome::FinalOutput(text) => assert_eq!(text, "ok"),
+        other => panic!("expected final output, got {other:?}"),
+    }
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2, "the follow-up sends one new request");
+    let follow_text = request_user_text(&requests[1]);
+    assert!(
+        follow_text.contains("folded user input") && follow_text.contains(event_id.as_str()),
+        "the next turn reuses the compact folded prefix: {follow_text}"
+    );
+    assert!(
+        !follow_text.contains("MIDDLE_MARKER"),
+        "the next turn never resends the full input"
     );
 }

@@ -10,7 +10,7 @@ use houyicoder_protocol::llm::{
 
 use crate::agent::compaction::SuppressionCause;
 use crate::agent::context::AssembledContext;
-use crate::agent::model_window::{fill_omitted_usage, record_learned_context_window};
+use crate::agent::model_window::fill_omitted_usage;
 use crate::agent::{RequestInferenceConfig, RunError, Runner, new_event, obs_wire};
 use houyicoder_api::agent_event::LivenessPhase;
 
@@ -159,6 +159,7 @@ impl Runner {
         self.append_turn_started(session).await?;
 
         let mut overflow_retries = 0u32;
+        let mut oversized_folds = 0u32;
         // Proactive compaction gets one chance per turn.
         let mut economy_fired_this_turn = false;
         // Keep a cut reply and continue it; bound repeated cuts.
@@ -188,6 +189,7 @@ impl Runner {
             // measured value stays reported while the estimate stays at or
             // below it, and an estimate above it is reported as estimated.
             let occupancy = self.record_assembled_occupancy(estimated_input_tokens);
+            let conservative_input_tokens = occupancy.tokens;
             // The two-tier output cap. A normal step asks for a working cap, not
             // the model's full ceiling, so the near-cap detector's threshold
             // stays within reach of a real reply. A step retried from a length
@@ -215,10 +217,6 @@ impl Runner {
                 // request body sends, so the room the gate reserves matches
                 // the room the request asks for.
                 let threshold = pre_flight_threshold(window, inference.max_output_tokens);
-                // The effective occupancy already floors the estimate to the
-                // last provider-reported turn, so a tiktoken undercount on a
-                // non-native model cannot false-trip the gate.
-                let conservative_input_tokens = occupancy.tokens;
                 // How many turns the run can still take; the economy gate below
                 // reads it to judge whether a compaction pays back.
                 let remaining = max_turns.saturating_sub(turn);
@@ -268,6 +266,18 @@ impl Runner {
                         p = self.compress(session) => p?,
                     };
                     if !progress {
+                        if self
+                            .fold_oversized_retry(
+                                session,
+                                &selected,
+                                &inference.model,
+                                &mut oversized_folds,
+                            )
+                            .await?
+                        {
+                            request_clock = RequestClock::start();
+                            continue 'outer;
+                        }
                         // All-Verbatim and still over ceiling: a re-loop
                         // would not shrink. Sticky-suppress so the next
                         // turn does not retry pointlessly.
@@ -381,19 +391,14 @@ impl Runner {
                             // a mid-run switch must not record the old
                             // request's enforced limit onto the new model.
                             let active = inference.model.clone();
-                            record_learned_context_window(
+                            // An unnamed provider limit still rejected this
+                            // request. Learn a conservative window from its
+                            // measured input so later gates converge.
+                            self.learn_overflow_window(
                                 &active,
+                                conservative_input_tokens,
                                 enforced_limit,
                             );
-                            // The one moment we know the window estimate is
-                            // wrong AND cannot self-heal: the provider rejected
-                            // an over-long request but its error body carried no
-                            // parseable limit, so the learner learned nothing.
-                            // Surface it to the user as a system line pointing at
-                            // the catalog override (zero LLM cost, just text).
-                            if enforced_limit.is_none() {
-                                self.emit_unactionable_overflow(&active);
-                            }
                             if overflow_retries >= MAX_OVERFLOW_RETRIES {
                                 return Err(RunError::ContextOverflowBounded {
                                     retries: overflow_retries,
@@ -411,6 +416,18 @@ impl Runner {
                                 p = self.compress(session) => p?,
                             };
                             if !progress {
+                                if self
+                                    .fold_oversized_retry(
+                                        session,
+                                        &selected,
+                                        &active,
+                                        &mut oversized_folds,
+                                    )
+                                    .await?
+                                {
+                                    request_clock = RequestClock::start();
+                                    continue 'outer;
+                                }
                                 self.set_compaction_suppression(
                                     SuppressionCause::NoProgress.suppression_state(),
                                 );

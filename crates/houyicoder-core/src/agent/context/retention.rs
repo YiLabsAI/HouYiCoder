@@ -187,8 +187,9 @@ pub trait RetentionPolicy: Send + Sync {
     }
 
     /// Whether the assembly serves this inline payload as a compact stand-in.
-    /// The key names the payload (a result or a call's arguments) and the
-    /// decision was recorded when a fold batch ran. The default never folds.
+    /// The key names the payload (a tool result, a call's arguments, or a user
+    /// input) and the decision was recorded when a fold batch or an emergency
+    /// overflow fold ran. The default never folds.
     fn payload_folded(&self, _key: &str) -> bool {
         false
     }

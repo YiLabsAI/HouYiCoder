@@ -73,6 +73,30 @@ fn test_learned_overrides_catalog_suffix() {
 }
 
 #[test]
+fn test_inferred_window_only_lowers() {
+    let model = "inferred-limit-lowering-test";
+    record_learned_context_window(model, Some(90_000));
+    record_inferred_context_window(model, 135_000);
+    assert_eq!(
+        resolve_context_window(model),
+        90_000,
+        "an inferred limit never raises a stricter learned value"
+    );
+    record_inferred_context_window(model, 75_000);
+    assert_eq!(
+        resolve_context_window(model),
+        75_000,
+        "a stricter inferred limit lowers the learned value"
+    );
+    record_inferred_context_window("inferred-limit-fresh-test", 120_000);
+    assert_eq!(
+        resolve_context_window("inferred-limit-fresh-test"),
+        120_000,
+        "a fresh inferred limit records when no learned value exists"
+    );
+}
+
+#[test]
 fn test_resolve_window_unknown_conservative() {
     // An unknown model never over-reports; the default is the conservative
     // 200k so the gate errs toward compacting (context-ceiling-never-brick).

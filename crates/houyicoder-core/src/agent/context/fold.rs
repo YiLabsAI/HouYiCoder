@@ -1,9 +1,10 @@
-//! Compact stand-ins for inline tool payloads.
+//! Compact stand-ins for inline payloads.
 //!
-//! A tool result or a call's arguments lives inline in the event log, below
-//! the size that externalizes it. Once a payload is old enough, the assembly
-//! carries a folded form with its head, tail, size, and how to read the
-//! rest; the log keeps the full payload, so nothing is lost.
+//! A tool result, a call's arguments, or a large user input lives inline in the
+//! event log, below the size that externalizes it. Once a payload is old enough
+//! or an oversized verbatim item must be folded to recover from an overflow,
+//! the assembly carries a folded form with its head, tail, size, and how to
+//! read the rest. The log keeps the full payload, so nothing is lost.
 
 //! Folding happens only inside a fold window, opened when the provider's
 //! cache already lost the prefix or when context pressure pays for the one
@@ -32,9 +33,11 @@ pub(crate) const FOLD_SUPERSEDED_TURNS: u32 = 6;
 /// size, so no fold ever makes the request larger.
 const FOLD_EDGE_CHARS: usize = 150;
 
-/// Decision-key prefixes: a folded result and a folded call's arguments.
+/// Decision-key prefixes for a folded result, a folded call's arguments, and a
+/// folded user input.
 const RESULT_PREFIX: &str = "result:";
 const ARGS_PREFIX: &str = "args:";
+const USER_PREFIX: &str = "user:";
 
 /// The durable label a fold decision carries.
 pub(crate) const FOLD_LABEL: &str = "fold";
@@ -46,14 +49,18 @@ pub(crate) enum PayloadKind {
     Result,
     /// A mutating call's arguments.
     Arguments,
+    /// A user input folded when a single event is too large to send verbatim.
+    UserInput,
 }
 
 impl PayloadKind {
-    /// The decision key for this payload.
-    pub(crate) fn key(self, call_id: &str) -> String {
+    /// The decision key for this payload. Tool payloads key on the call id,
+    /// and a user input keys on its event id, which is the id recall uses.
+    pub(crate) fn key(self, id: &str) -> String {
         match self {
-            Self::Result => format!("{RESULT_PREFIX}{call_id}"),
-            Self::Arguments => format!("{ARGS_PREFIX}{call_id}"),
+            Self::Result => format!("{RESULT_PREFIX}{id}"),
+            Self::Arguments => format!("{ARGS_PREFIX}{id}"),
+            Self::UserInput => format!("{USER_PREFIX}{id}"),
         }
     }
 
@@ -62,8 +69,26 @@ impl PayloadKind {
         match self {
             Self::Result => FOLD_RESULT_MIN_BYTES,
             Self::Arguments => FOLD_ARGS_MIN_BYTES,
+            Self::UserInput => FOLD_RESULT_MIN_BYTES,
         }
     }
+}
+
+/// The compact folded form for a user input. It names the event so the model
+/// can page the full text back through conversation_search, and keeps the
+/// head and tail so the opening request and closing words stay visible.
+pub(crate) fn folded_user_input(event_id: &str, bytes: u64, text: &str) -> String {
+    let head = edge(text, false);
+    let tail = edge(text, true);
+    let mut folded = format!("[folded user input: {bytes} bytes; event_id {event_id}]\n{head}");
+    if !tail.is_empty() {
+        folded.push_str("\n...\n");
+        folded.push_str(&tail);
+    }
+    folded.push_str(&format!(
+        "\n[read the full input with conversation_search using event_id {event_id}]"
+    ));
+    folded
 }
 
 /// The compact folded form for a tool result. It names the tool and the
@@ -91,10 +116,10 @@ const FOLD_FIELD_MAX_BYTES: usize = 256;
 /// string values become a note that names the original call, while arrays
 /// and nested objects keep their shape with long string leaves folded. A
 /// non-object input falls back to one hint field.
-pub(crate) fn folded_args(call_id: &str, bytes: u64, input: &Value) -> Value {
+pub(crate) fn folded_args(event_id: &str, bytes: u64, input: &Value) -> Value {
     let note = |bytes: usize| {
         format!(
-            "[folded {bytes} bytes; read original via conversation_search with call_id {call_id}]"
+            "[folded {bytes} bytes, read original via conversation_search with event_id {event_id}]"
         )
     };
     if let Some(object) = input.as_object() {

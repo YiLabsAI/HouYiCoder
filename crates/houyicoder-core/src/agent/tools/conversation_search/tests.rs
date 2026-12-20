@@ -1124,6 +1124,84 @@ async fn test_call_id_reads_result() {
     );
 }
 
+/// A folded user input is readable again by its event id, paged by
+/// characters, and the read counts as a recall against the folded span.
+#[tokio::test]
+async fn test_event_id_recall() {
+    let long = format!("HEAD{}TAIL_MARKER", "x".repeat(9_000));
+    let event = make_event(SessionEvent::UserInput { text: long.clone() });
+    let event_id = event.id.to_string();
+    let events = vec![
+        event,
+        make_event(SessionEvent::PayloadFolds {
+            folds: vec![CachedBlockDecision {
+                block_ref: format!("user:{event_id}"),
+                decision: "fold".into(),
+            }],
+            model: "test".into(),
+        }),
+    ];
+    let (tool, ctx, meter) = harness(events, None);
+    let tail_offset = long.chars().count() - "TAIL_MARKER".len();
+    let out = tool
+        .execute(
+            ctx.clone(),
+            json!({"event_id": event_id, "offset": tail_offset, "len": 200}),
+        )
+        .await
+        .expect("the read answers");
+    let result = &out["result"];
+    assert_eq!(result["event_id"], event_id);
+    assert_eq!(result["offset"], tail_offset);
+    assert_eq!(result["total"], long.chars().count());
+    assert_eq!(result["text"], "TAIL_MARKER");
+    assert_eq!(meter.load(Ordering::Relaxed), 1, "a folded read counts");
+    let missing = tool
+        .execute(ctx, json!({"event_id": "absent"}))
+        .await
+        .expect("the read answers");
+    assert!(
+        missing["result"]
+            .as_str()
+            .is_some_and(|text| text.contains("absent")),
+        "a missing event is reported, not guessed: {missing}"
+    );
+}
+
+/// A folded call's arguments read back through the event id named in its hint,
+/// and the read counts as a recall against the arguments fold.
+#[tokio::test]
+async fn test_event_id_reads_call() {
+    let input = json!({"command": format!("echo {}", "x".repeat(9_000))});
+    let event = make_event(SessionEvent::ToolCall {
+        call_id: "call-big".into(),
+        tool: "bash".into(),
+        input,
+    });
+    let event_id = event.id.to_string();
+    let events = vec![
+        event,
+        make_event(SessionEvent::PayloadFolds {
+            folds: vec![CachedBlockDecision {
+                block_ref: "args:call-big".into(),
+                decision: "fold".into(),
+            }],
+            model: "test".into(),
+        }),
+    ];
+    let (tool, ctx, meter) = harness(events, None);
+    let out = tool
+        .execute(ctx, json!({"event_id": event_id}))
+        .await
+        .expect("the read answers");
+    let text = out["result"]["text"].as_str().expect("text field");
+    assert!(
+        text.contains("[bash] call-big") && text.contains("echo "),
+        "the arguments are readable: {text}"
+    );
+    assert_eq!(meter.load(Ordering::Relaxed), 1, "a folded read counts");
+}
+
 /// A keyword query finds a call by its id, so the folded stub's own text
 /// leads back to the result.
 #[tokio::test]
