@@ -31,7 +31,8 @@ fn template() -> &'static Path {
     TEMPLATE.get_or_init(|| {
         let dir = temp_dir().join("houyi-wt-template-shared");
         let ready = dir.join(".git").join(".ready");
-        if !ready.exists() {
+        let head = dir.join(".git").join("HEAD");
+        if !ready.exists() || !head.exists() {
             let tmp = temp_dir().join(format!("houyi-wt-template-tmp-{}", id()));
             drop(fs::remove_dir_all(&tmp));
             fs::create_dir_all(&tmp).expect("create the template dir");
@@ -44,6 +45,13 @@ fn template() -> &'static Path {
                 git(&tmp, args);
             }
             drop(fs::write(tmp.join(".git").join(".ready"), b"ok"));
+            if dir.exists() && (!ready.exists() || !head.exists()) {
+                let stale = temp_dir().join(format!("houyi-wt-template-stale-{}", id()));
+                drop(fs::remove_dir_all(&stale));
+                if fs::rename(&dir, &stale).is_ok() {
+                    drop(fs::remove_dir_all(&stale));
+                }
+            }
             if fs::rename(&tmp, &dir).is_err() {
                 drop(fs::remove_dir_all(&tmp));
             }

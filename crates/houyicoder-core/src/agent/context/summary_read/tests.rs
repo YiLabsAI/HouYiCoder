@@ -129,7 +129,8 @@ fn two_block_backend() -> (InMemoryBackend, Vec<SessionLogEntry>) {
     })];
     for index in 0..2 {
         let call_id = format!("call-{index}");
-        let payload = serde_json::to_vec(&json!({"rows": "x".repeat(6_900)})).expect("payload");
+        let payload = serde_json::to_vec(&json!({"rows": "alpha beta gamma delta ".repeat(320)}))
+            .expect("payload");
         let hash = pollster::block_on(backend.block_put(payload.clone())).expect("block put");
         events.push(make(SessionEvent::AssistantMessage {
             text: String::new(),

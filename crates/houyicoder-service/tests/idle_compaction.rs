@@ -35,8 +35,8 @@ use houyicoder_protocol::llm::{
 use houyicoder_service::server::Server;
 use houyicoder_session::SessionStore;
 use tokio::sync::Notify;
-use tokio::task::{JoinHandle, yield_now};
-use tokio::time::Duration;
+use tokio::task::JoinHandle;
+use tokio::time::{Duration, timeout};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -44,6 +44,7 @@ struct RecordingProvider {
     stream_requests: Mutex<Vec<CompletionRequest>>,
     complete_requests: Mutex<Vec<CompletionRequest>>,
     stream_calls: Mutex<Vec<CompletionResponse>>,
+    summary_started: Notify,
     summary_blocked: AtomicBool,
     summary_gate: Option<Arc<Notify>>,
 }
@@ -57,6 +58,7 @@ impl RecordingProvider {
                 turn_response("first reply"),
                 turn_response("second reply"),
             ]),
+            summary_started: Notify::new(),
             summary_blocked: AtomicBool::new(summary_blocked),
             summary_gate: None,
         }
@@ -121,6 +123,7 @@ impl ModelProvider for RecordingProvider {
         req: CompletionRequest,
     ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
         self.complete_requests.lock().unwrap().push(req);
+        self.summary_started.notify_waiters();
         let blocked = self.summary_blocked.load(Ordering::Relaxed);
         let gate = self.summary_gate.clone();
         Box::pin(async move {
@@ -211,12 +214,19 @@ fn runner_with_shell(provider: Arc<RecordingProvider>) -> Arc<Runner> {
     runner_with_tools(provider, tools)
 }
 
-fn runner_with_tools(provider: Arc<RecordingProvider>, tools: ToolRegistry) -> Arc<Runner> {
+fn runner_with_notify(
+    provider: Arc<RecordingProvider>,
+    tools: ToolRegistry,
+    append_notify: Option<Arc<Notify>>,
+) -> Arc<Runner> {
     let provider: Arc<dyn ModelProvider> = provider;
     let summarizer = Arc::new(LlmSummarizer::new(provider.clone(), "test".into()));
-    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let mut store = SessionStore::new(Box::new(InMemoryBackend::new()));
+    if let Some(notify) = append_notify {
+        store = store.with_append_notify(notify);
+    }
     let runner = Runner::new(
-        store,
+        Arc::new(store),
         provider,
         tools,
         RunnerConfig {
@@ -228,28 +238,40 @@ fn runner_with_tools(provider: Arc<RecordingProvider>, tools: ToolRegistry) -> A
     Arc::new(runner)
 }
 
-async fn wait_for_summary(provider: &RecordingProvider) {
-    for _ in 0..500 {
-        if !provider.complete_requests().is_empty() {
-            return;
-        }
-        yield_now().await;
-    }
-    panic!("the idle compaction never started its shared summary");
+fn runner_with_tools(provider: Arc<RecordingProvider>, tools: ToolRegistry) -> Arc<Runner> {
+    runner_with_notify(provider, tools, None)
 }
 
-async fn wait_for_boundary(runner: &Runner, session: SessionId) {
-    for _ in 0..500 {
-        let events = runner.store().replay(session).await.unwrap();
-        if events
-            .iter()
-            .any(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }))
-        {
-            return;
+async fn wait_for_summary(provider: &RecordingProvider) {
+    timeout(FRAME_TIMEOUT, async {
+        loop {
+            let notified = provider.summary_started.notified();
+            if !provider.complete_requests().is_empty() {
+                return;
+            }
+            notified.await;
         }
-        yield_now().await;
-    }
-    panic!("the idle compaction never recorded a boundary");
+    })
+    .await
+    .expect("the idle compaction never started its shared summary");
+}
+
+async fn wait_for_boundary(runner: &Runner, session: SessionId, append_notify: &Notify) {
+    timeout(FRAME_TIMEOUT, async {
+        loop {
+            let notified = append_notify.notified();
+            let events = runner.store().replay(session).await.unwrap();
+            if events
+                .iter()
+                .any(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }))
+            {
+                return;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .expect("the idle compaction never recorded a boundary");
 }
 
 async fn start_server(
@@ -295,7 +317,12 @@ async fn recv_response(rx: &mut mpsc::Receiver<String>, req_id: u64) -> Response
 #[tokio::test]
 async fn test_idle_compaction_prepares_turn() {
     let provider = Arc::new(RecordingProvider::new(false));
-    let runner = runner_with(Arc::clone(&provider));
+    let append_notify = Arc::new(Notify::new());
+    let runner = runner_with_notify(
+        Arc::clone(&provider),
+        ToolRegistry::new(),
+        Some(Arc::clone(&append_notify)),
+    );
     let session = SessionId::new();
     seed_history(&runner, session).await;
     let (mut client_tx, mut client_rx, _server) = start_server(Arc::clone(&runner), session).await;
@@ -316,7 +343,7 @@ async fn test_idle_compaction_prepares_turn() {
         summary_request.input[0], turn_request.input[0],
         "the shared summary request keeps the warmed prefix"
     );
-    wait_for_boundary(&runner, session).await;
+    wait_for_boundary(&runner, session, &append_notify).await;
 
     send_message(&mut client_tx, session, 2, "second request").await;
     let second = recv_response(&mut client_rx, 2).await;
