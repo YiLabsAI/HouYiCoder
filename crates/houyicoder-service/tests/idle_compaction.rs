@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use common::{pair, recv_frame_within, recv_hello, send_frame};
 use futures::channel::mpsc;
 use houyicoder_api::provider::{ModelProvider, stream_from_response};
+use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::{PFut, PStream};
 use houyicoder_context::{EventId, SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_core::agent::runner_config::RunnerConfig;
@@ -23,6 +24,7 @@ use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::envelope::{
     ClientFrame, RequestEnvelope, RequestId, ResponsePayload, ServerFrame,
 };
+use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::frontend::{FrontendRequest, SessionId as FrontendSessionId};
 use houyicoder_protocol::handshake::Hello;
@@ -175,13 +177,48 @@ async fn seed_history(runner: &Runner, session: SessionId) {
 }
 
 fn runner_with(provider: Arc<RecordingProvider>) -> Arc<Runner> {
+    runner_with_tools(provider, ToolRegistry::new())
+}
+
+/// A shell tool that answers the typed command without spawning a process.
+struct EchoShell;
+
+impl Tool for EchoShell {
+    fn name(&self) -> &str {
+        "bash"
+    }
+    fn description(&self) -> &str {
+        "answers the direct shell command"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn execute(
+        &self,
+        _ctx: ToolCtx,
+        input: serde_json::Value,
+    ) -> PFut<'_, Result<serde_json::Value, ToolError>> {
+        Box::pin(async move {
+            let command = input.get("command").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(serde_json::json!({"stdout": format!("ran {command}"), "success": true}))
+        })
+    }
+}
+
+fn runner_with_shell(provider: Arc<RecordingProvider>) -> Arc<Runner> {
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(EchoShell));
+    runner_with_tools(provider, tools)
+}
+
+fn runner_with_tools(provider: Arc<RecordingProvider>, tools: ToolRegistry) -> Arc<Runner> {
     let provider: Arc<dyn ModelProvider> = provider;
     let summarizer = Arc::new(LlmSummarizer::new(provider.clone(), "test".into()));
     let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
     let runner = Runner::new(
         store,
         provider,
-        ToolRegistry::new(),
+        tools,
         RunnerConfig {
             model: "test".into(),
             ..RunnerConfig::default()
@@ -341,6 +378,60 @@ async fn test_turn_waits_for_compaction() {
     assert!(
         assembled.contains("IDLE-SUMMARY"),
         "the waiting turn reads the compacted view"
+    );
+}
+
+#[tokio::test]
+async fn test_direct_shell_waits() {
+    let gate = Arc::new(Notify::new());
+    let provider = Arc::new(RecordingProvider::gated(Arc::clone(&gate)));
+    let runner = runner_with_shell(Arc::clone(&provider));
+    let session = SessionId::new();
+    seed_history(&runner, session).await;
+    let (mut client_tx, mut client_rx, _server) = start_server(Arc::clone(&runner), session).await;
+    send_message(&mut client_tx, session, 1, "first request").await;
+    let first = recv_response(&mut client_rx, 1).await;
+    assert!(matches!(first, ResponsePayload::RunOk(_)));
+    wait_for_summary(&provider).await;
+
+    send_frame(
+        &mut client_tx,
+        &ClientFrame::Request(RequestEnvelope::new(
+            RequestId(2),
+            FrontendRequest::DirectShellRun {
+                session_id: FrontendSessionId::new(session.to_string()),
+                command: "echo direct".into(),
+            },
+        )),
+    )
+    .await;
+    send_frame(
+        &mut client_tx,
+        &ClientFrame::Request(RequestEnvelope::new(RequestId(3), FrontendRequest::Status)),
+    )
+    .await;
+    let mut early_shell = None;
+    loop {
+        let frame = recv_frame_within(&mut client_rx, FRAME_TIMEOUT).await;
+        if let ServerFrame::Response(response) = frame {
+            if response.req_id == RequestId(2) {
+                early_shell = Some(response.payload);
+            }
+            if response.req_id == RequestId(3) {
+                break;
+            }
+        }
+    }
+    assert!(
+        early_shell.is_none(),
+        "direct shell waits for idle compaction without a busy error: {early_shell:?}"
+    );
+    assert_eq!(provider.stream_requests().len(), 1);
+    gate.notify_one();
+    let shell = recv_response(&mut client_rx, 2).await;
+    assert!(
+        matches!(shell, ResponsePayload::Ack),
+        "direct shell runs after compaction: {shell:?}"
     );
 }
 

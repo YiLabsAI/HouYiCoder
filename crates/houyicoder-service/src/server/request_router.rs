@@ -128,6 +128,7 @@ impl Server {
                 )
                 .await;
         }
+        self.wait_for_idle_compaction(io).await?;
         let runner = Arc::clone(&self.runner);
         let work = runner.run_direct_shell(self.session, command);
         let result = self

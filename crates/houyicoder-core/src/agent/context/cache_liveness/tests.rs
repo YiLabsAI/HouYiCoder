@@ -66,6 +66,37 @@ fn test_invalidate_clears_decisions() {
 }
 
 #[test]
+fn test_demote_materialized_decisions() {
+    let s = Arc::new(CachedPrefixState::new());
+    s.record_turn(1_000, 800);
+    let policy = CacheLivenessRetentionPolicy::new(Arc::clone(&s));
+    assert_eq!(
+        policy.decide(&ctx(0, Some("h1"), 1)),
+        RetentionDecision::Materialize
+    );
+    assert!(
+        !s.demote_materialized_decisions(false),
+        "a request without stored blocks leaves the policy alone"
+    );
+    assert!(s.demote_materialized_decisions(true));
+    assert!(
+        !s.demote_materialized_decisions(true),
+        "demotion runs once per generation"
+    );
+    assert_eq!(
+        policy.decide(&ctx(0, Some("h1"), 2)),
+        RetentionDecision::Summarize,
+        "the held materialized block lowers to its preview"
+    );
+    assert_eq!(
+        policy.decide(&ctx(0, Some("h2"), 2)),
+        RetentionDecision::Summarize,
+        "later materialize tiers stay lowered"
+    );
+    assert!(s.retention_demoted());
+}
+
+#[test]
 fn test_decision_stable_while_alive() {
     // The same block_ref served twice while the cache is live returns the
     // same decision — the prefix bytes do not flap as the block ages.

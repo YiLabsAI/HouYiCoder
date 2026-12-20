@@ -5,7 +5,8 @@
 //! module owns the conservative window inference and the bounded emergency
 //! fold retry those cases share.
 
-use houyicoder_context::{SessionId, SessionLogEntry};
+use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
+use houyicoder_protocol::block_ref::block_addresses;
 
 use crate::agent::model_window::{record_inferred_context_window, record_learned_context_window};
 use crate::agent::{RunError, Runner};
@@ -32,6 +33,15 @@ fn inferred_window(conservative_input_tokens: u32) -> Option<u32> {
             .max(1)
             .min(u64::from(u32::MAX)) as u32,
     )
+}
+
+fn has_stored_blocks(events: &[SessionLogEntry]) -> bool {
+    events.iter().any(|entry| {
+        matches!(
+            &entry.event,
+            SessionEvent::ToolResult { output, .. } if !block_addresses(output).is_empty()
+        )
+    })
 }
 
 impl Runner {
@@ -72,7 +82,19 @@ impl Runner {
             return Ok(false);
         }
         let count = self.fold_oversized_tail(session, events, model).await?;
-        *folds += count as u32;
-        Ok(count > 0)
+        if count > 0 {
+            *folds += count as u32;
+            return Ok(true);
+        }
+        // Compaction clears held decisions even without progress, so the
+        // events decide whether stored blocks remain to lower.
+        if self
+            .cached_prefix
+            .demote_materialized_decisions(has_stored_blocks(events))
+        {
+            *folds += 1;
+            return Ok(true);
+        }
+        Ok(false)
     }
 }

@@ -20,10 +20,11 @@ use std::process::id;
 use super::compaction::CompactionSuppression;
 use super::{GuardedTool, runner_with};
 use crate::agent::ConversationSearchTool;
+use crate::agent::model_window::record_learned_context_window;
 use futures::stream::iter;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_api::tool::{Tool, ToolCtx};
-use houyicoder_context::EventId;
+use houyicoder_context::{EventId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
 use houyicoder_protocol::llm::CompletionRequest;
@@ -1231,5 +1232,144 @@ async fn test_oversized_input_folds() {
     assert!(
         !follow_text.contains("MIDDLE_MARKER"),
         "the next turn never resends the full input"
+    );
+}
+
+async fn seed_cas_tool_results(runner: &Runner, session: SessionId, blocks: usize) {
+    runner
+        .store()
+        .append(SessionLogEntry {
+            id: EventId::new(),
+            session,
+            ts: 0,
+            prev_hash: None,
+            event: SessionEvent::UserInput {
+                text: "seed the session".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let payload = "0123456789abcdefghij".repeat(1_500);
+    let stored = serde_json::to_vec(&serde_json::json!(payload)).unwrap();
+    let hash = runner
+        .store()
+        .backend()
+        .block_put(stored)
+        .await
+        .expect("store the block");
+    for index in 0..blocks {
+        let call_id = format!("cas-{index}");
+        runner
+            .store()
+            .append(SessionLogEntry {
+                id: EventId::new(),
+                session,
+                ts: 0,
+                prev_hash: None,
+                event: SessionEvent::ToolCall {
+                    call_id: call_id.clone(),
+                    tool: "read".into(),
+                    input: serde_json::json!({"path": format!("file{index}.rs")}),
+                },
+            })
+            .await
+            .unwrap();
+        runner
+            .store()
+            .append(SessionLogEntry {
+                id: EventId::new(),
+                session,
+                ts: 0,
+                prev_hash: None,
+                event: SessionEvent::ToolResult {
+                    call_id,
+                    output: serde_json::json!({
+                        "data": {
+                            "block_ref": hash.0,
+                            "preview": "file preview"
+                        }
+                    }),
+                    duration_ms: 1,
+                    started_at_ms: None,
+                    diff: None,
+                },
+            })
+            .await
+            .unwrap();
+    }
+}
+
+fn summarized_block_count(input: &[InputItem]) -> usize {
+    input
+        .iter()
+        .filter(|item| match item {
+            InputItem::ToolResult { output, .. } => output
+                .get("data")
+                .is_some_and(|data| data["summarized"] == true),
+            _ => false,
+        })
+        .count()
+}
+
+#[tokio::test]
+async fn test_overflow_demotes_blocks() {
+    let provider = Arc::new(RequestRecordingProvider::new("ok"));
+    let model = "stub-overflow-cas-test";
+    record_learned_context_window(model, Some(40_000));
+    let runner = runner_with_overflow(provider.clone(), ToolRegistry::new());
+    runner.set_model(model.to_string());
+    let session = SessionId::new();
+    seed_cas_tool_results(&runner, session, 4).await;
+    let result = runner
+        .run(session, "recover with summaries".into())
+        .await
+        .expect("CAS-only tail recovers by demoting materialized blocks");
+    match result.outcome {
+        RunOutcome::FinalOutput(text) => assert_eq!(text, "ok"),
+        other => panic!("expected final output, got {other:?}"),
+    }
+    {
+        let requests = provider.requests.lock().expect("requests lock");
+        assert_eq!(
+            requests.len(),
+            1,
+            "the rebuilt request reaches the model once"
+        );
+        assert_eq!(
+            summarized_block_count(&requests[0].input),
+            4,
+            "the materialized CAS blocks are served as summaries"
+        );
+    }
+    let decisions = runner.cached_prefix().decision_snapshot();
+    assert!(!decisions.is_empty(), "the first turn records decisions");
+    assert!(
+        decisions.iter().all(|row| row.decision != "materialize"),
+        "the recorded decisions are lowered"
+    );
+    let compacted = runner
+        .compress(session)
+        .await
+        .expect("no-progress compaction runs");
+    assert!(!compacted, "the verbatim tail has nothing to fold");
+    assert_eq!(
+        runner.cached_prefix().decision_snapshot(),
+        decisions,
+        "no-progress compaction keeps the held decisions"
+    );
+    let result = runner
+        .run(session, "continue after compaction".into())
+        .await
+        .expect("the next turn still frames the CAS blocks as summaries");
+    match result.outcome {
+        RunOutcome::FinalOutput(text) => assert_eq!(text, "ok"),
+        other => panic!("expected final output, got {other:?}"),
+    }
+    let requests = provider.requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        summarized_block_count(&requests[1].input),
+        4,
+        "the lowered tier survives a no-progress compaction"
     );
 }

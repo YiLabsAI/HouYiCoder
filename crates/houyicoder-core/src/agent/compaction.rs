@@ -382,10 +382,11 @@ impl Runner {
         if let Ok(mut ol) = self.observability.lock() {
             ol.clear_last_turn_delta();
         }
-        // The rebuilt transcript invalidates the prior cache baseline. The
-        // frozen memory index and active rules stay in place. Compaction must
-        // not rewrite the session-stable part of the system prompt.
-        self.cached_prefix.invalidate();
+        // Only a rewriting compaction replaces the provider-facing transcript.
+        // A no-progress pass leaves the prefix and its held decisions intact.
+        if result.made_progress {
+            self.cached_prefix.invalidate();
+        }
 
         // Reinject active memory recalls and skills so they survive the compaction boundary.
         if result.made_progress {

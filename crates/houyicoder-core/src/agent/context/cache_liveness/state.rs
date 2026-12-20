@@ -22,6 +22,7 @@ use houyicoder_context::CachedBlockDecision;
 use crate::agent::context::fold::FOLD_LABEL;
 use crate::agent::context::retention::RetentionDecision;
 
+mod demotion;
 mod strip;
 
 /// How many over-age materialized blocks trigger one batch demotion.
@@ -101,6 +102,10 @@ struct CacheState {
     /// A fold batch is due: the cache collapsed or the transcript was
     /// replaced, so a rewrite of the inline payloads costs nothing extra.
     fold_pending: bool,
+    /// Overflow recovery lowered materialized blocks to summaries for this
+    /// generation. Every retention decision keeps that lowered tier until a
+    /// clear or a compaction replaces the transcript.
+    materialize_demoted: bool,
 }
 
 impl CacheState {
@@ -120,6 +125,7 @@ impl CacheState {
             reasoning_strip_seen: false,
             payload_folded_turn: 0,
             fold_pending: false,
+            materialize_demoted: false,
         }
     }
 }
@@ -264,6 +270,7 @@ impl CachedPrefixState {
             state.reasoning_strip_seen = false;
             state.payload_folded_turn = 0;
             state.fold_pending = true;
+            state.materialize_demoted = false;
         }
     }
 
@@ -287,6 +294,7 @@ impl CachedPrefixState {
             state.reasoning_stripped = false;
             state.reasoning_strip_seen = false;
             state.payload_folded_turn = 0;
+            state.materialize_demoted = false;
         }
     }
 
@@ -338,7 +346,8 @@ impl CachedPrefixState {
         if state.last_assembly != Some(assembly_id) {
             state.last_assembly = Some(assembly_id);
             state.prefix_changed = take(&mut state.fold_intent_pending);
-            state.retention_demoted = false;
+            let pending_demote = state.materialize_demoted && state.retention_demoted;
+            state.retention_demoted = pending_demote;
             let floor = assembly_id.saturating_sub(PRUNE_AFTER_ASSEMBLIES);
             let before = state.decisions.len();
             state.decisions.retain(|_, held| {
@@ -351,7 +360,7 @@ impl CachedPrefixState {
                 Recompute::All => {
                     let demoted = !state.decisions.is_empty();
                     state.prefix_changed |= demoted;
-                    state.retention_demoted = demoted;
+                    state.retention_demoted |= demoted;
                     state.decisions.clear();
                     state.dead_band = true;
                 }
@@ -365,7 +374,7 @@ impl CachedPrefixState {
                     });
                     let demoted = state.decisions.len() != before;
                     state.prefix_changed |= demoted;
-                    state.retention_demoted = demoted;
+                    state.retention_demoted |= demoted;
                     state.dead_band = false;
                 }
                 Recompute::None => {}
@@ -660,6 +669,7 @@ impl CachedPrefixState {
             state.retention_demoted = false;
             state.reasoning_stripped = false;
             state.reasoning_strip_seen = false;
+            state.materialize_demoted = false;
         }
     }
 
@@ -679,6 +689,7 @@ impl CachedPrefixState {
             state.reasoning_stripped = false;
             state.reasoning_strip_seen = false;
             state.fold_pending = false;
+            state.materialize_demoted = false;
         }
     }
 }

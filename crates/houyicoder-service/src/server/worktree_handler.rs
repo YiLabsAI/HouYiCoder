@@ -61,6 +61,7 @@ impl Server {
         req_id: RequestId,
         path: String,
     ) -> Result<(), ProtocolError> {
+        self.cancel_idle_compaction().await;
         let Some(controller) = self.runner.worktree_controller() else {
             return self.refuse_worktree(io, req_id, NO_REPOSITORY).await;
         };

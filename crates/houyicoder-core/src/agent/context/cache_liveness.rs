@@ -155,11 +155,15 @@ impl RetentionPolicy for CacheLivenessRetentionPolicy {
             ctx.block_ref
                 .and_then(|hash| self.cached.lookup_held_readonly(hash))
         };
-        if alive && let Some(d) = held {
-            return d;
+        let mut decision = if alive && let Some(d) = held {
+            d
+        } else {
+            let (materialize_under, summarize_under) = self.band(alive);
+            tier(ctx.age_in_turns, materialize_under, summarize_under)
+        };
+        if self.cached.materialize_demoted() && decision == RetentionDecision::Materialize {
+            decision = RetentionDecision::Summarize;
         }
-        let (materialize_under, summarize_under) = self.band(alive);
-        let decision = tier(ctx.age_in_turns, materialize_under, summarize_under);
         if ctx.mutating
             && let Some(hash) = ctx.block_ref
         {
