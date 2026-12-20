@@ -145,7 +145,7 @@ async fn test_seed_restores_occupancy() {
     let fresh = runner.status_snapshot();
     assert_eq!(fresh.context_used_tokens, None);
     assert_eq!(fresh.context_source, None);
-    assert_eq!(fresh.context_budget_tokens, 100_000);
+    assert_eq!(fresh.context_budget_tokens, 160_000);
     assert!(fresh.auto_compact_enabled);
 
     store
@@ -694,8 +694,8 @@ fn test_snapshot_reflects_model_switch() {
         "no-signal model trusts provider caps"
     );
     assert_eq!(
-        before.context_budget_tokens, 100_000,
-        "the budget is half a 200k window"
+        before.context_budget_tokens, 160_000,
+        "the budget is four fifths of a 200k window"
     );
     assert!(before.auto_compact_enabled);
     runner.set_model("glm-5.2".into());

@@ -661,8 +661,8 @@ fn unique_nonce() -> u64 {
 }
 
 /// A canned provider with a small context window so the economy gate's
-/// conservative > window/2 condition is reachable in a test without seeding a
-/// 100k-token conversation. Returns a fixed final-text response so the run
+/// conservative > 3/5 window condition is reachable in a test without seeding
+/// a 100k-token conversation. Returns a fixed final-text response so the run
 /// reaches FinalOutput after the proactive compact.
 struct SmallWindowProvider {
     window: u32,
@@ -703,30 +703,30 @@ impl ModelProvider for SmallWindowProvider {
     }
 }
 
-/// The economy gate fires a proactive compact when the assembled context exceeds
-/// half the window AND the cost decision (breakeven over the remaining turns)
-/// says compact. Pins the proactive path: the run reaches FinalOutput AND a
+/// The economy gate fires a proactive compact when the assembled context
+/// exceeds three fifths of the window and stays below the four-fifths force
+/// threshold, and the cost decision (breakeven over the remaining turns) says
+/// compact. Pins the proactive path: the run reaches FinalOutput AND a
 /// CompactionBoundary event lands in the log (the compact fired before the
 /// model call), without hitting the ceiling (overflow-guard) path.
 #[tokio::test]
 async fn test_economy_gate_fires_compact() {
     let session = SessionId::new();
     let backend = InMemoryBackend::new();
-    // Seed 50 short turns so the context (system ~3k + 50 turns ~8.5k = ~11.5k)
-    // exceeds window/2 (10k) on turn 1's pre-flight. The compact folds 46
-    // turns, keeps the last 4 (the verbatim tail ~700 tokens) so the
-    // post-compact context (~3k system + summary + 700 tail = ~4.2k) sits
-    // below the ceiling threshold (6500) — the run proceeds to FinalOutput
-    // instead of tripping the overflow path. The window (20k) is larger than
-    // the estimation margin (13k) so the ceiling threshold is non-zero.
-    for i in 0..50 {
+    // Seed 16 turns with 10k-char user text (~2500 tokens each) so the
+    // context (~42k) exceeds the economy threshold (3/5 of 60k = 36k) and
+    // stays below both the force threshold (4/5 = 48k) and the pre-flight
+    // ceiling (60k - 13.5k = 46.5k). Only the economy gate can compact here:
+    // it folds 12 turns, keeping the last 4 (~10k) below the ceiling, so the
+    // run reaches FinalOutput.
+    for i in 0..16 {
         let u = SessionLogEntry {
             id: EventId::new(),
             session,
             ts: i as u64 * 2,
             prev_hash: None,
             event: SessionEvent::UserInput {
-                text: "x".repeat(400),
+                text: "x".repeat(10_000),
             },
         };
         let a = SessionLogEntry {
@@ -735,7 +735,7 @@ async fn test_economy_gate_fires_compact() {
             ts: i as u64 * 2 + 1,
             prev_hash: None,
             event: SessionEvent::AssistantMessage {
-                text: format!("a{i}{}", "y".repeat(400)),
+                text: format!("a{i}"),
                 thinking: None,
             },
         };
@@ -749,12 +749,12 @@ async fn test_economy_gate_fires_compact() {
     drop(create_dir_all(&cwd));
     let runner = Runner::new(
         store.clone(),
-        Arc::new(SmallWindowProvider { window: 20_000 }),
+        Arc::new(SmallWindowProvider { window: 60_000 }),
         ToolRegistry::new(),
         RunnerConfig {
             model: "test".into(),
             instructions: String::new(),
-            max_turns: 5,
+            max_turns: 50,
             ..RunnerConfig::default()
         },
     )
@@ -765,12 +765,14 @@ async fn test_economy_gate_fires_compact() {
         "run reaches final output after the proactive compact"
     );
     let events = store.replay(session).await.expect("replay");
-    let compacted = events
-        .iter()
-        .any(|e| matches!(e.event, SessionEvent::CompactionBoundary { .. }));
+    let pre_tokens = events.iter().find_map(|e| match &e.event {
+        SessionEvent::CompactionBoundary { pre_tokens, .. } => Some(*pre_tokens),
+        _ => None,
+    });
+    let pre_tokens = pre_tokens.expect("economy gate fired a proactive compact");
     assert!(
-        compacted,
-        "economy gate fired a proactive compact (CompactionBoundary present)"
+        pre_tokens > 36_000 && pre_tokens <= 46_500,
+        "the boundary belongs to the economy gate, not the pre-flight ceiling: {pre_tokens}"
     );
 }
 

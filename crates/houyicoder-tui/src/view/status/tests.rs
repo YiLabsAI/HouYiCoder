@@ -366,6 +366,7 @@ fn test_gauge_drops_left_segments() {
         model: "test-model".into(),
         context_used_tokens: Some(180_000),
         context_window: 200_000,
+        context_budget_tokens: 160_000,
         ..Default::default()
     });
     let backend = TestBackend::new(44, 3);
@@ -415,104 +416,258 @@ fn test_gauge_wider_than_bar() {
     );
 }
 
-#[test]
-fn test_gauge_label_hint() {
-    let snap = |used: Option<u32>, budget: u32, window: u32, auto: bool| StatusSnapshot {
+#[derive(Clone, Copy)]
+enum GaugeMode {
+    Auto,
+    Manual,
+}
+
+impl GaugeMode {
+    fn enabled(self) -> bool {
+        matches!(self, Self::Auto)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum GaugeWeight {
+    Plain,
+    Bold,
+}
+
+impl GaugeWeight {
+    fn bold(self) -> bool {
+        matches!(self, Self::Bold)
+    }
+}
+
+fn gauge_snapshot(used: Option<u32>, budget: u32, window: u32, mode: GaugeMode) -> StatusSnapshot {
+    StatusSnapshot {
         context_used_tokens: used,
         context_window: window,
         context_budget_tokens: budget,
-        auto_compact_enabled: auto,
+        auto_compact_enabled: mode.enabled(),
         ..StatusSnapshot::default()
-    };
-    // Comfortable headroom: the used share of the model window, no /compact
-    // hint. The compaction budget does not shrink the denominator.
-    let calm = context_gauge(&snap(Some(142_800), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(calm.0.contains("14% context used"), "{}", calm.0);
-    assert!(!calm.0.contains("/compact"), "{}", calm.0);
-    assert_eq!(calm.1.fg, Some(Color::DarkGray));
-    // With automatic compaction on, the yellow band starts at 85 percent of
-    // the economy threshold (220k): 187k tokens.
-    let warn = context_gauge(&snap(Some(186_999), 320_000, 1_000_000, true)).expect("gauge label");
-    assert_eq!(warn.1.fg, Some(Color::DarkGray));
-    let edge = context_gauge(&snap(Some(187_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(edge.0.contains("19% context used"), "{}", edge.0);
-    assert_eq!(edge.1.fg, Some(Color::Yellow));
-    // The red band starts at 95 percent of the force threshold (320k): 304k.
-    let warm = context_gauge(&snap(Some(303_999), 320_000, 1_000_000, true)).expect("gauge label");
-    assert_eq!(warm.1.fg, Some(Color::Yellow));
-    let hot = context_gauge(&snap(Some(304_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(hot.0.contains("30% used"), "{}", hot.0);
-    assert!(hot.0.contains("/compact"), "{}", hot.0);
-    assert_eq!(hot.1.fg, Some(Color::Red));
-    assert!(hot.1.add_modifier.contains(Modifier::BOLD));
-    // A small window halves into the same economy and force threshold, so
-    // the automatic bands land at 85 and 95 thousand tokens.
-    let small_warn =
-        context_gauge(&snap(Some(85_000), 100_000, 200_000, true)).expect("gauge label");
-    assert_eq!(small_warn.1.fg, Some(Color::Yellow));
-    let small_hot =
-        context_gauge(&snap(Some(95_000), 100_000, 200_000, true)).expect("gauge label");
-    assert_eq!(small_hot.1.fg, Some(Color::Red));
-    // With automatic compaction off, the bands are 75 and 90 percent of the
-    // window.
-    let manual_edge =
-        context_gauge(&snap(Some(750_000), 320_000, 1_000_000, false)).expect("gauge label");
-    assert!(
-        manual_edge.0.contains("75% context used"),
-        "{}",
-        manual_edge.0
-    );
-    assert_eq!(manual_edge.1.fg, Some(Color::Yellow));
-    let manual_below =
-        context_gauge(&snap(Some(749_999), 320_000, 1_000_000, false)).expect("gauge label");
-    assert_eq!(manual_below.1.fg, Some(Color::DarkGray));
-    let manual_hot =
-        context_gauge(&snap(Some(900_000), 320_000, 1_000_000, false)).expect("gauge label");
-    assert!(
-        manual_hot.0.contains("90% used · /compact"),
-        "{}",
-        manual_hot.0
-    );
-    assert_eq!(manual_hot.1.fg, Some(Color::Red));
-    // Over-window use clamps to 100 like the context view.
-    let over =
-        context_gauge(&snap(Some(1_200_000), 320_000, 1_000_000, true)).expect("gauge label");
-    assert!(over.0.contains("100% used"), "{}", over.0);
-    assert_eq!(over.1.fg, Some(Color::Red));
-    // No figure hides the gauge; a zero window falls back to the budget.
-    assert!(context_gauge(&snap(None, 320_000, 1_000_000, true)).is_none());
-    let fallback = context_gauge(&snap(Some(160_000), 320_000, 0, true)).expect("budget fallback");
-    assert!(fallback.0.contains("50%"), "{}", fallback.0);
-    assert_eq!(fallback.1.fg, Some(Color::Red));
+    }
 }
 
-/// The gauge's color bands reach the rendered cells, not only the style
-/// value: the right-aligned gauge cell carries the band color on screen.
+fn assert_gauge(snap: StatusSnapshot, label: &str, fg: Color, weight: GaugeWeight) {
+    let (text, style) = context_gauge(&snap).expect("gauge label");
+    assert_eq!(text, label);
+    assert_eq!(style.fg, Some(fg));
+    assert_eq!(style.add_modifier.contains(Modifier::BOLD), weight.bold());
+}
+
+/// Automatic compaction on: yellow warns at 85 percent of the economy
+/// threshold and the gauge never turns red or advertises /compact.
+fn assert_gauge_auto_bands() {
+    // 1M window: 85 percent of the 220k economy threshold is 187k.
+    assert_gauge(
+        gauge_snapshot(Some(142_800), 320_000, 1_000_000, GaugeMode::Auto),
+        " 14% context used ",
+        Color::DarkGray,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(186_999), 320_000, 1_000_000, GaugeMode::Auto),
+        " 19% context used ",
+        Color::DarkGray,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(187_000), 320_000, 1_000_000, GaugeMode::Auto),
+        " 19% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(315_000), 320_000, 1_000_000, GaugeMode::Auto),
+        " 32% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(1_200_000), 320_000, 1_000_000, GaugeMode::Auto),
+        " 100% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    // 200k window: the 120k economy threshold puts yellow at 102k.
+    assert_gauge(
+        gauge_snapshot(Some(101_999), 160_000, 200_000, GaugeMode::Auto),
+        " 51% context used ",
+        Color::DarkGray,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(102_000), 160_000, 200_000, GaugeMode::Auto),
+        " 51% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(150_000), 160_000, 200_000, GaugeMode::Auto),
+        " 75% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(190_000), 160_000, 200_000, GaugeMode::Auto),
+        " 95% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert!(
+        context_gauge(&gauge_snapshot(
+            Some(315_000),
+            320_000,
+            1_000_000,
+            GaugeMode::Auto
+        ))
+        .expect("gauge label")
+        .0
+        .contains("32% context used"),
+        "automatic compaction keeps the base copy"
+    );
+}
+
+/// Automatic compaction off: yellow at 80 percent and bold red with the
+/// /compact hint at 95 percent of the safety ceiling, displayed against the
+/// physical window.
+fn assert_gauge_manual_bands() {
+    // 1M window with a 320k safety ceiling: yellow at 256k, red at 304k.
+    assert_gauge(
+        gauge_snapshot(Some(255_999), 320_000, 1_000_000, GaugeMode::Manual),
+        " 26% context used ",
+        Color::DarkGray,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(256_000), 320_000, 1_000_000, GaugeMode::Manual),
+        " 26% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(303_999), 320_000, 1_000_000, GaugeMode::Manual),
+        " 30% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(304_000), 320_000, 1_000_000, GaugeMode::Manual),
+        " 30% used · /compact ",
+        Color::Red,
+        GaugeWeight::Bold,
+    );
+    // 200k window with a 160k safety ceiling: yellow at 128k, red at 152k.
+    assert_gauge(
+        gauge_snapshot(Some(127_999), 160_000, 200_000, GaugeMode::Manual),
+        " 64% context used ",
+        Color::DarkGray,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(128_000), 160_000, 200_000, GaugeMode::Manual),
+        " 64% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(151_999), 160_000, 200_000, GaugeMode::Manual),
+        " 76% context used ",
+        Color::Yellow,
+        GaugeWeight::Plain,
+    );
+    assert_gauge(
+        gauge_snapshot(Some(152_000), 160_000, 200_000, GaugeMode::Manual),
+        " 76% used · /compact ",
+        Color::Red,
+        GaugeWeight::Bold,
+    );
+}
+
+#[test]
+fn test_gauge_label_hint() {
+    assert_gauge_auto_bands();
+    assert_gauge_manual_bands();
+    // No figure hides the gauge; a zero window falls back to the budget.
+    assert!(context_gauge(&gauge_snapshot(None, 320_000, 1_000_000, GaugeMode::Auto)).is_none());
+    assert_gauge(
+        gauge_snapshot(Some(160_000), 320_000, 0, GaugeMode::Auto),
+        " 50% context used ",
+        Color::DarkGray,
+        GaugeWeight::Plain,
+    );
+}
+
+/// The gauge's labels and color bands reach the rendered cells for both
+/// window sizes and both automatic-compaction states.
 #[test]
 fn test_gauge_renders_band_color() {
     let mut app = app();
     app.sessions.current.capabilities.model.catalog.applied.id = "test-model".into();
-    let mut draw = |used: u32, auto: bool| -> Color {
-        app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {
-            model: "test-model".into(),
-            context_used_tokens: Some(used),
-            context_window: 1_000_000,
-            context_budget_tokens: 320_000,
-            auto_compact_enabled: auto,
-            ..StatusSnapshot::default()
-        });
-        let backend = TestBackend::new(80, 1);
-        let mut term = Terminal::new(backend).unwrap();
-        term.draw(|f| draw_agent_status_bar(f, f.area(), &app))
-            .unwrap();
-        let buf = term.backend().buffer();
-        buf.cell((79, 0)).expect("gauge cell").style().fg.unwrap()
-    };
-    assert_eq!(draw(100_000, true), Color::DarkGray);
-    assert_eq!(draw(187_000, true), Color::Yellow);
-    assert_eq!(draw(304_000, true), Color::Red);
-    assert_eq!(draw(750_000, false), Color::Yellow);
-    assert_eq!(draw(900_000, false), Color::Red);
+    let mut draw =
+        |used: u32, budget: u32, window: u32, mode: GaugeMode| -> (String, Color, bool) {
+            app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {
+                model: "test-model".into(),
+                context_used_tokens: Some(used),
+                context_window: window,
+                context_budget_tokens: budget,
+                auto_compact_enabled: mode.enabled(),
+                ..StatusSnapshot::default()
+            });
+            let backend = TestBackend::new(80, 1);
+            let mut term = Terminal::new(backend).unwrap();
+            term.draw(|f| draw_agent_status_bar(f, f.area(), &app))
+                .unwrap();
+            let buf = term.backend().buffer();
+            let text: String = buf.content().iter().map(|cell| cell.symbol()).collect();
+            let style = buf.cell((79, 0)).expect("gauge cell").style();
+            let bold = style.add_modifier.contains(Modifier::BOLD);
+            (text, style.fg.unwrap(), bold)
+        };
+
+    // 1M window, automatic compaction on: yellow from 187k, never red.
+    let (text, fg, bold) = draw(100_000, 320_000, 1_000_000, GaugeMode::Auto);
+    assert!(text.contains(" 10% context used "), "{text}");
+    assert_eq!(fg, Color::DarkGray);
+    assert!(!bold);
+    let (text, fg, bold) = draw(187_000, 320_000, 1_000_000, GaugeMode::Auto);
+    assert!(text.contains(" 19% context used "), "{text}");
+    assert_eq!(fg, Color::Yellow);
+    assert!(!bold);
+    let (text, fg, bold) = draw(315_000, 320_000, 1_000_000, GaugeMode::Auto);
+    assert!(text.contains(" 32% context used "), "{text}");
+    assert!(!text.contains("/compact"), "{text}");
+    assert_eq!(fg, Color::Yellow);
+    assert!(!bold);
+
+    // 200k window, automatic compaction on: yellow from 102k, no red band.
+    let (text, fg, bold) = draw(102_000, 160_000, 200_000, GaugeMode::Auto);
+    assert!(text.contains(" 51% context used "), "{text}");
+    assert!(!text.contains("/compact"), "{text}");
+    assert_eq!(fg, Color::Yellow);
+    assert!(!bold);
+
+    // 1M window, automatic compaction off: yellow at 256k, red at 304k.
+    let (text, fg, bold) = draw(256_000, 320_000, 1_000_000, GaugeMode::Manual);
+    assert!(text.contains(" 26% context used "), "{text}");
+    assert_eq!(fg, Color::Yellow);
+    assert!(!bold);
+    let (text, fg, bold) = draw(304_000, 320_000, 1_000_000, GaugeMode::Manual);
+    assert!(text.contains(" 30% used · /compact "), "{text}");
+    assert_eq!(fg, Color::Red);
+    assert!(bold);
+
+    // 200k window, automatic compaction off: yellow at 128k, red at 152k.
+    let (text, fg, bold) = draw(128_000, 160_000, 200_000, GaugeMode::Manual);
+    assert!(text.contains(" 64% context used "), "{text}");
+    assert_eq!(fg, Color::Yellow);
+    assert!(!bold);
+    let (text, fg, bold) = draw(152_000, 160_000, 200_000, GaugeMode::Manual);
+    assert!(text.contains(" 76% used · /compact "), "{text}");
+    assert_eq!(fg, Color::Red);
+    assert!(bold);
 }
 
 #[test]
@@ -648,7 +803,7 @@ fn test_bar_gauge_needs_measurement() {
             (None, None),
             (Some(0), Some("0% context used")),
             (Some(16000), Some("8% context used")),
-            (Some(180000), Some("90% used · /compact")),
+            (Some(180000), Some("90% context used")),
             (None, None),
         ] {
             app.sessions.current.capabilities.status.status_cache = Some(StatusSnapshot {

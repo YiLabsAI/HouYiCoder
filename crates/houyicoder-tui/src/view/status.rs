@@ -18,9 +18,7 @@ use ratatui::{
 };
 
 use houyicoder_platform::desktop::glyphs::{detect_glyph_set, detect_mode_marks};
-use houyicoder_protocol::frontend::context::{
-    economy_compact_threshold, force_compact_threshold, used_percent,
-};
+use houyicoder_protocol::frontend::context::{economy_compact_threshold, used_percent};
 use houyicoder_protocol::frontend::permission::PermissionMode;
 use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::llm::count_visible;
@@ -355,12 +353,12 @@ fn tasks_hint(app: &App) -> Option<String> {
 /// The context gauge label and style, from the occupancy figure and the
 /// model window (the compaction budget only when no window is reported).
 /// The percentage is the used share of that basis, matching the /context
-/// view. The color bands track the active compaction policy: with automatic
-/// compaction on, yellow starts at 85 percent of the economy threshold and
-/// red at 95 percent of the force threshold, so the gauge warns before
-/// compaction spends the prompt cache. With it off, yellow starts at 75
-/// percent of the basis and red at 90. Only the red band advertises /compact;
-/// steering users to it earlier would spend the prompt cache too soon.
+/// view. With automatic compaction on, yellow starts at 85 percent of the
+/// economy threshold and the gauge never turns red or advertises /compact:
+/// the engine folds turns on its own, so the status bar does not prompt for
+/// the manual command. With automatic compaction off, the safety ceiling is
+/// the reported budget; yellow starts at 80 percent of it and bold red with
+/// the /compact hint at 95 percent.
 fn context_gauge(snap: &StatusSnapshot) -> Option<(String, Style)> {
     let basis = snap.context_basis_tokens();
     if basis == 0 {
@@ -369,7 +367,7 @@ fn context_gauge(snap: &StatusSnapshot) -> Option<(String, Style)> {
     let used = snap.context_used_tokens?;
     let used_pct = used_percent(used, basis);
     let (yellow_at, red_at) = gauge_bands(snap, basis);
-    if used >= red_at {
+    if red_at.is_some_and(|red_at| used >= red_at) {
         return Some((
             format!(" {used_pct}% used · /compact "),
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
@@ -384,21 +382,24 @@ fn context_gauge(snap: &StatusSnapshot) -> Option<(String, Style)> {
 }
 
 /// The token counts where the gauge turns yellow and red for this snapshot.
-/// The automatic bands derive from the same thresholds the engine compacts
-/// at; the manual bands are plain shares of the scale basis.
-fn gauge_bands(snap: &StatusSnapshot, basis: u32) -> (u32, u32) {
+/// The automatic band derives from the same economy threshold the engine
+/// compacts at and has no red band. The manual bands are shares of the
+/// reported safety ceiling (falling back to the scale basis when absent).
+fn gauge_bands(snap: &StatusSnapshot, basis: u32) -> (u32, Option<u32>) {
     if snap.auto_compact_enabled {
         let window = if snap.context_window > 0 {
             snap.context_window
         } else {
             basis
         };
-        (
-            scaled_tokens(economy_compact_threshold(window), 85),
-            scaled_tokens(force_compact_threshold(window), 95),
-        )
+        (scaled_tokens(economy_compact_threshold(window), 85), None)
     } else {
-        (scaled_tokens(basis, 75), scaled_tokens(basis, 90))
+        let ceiling = if snap.context_budget_tokens > 0 {
+            snap.context_budget_tokens
+        } else {
+            basis
+        };
+        (scaled_tokens(ceiling, 80), Some(scaled_tokens(ceiling, 95)))
     }
 }
 

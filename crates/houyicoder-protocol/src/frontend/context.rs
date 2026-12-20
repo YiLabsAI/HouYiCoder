@@ -306,23 +306,26 @@ pub fn used_percent(used: u32, basis: u32) -> u32 {
 /// considered, whatever the window.
 pub const ECONOMY_COMPACT_TOKENS: u32 = 220_000;
 
-/// The context past which a large-window session compacts regardless of the
-/// economy estimate.
+/// The context past which a session compacts regardless of the economy
+/// estimate.
 pub const FORCE_COMPACT_TOKENS: u32 = 320_000;
 
 /// The size at which the economy compaction gate considers a compaction.
 ///
-/// For a window of 440 thousand tokens or less this equals the force
-/// threshold: half such a window is already past the cap, so crossing it
-/// compacts without the estimate. The estimate only has a band on larger
-/// windows, where the caps stay below half the window.
+/// Three fifths of a standard window keeps the estimate band in proportion
+/// to the room the model offers: a 200k window reaches the gate at 120k,
+/// while a 1M window hits the 220k cap. Below the cap the economy gate stays
+/// below the force gate, leaving the estimate its decision band.
 pub fn economy_compact_threshold(window: u32) -> u32 {
-    (window / 2).min(ECONOMY_COMPACT_TOKENS)
+    ((u64::from(window) * 3 / 5) as u32).min(ECONOMY_COMPACT_TOKENS)
 }
 
-/// The size at which a large-window session compacts regardless of cost.
+/// The size at which a session compacts regardless of cost.
+///
+/// Four fifths of the window restores the economy band on a standard window
+/// (160k on a 200k window) while the 1M window keeps its 320k cap.
 pub fn force_compact_threshold(window: u32) -> u32 {
-    (window / 2).min(FORCE_COMPACT_TOKENS)
+    ((u64::from(window) * 4 / 5) as u32).min(FORCE_COMPACT_TOKENS)
 }
 
 impl ContextBreakdown {

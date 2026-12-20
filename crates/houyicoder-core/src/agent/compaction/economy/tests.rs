@@ -44,15 +44,20 @@ fn test_estimate_never_grows() {
 }
 
 /// The economy and force thresholds scale with the window up to their caps,
-/// so a large window compacts earlier than half of it.
+/// so a standard window keeps a proportional economy band and the 1M window
+/// keeps its established 220k and 320k lines.
 #[test]
 fn test_limits_scale() {
     assert_eq!(
         economy_compact_threshold(200_000),
-        100_000,
-        "half a small window"
+        120_000,
+        "three fifths of a standard window"
     );
-    assert_eq!(force_compact_threshold(200_000), 100_000);
+    assert_eq!(
+        force_compact_threshold(200_000),
+        160_000,
+        "four fifths of a standard window"
+    );
     assert_eq!(
         economy_compact_threshold(1_000_000),
         ECONOMY_COMPACT_TOKENS,
@@ -242,10 +247,10 @@ async fn test_compaction_gate() {
     assert!(runner.compaction_due(330_000, 1_000_000, 10, 10_000, true));
     assert!(!runner.compaction_due(100_000, 1_000_000, 10, 10_000, true));
     assert!(!runner.compaction_due(330_000, 1_000_000, 0, 10_000, true));
-    // A window at or below 440k has no estimate band: half of it is already
-    // past the force threshold.
-    assert!(runner.compaction_due(101_000, 200_000, 10, 10_000, true));
-    assert!(!runner.compaction_due(99_000, 200_000, 10, 10_000, true));
+    // A 200k window clears the force threshold at 160k and the economy gate
+    // at 120k, leaving the estimate band between them.
+    assert!(runner.compaction_due(161_000, 200_000, 10, 10_000, true));
+    assert!(!runner.compaction_due(119_000, 200_000, 10, 10_000, true));
     // A large window between the thresholds consults the estimate; this
     // view cannot recover the summarizer cost, so it skips.
     let estimate = estimate_compaction(250_000, 10, 10_000);

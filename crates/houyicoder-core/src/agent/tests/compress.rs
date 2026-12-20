@@ -179,16 +179,13 @@ impl ModelProvider for SmallWindowProvider {
 
 #[tokio::test]
 async fn test_pre_flight_trips_compress() {
-    // Window 22000 with max_output 8000: pre_flight_threshold = 22000 - 21k =
-    // 1000. The assembled context (system prompt + a few events ≈ 2-3k) lands in
-    // (threshold, window/2] = (1000, 11000] — so the economy gate (conservative >
-    // window/2) SKIPS and ONLY the pre-flight path (conservative > threshold) can
-    // fire. This is path attribution: a mutation that flips the pre-flight
-    // comparison (>) to (<) now removes the compact + checkpoint, failing
-    // the test — the prior window=200 made economy fire first (conservative >
-    // window/2=100) so the pre-flight mutation survived (false-green, #113).
-    // After compress (folding the older events), the next iteration has a
-    // manifest applied and the assembled context is smaller.
+    // Window 22000 with max_output 8000: pre_flight_threshold = 1000.
+    // The assembled context (2-3k) sits below the economy threshold
+    // (3/5 of 22000 = 13200), so the economy gate skips and only the
+    // pre-flight path can fire. A mutation flipping the pre-flight
+    // comparison to (<) fails the test; prior window=200 let economy fire
+    // first (conservative > 3/5 of 200 = 120) and hid that mutation. After
+    // compress the next iteration has a manifest and a smaller context.
     let p = Arc::new(SmallWindowProvider::new("done", 22000));
     let runner = Runner::new(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
