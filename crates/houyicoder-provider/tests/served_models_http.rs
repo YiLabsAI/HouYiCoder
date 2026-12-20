@@ -6,7 +6,8 @@
 //! request path is real. The unit tests beside the module state the parsing
 //! and cache rules without a socket.
 
-use houyicoder_config::load_ids_at;
+use houyicoder_api::provider::ModelProvider;
+use houyicoder_config::{cached_model_window, load_ids_at};
 use houyicoder_provider::OpenAiCompatibleProvider;
 use serde_json::json;
 use std::env::temp_dir;
@@ -41,7 +42,7 @@ async fn test_refresh_writes_cache_endpoint() {
         .and(path("/models"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "data": [
-                {"id": "qwen3.7-max", "object": "model"},
+                {"id": "qwen3.7-max", "object": "model", "context_length": 1000000},
                 {"id": "glm-5.2", "object": "model"},
             ]
         })))
@@ -58,6 +59,93 @@ async fn test_refresh_writes_cache_endpoint() {
         ids,
         vec!["qwen3.7-max", "glm-5.2"],
         "cache written from /v1/models"
+    );
+    assert_eq!(
+        cached_model_window(&cache, "Qwen3.7-Max"),
+        Some(1_000_000),
+        "the served context window lands in the cache"
+    );
+    assert_eq!(
+        provider.model_capabilities("qwen3.7-max").context_window,
+        1_000_000,
+        "the refresh also updates the live provider snapshot"
+    );
+    drop(fs::remove_file(&cache));
+}
+
+#[tokio::test]
+async fn test_refresh_skips_same_windows() {
+    let cache = temp_cache("skip-same");
+    let raw = r#"{"ids":["qwen3.7-max"],"windows":{"qwen3.7-max":1000000},"timestamp":12345}"#;
+    fs::write(&cache, raw).expect("seed the cache");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "qwen3.7-max", "context_length": 1000000}]
+        })))
+        .mount(&server)
+        .await;
+    let provider = OpenAiCompatibleProvider::new(server.uri(), "test-key".into());
+    provider
+        .refresh_served_models_to(cache.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&cache).expect("read the cache"),
+        raw,
+        "an identical id and window set leaves the file untouched"
+    );
+    drop(fs::remove_file(&cache));
+}
+
+#[tokio::test]
+async fn test_refresh_updates_changed_window() {
+    let cache = temp_cache("changed-window");
+    seed_cache(&cache, &["qwen3.7-max"]);
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "qwen3.7-max", "context_length": 1000000}]
+        })))
+        .mount(&server)
+        .await;
+    let provider = OpenAiCompatibleProvider::new(server.uri(), "test-key".into());
+    provider
+        .refresh_served_models_to(cache.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        cached_model_window(&cache, "qwen3.7-max"),
+        Some(1_000_000),
+        "a changed window rewrites the cache even when ids match"
+    );
+    drop(fs::remove_file(&cache));
+}
+
+#[tokio::test]
+async fn test_refresh_skips_legacy_empty() {
+    let cache = temp_cache("skip-legacy");
+    let raw = r#"{"ids":["qwen3.7-max"],"timestamp":12345}"#;
+    fs::write(&cache, raw).expect("seed the legacy cache");
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{"id": "qwen3.7-max", "object": "model"}]
+        })))
+        .mount(&server)
+        .await;
+    let provider = OpenAiCompatibleProvider::new(server.uri(), "test-key".into());
+    provider
+        .refresh_served_models_to(cache.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&cache).expect("read the cache"),
+        raw,
+        "a legacy cache with equal ids and no windows is left untouched"
     );
     drop(fs::remove_file(&cache));
 }

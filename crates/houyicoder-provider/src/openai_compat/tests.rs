@@ -6,6 +6,10 @@ use houyicoder_protocol::cache_policy::{
 use houyicoder_protocol::llm::{AssistantToolCall, EffortLevel, ModelSettings, SpeedMode, ToolDef};
 use houyicoder_protocol::llm::{Usage, UsageProvenance};
 use reqwest::header::HeaderMap;
+use std::collections::BTreeMap;
+use std::env::temp_dir;
+use std::fs;
+use std::process::id;
 
 fn req(input: Vec<InputItem>, tools: Vec<ToolDef>) -> CompletionRequest {
     CompletionRequest {
@@ -48,20 +52,69 @@ fn marker_count(body: &Value) -> usize {
 
 #[test]
 fn test_capabilities_leave_unknown_zero() {
-    // The OpenAI-compatible provider cannot learn a model's window or output
-    // cap from /v1/models, so it reports 0 for both rather than inheriting a
-    // default. A non-zero default here would clamp every model to it in the
-    // resolver, which is exactly the bug this guards against regressing.
-    let provider = OpenAiCompatibleProvider::new(
+    // Base capabilities keep both fields zero because neither is a static
+    // provider fact. Per-model window metadata lives in the served cache.
+    let mut provider = OpenAiCompatibleProvider::new(
         "https://example.test/v1".to_string(),
         "test-key".to_string(),
     );
+    provider.served_windows =
+        ServedWindowCache::new(temp_dir().join(format!("served-missing-{}.json", id())));
     let caps = provider.capabilities();
     assert_eq!(caps.context_window, 0, "unknown window reports as 0");
     assert_eq!(
         caps.max_output_tokens, 0,
         "unknown output cap reports as 0, not an inherited default"
     );
+    assert_eq!(
+        provider.model_capabilities("unknown-model").context_window,
+        0,
+        "a model absent from the cache still reports 0"
+    );
+}
+
+#[test]
+fn test_model_capabilities_reads_window() {
+    let cache = temp_dir().join(format!("served-window-{}.json", id()));
+    fs::write(
+        &cache,
+        r#"{"ids":["acme-model"],"windows":{"acme-model":131072},"timestamp":0}"#,
+    )
+    .expect("seed the served cache");
+    let mut provider = OpenAiCompatibleProvider::new(
+        "https://example.test/v1".to_string(),
+        "test-key".to_string(),
+    );
+    provider.served_windows = ServedWindowCache::new(cache.clone());
+    let caps = provider.model_capabilities("ACME-MODEL");
+    assert_eq!(
+        caps.context_window, 131_072,
+        "the cached window fills the per-model capability"
+    );
+    assert_eq!(caps.max_output_tokens, 0, "the output cap stays unknown");
+    assert_eq!(
+        provider.capabilities().context_window,
+        0,
+        "base capabilities stay free of a per-model window"
+    );
+    assert_eq!(
+        provider.model_capabilities("other-model").context_window,
+        0,
+        "an unknown id reports no window"
+    );
+    let fresh = BTreeMap::from([("hot-model".to_string(), 64_000)]);
+    provider.served_windows.replace(&fresh);
+    assert_eq!(
+        provider.model_capabilities("Hot-Model").context_window,
+        64_000,
+        "a refresh snapshot replaces the loaded windows"
+    );
+    assert_eq!(
+        provider.model_capabilities("acme-model").context_window,
+        0,
+        "the snapshot replaces stale ids too"
+    );
+    drop(fs::remove_file(&cache));
 }
 
 #[test]

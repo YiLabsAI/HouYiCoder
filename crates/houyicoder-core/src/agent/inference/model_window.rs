@@ -1,14 +1,14 @@
 //! Model-adaptive context window + output-token resolution, and
 //! effective-token accounting.
 //!
-//! The provider reports a static default window via capabilities(); the
-//! real window depends on the active model id, resolved in priority
-//! order: a [1m] suffix opts into the long-context window (authoritative);
-//! a per-family version-aware catalog covers open-weight models whose
-//! models-list omits context-length, and an error-response learner corrects
-//! a stale entry from a provider-enforced limit or a conservative estimate
-//! inferred from a refused request. Unknown models fall back to a
-//! conservative default so the context ceiling never bricks.
+//! The provider reports a static default window via capabilities and may
+//! report a model-specific window via model_capabilities. The real window
+//! depends on the active model id. Resolution checks a [1m] suffix opt-in,
+//! a per-family version-aware catalog when served metadata has no window,
+//! and an error-response learner that corrects a stale entry from a
+//! provider-enforced limit or a conservative estimate inferred from a
+//! refused request. Unknown models fall back to a conservative default so
+//! the context ceiling never bricks.
 //!
 //! Effective-token accounting normalizes the two provider reporting
 //! styles: split-accounting (input_tokens is the uncached remainder;
@@ -331,9 +331,9 @@ pub fn resolve_context_window(model: &str) -> u32 {
 /// Resolve the context window the next request is measured against, with its
 /// provenance. One chain serves both the pane's display row and the
 /// pre-flight gate, so the number the user reads is the number the request
-/// uses a learned limit (provider-enforced or inferred), then the [1m] suffix
-/// opt-in, the user's per-model override, the shipped family table, the
-/// provider's negotiated window, and the conservative default last.
+/// uses. The order runs learned limit, [1m] suffix opt-in, user per-model
+/// override, shipped family table, provider negotiated window, then the
+/// conservative default.
 pub fn resolve_window_info(
     model: &str,
     provider_window: u32,

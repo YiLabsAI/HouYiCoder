@@ -61,7 +61,7 @@ impl Runner {
         // declared cap is respected. A provider reporting zero means it does
         // not know the cap, which is the OpenAI-compatible norm, so the
         // resolved value stands rather than being clamped to zero.
-        let provider_cap = self.provider.capabilities().max_output_tokens;
+        let provider_cap = self.provider.model_capabilities(model).max_output_tokens;
         if provider_cap > 0 {
             resolved.min(provider_cap)
         } else {
@@ -108,14 +108,14 @@ impl Runner {
         }
     }
 
-    /// The window chain for a model id: learned > [1m] suffix > the user's
-    /// catalog override > the shipped family table > the provider's declared
-    /// window > the conservative default. One call site so the chain lives in
-    /// one place for both consumers.
+    /// The window chain for a model id runs learned limit, [1m] suffix, user
+    /// catalog override, shipped family table, the provider's per-model
+    /// window, then the conservative default. One call site keeps the chain
+    /// in one place for both consumers.
     fn resolve_window_info_for(&self, model: &str) -> (u32, ContextWindowSource) {
         model_window::resolve_window_info(
             model,
-            self.provider.capabilities().context_window,
+            self.provider.model_capabilities(model).context_window,
             self.catalog_resolver
                 .as_deref()
                 .and_then(|r| r.catalog_context_window(model)),

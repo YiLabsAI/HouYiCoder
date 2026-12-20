@@ -24,7 +24,7 @@
 
 use std::time::Instant;
 
-use crate::served_models::write_cache;
+use crate::served_models;
 use crate::{
     http_error::{classify_with_body, map_reqwest_err, parse_retry_after},
     stream_decoder::StreamDecoder,
@@ -50,9 +50,11 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
 mod proxy;
+mod served_window_cache;
 mod sse;
 
 use proxy::HttpTransport;
+use served_window_cache::ServedWindowCache;
 use sse::{decode_complete_lines, feed_sse_line, flush_trailing_line};
 
 /// An OpenAI-compatible chat/completions provider. Configure with base_url
@@ -67,6 +69,7 @@ pub struct OpenAiCompatibleProvider {
     base_url: String,
     api_key: String,
     http: HttpTransport,
+    served_windows: ServedWindowCache,
 }
 
 impl OpenAiCompatibleProvider {
@@ -87,16 +90,17 @@ impl OpenAiCompatibleProvider {
             base_url,
             api_key,
             http: HttpTransport::new(proxy_cache),
+            served_windows: ServedWindowCache::new(houyicoder_config::cache_path()),
         }
     }
 
     /// Fetch GET {base_url}/models once and write the served-models cache at
     /// the given path. Path-explicit so a test can point at a temp file
-    /// without mutating env (the workspace denies unsafe, so set_var is
-    /// out). Fire-and-forget at startup; all failures degrade — network
-    /// error, non-2xx, empty body, parse failure => return Err and keep the
-    /// existing cache; the caller debug-logs, nothing surfaces. Skip-write
-    /// when the parsed list equals the cached list.
+    /// without mutating env (the workspace denies unsafe, so set_var is out).
+    /// Fire-and-forget at startup, all failures degrade (network error,
+    /// non-2xx, empty body, parse failure return Err and keep the existing
+    /// cache, the caller debug-logs, nothing surfaces). Skip the write when
+    /// both parsed ids and windows match the cached ones.
     pub fn refresh_served_models_to(
         &self,
         cache_path: PathBuf,
@@ -123,15 +127,18 @@ impl OpenAiCompatibleProvider {
                 .json()
                 .await
                 .map_err(|_| ProviderError::Unknown("models response was not valid JSON".into()))?;
-            let ids = crate::served_models::parse_response(&json);
+            let ids = served_models::parse_response(&json);
             if ids.is_empty() {
                 return Ok(());
             }
-            let existing = houyicoder_config::load_ids_at(&cache_path);
-            if existing == ids {
+            let windows = served_models::parse_model_windows(&json);
+            self.served_windows.replace(&windows);
+            let unchanged = served_models::load_cache(&cache_path)
+                .is_some_and(|cached| cached.ids == ids && cached.windows == windows);
+            if unchanged {
                 return Ok(());
             }
-            write_cache(&cache_path, &ids);
+            served_models::write_cache(&cache_path, &ids, &windows);
             Ok(())
         })
     }
@@ -254,26 +261,33 @@ impl ModelProvider for OpenAiCompatibleProvider {
     }
 
     /// Fetch GET {base_url}/models once and write the served-models cache.
-    /// Fire-and-forget at startup: the host spawns this on the runtime and
-    /// never awaits it. All failures degrade — network error, non-2xx, empty
-    /// body, parse failure => return Err and keep the existing cache; the
-    /// caller debug-logs, nothing surfaces to the user. Delegates to the
-    /// path-explicit inherent method; the default path is the config-home
-    /// cache.
+    /// Fire-and-forget at startup, so the host spawns this on the runtime and
+    /// never awaits it. All failures degrade (network error, non-2xx, empty
+    /// body, parse failure return Err and keep the existing cache, the caller
+    /// debug-logs, nothing surfaces). Delegates to the path-explicit method
+    /// over the configured cache path.
     fn refresh_served_models(&self) -> PFut<'_, Result<(), ProviderError>> {
-        self.refresh_served_models_to(houyicoder_config::cache_path())
+        self.refresh_served_models_to(self.served_windows.path().to_path_buf())
     }
 
     fn capabilities(&self) -> ModelCapabilities {
-        // The provider cannot learn a model's window or output cap, because
-        // /v1/models returns only ids. Report zero, which means unknown, so
-        // resolve falls through to the catalog, the suffix and learned limits,
-        // and a model's output cap is not clamped to a provider default. A
-        // gateway that does declare a real value is a ceiling, never a floor.
+        // The base capability set carries no per-model window because a
+        // window belongs to a model id. Report zero so resolution falls
+        // through to the catalog, the suffix, and learned limits, and a
+        // model's output cap is not clamped to a provider default. Gateways
+        // that declare a real value are a ceiling, never a floor.
         ModelCapabilities {
             context_window: 0,
             max_output_tokens: 0,
             ..ModelCapabilities::default()
+        }
+    }
+
+    fn model_capabilities(&self, model: &str) -> ModelCapabilities {
+        let context_window = self.served_windows.window(model).unwrap_or(0);
+        ModelCapabilities {
+            context_window,
+            ..self.capabilities()
         }
     }
 }

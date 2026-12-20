@@ -14,6 +14,7 @@ use futures::stream::empty;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_async::{PFut, PStream};
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_protocol::frontend::model::ContextWindowSource;
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, ProviderError,
 };
@@ -278,6 +279,60 @@ fn test_unknown_cap_kept() {
         500,
         "a provider that declares a smaller cap is still respected"
     );
+}
+
+/// A provider that reports a per-model context window while base
+/// capabilities stay at zero, matching the served model cache path.
+struct ServedWindowProvider;
+
+impl ModelProvider for ServedWindowProvider {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Network) })
+    }
+    fn stream(&self, _req: CompletionRequest) -> PStream<'_, Result<LlmEvent, ProviderError>> {
+        Box::pin(empty())
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities::default()
+    }
+    fn model_capabilities(&self, model: &str) -> ModelCapabilities {
+        if model == "acme-served-128k" {
+            ModelCapabilities {
+                context_window: 131_072,
+                ..ModelCapabilities::default()
+            }
+        } else {
+            ModelCapabilities::default()
+        }
+    }
+}
+
+#[test]
+fn test_window_uses_model_capabilities() {
+    let runner = Runner::new(
+        Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
+        Arc::new(ServedWindowProvider),
+        ToolRegistry::new(),
+        RunnerConfig {
+            model: "acme-served-128k".into(),
+            ..RunnerConfig::default()
+        },
+    );
+    let display = runner.display_capabilities("acme-served-128k");
+    let window = display.context_window.expect("provider window is shown");
+    assert_eq!(window.tokens, 131_072);
+    assert_eq!(window.source, ContextWindowSource::Provider);
+    assert_eq!(
+        runner
+            .resolve_request_capabilities("acme-served-128k")
+            .context_window,
+        131_072,
+        "the request gate uses the same per-model window"
+    );
+    assert_eq!(runner.status_snapshot().context_window, 131_072);
 }
 
 /// A provider that reports not knowing a model's output cap, as an

@@ -200,7 +200,7 @@ impl Runner {
         let model = self.active_model();
         let resolved_caps = resolve_capabilities(
             &model,
-            self.provider.capabilities(),
+            self.provider.model_capabilities(&model),
             self.catalog_resolver
                 .as_deref()
                 .and_then(|r| r.catalog_context_window(&model)),

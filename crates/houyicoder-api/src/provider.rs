@@ -31,6 +31,14 @@ pub trait ModelProvider: Send + Sync {
     /// What this model can do (capability negotiation).
     fn capabilities(&self) -> ModelCapabilities;
 
+    /// What the provider knows about one model id. The default defers to
+    /// capabilities, so a provider without per-model metadata keeps reporting
+    /// its static capability set. A provider that caches a served model list
+    /// can fill a per-model context window here without changing the base.
+    fn model_capabilities(&self, _model: &str) -> ModelCapabilities {
+        self.capabilities()
+    }
+
     /// Ask the provider which model ids it actually serves, and cache the
     /// answer for catalog existence validation. Fire-and-forget at startup:
     /// the host spawns this on the runtime and never awaits it. Default

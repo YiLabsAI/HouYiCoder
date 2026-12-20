@@ -11,6 +11,7 @@ use crate::agent::context::cas_views::CasViewState;
 use crate::agent::fact;
 use crate::agent::input_queue::{InputQueue, NotificationQueue};
 use crate::agent::memory::MemoryRuntime;
+use crate::agent::model_window::resolve_window_info;
 use crate::agent::redundancy::RedundancyTracker;
 use crate::agent::runner_config::{
     DEFAULT_SNAPSHOT_SIZE_CAP_BYTES, DEFAULT_SNAPSHOT_TTL_SECS, RunnerConfig,
@@ -52,7 +53,9 @@ impl Runner {
         tools: ToolRegistry,
         config: RunnerConfig,
     ) -> Self {
-        let observability = obs_wire::new_log(provider.capabilities().context_window);
+        let provider_window = provider.model_capabilities(&config.model).context_window;
+        let (initial_window, _) = resolve_window_info(&config.model, provider_window, None);
+        let observability = obs_wire::new_log(initial_window);
         // Seed Explicit for the resolved id by default; the composition root
         // calls with_model_choice(Default) when it resolved the sentinel. The
         // apply path overwrites this with each pick's real intent.

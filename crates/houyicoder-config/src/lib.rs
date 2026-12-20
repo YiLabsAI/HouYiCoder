@@ -42,7 +42,9 @@ pub use model_section::{
     load_model_section_with_source,
 };
 pub mod served_models;
-pub use served_models::{ServedModels, cache_path, cached_ids, load_ids_at, served_model_exists};
+pub use served_models::{
+    ServedModels, cache_path, cached_ids, cached_model_window, load_ids_at, served_model_exists,
+};
 mod api_key;
 pub use api_key::ApiKeySource;
 pub mod settings_merge;

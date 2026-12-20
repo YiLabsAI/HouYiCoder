@@ -1,21 +1,13 @@
-//! The provider-served model cache: a one-shot GET /v1/models snapshot
-//! written by the provider crate at startup (fire-and-forget, fault-
-//! tolerant) and read here synchronously to check whether a model id the
-//! user configured is actually served by the provider. Sync file read,
-//! longest-id-first match, no-cache => no existence check (cannot know, so
-//! do not warn).
+//! The provider-served model cache, a one-shot GET /v1/models snapshot
+//! written by the provider crate at startup and read here synchronously.
+//! It records served ids for catalog validation and context windows keyed by
+//! lowercased model id.
 //!
-//! Existence is narrow on purpose: the OpenAI-compatible /v1/models returns
-//! only model ids, not capability fields. context_window / max_output stay
-//! on the existing family-table + per-model override + the rejected-request
-//! learner chain — /v1/models does not touch them.
-//!
-//! Not memoized: the only callers are config-load (startup, /model Info,
-//! /status) — per-command, not per-frame — so a fresh file read per call is
-//! cheap and keeps the cache testable (a process-global memoize would let
-//! one test cache file shadow another).
+//! Missing or corrupt files yield no answer, which callers treat as unknown.
+//! Window lookup is exact on the normalized id and never uses a family table.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 #[cfg(test)]
 use std::env::temp_dir;
 use std::fs::read_to_string;
@@ -28,11 +20,15 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::process::id;
 
-/// The on-disk cache: the ids the provider said it serves, plus the fetch
-/// timestamp. Written 0o600 by the provider; read here.
+/// The on-disk cache holds the ids the provider said it serves, the context
+/// window metadata keyed by lowercased id, and the fetch timestamp. Written
+/// 0o600 by the provider and read here. A cache from an older build omits
+/// windows and deserializes with an empty map.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServedModels {
     pub ids: Vec<String>,
+    #[serde(default)]
+    pub windows: BTreeMap<String, u32>,
     pub timestamp: u64,
 }
 
@@ -72,6 +68,18 @@ pub fn load_ids_at(path: &Path) -> Vec<String> {
             .unwrap_or_default(),
         Err(_) => Vec::new(),
     }
+}
+
+/// Look up a cached context window for a model id. The query is trimmed and
+/// lowercased before an exact match against the stored map, so case variants
+/// resolve the same entry and a family substring never borrows another id.
+/// Missing files, legacy caches without windows, unknown ids, and non-positive
+/// values all yield None.
+pub fn cached_model_window(path: &Path, model: &str) -> Option<u32> {
+    let raw = read_to_string(path).ok()?;
+    let parsed = serde_json::from_str::<ServedModels>(&raw).ok()?;
+    let key = model.trim().to_lowercase();
+    parsed.windows.get(&key).copied().filter(|w| *w > 0)
 }
 
 /// Whether a model id is in the served list. Exact match first, then
