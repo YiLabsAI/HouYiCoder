@@ -20,6 +20,7 @@ use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
 use houyicoder_protocol::llm::{InputItem, Usage, UsageProvenance};
 use houyicoder_session::SessionStore;
 
+use crate::agent::append::cache_break::now_millis;
 use crate::agent::context::cache_liveness::CacheLivenessRetentionPolicy;
 use crate::agent::context::retention::{AssemblyScope, RetentionPolicy};
 use crate::agent::context::turn_group::assemble_model_input_with;
@@ -189,9 +190,7 @@ async fn test_fold_waits_for_cache() {
     let runner = runner();
     let session = SessionId::new();
     let events = aged_result(session, 24, 2_048);
-    runner
-        .cached_prefix()
-        .record_turn(super::now_millis(), 5_000);
+    runner.cached_prefix().record_turn(now_millis(), 5_000);
     runner
         .plan_payload_folds(session, &events, "test")
         .await
@@ -199,6 +198,91 @@ async fn test_fold_waits_for_cache() {
     assert!(
         !runner.cached_prefix().payload_folded("result:big"),
         "a live, recent prefix is left untouched"
+    );
+}
+
+/// Two idle hours with a server-reported cache hit leave the prefix alone:
+/// local elapsed time is not evidence that the provider dropped it.
+#[tokio::test]
+async fn test_idle_hit_waits() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 2_048);
+    let two_hours_ago = now_millis().saturating_sub(2 * 60 * 60 * 1_000);
+    runner.cached_prefix().record_turn(two_hours_ago, 5_000);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        !runner.cached_prefix().payload_folded("result:big"),
+        "an idle prefix the server still caches keeps its bytes"
+    );
+    assert_eq!(
+        fold_records(&runner, session),
+        0,
+        "no payload fold record is written while the cache is live"
+    );
+}
+
+/// A reported collapse to zero opens the unconditional fold window on the
+/// next step, so the fold follows the server's evidence rather than a clock.
+#[tokio::test]
+async fn test_collapse_opens_window() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 2_048);
+    runner.cached_prefix().record_turn(now_millis(), 5_000);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        !runner.cached_prefix().payload_folded("result:big"),
+        "a live prefix waits before folding"
+    );
+    runner.cached_prefix().record_turn(now_millis(), 0);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        runner.cached_prefix().payload_folded("result:big"),
+        "the next step folds after a reported collapse to zero"
+    );
+    assert_eq!(
+        fold_records(&runner, session),
+        1,
+        "the fold is recorded once for the collapsed prefix"
+    );
+}
+
+/// A partial collapse with no eligible payloads keeps the fold window open
+/// for the next turn instead of consuming it on a no-op batch.
+#[tokio::test]
+async fn test_pending_survives_empty_turn() {
+    let runner = runner();
+    let session = SessionId::new();
+    let young = aged_result(session, 0, 2_048);
+    runner.cached_prefix().record_turn(now_millis(), 100_000);
+    runner.cached_prefix().record_turn(now_millis(), 20_000);
+    runner
+        .plan_payload_folds(session, &young, "test")
+        .await
+        .expect("plan runs");
+    assert_eq!(
+        fold_records(&runner, session),
+        0,
+        "a young payload is not folded"
+    );
+    let aged = aged_result(session, 24, 2_048);
+    runner
+        .plan_payload_folds(session, &aged, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        runner.cached_prefix().payload_folded("result:big"),
+        "the open fold window survives the empty turn"
     );
 }
 
@@ -546,11 +630,9 @@ async fn test_fold_batch_not_repeated() {
         1_000_000,
         8_000,
     );
-    // The prefix is live and was just used, so the TTL window is closed and
-    // only the pressure branch can open a batch.
-    runner
-        .cached_prefix()
-        .record_turn(super::now_millis(), 119_000);
+    // The prefix is live and was just used, so the collapse window is closed
+    // and only the pressure branch can open a batch.
+    runner.cached_prefix().record_turn(now_millis(), 119_000);
     let events = two_payloads(session, 15);
     runner
         .plan_payload_folds(session, &events, "test")
@@ -606,9 +688,7 @@ async fn test_live_fold_defers() {
         1_000_000,
         8_000,
     );
-    runner
-        .cached_prefix()
-        .record_turn(super::now_millis(), 299_000);
+    runner.cached_prefix().record_turn(now_millis(), 299_000);
     runner
         .plan_payload_folds(session, &events, "test")
         .await
@@ -641,9 +721,7 @@ async fn test_live_fold_runs() {
         1_000_000,
         8_000,
     );
-    runner
-        .cached_prefix()
-        .record_turn(super::now_millis(), 299_000);
+    runner.cached_prefix().record_turn(now_millis(), 299_000);
     runner
         .plan_payload_folds(session, &events, "test")
         .await
@@ -773,9 +851,7 @@ async fn test_compacted_events_not_folded() {
         1_000_000,
         8_000,
     );
-    runner
-        .cached_prefix()
-        .record_turn(super::now_millis(), 119_000);
+    runner.cached_prefix().record_turn(now_millis(), 119_000);
     let selected = runner
         .prepare_turn_events(session, &snapshot, "test")
         .await

@@ -8,10 +8,8 @@ use houyicoder_context::{ContextSnapshot, SessionEvent, SessionId, SessionLogEnt
 use houyicoder_protocol::block_ref::block_addresses;
 
 use super::Runner;
-use super::cache_break::now_millis;
 use crate::agent::RunError;
 use crate::agent::apply_manifest;
-use crate::agent::context::cache_liveness::CACHE_TTL_MS;
 use crate::agent::context::fold::{
     FOLD_PROTECTED_TURNS, FOLD_SUPERSEDED_TURNS, PayloadKind, folded_args, folded_result,
 };
@@ -182,17 +180,18 @@ impl Runner {
         payloads
     }
 
-    /// Whether to commit this batch: an unconditional window (a collapse, a
-    /// replaced transcript, an idle gap past the cache lifetime) takes what
-    /// is left, while a live cache pays for the rewrite only when the
-    /// unfolded leftovers are worth more than the floor.
+    /// Whether to commit this batch: an unconditional window (a reported
+    /// cache collapse or a replaced transcript) takes what is left, while a
+    /// live cache pays for the rewrite only when the unfolded leftovers are
+    /// worth more than the floor. Local idle time opens no window: a server
+    /// cache can stay warm for hours, and the provider's next report says
+    /// whether the prefix is still live.
     fn fold_batch_due(&self, payloads: &[FoldPayload]) -> bool {
-        let window_open = self.cached_prefix.take_fold_pending()
-            || !self.cached_prefix.cache_live()
-            || now_millis().saturating_sub(self.cached_prefix.last_completion_ts()) >= CACHE_TTL_MS;
         if payloads.is_empty() {
             return false;
         }
+        let window_open =
+            self.cached_prefix.take_fold_pending() || !self.cached_prefix.cache_live();
         if window_open {
             return true;
         }
