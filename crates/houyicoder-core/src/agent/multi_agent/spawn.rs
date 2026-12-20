@@ -284,6 +284,19 @@ pub enum SpawnError {
     },
 }
 
+/// Configure a child runner for its first turn. Every child runs at the
+/// lowest effort tier so a fan-out does not multiply reasoning spend. A
+/// resumed child restores its cache state from its session log so its first
+/// assembly keeps the prefix, folds, and held blocks the log already carries;
+/// otherwise the blank runner treats the warm prefix as dead, demoting held
+/// blocks and folding inline payloads.
+fn configure_child_runner(runner: &Runner, resume: Option<SessionId>, child_sid: SessionId) {
+    runner.set_effort(resolve_child_effort());
+    if resume.is_some() {
+        runner.seed_session_from_log(child_sid);
+    }
+}
+
 /// Spawn a child agent: create a fresh session, build the child Runner
 /// sharing the parent SessionStore, record the durable SubagentSpawn
 /// boundary in the parent log, and return a handle. The child shares the
@@ -394,7 +407,7 @@ pub async fn spawn_child(req: SpawnRequest) -> Result<ChildHandle, SpawnError> {
     // not multiply reasoning-token spend. Sticky on the runner so every
     // child request carries it; the active pick outranks any catalog level
     // the child model might default to.
-    runner.set_effort(resolve_child_effort());
+    configure_child_runner(&runner, req.resume, child_sid);
 
     // The child's own log opens with the delegation it came from: the parent
     // the boundary names, written first so a failure here leaves no spawn in

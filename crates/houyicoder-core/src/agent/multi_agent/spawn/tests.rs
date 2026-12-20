@@ -30,14 +30,18 @@ use crate::agent::multi_agent::bus_types::{
 use crate::agent::multi_agent::registry::IsolationMode;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{
-    Hook, HookContext, HookError, HookEvent, HookRegistry, HookSource, HookVerdict, SummarizeError,
-    Summarizer, SummaryOutcome, ToolRegistry,
+    Hook, HookContext, HookError, HookEvent, HookRegistry, HookSource, HookVerdict, StubTool,
+    SummarizeError, Summarizer, SummaryOutcome, ToolRegistry,
 };
 use crate::provider::test_support::FakeProvider;
 use houyicoder_async::bus::MessageBus;
+use houyicoder_protocol::block_ref::block_addresses;
 use houyicoder_protocol::frontend::completion::CompletionStatus;
 use houyicoder_protocol::llm::EffortLevel;
-use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_protocol::llm::{
+    CompletionRequest, CompletionResponse, InputItem, LlmEvent, ModelCapabilities, OutputItem,
+    ProviderError, Usage, UsageProvenance,
+};
 
 fn req_at_depth(
     parent_sid: SessionId,
@@ -899,6 +903,183 @@ async fn seed_turns(store: &SessionStore, session: SessionId) {
             .await
             .expect("seed turn");
     }
+}
+
+/// Provider double that records every request the child runner sends.
+struct RecordingProvider {
+    inner: FakeProvider,
+    requests: Mutex<Vec<CompletionRequest>>,
+}
+
+impl RecordingProvider {
+    fn new(responses: Vec<CompletionResponse>) -> Self {
+        Self {
+            inner: FakeProvider::new(responses),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn requests(&self) -> Vec<CompletionRequest> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+impl ModelProvider for RecordingProvider {
+    fn complete(
+        &self,
+        req: CompletionRequest,
+    ) -> PFut<'_, Result<CompletionResponse, ProviderError>> {
+        self.requests.lock().expect("requests").push(req.clone());
+        self.inner.complete(req)
+    }
+
+    fn stream(
+        &self,
+        req: CompletionRequest,
+    ) -> houyicoder_async::PStream<'_, Result<LlmEvent, ProviderError>> {
+        self.requests.lock().expect("requests").push(req.clone());
+        self.inner.stream(req)
+    }
+
+    fn capabilities(&self) -> ModelCapabilities {
+        self.inner.capabilities()
+    }
+}
+
+fn cache_reporting_usage() -> Usage {
+    Usage {
+        input_tokens: 20_000,
+        output_tokens: 10,
+        total_tokens: 20_010,
+        non_cached_input_tokens: 5_000,
+        cache_read_input_tokens: 15_000,
+        provenance: UsageProvenance {
+            input_reported: true,
+            cache_read_reported: true,
+            cache_write_reported: false,
+        },
+        ..Usage::default()
+    }
+}
+
+fn cache_reporting_response(output: Vec<OutputItem>) -> CompletionResponse {
+    CompletionResponse {
+        output,
+        usage: cache_reporting_usage(),
+        model: "parent-model".to_string(),
+        finish_reason: None,
+    }
+}
+
+/// A resumed child runner restores the cache state its session log carries:
+/// the first request keeps the previous prefix byte for byte, writes no
+/// payload folds, and does not demote held blocks to eviction.
+#[tokio::test]
+async fn test_resume_seeds_cache_state() {
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let mut responses = vec![cache_reporting_response(vec![
+        OutputItem::ToolCall {
+            id: "cas-call".into(),
+            name: "echo".into(),
+            input: serde_json::json!({"blob": "x".repeat(40_000)}),
+        },
+        OutputItem::ToolCall {
+            id: "inline-call".into(),
+            name: "echo".into(),
+            input: serde_json::json!({"line": "y".repeat(2_048)}),
+        },
+    ])];
+    for round in 0..20 {
+        responses.push(cache_reporting_response(vec![OutputItem::ToolCall {
+            id: format!("age-{round}"),
+            name: "echo".into(),
+            input: serde_json::json!({"step": round}),
+        }]));
+    }
+    responses.push(cache_reporting_response(vec![OutputItem::Text {
+        text: "done".into(),
+    }]));
+    let recording = Arc::new(RecordingProvider::new(responses));
+    let provider: Arc<dyn ModelProvider> = recording.clone();
+    let parent = SessionId::new();
+    let mut req = req_at_depth(parent, store.clone(), provider.clone(), 0);
+    req.config.max_turns = 30;
+    req.tools.register(Arc::new(StubTool::new("echo")));
+    let handle = spawn_child(req).await.expect("spawn");
+    let child = handle.session;
+    handle
+        .runner
+        .run(child, "first prompt".to_string())
+        .await
+        .expect("first child run");
+
+    let before = recording.requests();
+    assert_eq!(before.len(), 22, "the first run made every scripted call");
+    let first_log = store.trajectory_tail(child);
+    let has_cas_block = first_log.iter().any(|entry| match &entry.event {
+        SessionEvent::ToolResult { output, .. } => !block_addresses(output).is_empty(),
+        _ => false,
+    });
+    assert!(has_cas_block, "the first run externalized a large result");
+    assert!(
+        first_log.iter().any(|entry| matches!(
+            &entry.event,
+            SessionEvent::ToolResult { call_id, .. } if call_id == "inline-call"
+        )),
+        "the first run kept an inline result for the age test"
+    );
+    let held_materialize = first_log.iter().any(|entry| match &entry.event {
+        SessionEvent::CacheDecisions { decisions, .. } => decisions
+            .iter()
+            .any(|decision| decision.decision == "materialize"),
+        _ => false,
+    });
+    assert!(held_materialize, "the first run held a materialized block");
+
+    let mut resume = req_at_depth(parent, store.clone(), provider, 0);
+    resume.tools.register(Arc::new(StubTool::new("echo")));
+    resume.resume = Some(child);
+    let resumed = spawn_child(resume).await.expect("resume");
+    resumed
+        .runner
+        .run(child, "second prompt".to_string())
+        .await
+        .expect("resumed child run");
+
+    let after = recording.requests();
+    assert_eq!(after.len(), before.len() + 1, "the resume made one call");
+    let last_before = &before[before.len() - 1].input;
+    let first_after = &after[after.len() - 1].input;
+    assert!(
+        first_after.len() >= last_before.len(),
+        "the resumed request carries the previous history"
+    );
+    assert_eq!(
+        &first_after[..last_before.len()],
+        &last_before[..],
+        "the resumed request keeps every previous item byte for byte"
+    );
+    assert!(
+        matches!(first_after.last(), Some(InputItem::User { content }) if content == "second prompt"),
+        "the resumed prompt arrives after the preserved prefix"
+    );
+
+    let final_log = store.trajectory_tail(child);
+    assert!(
+        final_log
+            .iter()
+            .all(|entry| !matches!(entry.event, SessionEvent::PayloadFolds { .. })),
+        "the resumed run writes no payload folds"
+    );
+    assert!(
+        final_log.iter().all(|entry| match &entry.event {
+            SessionEvent::CacheDecisions { decisions, .. } => decisions
+                .iter()
+                .all(|decision| decision.decision != "evict"),
+            _ => true,
+        }),
+        "the resumed runner does not demote held blocks to evict"
+    );
 }
 
 /// A child compresses its own log with the summarizer its parent was built
