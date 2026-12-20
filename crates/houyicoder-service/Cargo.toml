@@ -41,6 +41,10 @@ path = "tests/ttft_ab.rs"
 name = "ttft_cas"
 path = "tests/ttft_cas.rs"
 
+[[test]]
+name = "idle_compaction"
+path = "tests/idle_compaction.rs"
+
 [lib]
 path = "src/lib.rs"
 

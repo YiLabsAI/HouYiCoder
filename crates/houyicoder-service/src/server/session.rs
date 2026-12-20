@@ -81,6 +81,7 @@ impl Server {
             // Attached by serve_session from the host, which is where the
             // process-scoped registry lives for a detached session.
             background_tasks: None,
+            idle_compaction: None,
             close: OnClose::Abandon,
         }
     }

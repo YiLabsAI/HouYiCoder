@@ -37,6 +37,7 @@ impl Server {
         if let Some(reg) = self.runner.skill_registry() {
             reg.set_session_disabled(disabled_skills);
         }
+        self.wait_for_idle_compaction(io).await?;
         let runner = Arc::clone(&self.runner);
         let run_fut = runner.run_notification_turn(self.session);
         let mut result = self
@@ -59,7 +60,9 @@ impl Server {
                     }
                     _ => {
                         let payload = ResponsePayload::RunOk(map_run_result(&run));
-                        return self.send_response(io, req_id, payload).await;
+                        let sent = self.send_response(io, req_id, payload).await;
+                        self.start_idle_compaction();
+                        return sent;
                     }
                 },
                 Err(e) => {

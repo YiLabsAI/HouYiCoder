@@ -42,7 +42,6 @@ use houyicoder_protocol::llm::ProviderError;
 use houyicoder_protocol::llm::ToolDef;
 use std::sync::RwLock;
 use std::sync::atomic::AtomicU32;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -397,10 +396,9 @@ impl Runner {
     /// when progress was made (at least one Summarized event); false means
     /// the manifest is all-Verbatim and the caller must fail-closed.
     pub async fn compress(&self, session: SessionId) -> Result<bool, RunError> {
-        // Compaction rewrites the prefix, so the next provider response will
-        // likely show a cache-read drop. Cleared in append_turn_usage.
-        self.cache_compact_flag.store(true, Ordering::Relaxed);
-        let outcome = self.run_compaction(session, CompactTrigger::Auto).await?;
+        let outcome = self
+            .run_compaction(session, CompactTrigger::Auto, None)
+            .await?;
         Ok(outcome.made_progress)
     }
 

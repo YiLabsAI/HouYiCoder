@@ -486,7 +486,8 @@ impl Runner {
     /// build_for_turn — compaction does not reduce the in-flight context
     /// immediately, only the next turn's window.
     pub async fn compact(&self, session: SessionId) -> Result<CompactionOutcome, RunError> {
-        self.run_compaction(session, CompactTrigger::Manual).await
+        self.run_compaction(session, CompactTrigger::Manual, None)
+            .await
     }
 
     /// Append a logical turn boundary. The durable companion to the in-memory

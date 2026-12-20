@@ -19,12 +19,14 @@ use recording::record_compaction;
 pub use summarization::LlmSummarizer;
 
 use std::collections::HashSet;
+use std::future::pending;
 use std::pin::pin;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use tokio::select;
 use tokio::time::interval;
+use tokio_util::sync::CancellationToken;
 
 use crate::agent::backbone::{derive_backbone, merge_summary};
 use crate::agent::hook::{
@@ -263,61 +265,98 @@ impl Runner {
         Ok(())
     }
 
+    /// Whether an idle compaction is worth running between turns. The runner
+    /// holds one active session, so the argument names the session the server
+    /// is scheduling and the decision reads the runner's latest provider
+    /// measurement.
+    pub fn idle_compaction_due(&self, _session: SessionId) -> bool {
+        let Some(measured) = self.measured_occupancy_tokens() else {
+            return false;
+        };
+        let tokens = u32::try_from(measured).unwrap_or(u32::MAX);
+        let window = self.snapshot_inference().context_window;
+        let overhead = self.static_overhead_tokens();
+        let horizon = u32::try_from(economy::ECONOMY_HORIZON_CAP).unwrap_or(u32::MAX);
+        self.compaction_due_between_turns(tokens, window, horizon, overhead)
+    }
+
+    /// Compact a session between turns while holding the driving slot. Returns
+    /// an error with Busy when another driver holds the slot. A cancelled pass
+    /// returns Ok with made_progress false before any boundary is recorded,
+    /// leaving the pre-compaction log view intact for the next turn or a
+    /// reset.
+    pub async fn run_idle_compaction(
+        &self,
+        session: SessionId,
+        cancel: CancellationToken,
+    ) -> Result<CompactionOutcome, RunError> {
+        let Some(_drive) = self.begin_drive() else {
+            return Err(RunError::Busy);
+        };
+        let _cancel_slot = CancelSlotGuard::install(self, &cancel);
+        self.run_compaction(session, CompactTrigger::Auto, Some(&cancel))
+            .await
+    }
+
     /// Compact a session through the shared manual and automatic pipeline.
     pub(crate) async fn run_compaction(
         &self,
         session: SessionId,
         trigger: CompactTrigger,
+        cancel: Option<&CancellationToken>,
     ) -> Result<CompactionOutcome, RunError> {
         let current = self.store.current_view(session).await?;
         let previous_manifest = current.manifest;
         let events = current.events;
-        // Prefer the last provider measurement: it is what the provider
+        // Prefer the last provider measurement, which is what the provider
         // actually billed and what the gauge showed. Without one, measure the
         // full request the tokenizer counts, system prompt, tools, memory, and
         // the selected transcript included.
         let pre_compact_tokens = self
             .measured_occupancy_tokens()
             .unwrap_or_else(|| self.full_context_tokens(&events, previous_manifest.as_ref()));
+        let cancelled =
+            || cancelled_compaction_outcome(previous_manifest.as_ref(), pre_compact_tokens);
+        if is_cancelled(cancel) {
+            return Ok(cancelled());
+        }
         if trigger == CompactTrigger::Manual
             && let Some(prev) = previous_manifest.as_ref()
             && !has_compaction_work(&events, prev)
         {
-            return Ok(CompactionOutcome {
-                made_progress: false,
-                folded_count: 0,
-                manifest_id: prev.id,
-                pre_compact_tokens,
-                post_compact_tokens: pre_compact_tokens,
-                recall_rate: None,
-                conflict_rate: None,
-            });
+            return Ok(no_progress_compaction_outcome(prev.id, pre_compact_tokens));
         }
 
         let compaction_started = Instant::now();
         let _compacting = self.announce_compacting(pre_compact_tokens);
-        let ManifestBuild {
+        let Some(ManifestBuild {
             mut manifest,
             summary_spend,
-        } = self
+        }) = self
             .build_compaction_manifest(
                 session,
                 &events,
                 previous_manifest.as_ref(),
                 trigger,
                 pre_compact_tokens,
+                cancel,
             )
-            .await;
+            .await
+        else {
+            return Ok(cancelled());
+        };
+        if !self.before_compact_unless_cancelled(session, cancel).await {
+            return Ok(cancelled());
+        }
         let folded_count = folded_event_count(&manifest);
         let recall_rate = self.take_recall_rate(folded_count);
         let conflict_rate = self.merge_backbone_summary(&events, &mut manifest);
-        self.memory.before_compact(session).await;
 
         let summary = manifest.summary.clone().unwrap_or_default();
         let manifest_id = manifest.id;
         // Measured before the boundary is written so the event can carry both
-        // counts: the full request depends only on the events and the manifest,
-        // not on the store writes.
+        // counts. The full request depends only on the events and the
+        // manifest, not on the store writes.
         let post_compact_tokens = self.full_context_tokens(&events, Some(&manifest));
         let result = self
             .record_compaction_boundary(
@@ -329,6 +368,11 @@ impl Runner {
                 elapsed_ms(compaction_started),
             )
             .await?;
+        // A completed fold rewrites the prefix, so the next provider response
+        // may report a cache-read drop. The turn usage path clears this flag.
+        if result.made_progress {
+            self.cache_compact_flag.store(true, Ordering::Relaxed);
+        }
         self.record_compaction_spend(session, summary_spend.as_ref())
             .await?;
         self.set_compaction_suppression(CompactionSuppression::None);
@@ -339,7 +383,7 @@ impl Runner {
             ol.clear_last_turn_delta();
         }
         // The rebuilt transcript invalidates the prior cache baseline. The
-        // frozen memory index and active rules stay in place: compaction must
+        // frozen memory index and active rules stay in place. Compaction must
         // not rewrite the session-stable part of the system prompt.
         self.cached_prefix.invalidate();
 
@@ -381,6 +425,17 @@ impl Runner {
         })
     }
 
+    async fn before_compact_unless_cancelled(
+        &self,
+        session: SessionId,
+        cancel: Option<&CancellationToken>,
+    ) -> bool {
+        select! {
+            _ = self.memory.before_compact(session) => !is_cancelled(cancel),
+            _ = wait_for_cancel(cancel) => false,
+        }
+    }
+
     /// Fire PreCompact hooks, try the shared-prefix summary, and build the
     /// manifest while keeping the compaction heartbeat alive.
     async fn build_compaction_manifest(
@@ -390,11 +445,21 @@ impl Runner {
         manifest: Option<&CheckpointManifest>,
         trigger: CompactTrigger,
         pre_compact_tokens: u64,
-    ) -> ManifestBuild {
+        cancel: Option<&CancellationToken>,
+    ) -> Option<ManifestBuild> {
         // Hooks may steer summarization but cannot block overflow recovery.
-        let custom_instructions = self
-            .fire_pre_compact(session, trigger, events.len(), pre_compact_tokens as usize)
-            .await;
+        let custom_instructions = select! {
+            instructions = self.fire_pre_compact(
+                session,
+                trigger,
+                events.len(),
+                pre_compact_tokens as usize,
+            ) => instructions,
+            _ = wait_for_cancel(cancel) => return None,
+        };
+        if is_cancelled(cancel) {
+            return None;
+        }
         let policy = CompressPolicy::default();
         let build = async {
             let fold = plan_fold(events, manifest, &policy);
@@ -419,8 +484,9 @@ impl Runner {
         beat.tick().await;
         loop {
             select! {
-                out = &mut build => return out,
+                out = &mut build => return Some(out),
                 _ = beat.tick() => self.heartbeat(LivenessPhase::Compacting),
+                _ = wait_for_cancel(cancel) => return None,
             }
         }
     }
@@ -471,6 +537,58 @@ impl Runner {
         let occupancy = usage.occupancy()?;
         (occupancy.source == OccupancySource::Measured).then_some(u64::from(occupancy.tokens))
     }
+}
+
+struct CancelSlotGuard<'a> {
+    runner: &'a Runner,
+}
+
+impl<'a> CancelSlotGuard<'a> {
+    fn install(runner: &'a Runner, token: &CancellationToken) -> Self {
+        *runner.cancel.lock().expect("cancel mutex") = Some(token.clone());
+        Self { runner }
+    }
+}
+
+impl Drop for CancelSlotGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.runner.cancel.lock() {
+            *slot = None;
+        }
+    }
+}
+
+fn is_cancelled(cancel: Option<&CancellationToken>) -> bool {
+    cancel.is_some_and(CancellationToken::is_cancelled)
+}
+
+async fn wait_for_cancel(cancel: Option<&CancellationToken>) {
+    match cancel {
+        Some(token) => token.cancelled().await,
+        None => pending::<()>().await,
+    }
+}
+
+fn no_progress_compaction_outcome(manifest_id: CheckpointId, tokens: u64) -> CompactionOutcome {
+    CompactionOutcome {
+        made_progress: false,
+        folded_count: 0,
+        manifest_id,
+        pre_compact_tokens: tokens,
+        post_compact_tokens: tokens,
+        recall_rate: None,
+        conflict_rate: None,
+    }
+}
+
+fn cancelled_compaction_outcome(
+    manifest: Option<&CheckpointManifest>,
+    pre_compact_tokens: u64,
+) -> CompactionOutcome {
+    no_progress_compaction_outcome(
+        manifest.map(|m| m.id).unwrap_or_default(),
+        pre_compact_tokens,
+    )
 }
 
 fn has_compaction_work(events: &[SessionLogEntry], prev: &CheckpointManifest) -> bool {

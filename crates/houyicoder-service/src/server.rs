@@ -33,7 +33,7 @@ use houyicoder_provider::ProviderFacts;
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::Runner;
 use houyicoder_core::snapshot::file_transaction::FileTransaction;
-use houyicoder_protocol::envelope::{ClientFrame, EventSeq, RequestId, ResponsePayload};
+use houyicoder_protocol::envelope::{EventSeq, RequestId, ResponsePayload};
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::handshake::{Hello, Negotiated, negotiate};
@@ -57,7 +57,6 @@ use houyicoder_core::agent::{
     ApprovalDecision as EngineApprovalDecision, ApprovalRequest as EngineApprovalRequest, RunError,
     RunOutcome, RunResult,
 };
-use houyicoder_protocol::acp_wire::AcpNotification;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -109,6 +108,12 @@ mod turn_loop;
 /// The notification-consumption turn an idle client asked for.
 mod notification_turn;
 
+/// Warm-prefix compaction scheduled between turns.
+mod idle_compaction;
+
+/// Between-run connection loop for one served session.
+mod connection;
+
 /// Outbound frame emission: push durable events, send typed responses/events
 /// on the seq stream.
 mod outbound_frames;
@@ -117,7 +122,7 @@ mod outbound_frames;
 /// drives, plus the monotonic event seq counter. serve runs the handshake
 /// then the request loop until the client disconnects or a fatal frame error
 /// surfaces.
-enum ServeWake {
+pub(super) enum ServeWake {
     Frame(Result<Option<String>, ProtocolError>),
     Event,
     Recap,
@@ -154,6 +159,9 @@ pub struct Server {
     pub(super) mcp: Option<Arc<McpConnections>>,
     /// The session's language servers, for the /lsp handler.
     pub(super) lsp: Option<Arc<LspConnections>>,
+    /// The background compaction started after the preceding turn, when one
+    /// is still owned by this connection.
+    idle_compaction: Option<idle_compaction::IdleCompactionHandle>,
     close: OnClose,
 }
 
@@ -206,6 +214,7 @@ impl Server {
             mcp: None,
             lsp: None,
             background_tasks: None,
+            idle_compaction: None,
             close: OnClose::Abandon,
         }
     }
@@ -351,129 +360,6 @@ impl Server {
             .await
     }
 
-    /// Run the connection: handshake, then receive request frames until the
-    /// client closes. Each request is dispatched; events the run produces are
-    /// pushed on the seq stream and the run outcome returns as a response on
-    /// the req_id axis. Returns Ok for a clean close, Err for a carrier-level
-    /// failure the host surfaces. Owns the I/O so the host can spawn the whole
-    /// loop onto a runtime.
-    pub async fn serve(mut self, mut io: FrameCarrier) -> Result<(), ProtocolError> {
-        let _negotiated = self.handshake(&mut io).await?;
-        self.recap_client = self.recap.clone().map(RecapAttachment::attach);
-        let trust = self.ensure_trust(&mut io).await?;
-        self.runner.set_trust(trust);
-        self.replay_events(&mut io).await?;
-        // A resume attaches to a session whose queue may already hold
-        // endings produced while no client was reading. Replay carries the
-        // frames that existed then, but the level is a live number, so
-        // report it now: without this the attaching client starts at zero
-        // and no later event corrects it.
-        self.emit_queued_notification_count();
-        session::resume_pending(&mut self, &mut io).await?;
-        // Subscribe before re-emitting: a child asking while the user answers
-        // an earlier card publishes on the same topic.
-        drop(self.child_perm_rx.acquire(self.bus.as_ref()));
-        self.reemit_pending_child_permissions(&mut io).await;
-        loop {
-            let wake = self.next_serve_wake(&mut io).await;
-            let frame = match wake {
-                ServeWake::Event => {
-                    self.flush_events(&mut io).await?;
-                    continue;
-                }
-                ServeWake::Recap => {
-                    self.start_recap();
-                    continue;
-                }
-                ServeWake::Permission(msg) => {
-                    if let Err(e) = child_permission::handle(&mut self, &mut io, msg).await {
-                        tracing::warn!("between-run child permission ask failed: {e}");
-                    }
-                    continue;
-                }
-                ServeWake::Frame(Ok(Some(frame))) => frame,
-                ServeWake::Frame(Ok(None)) => return Ok(()),
-                ServeWake::Frame(Err(e)) => return Err(e),
-            };
-            // A session/* notification between runs: session/inject enqueues
-            // a message for the next run's mid-turn drain (a submit that
-            // landed as the prior run ended — the race the run-boundary queue
-            // catches); session/queue_remove drops a queued message (overlay
-            // delete, or popping the head to start a follow-up run).
-            // session/cancel is a real no-op here: there is no active run, and
-            // routing it to abort() would set the durable aborted flag (which
-            // survives across the Interruption boundary) and silently short-
-            // circuit the next resume — dropping a later approval with no
-            // signal. So cancel is dropped between runs; inject/queue_remove
-            // still go through handle_session_notification. A request frame
-            // also parses as a notification (the id is ignored), so dispatch
-            // by method name + fall through to ClientFrame for anything else
-            // — otherwise a message/send would be swallowed.
-            if let Ok(notif) = serde_json::from_str::<AcpNotification>(&frame) {
-                match notif.method.as_str() {
-                    "session/cancel" => continue,
-                    "session/inject" | "session/queue_remove" | "session/focus" => {
-                        self.handle_session_notification(&notif);
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
-            let client_frame: ClientFrame = match serde_json::from_str(&frame) {
-                Ok(cf) => cf,
-                Err(e) => {
-                    log_bad_frame(&frame, &e);
-                    self.send_protocol_error(
-                        &mut io,
-                        ProtocolError::new(ErrorCategory::InvalidFrame, e.to_string(), false),
-                    )
-                    .await?;
-                    continue;
-                }
-            };
-            let req = match client_frame {
-                ClientFrame::Request(req) => req,
-                // A bare reverse-response outside a run is unexpected: the
-                // serve loop only reads between runs; mid-run responses are
-                // consumed by handle_message_send. Fail closed rather than
-                // dropping the frame silently.
-                ClientFrame::Response(resp) => {
-                    self.send_protocol_error(
-                        &mut io,
-                        ProtocolError::new(
-                            ErrorCategory::InvalidFrame,
-                            format!("unexpected reverse response for req_id {}", resp.req_id.0),
-                            false,
-                        ),
-                    )
-                    .await?;
-                    continue;
-                }
-                // non_exhaustive guard: a future client-frame shape the server
-                // does not know yet. Fail closed.
-                _ => {
-                    self.send_protocol_error(
-                        &mut io,
-                        ProtocolError::new(
-                            ErrorCategory::InvalidFrame,
-                            "unknown client frame shape",
-                            false,
-                        ),
-                    )
-                    .await?;
-                    continue;
-                }
-            };
-            if let Err(e) = self.dispatch(&mut io, req).await {
-                // A carrier-level failure (client gone) is fatal to the loop;
-                // a per-request protocol error is sent inside dispatch and we
-                // continue. Best-effort surface then return.
-                self.send_protocol_error(&mut io, e.clone()).await.ok();
-                return Err(e);
-            }
-        }
-    }
-
     /// One step of the between-run select: frames, events, recap, and
     /// permission asks all compete. The permission receiver is shared across
     /// the whole serve loop so a background child's ask between runs reaches
@@ -586,6 +472,7 @@ impl Server {
         req_id: RequestId,
         content: Vec<ContentBlock>,
     ) -> Result<(), ProtocolError> {
+        self.wait_for_idle_compaction(io).await?;
         let _turn = self.recap.as_ref().map(|recap| recap.turn_scope());
         self.drive_turn(io, req_id, content).await
     }
@@ -614,7 +501,9 @@ impl Server {
                     }
                     _ => {
                         let payload = ResponsePayload::RunOk(map_run_result(&run));
-                        return self.send_response(io, req_id, payload).await;
+                        let sent = self.send_response(io, req_id, payload).await;
+                        self.start_idle_compaction();
+                        return sent;
                     }
                 },
                 Err(e) => {

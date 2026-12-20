@@ -231,7 +231,7 @@ impl Runner {
     /// Whether this request should compact before it is sent.
     ///
     /// A view past the force threshold compacts at any step of a turn. The
-    /// economy band compacts only when the caller allows it: at the turn's
+    /// economy band compacts only when the caller allows it, at the turn's
     /// first step, or while the provider's cache is dead. A lossy compaction
     /// in the middle of a turn's tool loop would drop the context the model
     /// is working from, so it waits for a natural boundary.
@@ -266,6 +266,24 @@ impl Runner {
             estimate.summarizer_input_tokens = estimate.old_tokens;
         }
         economy_decision(estimate, &self.cost_model.cost()).compact
+    }
+
+    /// Whether a compaction is due at a between-turns boundary, where the
+    /// economy band is allowed alongside the force threshold.
+    pub(crate) fn compaction_due_between_turns(
+        &self,
+        conservative_input_tokens: u32,
+        window: u32,
+        remaining_turns: u32,
+        static_overhead_tokens: u32,
+    ) -> bool {
+        self.compaction_due(
+            conservative_input_tokens,
+            window,
+            remaining_turns,
+            static_overhead_tokens,
+            true,
+        )
     }
 }
 

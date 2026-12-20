@@ -174,6 +174,7 @@ impl Server {
         io: &mut FrameCarrier,
         req_id: RequestId,
     ) -> Result<(), ProtocolError> {
+        Box::pin(self.wait_for_idle_compaction(io)).await?;
         match self.runner.compact(self.session).await {
             Ok(outcome) => {
                 let reply = map_compact_reply(&outcome);

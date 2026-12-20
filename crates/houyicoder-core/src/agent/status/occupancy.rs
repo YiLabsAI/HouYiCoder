@@ -129,7 +129,7 @@ impl Runner {
 
     /// The static context cost outside the conversation: system prompt,
     /// tools, memory, skills, and configured instructions.
-    fn static_overhead_tokens(&self) -> u32 {
+    pub(crate) fn static_overhead_tokens(&self) -> u32 {
         let parts = self.assembly_parts();
         self.context_builder
             .measure(&[], None, None, &parts.input())

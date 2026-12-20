@@ -476,6 +476,7 @@ impl Server {
         effort_toggled: bool,
         speed: Option<SpeedMode>,
     ) -> Result<(), ProtocolError> {
+        self.cancel_idle_compaction().await;
         let result = self
             .apply_model_selection(ModelSelection {
                 model,
@@ -544,6 +545,7 @@ impl Server {
                 )
                 .await;
         }
+        self.cancel_idle_compaction().await;
         self.runner.before_clear(self.session).await;
         self.runner.reset_usage();
         self.runner.reset_measurement();
@@ -593,6 +595,7 @@ impl Server {
                 effort_toggled,
                 speed,
             } => {
+                self.cancel_idle_compaction().await;
                 let result = self
                     .apply_model_selection(ModelSelection {
                         model,

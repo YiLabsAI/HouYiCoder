@@ -3,9 +3,11 @@
 use std::any::Any;
 use std::env::temp_dir;
 use std::fs::{create_dir_all, remove_dir_all, write};
+use std::future::pending;
 use std::path::PathBuf;
 use std::process::id;
 use std::sync::Arc;
+use std::time::Duration;
 
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::tool::Tool;
@@ -18,8 +20,12 @@ use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_protocol::frontend::status::OccupancySource;
 use houyicoder_protocol::llm::ToolDef;
 use houyicoder_session::SessionStore;
+use tokio::sync::Notify;
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 
 use crate::agent::MemoryRuntime;
+use crate::agent::RunError;
 use crate::agent::Runner;
 use crate::agent::compaction::manifest::{
     CompressPolicy, SummarizeError, Summarizer, SummaryOutcome, build_manifest,
@@ -102,6 +108,10 @@ async fn store_with_events(events: &[SessionLogEntry]) -> Arc<SessionStore> {
 }
 
 fn production_runner(store: Arc<SessionStore>) -> Runner {
+    runner_with_summarizer(store, Arc::new(FixedSummary))
+}
+
+fn runner_with_summarizer(store: Arc<SessionStore>, summarizer: Arc<dyn Summarizer>) -> Runner {
     let tools = ToolRegistry::new().with_source(Arc::new(OneToolSource));
     Runner::new(
         store,
@@ -112,7 +122,56 @@ fn production_runner(store: Arc<SessionStore>) -> Runner {
             ..RunnerConfig::default()
         },
     )
-    .with_summarizer(Arc::new(FixedSummary))
+    .with_summarizer(summarizer)
+}
+
+struct PendingSummary {
+    started: Arc<Notify>,
+}
+
+impl Summarizer for PendingSummary {
+    fn summarize<'a>(
+        &'a self,
+        _events: &'a [SessionLogEntry],
+        _custom_instructions: Option<&'a str>,
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
+        Box::pin(async move {
+            self.started.notify_one();
+            pending::<()>().await;
+            Ok(SummaryOutcome {
+                text: "never finishes".to_string(),
+                spend: None,
+            })
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct CancellingSummary {
+    cancel: CancellationToken,
+}
+
+impl Summarizer for CancellingSummary {
+    fn summarize<'a>(
+        &'a self,
+        _events: &'a [SessionLogEntry],
+        _custom_instructions: Option<&'a str>,
+    ) -> PFut<'a, Result<SummaryOutcome, SummarizeError>> {
+        self.cancel.cancel();
+        Box::pin(async {
+            Ok(SummaryOutcome {
+                text: "cancelled before boundary".to_string(),
+                spend: None,
+            })
+        })
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 /// Tokens of the full request the tokenizer counts, matching the compaction
@@ -263,6 +322,185 @@ async fn prompt_fixture() -> PromptFixture {
 
 /// A locally estimated occupancy is not a provider measurement, so the pre
 /// figure falls back to the full assembled request.
+#[tokio::test]
+async fn test_idle_due_tracks_occupancy() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let runner = production_runner(store);
+    assert!(
+        !runner.idle_compaction_due(session),
+        "no measured occupancy is not due"
+    );
+    runner.set_occupancy(OccupancyState {
+        tokens: 10_000,
+        source: OccupancySource::Measured,
+    });
+    assert!(
+        !runner.idle_compaction_due(session),
+        "below the economy threshold is not due"
+    );
+    runner.set_occupancy(OccupancyState {
+        tokens: 130_000,
+        source: OccupancySource::Measured,
+    });
+    assert!(
+        runner.idle_compaction_due(session),
+        "above the economy threshold is due"
+    );
+}
+
+#[tokio::test]
+async fn test_idle_compaction_records_boundary() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let runner = production_runner(store.clone());
+    let outcome = runner
+        .run_idle_compaction(session, CancellationToken::new())
+        .await
+        .expect("idle compaction runs");
+    assert!(outcome.made_progress, "the idle pass folded older turns");
+    let again = runner.compact(session).await.expect("manual compact runs");
+    assert!(
+        !again.made_progress,
+        "a manual pass without new work reports no progress"
+    );
+    let boundaries = store
+        .replay(session)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }))
+        .count();
+    assert_eq!(boundaries, 1, "the idle pass wrote one boundary");
+}
+
+#[tokio::test]
+async fn test_idle_cancel_keeps_log() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let runner = production_runner(store.clone());
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let outcome = runner
+        .run_idle_compaction(session, cancel)
+        .await
+        .expect("a cancelled pass returns an outcome");
+    assert!(!outcome.made_progress);
+    let has_boundary = store
+        .replay(session)
+        .await
+        .unwrap()
+        .iter()
+        .any(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }));
+    assert!(!has_boundary, "a cancelled pass writes no boundary");
+}
+
+#[tokio::test]
+async fn test_idle_compaction_cancels_summary() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let started = Arc::new(Notify::new());
+    let runner = Arc::new(runner_with_summarizer(
+        store.clone(),
+        Arc::new(PendingSummary {
+            started: Arc::clone(&started),
+        }),
+    ));
+    let cancel = CancellationToken::new();
+    let token = cancel.clone();
+    let task_runner = Arc::clone(&runner);
+    let task = tokio::spawn(async move { task_runner.run_idle_compaction(session, token).await });
+    started.notified().await;
+    cancel.cancel();
+    let outcome = task.await.unwrap().expect("cancelled pass returns");
+    assert!(!outcome.made_progress);
+    let has_boundary = store
+        .replay(session)
+        .await
+        .unwrap()
+        .iter()
+        .any(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }));
+    assert!(!has_boundary, "cancelling the summary writes no boundary");
+}
+
+#[tokio::test]
+async fn test_idle_abort_cancels_slot() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let started = Arc::new(Notify::new());
+    let runner = Arc::new(runner_with_summarizer(
+        store.clone(),
+        Arc::new(PendingSummary {
+            started: Arc::clone(&started),
+        }),
+    ));
+    let task_runner = Arc::clone(&runner);
+    let task = tokio::spawn(async move {
+        task_runner
+            .run_idle_compaction(session, CancellationToken::new())
+            .await
+    });
+    started.notified().await;
+    runner.abort();
+    let outcome = timeout(Duration::from_secs(1), task)
+        .await
+        .expect("abort wakes the running idle compaction")
+        .unwrap()
+        .expect("cancelled pass returns");
+    assert!(!outcome.made_progress);
+    assert!(
+        runner.cancel.lock().unwrap().is_none(),
+        "the cancel slot clears after the pass exits"
+    );
+    let has_boundary = store
+        .replay(session)
+        .await
+        .unwrap()
+        .iter()
+        .any(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }));
+    assert!(!has_boundary, "aborting writes no boundary");
+}
+
+#[tokio::test]
+async fn test_idle_cancel_skips_boundary() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let cancel = CancellationToken::new();
+    let runner = runner_with_summarizer(
+        store.clone(),
+        Arc::new(CancellingSummary {
+            cancel: cancel.clone(),
+        }),
+    );
+    let outcome = runner
+        .run_idle_compaction(session, cancel)
+        .await
+        .expect("cancelled pass returns");
+    assert!(!outcome.made_progress);
+    let has_boundary = store
+        .replay(session)
+        .await
+        .unwrap()
+        .iter()
+        .any(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }));
+    assert!(
+        !has_boundary,
+        "a cancel seen before the boundary skips the write"
+    );
+}
+
+#[tokio::test]
+async fn test_idle_compaction_returns_busy() {
+    let (session, events) = six_turn_session();
+    let store = store_with_events(&events).await;
+    let runner = production_runner(store);
+    let _drive = runner.begin_drive().expect("the test holds the drive slot");
+    let result = runner
+        .run_idle_compaction(session, CancellationToken::new())
+        .await;
+    assert!(matches!(result, Err(RunError::Busy)));
+}
+
 #[tokio::test]
 async fn test_boundary_skips_estimated() {
     let (session, events) = six_turn_session();
