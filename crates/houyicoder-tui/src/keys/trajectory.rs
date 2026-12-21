@@ -1,11 +1,7 @@
 //! /trajectory pane key handlers: 3-level drill-down.
-//! Level 0: turn list — Up/Down select, PageUp/PageDown page the list and
-//! widen the window at either end, Enter expands, Esc closes.
-//! Level 1: turn detail — Up/Down select events, Enter shows detail, Esc back.
-//! Enter on a delegated agent row opens that child session's own level 1,
-//! and Esc there returns to the parent row.
-//! Level 2: event detail — Up/Down and PageUp/PageDown scroll the body, Esc
-//! back to level 1.
+//! Level 0: Up/Down select, Page/Left/Right page, Enter expands, Esc closes.
+//! Level 1: Up/Down select, Left/Right page, Tab filters, Enter and Esc step.
+//! Level 2: Up/Down and PageUp/PageDown scroll, Left/Right step records, Esc back.
 
 use crate::state::App;
 use crate::state::TrajectoryPaneState;
@@ -21,10 +17,19 @@ use crossterm::event::{KeyCode, KeyEvent};
 /// so the step does not change with the terminal.
 const DETAIL_PAGE_LINES: i16 = 10;
 
-/// How many rows a PageUp or PageDown moves the level-0 and level-1 lists: the
-/// same fixed ten-line step the sibling panes use, so a page key moves the list
-/// the same distance a scroll key moves a body.
+/// How many rows a PageUp or PageDown moves the level-0 and level-1 lists
+/// before a draw has measured the visible rows: the same fixed ten-line step
+/// the sibling panes use.
 const LIST_PAGE_ROWS: usize = 10;
+
+/// The list paging step: the rows the last draw showed, or the fixed fallback
+/// before any draw has measured them.
+fn list_page_rows(state: &TrajectoryPaneState) -> usize {
+    match state.visible_rows() {
+        0 => LIST_PAGE_ROWS,
+        rows => rows,
+    }
+}
 
 /// Record the turn the L0 cursor sits on, so a page that arrives under it can
 /// put the cursor back on the same turn instead of the same row index.
@@ -50,7 +55,7 @@ fn note_turn(state: &TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) {
 /// list has nothing behind it to read, so only the turn list pages.
 fn page_up(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
     let c = state.cursor();
-    let went_up = c.saturating_sub(LIST_PAGE_ROWS);
+    let went_up = c.saturating_sub(list_page_rows(state));
     state.set_cursor(went_up);
     if state.level() == 0
         && went_up == 0
@@ -67,7 +72,7 @@ fn page_up(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> 
 fn page_down(state: &mut TrajectoryPaneState, log: Option<&dyn TrajectoryLog>) -> bool {
     let c = state.cursor();
     let last = state.list_len().saturating_sub(1);
-    let went_down = c.saturating_add(LIST_PAGE_ROWS).min(last);
+    let went_down = c.saturating_add(list_page_rows(state)).min(last);
     state.set_cursor(went_down);
     if state.level() == 0
         && went_down == last
@@ -196,13 +201,18 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             note_selected_turn(app);
             true
         }
-        KeyCode::PageUp => {
+        KeyCode::PageUp | KeyCode::Left | KeyCode::PageDown | KeyCode::Right => {
+            let forward = matches!(k.code, KeyCode::PageDown | KeyCode::Right);
+            if matches!(k.code, KeyCode::Left | KeyCode::Right) && app.ui.trajectory.level() == 2 {
+                trajectory_pane::step_detail_record(app, forward);
+                return true;
+            }
             let log = app.sessions.persistence.trajectory_log.as_deref();
-            page_up(&mut app.ui.trajectory, log)
-        }
-        KeyCode::PageDown => {
-            let log = app.sessions.persistence.trajectory_log.as_deref();
-            page_down(&mut app.ui.trajectory, log)
+            if forward {
+                page_down(&mut app.ui.trajectory, log)
+            } else {
+                page_up(&mut app.ui.trajectory, log)
+            }
         }
         // At the turn list these are the ends of the history, not the ends of
         // the loaded window: the window slides, so its first and last rows are
@@ -223,14 +233,6 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         }
         KeyCode::BackTab if app.ui.trajectory.level() == 1 => {
             trajectory_pane::cycle_record_filter(app, false);
-            true
-        }
-        KeyCode::Left if app.ui.trajectory.level() == 1 => {
-            trajectory_pane::jump_detail_anomaly(app, false);
-            true
-        }
-        KeyCode::Right if app.ui.trajectory.level() == 1 => {
-            trajectory_pane::jump_detail_anomaly(app, true);
             true
         }
         KeyCode::Enter if app.ui.input.editor.is_empty() => {

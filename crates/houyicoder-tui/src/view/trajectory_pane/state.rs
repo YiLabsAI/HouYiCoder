@@ -112,6 +112,8 @@ pub struct TrajectoryPaneState {
     /// cursor grows past the last row on Down and the selection glyph
     /// vanishes, because no row matches the out-of-range index.
     list_len: Cell<usize>,
+    /// The list rows the last draw showed, used as the Left/Right paging step.
+    visible_rows: Cell<usize>,
     /// The L0-selected row index, frozen on drill so L1/L2 render the row the
     /// user picked rather than the first turn.
     turn_idx: Cell<usize>,
@@ -250,6 +252,17 @@ impl TrajectoryPaneState {
     /// Record the length the Up/Down handler clamps the cursor against.
     pub fn set_list_len(&self, len: usize) {
         self.list_len.set(len);
+    }
+
+    /// The list rows the last draw showed.
+    pub fn visible_rows(&self) -> usize {
+        self.visible_rows.get()
+    }
+
+    /// Record the list rows this draw showed, so Left and Right page by one
+    /// screen.
+    pub fn set_visible_rows(&self, rows: usize) {
+        self.visible_rows.set(rows);
     }
 
     /// The row index frozen at drill time, which L1 and L2 render.
@@ -486,6 +499,7 @@ impl TrajectoryPaneState {
         self.set_record_filter(RecordFilter::All);
         self.set_cursor(0);
         self.set_level(1);
+        self.set_visible_rows(0);
         self.reset_column_floors();
     }
 

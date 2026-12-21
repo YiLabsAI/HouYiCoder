@@ -26,7 +26,12 @@ fn selected_turn(label: &str) -> String {
 
 /// The key row under a record body at the active glyph grade.
 fn record_body_footer() -> String {
-    format!("{} scroll · Esc back", detect_glyph_set().up_down_label())
+    let glyphs = detect_glyph_set();
+    format!(
+        "{} scroll · {} prev/next · Esc back",
+        glyphs.up_down_label(),
+        glyphs.left_right_label()
+    )
 }
 
 /// After --resume <sid>, the /trajectory pane lists the seeded turn: the
@@ -1012,10 +1017,10 @@ fn test_trajectory_drills_subagent() {
 #[test]
 #[ignore]
 fn test_trajectory_glyph_grades() {
-    for (grade, cursor, up_down, clean_mark) in [
-        ("safe", "> ", "Up/Down", "+"),
-        ("console", "▸ ", "↑↓", "+"),
-        ("rich", "▸ ", "↑↓", "✓"),
+    for (grade, cursor, up_down, left_right, clean_mark) in [
+        ("safe", "> ", "Up/Down", "Left/Right", "+"),
+        ("console", "▸ ", "↑↓", "←→", "+"),
+        ("rich", "▸ ", "↑↓", "←→", "✓"),
     ] {
         let sessions_dir = fresh_temp_dir(&format!("sessions-traj-{grade}"));
         let sid = "2b2b2b2b-2b2b-2b2b-2b2b-2b2b2b2b2b2b";
@@ -1084,7 +1089,7 @@ fn test_trajectory_glyph_grades() {
             s.screen().contents()
         );
         s.send_key(&Key::Enter);
-        let body_footer = format!("{up_down} scroll · Esc back");
+        let body_footer = format!("{up_down} scroll · {left_right} prev/next · Esc back");
         assert!(
             s.wait_for_screen(&body_footer, RENDER_TIMEOUT),
             "the {grade} grade names the body keys:\n{}",

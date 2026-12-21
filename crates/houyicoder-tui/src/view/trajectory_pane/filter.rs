@@ -1,5 +1,5 @@
-//! Level-1 record filters, anomaly jumps, and the one-line overview for turns
-//! that exceed a single viewport.
+//! Level-1 record filters and the one-line overview for turns that exceed a
+//! single viewport.
 //!
 //! Every count shown here is derived from the same per-row facts the turn row
 //! sums: a row's failures, whether a hook blocked it, and its duration against
@@ -10,8 +10,6 @@ use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
-
-use crate::view::navigation::ActionLabel;
 
 use super::state::RecordFilter;
 use super::{RecordOutcome, TrajectoryRecord, TrajectoryRecordKind, sp, truncate_width};
@@ -115,57 +113,6 @@ fn is_slow(record: &TrajectoryRecord) -> bool {
     slow_threshold_ms(record.kind).is_some_and(|ms| record.duration_ms >= ms)
 }
 
-/// The rows a Left/Right jump stops at. The jump is active only under the
-/// all filter: under a narrower filter the visible rows are already the
-/// filtered result, so there is no hint.
-pub(crate) struct AnomalyJumpPlan {
-    pub targets: Vec<usize>,
-}
-
-/// The label of the jump's active anomaly class, or None when the jump is
-/// inactive. Reading the label costs no scan over the records.
-pub(crate) fn anomaly_jump_label(filter: RecordFilter, facts: &TurnFacts) -> Option<ActionLabel> {
-    anomaly_class(filter, facts).map(|(label, _)| label)
-}
-
-/// Whether a row belongs to the active anomaly class.
-type AnomalyMatch = fn(&TrajectoryRecord) -> bool;
-
-/// The active anomaly class in this turn, by priority: a failure, else a
-/// blocked call, else a slow row. None hides the hint.
-fn anomaly_class(filter: RecordFilter, facts: &TurnFacts) -> Option<(ActionLabel, AnomalyMatch)> {
-    if filter != RecordFilter::All {
-        return None;
-    }
-    if facts.failed_rows > 0 {
-        Some((ActionLabel::Failures, |record| record.failures > 0))
-    } else if facts.blocked_rows > 0 {
-        Some((ActionLabel::Blocked, |record| {
-            record.outcome == RecordOutcome::Blocked
-        }))
-    } else if facts.slow_rows > 0 {
-        Some((ActionLabel::SlowCalls, is_slow))
-    } else {
-        None
-    }
-}
-
-/// Which anomaly the Left/Right jump follows in this turn, and the rows it
-/// stops at.
-pub(crate) fn anomaly_jump_plan(
-    records: &[TrajectoryRecord],
-    filter: RecordFilter,
-    facts: &TurnFacts,
-) -> Option<AnomalyJumpPlan> {
-    let (_, matches) = anomaly_class(filter, facts)?;
-    let targets = records
-        .iter()
-        .enumerate()
-        .filter_map(|(index, record)| matches(record).then_some(index))
-        .collect();
-    Some(AnomalyJumpPlan { targets })
-}
-
 /// Format a non-negative count with ASCII thousands separators.
 pub(crate) fn format_count(n: usize) -> String {
     let digits = n.to_string();
@@ -246,32 +193,6 @@ pub(crate) fn cycle_filter(
         .position(|orig| *orig >= anchor_orig)
         .unwrap_or_else(|| next_visible.len().saturating_sub(1));
     (next_filter, next_cursor)
-}
-
-/// Jump to the previous or next row of the turn's active anomaly class, or
-/// stay put when the jump is inactive or no target remains, clamping at both
-/// ends.
-pub(crate) fn jump_anomaly(
-    records: &[TrajectoryRecord],
-    filter: RecordFilter,
-    cursor: usize,
-    forward: bool,
-) -> usize {
-    let facts = TurnFacts::of(records);
-    let Some(plan) = anomaly_jump_plan(records, filter, &facts) else {
-        return cursor.min(records.len().saturating_sub(1));
-    };
-    let clamped = cursor.min(records.len().saturating_sub(1));
-    let found = if forward {
-        plan.targets.iter().copied().find(|&index| index > clamped)
-    } else {
-        plan.targets
-            .iter()
-            .rev()
-            .copied()
-            .find(|&index| index < clamped)
-    };
-    found.unwrap_or(clamped)
 }
 
 /// Semantic colour of a filter label. Filters that share an overview column

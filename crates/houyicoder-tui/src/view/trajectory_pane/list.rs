@@ -578,6 +578,7 @@ pub(super) fn draw_turn_list(
     // switched, while the header says how many it used.
     let show_per_turn_model = traj.models_used >= 2;
     let mut body = Vec::new();
+    let mut row_lines = Vec::new();
     let mut sel_line = 0usize;
     // A read that has not landed is its own state. Rendering an empty list
     // would say the session has no turns, which is false while the read is
@@ -586,6 +587,7 @@ pub(super) fn draw_turn_list(
         // Nothing truthful to list yet, so the body says so instead of showing
         // an empty table.
         TrajectoryViewState::Loading => {
+            state.set_visible_rows(0);
             body.push(line(vec![sp("  loading trajectory...", Color::DarkGray)]));
             return (
                 header,
@@ -595,6 +597,7 @@ pub(super) fn draw_turn_list(
             );
         }
         TrajectoryViewState::Failed => {
+            state.set_visible_rows(0);
             body.push(line(vec![sp(
                 "  could not read trajectory history",
                 Color::Red,
@@ -632,8 +635,10 @@ pub(super) fn draw_turn_list(
         let prefix = if sel { cursor_mark } else { "  " };
         match row {
             TrajectoryRow::Turn(t) => {
-                for extra in turn_row(t, sel, &cols, now_secs) {
-                    body.push(extra);
+                let extra = turn_row(t, sel, &cols, now_secs);
+                row_lines.push(body.len() + extra.len().saturating_sub(1));
+                for line in extra {
+                    body.push(line);
                 }
                 // The selected row's body line is taken after any separator, so
                 // the scroll offset follows the row the user actually sees.
@@ -645,6 +650,7 @@ pub(super) fn draw_turn_list(
                 if sel {
                     sel_line = body.len();
                 }
+                row_lines.push(body.len());
                 body.push(line(vec![
                     sp(prefix, Color::Cyan),
                     sp("[bg] ", Color::DarkGray),
@@ -658,14 +664,26 @@ pub(super) fn draw_turn_list(
             }
         }
     }
-    let footer = vec![
-        blank(),
-        key_hint(&[
-            (KeyLabel::UpDown, ActionLabel::Select),
-            (KeyLabel::HomeEnd, ActionLabel::Scroll),
-            (KeyLabel::Enter, ActionLabel::Open),
-            (KeyLabel::Esc, ActionLabel::Close),
-        ]),
+    let footer_len = 2usize;
+    let body_room = (area.height as usize).saturating_sub(header.len() + footer_len);
+    let window = BodyScroll::Cursor(sel_line);
+    let scroll = window.resolve(body.len(), body_room);
+    let visible_end = (scroll + body_room).min(body.len());
+    let visible_rows = row_lines
+        .iter()
+        .filter(|&&line| line >= scroll && line < visible_end)
+        .count();
+    state.set_visible_rows(visible_rows);
+    let pageable = traj.rows.len() > visible_rows || traj.hidden_turns > 0 || traj.newer_hidden > 0;
+    let mut hints = vec![
+        (KeyLabel::UpDown, ActionLabel::Select),
+        (KeyLabel::HomeEnd, ActionLabel::Scroll),
     ];
-    (header, body, footer, BodyScroll::Cursor(sel_line))
+    if pageable {
+        hints.push((KeyLabel::LeftRight, ActionLabel::Page));
+    }
+    hints.push((KeyLabel::Enter, ActionLabel::Open));
+    hints.push((KeyLabel::Esc, ActionLabel::Close));
+    let footer = vec![blank(), key_hint(&hints)];
+    (header, body, footer, window)
 }

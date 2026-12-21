@@ -9,9 +9,7 @@ use super::super::detail::layout::{ModelNames, layout_widths_for_test};
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
-use crate::view::trajectory_pane::filter::{
-    TurnFacts, anomaly_jump_label, anomaly_jump_plan, jump_anomaly, slow_threshold_ms,
-};
+use crate::view::trajectory_pane::filter::{TurnFacts, slow_threshold_ms};
 use crate::view::trajectory_pane::state::RecordFilter;
 use ratatui::style::Color;
 use ratatui::text::Line;
@@ -1465,125 +1463,33 @@ fn test_slow_thresholds() {
     );
 }
 
-/// The anomaly jump follows one class at a time, by priority: a failure, then
-/// a blocked call, then a slow row; it is inactive under any narrower filter.
+/// The level 1 footer offers paging only when the active list is longer than
+/// the rows on screen, while keeping the filter key beside it.
 #[test]
-fn test_anomaly_jump_priority() {
-    let mut slow = record_of(TrajectoryRecordKind::Tool, None);
-    slow.duration_ms = 12_000;
-    let mut blocked = record_of(TrajectoryRecordKind::Tool, None);
-    blocked.outcome = RecordOutcome::Blocked;
-    let mut failed = record_of(TrajectoryRecordKind::Tool, None);
-    failed.failures = 1;
-    failed.outcome = RecordOutcome::Failed;
-    let mut records = vec![record_of(TrajectoryRecordKind::Model, None); 5];
-    records[1] = blocked.clone();
-    records[2] = slow.clone();
-    records[3] = failed.clone();
-    records[4] = slow.clone();
-
-    let facts = TurnFacts::of(&records);
-    assert_eq!(
-        anomaly_jump_label(RecordFilter::All, &facts),
-        Some(ActionLabel::Failures)
-    );
-    let plan = anomaly_jump_plan(&records, RecordFilter::All, &facts).expect("a plan");
-    assert_eq!(plan.targets, vec![3]);
-    assert_eq!(jump_anomaly(&records, RecordFilter::All, 0, true), 3);
-    assert_eq!(jump_anomaly(&records, RecordFilter::All, 4, false), 3);
-    assert_eq!(
-        jump_anomaly(&records, RecordFilter::All, 4, true),
-        4,
-        "at the end the jump stays put"
-    );
-    assert_eq!(
-        jump_anomaly(&records, RecordFilter::Slow, 0, true),
-        0,
-        "a filtered view keeps the cursor"
-    );
-    assert!(anomaly_jump_plan(&records, RecordFilter::Slow, &facts).is_none());
-
-    records[3].failures = 0;
-    let facts = TurnFacts::of(&records);
-    assert_eq!(
-        anomaly_jump_label(RecordFilter::All, &facts),
-        Some(ActionLabel::Blocked)
-    );
-    let plan = anomaly_jump_plan(&records, RecordFilter::All, &facts).expect("a plan");
-    assert_eq!(plan.targets, vec![1]);
-
-    records[1].outcome = RecordOutcome::Ok;
-    let facts = TurnFacts::of(&records);
-    assert_eq!(
-        anomaly_jump_label(RecordFilter::All, &facts),
-        Some(ActionLabel::SlowCalls)
-    );
-    let plan = anomaly_jump_plan(&records, RecordFilter::All, &facts).expect("a plan");
-    assert_eq!(plan.targets, vec![2, 4]);
-
-    let calm = vec![record_of(TrajectoryRecordKind::Model, None); 3];
-    let facts = TurnFacts::of(&calm);
-    assert!(anomaly_jump_plan(&calm, RecordFilter::All, &facts).is_none());
-    assert_eq!(jump_anomaly(&calm, RecordFilter::All, 1, true), 1);
-}
-
-/// The footer hint names the active anomaly class under the all filter, and
-/// drops the left/right hint once a narrower filter is selected.
-#[test]
-fn test_footer_hides_jump() {
-    let detail_for = |records: Vec<TrajectoryRecord>| {
-        let mut turn = turn(1, "footer");
-        turn.duration_ms = 100;
-        (turn, detail_of_all(records))
-    };
-    let footer_text =
-        |turn: &TrajectoryTurn, detail: &TrajectoryDetailView, filter: RecordFilter| {
-            let app = app();
-            app.ui.trajectory.set_record_filter(filter);
-            let (_, _, footer, _) =
-                detail::draw_turn_detail(turn, detail, 0, Rect::new(0, 0, 100, 10), &app);
-            lines_text(&footer)
-        };
-
-    let mut slow = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
-    slow[4].duration_ms = 12_000;
-    let (turn_slow, detail_slow) = detail_for(slow);
-    let text = footer_text(&turn_slow, &detail_slow, RecordFilter::All);
+fn test_footer_pages_long_turn() {
+    let mut turn = turn(1, "footer");
+    turn.duration_ms = 100;
+    let app = app();
+    let long = detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, None); 20]);
+    let (_, _, footer, _) =
+        detail::draw_turn_detail(&turn, &long, 0, Rect::new(0, 0, 100, 10), &app);
+    let text = lines_text(&footer);
     assert!(
-        text.contains("slow calls"),
-        "footer names the slow class: {text:?}"
+        text.contains("page"),
+        "the long list offers paging: {text:?}"
     );
-    let text = footer_text(&turn_slow, &detail_slow, RecordFilter::Slow);
     assert!(
-        !text.contains("slow calls"),
-        "the jump hint hides under a filter: {text:?}"
+        text.contains("filter"),
+        "the filter key stays in the detail footer: {text:?}"
     );
-
-    let mut failed = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
-    failed[4].failures = 1;
-    failed[4].outcome = RecordOutcome::Failed;
-    let (turn_failed, detail_failed) = detail_for(failed);
-    let text = footer_text(&turn_failed, &detail_failed, RecordFilter::All);
+    let short = detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, None); 2]);
+    let (_, _, footer, _) =
+        detail::draw_turn_detail(&turn, &short, 0, Rect::new(0, 0, 100, 20), &app);
+    let text = lines_text(&footer);
     assert!(
-        text.contains("failures"),
-        "footer names the failure class: {text:?}"
+        !text.contains("page"),
+        "a list that fits one screen hides the paging hint: {text:?}"
     );
-
-    let mut blocked = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
-    blocked[4].outcome = RecordOutcome::Blocked;
-    let (turn_blocked, detail_blocked) = detail_for(blocked);
-    let text = footer_text(&turn_blocked, &detail_blocked, RecordFilter::All);
-    assert!(
-        text.contains("blocked"),
-        "footer names the blocked class: {text:?}"
-    );
-
-    let calm = vec![record_of(TrajectoryRecordKind::Tool, None); 20];
-    let (turn_calm, detail_calm) = detail_for(calm);
-    let text = footer_text(&turn_calm, &detail_calm, RecordFilter::All);
-    for label in ["failures", "blocked", "slow calls"] {
-        assert!(!text.contains(label), "a calm turn hides {label}: {text:?}");
-    }
 }
 
 /// The display width of the bar drawn in one rendered timeline row.

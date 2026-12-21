@@ -51,7 +51,7 @@ pub struct TrajectoryDetailView {
     pub truncated: bool,
 }
 use super::drill_stack::push_breadcrumbs;
-use super::filter::{TurnFacts, anomaly_jump_label, filter_status_line, overview_line};
+use super::filter::{filter_status_line, overview_line};
 use super::state::RecordFilter;
 use crate::state::App;
 use crate::view::relative_time::format_span_ms;
@@ -153,6 +153,9 @@ pub(super) fn draw_turn_detail(
         show_nav,
         filter,
     );
+    let visible_rows = viewport.len();
+    app.ui.trajectory.set_visible_rows(visible_rows);
+    let pageable = show_nav && layout.visible.len() > visible_rows;
     let row_axis = view_axis.as_ref().unwrap_or(&layout.axis);
     match detail.state {
         TrajectoryDetailState::Ready => {
@@ -182,21 +185,19 @@ pub(super) fn draw_turn_detail(
             return draw_drill_gone();
         }
     }
-    let footer = detail_footer(show_nav, filter, &layout.facts);
+    let footer = detail_footer(show_nav, pageable);
     (header, body, footer, BodyScroll::Offset(0))
 }
 
-fn detail_footer(show_nav: bool, filter: RecordFilter, facts: &TurnFacts) -> Vec<Line<'static>> {
+fn detail_footer(show_nav: bool, pageable: bool) -> Vec<Line<'static>> {
     if show_nav {
-        let mut hints = vec![
-            (KeyLabel::UpDown, ActionLabel::Select),
-            (KeyLabel::Tab, ActionLabel::Filter),
-            (KeyLabel::Enter, ActionLabel::Open),
-            (KeyLabel::Esc, ActionLabel::Back),
-        ];
-        if let Some(label) = anomaly_jump_label(filter, facts) {
-            hints.insert(1, (KeyLabel::LeftRight, label));
+        let mut hints = vec![(KeyLabel::UpDown, ActionLabel::Select)];
+        if pageable {
+            hints.push((KeyLabel::LeftRight, ActionLabel::Page));
         }
+        hints.push((KeyLabel::Tab, ActionLabel::Filter));
+        hints.push((KeyLabel::Enter, ActionLabel::Open));
+        hints.push((KeyLabel::Esc, ActionLabel::Back));
         vec![blank(), key_hint(&hints)]
     } else {
         vec![

@@ -6,6 +6,7 @@
 //! input and output — is read here.
 
 use super::detail::{draw_drill_gone, outcome_color};
+use super::filter::visible_indices;
 use super::*;
 use crate::redaction::redact;
 
@@ -162,13 +163,13 @@ pub(super) fn draw_event_detail_resolved(
     }
     header.push(blank());
     let body = pane.record_body(ev, area.width, || event_body(ev, area.width));
-    let footer = vec![
-        blank(),
-        key_hint(&[
-            (KeyLabel::UpDown, ActionLabel::Scroll),
-            (KeyLabel::Esc, ActionLabel::Back),
-        ]),
-    ];
+    let visible_count = visible_indices(&detail.records, pane.record_filter()).len();
+    let mut hints = vec![(KeyLabel::UpDown, ActionLabel::Scroll)];
+    if visible_count > 1 {
+        hints.push((KeyLabel::LeftRight, ActionLabel::PrevNext));
+    }
+    hints.push((KeyLabel::Esc, ActionLabel::Back));
+    let footer = vec![blank(), key_hint(&hints)];
     (header, body, footer, window)
 }
 

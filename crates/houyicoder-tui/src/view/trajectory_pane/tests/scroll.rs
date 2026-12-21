@@ -200,6 +200,84 @@ fn test_record_facts_stay_visible() {
     );
 }
 
+/// The record detail offers previous and next stepping only when more than one
+/// record is visible under the active filter.
+#[test]
+fn test_record_footer_steps() {
+    let turn = turn(1, "ask");
+    let area = Rect::new(0, 0, 140, 20);
+    let pane = TrajectoryPaneState::default();
+    let two = detail_of_all(vec![
+        record_of(TrajectoryRecordKind::Tool, Some("bash")),
+        record_of(TrajectoryRecordKind::Tool, Some("bash")),
+    ]);
+    let (_, _, footer, _) = record_detail::draw_event_detail_resolved(
+        &pane,
+        &turn,
+        &two,
+        0,
+        RecordBodyRead::Unavailable,
+        area,
+        0,
+    );
+    assert!(
+        lines_text(&footer).contains("prev/next"),
+        "two visible records offer stepping: {:?}",
+        lines_text(&footer)
+    );
+    let one = detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, Some("bash"))]);
+    let (_, _, footer, _) = record_detail::draw_event_detail_resolved(
+        &pane,
+        &turn,
+        &one,
+        0,
+        RecordBodyRead::Unavailable,
+        area,
+        0,
+    );
+    assert!(
+        !lines_text(&footer).contains("prev/next"),
+        "a single record hides stepping: {:?}",
+        lines_text(&footer)
+    );
+}
+
+/// Each list draw records how many rows it showed so arrow paging moves one
+/// screen, and offers the paging hint when more rows remain.
+#[test]
+fn test_drawn_rows_page_step() {
+    let app = app();
+    let turns: Vec<_> = (1..=20).map(|n| turn(n, &format!("prompt {n}"))).collect();
+    let view = view_of(turns);
+    let (_, _, footer, _) =
+        list::draw_turn_list(&app.ui.trajectory, &view, 0, Rect::new(0, 0, 120, 12));
+    let list_rows = app.ui.trajectory.visible_rows();
+    assert!(
+        list_rows > 0 && list_rows < 20,
+        "the turn list records its visible rows: {list_rows}"
+    );
+    assert!(
+        lines_text(&footer).contains("page"),
+        "the overflowing list offers paging: {:?}",
+        lines_text(&footer)
+    );
+    let records = vec![record_of(TrajectoryRecordKind::Tool, Some("bash")); 20];
+    let detail = detail_of_all(records);
+    let turn = turn(1, "ask");
+    let (_, body, footer, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 12), &app);
+    assert_eq!(
+        app.ui.trajectory.visible_rows(),
+        body.len(),
+        "the record list records its visible rows"
+    );
+    assert!(
+        lines_text(&footer).contains("page"),
+        "the overflowing record list offers paging: {:?}",
+        lines_text(&footer)
+    );
+}
+
 /// The offset belongs to the record the body is of: the level opens at the top
 /// of it every time, so a record is not shown part-way through.
 #[test]

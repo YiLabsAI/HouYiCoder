@@ -275,9 +275,10 @@ pub(crate) fn cycle_record_filter(app: &App, forward: bool) {
     app.ui.trajectory.set_list_len(next_len);
 }
 
-/// Jump to the previous or next row of the turn's active anomaly class when
-/// the all filter is selected; a narrower filter leaves the cursor unchanged.
-pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
+/// Step the level-2 view to the previous or next visible record under the
+/// active level-1 filter, clamping at both ends. The level-1 cursor follows the
+/// record so Esc returns to the row that was just read.
+pub(crate) fn step_detail_record(app: &App, forward: bool) {
     let Some(drill) = app.ui.trajectory.drill() else {
         return;
     };
@@ -285,14 +286,31 @@ pub(crate) fn jump_detail_anomaly(app: &App, forward: bool) {
     if detail.records.is_empty() {
         return;
     }
-    let current = app.ui.trajectory.record_filter();
-    let next_cursor = filter::jump_anomaly(
-        &detail.records,
-        current,
-        app.ui.trajectory.cursor(),
-        forward,
-    );
-    app.ui.trajectory.set_cursor(next_cursor);
+    let visible = filter::visible_indices(&detail.records, app.ui.trajectory.record_filter());
+    if visible.is_empty() {
+        return;
+    }
+    let current = app
+        .ui
+        .trajectory
+        .detail_record()
+        .or_else(|| visible.get(app.ui.trajectory.cursor()).copied())
+        .unwrap_or(visible[0]);
+    let pos = visible
+        .iter()
+        .position(|&index| index == current)
+        .unwrap_or(0);
+    let next_pos = if forward {
+        (pos + 1).min(visible.len() - 1)
+    } else {
+        pos.saturating_sub(1)
+    };
+    if next_pos == pos {
+        return;
+    }
+    app.ui.trajectory.set_detail_record(Some(visible[next_pos]));
+    app.ui.trajectory.set_cursor(next_pos);
+    app.ui.trajectory.reset_detail_offset();
 }
 
 /// Resolve the original record index for the currently selected level-1 row
@@ -444,8 +462,12 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             drill_stack::resolve_child_turn(app, area, active_log.as_ref(), &traj)
     {
         app.ui.trajectory.set_list_len(0);
+        app.ui.trajectory.set_visible_rows(0);
         render_scrolled(f, area, header, &body, footer, window);
         return;
+    }
+    if level < 2 {
+        app.ui.trajectory.set_visible_rows(0);
     }
     // The window slides, so the selection is a turn number and the row is
     // found from it again rather than carried as an index.
