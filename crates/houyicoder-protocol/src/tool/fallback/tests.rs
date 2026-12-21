@@ -1,7 +1,7 @@
 //! Tests for this module.
 
 use super::*;
-use houyicoder_protocol::tool::{tool_result_failed, tool_result_not_run, tool_result_refused};
+use crate::tool::failure::{tool_result_failed, tool_result_not_run, tool_result_refused};
 
 #[test]
 fn test_tool_error_carries_prefix() {

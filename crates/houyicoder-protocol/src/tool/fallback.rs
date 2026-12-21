@@ -1,30 +1,29 @@
-//! Fallback tool-result outcomes: the results the runner produces for itself
-//! when a call does not run (registry miss, user reject, run interrupt, check
-//! withheld behind an edit that did not complete). They are not tool execution
-//! errors. Each carries the bare model-visible JSON the model sees, with no
-//! tool-error prefix (a real execution error carries one). Kept in the engine
-//! core: they describe what dispatch decided, not a protocol message, so no
-//! port or protocol type holds them.
+//! Fallback tool-result outcomes: the results produced for a call that does
+//! not run (registry miss, user reject, run interrupt, check withheld behind
+//! an edit that did not complete). They are not tool execution errors. Each
+//! carries the bare model-visible JSON, with no tool-error prefix (a real
+//! execution error carries one). The shapes live with the rest of the tool
+//! result vocabulary so the engine and tool implementations share one source.
 
-use houyicoder_protocol::extension::ToolError;
+use crate::extension::ToolError;
 use serde_json::Value;
 
 /// Why a shell check did not run: the file edit it followed had not completed
 /// when the check was due, so running it would have read source that was not
 /// written yet. The edit may be completed as a failure or still await a
-/// decision; the model resends the check once it lands.
-pub(crate) const SKIPPED_AFTER_EDIT: &str = "skipped: the file edit before it had not completed";
+/// decision; the model resends the check once the edit succeeds.
+pub const SKIPPED_AFTER_EDIT: &str = "skipped: the file edit before it had not completed";
 
 /// The model-visible JSON for a real tool execution error. The Display prefix
 /// is part of the payload the model sees, so the e.to_string() value is the
 /// error field verbatim.
-pub(crate) fn tool_error_json(e: &ToolError) -> Value {
+pub fn tool_error_json(e: &ToolError) -> Value {
     serde_json::json!({ "error": e.to_string() })
 }
 
 /// Who decided a tool call must not run.
 #[derive(Clone, Copy)]
-pub(crate) enum RefusalBy {
+pub enum RefusalBy {
     /// The user declined the approval card.
     User,
     /// A hook fired for the call returned a blocking verdict.
@@ -36,7 +35,7 @@ pub(crate) enum RefusalBy {
 /// refusal from a self-correction note, and the model can tell that the user
 /// did not reject the call.
 #[derive(Clone, Copy)]
-pub(crate) enum RefusalVerdict {
+pub enum RefusalVerdict {
     /// The user answered the approval card with no.
     Reject,
     /// A deny hook refused the call.
@@ -74,7 +73,7 @@ impl RefusalVerdict {
 /// run), and a refused object naming who refused the call and from which
 /// verdict. The reason text stays the leading explanation the model reads;
 /// the markers are what the consumers separate it by.
-pub(crate) fn refused_json(message: String, by: RefusalBy, verdict: RefusalVerdict) -> Value {
+pub fn refused_json(message: String, by: RefusalBy, verdict: RefusalVerdict) -> Value {
     serde_json::json!({
         "error": message,
         "not_run": true,
@@ -86,7 +85,7 @@ pub(crate) fn refused_json(message: String, by: RefusalBy, verdict: RefusalVerdi
 /// Registry misses, user rejections, run interruptions, and checks withheld
 /// after an edit did not complete are recorded this way, so the model sees a
 /// lossless tool_result for every call it emitted.
-pub(crate) enum FallbackToolOutcome {
+pub enum FallbackToolOutcome {
     /// A tool call whose name is not in the registry. on_resume distinguishes
     /// the resume-path miss (the tool was removed between run and resume) from
     /// the dispatch-path miss.
@@ -107,7 +106,7 @@ impl FallbackToolOutcome {
     /// that text as a verdict on an execution that did not happen. A user
     /// rejection also carries the refusal marker, because a refusal is a
     /// decision against the call rather than a call left unanswered.
-    pub(crate) fn to_json(&self) -> Value {
+    pub fn to_json(&self) -> Value {
         let error = match self {
             Self::UnknownTool {
                 on_resume: true, ..

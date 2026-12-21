@@ -7,10 +7,10 @@ use houyicoder_api::skill::GrantSubject;
 use houyicoder_api::skill::grant::SkillGrantStore;
 use houyicoder_context::{SessionEvent, SessionId};
 use houyicoder_protocol::extension::ENTITLEMENT_TOOL;
+use houyicoder_protocol::tool::FallbackToolOutcome;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::fallback::FallbackToolOutcome;
 use crate::agent::memory::failure_recall::FailureSignal;
 use crate::agent::turn::resolve::{message_targets_from_calls, resolved_input};
 use crate::agent::turn::withhold::{self, CheckAction, CheckPlan, EditOutcome};

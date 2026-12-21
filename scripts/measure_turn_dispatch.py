@@ -49,7 +49,7 @@ from typing import Any, Callable
 
 REPO = Path(__file__).resolve().parent.parent
 TOOL_SOURCE = REPO / "crates/houyicoder-api/src/tool.rs"
-FALLBACK_SOURCE = REPO / "crates/houyicoder-core/src/agent/turn/fallback.rs"
+FALLBACK_SOURCE = REPO / "crates/houyicoder-protocol/src/tool/fallback.rs"
 TOOL_STATS_SOURCE = REPO / "crates/houyicoder-core/src/observability/tool_stats.rs"
 
 SKIP_PREFIX = "skipped:"

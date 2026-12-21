@@ -18,6 +18,7 @@ use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::{ENTITLEMENT_TOOL, ToolError};
 use houyicoder_protocol::frontend::permission::AskReason;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem};
+use houyicoder_protocol::tool::{FallbackToolOutcome, tool_error_json};
 use houyicoder_resilience::resource_breaker::ResourceBreakerOpen;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -26,10 +27,9 @@ use crate::agent::memory::failure_recall::FailureSignal;
 use crate::agent::outcome_counts;
 use crate::agent::skill_body::skill_source;
 use crate::agent::step::{NextStep, extract_final_text};
-use crate::agent::turn::fallback::tool_error_json;
 use crate::agent::turn::input_queue::normalize_source;
 use crate::agent::turn::withhold;
-use crate::agent::{ApprovalRequest, FallbackToolOutcome, RunError, Runner, obs_wire};
+use crate::agent::{ApprovalRequest, RunError, Runner, obs_wire};
 use crate::observability::tool_failure_reason;
 
 /// How many consecutive identical tool-call steps trip the loop breaker before

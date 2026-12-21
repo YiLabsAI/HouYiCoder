@@ -1,6 +1,7 @@
-//! The tool domain as the wire layer reads it: the untruncated invocation
-//! text a call carries, whether a result reports a failure, and whether a
-//! call is a user-typed shell command.
+//! The tool domain as the protocol layer reads it: the untruncated invocation
+//! text a call carries, whether a result reports a failure, whether a call
+//! is a user-typed shell command, and the model-visible payloads for calls
+//! that did not run.
 //!
 //! The same string is what the verbose view paints and what the search
 //! scans, so a match is always on text the user can see.
@@ -140,6 +141,7 @@ mod ansi;
 mod bash_command;
 mod command_family;
 mod failure;
+mod fallback;
 mod user_shell;
 pub use ansi::strip_ansi;
 pub use bash_command::simple_command_word;
@@ -148,6 +150,10 @@ pub use failure::{
     DELEGATION_TOOL, bash_exit_succeeded, call_result_failed, delegation_failed,
     failure_rule_input, is_hook_refusal, retained_command, tool_result_failed, tool_result_not_run,
     tool_result_refused,
+};
+pub use fallback::{
+    FallbackToolOutcome, RefusalBy, RefusalVerdict, SKIPPED_AFTER_EDIT, refused_json,
+    tool_error_json,
 };
 pub use user_shell::{is_user_shell_call_id, unique_model_call_id, user_shell_call_id};
 

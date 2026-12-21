@@ -38,8 +38,8 @@ pub(crate) use skill::{
 pub(crate) use status::{obs_wire, redundancy};
 pub(crate) use turn::incomplete_tasks::ChecklistReminder;
 pub(crate) use turn::{
-    direct_shell, fallback, incomplete_tasks, input_queue, outcome_counts, resolve, result, step,
-    thinking, truncation, user_turn, verify,
+    direct_shell, incomplete_tasks, input_queue, outcome_counts, resolve, result, step, thinking,
+    truncation, user_turn, verify,
 };
 pub use worktree::{controller as worktree_controller, git_safety, session as worktree_session};
 
@@ -91,7 +91,6 @@ use status::SharedUsage;
 use append::PromptRecorder;
 use append::cache_break::CacheBreakBaseline;
 use append::new_event;
-use fallback::FallbackToolOutcome;
 use multi_agent::bus_types::BusMessage;
 use user_turn::UserTurn;
 

@@ -1,13 +1,11 @@
-//! The skill registry port: the engine-facing contract for discovering
-//! skills and preparing their bodies. The concrete implementation (which
-//! reads SKILL.md files from disk) lives in the composition root; the
-//! engine depends on this trait so it does not depend on the skill data
-//! crate directly. Object-safe (sync methods) so the engine holds
-//! Arc<dyn SkillRegistry> and the concrete registry swaps behind it.
-//!
-//! Methods are synchronous: the discovered set is cached at startup, and
-//! body preparation is a one-shot file read plus string substitution.
-//! The Skill tool wraps them inside its async execute.
+//! The skill registry port and the path-touch activation port.
+//! The registry contract covers discovering skills and preparing their bodies.
+//! The concrete implementation (reads SKILL.md files from disk) lives in
+//! the composition root; the engine depends on this trait so it does not
+//! depend on the skill data crate directly. Object-safe sync methods let the
+//! engine hold Arc<dyn SkillRegistry> with the concrete registry swapped
+//! behind it. The cache is populated at startup, and body preparation is a
+//! one-shot file read plus substitution wrapped by the Skill tool.
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -275,6 +273,15 @@ impl fmt::Display for SkillError {
 }
 
 impl Error for SkillError {}
+
+/// Activation port for path-gated skills. File-touch tools call this after a
+/// successful path resolution, so they depend on this notification contract
+/// rather than the engine's session-scoped activator.
+pub trait SkillActivationPort: Send + Sync {
+    /// Activate skills whose globs match the touched paths, returning the
+    /// names newly activated by this call.
+    fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String>;
+}
 
 /// The engine-facing skill registry. The Skill tool + the slash dispatch
 /// both call find (to gate on their own invocation flag) then prepare_body

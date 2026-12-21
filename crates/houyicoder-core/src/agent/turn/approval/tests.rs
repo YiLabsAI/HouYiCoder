@@ -3,7 +3,6 @@
 use super::*;
 use crate::agent::append::new_event;
 use crate::agent::tests::runner_with;
-use crate::agent::turn::fallback::SKIPPED_AFTER_EDIT;
 use crate::agent::{ApprovalDecision, RunOutcome, ToolRegistry};
 use houyicoder_api::skill::{SkillFamily, SkillProvenance, SkillSource};
 use houyicoder_api::tool::{Tool, ToolCtx};
@@ -11,6 +10,7 @@ use houyicoder_async::PFut;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_protocol::tool::SKIPPED_AFTER_EDIT;
 use houyicoder_provider::FakeProvider;
 use serde_json::{Value, json};
 use std::env;

@@ -8,10 +8,9 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
+use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
-
-use crate::agent::conditional_activation::ConditionalSkillActivator;
 
 /// Byte ceiling for a line-offset read. The session returns a byte prefix,
 /// so a window deep in the file needs the bytes before it to be present: the
@@ -22,7 +21,7 @@ const OFFSET_FETCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Read a file from the sandbox workspace. Read-only, no approval.
 pub struct ReadTool {
     session: Arc<dyn SandboxSession>,
-    activator: Option<Arc<dyn ConditionalSkillActivator>>,
+    activator: Option<Arc<dyn SkillActivationPort>>,
 }
 
 impl ReadTool {
@@ -32,7 +31,7 @@ impl ReadTool {
             activator: None,
         }
     }
-    pub fn with_activator(mut self, activator: Option<Arc<dyn ConditionalSkillActivator>>) -> Self {
+    pub fn with_activator(mut self, activator: Option<Arc<dyn SkillActivationPort>>) -> Self {
         self.activator = activator;
         self
     }

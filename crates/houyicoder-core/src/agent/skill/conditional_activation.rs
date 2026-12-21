@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use houyicoder_api::skill::SkillRegistry;
+use houyicoder_api::skill::{SkillActivationPort, SkillRegistry};
 use ignore::gitignore::GitignoreBuilder;
 #[cfg(test)]
 use std::env::temp_dir;
@@ -18,13 +18,9 @@ use std::fs::create_dir_all;
 #[cfg(test)]
 use std::process::id;
 
-/// Activation seam the file-touch tools call and the listing step reads.
-/// Engine-local: every consumer lives in the engine, so lifting it to the
-/// port widens the surface for no inversion gain.
-pub trait ConditionalSkillActivator: Send + Sync {
-    /// Activate skills whose globs match; return the newly activated.
-    fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String>;
-
+/// Engine-side activation state the listing and skill tool read. File-touch
+/// tools depend only on the focused activation port from the foundation.
+pub trait ConditionalSkillActivator: SkillActivationPort {
     /// Whether a conditional skill is active this session.
     fn is_active(&self, name: &str) -> bool;
 
@@ -111,7 +107,7 @@ fn derive_conditional(registry: &Arc<dyn SkillRegistry>) -> (ConditionalSet, Ori
     (conditional, origins)
 }
 
-impl ConditionalSkillActivator for ConditionalActivation {
+impl SkillActivationPort for ConditionalActivation {
     fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String> {
         let conditional = self.conditional.read().unwrap_or_else(|e| e.into_inner());
         let origins = self.origins.read().unwrap_or_else(|e| e.into_inner());
@@ -171,7 +167,9 @@ impl ConditionalSkillActivator for ConditionalActivation {
         }
         newly_activated
     }
+}
 
+impl ConditionalSkillActivator for ConditionalActivation {
     fn is_active(&self, name: &str) -> bool {
         self.active
             .lock()

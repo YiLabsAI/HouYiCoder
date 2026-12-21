@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::ConditionalSkillActivator;
+use houyicoder_api::skill::SkillActivationPort;
 
 #[test]
 fn test_parse_plain_skill() {

@@ -22,9 +22,9 @@ use serde_json::{Value, json};
 use houyicoder_api::tool::progress::{ToolProgressReporter, ToolProgressUpdate};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
+use houyicoder_protocol::tool::FallbackToolOutcome;
 
 use super::bash_snapshot;
-use crate::agent::fallback::FallbackToolOutcome;
 
 mod budget;
 mod output;

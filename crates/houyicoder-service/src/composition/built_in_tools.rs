@@ -9,8 +9,8 @@ use std::sync::Arc;
 use super::paths::snapshot_store_root_with_home;
 use houyicoder_api::background::BackgroundCommandLauncher;
 use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_api::tool::{Tool, ToolProvider};
-use houyicoder_core::agent::ConditionalSkillActivator;
 use houyicoder_core::agent::{
     AskUserQuestionTool, BashTool, EditTool, GlobTool, GrepTool, MultiEditTool, ReadTool,
     WebFetchTool, WriteTool,
@@ -36,7 +36,7 @@ pub(super) struct BuiltInToolProvider {
     gate: Arc<dyn ModeGate>,
     undo_stack: Option<Arc<Mutex<UndoStack>>>,
     snapshot_store: Option<Arc<SnapshotStore>>,
-    activator: Option<Arc<dyn ConditionalSkillActivator>>,
+    activator: Option<Arc<dyn SkillActivationPort>>,
     active_skill: Option<Arc<Mutex<Option<String>>>>,
     transaction: Option<Arc<FileTransaction>>,
     /// The host that takes a shell command over once it outlives the
@@ -137,7 +137,7 @@ impl BuiltInToolProvider {
     /// activates matching conditional skills.
     pub(super) fn with_activator(
         mut self,
-        activator: Option<Arc<dyn ConditionalSkillActivator>>,
+        activator: Option<Arc<dyn SkillActivationPort>>,
     ) -> Self {
         self.activator = activator;
         self

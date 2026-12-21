@@ -9,6 +9,7 @@ use houyicoder_async::PFut;
 use houyicoder_context::{SessionEvent, SessionId};
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_protocol::tool::SKIPPED_AFTER_EDIT;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +19,6 @@ use crate::agent::hook::{
     Hook, HookContext, HookError, HookEvent, HookPayload, HookSource, HookVerdict,
 };
 use crate::agent::tests::runner_with;
-use crate::agent::turn::fallback::SKIPPED_AFTER_EDIT;
 use crate::agent::turn::resolve::ToolCallPlan;
 use crate::agent::{ApprovalDecision, RunOutcome, Runner};
 use houyicoder_provider::FakeProvider;

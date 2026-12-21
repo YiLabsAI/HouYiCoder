@@ -39,14 +39,14 @@ use super::{
 use crate::agent::append::{ToolTiming, split_tool_diff};
 use crate::agent::resolve::ToolCallPlan;
 use crate::agent::tool_runtime::result_capture::SessionResultCapture;
-use crate::agent::turn::fallback::{
-    FallbackToolOutcome, RefusalBy, RefusalVerdict, refused_json, tool_error_json,
-};
 use crate::agent::turn::withhold::{
     CheckAction, CheckPlan, EditOutcome, ran_and_failed, skipped_after_edit,
 };
 use crate::agent::{RunError, Runner};
 use crate::observability::tool_failure_reason;
+use houyicoder_protocol::tool::{
+    FallbackToolOutcome, RefusalBy, RefusalVerdict, refused_json, tool_error_json,
+};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Epoch milliseconds now, or None when the clock reads before the epoch.

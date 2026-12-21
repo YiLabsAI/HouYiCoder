@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
@@ -12,13 +13,12 @@ use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
 
 use super::file_edit::{EDIT_MAX_BYTES, write_recorded};
-use crate::agent::conditional_activation::ConditionalSkillActivator;
 use crate::snapshot::file_transaction::FileTransaction;
 
 /// Write a file in the sandbox workspace. Destructive, requires approval.
 pub struct WriteTool {
     session: Arc<dyn SandboxSession>,
-    activator: Option<Arc<dyn ConditionalSkillActivator>>,
+    activator: Option<Arc<dyn SkillActivationPort>>,
     transaction: Option<Arc<FileTransaction>>,
 }
 
@@ -30,7 +30,7 @@ impl WriteTool {
             transaction: None,
         }
     }
-    pub fn with_activator(mut self, activator: Option<Arc<dyn ConditionalSkillActivator>>) -> Self {
+    pub fn with_activator(mut self, activator: Option<Arc<dyn SkillActivationPort>>) -> Self {
         self.activator = activator;
         self
     }

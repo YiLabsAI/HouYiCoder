@@ -1,14 +1,14 @@
 //! Tests for this module.
 
 use super::*;
-use crate::agent::fallback::{
-    FallbackToolOutcome, RefusalBy, RefusalVerdict, SKIPPED_AFTER_EDIT, refused_json,
-};
 use crate::agent::turn::resolve::ToolCallPlan;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
 use houyicoder_protocol::extension::ToolError;
-use houyicoder_protocol::tool::tool_result_not_run;
+use houyicoder_protocol::tool::{
+    FallbackToolOutcome, RefusalBy, RefusalVerdict, SKIPPED_AFTER_EDIT, refused_json,
+    tool_result_not_run,
+};
 use serde_json::json;
 use std::sync::Arc;
 

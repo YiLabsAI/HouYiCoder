@@ -15,13 +15,12 @@ use std::sync::atomic::Ordering;
 use houyicoder_context::EventId;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
-use houyicoder_protocol::tool::user_shell_call_id;
+use houyicoder_protocol::tool::{tool_error_json, user_shell_call_id};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::RunError;
 use crate::agent::Runner;
-use crate::agent::turn::fallback::tool_error_json;
 use crate::agent::turn::resolve::ToolCallPlan;
 
 /// The registered tool a direct shell command runs through. The input is shell

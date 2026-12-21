@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
@@ -12,7 +13,6 @@ use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
 
 use super::file_edit::apply_edit;
-use crate::agent::conditional_activation::ConditionalSkillActivator;
 use crate::snapshot::file_transaction::FileTransaction;
 
 /// Edit a file by replacing old_string with new_string. Strict exact
@@ -24,7 +24,7 @@ use crate::snapshot::file_transaction::FileTransaction;
 /// -> approval-gated.
 pub struct EditTool {
     session: Arc<dyn SandboxSession>,
-    activator: Option<Arc<dyn ConditionalSkillActivator>>,
+    activator: Option<Arc<dyn SkillActivationPort>>,
     transaction: Option<Arc<FileTransaction>>,
 }
 
@@ -36,7 +36,7 @@ impl EditTool {
             transaction: None,
         }
     }
-    pub fn with_activator(mut self, activator: Option<Arc<dyn ConditionalSkillActivator>>) -> Self {
+    pub fn with_activator(mut self, activator: Option<Arc<dyn SkillActivationPort>>) -> Self {
         self.activator = activator;
         self
     }

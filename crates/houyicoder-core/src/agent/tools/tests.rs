@@ -5,13 +5,13 @@
 use std::sync::Arc;
 
 use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
 use serde_json::json;
 
 use super::{EditTool, MultiEditTool, ReadTool, WriteTool};
-use crate::agent::conditional_activation::ConditionalSkillActivator;
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
@@ -42,16 +42,13 @@ impl SandboxSession for StubSession {
 struct CountingActivator {
     calls: Mutex<Vec<String>>,
 }
-impl ConditionalSkillActivator for CountingActivator {
+impl SkillActivationPort for CountingActivator {
     fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String> {
         self.calls
             .lock()
             .unwrap()
             .extend(file_paths.iter().cloned());
         Vec::new()
-    }
-    fn is_active(&self, _name: &str) -> bool {
-        false
     }
 }
 

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use houyicoder_api::sandbox::SandboxSession;
+use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
@@ -15,7 +16,6 @@ use houyicoder_protocol::extension::ToolError;
 
 use super::diff::unified_diff;
 use super::file_edit::{apply_one, read_editable_text, write_recorded};
-use crate::agent::conditional_activation::ConditionalSkillActivator;
 use crate::snapshot::file_transaction::FileTransaction;
 
 /// Apply multiple edits atomically to one file. Each edit is {old_string,
@@ -25,7 +25,7 @@ use crate::snapshot::file_transaction::FileTransaction;
 /// transactions are a TODO). Returns a unified diff of original to final.
 pub struct MultiEditTool {
     session: Arc<dyn SandboxSession>,
-    activator: Option<Arc<dyn ConditionalSkillActivator>>,
+    activator: Option<Arc<dyn SkillActivationPort>>,
     transaction: Option<Arc<FileTransaction>>,
 }
 
@@ -37,7 +37,7 @@ impl MultiEditTool {
             transaction: None,
         }
     }
-    pub fn with_activator(mut self, activator: Option<Arc<dyn ConditionalSkillActivator>>) -> Self {
+    pub fn with_activator(mut self, activator: Option<Arc<dyn SkillActivationPort>>) -> Self {
         self.activator = activator;
         self
     }

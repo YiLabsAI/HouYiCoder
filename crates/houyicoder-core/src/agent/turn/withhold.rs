@@ -5,10 +5,9 @@
 //! same batch, with the model sending it again once the edit lands. One rule
 //! decides this for every path that releases one response's calls.
 
-use crate::agent::fallback::FallbackToolOutcome;
 use crate::observability::tool_failure_reason;
 use houyicoder_api::tool::{is_shell_tool, writes_files};
-use houyicoder_protocol::tool::tool_result_not_run;
+use houyicoder_protocol::tool::{FallbackToolOutcome, tool_result_not_run};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::agent::conditional_activation::ConditionalSkillActivator;
+use houyicoder_api::skill::SkillActivationPort;
 
 fn descriptor(name: &str, desc: &str, when: Option<&str>) -> SkillDescriptor {
     SkillDescriptor {
