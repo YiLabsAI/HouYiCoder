@@ -185,8 +185,7 @@ pub enum Pane {
     Sandbox,
     /// The /trajectory pane: a turn-organized distributed-trace view with
     /// an ASCII time axis. Shows session summary, turn list, and per-turn
-    /// event details with proportional latency bars. Mock data for now —
-    /// real wiring arrives when the observability log is connected.
+    /// event details with proportional latency bars from the session log.
     Trajectory,
     /// The /status pane: identity (version / session name / session id / cwd
     /// / provenance) plus runtime (model / mode / sandbox / breaker) plus

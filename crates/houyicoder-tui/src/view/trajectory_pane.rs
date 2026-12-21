@@ -31,7 +31,9 @@ use crate::view::byte_size::format_byte_size;
 use crate::view::line_wrap::{sanitize_display, truncate_spans, truncate_width, wrap_line};
 use crate::view::navigation::{ActionLabel, KeyLabel, key_hint};
 use crate::view::relative_time::{format_span_ms, now_epoch_secs, relative_time};
-use houyicoder_protocol::llm::{UsageProvenance, count_visible};
+#[cfg(test)]
+use houyicoder_protocol::llm::UsageProvenance;
+use houyicoder_protocol::llm::count_visible;
 use std::sync::Arc;
 use unicode_width::UnicodeWidthStr;
 
@@ -42,7 +44,6 @@ use filter::TurnFacts;
 mod drill_stack;
 mod list;
 mod record_detail;
-mod sample;
 mod view;
 
 pub(crate) use axis::ActiveAxis;
@@ -50,8 +51,6 @@ pub(crate) use axis::ActiveAxis;
 pub(crate) use axis::bar_width;
 pub(crate) use axis::positioned_bar;
 pub(crate) use axis::ruler_line_at;
-
-use sample::sample_trajectory;
 
 use crate::state::App;
 pub use detail::{TrajectoryDetailState, TrajectoryDetailView};
@@ -78,11 +77,11 @@ pub enum RecordBodyRead {
     Ready(Arc<TrajectoryRecord>),
 }
 
-/// The trajectory-data seam the render path calls. Matches the disk-search
-/// pattern: the TUI owns the contract + the plain-data view; the
-/// composition root injects an impl that holds the session id + reads the
-/// durable session log and folds events into the view. None in stub and
-/// unwired modes falls back to the mock so the pane still renders a demo.
+/// The trajectory source the render path calls. Like the disk-search pattern,
+/// the TUI owns the contract and the plain-data view while the composition
+/// root supplies an implementation holding the session id. It reads the
+/// durable session log and folds events into the view. None when no log is
+/// attached renders the empty state.
 pub trait TrajectoryLog: Send + Sync {
     /// Build the view from the session's durable event log. Called on every
     /// draw, so an implementation reuses its last view while the log has
@@ -306,10 +305,11 @@ pub(crate) fn resolve_detail_record(
         state.set_detail_record(None);
         return state.cursor();
     };
-    let detail = match log {
-        Some(log) => log.detail(&drill.key),
-        None => Arc::new(sample::sample_detail(&drill.key)),
+    let Some(log) = log else {
+        state.set_detail_record(None);
+        return state.cursor();
     };
+    let detail = log.detail(&drill.key);
     let visible = filter::visible_indices(&detail.records, state.record_filter());
     let orig_idx = visible
         .get(state.cursor())
@@ -340,11 +340,20 @@ pub(crate) fn note_drilled_row(state: &TrajectoryPaneState, view: &TrajectoryVie
     }
 }
 
+/// A detail for a drill whose records cannot be read: no log is attached or
+/// no turn identifies the read.
+fn detail_unavailable() -> Arc<TrajectoryDetailView> {
+    Arc::new(TrajectoryDetailView {
+        state: TrajectoryDetailState::Unavailable,
+        ..Default::default()
+    })
+}
+
 /// The records of the turn the drill is on, asked for once and then served from
 /// the source's cache.
 fn detail_for(app: &App, drill: Option<&TrajectoryDrill>) -> Arc<TrajectoryDetailView> {
     let Some(drill) = drill else {
-        return Arc::new(TrajectoryDetailView::default());
+        return detail_unavailable();
     };
     let active = app
         .ui
@@ -357,8 +366,8 @@ fn detail_for(app: &App, drill: Option<&TrajectoryDrill>) -> Arc<TrajectoryDetai
             log.request_detail(drill);
             log.detail(&drill.key)
         }
-        // Unwired: the demonstration answers, the same way it serves the rows.
-        None => Arc::new(sample::sample_detail(&drill.key)),
+        // No log attached: no detail has been read for this drill.
+        None => detail_unavailable(),
     }
 }
 
@@ -425,12 +434,10 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         .ui
         .trajectory
         .active_log(app.sessions.persistence.trajectory_log.as_ref());
-    // Real data when wired; fallback sample in unwired modes so the pane
-    // still renders demonstration rows.
     let traj = active_log
         .as_ref()
         .map(|l| l.trajectory())
-        .unwrap_or_else(|| Arc::new(sample_trajectory()));
+        .unwrap_or_else(|| Arc::new(TrajectoryView::default()));
     let level = app.ui.trajectory.level();
     if level == 1
         && let Some((header, body, footer, window)) =
@@ -467,9 +474,9 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         0 => None,
         _ => drilled_row(&app.ui.trajectory, &traj),
     };
-    // The records come from the detail seam, asked for by the key the drill
-    // holds: a draw serves what the read has produced.
-    let row = drilled.map(|index| &traj.rows[index]);
+    // The records come from the trajectory source, asked for by the key the
+    // drill holds: a draw serves what the read has produced.
+    let row = drilled.and_then(|index| traj.rows.get(index));
     // The drill names the turn; a row in hand names it too, which is what the
     // level renders from before the drill is recorded.
     let drill = app.ui.trajectory.drill().or_else(|| match row {

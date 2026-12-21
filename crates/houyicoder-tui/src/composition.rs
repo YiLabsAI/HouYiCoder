@@ -82,7 +82,7 @@ pub struct SessionHandoff {
     /// The resolved model name, for the status bar display. The composition
     /// root resolves this; the TUI never calls the config layer itself.
     pub model: String,
-    /// Injected trajectory source; None falls back to the mock trajectory.
+    /// Injected trajectory source; None renders the empty trajectory state.
     pub trajectory_log: Option<Arc<dyn TrajectoryLog>>,
     /// Injected export source; None makes /export report unavailable in this session.
     pub export_log: Option<Arc<dyn ExportLog>>,

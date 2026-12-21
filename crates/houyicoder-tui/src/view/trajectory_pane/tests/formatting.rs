@@ -387,6 +387,8 @@ fn test_record_read_shows_status() {
     assert!(render(&detail, RecordBodyRead::Pending).contains("reading this turn"));
     detail.state = TrajectoryDetailState::Failed;
     assert!(render(&detail, RecordBodyRead::Unavailable).contains("could not read this turn"));
+    detail.state = TrajectoryDetailState::Unavailable;
+    assert!(render(&detail, RecordBodyRead::Unavailable).contains("no longer loaded"));
 }
 
 /// A clean turn row ends with its duration and carries no checkmark; a failed

@@ -99,7 +99,9 @@ pub(super) fn draw_event_detail_resolved(
                 window,
             ));
         }
-        TrajectoryDetailState::Stale => return shared(draw_drill_gone()),
+        TrajectoryDetailState::Stale | TrajectoryDetailState::Unavailable => {
+            return shared(draw_drill_gone());
+        }
         TrajectoryDetailState::Ready => {}
     }
     let idx = cursor.min(detail.records.len().saturating_sub(1));

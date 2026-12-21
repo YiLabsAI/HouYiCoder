@@ -233,8 +233,8 @@ fn test_trajectory_session_no_crash() {
 
 /// PTY test: the turn list is read off the disk by a worker, so the pane has a
 /// moment where it has nothing to show. That moment must say so and must end:
-/// a pane stuck on loading, or one that fell back to the demonstration rows,
-/// would misreport the session.
+/// a pane stuck on loading, or one that showed fabricated rows, would
+/// misreport the session.
 #[test]
 #[ignore]
 fn test_trajectory_read_settles() {
@@ -270,15 +270,14 @@ fn test_trajectory_read_settles() {
         !plain.contains("loading trajectory"),
         "the read settles rather than staying on its loading line: {plain}"
     );
-    // The demonstration rows describe three turns; a session with none must
-    // never be shown them, so the sample's own count is the thing to look for.
+    // An empty session must never show a fabricated turn count or turn title.
     assert!(
         !plain.contains("3 turns"),
-        "an empty session is never shown the demonstration rows: {plain}"
+        "an empty session shows no fabricated turn count: {plain}"
     );
     assert!(
-        !plain.contains("wire the trajectory pane"),
-        "nor the demonstration turns: {plain}"
+        !plain.contains("fix the permission pipeline crash"),
+        "nor a fabricated turn title: {plain}"
     );
     // An ordinary character is not the pane's to keep: typing it closes the
     // pane and the character lands in the input box, visible, rather than

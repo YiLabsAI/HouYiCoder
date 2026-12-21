@@ -10,6 +10,7 @@ use super::record_detail;
 mod cache;
 mod columns;
 mod drill_stack;
+mod empty;
 mod fixtures;
 mod formatting;
 mod scroll;
@@ -17,7 +18,6 @@ mod selection;
 mod storage;
 mod timeline;
 
-use super::sample::sample_detail;
 use super::*;
 use crate::composition::app;
 use crate::keys::handle_working;
@@ -26,27 +26,39 @@ use crate::state::Screen;
 use crate::test_harness::render_text;
 use crate::view::working;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use fixtures::{detail_of_all, record_of, turn, view};
+use fixtures::{detail_of_all, record_of, turn, view, view_of};
 use houyicoder_protocol::frontend::SlashCommand;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, backend::TestBackend};
-use std::env::temp_dir;
-use std::fs::write;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 
-#[test]
-fn test_sample_has_turns_events() {
-    let t = sample_trajectory();
-    assert!(t.total_turns > 0 && t.failures > 0);
-    let key = match t.rows.first() {
-        Some(TrajectoryRow::Turn(turn)) => turn.key.clone(),
-        _ => panic!("a turn row"),
-    };
-    assert!(
-        !sample_detail(&key).records.is_empty(),
-        "the demonstration turn has records to drill into"
-    );
+struct ScenarioLog {
+    view: TrajectoryView,
+    detail: TrajectoryDetailView,
+}
+
+impl TrajectoryLog for ScenarioLog {
+    fn trajectory(&self) -> Arc<TrajectoryView> {
+        Arc::new(self.view.clone())
+    }
+
+    fn load_older(&self) {}
+    fn load_newer(&self) {}
+    fn load_earliest(&self) {}
+    fn return_to_tail(&self) {}
+    fn request_detail(&self, _drill: &TrajectoryDrill) {}
+
+    fn detail(&self, _key: &TrajectoryTurnKey) -> Arc<TrajectoryDetailView> {
+        Arc::new(self.detail.clone())
+    }
+}
+
+fn scenario_app(view: TrajectoryView, detail: TrajectoryDetailView) -> App {
+    let mut app = app();
+    app.ui.navigation.pane = Pane::Trajectory;
+    app.sessions.persistence.trajectory_log = Some(Arc::new(ScenarioLog { view, detail }));
+    app
 }
 
 #[test]
@@ -124,8 +136,10 @@ fn test_down_clamps_last_row() {
     // Adversarial: the bug was Down past the last row made the selection
     // glyph vanish (no row matched the out-of-range cursor). With clamping
     // in both render and the key handler, the cursor pins to the last row.
-    let mut app = app();
-    app.ui.navigation.pane = Pane::Trajectory;
+    let mut app = scenario_app(
+        view_of(vec![turn(1, "one"), turn(2, "two"), turn(3, "three")]),
+        TrajectoryDetailView::default(),
+    );
     // First render stashes the list length; simulate by drawing once.
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -166,9 +180,8 @@ fn test_level0_renders_turn_list() {
 }
 
 /// A stub TrajectoryLog that flips a shared flag when called, so a test can
-/// prove the render path read from the seam (not the mock fallback) when the
-/// composition root attached an impl. The flag is shared via Arc so the test
-/// reads it after the draw without downcasting the trait object.
+/// prove the render path read from the attached source. The flag is shared via
+/// Arc so the test reads it after the draw without downcasting the object.
 struct StubLog {
     called: Arc<Mutex<bool>>,
 }
@@ -213,9 +226,9 @@ impl TrajectoryLog for StubLog {
 }
 
 #[test]
-fn test_attached_seam_supplies_view() {
-    // When the seam is Some, draw_content must call it (covering the Some
-    // branch) rather than the mock fallback. The stub flips a shared flag on
+fn test_attached_log_supplies_view() {
+    // When the log is Some, draw_content must call it (covering the Some
+    // branch) rather than the empty fallback. The stub flips a shared flag on
     // call; a render pass leaves it set.
     let flag = Arc::new(Mutex::new(false));
     let mut app = app();
@@ -232,16 +245,24 @@ fn test_attached_seam_supplies_view() {
         .unwrap();
     assert!(
         *flag.lock().unwrap(),
-        "draw_content must call the attached seam, not the mock fallback"
+        "draw_content must call the attached log, not an empty fallback"
     );
 }
 
 #[test]
 fn test_level1_renders_row_detail() {
     // Drilling a [bg] row (dream/compact/save) shows that row's detail at L1,
-    // not the first turn's events. turn_idx 2 = the dream [bg] row in the mock.
-    let mut app = app();
-    app.ui.navigation.pane = Pane::Trajectory;
+    // not a turn's events.
+    let view = view(vec![
+        TrajectoryRow::Turn(turn(1, "one")),
+        TrajectoryRow::Turn(turn(2, "two")),
+        TrajectoryRow::Bg(TrajectoryBg {
+            kind: "dream".into(),
+            summary: "consolidate".into(),
+            duration_ms: 10,
+        }),
+    ]);
+    let app = scenario_app(view, TrajectoryDetailView::default());
     app.ui.trajectory.set_level(1);
     app.ui.trajectory.set_turn_idx(2);
     let backend = TestBackend::new(80, 24);
@@ -259,8 +280,10 @@ fn test_level1_renders_row_detail() {
 
 #[test]
 fn test_level1_renders_turn_detail() {
-    let mut app = app();
-    app.ui.navigation.pane = Pane::Trajectory;
+    let app = scenario_app(
+        view_of(vec![turn(1, "one")]),
+        detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, Some("hi"))]),
+    );
     app.ui.trajectory.set_level(1);
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -273,8 +296,10 @@ fn test_level1_renders_turn_detail() {
 
 #[test]
 fn test_level2_renders_event_detail() {
-    let mut app = app();
-    app.ui.navigation.pane = Pane::Trajectory;
+    let app = scenario_app(
+        view_of(vec![turn(1, "one")]),
+        detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, Some("hi"))]),
+    );
     app.ui.trajectory.set_level(2);
     let backend = TestBackend::new(80, 24);
     let mut terminal = Terminal::new(backend).unwrap();
@@ -285,12 +310,11 @@ fn test_level2_renders_event_detail() {
         .unwrap();
 }
 
-/// L2 detail renders every field a record can carry, not just the ones a mock
-/// happens to fill. Drives draw_event_detail over model and tool records
-/// holding thinking, input, and output, and asserts each reaches the body. A
-/// name-match table once masked an empty L2 body for real records while the
-/// mock rendered fine, so these records carry the typed kinds the reader
-/// emits rather than a name the draw path has to match on.
+/// L2 detail renders every field a record can carry, not just the ones a
+/// fixture happens to fill. Drives draw_event_detail over model and tool
+/// records holding thinking, input, and output, and asserts each reaches the
+/// body. These records carry the typed kinds the reader emits rather than a
+/// name the draw path has to match on.
 #[test]
 fn test_level2_renders_record_detail() {
     fn ev(
@@ -376,21 +400,24 @@ fn test_level2_renders_record_detail() {
     );
 }
 
-/// Gantt-bar visual invariants on the mock trajectory at the turn-detail
-/// level: the bar glyph renders, the selection glyph pins the focused row,
-/// and the mock's content (a "cargo test" call) shows.
-/// The sample is the only data with non-zero duration_ms (hardcoded in
-/// the sample fixture); the real binary always wires a real SessionLog
-/// whose fresh session has zero turns, so the bars are unreachable on the
-/// real-binary PTY path — this unit test holds the bar invariants where
-/// they are reachable, and dumps the rendered level to a temp file for
-/// human visual review (the Gantt timeline, the cursor row, the unicode
-/// bars vs ASCII hashes).
+/// Gantt-bar visual invariants at the turn-detail level: the bar glyph
+/// renders, the selection glyph pins the focused row, and the tool-call
+/// summary shows.
 #[test]
-fn test_trajectory_bar_invariants_mock() {
-    let mut app = app();
+fn test_trajectory_bar_invariants() {
+    let mut record = record_of(TrajectoryRecordKind::Tool, Some("hi"));
+    record.summary = "cargo test --workspace".into();
+    record.duration_ms = 500;
+    record.duration_measured = true;
+    let turn = turn(1, "one");
+    let detail = TrajectoryDetailView {
+        state: TrajectoryDetailState::Ready,
+        turn: Some(turn.clone()),
+        records: vec![record],
+        truncated: false,
+    };
+    let mut app = scenario_app(view_of(vec![turn]), detail);
     app.ui.navigation.screen = Screen::Working;
-    app.ui.navigation.pane = Pane::Trajectory;
     app.ui.trajectory.set_level(1);
     let out = render_text(&app, 100, 40);
     let glyphs = detect_glyph_set();
@@ -404,10 +431,8 @@ fn test_trajectory_bar_invariants_mock() {
     );
     assert!(
         out.contains("cargo test"),
-        "the mock's tool-call content must render:\n{out}"
+        "the tool-call summary must render:\n{out}"
     );
-    let path = temp_dir().join("houyi-trajectory-capture.txt");
-    write(&path, &out).unwrap();
 }
 
 /// Secrets in tool I/O must NOT render on the trajectory pane (a human-facing
@@ -464,8 +489,10 @@ fn test_event_detail_redacts_secrets() {
 
 #[test]
 fn test_enter_drill_esc_back() {
-    let mut app = app();
-    app.ui.navigation.pane = Pane::Trajectory;
+    let mut app = scenario_app(
+        view_of(vec![turn(1, "one")]),
+        detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, Some("hi"))]),
+    );
     // Render once so the turn-list length is stashed — the drill guard reads
     // it to decide whether Enter may drill (it must not drill into an empty
     // row list). Without this render the stashed length is 0 and the guard
@@ -906,7 +933,10 @@ fn test_session_header_states_miss() {
 /// Entering trajectory initializes cursor to tail, and draw clamps and persists it.
 #[test]
 fn test_enter_trajectory_clamps_tail() {
-    let mut app = app();
+    let mut app = scenario_app(
+        view_of(vec![turn(1, "one"), turn(2, "two")]),
+        detail_of_all(vec![record_of(TrajectoryRecordKind::Tool, Some("hi"))]),
+    );
     app.run_command(SlashCommand::Trajectory);
     assert_eq!(app.ui.trajectory.cursor(), usize::MAX);
     let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
@@ -926,8 +956,13 @@ fn test_enter_trajectory_clamps_tail() {
 /// Level 1 navigation properly uses events length, allowing Down to advance.
 #[test]
 fn test_level1_navigates_events() {
-    let mut app = app();
-    app.ui.navigation.pane = Pane::Trajectory;
+    let mut app = scenario_app(
+        view_of(vec![turn(1, "one")]),
+        detail_of_all(vec![
+            record_of(TrajectoryRecordKind::Tool, Some("hi")),
+            record_of(TrajectoryRecordKind::Model, None),
+        ]),
+    );
     app.ui.trajectory.set_level(1);
     app.ui.trajectory.set_turn_idx(0);
     app.ui.trajectory.set_cursor(0);
@@ -938,7 +973,7 @@ fn test_level1_navigates_events() {
         })
         .unwrap();
     let event_count = app.ui.trajectory.list_len();
-    assert!(event_count > 1, "mock turn 0 has multiple events");
+    assert!(event_count > 1, "fixture turn 0 has multiple events");
     // Down advances through events
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     assert_eq!(app.ui.trajectory.cursor(), 1);
@@ -1536,9 +1571,8 @@ fn test_list_renders_read_states() {
             "could not read trajectory history",
         ),
     ] {
-        let mut view = sample_trajectory();
+        let mut view = view(Vec::new());
         view.state = state;
-        view.rows.clear();
         let (_header, body, _footer, _sel) =
             list::draw_turn_list(&TrajectoryPaneState::default(), &view, 0, area);
         let text: String = body.iter().map(|line| line.to_string()).collect();
@@ -1555,11 +1589,11 @@ fn test_list_renders_read_states() {
 /// their original screen positions.
 #[test]
 fn test_loading_more_keeps_rows() {
-    let mut view = sample_trajectory();
+    let mut view = view_of(vec![turn(1, "one"), turn(2, "two")]);
     view.state = TrajectoryViewState::LoadingMore;
     let rows_before = view.rows.len();
     let area = Rect::new(0, 0, 120, 40);
-    let ready_view = sample_trajectory();
+    let ready_view = view_of(vec![turn(1, "one"), turn(2, "two")]);
     let (_hdr, ready_body, _f, _s) =
         list::draw_turn_list(&TrajectoryPaneState::default(), &ready_view, 0, area);
     let (_header, body, _footer, _sel) =

@@ -26,6 +26,9 @@ pub enum TrajectoryDetailState {
     /// The turn's history was cleared, so the key names a turn of a history
     /// that is no longer the session's.
     Stale,
+    /// No detail can be read: no log is attached or no turn identifies the
+    /// read.
+    Unavailable,
 }
 
 /// One turn's records, as the drill levels render them.
@@ -173,9 +176,11 @@ pub(super) fn draw_turn_detail(
             "  could not read this turn's records",
             Color::Red,
         )])),
-        // The history was cleared under the drill: the key names a turn
-        // that is not this session's to show.
-        TrajectoryDetailState::Stale => return draw_drill_gone(),
+        // The history was cleared under the drill or no log is attached: no
+        // turn detail can be shown.
+        TrajectoryDetailState::Stale | TrajectoryDetailState::Unavailable => {
+            return draw_drill_gone();
+        }
     }
     let footer = detail_footer(show_nav, filter, &layout.facts);
     (header, body, footer, BodyScroll::Offset(0))

@@ -297,8 +297,8 @@ pub struct RecapSpend {
 ///
 /// The rows come from a bounded page read, so the first frame after a session
 /// is opened has nothing to show yet. That is a state of its own: a pane that
-/// rendered an empty list, or fell back to the demonstration rows, would tell
-/// the user the session has no turns when the read simply has not landed.
+/// rendered an empty list, or fabricated rows, would tell the user the session
+/// has no turns when the read simply has not landed.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum TrajectoryViewState {
     /// The first page is being read.

@@ -580,11 +580,11 @@ pub(super) fn draw_turn_list(
     let mut body = Vec::new();
     let mut sel_line = 0usize;
     // A read that has not landed is its own state. Rendering an empty list
-    // would say the session has no turns, and the demonstration rows would say
-    // it has turns it does not.
+    // would say the session has no turns, which is false while the read is
+    // still running or failed.
     match traj.state {
         // Nothing truthful to list yet, so the body says so instead of showing
-        // an empty table or the demonstration rows.
+        // an empty table.
         TrajectoryViewState::Loading => {
             body.push(line(vec![sp("  loading trajectory...", Color::DarkGray)]));
             return (

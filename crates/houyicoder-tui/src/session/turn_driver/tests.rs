@@ -802,8 +802,9 @@ fn test_slash_queries_ship_connected() {
         "Model opens the Model pane"
     );
 
-    // /trajectory now opens a pane directly (mock data, no server query),
-    // so it does not produce a "fetching" system line. The pane is the surface.
+    // /trajectory opens a pane directly from the session log or the empty
+    // state, with no server query, so it does not produce a "fetching" system
+    // line. The pane is the surface.
     app.run_command(SlashCommand::Trajectory);
     assert_eq!(app.ui.navigation.pane, Pane::Trajectory);
 
