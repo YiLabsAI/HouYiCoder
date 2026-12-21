@@ -134,14 +134,6 @@ impl RetentionPolicy for CacheLivenessRetentionPolicy {
         } else {
             self.cached.cache_live_readonly()
         };
-        if ctx.is_superseded {
-            if ctx.mutating
-                && let Some(hash) = ctx.block_ref
-            {
-                self.cached.forget(hash);
-            }
-            return RetentionDecision::Evict;
-        }
         let held = if ctx.mutating {
             ctx.block_ref.and_then(|hash| {
                 self.cached.lookup_held(
@@ -155,6 +147,15 @@ impl RetentionPolicy for CacheLivenessRetentionPolicy {
             ctx.block_ref
                 .and_then(|hash| self.cached.lookup_held_readonly(hash))
         };
+        let keep_held = alive && !self.cached.materialize_demoted() && held.is_some();
+        if ctx.is_superseded && !keep_held {
+            if ctx.mutating
+                && let Some(hash) = ctx.block_ref
+            {
+                self.cached.forget(hash);
+            }
+            return RetentionDecision::Evict;
+        }
         let mut decision = if alive && let Some(d) = held {
             d
         } else {

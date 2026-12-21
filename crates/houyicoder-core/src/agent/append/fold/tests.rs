@@ -39,16 +39,20 @@ fn ev(session: SessionId, kind: SessionEvent) -> SessionLogEntry {
     }
 }
 
-fn runner() -> Arc<Runner> {
+fn runner_on(model: &str) -> Arc<Runner> {
     Arc::new(Runner::new(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),
         Arc::new(FakeProvider::text("done")),
         ToolRegistry::new(),
         RunnerConfig {
-            model: "test".into(),
+            model: model.into(),
             ..RunnerConfig::default()
         },
     ))
+}
+
+fn runner() -> Arc<Runner> {
+    runner_on("test")
 }
 
 /// A session whose first result is followed by rounds assistant messages, so
@@ -258,10 +262,10 @@ async fn test_collapse_opens_window() {
     );
 }
 
-/// A partial collapse with no eligible payloads keeps the fold window open
-/// for the next turn instead of consuming it on a no-op batch.
+/// A partial collapse window is consumed by an empty batch, so the next turn
+/// does not inherit a stale fold trigger.
 #[tokio::test]
-async fn test_pending_survives_empty_turn() {
+async fn test_empty_turn_clears_pending() {
     let runner = runner();
     let session = SessionId::new();
     let young = aged_result(session, 0, 2_048);
@@ -282,9 +286,30 @@ async fn test_pending_survives_empty_turn() {
         .await
         .expect("plan runs");
     assert!(
-        runner.cached_prefix().payload_folded("result:big"),
-        "the open fold window survives the empty turn"
+        !runner.cached_prefix().payload_folded("result:big"),
+        "the stale fold window does not survive the empty turn"
     );
+}
+
+/// A warm cache hit cancels a collapse-triggered fold window before the next
+/// assembly, so an unrelated rewrite waits for an open window.
+#[tokio::test]
+async fn test_warm_hit_clears_pending() {
+    let runner = runner();
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 2_048);
+    runner.cached_prefix().record_turn(now_millis(), 100_000);
+    runner.cached_prefix().record_turn(now_millis(), 20_000);
+    runner.cached_prefix().record_turn(now_millis(), 80_000);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert!(
+        !runner.cached_prefix().payload_folded("result:big"),
+        "a warm hit cancels the collapse fold window"
+    );
+    assert_eq!(fold_records(&runner, session), 0);
 }
 
 /// Old mutating-call arguments fold too, and the call's result keeps its
@@ -606,7 +631,7 @@ fn two_payloads(session: SessionId, later_rounds: usize) -> Vec<SessionLogEntry>
 /// prefix.
 #[tokio::test]
 async fn test_fold_batch_not_repeated() {
-    let runner = runner();
+    let runner = runner_on("test[1m]");
     let session = SessionId::new();
     let events = two_payloads(session, 0);
     runner
@@ -657,18 +682,18 @@ async fn test_fold_batch_not_repeated() {
 fn test_live_floor_scales() {
     assert_eq!(
         super::live_reclaim_floor(120_000),
-        64_000,
+        80_000,
         "a small request uses the fixed floor"
     );
     assert_eq!(
-        super::live_reclaim_floor(192_000),
-        64_000,
+        super::live_reclaim_floor(160_000),
+        80_000,
         "a share at the floor keeps the floor"
     );
     assert_eq!(
         super::live_reclaim_floor(300_000),
-        100_000,
-        "a large request scales the floor to a third of its input"
+        150_000,
+        "a large request scales the floor to half of its input"
     );
 }
 
@@ -677,20 +702,20 @@ fn test_live_floor_scales() {
 /// cached suffix than it saves.
 #[tokio::test]
 async fn test_live_fold_defers() {
-    let runner = runner();
+    let runner = runner_on("test[1m]");
     let session = SessionId::new();
     let events = two_payloads(session, 15);
-    let usage = live_turn(300_000);
+    let usage = live_turn(200_000);
     record_turn(
         &runner.observability,
         "test",
         &usage,
-        300_000,
+        200_000,
         0,
         1_000_000,
         8_000,
     );
-    runner.cached_prefix().record_turn(now_millis(), 299_000);
+    runner.cached_prefix().record_turn(now_millis(), 199_000);
     runner
         .plan_payload_folds(session, &events, "test")
         .await
@@ -710,20 +735,20 @@ async fn test_live_fold_defers() {
 /// above the floor still runs in place.
 #[tokio::test]
 async fn test_live_fold_runs() {
-    let runner = runner();
+    let runner = runner_on("test[1m]");
     let session = SessionId::new();
     let events = aged_result(session, 24, 500_000);
-    let usage = live_turn(300_000);
+    let usage = live_turn(180_000);
     record_turn(
         &runner.observability,
         "test",
         &usage,
-        300_000,
+        180_000,
         0,
         1_000_000,
         8_000,
     );
-    runner.cached_prefix().record_turn(now_millis(), 299_000);
+    runner.cached_prefix().record_turn(now_millis(), 179_000);
     runner
         .plan_payload_folds(session, &events, "test")
         .await
@@ -732,6 +757,35 @@ async fn test_live_fold_runs() {
     assert!(
         runner.cached_prefix().payload_folded("result:big"),
         "a reclaim above the live floor pays for the rewrite"
+    );
+}
+
+/// A live fold that would pay for itself skips when the request is close to
+/// the force-compaction gate, leaving the prefix intact for compaction.
+#[tokio::test]
+async fn test_compaction_band_skips_fold() {
+    let runner = runner_on("test[1m]");
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 500_000);
+    let usage = live_turn(250_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        250_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    runner.cached_prefix().record_turn(now_millis(), 249_000);
+    runner
+        .plan_payload_folds(session, &events, "test")
+        .await
+        .expect("plan runs");
+    assert_eq!(fold_records(&runner, session), 0);
+    assert!(
+        !runner.cached_prefix().payload_folded("result:big"),
+        "a request in the compaction band avoids a live prefix rewrite"
     );
 }
 

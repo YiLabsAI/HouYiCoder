@@ -199,6 +199,7 @@ impl CachedPrefixState {
                 }
             } else if cache_read_tokens > 0 {
                 state.dead_band = false;
+                state.fold_pending = false;
                 if state.pending == Recompute::All {
                     state.pending = Recompute::None;
                 }
@@ -349,12 +350,22 @@ impl CachedPrefixState {
             let pending_demote = state.materialize_demoted && state.retention_demoted;
             state.retention_demoted = pending_demote;
             let floor = assembly_id.saturating_sub(PRUNE_AFTER_ASSEMBLIES);
+            let generation = self.generation();
             let before = state.decisions.len();
+            let mut pruned_current = false;
             state.decisions.retain(|_, held| {
-                held.generation == self.generation() && held.last_seen_assembly >= floor
+                let keep = held.generation == generation && held.last_seen_assembly >= floor;
+                if !keep && held.generation == generation {
+                    pruned_current = true;
+                }
+                keep
             });
             if state.decisions.len() != before {
                 state.dirty = true;
+            }
+            if pruned_current {
+                state.prefix_changed = true;
+                state.retention_demoted = true;
             }
             match replace(&mut state.pending, Recompute::None) {
                 Recompute::All => {
@@ -365,7 +376,6 @@ impl CachedPrefixState {
                     state.dead_band = true;
                 }
                 Recompute::OverAge => {
-                    let generation = self.generation();
                     let before = state.decisions.len();
                     state.decisions.retain(|_, held| {
                         held.generation == generation
@@ -510,11 +520,15 @@ impl CachedPrefixState {
     /// both count toward the batch threshold and survive a resume as a
     /// decision the last request no longer sent.
     pub(super) fn forget(&self, hash: &str) {
+        let generation = self.generation();
         if let Ok(mut state) = self.state.lock()
-            && state.decisions.remove(hash).is_some()
+            && let Some(held) = state.decisions.remove(hash)
         {
             state.dirty = true;
             state.prefix_changed = true;
+            if held.generation == generation {
+                state.retention_demoted = true;
+            }
         }
     }
 

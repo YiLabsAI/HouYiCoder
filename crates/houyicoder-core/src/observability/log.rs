@@ -261,6 +261,11 @@ impl ObservabilityLog {
         self.last_turn_delta.as_ref()
     }
 
+    /// The context window this log was created with.
+    pub fn context_window(&self) -> u32 {
+        self.context_window
+    }
+
     /// Cumulative usage across every turn this log folded. Test-only: a
     /// reader outside the module uses the per-turn delta or the cost summary,
     /// which cover the same figures with their span made explicit.

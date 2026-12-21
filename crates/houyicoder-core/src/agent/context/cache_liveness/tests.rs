@@ -161,16 +161,58 @@ fn test_policy_evicts_superseded_block() {
         policy.decide(&ctx(0, Some("h1"), 1)),
         RetentionDecision::Materialize
     );
+    assert!(s.demote_materialized_decisions(true));
+    s.clear_retention_demoted();
     let mut c = ctx(0, Some("h1"), 2);
     c.is_superseded = true;
     assert_eq!(policy.decide(&c), RetentionDecision::Evict);
     assert!(
         s.decision_snapshot().is_empty(),
-        "a superseded block's row is removed, not kept at Materialize"
+        "a demoted superseded block's row is removed"
     );
     assert!(
         s.drain_if_dirty().is_some(),
         "the removal is a durable map change"
+    );
+    assert!(
+        s.retention_demoted(),
+        "removing the held row attributes the break to retention"
+    );
+}
+
+#[test]
+fn test_live_holds_superseded_block() {
+    let s = Arc::new(CachedPrefixState::new());
+    s.record_turn(1_000, 800);
+    let policy = CacheLivenessRetentionPolicy::new(Arc::clone(&s));
+    assert_eq!(
+        policy.decide(&ctx(0, Some("h1"), 1)),
+        RetentionDecision::Materialize
+    );
+    drop(s.drain_if_dirty());
+    let mut c = ctx(0, Some("h1"), 2);
+    c.is_superseded = true;
+    assert_eq!(
+        policy.decide(&c),
+        RetentionDecision::Materialize,
+        "a live held block keeps its tier while superseded"
+    );
+    assert_eq!(
+        s.decision_snapshot().len(),
+        1,
+        "the held row stays while the cache is live"
+    );
+    s.record_turn(2_000, 0);
+    let mut after_miss = ctx(0, Some("h1"), 3);
+    after_miss.is_superseded = true;
+    assert_eq!(
+        policy.decide(&after_miss),
+        RetentionDecision::Evict,
+        "a reported miss releases the held block"
+    );
+    assert!(
+        s.decision_snapshot().is_empty(),
+        "the released row is removed"
     );
 }
 
@@ -530,6 +572,10 @@ fn test_prune_drops_unseen() {
     assert!(
         s.decision_snapshot().is_empty(),
         "rows unseen for the prune window are dropped"
+    );
+    assert!(
+        s.retention_demoted(),
+        "pruning held rows attributes the break to retention"
     );
 }
 

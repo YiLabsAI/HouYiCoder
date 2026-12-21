@@ -8,6 +8,7 @@ use houyicoder_context::{
     CachedBlockDecision, ContextSnapshot, SessionEvent, SessionId, SessionLogEntry,
 };
 use houyicoder_protocol::block_ref::block_addresses;
+use houyicoder_protocol::frontend::context::force_compact_threshold;
 
 use super::Runner;
 use crate::agent::RunError;
@@ -25,11 +26,11 @@ const FOLD_PRESSURE_INPUT_TOKENS: u64 = 90_000;
 /// the front of the request invalidates every cached token after it, so a
 /// small reclaim costs far more cache than it saves; the batch waits for the
 /// next open window or for a reclaim large enough to pay for the suffix.
-const FOLD_PRESSURE_RECLAIM_TOKENS: u64 = 64_000;
+const FOLD_PRESSURE_RECLAIM_TOKENS: u64 = 80_000;
 
 /// Divisor of the observed input a live-cache batch must reclaim: the
 /// invalidated suffix grows with the request, so the floor grows with it.
-const FOLD_PRESSURE_RECLAIM_DIVISOR: u64 = 3;
+const FOLD_PRESSURE_RECLAIM_DIVISOR: u64 = 2;
 
 /// Bytes per estimated token for the reclaim figure: a byte count is an
 /// upper bound on the tokens the same text costs.
@@ -285,21 +286,36 @@ impl Runner {
     /// cache can stay warm for hours, and the provider's next report says
     /// whether the prefix is still live.
     fn fold_batch_due(&self, payloads: &[FoldPayload]) -> bool {
+        let pending = self.cached_prefix.take_fold_pending();
         if payloads.is_empty() {
             return false;
         }
-        let window_open =
-            self.cached_prefix.take_fold_pending() || !self.cached_prefix.cache_live();
+        let window_open = pending || !self.cached_prefix.cache_live();
         if window_open {
             return true;
         }
-        let observed = self
+        let (observed, window) = self
             .observability
             .lock()
             .ok()
-            .and_then(|ol| ol.last_turn_delta().map(|delta| delta.input))
-            .unwrap_or(0);
+            .map(|ol| {
+                (
+                    ol.last_turn_delta().map(|delta| delta.input).unwrap_or(0),
+                    ol.context_window(),
+                )
+            })
+            .unwrap_or((0, 0));
         if observed <= FOLD_PRESSURE_INPUT_TOKENS {
+            return false;
+        }
+        let window = if window > 0 {
+            window
+        } else {
+            self.snapshot_inference().context_window
+        };
+        if window > 0
+            && observed >= u64::from(force_compact_threshold(window)).saturating_mul(3) / 4
+        {
             return false;
         }
         let savings: u64 = payloads
