@@ -27,7 +27,7 @@ use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, key_hint};
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     // The detail level is only meaningful with a selected row; a stale level
     // over an empty list falls back to the list rather than drawing nothing.
-    if app.ui.lsp_pane.level == 1 && app.ui.lsp_pane.selected().is_some() {
+    if app.ui.panes.lsp_pane.level == 1 && app.ui.panes.lsp_pane.selected().is_some() {
         draw_detail(f, inner, app);
     } else {
         draw_list(f, inner, app);
@@ -45,7 +45,7 @@ fn draw_list(f: &mut Frame, inner: Rect, app: &App) {
         ])
         .split(inner);
 
-    let pane = &app.ui.lsp_pane;
+    let pane = &app.ui.panes.lsp_pane;
     let running = pane
         .rows
         .iter()
@@ -134,7 +134,7 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App) {
             Constraint::Length(1),
         ])
         .split(inner);
-    let pane = &app.ui.lsp_pane;
+    let pane = &app.ui.panes.lsp_pane;
     let Some(view) = pane.selected() else {
         return;
     };

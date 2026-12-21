@@ -39,7 +39,7 @@ pub(crate) const TASKS_PANE_HEIGHT: u16 = 16;
 
 /// The pane's content: the open detail, otherwise the list.
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
-    if let Some(detail) = app.ui.tasks_pane.detail() {
+    if let Some(detail) = app.ui.panes.tasks_pane.detail() {
         draw_detail(f, inner, app, detail);
         return;
     }
@@ -56,7 +56,7 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     f.render_widget(Paragraph::new(head_line(&rows)), chunks[0]);
 
     let ids = task_ids(&rows);
-    let selected = app.ui.tasks_pane.selected_row(&ids).unwrap_or(0);
+    let selected = app.ui.panes.tasks_pane.selected_row(&ids).unwrap_or(0);
     if rows.is_empty() {
         f.render_widget(
             Paragraph::new("No background commands.").style(Style::new().fg(Color::DarkGray)),
@@ -219,7 +219,7 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &TaskDetail) {
 
     let body = body_lines(record);
     let max_offset = max_scroll_offset(&body, rows[1].width, rows[1].height);
-    app.ui.tasks_pane.set_detail_max_offset(max_offset);
+    app.ui.panes.tasks_pane.set_detail_max_offset(max_offset);
     f.render_widget(
         Paragraph::new(body)
             .wrap(Wrap { trim: false })

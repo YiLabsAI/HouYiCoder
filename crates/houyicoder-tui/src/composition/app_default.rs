@@ -7,13 +7,8 @@ use std::sync::Arc;
 
 use houyicoder_protocol::frontend::SessionId;
 
-use crate::agents_state::AgentsPaneState;
-use crate::fleet::strip_state::FleetStripState;
-use crate::hooks_state::HooksPaneState;
 use crate::input::Input;
-use crate::memory_state::MemoryPaneState;
 use crate::notifications::NotificationState;
-use crate::permission_pane_state::PermissionPaneState;
 use crate::renderer::{PreparedFrame, Renderer};
 use crate::resume_picker::SessionPickerState;
 use crate::selection::SystemClipboard;
@@ -22,10 +17,8 @@ use crate::session::Session;
 use crate::session::identity::SessionIdentity;
 use crate::sessions::Sessions;
 use crate::skill_picker_state::SkillPickerState;
-use crate::skills_state::SkillsPaneState;
-use crate::state::model_draft::ModelDraft;
-use crate::state::{ParkedViewStates, TrajectoryPaneState};
-use crate::ui::{Navigation, TerminalState, Ui};
+use crate::transcript::parked_view_states::ParkedViewStates;
+use crate::ui::{Navigation, PaneStates, TerminalState, Ui};
 
 pub fn app() -> App {
     App {
@@ -46,19 +39,7 @@ pub fn app() -> App {
             parked_view_states: ParkedViewStates::default(),
             teammate_view: None,
             verbose: false,
-            permission_pane: PermissionPaneState::default(),
-            skills_pane: SkillsPaneState::default(),
-            tasks_pane: Default::default(),
-            hooks_pane: HooksPaneState::default(),
-            mcp_pane: Default::default(),
-            lsp_pane: Default::default(),
-            memory: MemoryPaneState::default(),
-            agents_pane: AgentsPaneState::default(),
-            fleet: FleetStripState::default(),
-            model: ModelDraft::default(),
-            trajectory: TrajectoryPaneState::default(),
-            worktree_pane: Default::default(),
-            sandbox_pane: Default::default(),
+            panes: PaneStates::default(),
             displayed_tokens: Cell::new(0),
             last_title: None,
             selection: Selections::default(),

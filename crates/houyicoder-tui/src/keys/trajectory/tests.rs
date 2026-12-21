@@ -73,8 +73,8 @@ impl TrajectoryLog for RecordingLog {
 fn trajectory_app(rows: usize, newer_hidden: usize) -> (App, Arc<Mutex<Reads>>) {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(0);
-    app.ui.trajectory.set_list_len(rows);
+    app.ui.panes.trajectory.set_level(0);
+    app.ui.panes.trajectory.set_list_len(rows);
     let reads = Arc::new(Mutex::new(Reads::default()));
     let log = Arc::new(RecordingLog {
         reads: Arc::clone(&reads),
@@ -89,19 +89,19 @@ fn trajectory_app(rows: usize, newer_hidden: usize) -> (App, Arc<Mutex<Reads>>) 
 #[test]
 fn test_page_up_moves_list() {
     let (mut app, reads) = trajectory_app(50, 0);
-    app.ui.trajectory.set_cursor(20);
+    app.ui.panes.trajectory.set_cursor(20);
     assert!(handle(&mut app, key(KeyCode::PageUp)));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         10,
         "a page moves the cursor up a fixed ten rows"
     );
     assert_eq!(reads.lock().expect("reads").older, 0, "not at the top yet");
 
     // From near the top a page reaches row zero and widens the window.
-    app.ui.trajectory.set_cursor(5);
+    app.ui.panes.trajectory.set_cursor(5);
     assert!(handle(&mut app, key(KeyCode::PageUp)));
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
     assert_eq!(
         reads.lock().expect("reads").older,
         1,
@@ -114,15 +114,23 @@ fn test_page_up_moves_list() {
 #[test]
 fn test_page_down_moves_list() {
     let (mut app, reads) = trajectory_app(50, 3);
-    app.ui.trajectory.set_cursor(20);
+    app.ui.panes.trajectory.set_cursor(20);
     assert!(handle(&mut app, key(KeyCode::PageDown)));
-    assert_eq!(app.ui.trajectory.cursor(), 30, "a page moves down ten rows");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        30,
+        "a page moves down ten rows"
+    );
     assert_eq!(reads.lock().expect("reads").newer, 0, "not at the last row");
 
     // From near the last row a page reaches it and reads newer turns.
-    app.ui.trajectory.set_cursor(45);
+    app.ui.panes.trajectory.set_cursor(45);
     assert!(handle(&mut app, key(KeyCode::PageDown)));
-    assert_eq!(app.ui.trajectory.cursor(), 49, "clamps to the last row");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        49,
+        "clamps to the last row"
+    );
     assert_eq!(
         reads.lock().expect("reads").newer,
         1,
@@ -135,9 +143,9 @@ fn test_page_down_moves_list() {
 #[test]
 fn test_page_down_at_tail() {
     let (mut app, reads) = trajectory_app(50, 0);
-    app.ui.trajectory.set_cursor(49);
+    app.ui.panes.trajectory.set_cursor(49);
     assert!(handle(&mut app, key(KeyCode::PageDown)));
-    assert_eq!(app.ui.trajectory.cursor(), 49);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 49);
     assert_eq!(
         reads.lock().expect("reads").newer,
         0,
@@ -150,9 +158,13 @@ fn test_page_down_at_tail() {
 #[test]
 fn test_down_pages_newer() {
     let (mut app, reads) = trajectory_app(50, 3);
-    app.ui.trajectory.set_cursor(49);
+    app.ui.panes.trajectory.set_cursor(49);
     assert!(handle(&mut app, key(KeyCode::Down)));
-    assert_eq!(app.ui.trajectory.cursor(), 49, "stays on the last row");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        49,
+        "stays on the last row"
+    );
     assert_eq!(
         reads.lock().expect("reads").newer,
         1,
@@ -237,9 +249,9 @@ fn sample_l1_app() -> App {
     }
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(1);
-    app.ui.trajectory.set_list_len(10);
-    app.ui.trajectory.set_drill(TrajectoryDrill {
+    app.ui.panes.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_list_len(10);
+    app.ui.panes.trajectory.set_drill(TrajectoryDrill {
         key: key.clone(),
         number: 1,
         history_generation: 0,
@@ -260,60 +272,78 @@ fn sample_l1_app() -> App {
 #[test]
 fn test_tab_keeps_selection() {
     let mut app = sample_l1_app();
-    app.ui.trajectory.set_cursor(2);
+    app.ui.panes.trajectory.set_cursor(2);
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Failed);
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.record_filter(),
+        RecordFilter::Failed
+    );
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
         0,
         "anchors onto fail at index 3"
     );
     assert!(handle(&mut app, key(KeyCode::Down)));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         1,
         "moves to second fail at index 7"
     );
 
     assert!(handle(&mut app, key(KeyCode::BackTab)));
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::All);
+    assert_eq!(app.ui.panes.trajectory.record_filter(), RecordFilter::All);
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         7,
         "returning to All keeps cursor on the second failure"
     );
 
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Failed);
+    assert_eq!(
+        app.ui.panes.trajectory.record_filter(),
+        RecordFilter::Failed
+    );
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Slow);
+    assert_eq!(app.ui.panes.trajectory.record_filter(), RecordFilter::Slow);
     assert!(handle(&mut app, key(KeyCode::Tab)));
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::All);
-    assert_eq!(app.ui.trajectory.cursor(), 5, "anchors onto slow record 5");
+    assert_eq!(app.ui.panes.trajectory.record_filter(), RecordFilter::All);
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        5,
+        "anchors onto slow record 5"
+    );
 }
 
 #[test]
 fn test_arrow_pages_turn_list() {
     let (mut app, reads) = trajectory_app(50, 3);
-    app.ui.trajectory.set_cursor(20);
+    app.ui.panes.trajectory.set_cursor(20);
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.cursor(), 10, "Left pages up ten rows");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        10,
+        "Left pages up ten rows"
+    );
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.cursor(), 20, "Right pages down ten rows");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        20,
+        "Right pages down ten rows"
+    );
     assert_eq!(reads.lock().expect("reads").older, 0);
 
-    app.ui.trajectory.set_cursor(5);
+    app.ui.panes.trajectory.set_cursor(5);
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
     assert_eq!(
         reads.lock().expect("reads").older,
         1,
         "reaching the top asks for older turns"
     );
 
-    app.ui.trajectory.set_cursor(46);
+    app.ui.panes.trajectory.set_cursor(46);
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.cursor(), 49);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 49);
     assert_eq!(
         reads.lock().expect("reads").newer,
         1,
@@ -324,91 +354,101 @@ fn test_arrow_pages_turn_list() {
 #[test]
 fn test_arrows_use_drawn_rows() {
     let (mut app, _) = trajectory_app(50, 0);
-    app.ui.trajectory.set_visible_rows(4);
-    app.ui.trajectory.set_cursor(10);
+    app.ui.panes.trajectory.set_visible_rows(4);
+    app.ui.panes.trajectory.set_cursor(10);
     assert!(handle(&mut app, key(KeyCode::Right)));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         14,
         "Right steps one drawn screen"
     );
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.cursor(), 10, "Left returns one screen");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        10,
+        "Left returns one screen"
+    );
 }
 
 #[test]
 fn test_arrow_pages_detail() {
     let mut app = sample_l1_app();
-    app.ui.trajectory.set_visible_rows(3);
-    app.ui.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.set_visible_rows(3);
+    app.ui.panes.trajectory.set_cursor(0);
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.cursor(), 3);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 3);
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.cursor(), 6);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 6);
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.cursor(), 3);
-    app.ui.trajectory.set_cursor(9);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 3);
+    app.ui.panes.trajectory.set_cursor(9);
     assert!(handle(&mut app, key(KeyCode::Right)));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         9,
         "paging clamps at the last row"
     );
 
-    app.ui.trajectory.set_record_filter(RecordFilter::Failed);
-    app.ui.trajectory.set_list_len(2);
-    app.ui.trajectory.set_cursor(0);
-    app.ui.trajectory.set_visible_rows(1);
+    app.ui
+        .panes
+        .trajectory
+        .set_record_filter(RecordFilter::Failed);
+    app.ui.panes.trajectory.set_list_len(2);
+    app.ui.panes.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.set_visible_rows(1);
     assert!(handle(&mut app, key(KeyCode::Right)));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         1,
         "paging follows the visible filtered rows"
     );
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.cursor(), 1);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 1);
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
 }
 
 #[test]
 fn test_detail_step_keeps_cursor() {
     let mut app = sample_l1_app();
-    app.ui.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.set_cursor(0);
     assert!(handle(&mut app, key(KeyCode::Enter)));
-    assert_eq!(app.ui.trajectory.level(), 2);
-    app.ui.trajectory.set_detail_max_offset(20);
-    app.ui.trajectory.scroll_detail(5);
-    assert_eq!(app.ui.trajectory.detail_offset(), 5);
+    assert_eq!(app.ui.panes.trajectory.level(), 2);
+    app.ui.panes.trajectory.set_detail_max_offset(20);
+    app.ui.panes.trajectory.scroll_detail(5);
+    assert_eq!(app.ui.panes.trajectory.detail_offset(), 5);
 
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.detail_record(), Some(1));
-    assert_eq!(app.ui.trajectory.cursor(), 1);
+    assert_eq!(app.ui.panes.trajectory.detail_record(), Some(1));
+    assert_eq!(app.ui.panes.trajectory.cursor(), 1);
     assert_eq!(
-        app.ui.trajectory.detail_offset(),
+        app.ui.panes.trajectory.detail_offset(),
         0,
         "stepping to a record starts at its top"
     );
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.detail_record(), Some(0));
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.detail_record(), Some(0));
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
     assert!(handle(&mut app, key(KeyCode::Left)));
-    assert_eq!(app.ui.trajectory.detail_record(), Some(0));
+    assert_eq!(app.ui.panes.trajectory.detail_record(), Some(0));
 
-    app.ui.trajectory.set_record_filter(RecordFilter::Failed);
-    app.ui.trajectory.set_detail_record(Some(3));
+    app.ui
+        .panes
+        .trajectory
+        .set_record_filter(RecordFilter::Failed);
+    app.ui.panes.trajectory.set_detail_record(Some(3));
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.detail_record(), Some(7));
-    assert_eq!(app.ui.trajectory.cursor(), 1);
+    assert_eq!(app.ui.panes.trajectory.detail_record(), Some(7));
+    assert_eq!(app.ui.panes.trajectory.cursor(), 1);
     assert!(handle(&mut app, key(KeyCode::Right)));
-    assert_eq!(app.ui.trajectory.detail_record(), Some(7));
-    assert_eq!(app.ui.trajectory.cursor(), 1);
+    assert_eq!(app.ui.panes.trajectory.detail_record(), Some(7));
+    assert_eq!(app.ui.panes.trajectory.cursor(), 1);
     assert!(handle(&mut app, key(KeyCode::Esc)));
-    assert_eq!(app.ui.trajectory.level(), 1);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         1,
         "Esc returns to the record that was just read"
     );
-    assert_eq!(app.ui.trajectory.detail_record(), None);
+    assert_eq!(app.ui.panes.trajectory.detail_record(), None);
 }

@@ -45,7 +45,7 @@ impl App {
         let row = cap.row_for_choice(&cap.catalog.selected);
         let speed = cap.catalog.applied.speed;
         let effort = cap.seed_effort(row);
-        self.ui.model.reseed(row, speed, effort);
+        self.ui.panes.model.reseed(row, speed, effort);
     }
 
     /// Take a fresh catalog from the host, keeping a dirty draft: the user's
@@ -57,7 +57,7 @@ impl App {
             .model
             .pending_catalog_request = None;
         self.sessions.current.capabilities.model.catalog = catalog;
-        if !self.ui.model.dirty {
+        if !self.ui.panes.model.dirty {
             self.reseed_model_draft();
         }
     }
@@ -66,8 +66,8 @@ impl App {
     /// does not offer commits as Standard, the same value the pane reports.
     pub(crate) fn effective_model_speed(&self) -> SpeedMode {
         let cap = &self.sessions.current.capabilities.model;
-        let fast_available = cap.fast_available_at(self.ui.model.row);
-        self.ui.model.effective_speed(fast_available)
+        let fast_available = cap.fast_available_at(self.ui.panes.model.row);
+        self.ui.panes.model.effective_speed(fast_available)
     }
 
     /// Move the model focus by delta rows. The level follows the newly
@@ -75,21 +75,24 @@ impl App {
     /// to another.
     pub(crate) fn move_model_focus(&mut self, delta: isize) {
         let cap = &self.sessions.current.capabilities.model;
-        if !self.ui.model.move_focus(delta, cap.rows()) {
+        if !self.ui.panes.model.move_focus(delta, cap.rows()) {
             return;
         }
-        let effort = cap.seed_effort(self.ui.model.row);
-        self.ui.model.effort = effort;
+        let effort = cap.seed_effort(self.ui.panes.model.row);
+        self.ui.panes.model.effort = effort;
     }
 
     /// Move the setting focus to the other adjustable setting, skipping one
     /// the focused model does not support.
     pub(crate) fn cycle_model_setting(&mut self) {
         let cap = &self.sessions.current.capabilities.model;
-        let row = self.ui.model.row;
+        let row = self.ui.panes.model.row;
         let effort_available = cap.effort_supported_at(row);
         let fast_available = cap.fast_available_at(row);
-        self.ui.model.cycle_focus(effort_available, fast_available);
+        self.ui
+            .panes
+            .model
+            .cycle_focus(effort_available, fast_available);
     }
 
     /// Adjust the focused setting by one step: the level cycles through the
@@ -97,15 +100,15 @@ impl App {
     /// Both are no-ops when the focused model does not support the setting.
     pub(crate) fn adjust_model_setting(&mut self, forward: bool) {
         let cap = &self.sessions.current.capabilities.model;
-        let row = self.ui.model.row;
-        match self.ui.model.focus {
+        let row = self.ui.panes.model.row;
+        match self.ui.panes.model.focus {
             ModelSettingFocus::Effort => {
                 let levels = cap.effort_levels_at(row);
-                self.ui.model.adjust_effort(&levels, forward);
+                self.ui.panes.model.adjust_effort(&levels, forward);
             }
             ModelSettingFocus::Fast => {
                 let fast_available = cap.fast_available_at(row);
-                self.ui.model.toggle_speed(fast_available);
+                self.ui.panes.model.toggle_speed(fast_available);
             }
         }
     }
@@ -148,12 +151,12 @@ impl App {
         if cap.catalog.entries.is_empty() {
             return;
         }
-        let choice = cap.choice_at(self.ui.model.row);
+        let choice = cap.choice_at(self.ui.panes.model.row);
         let command = ClientCommand::ModelSwitch {
             req_id,
             model: choice.explicit_id().map(str::to_string),
-            effort: self.ui.model.effort,
-            effort_toggled: self.ui.model.effort_touched,
+            effort: self.ui.panes.model.effort,
+            effort_toggled: self.ui.panes.model.effort_touched,
             speed: Some(self.effective_model_speed()),
         };
         let prior_speed = cap.catalog.applied.speed;
@@ -195,7 +198,7 @@ impl App {
         self.sessions.current.capabilities.model.catalog.selected = result.selected.clone();
         // Only the completed commit reseeds; a stale reply must not wipe a
         // draft the user is mid-edit on.
-        if settles || !self.ui.model.dirty {
+        if settles || !self.ui.panes.model.dirty {
             self.reseed_model_draft();
         }
         self.system_line(receipt);

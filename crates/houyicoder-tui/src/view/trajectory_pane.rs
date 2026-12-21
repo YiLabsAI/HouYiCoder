@@ -255,46 +255,47 @@ fn drilled_row(state: &TrajectoryPaneState, view: &TrajectoryView) -> Option<usi
 /// Switch level-1 record filters while keeping the cursor anchored to the same
 /// underlying record in the turn.
 pub(crate) fn cycle_record_filter(app: &App, forward: bool) {
-    let Some(drill) = app.ui.trajectory.drill() else {
+    let Some(drill) = app.ui.panes.trajectory.drill() else {
         return;
     };
     let detail = detail_for(app, Some(&drill));
     if detail.records.is_empty() {
         return;
     }
-    let current = app.ui.trajectory.record_filter();
+    let current = app.ui.panes.trajectory.record_filter();
     let (next_filter, next_cursor) = filter::cycle_filter(
         &detail.records,
         current,
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         forward,
     );
     let next_len = filter::visible_indices(&detail.records, next_filter).len();
-    app.ui.trajectory.set_record_filter(next_filter);
-    app.ui.trajectory.set_cursor(next_cursor);
-    app.ui.trajectory.set_list_len(next_len);
+    app.ui.panes.trajectory.set_record_filter(next_filter);
+    app.ui.panes.trajectory.set_cursor(next_cursor);
+    app.ui.panes.trajectory.set_list_len(next_len);
 }
 
 /// Step the level-2 view to the previous or next visible record under the
 /// active level-1 filter, clamping at both ends. The level-1 cursor follows the
 /// record so Esc returns to the row that was just read.
 pub(crate) fn step_detail_record(app: &App, forward: bool) {
-    let Some(drill) = app.ui.trajectory.drill() else {
+    let Some(drill) = app.ui.panes.trajectory.drill() else {
         return;
     };
     let detail = detail_for(app, Some(&drill));
     if detail.records.is_empty() {
         return;
     }
-    let visible = filter::visible_indices(&detail.records, app.ui.trajectory.record_filter());
+    let visible = filter::visible_indices(&detail.records, app.ui.panes.trajectory.record_filter());
     if visible.is_empty() {
         return;
     }
     let current = app
         .ui
+        .panes
         .trajectory
         .detail_record()
-        .or_else(|| visible.get(app.ui.trajectory.cursor()).copied())
+        .or_else(|| visible.get(app.ui.panes.trajectory.cursor()).copied())
         .unwrap_or(visible[0]);
     let pos = visible
         .iter()
@@ -308,9 +309,12 @@ pub(crate) fn step_detail_record(app: &App, forward: bool) {
     if next_pos == pos {
         return;
     }
-    app.ui.trajectory.set_detail_record(Some(visible[next_pos]));
-    app.ui.trajectory.set_cursor(next_pos);
-    app.ui.trajectory.reset_detail_offset();
+    app.ui
+        .panes
+        .trajectory
+        .set_detail_record(Some(visible[next_pos]));
+    app.ui.panes.trajectory.set_cursor(next_pos);
+    app.ui.panes.trajectory.reset_detail_offset();
 }
 
 /// Resolve the original record index for the currently selected level-1 row
@@ -375,6 +379,7 @@ fn detail_for(app: &App, drill: Option<&TrajectoryDrill>) -> Arc<TrajectoryDetai
     };
     let active = app
         .ui
+        .panes
         .trajectory
         .active_log(app.sessions.persistence.trajectory_log.as_ref());
     match active.as_ref() {
@@ -448,60 +453,56 @@ impl BodyScroll {
 /// line occupies a body line without being a selectable row, so the two are not
 /// the same number.
 pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
-    let active_log = app
-        .ui
-        .trajectory
-        .active_log(app.sessions.persistence.trajectory_log.as_ref());
+    let state = &app.ui.panes.trajectory;
+    let active_log = state.active_log(app.sessions.persistence.trajectory_log.as_ref());
     let traj = active_log
         .as_ref()
         .map(|l| l.trajectory())
         .unwrap_or_else(|| Arc::new(TrajectoryView::default()));
-    let level = app.ui.trajectory.level();
+    let level = state.level();
     if level == 1
         && let Some((header, body, footer, window)) =
             drill_stack::resolve_child_turn(app, area, active_log.as_ref(), &traj)
     {
-        app.ui.trajectory.set_list_len(0);
-        app.ui.trajectory.set_visible_rows(0);
+        state.set_list_len(0);
+        state.set_visible_rows(0);
         render_scrolled(f, area, header, &body, footer, window);
         return;
     }
     if level < 2 {
-        app.ui.trajectory.set_visible_rows(0);
+        state.set_visible_rows(0);
     }
     // The window slides, so the selection is a turn number and the row is
     // found from it again rather than carried as an index.
     if level == 0 {
-        follow_newest_turn(&app.ui.trajectory, &traj);
-        restore_selected_cursor(&app.ui.trajectory, &traj);
-    } else if !app.ui.trajectory.in_child_session() {
+        follow_newest_turn(state, &traj);
+        restore_selected_cursor(state, &traj);
+    } else if !state.in_child_session() {
         // A drill is not following the tail. If a turn opened while the reader
         // is in an older turn's detail, returning to the list must not move
         // them when the next turn arrives. Record the newest turn either way.
-        let drilled = app.ui.trajectory.drill();
+        let drilled = state.drill();
         if drilled.is_some_and(|d| {
             d.history_generation == traj.history_generation && d.number < traj.total_turns
         }) {
-            app.ui.trajectory.set_follow_tail(false);
+            state.set_follow_tail(false);
         }
-        app.ui
-            .trajectory
-            .note_turn_total(traj.history_generation, traj.total_turns);
+        state.note_turn_total(traj.history_generation, traj.total_turns);
     }
-    let cursor = app.ui.trajectory.cursor();
+    let cursor = state.cursor();
     // The drill levels render the turn the drill named, not the row index it
     // had when the drill started: a page can arrive under that index while the
     // user reads.
     let drilled = match level {
         0 => None,
-        _ => drilled_row(&app.ui.trajectory, &traj),
+        _ => drilled_row(state, &traj),
     };
     // The records come from the trajectory source, asked for by the key the
     // drill holds: a draw serves what the read has produced.
     let row = drilled.and_then(|index| traj.rows.get(index));
     // The drill names the turn; a row in hand names it too, which is what the
     // level renders from before the drill is recorded.
-    let drill = app.ui.trajectory.drill().or_else(|| match row {
+    let drill = state.drill().or_else(|| match row {
         Some(TrajectoryRow::Turn(turn)) => Some(TrajectoryDrill {
             key: turn.key.clone(),
             number: turn.n,
@@ -511,10 +512,10 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
     });
     let detail = detail_for(app, drill.as_ref());
     if detail.state == TrajectoryDetailState::Ready
-        && app.ui.trajectory.take_prefer_failed_filter()
+        && state.take_prefer_failed_filter()
         && TurnFacts::of(&detail.records).failed_rows > 0
     {
-        app.ui.trajectory.set_record_filter(RecordFilter::Failed);
+        state.set_record_filter(RecordFilter::Failed);
     }
     // The turn's own facts come from the detail once it is in hand: the row it
     // came from may have left the window by then.
@@ -543,12 +544,7 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
             &detail,
             cursor,
         ),
-        _ => shared(list::draw_turn_list(
-            &app.ui.trajectory,
-            &traj,
-            cursor,
-            area,
-        )),
+        _ => shared(list::draw_turn_list(state, &traj, cursor, area)),
     };
     // Stash the body length so the Up/Down handler can clamp the cursor in
     // [0, len-1] — without this Down past the last row drops the selection.
@@ -558,15 +554,15 @@ pub fn draw_content(f: &mut Frame, area: Rect, app: &App) {
         _ => 0,
     };
     if active_len > 0 && cursor >= active_len {
-        app.ui.trajectory.set_cursor(active_len.saturating_sub(1));
+        state.set_cursor(active_len.saturating_sub(1));
     }
-    app.ui.trajectory.set_list_len(active_len);
+    state.set_list_len(active_len);
     let max_offset = render_scrolled(f, area, header, &body, footer, window);
     if level == 2 {
         // The key handler scrolls the record body within what this frame drew,
         // the same bound the renderer used, so how far a key press moves the
         // view cannot depend on which of the two ran last.
-        app.ui.trajectory.set_detail_max_offset(max_offset);
+        state.set_detail_max_offset(max_offset);
     }
 }
 

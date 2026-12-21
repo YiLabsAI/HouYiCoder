@@ -30,7 +30,7 @@ use houyicoder_protocol::frontend::permission::{
 /// draw_permission_pane; this fills the padded inner rect. Rule surface only
 /// — the mode label and the ask-before-git toggle live on the status bar.
 pub(crate) fn draw_permission_content(f: &mut Frame, area: Rect, app: &App) {
-    let tab = app.ui.permission_pane.tab;
+    let tab = app.ui.panes.permission_pane.tab;
     let permission = &app.sessions.current.capabilities.permission;
     let rules = filtered_rules(tab, &permission.rules_cache, search_query(app));
     let denials = filtered_denials(&permission.verdict_log_cache);
@@ -46,6 +46,7 @@ pub(crate) fn draw_permission_content(f: &mut Frame, area: Rect, app: &App) {
     };
     let cursor = app
         .ui
+        .panes
         .permission_pane
         .cursor
         .min(list_len.saturating_sub(1));
@@ -56,7 +57,7 @@ pub(crate) fn draw_permission_content(f: &mut Frame, area: Rect, app: &App) {
     // is its affordance) + body + footer (1). Absent slots are Length(0) so
     // the body absorbs the space; the slots stay in a fixed order.
     let search_h = if tab.is_rule_tab() { 3 } else { 0 };
-    let prompt_h = match app.ui.permission_pane.input {
+    let prompt_h = match app.ui.panes.permission_pane.input {
         PermissionInput::Add
         | PermissionInput::AddDir
         | PermissionInput::AddDestination { .. }
@@ -133,9 +134,9 @@ fn permission_tab_description(tab: PermissionTab) -> &'static str {
 /// pane-local permission_pane.search buffer (decoupled from the main input box so
 /// search never eats the slash a slash command needs).
 fn render_search_box(f: &mut Frame, area: Rect, app: &App) {
-    let active = matches!(app.ui.permission_pane.input, PermissionInput::Search);
+    let active = matches!(app.ui.panes.permission_pane.input, PermissionInput::Search);
     let query = if active {
-        app.ui.permission_pane.search.clone()
+        app.ui.panes.permission_pane.search.clone()
     } else {
         String::new()
     };

@@ -68,7 +68,7 @@ fn texts() -> CheckpointTextView {
 
 fn loaded(app: &mut App) {
     let request = RequestId(89);
-    app.ui.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.expect_list(request);
     app.apply_sandbox_checkpoints(request, listing());
 }
 
@@ -79,7 +79,7 @@ fn answer(app: &mut App, request: RequestId, response: ServerResponse) {
 fn pane_app() -> App {
     let (mut app, _events) = live_session();
     app.ui.navigation.pane = Pane::Sandbox;
-    app.ui.sandbox_pane.set_tab(SandboxTab::Checkpoints);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Checkpoints);
     app
 }
 
@@ -98,18 +98,23 @@ fn notices(app: &App) -> Vec<String> {
 #[test]
 fn test_boundaries_answer_lands() {
     let mut app = pane_app();
-    app.ui.sandbox_pane.set_tab(SandboxTab::Sandbox);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Sandbox);
     let request = RequestId(80);
-    app.ui.sandbox_pane.expect_boundaries(request);
+    app.ui.panes.sandbox_pane.expect_boundaries(request);
     answer(
         &mut app,
         request,
         ServerResponse::SandboxBoundaries { view: boundaries() },
     );
-    let read = app.ui.sandbox_pane.boundaries().expect("the answer landed");
+    let read = app
+        .ui
+        .panes
+        .sandbox_pane
+        .boundaries()
+        .expect("the answer landed");
     assert_eq!(read.fence, FenceState::Enforced);
     assert!(
-        app.ui.sandbox_pane.boundaries_request().is_none(),
+        app.ui.panes.sandbox_pane.boundaries_request().is_none(),
         "the pane stops waiting once the answer lands"
     );
 }
@@ -117,15 +122,15 @@ fn test_boundaries_answer_lands() {
 #[test]
 fn test_stale_boundaries_dropped() {
     let mut app = pane_app();
-    app.ui.sandbox_pane.set_tab(SandboxTab::Sandbox);
-    app.ui.sandbox_pane.expect_boundaries(RequestId(80));
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Sandbox);
+    app.ui.panes.sandbox_pane.expect_boundaries(RequestId(80));
     answer(
         &mut app,
         RequestId(81),
         ServerResponse::SandboxBoundaries { view: boundaries() },
     );
     assert!(
-        app.ui.sandbox_pane.boundaries().is_none(),
+        app.ui.panes.sandbox_pane.boundaries().is_none(),
         "an answer to another request does not fill the pane"
     );
 }
@@ -138,9 +143,9 @@ fn test_restore_returns_level() {
     let mut app = pane_app();
     loaded(&mut app);
     let request = RequestId(82);
-    app.ui.sandbox_pane.set_level(CheckpointLevel::Detail);
-    app.ui.sandbox_pane.begin_confirm();
-    app.ui.sandbox_pane.begin_restore(request);
+    app.ui.panes.sandbox_pane.set_level(CheckpointLevel::Detail);
+    app.ui.panes.sandbox_pane.begin_confirm();
+    app.ui.panes.sandbox_pane.begin_restore(request);
     answer(
         &mut app,
         request,
@@ -149,7 +154,7 @@ fn test_restore_returns_level() {
         },
     );
     assert_eq!(
-        app.ui.sandbox_pane.level.get(),
+        app.ui.panes.sandbox_pane.level.get(),
         CheckpointLevel::Detail,
         "the confirmation closes back to where it was opened"
     );
@@ -159,7 +164,7 @@ fn test_restore_returns_level() {
         "the outcome reaches the transcript: {lines:?}"
     );
     assert!(
-        app.ui.sandbox_pane.notice().is_none(),
+        app.ui.panes.sandbox_pane.notice().is_none(),
         "the same sentence is not also kept on the pane"
     );
 }
@@ -171,9 +176,9 @@ fn test_restore_rereads_sides() {
     let mut app = pane_app();
     loaded(&mut app);
     let request = RequestId(90);
-    app.ui.sandbox_pane.set_level(CheckpointLevel::Detail);
-    app.ui.sandbox_pane.begin_confirm();
-    app.ui.sandbox_pane.begin_restore(request);
+    app.ui.panes.sandbox_pane.set_level(CheckpointLevel::Detail);
+    app.ui.panes.sandbox_pane.begin_confirm();
+    app.ui.panes.sandbox_pane.begin_restore(request);
     answer(
         &mut app,
         request,
@@ -182,7 +187,7 @@ fn test_restore_rereads_sides() {
         },
     );
     assert!(
-        app.ui.sandbox_pane.reading_texts(),
+        app.ui.panes.sandbox_pane.reading_texts(),
         "the detail asks for both sides again"
     );
 }
@@ -214,28 +219,31 @@ fn test_stale_restore_reaches_transcript() {
 fn test_texts_answer_lands() {
     let mut app = pane_app();
     let request = RequestId(86);
-    app.ui.sandbox_pane.set_level(CheckpointLevel::Detail);
-    app.ui.sandbox_pane.expect_texts(request);
+    app.ui.panes.sandbox_pane.set_level(CheckpointLevel::Detail);
+    app.ui.panes.sandbox_pane.expect_texts(request);
     answer(
         &mut app,
         request,
         ServerResponse::SandboxTexts { view: texts() },
     );
-    assert!(app.ui.sandbox_pane.texts().is_some(), "the answer landed");
     assert!(
-        app.ui.sandbox_pane.texts_request().is_none(),
+        app.ui.panes.sandbox_pane.texts().is_some(),
+        "the answer landed"
+    );
+    assert!(
+        app.ui.panes.sandbox_pane.texts_request().is_none(),
         "the pane stops waiting once the answer lands"
     );
 
-    app.ui.sandbox_pane.forget_texts();
-    app.ui.sandbox_pane.expect_texts(RequestId(87));
+    app.ui.panes.sandbox_pane.forget_texts();
+    app.ui.panes.sandbox_pane.expect_texts(RequestId(87));
     answer(
         &mut app,
         RequestId(88),
         ServerResponse::SandboxTexts { view: texts() },
     );
     assert!(
-        app.ui.sandbox_pane.texts().is_none(),
+        app.ui.panes.sandbox_pane.texts().is_none(),
         "an answer to another request does not fill the detail"
     );
 }
@@ -246,8 +254,8 @@ fn test_texts_answer_lands() {
 fn test_texts_failure_notice() {
     let mut app = pane_app();
     let request = RequestId(91);
-    app.ui.sandbox_pane.set_level(CheckpointLevel::Detail);
-    app.ui.sandbox_pane.expect_texts(request);
+    app.ui.panes.sandbox_pane.set_level(CheckpointLevel::Detail);
+    app.ui.panes.sandbox_pane.expect_texts(request);
     answer(
         &mut app,
         request,
@@ -255,7 +263,7 @@ fn test_texts_failure_notice() {
             message: "the record is gone".into(),
         },
     );
-    assert!(app.ui.sandbox_pane.texts_request().is_none());
+    assert!(app.ui.panes.sandbox_pane.texts_request().is_none());
     let out = render_text(&app, 100, 30);
     assert!(out.contains("cannot read the recorded sides"), "{out}");
     assert!(out.contains("the record is gone"), "{out}");
@@ -267,7 +275,7 @@ fn test_texts_failure_notice() {
 fn test_read_failure_notice() {
     let mut app = pane_app();
     let request = RequestId(84);
-    app.ui.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.expect_list(request);
     answer(
         &mut app,
         request,
@@ -275,7 +283,7 @@ fn test_read_failure_notice() {
             message: "no session store".into(),
         },
     );
-    assert!(app.ui.sandbox_pane.list_request().is_none());
+    assert!(app.ui.panes.sandbox_pane.list_request().is_none());
     let out = render_text(&app, 100, 30);
     assert!(out.contains("cannot list the checkpoints"), "{out}");
     assert!(out.contains("no session store"), "{out}");
@@ -285,8 +293,8 @@ fn test_read_failure_notice() {
 fn test_empty_list_settles() {
     let mut app = pane_app();
     let request = RequestId(85);
-    app.ui.sandbox_pane.expect_list(request);
-    app.ui.sandbox_pane.move_cursor(5, 3);
+    app.ui.panes.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.move_cursor(5, 3);
     answer(
         &mut app,
         request,
@@ -298,12 +306,12 @@ fn test_empty_list_settles() {
         },
     );
     assert_eq!(
-        app.ui.sandbox_pane.cursor.get(),
+        app.ui.panes.sandbox_pane.cursor.get(),
         0,
         "an empty listing leaves no row under the cursor"
     );
     assert_eq!(
-        app.ui.sandbox_pane.tab.get(),
+        app.ui.panes.sandbox_pane.tab.get(),
         SandboxTab::Checkpoints,
         "the tab the answer was asked for stays open"
     );

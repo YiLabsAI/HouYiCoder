@@ -14,6 +14,7 @@ impl App {
         self.sessions.current.capabilities.tasks.replace_all(tasks);
         let cache = &self.sessions.current.capabilities.tasks;
         self.ui
+            .panes
             .tasks_pane
             .retain_listed(|id| cache.get(id).is_some());
     }
@@ -22,6 +23,6 @@ impl App {
     /// an earlier open is ignored, so a slower read cannot overwrite a newer
     /// record or reopen a detail the user closed.
     pub(crate) fn apply_task_detail(&mut self, request: RequestId, detail: BackgroundTaskDetail) {
-        self.ui.tasks_pane.apply_detail(request, detail);
+        self.ui.panes.tasks_pane.apply_detail(request, detail);
     }
 }

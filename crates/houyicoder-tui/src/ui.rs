@@ -24,36 +24,28 @@ pub(crate) mod switch_state;
 pub(crate) mod toggle_hint;
 
 mod navigation;
+mod panes;
 
 use std::cell::Cell;
 use std::io;
 use std::mem;
 use std::sync::Arc;
 
-use crate::agents_state::AgentsPaneState;
-use crate::fleet::strip_state::FleetStripState;
-use crate::hooks_state::HooksPaneState;
 use crate::input::Input;
-use crate::lsp_pane_state::LspPaneState;
-use crate::mcp_pane_state::McpPaneState;
-use crate::memory_state::MemoryPaneState;
 use crate::notifications::NotificationState;
-use crate::permission_pane_state::PermissionPaneState;
 use crate::records::TeammateView;
 use crate::renderer::{PreparedFrame, Renderer};
 use crate::selection::ClipboardWriter;
 use crate::selections::Selections;
-use crate::skills_state::SkillsPaneState;
-use crate::state::model_draft::ModelDraft;
+use crate::state::ParkedViewStates;
 use crate::state::transcript::view::TranscriptViewState;
-use crate::state::{ParkedViewStates, TrajectoryPaneState};
-use crate::tasks_state::TasksPaneState;
 use crate::ui::switch_state::NotificationWake;
 
 mod sandbox;
 mod worktree;
 
 pub use crate::ui::navigation::{Navigation, StatusPaneState};
+pub(crate) use crate::ui::panes::PaneStates;
 pub use crate::ui::sandbox::{CheckpointLevel, RestoreFocus, SandboxPaneState, SandboxTab};
 pub use crate::ui::worktree::{
     BeginOutcome, RemovalDraft, RemovalSubmission, RemoveFocus, WorktreeLevel, WorktreePaneState,
@@ -121,73 +113,9 @@ pub struct Ui {
     /// Verbose render: force results, reasoning, and fold groups expanded
     /// with untruncated chips. Set in the search view, cleared on exit.
     pub verbose: bool,
-    /// The permission pane state: the selected tab, the cursor row, the
-    /// typed-input sub-mode, and the pane-local search buffer. Pub(crate) so
-    /// the key handler and render path reach a field directly; the whole value
-    /// is what a tab switch or input-mode entry replaces.
-    pub(crate) permission_pane: PermissionPaneState,
-    /// The /skills pane view state: the list cursor and the open detail
-    /// (body request, body text, scroll position). Kept together so the
-    /// pane's view state is one owner, not a scatter of flat fields.
-    pub(crate) skills_pane: SkillsPaneState,
-    /// The /tasks pane view state: the list cursor, the open detail, and the
-    /// read schedule that keeps a running task's output current. The task
-    /// records these index belong to the session's tasks capability; the
-    /// cursor and the open detail are where the user is looking, and reset
-    /// with their pane peers on a session switch.
-    pub(crate) tasks_pane: TasksPaneState,
-    /// The hooks pane state: the drill-down level (0 = event list, 1 = the
-    /// selected event detail) and the selected event index. Pub(crate) so the
-    /// key handler and render path step a field directly; the level and the
-    /// selection move together on enter and return.
-    pub(crate) hooks_pane: HooksPaneState,
-    /// The /mcp pane's interaction state: the list cursor and the open
-    /// detail level. The status rows the host returned are the session's
-    /// capability; the cursor and the drill-down are where the user is
-    /// looking. Resets with its pane peers on a session switch.
-    pub(crate) mcp_pane: McpPaneState,
-    /// The /lsp pane's interaction state: the list cursor, the open detail
-    /// level, the status rows the host returned, and the reply its actions
-    /// wait on. Resets with its pane peers on a session switch.
-    pub(crate) lsp_pane: LspPaneState,
-    /// The /memory pane's interaction state: the scope tab, the list cursor
-    /// and search query, and the detail drill-down. The entry list and the
-    /// toggle states these index are the session's memory capability; the
-    /// compositions across the two owners are App methods. Resets with its
-    /// pane peers on a session switch.
-    pub(crate) memory: MemoryPaneState,
-    /// The /agents pane's interaction state: one list cursor across the
-    /// running, completed, and available sections, plus the open type detail.
-    /// The rows these index are the session's; the cursor and the drill-down
-    /// are pane state, kept within the rows by every rebuild, step, and read,
-    /// and reset on a session switch.
-    pub(crate) agents_pane: AgentsPaneState,
-    /// The footer fleet strip's interaction state: the highlighted child row
-    /// and the elapsed counters' repaint pacing. The child snapshots this
-    /// index and the geometry a draw produced are the session's fleet
-    /// capability and that frame's layout snapshot respectively; the
-    /// compositions across the owners are App methods. Resets with its pane
-    /// peers on a session
-    /// switch.
-    pub(crate) fleet: FleetStripState,
-    /// The /model pane's draft: the row the focus sits on, the level and
-    /// tier the user adjusted, the setting the arrows take, and the dirty
-    /// flag a landing snapshot respects. The catalog and applied facts the
-    /// draft resolves against are the session's model capability; the
-    /// compositions across the two owners are App methods. Resets with its
-    /// pane peers on a session switch.
-    pub(crate) model: ModelDraft,
-    /// The /trajectory pane's drill level, cursor, and selection. One owner
-    /// for the pane's position, because the selection and the cursor are kept
-    /// consistent by the same transitions.
-    pub trajectory: TrajectoryPaneState,
-    /// The /worktrees pane list cursor, search query, and drill-down level.
-    pub worktree_pane: WorktreePaneState,
-    /// The /sandbox pane's open tab, the checkpoints listing's position, and
-    /// the answers the host gave about the boundaries and the recorded
-    /// writes. Held here rather than on the session because a tab and a cursor
-    /// are where the user is looking, not what the session recorded.
-    pub sandbox_pane: SandboxPaneState,
+    /// The pane view states, held as one owner so every pane cursor, tab,
+    /// search query, and drill-down resets together on a session switch.
+    pub(crate) panes: PaneStates,
     /// Last token count displayed by the spinner. Lerps toward the actual
     /// count each frame for a smooth increment animation.
     pub displayed_tokens: Cell<u32>,
@@ -241,35 +169,21 @@ impl Ui {
     /// Reset the session-local fields a switch must clear so the new session
     /// renders as if fresh rather than layered over the old one's pane state,
     /// caches, or selection. The navigation overlays, the transcript view, the
-    /// pane states (permission, skills, tasks, hooks, memory, model, fleet, sandbox),
-    /// the trajectory and worktree cursors, the agents cursor, the selection,
-    /// the notifications, the displayed token count, the last title, the render
-    /// caches, and the last frame's measured layout all reset. The
-    /// process-level resources (terminal focus, clipboard) and the
-    /// render-measured frame feedback stay; the input and parked view states
-    /// are carried by the caller at the field level because they mix
-    /// session-scoped and carry-across fields.
+    /// pane states, the selection, the notifications, the displayed token
+    /// count, the last title, the render caches, and the last frame's measured
+    /// layout all reset. The process-level resources (terminal focus,
+    /// clipboard) and the render-measured frame feedback stay. The input and
+    /// carried view states stay with the caller at the field level because
+    /// they mix session-scoped and carry-across fields.
     pub(crate) fn reset_for_session_switch(&mut self) {
         self.navigation.reset_for_session_switch();
         self.transcript_view = Default::default();
         self.verbose = false;
-        self.worktree_pane = Default::default();
-        self.sandbox_pane = Default::default();
-        self.trajectory = Default::default();
-        self.agents_pane = Default::default();
+        self.panes.reset_for_session_switch();
         self.notifications = Default::default();
         self.displayed_tokens = Cell::new(0);
         self.selection = Default::default();
         self.teammate_view = None;
-        self.fleet = Default::default();
-        self.permission_pane = Default::default();
-        self.skills_pane = Default::default();
-        self.tasks_pane = Default::default();
-        self.hooks_pane = Default::default();
-        self.mcp_pane = Default::default();
-        self.lsp_pane = Default::default();
-        self.memory = Default::default();
-        self.model = Default::default();
         self.notification_wake = Default::default();
         self.last_title = None;
         self.renderer.reset_for_session_switch();

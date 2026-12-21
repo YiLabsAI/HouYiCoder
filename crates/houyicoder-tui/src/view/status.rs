@@ -246,19 +246,20 @@ fn agents_hint(app: &App) -> Option<String> {
             // it has no inline waiter left to hand over.
             let selected = app
                 .ui
+                .panes
                 .fleet
                 .selected()
                 .and_then(|i| entries.get(i))
                 .filter(|e| e.outcome.is_none());
             match selected {
-                Some(entry) if app.ui.fleet.is_focused() && entry.foreground => format!(
+                Some(entry) if app.ui.panes.fleet.is_focused() && entry.foreground => format!(
                     "{label} · {}",
                     key_hint_text(&[
                         (KeyLabel::Char('b'), ActionLabel::Background),
                         (KeyLabel::Char('s'), ActionLabel::Stop),
                     ])
                 ),
-                Some(_) if app.ui.fleet.is_focused() => format!(
+                Some(_) if app.ui.panes.fleet.is_focused() => format!(
                     "{label} · {}",
                     key_hint_text(&[(KeyLabel::Char('s'), ActionLabel::Stop)])
                 ),

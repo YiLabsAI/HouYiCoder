@@ -27,7 +27,7 @@ use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 const MASKED_HEADER_VALUE: &str = "***";
 
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
-    if app.ui.mcp_pane.level == 1 {
+    if app.ui.panes.mcp_pane.level == 1 {
         draw_detail(f, inner, app);
     } else {
         draw_list(f, inner, app);
@@ -45,7 +45,7 @@ fn draw_list(f: &mut Frame, inner: Rect, app: &App) {
         ])
         .split(inner);
 
-    let pane = &app.ui.mcp_pane;
+    let pane = &app.ui.panes.mcp_pane;
     let connected = pane
         .rows
         .iter()
@@ -135,7 +135,7 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App) {
             Constraint::Length(1),
         ])
         .split(inner);
-    let pane = &app.ui.mcp_pane;
+    let pane = &app.ui.panes.mcp_pane;
     let Some(view) = pane.selected() else {
         return;
     };

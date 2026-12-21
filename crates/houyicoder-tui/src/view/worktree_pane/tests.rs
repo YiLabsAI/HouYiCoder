@@ -30,11 +30,11 @@ fn pane_app() -> App {
 fn with_preview(preview: WorktreePreviewView, level: WorktreeLevel) -> App {
     let app = pane_app();
     {
-        let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
         draft.begin(&worktree_path("alpha"), WorktreeLevel::List, None);
         draft.accept(preview);
     }
-    app.ui.worktree_pane.level.set(level);
+    app.ui.panes.worktree_pane.level.set(level);
     app
 }
 
@@ -68,7 +68,7 @@ fn test_detail_shows_preview() {
 fn test_detail_names_no_selection() {
     let mut app = pane_app();
     app.sessions.current.capabilities.worktree.entries.clear();
-    app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("(no worktree selected)"), "{out}");
 }
@@ -94,6 +94,7 @@ fn test_confirm_shows_blocked() {
 fn test_confirm_drops_branch() {
     let app = with_preview(worktree_preview("alpha"), WorktreeLevel::Confirm);
     app.ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -113,6 +114,7 @@ fn test_merged_branch_deleted() {
     preview.merged = true;
     let app = with_preview(preview, WorktreeLevel::Confirm);
     app.ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -146,6 +148,7 @@ fn test_notice_keeps_hint_visible() {
     let detail = with_preview(worktree_preview("alpha"), WorktreeLevel::Detail);
     detail
         .ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -156,6 +159,7 @@ fn test_notice_keeps_hint_visible() {
     let confirm = with_preview(worktree_preview("alpha"), WorktreeLevel::Confirm);
     confirm
         .ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -171,6 +175,7 @@ fn test_notice_shows_with_room() {
     let detail = with_preview(worktree_preview("alpha"), WorktreeLevel::Detail);
     detail
         .ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -196,7 +201,7 @@ fn test_short_pane_scrolls_tail() {
         "the pane is short enough to clip the tail: {out}"
     );
 
-    detail.ui.worktree_pane.scroll.set(200);
+    detail.ui.panes.worktree_pane.scroll.set(200);
     let out = render_text(&detail, 80, 10);
     assert!(
         out.contains("Use:      free"),
@@ -213,11 +218,11 @@ fn test_short_pane_scrolls_tail() {
 #[test]
 fn test_fitting_block_keeps_top() {
     let detail = with_preview(worktree_preview("alpha"), WorktreeLevel::Detail);
-    detail.ui.worktree_pane.scroll.set(200);
+    detail.ui.panes.worktree_pane.scroll.set(200);
     let out = render_text(&detail, 80, 30);
     assert!(out.contains("Worktree: alpha"), "{out}");
     assert_eq!(
-        detail.ui.worktree_pane.scroll.get(),
+        detail.ui.panes.worktree_pane.scroll.get(),
         0,
         "a block with room for every row holds no scroll"
     );
@@ -240,6 +245,7 @@ fn test_confirm_reports_progress() {
     let app = with_preview(worktree_preview("alpha"), WorktreeLevel::Confirm);
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow_mut()
@@ -257,11 +263,11 @@ fn test_confirm_reports_progress() {
 fn test_refused_preview_offers_nothing() {
     let app = pane_app();
     {
-        let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
         draft.begin(&worktree_path("alpha"), WorktreeLevel::List, None);
         draft.set_notice("cannot read the worktree: not in a git work tree".to_string());
     }
-    app.ui.worktree_pane.level.set(WorktreeLevel::Confirm);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Confirm);
     let out = render(&app);
     assert!(out.contains("cannot read the worktree"), "{out}");
     assert!(out.contains("r read again"), "{out}");
@@ -279,7 +285,7 @@ fn test_branch_key_names_draft() {
         "default draft keeps the branch: {out}"
     );
     {
-        let mut draft = unmerged.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = unmerged.ui.panes.worktree_pane.draft.borrow_mut();
         draft.toggle_branch_deletion();
     }
     let out = render(&unmerged);
@@ -295,11 +301,11 @@ fn test_branch_key_names_draft() {
 fn test_reading_preview_offers_escape() {
     let app = pane_app();
     {
-        let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
         draft.begin(&worktree_path("alpha"), WorktreeLevel::List, None);
         draft.expect_preview(RequestId(4));
     }
-    app.ui.worktree_pane.level.set(WorktreeLevel::Confirm);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Confirm);
     let out = render(&app);
     assert!(
         out.contains("Reading what a removal would discard"),
@@ -344,7 +350,7 @@ fn test_merge_label_names_state() {
 #[test]
 fn test_list_shows_notice() {
     let app = pane_app();
-    app.ui.worktree_pane.set_notice(format!(
+    app.ui.panes.worktree_pane.set_notice(format!(
         "{} is the repository's main working tree; it cannot be removed from here",
         worktree_path("alpha")
     ));
@@ -387,7 +393,7 @@ fn test_main_detail_offers_back() {
     let entry = &mut app.sessions.current.capabilities.worktree.entries[0];
     entry.is_main = true;
     entry.is_current = true;
-    app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(
         out.contains("State:    main working tree (current)"),
@@ -407,7 +413,7 @@ fn test_main_detail_hides_enter() {
     let entry = &mut app.sessions.current.capabilities.worktree.entries[0];
     entry.is_main = true;
     entry.is_current = false;
-    app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("State:    main working tree"), "{out}");
     assert!(!out.contains("e open"), "{out}");
@@ -446,7 +452,7 @@ fn test_empty_list_hides_keys() {
 fn test_current_detail_hides_verbs() {
     let mut app = pane_app();
     app.sessions.current.capabilities.worktree.entries[0].is_current = true;
-    app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("State:    current worktree"), "{out}");
     assert!(!out.contains("e open"), "{out}");
@@ -457,7 +463,7 @@ fn test_current_detail_hides_verbs() {
 #[test]
 fn test_detail_linked_offers_verbs() {
     let app = pane_app();
-    app.ui.worktree_pane.level.set(WorktreeLevel::Detail);
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Detail);
     let out = render(&app);
     assert!(out.contains("State:    linked worktree"), "{out}");
     assert!(out.contains("e open"), "{out}");
@@ -495,7 +501,7 @@ fn test_list_legend_colours_markers() {
     ];
     // The cursor row is drawn in the highlight style, which would hide the
     // marker colours this test is about, so the cursor sits on a plain row.
-    app.ui.worktree_pane.list.cursor = 2;
+    app.ui.panes.worktree_pane.list.cursor = 2;
     let out = render(&app);
     assert!(
         out.contains("worktrees — 3 listed (* current · ! dirty)"),

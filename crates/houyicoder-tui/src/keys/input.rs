@@ -39,7 +39,8 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
     // all input. When Add is active, permission_input.is_active() returns
     // true, and the chars must reach the input editor (the user types the
     // rule spec).
-    if app.ui.navigation.pane == Pane::Permission && !app.ui.permission_pane.input.is_active() {
+    if app.ui.navigation.pane == Pane::Permission && !app.ui.panes.permission_pane.input.is_active()
+    {
         return;
     }
     // Approval pending: a/r decide, Enter confirms the focus, Esc dismisses.
@@ -63,15 +64,15 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         shell::handle_direct_shell(app, k);
         return;
     }
-    if app.ui.navigation.pane == Pane::Memory && app.ui.memory.detail().is_some() {
+    if app.ui.navigation.pane == Pane::Memory && app.ui.panes.memory.detail().is_some() {
         match k.code {
             KeyCode::Esc => {
-                app.ui.memory.close_detail();
+                app.ui.panes.memory.close_detail();
             }
-            KeyCode::Up => app.ui.memory.scroll_detail(-1),
-            KeyCode::Down => app.ui.memory.scroll_detail(1),
-            KeyCode::PageUp => app.ui.memory.scroll_detail(-10),
-            KeyCode::PageDown => app.ui.memory.scroll_detail(10),
+            KeyCode::Up => app.ui.panes.memory.scroll_detail(-1),
+            KeyCode::Down => app.ui.panes.memory.scroll_detail(1),
+            KeyCode::PageUp => app.ui.panes.memory.scroll_detail(-10),
+            KeyCode::PageDown => app.ui.panes.memory.scroll_detail(10),
             _ => {}
         }
         return;
@@ -79,13 +80,13 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
     // The /skills detail owns Esc, the scroll keys, and the disable toggle.
     // The list stays behind it, so Esc returns to the list rather than
     // leaving the pane.
-    if app.ui.navigation.pane == Pane::Skills && app.ui.skills_pane.detail().is_some() {
+    if app.ui.navigation.pane == Pane::Skills && app.ui.panes.skills_pane.detail().is_some() {
         match k.code {
-            KeyCode::Esc => app.ui.skills_pane.close_detail(),
-            KeyCode::Up => app.ui.skills_pane.scroll_detail(-1),
-            KeyCode::Down => app.ui.skills_pane.scroll_detail(1),
-            KeyCode::PageUp => app.ui.skills_pane.scroll_detail(-10),
-            KeyCode::PageDown => app.ui.skills_pane.scroll_detail(10),
+            KeyCode::Esc => app.ui.panes.skills_pane.close_detail(),
+            KeyCode::Up => app.ui.panes.skills_pane.scroll_detail(-1),
+            KeyCode::Down => app.ui.panes.skills_pane.scroll_detail(1),
+            KeyCode::PageUp => app.ui.panes.skills_pane.scroll_detail(-10),
+            KeyCode::PageDown => app.ui.panes.skills_pane.scroll_detail(10),
             KeyCode::Char('t') => app.toggle_skill_at_cursor(),
             _ => {}
         }
@@ -94,13 +95,13 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
     // The /agents detail owns Esc and the scroll keys, on the same grammar as
     // the /skills detail. The list stays behind it, so Esc returns to the list
     // rather than leaving the pane.
-    if app.ui.navigation.pane == Pane::Agents && app.ui.agents_pane.detail().is_some() {
+    if app.ui.navigation.pane == Pane::Agents && app.ui.panes.agents_pane.detail().is_some() {
         match k.code {
-            KeyCode::Esc => app.ui.agents_pane.close_detail(),
-            KeyCode::Up => app.ui.agents_pane.scroll_detail(-1),
-            KeyCode::Down => app.ui.agents_pane.scroll_detail(1),
-            KeyCode::PageUp => app.ui.agents_pane.scroll_detail(-10),
-            KeyCode::PageDown => app.ui.agents_pane.scroll_detail(10),
+            KeyCode::Esc => app.ui.panes.agents_pane.close_detail(),
+            KeyCode::Up => app.ui.panes.agents_pane.scroll_detail(-1),
+            KeyCode::Down => app.ui.panes.agents_pane.scroll_detail(1),
+            KeyCode::PageUp => app.ui.panes.agents_pane.scroll_detail(-10),
+            KeyCode::PageDown => app.ui.panes.agents_pane.scroll_detail(10),
             KeyCode::Enter | KeyCode::Char('t') => app.open_agent_transcript(),
             _ => {}
         }
@@ -109,13 +110,13 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
     // The /tasks detail owns Esc, the scroll keys, and the kill key, on the
     // same grammar as the /skills detail. The list stays behind it, so Esc
     // returns to the list rather than leaving the pane.
-    if app.ui.navigation.pane == Pane::Tasks && app.ui.tasks_pane.detail().is_some() {
+    if app.ui.navigation.pane == Pane::Tasks && app.ui.panes.tasks_pane.detail().is_some() {
         match k.code {
-            KeyCode::Esc => app.ui.tasks_pane.close_detail(),
-            KeyCode::Up => app.ui.tasks_pane.scroll_detail(-1),
-            KeyCode::Down => app.ui.tasks_pane.scroll_detail(1),
-            KeyCode::PageUp => app.ui.tasks_pane.scroll_detail(-10),
-            KeyCode::PageDown => app.ui.tasks_pane.scroll_detail(10),
+            KeyCode::Esc => app.ui.panes.tasks_pane.close_detail(),
+            KeyCode::Up => app.ui.panes.tasks_pane.scroll_detail(-1),
+            KeyCode::Down => app.ui.panes.tasks_pane.scroll_detail(1),
+            KeyCode::PageUp => app.ui.panes.tasks_pane.scroll_detail(-10),
+            KeyCode::PageDown => app.ui.panes.tasks_pane.scroll_detail(10),
             KeyCode::Char('s') => app.kill_selected_task(),
             KeyCode::Char('b') => app.detach_selected_task(),
             _ => {}
@@ -225,7 +226,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         }
         KeyCode::Char('r')
             if app.ui.navigation.pane == Pane::Memory
-                && app.ui.memory.scope() == MemoryScopeTab::Archived
+                && app.ui.panes.memory.scope() == MemoryScopeTab::Archived
                 && app.ui.input.editor.is_empty() =>
         {
             app.restore_memory_at_cursor()
@@ -235,8 +236,10 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         {
             app.show_memory_at_cursor()
         }
-        KeyCode::Esc if app.ui.navigation.pane == Pane::Memory && app.ui.memory.searching() => {
-            app.ui.memory.clear_search();
+        KeyCode::Esc
+            if app.ui.navigation.pane == Pane::Memory && app.ui.panes.memory.searching() =>
+        {
+            app.ui.panes.memory.clear_search();
         }
         KeyCode::Esc if app.ui.navigation.pane == Pane::Memory => {
             app.ui.navigation.pane = Pane::Transcript;
@@ -307,13 +310,13 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             app.ui.navigation.pane = Pane::Transcript;
         }
         KeyCode::Up if app.ui.navigation.pane == Pane::Skills => {
-            app.ui.skills_pane.move_cursor(
+            app.ui.panes.skills_pane.move_cursor(
                 -1,
                 display_order(&app.sessions.current.capabilities.skills.entries).len(),
             );
         }
         KeyCode::Down if app.ui.navigation.pane == Pane::Skills => {
-            app.ui.skills_pane.move_cursor(
+            app.ui.panes.skills_pane.move_cursor(
                 1,
                 display_order(&app.sessions.current.capabilities.skills.entries).len(),
             );
@@ -364,20 +367,22 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             app.delete_queued_at_cursor();
         }
         KeyCode::Esc if app.ui.navigation.pane == Pane::Hooks => {
-            if app.ui.hooks_pane.level.get() > 0 {
-                app.ui.hooks_pane.level.set(0);
+            if app.ui.panes.hooks_pane.level.get() > 0 {
+                app.ui.panes.hooks_pane.level.set(0);
             } else {
                 app.ui.navigation.pane = Pane::Transcript;
             }
         }
         KeyCode::Up
-            if app.ui.navigation.pane == Pane::Hooks && app.ui.hooks_pane.level.get() == 0 =>
+            if app.ui.navigation.pane == Pane::Hooks
+                && app.ui.panes.hooks_pane.level.get() == 0 =>
         {
-            let cur = app.ui.hooks_pane.sel.get();
-            app.ui.hooks_pane.sel.set(cur.saturating_sub(1));
+            let cur = app.ui.panes.hooks_pane.sel.get();
+            app.ui.panes.hooks_pane.sel.set(cur.saturating_sub(1));
         }
         KeyCode::Down
-            if app.ui.navigation.pane == Pane::Hooks && app.ui.hooks_pane.level.get() == 0 =>
+            if app.ui.navigation.pane == Pane::Hooks
+                && app.ui.panes.hooks_pane.level.get() == 0 =>
         {
             let len = app
                 .sessions
@@ -388,13 +393,18 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
                 .iter()
                 .filter(|h| h.source == "framework")
                 .count();
-            let next = app.ui.hooks_pane.sel.get() + 1;
-            app.ui.hooks_pane.sel.set(next.min(len.saturating_sub(1)));
+            let next = app.ui.panes.hooks_pane.sel.get() + 1;
+            app.ui
+                .panes
+                .hooks_pane
+                .sel
+                .set(next.min(len.saturating_sub(1)));
         }
         KeyCode::Enter
-            if app.ui.navigation.pane == Pane::Hooks && app.ui.hooks_pane.level.get() == 0 =>
+            if app.ui.navigation.pane == Pane::Hooks
+                && app.ui.panes.hooks_pane.level.get() == 0 =>
         {
-            app.ui.hooks_pane.level.set(1);
+            app.ui.panes.hooks_pane.level.set(1);
         }
         // A pane that retracts the input box owns the screen: an unbound key
         // there stays inert instead of entering scroll mode, opening another
@@ -406,7 +416,8 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         // not snap to the palette. The other sub-modes own their keys
         // (handle_permission_key consumes them) so they never reach here.
         KeyCode::Char('/')
-            if app.ui.input.editor.is_empty() && !app.ui.permission_pane.input.is_active() =>
+            if app.ui.input.editor.is_empty()
+                && !app.ui.panes.permission_pane.input.is_active() =>
         {
             app.open_palette()
         }

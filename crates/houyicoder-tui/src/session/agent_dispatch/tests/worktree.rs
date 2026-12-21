@@ -31,22 +31,22 @@ fn pane_app() -> App {
 fn waiting_on(request: RequestId, level: WorktreeLevel) -> App {
     let app = pane_app();
     {
-        let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
         draft.begin(&worktree_path("alpha"), WorktreeLevel::List, None);
         draft.expect_preview(request);
     }
-    app.ui.worktree_pane.level.set(level);
+    app.ui.panes.worktree_pane.level.set(level);
     app
 }
 
 fn holding_preview(level: WorktreeLevel) -> App {
     let app = pane_app();
     {
-        let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
         draft.begin(&worktree_path("alpha"), WorktreeLevel::List, None);
         draft.accept(worktree_preview("alpha"));
     }
-    app.ui.worktree_pane.level.set(level);
+    app.ui.panes.worktree_pane.level.set(level);
     app
 }
 
@@ -54,6 +54,7 @@ fn holding_preview(level: WorktreeLevel) -> App {
 fn removing(request: RequestId) -> App {
     let app = holding_preview(WorktreeLevel::Confirm);
     app.ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -66,6 +67,7 @@ fn removing(request: RequestId) -> App {
 fn entering(request: RequestId) -> App {
     let app = holding_preview(WorktreeLevel::Detail);
     app.ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -155,7 +157,7 @@ fn test_enter_answer_names_location() {
         app.sessions.current.identity.working_dir,
         worktree_path("alpha")
     );
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::List);
+    assert_eq!(app.ui.panes.worktree_pane.level.get(), WorktreeLevel::List);
 }
 
 /// An enter the pane has stopped waiting for still changed where the session
@@ -170,7 +172,7 @@ fn test_late_enter_answer_recorded() {
         worktree_path("alpha")
     );
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Detail,
         "the pane the user left open stays where it is"
     );
@@ -188,8 +190,8 @@ fn test_removal_answer_clears_pane() {
         recorded(&app, "worktree: removed alpha"),
         "the receipt names the tree"
     );
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::List);
-    assert_eq!(app.ui.worktree_pane.draft.borrow().path(), None);
+    assert_eq!(app.ui.panes.worktree_pane.level.get(), WorktreeLevel::List);
+    assert_eq!(app.ui.panes.worktree_pane.draft.borrow().path(), None);
 }
 
 /// A stale answer removed nothing: the pane says so, reads the tree again,
@@ -203,7 +205,7 @@ fn test_stale_removal_reopens_enter() {
         out.contains("the worktree changed since the preview; nothing was removed"),
         "{out}"
     );
-    let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+    let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
     assert!(
         draft.preview().is_none(),
         "the facts the removal was decided on are dropped"
@@ -223,7 +225,7 @@ fn test_unmatched_removal_answer_recorded() {
     app.apply_worktree_removed(RequestId(6), WorktreeRemoveOutcome::Removed);
     assert!(recorded(&app, "worktree: removed"));
     assert_eq!(
-        app.ui.worktree_pane.draft.borrow().request(),
+        app.ui.panes.worktree_pane.draft.borrow().request(),
         Some(RequestId(5)),
         "an answer to another request does not complete this removal"
     );
@@ -326,7 +328,10 @@ fn test_refusal_reaches_transcript() {
         &app,
         "worktree: cannot enter: already in a worktree session"
     ));
-    assert_eq!(app.ui.worktree_pane.draft.borrow().enter_request(), None);
+    assert_eq!(
+        app.ui.panes.worktree_pane.draft.borrow().enter_request(),
+        None
+    );
 }
 
 /// The wait for a preview is not a refusal, so it must leave the notice slot
@@ -354,6 +359,7 @@ fn test_preview_wait_keeps_notice() {
     // unreachable from here.
     let app = waiting_on(RequestId(3), WorktreeLevel::Detail);
     app.ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()

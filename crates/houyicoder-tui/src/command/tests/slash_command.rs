@@ -255,10 +255,10 @@ fn test_default_row_chain_effort() {
     )]);
     catalog.effort_level = Some(EffortLevel::Medium);
     app.refresh_model_catalog(catalog);
-    app.ui.model.row = 0;
+    app.ui.panes.model.row = 0;
     app.reseed_model_draft();
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Medium),
         "the Default row shows the fallback level the host would send"
     );
@@ -278,7 +278,7 @@ fn test_model_clamps_persisted_effort() {
     app.refresh_model_catalog(catalog);
     app.reseed_model_draft();
     // The chain seed for the focused row clamps XHigh to the model's top.
-    let shown = app.ui.model.effort;
+    let shown = app.ui.panes.model.effort;
     assert_ne!(
         shown,
         Some(EffortLevel::XHigh),

@@ -30,22 +30,22 @@ fn test_no_log_detail_empty() {
     let mut app = app();
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_drill(TrajectoryDrill {
+    app.ui.panes.trajectory.set_drill(TrajectoryDrill {
         key: TrajectoryTurnKey::from_opening_event("sample-1"),
         number: 1,
         history_generation: 0,
     });
-    app.ui.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_level(1);
     let out = render_text(&app, 100, 40);
     assert!(
         out.contains("the turn this detail was about is no longer loaded"),
         "no log attached renders no fabricated detail: {out}"
     );
     assert!(!out.contains("fix the permission pipeline crash"), "{out}");
-    let drill = app.ui.trajectory.drill();
+    let drill = app.ui.panes.trajectory.drill();
     let detail = detail_for(&app, drill.as_ref());
     assert_eq!(detail.state, TrajectoryDetailState::Unavailable);
-    assert_eq!(resolve_detail_record(&app.ui.trajectory, None), 0);
+    assert_eq!(resolve_detail_record(&app.ui.panes.trajectory, None), 0);
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn test_empty_rows_drill_gone() {
     let mut app = scenario_app(view(Vec::new()), TrajectoryDetailView::default());
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_level(1);
     let out = render_text(&app, 100, 40);
     assert!(
         out.contains("the turn this detail was about is no longer loaded"),
@@ -72,7 +72,7 @@ fn test_unavailable_detail_gone() {
     );
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_level(1);
     let out = render_text(&app, 100, 40);
     assert!(
         out.contains("the turn this detail was about is no longer loaded"),

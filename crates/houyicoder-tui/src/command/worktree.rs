@@ -24,14 +24,14 @@ impl App {
     pub fn refresh_worktrees(&mut self) {
         if self.sessions.current.identity.working_dir.is_empty() {
             self.sessions.current.capabilities.worktree.entries.clear();
-            self.ui.worktree_pane.list.cursor = 0;
+            self.ui.panes.worktree_pane.list.cursor = 0;
             return;
         }
         let entries = parse_worktrees(
             Some(&self.sessions.current.identity.working_dir),
             &self.sessions.current.identity.working_dir,
         );
-        self.ui.worktree_pane.list.clamp(entries.len());
+        self.ui.panes.worktree_pane.list.clamp(entries.len());
         self.sessions.current.capabilities.worktree.entries = entries;
     }
 
@@ -42,13 +42,17 @@ impl App {
     /// actions act on the visible item the cursor points at.
     pub fn move_worktree_cursor(&mut self, delta: i32) {
         let entries = &self.sessions.current.capabilities.worktree.entries;
-        if !self.ui.worktree_pane.list.searching() {
-            self.ui.worktree_pane.list.move_cursor(delta, entries.len());
+        if !self.ui.panes.worktree_pane.list.searching() {
+            self.ui
+                .panes
+                .worktree_pane
+                .list
+                .move_cursor(delta, entries.len());
             return;
         }
         let filtered = filter_by_query(
             entries,
-            &self.ui.worktree_pane.list.query,
+            &self.ui.panes.worktree_pane.list.query,
             |e: &WorktreeEntry| vec![&e.path, &e.branch],
         );
         if filtered.is_empty() {
@@ -56,20 +60,21 @@ impl App {
         }
         let cur = self
             .ui
+            .panes
             .worktree_pane
             .list
             .cursor
             .min(entries.len().saturating_sub(1));
         let pos = filtered.iter().position(|&i| i == cur).unwrap_or(0) as i32;
         let next = (pos + delta).clamp(0, (filtered.len() - 1) as i32) as usize;
-        self.ui.worktree_pane.list.cursor = filtered[next];
+        self.ui.panes.worktree_pane.list.cursor = filtered[next];
     }
 
     /// The worktree directory the pane is looking at: the one the detail or
     /// the confirmation names, or, on the list, the row under the cursor.
     fn viewed_worktree_path(&self) -> Option<String> {
-        if self.ui.worktree_pane.level.get() != WorktreeLevel::List
-            && let Some(path) = self.ui.worktree_pane.draft.borrow().path()
+        if self.ui.panes.worktree_pane.level.get() != WorktreeLevel::List
+            && let Some(path) = self.ui.panes.worktree_pane.draft.borrow().path()
         {
             return Some(path.to_string());
         }
@@ -83,7 +88,7 @@ impl App {
             .capabilities
             .worktree
             .entries
-            .get(self.ui.worktree_pane.list.cursor)
+            .get(self.ui.panes.worktree_pane.list.cursor)
     }
 
     /// The listing row for a worktree directory, when the listing still holds
@@ -103,10 +108,15 @@ impl App {
     /// notice on the pane and the other levels keep theirs on the draft, so a
     /// refusal has to be placed where it will be drawn.
     fn worktree_notice(&mut self, notice: String) {
-        if self.ui.worktree_pane.level.get() == WorktreeLevel::List {
-            self.ui.worktree_pane.set_notice(notice);
+        if self.ui.panes.worktree_pane.level.get() == WorktreeLevel::List {
+            self.ui.panes.worktree_pane.set_notice(notice);
         } else {
-            self.ui.worktree_pane.draft.borrow_mut().set_notice(notice);
+            self.ui
+                .panes
+                .worktree_pane
+                .draft
+                .borrow_mut()
+                .set_notice(notice);
         }
     }
 
@@ -123,15 +133,16 @@ impl App {
         let is_main = entry.is_main;
         let outcome =
             self.ui
+                .panes
                 .worktree_pane
                 .draft
                 .borrow_mut()
                 .begin(&path, WorktreeLevel::List, None);
         match outcome {
             BeginOutcome::Busy => self.removal_already_out(),
-            BeginOutcome::Ready => self.ui.worktree_pane.set_level(WorktreeLevel::Detail),
+            BeginOutcome::Ready => self.ui.panes.worktree_pane.set_level(WorktreeLevel::Detail),
             BeginOutcome::Reading => {
-                self.ui.worktree_pane.set_level(WorktreeLevel::Detail);
+                self.ui.panes.worktree_pane.set_level(WorktreeLevel::Detail);
                 if !is_main {
                     self.start_preview_read(&path);
                 }
@@ -149,7 +160,7 @@ impl App {
     /// send a request the host is certain to reject. The confirmation backs
     /// out to the level it was opened from.
     pub fn begin_worktree_removal(&mut self) {
-        let from = self.ui.worktree_pane.level.get();
+        let from = self.ui.panes.worktree_pane.level.get();
         let Some(path) = self.viewed_worktree_path() else {
             return;
         };
@@ -172,14 +183,18 @@ impl App {
             self.worktree_notice(refusal);
             return;
         }
-        let outcome = self.ui.worktree_pane.draft.borrow_mut().begin(
+        let outcome = self.ui.panes.worktree_pane.draft.borrow_mut().begin(
             &path,
             from,
             Some(WorktreeLevel::Confirm),
         );
         match outcome {
             BeginOutcome::Busy => self.removal_already_out(),
-            BeginOutcome::Ready => self.ui.worktree_pane.set_level(WorktreeLevel::Confirm),
+            BeginOutcome::Ready => self
+                .ui
+                .panes
+                .worktree_pane
+                .set_level(WorktreeLevel::Confirm),
             BeginOutcome::Reading => self.start_preview_read(&path),
         }
     }
@@ -198,6 +213,7 @@ impl App {
     fn start_preview_read(&mut self, path: &str) {
         if self
             .ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -215,6 +231,7 @@ impl App {
             return;
         };
         self.ui
+            .panes
             .worktree_pane
             .draft
             .borrow_mut()
@@ -230,14 +247,19 @@ impl App {
     /// disturbed: its answer comes first, and a read would only blank the
     /// page that states where the removal stands.
     pub fn retry_worktree_preview(&mut self) {
-        if self.ui.worktree_pane.draft.borrow().removing() {
+        if self.ui.panes.worktree_pane.draft.borrow().removing() {
             self.removal_already_out();
             return;
         }
         let Some(path) = self.viewed_worktree_path() else {
             return;
         };
-        self.ui.worktree_pane.draft.borrow_mut().forget_preview();
+        self.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow_mut()
+            .forget_preview();
         self.request_worktree_preview(&path);
     }
 
@@ -275,6 +297,7 @@ impl App {
         }
         if self
             .ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -287,6 +310,7 @@ impl App {
             return;
         };
         self.ui
+            .panes
             .worktree_pane
             .draft
             .borrow_mut()
@@ -303,6 +327,7 @@ impl App {
         };
         let Some(submission) = self
             .ui
+            .panes
             .worktree_pane
             .draft
             .borrow_mut()
@@ -322,6 +347,7 @@ impl App {
     /// default, so a removal that discards commits takes two deliberate moves.
     pub fn toggle_worktree_branch_deletion(&mut self) {
         self.ui
+            .panes
             .worktree_pane
             .draft
             .borrow_mut()
@@ -332,8 +358,8 @@ impl App {
     /// is sent; the preview stays held, so reopening the confirmation does not
     /// read the tree again.
     pub fn close_worktree_removal(&mut self) {
-        let back = self.ui.worktree_pane.draft.borrow().return_level();
-        self.ui.worktree_pane.set_level(back);
+        let back = self.ui.panes.worktree_pane.draft.borrow().return_level();
+        self.ui.panes.worktree_pane.set_level(back);
     }
 }
 

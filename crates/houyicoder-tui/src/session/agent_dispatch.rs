@@ -351,7 +351,7 @@ impl App {
                 self.sessions.current.capabilities.skills.entries = skills;
             }
             ServerResponse::SkillBody { body } => {
-                self.ui.skills_pane.apply_detail(request, body);
+                self.ui.panes.skills_pane.apply_detail(request, body);
             }
             ServerResponse::BackgroundTasks { tasks } => {
                 self.apply_background_tasks(tasks);
@@ -403,7 +403,7 @@ impl App {
     /// confirmation and the rows it changed arrive on one reply, so the
     /// receipt and the refreshed list render on the same frame.
     fn apply_mcp_status(&mut self, request: RequestId, servers: Vec<McpServerStatusView>) {
-        if let Some(receipt) = self.ui.mcp_pane.apply_status(request, servers) {
+        if let Some(receipt) = self.ui.panes.mcp_pane.apply_status(request, servers) {
             self.system_line(receipt.line());
         }
     }
@@ -412,7 +412,7 @@ impl App {
     /// confirmation and the rows it changed arrive on one reply, so the
     /// receipt and the refreshed list render on the same frame.
     fn apply_lsp_status(&mut self, request: RequestId, servers: Vec<LspServerStatusView>) {
-        if let Some(receipt) = self.ui.lsp_pane.apply_status(request, servers) {
+        if let Some(receipt) = self.ui.panes.lsp_pane.apply_status(request, servers) {
             self.system_line(receipt.line());
         }
     }
@@ -494,10 +494,10 @@ impl App {
             // that cannot arrive; any other request id leaves the detail
             // alone. A task read the pane already abandoned has nothing left
             // to report, so its late error stays out of the transcript.
-            self.ui.skills_pane.fail_detail(request);
-            let abandoned = self.ui.tasks_pane.fail_read(request);
-            self.ui.mcp_pane.fail_pending(request);
-            self.ui.lsp_pane.fail_pending(request);
+            self.ui.panes.skills_pane.fail_detail(request);
+            let abandoned = self.ui.panes.tasks_pane.fail_read(request);
+            self.ui.panes.mcp_pane.fail_pending(request);
+            self.ui.panes.lsp_pane.fail_pending(request);
             if !abandoned {
                 self.system_line(format!("error: {message}"));
             }

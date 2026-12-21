@@ -34,7 +34,7 @@ impl App {
     /// when the key is not this pane's. typing reports that the input box
     /// holds text, which keeps bare letters for the message being written.
     fn sandbox_action(&self, k: KeyEvent, typing: bool) -> Option<SandboxAction> {
-        let pane = &self.ui.sandbox_pane;
+        let pane = &self.ui.panes.sandbox_pane;
         if pane.tab.get() == SandboxTab::Sandbox {
             return Some(match k.code {
                 KeyCode::Up => SandboxAction::Scroll(-1),
@@ -105,12 +105,12 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
     };
     match action {
         SandboxAction::Select(delta) => app.move_checkpoint_cursor(delta),
-        SandboxAction::Scroll(delta) => app.ui.sandbox_pane.scroll_by(delta),
+        SandboxAction::Scroll(delta) => app.ui.panes.sandbox_pane.scroll_by(delta),
         SandboxAction::SwitchTab(delta) => app.switch_sandbox_tab(delta),
         SandboxAction::OpenDetail => app.open_checkpoint_detail(),
         SandboxAction::BeginRestore => app.begin_checkpoint_restore(),
-        SandboxAction::ToggleFocus => app.ui.sandbox_pane.toggle_focus(),
-        SandboxAction::Confirm => match app.ui.sandbox_pane.focus.get() {
+        SandboxAction::ToggleFocus => app.ui.panes.sandbox_pane.toggle_focus(),
+        SandboxAction::Confirm => match app.ui.panes.sandbox_pane.focus.get() {
             RestoreFocus::Cancel => app.close_checkpoint_restore(),
             RestoreFocus::Restore => app.confirm_checkpoint_restore(),
         },

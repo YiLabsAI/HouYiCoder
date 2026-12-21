@@ -48,16 +48,17 @@ impl App {
     /// Apply a memory-detail reply: into the pane when the pane asked and the
     /// request is still pending, otherwise rendered as one transcript line.
     pub(crate) fn apply_memory_show(&mut self, req_id: RequestId, entry: Option<MemoryDetail>) {
-        if self.ui.navigation.pane == Pane::Memory && self.ui.memory.is_pending(req_id) {
+        if self.ui.navigation.pane == Pane::Memory && self.ui.panes.memory.is_pending(req_id) {
             let missing = entry.is_none();
-            self.ui.memory.apply_detail(req_id, entry);
+            self.ui.panes.memory.apply_detail(req_id, entry);
             if missing {
                 self.system_line("memory: no such key");
             }
-        } else if self.ui.navigation.pane != Pane::Memory && self.ui.memory.pending_key().is_some()
+        } else if self.ui.navigation.pane != Pane::Memory
+            && self.ui.panes.memory.pending_key().is_some()
         {
-            self.ui.memory.close_detail();
-        } else if self.ui.memory.pending_key().is_none() {
+            self.ui.panes.memory.close_detail();
+        } else if self.ui.panes.memory.pending_key().is_none() {
             match entry {
                 Some(entry) => self.system_line(render_memory_entry(&entry)),
                 None => self.system_line("memory: no such key"),

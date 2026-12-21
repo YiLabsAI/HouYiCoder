@@ -217,7 +217,7 @@ fn test_model_info_stashes_catalog() {
         "the rows are stashed"
     );
     assert_eq!(
-        app.ui.model.row, 2,
+        app.ui.panes.model.row, 2,
         "the draft sits on the selection the host reports"
     );
 }
@@ -234,7 +234,7 @@ fn test_model_info_keeps_draft() {
     ]));
     app.move_model_focus(1);
     assert_eq!(
-        app.ui.model.row, 2,
+        app.ui.panes.model.row, 2,
         "the draft moved onto the second catalog row"
     );
     app.handle_agent_message(model_info_response(
@@ -242,7 +242,7 @@ fn test_model_info_keeps_draft() {
         model_catalog(vec![model_entry("a", "A", model_caps(true, false))]),
     ));
     assert_eq!(
-        app.ui.model.row, 2,
+        app.ui.panes.model.row, 2,
         "a dirty draft survives the catalog landing"
     );
 }
@@ -259,7 +259,7 @@ fn test_missing_selection_falls_back() {
     };
     app.handle_agent_message(model_info_response(4, catalog));
     assert_eq!(
-        app.ui.model.row, 0,
+        app.ui.panes.model.row, 0,
         "an unroutable selection falls back to the Default row"
     );
 }
@@ -294,7 +294,7 @@ fn test_picker_draft_isolated() {
     catalog.applied.id = "a".into();
     let mut app = model_app(catalog);
     app.ui.navigation.pane = Pane::Model;
-    let start = app.ui.model.row;
+    let start = app.ui.panes.model.row;
     let status_before = app
         .sessions
         .current
@@ -312,7 +312,7 @@ fn test_picker_draft_isolated() {
         app.sessions.current.capabilities.model.catalog.applied.id, "a",
         "editing the draft does not move the applied model"
     );
-    assert_ne!(app.ui.model.row, start, "the draft did move");
+    assert_ne!(app.ui.panes.model.row, start, "the draft did move");
     assert_eq!(
         app.sessions.current.capabilities.model.catalog.applied.id, status_before,
         "the status line is untouched until the host answers"
@@ -449,8 +449,8 @@ fn test_fast_degrades_on_commit() {
         .catalog
         .applied
         .speed = SpeedMode::Fast;
-    app.ui.model.speed = SpeedMode::Fast;
-    app.ui.model.row = 2;
+    app.ui.panes.model.speed = SpeedMode::Fast;
+    app.ui.panes.model.row = 2;
     assert_eq!(
         app.effective_model_speed(),
         SpeedMode::Standard,
@@ -581,22 +581,28 @@ fn test_stale_reply_keeps_draft() {
         req_id: RequestId(2),
         prior_speed: SpeedMode::Standard,
     });
-    app.ui.model.row = 1;
-    app.ui.model.dirty = true;
+    app.ui.panes.model.row = 1;
+    app.ui.panes.model.dirty = true;
     app.handle_agent_message(model_response(
         1,
         apply_result("qwen3.8-max", None, SpeedMode::Standard),
     ));
-    assert!(app.ui.model.dirty, "the draft survives the stale reply");
+    assert!(
+        app.ui.panes.model.dirty,
+        "the draft survives the stale reply"
+    );
     assert_eq!(
-        app.ui.model.row, 1,
+        app.ui.panes.model.row, 1,
         "the user's in-progress focus row survives"
     );
     app.handle_agent_message(model_response(
         2,
         apply_result("glm-5.2", None, SpeedMode::Standard),
     ));
-    assert!(!app.ui.model.dirty, "the settling reply reseeds the draft");
+    assert!(
+        !app.ui.panes.model.dirty,
+        "the settling reply reseeds the draft"
+    );
 }
 
 fn apply_result(id: &str, effort: Option<EffortLevel>, speed: SpeedMode) -> ModelApplyResult {

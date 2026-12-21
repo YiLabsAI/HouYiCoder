@@ -87,7 +87,7 @@ pub(super) fn draw_turn_detail(
 ) {
     let mut header = Vec::new();
     let mut body = Vec::new();
-    app.ui.trajectory.set_at_bg(false);
+    app.ui.panes.trajectory.set_at_bg(false);
     push_breadcrumbs(&mut header, app, Some(turn.n), area.width);
     let cache_str = format_turn_cache(turn, detail);
     header.push(line(vec![
@@ -117,7 +117,7 @@ pub(super) fn draw_turn_detail(
         )]));
     }
     let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, area.width);
-    let known_compact = app.ui.trajectory.cached_compact(&fingerprint);
+    let known_compact = app.ui.panes.trajectory.cached_compact(&fingerprint);
     let plan = if known_compact.is_none() {
         Some(ColumnPlan::of(&detail.records, area.width as usize))
     } else {
@@ -129,13 +129,13 @@ pub(super) fn draw_turn_detail(
     let plain_room = (area.height as usize).saturating_sub(header.len() + ruler_rows + footer_len);
     let show_nav = ready && !detail.records.is_empty() && detail.records.len() > plain_room;
     let filter = if show_nav {
-        app.ui.trajectory.record_filter()
+        app.ui.panes.trajectory.record_filter()
     } else {
-        app.ui.trajectory.set_record_filter(RecordFilter::All);
+        app.ui.panes.trajectory.set_record_filter(RecordFilter::All);
         RecordFilter::All
     };
     let key = TurnLayoutKey::new(fingerprint, filter);
-    let layout = app.ui.trajectory.turn_layout(key, || {
+    let layout = app.ui.panes.trajectory.turn_layout(key, || {
         let plan = plan.unwrap_or_else(|| ColumnPlan::of(&detail.records, area.width as usize));
         TurnLayout::build(&detail.records, plan, filter)
     });
@@ -151,7 +151,7 @@ pub(super) fn draw_turn_detail(
         filter,
     );
     let visible_rows = viewport.len();
-    app.ui.trajectory.set_visible_rows(visible_rows);
+    app.ui.panes.trajectory.set_visible_rows(visible_rows);
     let pageable = show_nav && layout.visible.len() > visible_rows;
     let row_axis = view_axis.as_ref().unwrap_or(&layout.axis);
     match detail.state {
@@ -225,7 +225,7 @@ pub(super) fn draw_bg_detail(
     let mut body = Vec::new();
     {
         {
-            app.ui.trajectory.set_at_bg(true);
+            app.ui.panes.trajectory.set_at_bg(true);
             let mut bg_head = vec![
                 sp(format!(" [bg] {} ", bg.kind), Color::Cyan),
                 sp(truncate_width(&bg.summary, 50), Color::White),
@@ -438,10 +438,11 @@ pub(super) fn visible_len(
     if detail.records.is_empty() {
         return 0;
     }
-    let filter = app.ui.trajectory.record_filter();
+    let filter = app.ui.panes.trajectory.record_filter();
     let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, width);
     let key = TurnLayoutKey::new(fingerprint, filter);
     app.ui
+        .panes
         .trajectory
         .turn_layout(key, || {
             let plan = ColumnPlan::of(&detail.records, width as usize);

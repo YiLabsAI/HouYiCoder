@@ -52,13 +52,16 @@ fn test_worktree_cursor_down_up() {
     let (mut app, _events) = worktree_app();
     handle_working(&mut app, key(KeyCode::Down));
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, 1,
+        app.ui.panes.worktree_pane.list.cursor, 1,
         "Down moves the cursor down"
     );
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.worktree_pane.list.cursor, 2, "Down again");
+    assert_eq!(app.ui.panes.worktree_pane.list.cursor, 2, "Down again");
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.worktree_pane.list.cursor, 1, "Up moves back up");
+    assert_eq!(
+        app.ui.panes.worktree_pane.list.cursor, 1,
+        "Up moves back up"
+    );
 }
 
 /// Enter opens the detail for the row under the cursor and asks the host what
@@ -69,7 +72,7 @@ fn test_worktree_enter_opens_detail() {
     handle_working(&mut app, key(KeyCode::Down));
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Detail,
         "Enter opens the detail"
     );
@@ -80,6 +83,7 @@ fn test_worktree_enter_opens_detail() {
     answer_preview(&mut app, env.req_id, "beta");
     assert_eq!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -101,7 +105,7 @@ fn test_worktree_remove_needs_focus() {
     let (mut app, events) = worktree_app();
     handle_working(&mut app, key(KeyCode::Char('d')));
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::List,
         "the confirmation waits for the host's answer"
     );
@@ -111,19 +115,19 @@ fn test_worktree_remove_needs_focus() {
     );
     answer_preview(&mut app, env.req_id, "alpha");
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Confirm,
         "the answer opens the confirmation"
     );
     assert_eq!(
-        app.ui.worktree_pane.draft.borrow().focus(),
+        app.ui.panes.worktree_pane.draft.borrow().focus(),
         RemoveFocus::Cancel,
         "the row starts on Cancel"
     );
     // Enter on Cancel backs out one level and sends nothing.
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::List,
         "Cancel returns to the list"
     );
@@ -131,7 +135,7 @@ fn test_worktree_remove_needs_focus() {
     handle_working(&mut app, key(KeyCode::Char('d')));
     handle_working(&mut app, key(KeyCode::Right));
     assert_eq!(
-        app.ui.worktree_pane.draft.borrow().focus(),
+        app.ui.panes.worktree_pane.draft.borrow().focus(),
         RemoveFocus::Remove,
         "Right moves to Remove"
     );
@@ -161,7 +165,7 @@ fn test_worktree_remove_needs_focus() {
         other => panic!("expected a removal request, got {other:?}"),
     }
     assert!(
-        app.ui.worktree_pane.draft.borrow().removing(),
+        app.ui.panes.worktree_pane.draft.borrow().removing(),
         "the confirmation waits on its own removal"
     );
 }
@@ -174,23 +178,25 @@ fn test_main_row_refuses_removal() {
     app.sessions.current.capabilities.worktree.entries[0].is_main = true;
     handle_working(&mut app, key(KeyCode::Char('d')));
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::List,
         "no page opens for a tree that cannot be removed"
     );
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .notice()
             .is_some_and(|notice| notice.contains("main working tree")),
         "the list says why"
     );
     assert!(
-        app.ui.worktree_pane.draft.borrow().path().is_none(),
+        app.ui.panes.worktree_pane.draft.borrow().path().is_none(),
         "no removal is prepared"
     );
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -211,7 +217,12 @@ fn test_branch_key_marks_deletion() {
     answer_preview(&mut app, env.req_id, "alpha");
     handle_working(&mut app, key(KeyCode::Char('b')));
     assert!(
-        app.ui.worktree_pane.draft.borrow().delete_unmerged_branch(),
+        app.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow()
+            .delete_unmerged_branch(),
         "b marks the branch for deletion"
     );
     handle_working(&mut app, key(KeyCode::Right));
@@ -253,8 +264,8 @@ fn test_worktree_slash_starts_search() {
     let (mut app, _events) = worktree_app();
     handle_working(&mut app, key(KeyCode::Char('e')));
     assert!(
-        !app.ui.worktree_pane.list.searching()
-            && app.ui.worktree_pane.draft.borrow().path().is_none(),
+        !app.ui.panes.worktree_pane.list.searching()
+            && app.ui.panes.worktree_pane.draft.borrow().path().is_none(),
         "a bare letter is not typed into the query"
     );
     handle_working(&mut app, key(KeyCode::Char('/')));
@@ -262,21 +273,21 @@ fn test_worktree_slash_starts_search() {
     handle_working(&mut app, key(KeyCode::Char('e')));
     handle_working(&mut app, key(KeyCode::Backspace));
     assert_eq!(
-        app.ui.worktree_pane.list.query, "b",
+        app.ui.panes.worktree_pane.list.query, "b",
         "the search box takes characters"
     );
     handle_working(&mut app, key(KeyCode::Enter));
     assert!(
-        app.ui.worktree_pane.list.searching(),
+        app.ui.panes.worktree_pane.list.searching(),
         "Enter keeps the query as the filter"
     );
     assert!(
-        !app.ui.worktree_pane.search.get(),
+        !app.ui.panes.worktree_pane.search.get(),
         "Enter leaves the search box"
     );
     handle_working(&mut app, key(KeyCode::Esc));
     assert!(
-        !app.ui.worktree_pane.list.searching(),
+        !app.ui.panes.worktree_pane.list.searching(),
         "Esc clears the filter"
     );
     assert_eq!(
@@ -298,7 +309,7 @@ fn test_worktree_esc_returns() {
     let (mut app, _events) = worktree_app();
     handle_working(&mut app, key(KeyCode::Enter));
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::List);
+    assert_eq!(app.ui.panes.worktree_pane.level.get(), WorktreeLevel::List);
     assert_eq!(
         app.ui.navigation.pane,
         Pane::Worktree,
@@ -314,12 +325,24 @@ fn test_worktree_late_preview_dropped() {
     handle_working(&mut app, key(KeyCode::Enter));
     answer_preview(&mut app, RequestId(99), "alpha");
     assert!(
-        app.ui.worktree_pane.draft.borrow().preview().is_none(),
+        app.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow()
+            .preview()
+            .is_none(),
         "an answer to another request fills nothing"
     );
     answer_preview(&mut app, RequestId(0), "alpha");
     assert!(
-        app.ui.worktree_pane.draft.borrow().preview().is_some(),
+        app.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow()
+            .preview()
+            .is_some(),
         "the answer the pane waits on fills the detail"
     );
 }
@@ -327,14 +350,14 @@ fn test_worktree_late_preview_dropped() {
 #[test]
 fn test_worktree_unknown_key_noop() {
     let (mut app, _events) = worktree_app();
-    let before = app.ui.worktree_pane.list.cursor;
+    let before = app.ui.panes.worktree_pane.list.cursor;
     handle_working(&mut app, key(KeyCode::F(1)));
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, before,
+        app.ui.panes.worktree_pane.list.cursor, before,
         "unknown key does not move cursor"
     );
     assert!(
-        !app.ui.worktree_pane.search.get(),
+        !app.ui.panes.worktree_pane.search.get(),
         "unknown key does not open search"
     );
 }
@@ -357,7 +380,7 @@ fn test_detail_keys_reach_actions() {
     handle_working(&mut app, key(KeyCode::Char('d')));
     answer_preview(&mut app, env.req_id, "alpha");
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Confirm,
         "d opens the confirmation from the detail"
     );
@@ -379,7 +402,7 @@ fn test_confirm_rereads_tree() {
     });
     assert_ne!(second.req_id, first.req_id, "the reread is a new request");
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Confirm,
         "the confirmation stays open"
     );
@@ -394,7 +417,10 @@ fn test_search_esc_clears_filter() {
     handle_working(&mut app, key(KeyCode::Char('b')));
     handle_working(&mut app, key(KeyCode::Enter));
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.worktree_pane.list.query, "", "the filter is dropped");
+    assert_eq!(
+        app.ui.panes.worktree_pane.list.query, "",
+        "the filter is dropped"
+    );
     assert_eq!(
         app.ui.navigation.pane,
         Pane::Worktree,
@@ -410,9 +436,9 @@ fn test_typing_keeps_letters() {
     app.ui.input.editor.set("describe the tree".to_string());
     handle_working(&mut app, key(KeyCode::Char('e')));
     handle_working(&mut app, key(KeyCode::Char('d')));
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::List);
+    assert_eq!(app.ui.panes.worktree_pane.level.get(), WorktreeLevel::List);
     assert!(
-        app.ui.worktree_pane.draft.borrow().path().is_none(),
+        app.ui.panes.worktree_pane.draft.borrow().path().is_none(),
         "no worktree action taken while typing"
     );
 }
@@ -428,6 +454,7 @@ fn test_editor_keeps_ctrl_keys() {
     );
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -440,7 +467,7 @@ fn test_editor_keeps_ctrl_keys() {
         KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
     );
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::List,
         "Ctrl+D opens no confirmation"
     );
@@ -455,19 +482,19 @@ fn test_scroll_keys_move_block() {
     let env = wait_for_request(&events, |payload| {
         matches!(payload, FrontendRequest::WorktreePreview { .. })
     });
-    let cursor = app.ui.worktree_pane.list.cursor;
+    let cursor = app.ui.panes.worktree_pane.list.cursor;
     handle_working(&mut app, key(KeyCode::Down));
     assert_eq!(
-        app.ui.worktree_pane.scroll.get(),
+        app.ui.panes.worktree_pane.scroll.get(),
         1,
         "Down moves the block down a row"
     );
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.worktree_pane.scroll.get(), 2, "Down again");
+    assert_eq!(app.ui.panes.worktree_pane.scroll.get(), 2, "Down again");
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.worktree_pane.scroll.get(), 1, "Up moves back");
+    assert_eq!(app.ui.panes.worktree_pane.scroll.get(), 1, "Up moves back");
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, cursor,
+        app.ui.panes.worktree_pane.list.cursor, cursor,
         "the list's cursor is not what these keys move"
     );
     // The confirmation scrolls the same way, since the preview it shows is
@@ -476,14 +503,14 @@ fn test_scroll_keys_move_block() {
     handle_working(&mut app, key(KeyCode::Char('d')));
     handle_working(&mut app, key(KeyCode::Down));
     assert_eq!(
-        app.ui.worktree_pane.scroll.get(),
+        app.ui.panes.worktree_pane.scroll.get(),
         1,
         "the confirmation opens at the top, so one press moves it a row"
     );
     handle_working(&mut app, key(KeyCode::Up));
     handle_working(&mut app, key(KeyCode::Up));
     assert_eq!(
-        app.ui.worktree_pane.scroll.get(),
+        app.ui.panes.worktree_pane.scroll.get(),
         0,
         "scroll stops at the first row"
     );
@@ -497,12 +524,18 @@ fn test_search_keeps_cursor_keys() {
     handle_working(&mut app, key(KeyCode::Char('/')));
     handle_working(&mut app, key(KeyCode::Char('a')));
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.worktree_pane.list.cursor, 1, "Down moves the cursor");
+    assert_eq!(
+        app.ui.panes.worktree_pane.list.cursor, 1,
+        "Down moves the cursor"
+    );
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.worktree_pane.list.cursor, 2, "Down again");
+    assert_eq!(app.ui.panes.worktree_pane.list.cursor, 2, "Down again");
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.worktree_pane.list.cursor, 1, "Up moves back");
-    assert_eq!(app.ui.worktree_pane.list.query, "a", "the query is kept");
+    assert_eq!(app.ui.panes.worktree_pane.list.cursor, 1, "Up moves back");
+    assert_eq!(
+        app.ui.panes.worktree_pane.list.query, "a",
+        "the query is kept"
+    );
 }
 
 /// Reach the confirmation with the removal already submitted, the state a
@@ -519,7 +552,7 @@ fn removing_with_host(app: &mut App, events: &mpsc::Receiver<TransportEvent>) {
         matches!(payload, FrontendRequest::WorktreeRemove { .. })
     }));
     assert!(
-        app.ui.worktree_pane.draft.borrow().removing(),
+        app.ui.panes.worktree_pane.draft.borrow().removing(),
         "the removal is with the host"
     );
 }
@@ -533,8 +566,14 @@ fn removing_with_host(app: &mut App, events: &mpsc::Receiver<TransportEvent>) {
 fn test_removal_in_flight_locks() {
     let (mut app, events) = worktree_app();
     removing_with_host(&mut app, &events);
-    let focus = app.ui.worktree_pane.draft.borrow().focus();
-    let branch_choice = app.ui.worktree_pane.draft.borrow().delete_unmerged_branch();
+    let focus = app.ui.panes.worktree_pane.draft.borrow().focus();
+    let branch_choice = app
+        .ui
+        .panes
+        .worktree_pane
+        .draft
+        .borrow()
+        .delete_unmerged_branch();
 
     for pressed in [
         KeyCode::Esc,
@@ -544,18 +583,23 @@ fn test_removal_in_flight_locks() {
     ] {
         handle_working(&mut app, key(pressed));
         assert_eq!(
-            app.ui.worktree_pane.level.get(),
+            app.ui.panes.worktree_pane.level.get(),
             WorktreeLevel::Confirm,
             "{pressed:?} does not leave a page whose work cannot be stopped"
         );
         assert_eq!(
-            app.ui.worktree_pane.draft.borrow().focus(),
+            app.ui.panes.worktree_pane.draft.borrow().focus(),
             focus,
             "{pressed:?} cannot move focus to a button that no longer exists"
         );
     }
     assert_eq!(
-        app.ui.worktree_pane.draft.borrow().delete_unmerged_branch(),
+        app.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow()
+            .delete_unmerged_branch(),
         branch_choice,
         "the branch choice cannot be flipped after the removal is submitted"
     );

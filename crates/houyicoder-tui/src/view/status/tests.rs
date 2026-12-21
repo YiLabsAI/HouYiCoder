@@ -105,7 +105,7 @@ fn test_agents_hint_ladder() {
 #[test]
 fn test_agents_hint_offers_actions() {
     let mut app = fleet_app(1, 1);
-    app.ui.fleet.focus(0);
+    app.ui.panes.fleet.focus(0);
     app.sessions.current.capabilities.fleet.entries[0].foreground = true;
     assert_eq!(
         agents_hint(&app).unwrap(),

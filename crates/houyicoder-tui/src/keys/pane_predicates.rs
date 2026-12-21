@@ -67,7 +67,7 @@ pub(crate) fn types_text(app: &App) -> bool {
         || app.ui.navigation.skill_picker.open
         || app.ui.transcript_view.search_input_mode()
         || app.ui.navigation.status_pane.name_edit.is_some()
-        || app.ui.permission_pane.input.is_active()
+        || app.ui.panes.permission_pane.input.is_active()
         // The /memory pane keeps its text filter in the input box: while the
         // box holds text the letters edit the filter, and only an empty box
         // makes them pane shortcuts. A held letter must type into that filter.
@@ -92,7 +92,7 @@ pub(crate) fn child_action_pending(app: &App) -> bool {
         && app.ui.navigation.viewport == ViewportMode::Working
         && app.ui.input.editor.is_empty()
         && app.ui.teammate_view.is_none()
-        && app.ui.fleet.is_focused()
+        && app.ui.panes.fleet.is_focused()
         && app
             .sessions
             .current

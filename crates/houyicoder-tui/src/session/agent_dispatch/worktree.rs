@@ -23,7 +23,7 @@ impl App {
         preview: WorktreePreviewView,
     ) {
         let open = {
-            let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+            let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
             if draft.preview_request() != Some(request) {
                 return;
             }
@@ -32,7 +32,7 @@ impl App {
             draft.take_open_on_preview()
         };
         if let Some(level) = open {
-            self.ui.worktree_pane.set_level(level);
+            self.ui.panes.worktree_pane.set_level(level);
         }
     }
 
@@ -45,7 +45,7 @@ impl App {
         entered: WorktreeEnterView,
     ) {
         let waited = {
-            let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+            let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
             if draft.enter_request() != Some(request) {
                 false
             } else {
@@ -62,7 +62,7 @@ impl App {
         ));
         self.sessions.current.identity.working_dir = entered.path;
         if waited {
-            self.ui.worktree_pane.set_level(WorktreeLevel::List);
+            self.ui.panes.worktree_pane.set_level(WorktreeLevel::List);
         }
         self.refresh_worktrees();
     }
@@ -81,7 +81,7 @@ impl App {
         outcome: WorktreeRemoveOutcome,
     ) {
         let waited = {
-            let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+            let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
             if draft.request() != Some(request) {
                 false
             } else {
@@ -106,7 +106,10 @@ impl App {
         // went comes from the preview the confirmed submission was made
         // against. A receipt without it reads the same for every tree, and a
         // user who removed several cannot tell which one each line reports.
-        let removed = match (&outcome, self.ui.worktree_pane.draft.borrow().preview()) {
+        let removed = match (
+            &outcome,
+            self.ui.panes.worktree_pane.draft.borrow().preview(),
+        ) {
             (WorktreeRemoveOutcome::Removed, Some(preview)) => {
                 Some((preview.name.clone(), preview.path.clone()))
             }
@@ -115,13 +118,14 @@ impl App {
         let sentence = removal_sentence(&outcome, removed.as_ref());
         match outcome {
             WorktreeRemoveOutcome::Removed => {
-                self.ui.worktree_pane.draft.borrow_mut().clear();
-                self.ui.worktree_pane.set_level(WorktreeLevel::List);
+                self.ui.panes.worktree_pane.draft.borrow_mut().clear();
+                self.ui.panes.worktree_pane.set_level(WorktreeLevel::List);
                 self.system_line(sentence);
                 self.refresh_worktrees();
             }
             WorktreeRemoveOutcome::Stale => {
                 self.ui
+                    .panes
                     .worktree_pane
                     .draft
                     .borrow_mut()
@@ -132,14 +136,14 @@ impl App {
             // apart, so the list on screen no longer describes the repository.
             WorktreeRemoveOutcome::Incomplete { .. } | WorktreeRemoveOutcome::Pending { .. } => {
                 {
-                    let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+                    let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
                     draft.forget_preview();
                     draft.set_notice(sentence);
                 }
                 self.refresh_worktrees();
             }
             _ => {
-                let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+                let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
                 draft.forget_preview();
                 draft.set_notice(sentence);
             }
@@ -152,7 +156,7 @@ impl App {
     pub(crate) fn complete_worktree_failure(&mut self, request: RequestId, message: &str) -> bool {
         let mut entered = false;
         {
-            let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+            let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
             if draft.request() == Some(request) {
                 draft.finish_removal();
                 draft.set_notice(format!("removal refused: {message}"));
@@ -164,8 +168,8 @@ impl App {
                 // The gesture may never have left the list, so the reason has
                 // to land on the level that asked rather than on a page the
                 // pane never opened.
-                if self.ui.worktree_pane.level.get() == WorktreeLevel::List {
-                    self.ui.worktree_pane.set_notice(sentence);
+                if self.ui.panes.worktree_pane.level.get() == WorktreeLevel::List {
+                    self.ui.panes.worktree_pane.set_notice(sentence);
                 } else {
                     draft.set_notice(sentence);
                 }

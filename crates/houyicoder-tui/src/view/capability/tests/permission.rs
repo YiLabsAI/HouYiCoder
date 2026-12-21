@@ -55,7 +55,7 @@ fn test_permission_tab_filters_rules() {
         rule("edit", PermissionEffect::Ask, None),
     ];
     // Allow tab: npm rule only.
-    app.ui.permission_pane.tab = PermissionTab::Allow;
+    app.ui.panes.permission_pane.tab = PermissionTab::Allow;
     let text = render_text(&app, 80, 24);
     assert!(
         text.contains("Bash(npm"),
@@ -66,7 +66,7 @@ fn test_permission_tab_filters_rules() {
         "Allow tab hides the deny rule: {text}"
     );
     // Deny tab: rm rule only.
-    app.ui.permission_pane.tab = PermissionTab::Deny;
+    app.ui.panes.permission_pane.tab = PermissionTab::Deny;
     let text = render_text(&app, 80, 24);
     assert!(
         text.contains("Bash(rm"),
@@ -77,7 +77,7 @@ fn test_permission_tab_filters_rules() {
         "Deny tab hides the allow rule: {text}"
     );
     // Ask tab: tool-level rule renders as "Edit" (no content).
-    app.ui.permission_pane.tab = PermissionTab::Ask;
+    app.ui.panes.permission_pane.tab = PermissionTab::Ask;
     let text = render_text(&app, 80, 24);
     assert!(text.contains("Edit"), "Ask tab shows the edit rule: {text}");
     assert!(
@@ -118,19 +118,19 @@ fn test_permission_cursor_recent_tab() {
     };
     // Down moves the cursor to row 1; Up moves it back to 0 (saturating).
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.permission_pane.cursor, 1);
+    assert_eq!(app.ui.panes.permission_pane.cursor, 1);
     handle_working(&mut app, key(KeyCode::Down));
     assert_eq!(
-        app.ui.permission_pane.cursor, 2,
+        app.ui.panes.permission_pane.cursor, 2,
         "cursor keeps growing; render clamps"
     );
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.permission_pane.cursor, 1);
+    assert_eq!(app.ui.panes.permission_pane.cursor, 1);
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.permission_pane.cursor, 0);
+    assert_eq!(app.ui.panes.permission_pane.cursor, 0);
     handle_working(&mut app, key(KeyCode::Up));
     assert_eq!(
-        app.ui.permission_pane.cursor, 0,
+        app.ui.panes.permission_pane.cursor, 0,
         "saturating sub stops at 0"
     );
 
@@ -146,7 +146,7 @@ fn test_permission_cursor_recent_tab() {
     );
 
     // Recently-denied tab: empty verdicts show the placeholder.
-    app.ui.permission_pane.tab = PermissionTab::Recent;
+    app.ui.panes.permission_pane.tab = PermissionTab::Recent;
     let text = render_text(&app, 80, 24);
     assert!(
         text.contains("no recent denials"),
@@ -201,9 +201,9 @@ fn test_permission_search_submode_filters() {
             ..Default::default()
         },
     ];
-    app.ui.permission_pane.tab = PermissionTab::Allow;
+    app.ui.panes.permission_pane.tab = PermissionTab::Allow;
     handle_working(&mut app, key_press(KeyCode::Char('s')));
-    assert_eq!(app.ui.permission_pane.input, PermissionInput::Search);
+    assert_eq!(app.ui.panes.permission_pane.input, PermissionInput::Search);
     for c in "npm".chars() {
         handle_working(&mut app, key_press(KeyCode::Char(c)));
     }
@@ -218,7 +218,7 @@ fn test_permission_search_submode_filters() {
     );
     // Enter ends search; Esc after that clears the query and exits search.
     handle_working(&mut app, key_press(KeyCode::Enter));
-    assert_eq!(app.ui.permission_pane.input, PermissionInput::None);
+    assert_eq!(app.ui.panes.permission_pane.input, PermissionInput::None);
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn test_permission_workspace_cursor_clamps() {
     // lands on a dir, not beyond.
     let mut app = app();
     app.ui.navigation.pane = Pane::Permission;
-    app.ui.permission_pane.tab = PermissionTab::Workspace;
+    app.ui.panes.permission_pane.tab = PermissionTab::Workspace;
     app.sessions.current.identity.working_dir = "/repo".into();
     app.sessions.current.capabilities.permission.dirs_cache =
         vec!["/tmp/a".into(), "/tmp/b".into()];
@@ -267,7 +267,7 @@ fn test_permission_workspace_cursor_clamps() {
         })
         .collect();
     // Cursor set past the dirs list — must clamp to the last dir (index 1).
-    app.ui.permission_pane.cursor = 4;
+    app.ui.panes.permission_pane.cursor = 4;
     let buf = render_buffer(&app, 80, 24);
     // Partial cell-style match: ratatui composes bg(Reset)/underline_color(Reset)
     // into the stored style, so a full Style == comparison never matches.
@@ -303,7 +303,7 @@ fn test_permission_workspace_lists_dirs() {
     // per runtime-added directory; the empty state names what the tab holds.
     let mut app = app();
     app.ui.navigation.pane = Pane::Permission;
-    app.ui.permission_pane.tab = PermissionTab::Workspace;
+    app.ui.panes.permission_pane.tab = PermissionTab::Workspace;
     app.sessions.current.identity.working_dir = "/repo".into();
     app.sessions.current.capabilities.permission.dirs_cache = vec!["/tmp/extra".into()];
     let text = render_text(&app, 80, 24);
@@ -341,7 +341,7 @@ fn test_workspace_nav_two_dirs() {
         |st: &Style| st.fg == Some(Color::Cyan) && st.add_modifier.contains(Modifier::BOLD);
     let mut app = app();
     app.ui.navigation.pane = Pane::Permission;
-    app.ui.permission_pane.tab = PermissionTab::Workspace;
+    app.ui.panes.permission_pane.tab = PermissionTab::Workspace;
     app.sessions.current.identity.working_dir = "/repo".into();
     app.sessions.current.capabilities.permission.dirs_cache =
         vec!["/tmp/a".into(), "/tmp/b".into()];
@@ -365,12 +365,12 @@ fn test_workspace_nav_two_dirs() {
         (a, b)
     };
 
-    app.ui.permission_pane.cursor = 0;
+    app.ui.panes.permission_pane.cursor = 0;
     let (a, b) = scan(&app);
     assert!(a, "cursor 0 highlights dir A");
     assert!(!b, "cursor 0 does not highlight dir B");
 
-    app.ui.permission_pane.cursor = 1;
+    app.ui.panes.permission_pane.cursor = 1;
     let (a, b) = scan(&app);
     assert!(b, "cursor 1 highlights dir B");
     assert!(!a, "cursor 1 does not highlight dir A");
@@ -387,14 +387,14 @@ fn test_destination_arrows_match_direction() {
     // bytes, so a render-buffer assertion would be a false negative.
     let mut app = app();
     app.ui.navigation.pane = Pane::Permission;
-    app.ui.permission_pane.input = PermissionInput::AddDestination {
+    app.ui.panes.permission_pane.input = PermissionInput::AddDestination {
         action: "bash".into(),
         content: None,
         effect: PermissionEffect::Allow,
         tier: None,
         destination: RuleDestination::Project,
     };
-    let dest = |app: &App| match &app.ui.permission_pane.input {
+    let dest = |app: &App| match &app.ui.panes.permission_pane.input {
         PermissionInput::AddDestination { destination, .. } => *destination,
         _ => unreachable!(),
     };

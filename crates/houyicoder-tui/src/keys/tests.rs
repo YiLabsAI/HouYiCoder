@@ -64,13 +64,13 @@ fn test_model_pane_keys() {
     let mut app = catalog_app(&[("a", true, true), ("b", true, true), ("c", true, true)]);
     app.ui.navigation.pane = Pane::Model;
     assert_eq!(
-        app.ui.model.row, 1,
+        app.ui.panes.model.row, 1,
         "the draft opens on the session's model"
     );
     handle_input(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.model.row, 2, "Down moves the focus");
+    assert_eq!(app.ui.panes.model.row, 2, "Down moves the focus");
     handle_input(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.model.row, 1, "Up moves back");
+    assert_eq!(app.ui.panes.model.row, 1, "Up moves back");
     let applied = app
         .sessions
         .current
@@ -107,23 +107,23 @@ fn test_model_pane_reseeds_effort() {
     let mut app = catalog_app(&[("qwen3.7-max", true, true), ("deepseek-chat", false, true)]);
     app.ui.navigation.pane = Pane::Model;
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Medium),
         "qwen3 supports effort -> the chain's medium"
     );
     handle_input(&mut app, key(KeyCode::Right));
-    assert_eq!(app.ui.model.effort, Some(EffortLevel::High));
+    assert_eq!(app.ui.panes.model.effort, Some(EffortLevel::High));
     // Down to the model that speaks no effort dialect: no level at all.
     handle_input(&mut app, key(KeyCode::Down));
     assert!(
-        app.ui.model.effort.is_none(),
+        app.ui.panes.model.effort.is_none(),
         "a model without an effort dialect carries no level"
     );
-    assert!(!app.ui.model.effort_touched, "not touched");
+    assert!(!app.ui.panes.model.effort_touched, "not touched");
     // Up back to qwen3: the chain's value again, not the adjusted one.
     handle_input(&mut app, key(KeyCode::Up));
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Medium),
         "back to qwen3 -> the chain's medium"
     );
@@ -136,27 +136,27 @@ fn test_model_pane_adjusts_effort() {
     let mut app = catalog_app(&[("qwen3.7-max", true, true)]);
     app.ui.navigation.pane = Pane::Model;
     handle_input(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.model.row, 1);
+    assert_eq!(app.ui.panes.model.row, 1);
     handle_input(&mut app, key(KeyCode::Right));
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::High),
         "Right cycles to high"
     );
-    assert!(app.ui.model.effort_touched, "touched flag set");
+    assert!(app.ui.panes.model.effort_touched, "touched flag set");
     handle_input(&mut app, key(KeyCode::Left));
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Medium),
         "Left cycles back to medium"
     );
     handle_input(&mut app, key(KeyCode::Left));
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Low),
         "Left wraps to low"
     );
-    assert!(app.ui.model.dirty, "the draft is modified");
+    assert!(app.ui.panes.model.dirty, "the draft is modified");
 }
 
 /// Auto is a real stop in the cycle, reachable from both directions, so a
@@ -166,19 +166,22 @@ fn test_model_pane_cycles_auto() {
     let mut app = catalog_app(&[("qwen3.7-max", true, true)]);
     app.ui.navigation.pane = Pane::Model;
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Medium),
         "the draft opens on the chain's medium"
     );
     handle_input(&mut app, key(KeyCode::Right));
-    assert_eq!(app.ui.model.effort, Some(EffortLevel::High));
+    assert_eq!(app.ui.panes.model.effort, Some(EffortLevel::High));
     handle_input(&mut app, key(KeyCode::Right));
-    assert_eq!(app.ui.model.effort, None, "Right past high wraps to auto");
+    assert_eq!(
+        app.ui.panes.model.effort, None,
+        "Right past high wraps to auto"
+    );
     handle_input(&mut app, key(KeyCode::Right));
-    assert_eq!(app.ui.model.effort, Some(EffortLevel::Low));
+    assert_eq!(app.ui.panes.model.effort, Some(EffortLevel::Low));
     handle_input(&mut app, key(KeyCode::Left));
     assert_eq!(
-        app.ui.model.effort, None,
+        app.ui.panes.model.effort, None,
         "Left past low wraps back to auto"
     );
 }
@@ -192,13 +195,13 @@ fn test_model_pane_ignores_unsupported() {
     handle_input(&mut app, key(KeyCode::Down));
     handle_input(&mut app, key(KeyCode::Right));
     assert!(
-        app.ui.model.effort.is_none(),
+        app.ui.panes.model.effort.is_none(),
         "no effort on an unsupported model"
     );
-    assert!(!app.ui.model.effort_touched, "not touched");
+    assert!(!app.ui.panes.model.effort_touched, "not touched");
     handle_input(&mut app, key(KeyCode::Tab));
     assert_eq!(
-        app.ui.model.focus,
+        app.ui.panes.model.focus,
         ModelSettingFocus::Effort,
         "neither setting is supported, so the focus stays on effort"
     );
@@ -216,16 +219,16 @@ fn test_model_pane_tab_focus() {
     let mut app = catalog_app(&[("qwen3.7-max", true, true)]);
     app.ui.navigation.pane = Pane::Model;
     handle_input(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.model.focus, ModelSettingFocus::Effort);
+    assert_eq!(app.ui.panes.model.focus, ModelSettingFocus::Effort);
     handle_input(&mut app, key(KeyCode::Tab));
     assert_eq!(
-        app.ui.model.focus,
+        app.ui.panes.model.focus,
         ModelSettingFocus::Fast,
         "Tab moves the focus to Fast"
     );
     handle_input(&mut app, key(KeyCode::BackTab));
     assert_eq!(
-        app.ui.model.focus,
+        app.ui.panes.model.focus,
         ModelSettingFocus::Effort,
         "Shift+Tab moves it back"
     );
@@ -283,9 +286,9 @@ fn test_model_pane_esc_closes() {
         app.sessions.current.capabilities.model.catalog.applied, applied,
         "Esc applies nothing"
     );
-    assert_eq!(app.ui.model.row, 1, "the draft re-seeds on reopen");
+    assert_eq!(app.ui.panes.model.row, 1, "the draft re-seeds on reopen");
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::Medium),
         "the adjusted level is discarded"
     );
@@ -312,13 +315,13 @@ fn test_picker_fast_inline() {
     // all three dimensions to carry.
     handle_input(&mut app, key(KeyCode::Right));
     assert_eq!(
-        app.ui.model.effort,
+        app.ui.panes.model.effort,
         Some(EffortLevel::High),
         "Right adjusts the level the focus starts on"
     );
     handle_input(&mut app, key(KeyCode::Tab));
     assert_eq!(
-        app.ui.model.focus,
+        app.ui.panes.model.focus,
         ModelSettingFocus::Fast,
         "Tab takes the arrows to the Fast setting"
     );
@@ -377,9 +380,9 @@ fn test_picker_fast_refused_off() {
         .current
         .capabilities
         .model
-        .fast_available_at(app.ui.model.row);
+        .fast_available_at(app.ui.panes.model.row);
     assert!(
-        app.ui.model.fast_forced_off(fast_available),
+        app.ui.panes.model.fast_forced_off(fast_available),
         "the new focus cannot serve the tier the draft holds"
     );
     assert_eq!(
@@ -443,13 +446,21 @@ fn test_skills_pane_nav() {
             usage: None,
         },
     ];
-    assert_eq!(app.ui.skills_pane.cursor(), 0);
+    assert_eq!(app.ui.panes.skills_pane.cursor(), 0);
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.skills_pane.cursor(), 1, "Down moves cursor to 1");
+    assert_eq!(
+        app.ui.panes.skills_pane.cursor(),
+        1,
+        "Down moves cursor to 1"
+    );
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.skills_pane.cursor(), 0, "Up moves cursor back to 0");
+    assert_eq!(
+        app.ui.panes.skills_pane.cursor(),
+        0,
+        "Up moves cursor back to 0"
+    );
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.skills_pane.cursor(), 0, "Up saturates at 0");
+    assert_eq!(app.ui.panes.skills_pane.cursor(), 0, "Up saturates at 0");
 }
 
 /// Enter opens the detail view; Esc returns to the list. Without a session
@@ -470,12 +481,12 @@ fn test_skills_pane_detail() {
     }];
     handle_working(&mut app, key(KeyCode::Enter));
     assert!(
-        app.ui.skills_pane.detail().is_some(),
+        app.ui.panes.skills_pane.detail().is_some(),
         "Enter opens the detail"
     );
     handle_working(&mut app, key(KeyCode::Esc));
     assert!(
-        app.ui.skills_pane.detail().is_none(),
+        app.ui.panes.skills_pane.detail().is_none(),
         "Esc returns to the list"
     );
 }
@@ -494,7 +505,7 @@ fn test_skills_pane_toggle() {
         user_invocable: true,
         usage: None,
     }];
-    app.ui.skills_pane.open_unavailable("alpha".into());
+    app.ui.panes.skills_pane.open_unavailable("alpha".into());
     assert!(
         app.sessions.current.capabilities.skills.disabled.is_empty(),
         "starts clean"
@@ -1200,10 +1211,10 @@ fn test_esc_cancelling_backs_trajectory() {
     handle_working(&mut app, key(KeyCode::Esc));
     assert!(app.cancelling());
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_level(1);
     handle_working(&mut app, key(KeyCode::Esc));
     assert_eq!(
-        app.ui.trajectory.level(),
+        app.ui.panes.trajectory.level(),
         0,
         "Esc backs the trajectory pane a level, not pops the queue"
     );
@@ -1495,22 +1506,26 @@ fn fleet_app(n: usize) -> App {
 #[test]
 fn test_shift_arrow_moves_fleet() {
     let mut app = fleet_app(3);
-    assert!(app.ui.fleet.selected().is_none());
+    assert!(app.ui.panes.fleet.selected().is_none());
     handle_working(&mut app, shift_key(KeyCode::Down));
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.fleet.selected(),
         Some(0),
         "first press snaps to the top row"
     );
     handle_working(&mut app, shift_key(KeyCode::Down));
-    assert_eq!(app.ui.fleet.selected(), Some(1));
+    assert_eq!(app.ui.panes.fleet.selected(), Some(1));
     handle_working(&mut app, shift_key(KeyCode::Up));
-    assert_eq!(app.ui.fleet.selected(), Some(0));
+    assert_eq!(app.ui.panes.fleet.selected(), Some(0));
     handle_working(&mut app, shift_key(KeyCode::Up));
-    assert_eq!(app.ui.fleet.selected(), Some(0), "clamps at top, no wrap");
+    assert_eq!(
+        app.ui.panes.fleet.selected(),
+        Some(0),
+        "clamps at top, no wrap"
+    );
     // A Shift+non-arrow key is not consumed: selection stays put.
     handle_working(&mut app, shift_key(KeyCode::Char('x')));
-    assert_eq!(app.ui.fleet.selected(), Some(0));
+    assert_eq!(app.ui.panes.fleet.selected(), Some(0));
 }
 
 /// Shift+Up/Down exits a drilled-in teammate view back to the fleet,
@@ -1693,7 +1708,7 @@ fn test_enter_fleet_drills_teammate() {
             backend: None,
             foreground: false,
         });
-    app.ui.fleet.set_selected(Some(0));
+    app.ui.panes.fleet.set_selected(Some(0));
     handle_working(&mut app, key(KeyCode::Enter));
     assert!(
         app.ui.teammate_view.is_some(),
@@ -1765,7 +1780,7 @@ fn test_down_keeps_history() {
     app.ui.input.editor.set("a".into());
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     assert!(
-        !app.ui.fleet.is_focused(),
+        !app.ui.panes.fleet.is_focused(),
         "Down does not reach a strip drawn above the input"
     );
     assert_eq!(app.ui.input.editor.value(), "a", "the draft is untouched");
@@ -1797,7 +1812,10 @@ fn test_shift_down_enters_strip() {
         });
     app.ui.input.editor.set("a".into());
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
-    assert!(app.ui.fleet.is_focused(), "Shift+Down enters the strip");
+    assert!(
+        app.ui.panes.fleet.is_focused(),
+        "Shift+Down enters the strip"
+    );
 }
 
 mod fold_chord;

@@ -71,9 +71,10 @@ fn detail(id: u64, status: BackgroundTaskStatus) -> BackgroundTaskDetail {
 /// Open one task's detail and fill it with a record, as a reply would.
 fn open_detail(app: &mut App, record: BackgroundTaskDetail) {
     app.ui
+        .panes
         .tasks_pane
         .open_detail(record.id, RequestId(1), Instant::now());
-    assert!(app.ui.tasks_pane.apply_detail(RequestId(1), record));
+    assert!(app.ui.panes.tasks_pane.apply_detail(RequestId(1), record));
 }
 
 /// Every task gets a row carrying its number, state, run time, and command;
@@ -317,7 +318,7 @@ fn test_row_reports_milliseconds() {
     open_detail(&mut app, record);
     let out = render_text(&app, 80, 24);
     assert!(out.contains("420ms"), "{out}");
-    app.ui.tasks_pane.close_detail();
+    app.ui.panes.tasks_pane.close_detail();
     app.sessions
         .current
         .capabilities
@@ -564,7 +565,10 @@ fn test_esc_returns_to_list() {
     open_detail(&mut app, detail(2, BackgroundTaskStatus::Finished));
     handle_working(&mut app, key(KeyCode::Esc));
     assert_eq!(app.ui.navigation.pane, Pane::Tasks, "the list stays open");
-    assert!(app.ui.tasks_pane.detail().is_none(), "the detail closed");
+    assert!(
+        app.ui.panes.tasks_pane.detail().is_none(),
+        "the detail closed"
+    );
     handle_working(&mut app, key(KeyCode::Esc));
     assert_eq!(app.ui.navigation.pane, Pane::Transcript);
 }
@@ -587,7 +591,7 @@ fn test_enter_opens_task_detail() {
     app.ui.navigation.pane = Pane::Tasks;
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.tasks_pane.detail().map(|detail| detail.id()),
+        app.ui.panes.tasks_pane.detail().map(|detail| detail.id()),
         Some(BackgroundTaskId(1))
     );
     wait_for_request(&events, |req| {
@@ -675,7 +679,7 @@ fn test_stop_from_detail() {
         )
     });
     assert!(
-        app.ui.tasks_pane.detail().is_some(),
+        app.ui.panes.tasks_pane.detail().is_some(),
         "s stays in the detail"
     );
 }
@@ -940,12 +944,16 @@ fn test_vanished_row_closes_detail() {
     let mut app = tasks_app();
     open_detail(&mut app, detail(2, BackgroundTaskStatus::Foreground));
     app.ui
+        .panes
         .tasks_pane
         .mark_detail_read(RequestId(2), Instant::now());
     app.apply_background_tasks(Vec::new());
-    assert!(app.ui.tasks_pane.detail().is_none(), "the row is gone");
     assert!(
-        app.ui.tasks_pane.fail_read(RequestId(2)),
+        app.ui.panes.tasks_pane.detail().is_none(),
+        "the row is gone"
+    );
+    assert!(
+        app.ui.panes.tasks_pane.fail_read(RequestId(2)),
         "the error is stale"
     );
     let out = render_text(&app, 80, 24);

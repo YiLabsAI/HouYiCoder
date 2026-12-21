@@ -89,8 +89,8 @@ pub(crate) fn filtered_rules<'a>(
 /// Search is active, an empty string otherwise (so Add/Remove/nav never
 /// filter the list).
 pub(crate) fn search_query(app: &App) -> &str {
-    if matches!(app.ui.permission_pane.input, PermissionInput::Search) {
-        &app.ui.permission_pane.search
+    if matches!(app.ui.panes.permission_pane.input, PermissionInput::Search) {
+        &app.ui.panes.permission_pane.search
     } else {
         ""
     }
@@ -99,18 +99,19 @@ pub(crate) fn search_query(app: &App) -> &str {
 /// The index into rules_cache of the cursor-th filtered rule, for removal.
 pub(crate) fn filtered_rule_index(app: &App) -> Option<usize> {
     if matches!(
-        app.ui.permission_pane.tab,
+        app.ui.panes.permission_pane.tab,
         PermissionTab::Recent | PermissionTab::Workspace
     ) {
         return None;
     }
     let view = filtered_rules(
-        app.ui.permission_pane.tab,
+        app.ui.panes.permission_pane.tab,
         &app.sessions.current.capabilities.permission.rules_cache,
         search_query(app),
     );
     let cursor = app
         .ui
+        .panes
         .permission_pane
         .cursor
         .min(view.len().saturating_sub(1));
@@ -150,10 +151,11 @@ pub(crate) fn handle_permission_key(app: &mut App, k: KeyEvent) -> bool {
         .permission
         .dirs_cache
         .len();
-    let decision = app
-        .ui
-        .permission_pane
-        .handle_key(k.code, editor_empty, rule_idx, dirs_len);
+    let decision =
+        app.ui
+            .panes
+            .permission_pane
+            .handle_key(k.code, editor_empty, rule_idx, dirs_len);
     match decision {
         PermissionDecision::PassThrough => false,
         PermissionDecision::Consumed { clear_editor } => {
@@ -499,11 +501,11 @@ impl App {
     /// Submit the Add / AddDir sub-mode's typed text (called from submit_input
     /// when Enter falls through).
     pub(crate) fn submit_permission_input(&mut self, text: String) {
-        match self.ui.permission_pane.input.clone() {
+        match self.ui.panes.permission_pane.input.clone() {
             PermissionInput::Add => match parse_rule_spec(&text) {
                 Ok(spec) => {
                     self.ui.input.editor.clear();
-                    self.ui.permission_pane.input = PermissionInput::AddDestination {
+                    self.ui.panes.permission_pane.input = PermissionInput::AddDestination {
                         action: spec.action,
                         content: spec.content,
                         effect: spec.effect,
@@ -513,13 +515,13 @@ impl App {
                 }
                 Err(msg) => {
                     self.system_line(format!("permission: {msg}"));
-                    self.ui.permission_pane.clear_input();
+                    self.ui.panes.permission_pane.clear_input();
                     self.ui.input.editor.clear();
                 }
             },
             PermissionInput::AddDir => {
                 let path = text.trim().to_string();
-                self.ui.permission_pane.clear_input();
+                self.ui.panes.permission_pane.clear_input();
                 self.ui.input.editor.clear();
                 if path.is_empty() {
                     self.system_line("permission: empty directory path");
@@ -608,7 +610,7 @@ fn next_destination(d: RuleDestination) -> RuleDestination {
 
 /// The one-line prompt shown above the rule list when a sub-mode is active.
 pub(crate) fn permission_prompt(app: &App) -> Option<String> {
-    match app.ui.permission_pane.input {
+    match app.ui.panes.permission_pane.input {
         PermissionInput::Add => Some(format!(
             "add: <tool> [content:]<allow|ask|deny>  ·  e.g. bash npm:allow  ·  {}",
             key_hint_text(&[

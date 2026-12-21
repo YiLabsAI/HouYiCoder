@@ -631,7 +631,10 @@ fn test_long_turn_renders_overview() {
     );
     assert!(lines_text(from_ref(selected[0])).contains("tool 61"));
 
-    app.ui.trajectory.set_record_filter(RecordFilter::Failed);
+    app.ui
+        .panes
+        .trajectory
+        .set_record_filter(RecordFilter::Failed);
     let (f_head, f_body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     let f_text = lines_text(&f_head);
@@ -1264,14 +1267,14 @@ fn test_layout_cache_reuses() {
     let (first_header, first_body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     assert_eq!(
-        app.ui.trajectory.layout_build_count(),
+        app.ui.panes.trajectory.layout_build_count(),
         1,
         "the first frame builds"
     );
     let (_, second_body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     assert_eq!(
-        app.ui.trajectory.layout_build_count(),
+        app.ui.panes.trajectory.layout_build_count(),
         1,
         "an unchanged frame reuses the cached layout"
     );
@@ -1285,7 +1288,7 @@ fn test_layout_cache_reuses() {
     let (changed_header, changed_body, _, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 20), &app);
     assert_eq!(
-        app.ui.trajectory.layout_build_count(),
+        app.ui.panes.trajectory.layout_build_count(),
         2,
         "changed record content rebuilds the layout at the same record count"
     );

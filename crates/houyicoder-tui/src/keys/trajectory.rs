@@ -35,7 +35,7 @@ fn list_page_rows(state: &TrajectoryPaneState) -> usize {
 /// put the cursor back on the same turn instead of the same row index.
 fn note_selected_turn(app: &App) {
     note_turn(
-        &app.ui.trajectory,
+        &app.ui.panes.trajectory,
         app.sessions.persistence.trajectory_log.as_deref(),
     );
 }
@@ -158,13 +158,13 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
     // move the view rather than a cursor: which record is shown was chosen a
     // level up. They are answered before the table below, which reads a key as
     // a move of the cursor over the rows in hand.
-    if scroll_record_body(&app.ui.trajectory, k.code) {
+    if scroll_record_body(&app.ui.panes.trajectory, k.code) {
         return true;
     }
     match k.code {
         KeyCode::Up => {
-            let c = app.ui.trajectory.cursor();
-            if c == 0 && app.ui.trajectory.level() == 0 {
+            let c = app.ui.panes.trajectory.cursor();
+            if c == 0 && app.ui.panes.trajectory.level() == 0 {
                 // At the top of the loaded turn list there is nowhere to
                 // move, so widen it: the pane loads the tail first and
                 // older history arrives a page at a time. Only the turn
@@ -175,23 +175,24 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                     log.load_older();
                 }
             }
-            app.ui.trajectory.set_cursor(c.saturating_sub(1));
+            app.ui.panes.trajectory.set_cursor(c.saturating_sub(1));
             note_selected_turn(app);
             true
         }
         KeyCode::Down => {
-            let c = app.ui.trajectory.cursor();
-            let last = app.ui.trajectory.list_len().saturating_sub(1);
+            let c = app.ui.panes.trajectory.cursor();
+            let last = app.ui.panes.trajectory.list_len().saturating_sub(1);
             // Saturating: the pane opens with a cursor that asks for the
             // last row, and before the first page lands there is no row to
             // clamp it against.
-            app.ui.trajectory.set_cursor(c.saturating_add(1).min(last));
+            let state = &mut app.ui.panes.trajectory;
+            state.set_cursor(c.saturating_add(1).min(last));
             // At the last loaded row there is nowhere to move, so widen the
             // window toward newer turns, the same step-at-a-time read Up
             // does at the top. Only the turn list widens, and only when the
             // window has newer turns hidden: at the tail there is nothing
             // newer to read.
-            if app.ui.trajectory.level() == 0
+            if app.ui.panes.trajectory.level() == 0
                 && c == last
                 && let Some(log) = app.sessions.persistence.trajectory_log.as_ref()
                 && log.trajectory().newer_hidden > 0
@@ -203,15 +204,16 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         }
         KeyCode::PageUp | KeyCode::Left | KeyCode::PageDown | KeyCode::Right => {
             let forward = matches!(k.code, KeyCode::PageDown | KeyCode::Right);
-            if matches!(k.code, KeyCode::Left | KeyCode::Right) && app.ui.trajectory.level() == 2 {
+            let horizontal = matches!(k.code, KeyCode::Left | KeyCode::Right);
+            if horizontal && app.ui.panes.trajectory.level() == 2 {
                 trajectory_pane::step_detail_record(app, forward);
                 return true;
             }
             let log = app.sessions.persistence.trajectory_log.as_deref();
             if forward {
-                page_down(&mut app.ui.trajectory, log)
+                page_down(&mut app.ui.panes.trajectory, log)
             } else {
-                page_up(&mut app.ui.trajectory, log)
+                page_up(&mut app.ui.panes.trajectory, log)
             }
         }
         // At the turn list these are the ends of the history, not the ends of
@@ -221,26 +223,24 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         // which the window moves would otherwise re-point under the drill.
         KeyCode::Home => {
             let log = app.sessions.persistence.trajectory_log.as_deref();
-            trajectory_home(&mut app.ui.trajectory, log)
+            trajectory_home(&mut app.ui.panes.trajectory, log)
         }
         KeyCode::End => {
             let log = app.sessions.persistence.trajectory_log.as_deref();
-            trajectory_end(&mut app.ui.trajectory, log)
+            trajectory_end(&mut app.ui.panes.trajectory, log)
         }
-        KeyCode::Tab if app.ui.trajectory.level() == 1 => {
+        KeyCode::Tab if app.ui.panes.trajectory.level() == 1 => {
             trajectory_pane::cycle_record_filter(app, true);
             true
         }
-        KeyCode::BackTab if app.ui.trajectory.level() == 1 => {
+        KeyCode::BackTab if app.ui.panes.trajectory.level() == 1 => {
             trajectory_pane::cycle_record_filter(app, false);
             true
         }
         KeyCode::Enter if app.ui.input.editor.is_empty() => {
-            let log = app
-                .ui
-                .trajectory
-                .active_log(app.sessions.persistence.trajectory_log.as_ref());
-            enter_trajectory(&mut app.ui.trajectory, log.as_deref())
+            let state = &app.ui.panes.trajectory;
+            let log = state.active_log(app.sessions.persistence.trajectory_log.as_ref());
+            enter_trajectory(&mut app.ui.panes.trajectory, log.as_deref())
         }
         // An ordinary character is not the pane's to keep: it closes the pane
         // and falls through to the input box. The shared pane policy would
@@ -248,7 +248,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         // not intercepted. Closing first is what keeps that from typing into a
         // box the pane is covering.
         KeyCode::Char(_) => {
-            app.ui.trajectory.close_child_sessions();
+            app.ui.panes.trajectory.close_child_sessions();
             app.ui.navigation.pane = Pane::Transcript;
             // Closing the pane must also leave the viewport that drew it: a
             // pane closed while Scroll still owns the screen would send the
@@ -257,10 +257,10 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             false
         }
         KeyCode::Esc => {
-            let level = app.ui.trajectory.level();
+            let level = app.ui.panes.trajectory.level();
             match level {
                 0 => {
-                    app.ui.trajectory.close_child_sessions();
+                    app.ui.panes.trajectory.close_child_sessions();
                     app.ui.navigation.pane = Pane::Transcript;
                     app.enter_working_viewport();
                 }
@@ -271,24 +271,27 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 // selection is what the draw restores from, so a page that
                 // arrived during the drill still lands on the same turn.
                 1 => {
-                    if !app.ui.trajectory.close_child_session() {
-                        app.ui.trajectory.set_level(0);
-                        app.ui.trajectory.set_record_filter(RecordFilter::All);
-                        app.ui.trajectory.set_detail_record(None);
+                    if !app.ui.panes.trajectory.close_child_session() {
+                        app.ui.panes.trajectory.set_level(0);
+                        app.ui.panes.trajectory.set_record_filter(RecordFilter::All);
+                        app.ui.panes.trajectory.set_detail_record(None);
                         // The row index is only a fallback for a drill whose turn
                         // the window no longer holds. The selection the drill
                         // recorded is what the draw restores the cursor from, so
                         // recording it again here would rewrite it from whatever
                         // turn the index happens to name now.
-                        app.ui.trajectory.set_cursor(app.ui.trajectory.turn_idx());
-                        app.ui.trajectory.clear_drill();
+                        app.ui
+                            .panes
+                            .trajectory
+                            .set_cursor(app.ui.panes.trajectory.turn_idx());
+                        app.ui.panes.trajectory.clear_drill();
                     }
                 }
                 // The record levels keep their cursor: the user was looking at
                 // one record, and stepping back shows the list it came from.
                 _ => {
-                    app.ui.trajectory.set_detail_record(None);
-                    app.ui.trajectory.set_level(level - 1);
+                    app.ui.panes.trajectory.set_detail_record(None);
+                    app.ui.panes.trajectory.set_level(level - 1);
                 }
             }
             true

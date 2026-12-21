@@ -35,8 +35,8 @@ fn pane_app(rows: Vec<LspServerStatusView>) -> App {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Lsp;
-    app.ui.lsp_pane.mark_pending(RequestId(1));
-    app.ui.lsp_pane.apply_status(RequestId(1), rows);
+    app.ui.panes.lsp_pane.mark_pending(RequestId(1));
+    app.ui.panes.lsp_pane.apply_status(RequestId(1), rows);
     app
 }
 
@@ -50,9 +50,9 @@ fn test_list_keys_navigate() {
     ]);
     assert_pane_navigation_grammar(
         &mut app,
-        |app| app.ui.lsp_pane.cursor,
-        |app| usize::from(app.ui.lsp_pane.level),
-        |app| app.ui.lsp_pane.rows.is_empty(),
+        |app| app.ui.panes.lsp_pane.cursor,
+        |app| usize::from(app.ui.panes.lsp_pane.level),
+        |app| app.ui.panes.lsp_pane.rows.is_empty(),
         &format!("{} scroll", key_text(KeyLabel::UpDown)),
     );
 }
@@ -62,7 +62,7 @@ fn test_list_keys_navigate() {
 #[test]
 fn test_detail_keys_scroll_body() {
     let mut app = pane_app(vec![row("alpha", LspServerState::Running, false)]);
-    app.ui.lsp_pane.open_detail();
+    app.ui.panes.lsp_pane.open_detail();
     let before = render_text(&app, 80, 24);
     assert!(
         before.contains("command  rust-analyzer"),
@@ -74,7 +74,10 @@ fn test_detail_keys_scroll_body() {
         !after.contains("command  rust-analyzer"),
         "the body scrolled past its top: {after}"
     );
-    assert_eq!(app.ui.lsp_pane.cursor, 0, "the list cursor never moved");
+    assert_eq!(
+        app.ui.panes.lsp_pane.cursor, 0,
+        "the list cursor never moved"
+    );
     handle_working(&mut app, key(KeyCode::PageUp));
     let restored = render_text(&app, 80, 24);
     assert!(
@@ -89,8 +92,8 @@ fn test_detail_keys_scroll_body() {
 fn test_locked_row_blocks_actions() {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Lsp;
-    app.ui.lsp_pane.mark_pending(RequestId(1));
-    app.ui.lsp_pane.apply_status(
+    app.ui.panes.lsp_pane.mark_pending(RequestId(1));
+    app.ui.panes.lsp_pane.apply_status(
         RequestId(1),
         vec![row(
             "gated",
@@ -103,7 +106,7 @@ fn test_locked_row_blocks_actions() {
     handle_working(&mut app, char_key('r'));
     handle_working(&mut app, char_key('t'));
     assert!(
-        app.ui.lsp_pane.pending.is_none(),
+        app.ui.panes.lsp_pane.pending.is_none(),
         "a refused key sends nothing"
     );
     let mut saw_action = false;
@@ -126,8 +129,8 @@ fn test_locked_row_blocks_actions() {
 fn test_row_actions_send_queries() {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Lsp;
-    app.ui.lsp_pane.mark_pending(RequestId(1));
-    app.ui.lsp_pane.apply_status(
+    app.ui.panes.lsp_pane.mark_pending(RequestId(1));
+    app.ui.panes.lsp_pane.apply_status(
         RequestId(1),
         vec![
             row(
@@ -143,12 +146,15 @@ fn test_row_actions_send_queries() {
     // The user-disabled row: no live connection to restart.
     handle_working(&mut app, char_key('r'));
     assert!(
-        app.ui.lsp_pane.pending.is_none(),
+        app.ui.panes.lsp_pane.pending.is_none(),
         "a disabled row has nothing to restart"
     );
     // The same row's toggle is an enable request.
     handle_working(&mut app, char_key('t'));
-    assert!(app.ui.lsp_pane.pending.is_some(), "the toggle is pending");
+    assert!(
+        app.ui.panes.lsp_pane.pending.is_some(),
+        "the toggle is pending"
+    );
     wait_for_request(&events, |payload| {
         matches!(
             payload,
@@ -170,10 +176,13 @@ fn test_row_actions_send_queries() {
 fn test_project_toggle_receipt() {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Lsp;
-    app.ui.lsp_pane.mark_pending(RequestId(1));
+    app.ui.panes.lsp_pane.mark_pending(RequestId(1));
     let mut project = row("shared", LspServerState::Running, false);
     project.scope = LspConfigScope::Project;
-    app.ui.lsp_pane.apply_status(RequestId(1), vec![project]);
+    app.ui
+        .panes
+        .lsp_pane
+        .apply_status(RequestId(1), vec![project]);
     handle_working(&mut app, char_key('t'));
     wait_for_request(&events, |payload| {
         matches!(
@@ -183,6 +192,7 @@ fn test_project_toggle_receipt() {
     });
     let receipt = app
         .ui
+        .panes
         .lsp_pane
         .pending
         .as_ref()
@@ -199,7 +209,7 @@ fn test_unbound_letter_ignored() {
     let mut app = pane_app(vec![row("alpha", LspServerState::Running, false)]);
     handle_working(&mut app, char_key('x'));
     assert!(
-        app.ui.lsp_pane.pending.is_none(),
+        app.ui.panes.lsp_pane.pending.is_none(),
         "an unbound letter sends nothing"
     );
     assert!(

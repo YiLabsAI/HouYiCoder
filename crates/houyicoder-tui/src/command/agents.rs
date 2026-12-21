@@ -34,6 +34,7 @@ impl App {
         let rows = pane_rows(self);
         let selected = self
             .ui
+            .panes
             .agents_pane
             .cursor()
             .min(rows.len().saturating_sub(1));
@@ -64,11 +65,12 @@ impl App {
                 ..
             }) => {
                 self.ui
+                    .panes
                     .agents_pane
                     .open_child_detail(subagent_type, child_sid);
             }
             Some(RowTarget::Type { subagent_type }) => {
-                self.ui.agents_pane.open_detail(subagent_type);
+                self.ui.panes.agents_pane.open_detail(subagent_type);
             }
             None => {}
         }
@@ -79,6 +81,7 @@ impl App {
     pub(crate) fn open_agent_transcript(&mut self) {
         if let Some(child_sid) = self
             .ui
+            .panes
             .agents_pane
             .detail()
             .and_then(|d| d.child_sid())
@@ -92,7 +95,7 @@ impl App {
                 .iter()
                 .find(|r| r.child_sid == child_sid)
                 .is_some_and(|r| r.loaded);
-            self.ui.agents_pane.close_detail();
+            self.ui.panes.agents_pane.close_detail();
             self.enter_teammate_view_for_sid(&child_sid, !loaded);
             return;
         }
@@ -115,6 +118,7 @@ impl App {
         let rows = pane_rows(self);
         let selected = self
             .ui
+            .panes
             .agents_pane
             .cursor()
             .min(rows.len().saturating_sub(1));

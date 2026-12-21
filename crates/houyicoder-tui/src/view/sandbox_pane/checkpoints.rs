@@ -49,7 +49,7 @@ const TARGET_FLOOR: usize = 20;
 /// the write landed. A refusal or a failed read sits above the rows, because
 /// the reason a key did nothing has to be readable where the key was pressed.
 pub(super) fn draw_list(f: &mut Frame, area: Rect, app: &App) {
-    let pane = &app.ui.sandbox_pane;
+    let pane = &app.ui.panes.sandbox_pane;
     let listing = pane.checkpoints();
     let notice = pane.notice();
     let rows = listing.as_ref().map(row_count).unwrap_or(0);
@@ -142,7 +142,7 @@ fn list_footer(listing: Option<&CheckpointListView>, cursor: usize) -> Line<'sta
 /// One write's detail: the file it targeted and when, the state its target is
 /// in, and the two sides the record kept set beside each other.
 pub(super) fn draw_detail(f: &mut Frame, area: Rect, app: &App) {
-    let pane = &app.ui.sandbox_pane;
+    let pane = &app.ui.panes.sandbox_pane;
     let listing = pane.checkpoints();
     let index = pane.cursor.get();
     let row = listing.as_ref().and_then(|list| row_at(list, index));

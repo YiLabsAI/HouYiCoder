@@ -15,7 +15,7 @@ use crate::view::navigation::{ActionLabel, KeyLabel, block_with_keys, tab_header
 /// reason rather than reading as a healthy boundary, and a session with no
 /// fence says so on the row where the user looks for the answer.
 pub(super) fn draw_boundaries(f: &mut Frame, area: Rect, app: &App) {
-    let pane = &app.ui.sandbox_pane;
+    let pane = &app.ui.panes.sandbox_pane;
     let mut lines = vec![tab_header(pane.tab.get(), &TABS)];
     match pane.boundaries() {
         Some(view) => {

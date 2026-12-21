@@ -1171,8 +1171,8 @@ fn test_switch_drains_carried_queue() {
 #[test]
 fn test_switch_resets_mcp_pane() {
     let mut app = test_app();
-    app.ui.mcp_pane.mark_pending(RequestId(5));
-    app.ui.mcp_pane.rows = vec![McpServerStatusView {
+    app.ui.panes.mcp_pane.mark_pending(RequestId(5));
+    app.ui.panes.mcp_pane.rows = vec![McpServerStatusView {
         name: "old-session-server".into(),
         scope: McpConfigScope::User,
         state: McpConnectionState::Connected,
@@ -1183,21 +1183,21 @@ fn test_switch_resets_mcp_pane() {
         recent_stderr: Vec::new(),
         detail: Default::default(),
     }];
-    app.ui.mcp_pane.cursor = 0;
-    app.ui.mcp_pane.level = 1;
+    app.ui.panes.mcp_pane.cursor = 0;
+    app.ui.panes.mcp_pane.level = 1;
     let (new_bundle, new_startup) = test_handoff();
     app.switch_session(new_bundle);
     app.apply_frontend_startup(new_startup);
     assert!(
-        app.ui.mcp_pane.rows.is_empty(),
+        app.ui.panes.mcp_pane.rows.is_empty(),
         "the old session's server rows do not carry over"
     );
     assert!(
-        app.ui.mcp_pane.pending.is_none(),
+        app.ui.panes.mcp_pane.pending.is_none(),
         "the old session's pending reply does not carry over"
     );
-    assert_eq!(app.ui.mcp_pane.level, 0, "the detail level resets");
-    assert_eq!(app.ui.mcp_pane.cursor, 0, "the cursor resets");
+    assert_eq!(app.ui.panes.mcp_pane.level, 0, "the detail level resets");
+    assert_eq!(app.ui.panes.mcp_pane.cursor, 0, "the cursor resets");
 }
 
 /// The /lsp pane resets with its pane peers on a session switch: the old
@@ -1207,8 +1207,8 @@ fn test_switch_resets_mcp_pane() {
 #[test]
 fn test_switch_resets_lsp_pane() {
     let mut app = test_app();
-    app.ui.lsp_pane.mark_pending(RequestId(6));
-    app.ui.lsp_pane.rows = vec![LspServerStatusView {
+    app.ui.panes.lsp_pane.mark_pending(RequestId(6));
+    app.ui.panes.lsp_pane.rows = vec![LspServerStatusView {
         name: "old-session-server".into(),
         scope: LspConfigScope::User,
         state: LspServerState::Running,
@@ -1219,19 +1219,19 @@ fn test_switch_resets_lsp_pane() {
         diagnostic_count: 1,
         recent_stderr: Vec::new(),
     }];
-    app.ui.lsp_pane.cursor = 0;
-    app.ui.lsp_pane.level = 1;
+    app.ui.panes.lsp_pane.cursor = 0;
+    app.ui.panes.lsp_pane.level = 1;
     let (new_bundle, new_startup) = test_handoff();
     app.switch_session(new_bundle);
     app.apply_frontend_startup(new_startup);
     assert!(
-        app.ui.lsp_pane.rows.is_empty(),
+        app.ui.panes.lsp_pane.rows.is_empty(),
         "the old session's server rows do not carry over"
     );
     assert!(
-        app.ui.lsp_pane.pending.is_none(),
+        app.ui.panes.lsp_pane.pending.is_none(),
         "the old session's pending reply does not carry over"
     );
-    assert_eq!(app.ui.lsp_pane.level, 0, "the detail level resets");
-    assert_eq!(app.ui.lsp_pane.cursor, 0, "the cursor resets");
+    assert_eq!(app.ui.panes.lsp_pane.level, 0, "the detail level resets");
+    assert_eq!(app.ui.panes.lsp_pane.cursor, 0, "the cursor resets");
 }

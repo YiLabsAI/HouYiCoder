@@ -76,17 +76,17 @@ fn test_memory_cursor_moves() {
     );
     // Up back to row 0.
     app.move_memory_cursor(-1);
-    assert_eq!(app.ui.memory.cursor(), 0, "cursor returns to 0");
+    assert_eq!(app.ui.panes.memory.cursor(), 0, "cursor returns to 0");
     // Clamp: past the last row stays at the last.
     app.move_memory_cursor(100);
     assert_eq!(
-        app.ui.memory.cursor(),
+        app.ui.panes.memory.cursor(),
         2,
         "cursor clamps to last row under All (3 entries)"
     );
     // Scope cycle resets the cursor to 0 (the filtered list changed).
     app.cycle_memory_scope();
-    assert_eq!(app.ui.memory.cursor(), 0, "scope cycle resets cursor");
+    assert_eq!(app.ui.panes.memory.cursor(), 0, "scope cycle resets cursor");
 }
 
 /// Forget actions report the disconnected state.
@@ -116,7 +116,7 @@ fn test_memory_forget_disconnected() {
 fn test_list_result_resets_cursor() {
     let mut app = working();
     app.run_command(SlashCommand::Memory);
-    app.ui.memory.set_cursor(5);
+    app.ui.panes.memory.set_cursor(5);
     let transcript_len = app.sessions.current.transcript.len();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -135,7 +135,7 @@ fn test_list_result_resets_cursor() {
             }],
         },
     });
-    assert_eq!(app.ui.memory.cursor(), 0, "cursor reset on refresh");
+    assert_eq!(app.ui.panes.memory.cursor(), 0, "cursor reset on refresh");
     assert!(
         app.sessions
             .current
@@ -155,15 +155,15 @@ fn test_list_result_resets_cursor() {
 fn test_memory_pane_keys_route() {
     let mut app = working();
     app.run_command(SlashCommand::Memory);
-    assert_eq!(app.ui.memory.cursor(), 0);
+    assert_eq!(app.ui.panes.memory.cursor(), 0);
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.cursor(), 1, "Down moves cursor");
+    assert_eq!(app.ui.panes.memory.cursor(), 1, "Down moves cursor");
     handle_working(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.cursor(), 0, "Up moves cursor back");
+    assert_eq!(app.ui.panes.memory.cursor(), 0, "Up moves cursor back");
     handle_working(&mut app, KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.scope(), MemoryScopeTab::User);
+    assert_eq!(app.ui.panes.memory.scope(), MemoryScopeTab::User);
     handle_working(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.scope(), MemoryScopeTab::All);
+    assert_eq!(app.ui.panes.memory.scope(), MemoryScopeTab::All);
     handle_working(
         &mut app,
         KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
@@ -193,7 +193,7 @@ fn test_memory_detail_inline() {
     app.run_command(SlashCommand::Memory);
     let transcript_len = app.sessions.current.transcript.len();
     let req_id = RequestId(7);
-    app.ui.memory.request_detail(req_id, "newest".into());
+    app.ui.panes.memory.request_detail(req_id, "newest".into());
     app.handle_agent_message(SessionMessage::Response {
         request: req_id,
         response: ServerResponse::MemoryShow {
@@ -221,7 +221,7 @@ fn test_memory_detail_inline() {
     assert!(detail.contains("Esc back"));
     assert_eq!(app.sessions.current.transcript.len(), transcript_len);
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.detail_offset(), Some(1));
+    assert_eq!(app.ui.panes.memory.detail_offset(), Some(1));
     let scrolled = render(&app);
     assert!(
         scrolled.contains("source: feedback · updated:"),
@@ -237,12 +237,12 @@ fn test_memory_detail_inline() {
             KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
         );
     }
-    let bottom = app.ui.memory.detail_offset().expect("detail open");
+    let bottom = app.ui.panes.memory.detail_offset().expect("detail open");
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.detail_offset(), Some(bottom));
+    assert_eq!(app.ui.panes.memory.detail_offset(), Some(bottom));
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert!(app.ui.memory.detail().is_none());
+    assert!(app.ui.panes.memory.detail().is_none());
     assert_eq!(app.ui.navigation.pane, Pane::Memory);
 }
 
@@ -250,8 +250,14 @@ fn test_memory_detail_inline() {
 fn test_stale_detail_ignored() {
     let mut app = working();
     app.ui.navigation.pane = Pane::Memory;
-    app.ui.memory.request_detail(RequestId(1), "old".into());
-    app.ui.memory.request_detail(RequestId(2), "new".into());
+    app.ui
+        .panes
+        .memory
+        .request_detail(RequestId(1), "old".into());
+    app.ui
+        .panes
+        .memory
+        .request_detail(RequestId(2), "new".into());
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(1),
         response: ServerResponse::MemoryShow {
@@ -264,7 +270,7 @@ fn test_stale_detail_ignored() {
             }),
         },
     });
-    assert_eq!(app.ui.memory.pending_key(), Some("new"));
+    assert_eq!(app.ui.panes.memory.pending_key(), Some("new"));
     assert!(!render(&app).contains("stale"));
 }
 
@@ -472,7 +478,7 @@ fn test_memory_toggle_bad_arg() {
 fn test_memory_pane_empty_state() {
     let mut app = working();
     app.sessions.current.capabilities.memory.entries.clear();
-    app.ui.memory.set_cursor(0);
+    app.ui.panes.memory.set_cursor(0);
     app.run_command(SlashCommand::Memory);
     let out = render(&app);
     assert!(out.contains("0 memories"), "zero count missing:\n{out}");
@@ -628,9 +634,10 @@ fn test_connection_loss_clears_pending() {
         .memory
         .begin_toggle(RequestId(1), MemoryToggleWhich::Auto);
     app.ui
+        .panes
         .memory
         .request_detail(RequestId(2), "completed".into());
-    app.ui.memory.apply_detail(
+    app.ui.panes.memory.apply_detail(
         RequestId(2),
         Some(MemoryDetail {
             key: "completed".into(),
@@ -654,7 +661,7 @@ fn test_connection_loss_clears_pending() {
         "toggle mark swept"
     );
     assert!(
-        app.ui.memory.detail().is_some(),
+        app.ui.panes.memory.detail().is_some(),
         "an open detail is completed state and survives"
     );
     assert!(
@@ -670,12 +677,18 @@ fn test_connection_loss_clears_pending() {
 fn test_connection_loss_sweeps_detail() {
     let mut app = working();
     app.run_command(SlashCommand::Memory);
-    app.ui.memory.request_detail(RequestId(2), "loading".into());
+    app.ui
+        .panes
+        .memory
+        .request_detail(RequestId(2), "loading".into());
     app.handle_agent_message(SessionMessage::Connection(ConnectionEvent::Lost {
         cause: "connection lost".into(),
         not_sent: Vec::new(),
     }));
-    assert!(app.ui.memory.detail().is_none(), "loading detail swept");
+    assert!(
+        app.ui.panes.memory.detail().is_none(),
+        "loading detail swept"
+    );
 }
 
 /// An ordinary run failure keeps in-flight pane marks: the driver is still
@@ -806,7 +819,7 @@ fn test_dead_driver_toggle_rollback() {
     );
     app.show_memory_at_cursor();
     assert!(
-        app.ui.memory.detail().is_none(),
+        app.ui.panes.memory.detail().is_none(),
         "the refused show left no loading detail"
     );
 }
@@ -1090,7 +1103,7 @@ fn test_archived_tab_restores_entry() {
 
     // Left from All wraps directly to Archived.
     handle_working(&mut app, KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
-    assert_eq!(app.ui.memory.scope(), MemoryScopeTab::Archived);
+    assert_eq!(app.ui.panes.memory.scope(), MemoryScopeTab::Archived);
     let archived_view = render(&app);
     assert!(archived_view.contains("archived-lesson"));
     assert!(archived_view.contains("r restore"));

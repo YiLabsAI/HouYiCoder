@@ -19,6 +19,7 @@ impl App {
     /// so the view, the cursor step, and the row actions filter identically.
     pub(crate) fn memory_filtered(&self) -> Vec<&MemoryEntry> {
         self.ui
+            .panes
             .memory
             .filtered(&self.sessions.current.capabilities.memory.entries)
     }
@@ -26,14 +27,16 @@ impl App {
     /// The row under the pane cursor, or None when the filtered list is empty
     /// or the cursor sits past its end.
     pub(crate) fn memory_selected(&self) -> Option<&MemoryEntry> {
-        self.memory_filtered().get(self.ui.memory.cursor()).copied()
+        self.memory_filtered()
+            .get(self.ui.panes.memory.cursor())
+            .copied()
     }
 
     /// Replace the session's entry list (a list reply) and park the pane
     /// cursor so it never points past the new rows.
     pub(crate) fn set_memory_entries(&mut self, entries: Vec<MemoryEntry>) {
         self.sessions.current.capabilities.memory.entries = entries;
-        self.ui.memory.set_cursor(0);
+        self.ui.panes.memory.set_cursor(0);
     }
 
     /// Sweep every in-flight memory mark when the connection dies: the
@@ -42,7 +45,7 @@ impl App {
     /// action forever.
     pub(crate) fn clear_memory_pending(&mut self) {
         self.sessions.current.capabilities.memory.clear_actions();
-        self.ui.memory.drop_loading_detail();
+        self.ui.panes.memory.drop_loading_detail();
     }
 
     /// Run a /memory sub-command whose body follows the leading token. The
@@ -189,16 +192,16 @@ impl App {
     }
 
     pub fn cycle_memory_scope(&mut self) {
-        self.ui.memory.next_scope();
+        self.ui.panes.memory.next_scope();
     }
 
     pub fn cycle_memory_scope_prev(&mut self) {
-        self.ui.memory.previous_scope();
+        self.ui.panes.memory.previous_scope();
     }
 
     pub fn move_memory_cursor(&mut self, delta: i32) {
         let len = self.memory_filtered().len();
-        self.ui.memory.move_cursor(delta, len);
+        self.ui.panes.memory.move_cursor(delta, len);
     }
 
     /// Forget the memory row under the cursor (the d action). Sends the
@@ -309,12 +312,12 @@ impl App {
             self.system_line("memory: request ids exhausted");
             return;
         };
-        self.ui.memory.request_detail(req_id, key.clone());
+        self.ui.panes.memory.request_detail(req_id, key.clone());
         if let Err(EnqueueError::Closed) = self.enqueue(ClientCommand::MemoryShowQuery {
             req_id,
             key: key.clone(),
         }) {
-            self.ui.memory.close_detail();
+            self.ui.panes.memory.close_detail();
             self.system_line(format!("couldn't show {key} — connection lost"));
         }
     }
@@ -325,6 +328,6 @@ impl App {
     /// cursor so it never points past the narrowed list.
     pub fn set_memory_search(&mut self, term: &str) {
         self.ui.navigation.pane = Pane::Memory;
-        self.ui.memory.set_search(term);
+        self.ui.panes.memory.set_search(term);
     }
 }

@@ -46,8 +46,8 @@ impl App {
         let run_req = self.active_run_req_id();
         let run_not_sent = run_req.is_some_and(|r| not_sent.contains(&r));
         self.clear_memory_pending();
-        self.ui.skills_pane.clear_pending();
-        self.ui.tasks_pane.clear_pending();
+        self.ui.panes.skills_pane.clear_pending();
+        self.ui.panes.tasks_pane.clear_pending();
         // A request whose transport is gone can never be answered, and both
         // confirmation pages ignore every key while one is out. Settling them
         // is what returns the keys: without it the page has no button, no key,
@@ -100,7 +100,7 @@ impl App {
     /// Release a worktree page that is waiting on the host for an answer the
     /// dead transport can never carry.
     fn complete_pending_worktree_removal(&mut self) {
-        let mut draft = self.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = self.ui.panes.worktree_pane.draft.borrow_mut();
         draft.finish_removal();
         draft.finish_preview();
         draft.finish_enter();
@@ -108,6 +108,6 @@ impl App {
 
     /// The same release for the sandbox page's restore confirmation.
     fn complete_pending_restore(&mut self) {
-        self.ui.sandbox_pane.end_restore();
+        self.ui.panes.sandbox_pane.end_restore();
     }
 }

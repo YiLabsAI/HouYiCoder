@@ -123,7 +123,7 @@ fn test_footer_clamps_cursor() {
     let mut app = composition::app();
     push_running(&mut app, "c1");
     push_running(&mut app, "c2");
-    app.ui.agents_pane.move_cursor(1, 2);
+    app.ui.panes.agents_pane.move_cursor(1, 2);
     app.sessions.current.capabilities.fleet.entries.truncate(1);
     let out = render(&app, 80, 12);
     assert!(
@@ -226,7 +226,7 @@ fn test_marker_follows_cursor() {
         !out.contains("\u{25b6} - planner"),
         "the other row carries none: {out}"
     );
-    app.ui.agents_pane.move_cursor(1, 2);
+    app.ui.panes.agents_pane.move_cursor(1, 2);
     let out = render(&app, 60, 12);
     assert!(
         out.contains("\u{25b6} - planner"),
@@ -240,7 +240,7 @@ fn test_marker_follows_cursor() {
 fn test_detail_renders_fields() {
     let mut app = composition::app();
     install_types(&mut app, vec![entry("explore", "fast search")]);
-    app.ui.agents_pane.open_detail("explore".into());
+    app.ui.panes.agents_pane.open_detail("explore".into());
     let out = render(&app, 60, 16);
     assert!(out.contains("When to use: fast search"), "{out}");
     assert!(out.contains("Tools: Read, Grep"), "{out}");
@@ -268,7 +268,7 @@ fn test_detail_names_inherited_fields() {
             ..entry("explore", "fast search")
         }],
     );
-    app.ui.agents_pane.open_detail("explore".into());
+    app.ui.panes.agents_pane.open_detail("explore".into());
     let out = render(&app, 60, 16);
     assert!(out.contains("inherits the caller's tools"), "{out}");
     assert!(out.contains("inherits the caller's prompt"), "{out}");
@@ -280,7 +280,7 @@ fn test_detail_names_inherited_fields() {
 fn test_detail_reports_dropped_type() {
     let mut app = composition::app();
     install_types(&mut app, vec![entry("explore", "fast search")]);
-    app.ui.agents_pane.open_detail("explore".into());
+    app.ui.panes.agents_pane.open_detail("explore".into());
     install_types(&mut app, Vec::new());
     let out = render(&app, 60, 16);
     assert!(out.contains("(type no longer registered)"), "{out}");
@@ -305,7 +305,7 @@ fn test_list_follows_cursor() {
         out.contains("\u{25b6} - type00"),
         "the list opens on its first row: {out}"
     );
-    app.ui.agents_pane.move_cursor(14, 15);
+    app.ui.panes.agents_pane.move_cursor(14, 15);
     let out = render(&app, 60, 12);
     assert!(
         out.contains("\u{25b6} - type14"),
@@ -414,6 +414,7 @@ fn test_completed_metrics_render() {
         "completed L0 row names the call count and the spend:\n{list_out}"
     );
     app.ui
+        .panes
         .agents_pane
         .open_child_detail("verify".into(), "c-metrics".into());
     let detail_out = render(&app, 80, 14);

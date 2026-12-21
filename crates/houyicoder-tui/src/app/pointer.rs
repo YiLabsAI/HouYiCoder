@@ -190,11 +190,11 @@ impl PointerGestures<'_> {
             return false;
         }
         let entries = &self.app.sessions.current.capabilities.fleet.entries;
-        let selected = self.app.ui.fleet.selected();
+        let selected = self.app.ui.panes.fleet.selected();
         let route = click_route(entries, selected, rect.height, (m.row - rect.y) as usize);
         match route {
             FleetClick::OpenAgentsPane => self.app.run_command(SlashCommand::Agents),
-            FleetClick::Select(index) => self.app.ui.fleet.set_selected(Some(index)),
+            FleetClick::Select(index) => self.app.ui.panes.fleet.set_selected(Some(index)),
             FleetClick::Drill(sid) => {
                 self.app.enter_teammate_view_for_sid(&sid, true);
             }

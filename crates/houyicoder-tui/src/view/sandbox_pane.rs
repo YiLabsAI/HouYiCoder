@@ -96,7 +96,7 @@ fn written_label(written_ms: Option<u64>) -> String {
 }
 
 pub(super) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
-    let pane = &app.ui.sandbox_pane;
+    let pane = &app.ui.panes.sandbox_pane;
     match (pane.tab.get(), pane.level.get()) {
         (SandboxTab::Sandbox, _) => boundaries::draw_boundaries(f, area, app),
         (SandboxTab::Checkpoints, CheckpointLevel::Detail) => {

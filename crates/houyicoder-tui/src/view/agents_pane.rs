@@ -58,7 +58,7 @@ pub(super) fn draw_agents(f: &mut Frame, area: Rect, app: &App) {
 
 /// The pane's content: the type detail when one is open, otherwise the list.
 pub(crate) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
-    if let Some(detail) = app.ui.agents_pane.detail() {
+    if let Some(detail) = app.ui.panes.agents_pane.detail() {
         draw_detail(f, area, app, detail);
         return;
     }
@@ -75,6 +75,7 @@ pub(crate) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
 
     let selected = app
         .ui
+        .panes
         .agents_pane
         .cursor()
         .min(rows.len().saturating_sub(1));
@@ -335,11 +336,11 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &AgentDetail) {
         let (header, body) = child_detail_lines(app, name, child_sid);
         f.render_widget(Paragraph::new(header), chunks[0]);
         let max_offset = max_scroll_offset(&body, chunks[1].width, chunks[1].height);
-        app.ui.agents_pane.set_detail_max_offset(max_offset);
+        app.ui.panes.agents_pane.set_detail_max_offset(max_offset);
         f.render_widget(
             Paragraph::new(body)
                 .wrap(Wrap { trim: false })
-                .scroll((app.ui.agents_pane.detail_offset().min(max_offset), 0)),
+                .scroll((app.ui.panes.agents_pane.detail_offset().min(max_offset), 0)),
             chunks[1],
         );
         f.render_widget(
@@ -368,11 +369,11 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &AgentDetail) {
 
     let body = field_lines(entry);
     let max_offset = max_scroll_offset(&body, chunks[1].width, chunks[1].height);
-    app.ui.agents_pane.set_detail_max_offset(max_offset);
+    app.ui.panes.agents_pane.set_detail_max_offset(max_offset);
     f.render_widget(
         Paragraph::new(body)
             .wrap(Wrap { trim: false })
-            .scroll((app.ui.agents_pane.detail_offset().min(max_offset), 0)),
+            .scroll((app.ui.panes.agents_pane.detail_offset().min(max_offset), 0)),
         chunks[1],
     );
     f.render_widget(

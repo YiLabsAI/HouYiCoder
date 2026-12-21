@@ -461,7 +461,7 @@ fn running_fleet_app() -> App {
         });
     // The action keys act only while the strip holds the keyboard, so a
     // fixture for those keys puts the cursor in the strip.
-    app.ui.fleet.focus(0);
+    app.ui.panes.fleet.focus(0);
     app
 }
 
@@ -511,7 +511,7 @@ fn test_single_kill_selected() {
 #[test]
 fn test_single_kill_without_selection() {
     let mut app = running_fleet_app();
-    app.ui.fleet.set_selected(None);
+    app.ui.panes.fleet.set_selected(None);
     handle_key(&mut app, key(KeyCode::Char('s')));
     assert!(
         !app.ui.input.editor.is_empty(),
@@ -562,6 +562,7 @@ fn test_mcp_command_ships_query() {
     let req = wait_for_request(&events, |p| matches!(p, FrontendRequest::McpStatusList));
     assert!(
         app.ui
+            .panes
             .mcp_pane
             .pending
             .as_ref()
@@ -613,6 +614,7 @@ fn test_lsp_command_ships_query() {
     let req = wait_for_request(&events, |p| matches!(p, FrontendRequest::LspStatusList));
     assert!(
         app.ui
+            .panes
             .lsp_pane
             .pending
             .as_ref()

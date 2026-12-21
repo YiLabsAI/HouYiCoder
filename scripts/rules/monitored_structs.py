@@ -28,8 +28,22 @@ ACTIVE_OWNERS = {
         "mut_app": 31,
     },
     "crates/houyicoder-tui/src/ui.rs:Ui": {
-        # The frontend's presentation and interaction state, including the draw pass's quit flag, renderer, and prepared frame. The sandbox pane's tab and cursor are where the user is looking, so they sit beside the other pane states rather than on the session. The tasks pane's cursor and open detail join them for the same reason: where the user is looking is view state, while the task records it indexes belong to the session. Grew by one for the notification wake pacing, which is interaction cadence (debounce window and consecutive budget), not a session fact. Grew by one for the /lsp pane's interaction state, which is where the user is looking in the same way as its sibling pane states.
-        "fields": 29,
+        # The frontend's presentation and interaction state: navigation, input,
+        # transcript and carried view states, teammate view, verbose flag, the pane
+        # states owner, spinner count, title, selection, notifications,
+        # clipboard, terminal chrome, quit flag, notification wake pacing,
+        # renderer caches, and the prepared frame. The thirteen pane view
+        # states live under PaneStates so every pane resets through one owner
+        # on a session switch, leaving seventeen fields on Ui.
+        "fields": 17,
+    },
+    "crates/houyicoder-tui/src/ui/panes.rs:PaneStates": {
+        # The thirteen on-demand pane view states: pane-local cursors, tabs,
+        # search queries, detail levels, the fleet strip pacing, the model
+        # draft, the trajectory position, worktree navigation, and the sandbox
+        # tab and checkpoints. One reset method clears every pane on a session
+        # switch.
+        "fields": 13,
     },
     "crates/houyicoder-tui/src/ui/renderer.rs:Renderer": {
         # The draw pass's reusable caches: the per-line parse cache and the

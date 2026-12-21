@@ -105,14 +105,14 @@ fn test_cursor_restored_by_turn() {
     let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
 
     // The user is on turn 401 when the walk back starts.
-    app.ui.trajectory.set_cursor(0);
-    app.ui.trajectory.select(401, 1);
+    app.ui.panes.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.select(401, 1);
     terminal
         .draw(|f| {
             working::draw(f, &app);
         })
         .unwrap();
-    assert_eq!(app.ui.trajectory.cursor(), 0, "401 is the first row");
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0, "401 is the first row");
 
     // The older page lands, growing the window behind the selection.
     log.advance();
@@ -122,12 +122,12 @@ fn test_cursor_restored_by_turn() {
         })
         .unwrap();
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         100,
         "the cursor follows the turn, not the row index"
     );
     let view = log.trajectory();
-    match &view.rows[app.ui.trajectory.cursor()] {
+    match &view.rows[app.ui.panes.trajectory.cursor()] {
         TrajectoryRow::Turn(turn) => assert_eq!(turn.n, 401, "still the same turn"),
         _ => panic!("the cursor sits on a turn row"),
     }
@@ -154,7 +154,7 @@ fn test_open_again_follows_tail() {
         })
         .unwrap();
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         5,
         "the row in hand ends at the older turn"
     );
@@ -166,7 +166,11 @@ fn test_open_again_follows_tail() {
             working::draw(f, &app);
         })
         .unwrap();
-    assert_eq!(app.ui.trajectory.cursor(), 6, "the cursor follows the turn");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        6,
+        "the cursor follows the turn"
+    );
     assert_eq!(
         selected_number(&app),
         Some(7),
@@ -333,7 +337,7 @@ fn test_drill_holds_focus() {
             working::draw(f, &app);
         })
         .unwrap();
-    assert_eq!(app.ui.trajectory.level(), 1);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
     log.advance();
     terminal
         .draw(|f| {
@@ -394,7 +398,7 @@ fn test_home_end_move_window() {
         "Home reads the head"
     );
     assert_eq!(selected_number(&app), Some(1));
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
 
     handle_working(&mut app, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
     assert_eq!(log.tail.load(Ordering::Relaxed), 1, "End reads the tail");
@@ -438,9 +442,9 @@ fn test_header_shows_count_only() {
 fn test_level1_move_keeps_selection() {
     let mut app = app();
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(1);
-    app.ui.trajectory.select(7, 1);
-    app.ui.trajectory.set_list_len(3);
+    app.ui.panes.trajectory.set_level(1);
+    app.ui.panes.trajectory.select(7, 1);
+    app.ui.panes.trajectory.set_list_len(3);
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     assert_eq!(
         selected_number(&app),
@@ -463,17 +467,17 @@ fn test_selection_dropped_across_history() {
     let mut terminal = Terminal::new(TestBackend::new(80, 40)).unwrap();
 
     // The user selected turn 80 of the first history.
-    app.ui.trajectory.select(80, 1);
+    app.ui.panes.trajectory.select(80, 1);
     terminal
         .draw(|f| {
             working::draw(f, &app);
         })
         .unwrap();
-    assert_eq!(app.ui.trajectory.cursor(), 79, "the row of turn 80");
+    assert_eq!(app.ui.panes.trajectory.cursor(), 79, "the row of turn 80");
 
     // The pane reads a window of the same numbers, but of a new history, and
     // the cursor sits where the user left it.
-    app.ui.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.set_cursor(0);
     log.advance();
     terminal
         .draw(|f| {
@@ -486,7 +490,7 @@ fn test_selection_dropped_across_history() {
         "a selection from another history is dropped"
     );
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         0,
         "and it does not drag the cursor to a turn it does not name"
     );
@@ -501,11 +505,15 @@ fn test_home_end_stay_local() {
     let mut app = app();
     app.ui.navigation.pane = Pane::Trajectory;
     app.sessions.persistence.trajectory_log = Some(log.clone());
-    app.ui.trajectory.set_level(1);
-    app.ui.trajectory.set_list_len(4);
+    app.ui.panes.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_list_len(4);
 
     handle_working(&mut app, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.cursor(), 3, "End is the last record");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        3,
+        "End is the last record"
+    );
     assert_eq!(
         log.tail.load(Ordering::Relaxed),
         0,
@@ -513,7 +521,11 @@ fn test_home_end_stay_local() {
     );
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.cursor(), 0, "Home is the first record");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        0,
+        "Home is the first record"
+    );
     assert_eq!(
         log.earliest.load(Ordering::Relaxed),
         0,
@@ -523,12 +535,12 @@ fn test_home_end_stay_local() {
     // The record level holds one record: there is no list to move in, so the
     // ends of one are not the ends of the history, and Up/Down scroll the body
     // rather than the cursor. The window is not its to move either.
-    app.ui.trajectory.set_level(2);
-    app.ui.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.set_level(2);
+    app.ui.panes.trajectory.set_cursor(0);
     handle_working(&mut app, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
     handle_working(&mut app, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         0,
         "the record level does not move the cursor"
     );
@@ -556,15 +568,19 @@ fn test_esc_restores_turn() {
     for _ in 0..4 {
         handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
-    assert_eq!(app.ui.trajectory.cursor(), 4);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 4);
     handle_working(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.level(), 1);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
     assert_eq!(selected_number(&app), Some(405), "the drill is about 405");
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.level(), 0, "Esc returns to the turn list");
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.level(),
+        0,
+        "Esc returns to the turn list"
+    );
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
         4,
         "and the cursor is back on the turn it left"
     );
@@ -577,17 +593,17 @@ fn test_esc_restores_turn() {
 fn test_esc_keeps_record() {
     let mut app = app();
     app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(2);
-    app.ui.trajectory.set_cursor(3);
+    app.ui.panes.trajectory.set_level(2);
+    app.ui.panes.trajectory.set_cursor(3);
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(
-        app.ui.trajectory.level(),
+        app.ui.panes.trajectory.level(),
         1,
         "Esc returns to the record list"
     );
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         3,
         "with the record still selected"
     );
@@ -602,12 +618,16 @@ fn test_level1_up_keeps_window() {
     let mut app = app();
     app.ui.navigation.pane = Pane::Trajectory;
     app.sessions.persistence.trajectory_log = Some(log.clone());
-    app.ui.trajectory.set_level(1);
-    app.ui.trajectory.set_list_len(4);
-    app.ui.trajectory.set_cursor(0);
+    app.ui.panes.trajectory.set_level(1);
+    app.ui.panes.trajectory.set_list_len(4);
+    app.ui.panes.trajectory.set_cursor(0);
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.cursor(), 0, "the top of the record list");
+    assert_eq!(
+        app.ui.panes.trajectory.cursor(),
+        0,
+        "the top of the record list"
+    );
     assert_eq!(
         log.older.load(Ordering::Relaxed),
         0,
@@ -615,7 +635,7 @@ fn test_level1_up_keeps_window() {
     );
 
     // At the turn list the same key does widen the window.
-    app.ui.trajectory.set_level(0);
+    app.ui.panes.trajectory.set_level(0);
     handle_working(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
     assert_eq!(
         log.older.load(Ordering::Relaxed),
@@ -688,14 +708,18 @@ fn test_esc_survives_window_move() {
             working::draw(f, &app);
         })
         .unwrap();
-    assert_eq!(app.ui.trajectory.level(), 0, "Esc returns to the turn list");
+    assert_eq!(
+        app.ui.panes.trajectory.level(),
+        0,
+        "Esc returns to the turn list"
+    );
     assert_eq!(
         selected_number(&app),
         Some(405),
         "and the turn it named is not rewritten by the moved window"
     );
     let view = log.trajectory();
-    match &view.rows[app.ui.trajectory.cursor()] {
+    match &view.rows[app.ui.panes.trajectory.cursor()] {
         TrajectoryRow::Turn(turn) => assert_eq!(
             turn.n, 405,
             "the cursor sits on the turn the drill was about"
@@ -730,20 +754,20 @@ fn test_bg_row_clears_selection() {
     for _ in 0..2 {
         handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
-    assert_eq!(app.ui.trajectory.cursor(), 3, "the background row");
+    assert_eq!(app.ui.panes.trajectory.cursor(), 3, "the background row");
     assert_eq!(
         selected_number(&app),
         None,
         "moving onto it drops the turn selection"
     );
     handle_working(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.level(), 1);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
     assert!(
-        app.ui.trajectory.drill().is_none(),
+        app.ui.panes.trajectory.drill().is_none(),
         "a background row has no turn to drill"
     );
     assert!(
-        !app.ui.trajectory.follow_tail(),
+        !app.ui.panes.trajectory.follow_tail(),
         "a background row is not the tail"
     );
 }
@@ -756,17 +780,17 @@ fn test_down_before_first_page() {
     let mut app = app();
     app.ui.navigation.pane = Pane::Trajectory;
     // What opening the pane leaves behind: no rows loaded yet.
-    app.ui.trajectory.set_cursor(usize::MAX);
-    app.ui.trajectory.set_list_len(0);
+    app.ui.panes.trajectory.set_cursor(usize::MAX);
+    app.ui.panes.trajectory.set_list_len(0);
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     assert_eq!(
-        app.ui.trajectory.cursor(),
+        app.ui.panes.trajectory.cursor(),
         0,
         "the cursor stays on a real row"
     );
     handle_working(&mut app, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
 }
 
 /// A turn the drill named can leave the window: the window moves past it, and
@@ -873,13 +897,13 @@ fn test_drill_holds_key() {
         handle_working(&mut app, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     }
     handle_working(&mut app, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let drill = app.ui.trajectory.drill().expect("a drill");
+    let drill = app.ui.panes.trajectory.drill().expect("a drill");
     assert_eq!(drill.key.as_str(), "t403", "the key of the row it opened");
     assert_eq!(drill.history_generation, 1);
 
     handle_working(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert_eq!(
-        app.ui.trajectory.drill(),
+        app.ui.panes.trajectory.drill(),
         None,
         "stepping back drops the drill"
     );

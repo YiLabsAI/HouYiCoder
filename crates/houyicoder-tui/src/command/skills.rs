@@ -17,6 +17,7 @@ impl App {
         let ordered = display_order(&self.sessions.current.capabilities.skills.entries);
         let selected = self
             .ui
+            .panes
             .skills_pane
             .cursor()
             .min(ordered.len().saturating_sub(1));
@@ -25,17 +26,20 @@ impl App {
         };
         let name = entry.name.clone();
         let Some(session) = self.sessions.current.connection.as_ref() else {
-            self.ui.skills_pane.open_unavailable(name);
+            self.ui.panes.skills_pane.open_unavailable(name);
             return;
         };
         let Ok(req_id) = session.next_request_id() else {
-            self.ui.skills_pane.open_unavailable(name);
+            self.ui.panes.skills_pane.open_unavailable(name);
             return;
         };
-        self.ui.skills_pane.request_detail(req_id, name.clone());
+        self.ui
+            .panes
+            .skills_pane
+            .request_detail(req_id, name.clone());
         let query = ClientCommand::SkillBodyQuery { req_id, name };
         if self.enqueue(query).is_err() {
-            self.ui.skills_pane.fail_detail(req_id);
+            self.ui.panes.skills_pane.fail_detail(req_id);
         }
     }
 
@@ -46,6 +50,7 @@ impl App {
         let ordered = display_order(&self.sessions.current.capabilities.skills.entries);
         let selected = self
             .ui
+            .panes
             .skills_pane
             .cursor()
             .min(ordered.len().saturating_sub(1));

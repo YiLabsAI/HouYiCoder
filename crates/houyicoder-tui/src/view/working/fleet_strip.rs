@@ -125,7 +125,7 @@ fn visible_rows(len: usize, granted: usize) -> usize {
 /// overflow indicator (see visible_rows for why that line is dropped).
 fn build_lines(app: &App, granted: usize) -> Vec<Line<'_>> {
     let entries = &app.sessions.current.capabilities.fleet.entries;
-    let selected = app.ui.fleet.selected();
+    let selected = app.ui.panes.fleet.selected();
     let len = entries.len();
     if len == 0 || granted == 0 {
         return Vec::new();
@@ -150,7 +150,7 @@ fn build_lines(app: &App, granted: usize) -> Vec<Line<'_>> {
         .map(|(i, entry)| {
             let abs_idx = start + i;
             let selected = abs_idx == selected.unwrap_or(usize::MAX);
-            build_row(entry, selected, awaiting, app.ui.fleet.is_focused())
+            build_row(entry, selected, awaiting, app.ui.panes.fleet.is_focused())
         })
         .collect()
 }

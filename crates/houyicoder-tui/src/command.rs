@@ -141,13 +141,13 @@ impl App {
             }
             SlashCommand::Trajectory => {
                 self.ui.navigation.pane = Pane::Trajectory;
-                self.ui.trajectory.close_child_sessions();
-                self.ui.trajectory.set_level(0);
-                self.ui.trajectory.set_turn_idx(0);
-                self.ui.trajectory.clear_drill();
+                self.ui.panes.trajectory.close_child_sessions();
+                self.ui.panes.trajectory.set_level(0);
+                self.ui.panes.trajectory.set_turn_idx(0);
+                self.ui.panes.trajectory.clear_drill();
                 // A fresh visit starts the column widths over: the figures
                 // that set them belonged to the last visit's window.
-                self.ui.trajectory.reset_column_floors();
+                self.ui.panes.trajectory.reset_column_floors();
                 // The pane opens on the tail, so a window the last visit
                 // walked back from is put back on the newest turns.
                 match self.sessions.persistence.trajectory_log.as_ref() {
@@ -159,15 +159,15 @@ impl App {
                         // arriving, and the first render would otherwise turn
                         // the open-at-the-tail request into a cursor on the
                         // row that page replaces.
-                        trajectory_pane::select_newest_turn(&self.ui.trajectory, &view);
+                        trajectory_pane::select_newest_turn(&self.ui.panes.trajectory, &view);
                     }
                     // With no paged history the rows in hand are the whole
                     // list, so the draw can clamp the cursor to its last row.
-                    None => self.ui.trajectory.clear_selection(),
+                    None => self.ui.panes.trajectory.clear_selection(),
                 }
                 // The cursor starts at the tail; the draw clamps it to the
                 // active row count on first render.
-                self.ui.trajectory.set_cursor(usize::MAX);
+                self.ui.panes.trajectory.set_cursor(usize::MAX);
                 self.request_model_catalog_if_empty();
             }
             SlashCommand::Tools => {
@@ -185,20 +185,20 @@ impl App {
             SlashCommand::Mcp => {
                 self.ui.navigation.pane = Pane::Mcp;
                 if let Some(req_id) = self.claim_request_id() {
-                    self.ui.mcp_pane.mark_pending(req_id);
+                    self.ui.panes.mcp_pane.mark_pending(req_id);
                     self.enqueue_refresh(ClientCommand::McpStatusQuery { req_id });
                 }
             }
             SlashCommand::Lsp => {
                 self.ui.navigation.pane = Pane::Lsp;
                 if let Some(req_id) = self.claim_request_id() {
-                    self.ui.lsp_pane.mark_pending(req_id);
+                    self.ui.panes.lsp_pane.mark_pending(req_id);
                     self.enqueue_refresh(ClientCommand::LspStatusQuery { req_id });
                 }
             }
             SlashCommand::Memory => {
                 self.ui.navigation.pane = Pane::Memory;
-                self.ui.memory.close_detail();
+                self.ui.panes.memory.close_detail();
                 self.refresh_query(|req_id| ClientCommand::MemoryListQuery { req_id });
                 self.refresh_query(|req_id| ClientCommand::MemoryToggleStateQuery { req_id });
             }

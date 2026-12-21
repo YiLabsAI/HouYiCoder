@@ -25,7 +25,7 @@ impl App {
         if self.ui.navigation.pane != Pane::Lsp {
             return false;
         }
-        if !self.ui.lsp_pane.take_due_refresh(now) {
+        if !self.ui.panes.lsp_pane.take_due_refresh(now) {
             return false;
         }
         if self.sessions.current.connection.is_none() {
@@ -34,7 +34,7 @@ impl App {
         let Some(req_id) = self.claim_request_id() else {
             return false;
         };
-        self.ui.lsp_pane.mark_poll_pending(req_id);
+        self.ui.panes.lsp_pane.mark_poll_pending(req_id);
         self.enqueue_refresh(ClientCommand::LspStatusQuery { req_id });
         true
     }
@@ -42,11 +42,17 @@ impl App {
     /// Ask the server under the cursor to stop and start again. A disabled
     /// server has nothing to restart, so the key never reaches here.
     pub(crate) fn restart_lsp_at_cursor(&mut self) {
-        let Some(name) = self.ui.lsp_pane.selected().map(|row| row.name.clone()) else {
+        let Some(name) = self
+            .ui
+            .panes
+            .lsp_pane
+            .selected()
+            .map(|row| row.name.clone())
+        else {
             return;
         };
         if let Some(req_id) = self.claim_request_id() {
-            self.ui.lsp_pane.mark_pending_restart(req_id);
+            self.ui.panes.lsp_pane.mark_pending_restart(req_id);
             self.enqueue_refresh(ClientCommand::LspRestartQuery { req_id, name });
         }
     }
@@ -56,7 +62,7 @@ impl App {
     /// reaches here. The receipt lands when the host's reply confirms the
     /// new state, not when the key was pressed.
     pub(crate) fn toggle_lsp_at_cursor(&mut self) {
-        let Some(row) = self.ui.lsp_pane.selected() else {
+        let Some(row) = self.ui.panes.lsp_pane.selected() else {
             return;
         };
         let name = row.name.clone();
@@ -68,6 +74,7 @@ impl App {
         let session_only = row.scope != LspConfigScope::User;
         if let Some(req_id) = self.claim_request_id() {
             self.ui
+                .panes
                 .lsp_pane
                 .mark_pending_toggle(req_id, name.clone(), enabled, session_only);
             self.enqueue_refresh(ClientCommand::LspSetEnabledQuery {

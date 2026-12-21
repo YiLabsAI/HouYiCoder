@@ -35,7 +35,7 @@ fn child_app() -> (App, std::sync::mpsc::Receiver<TransportEvent>) {
             backend: None,
             foreground: true,
         });
-    app.ui.fleet.focus(0);
+    app.ui.panes.fleet.focus(0);
     (app, events)
 }
 
@@ -160,7 +160,7 @@ fn test_bare_b_backgrounds() {
 #[test]
 fn test_letter_types_before_focus() {
     let (mut app, events) = child_app();
-    app.ui.fleet.clear_focus();
+    app.ui.panes.fleet.clear_focus();
     app.ui.input.editor.clear();
     handle_key(&mut app, key(KeyCode::Char('b')));
     assert_eq!(

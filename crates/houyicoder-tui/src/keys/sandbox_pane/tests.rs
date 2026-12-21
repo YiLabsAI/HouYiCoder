@@ -40,9 +40,9 @@ fn write(operation: &str) -> CheckpointView {
 fn sandbox_app() -> (App, mpsc::Receiver<TransportEvent>) {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Sandbox;
-    app.ui.sandbox_pane.set_tab(SandboxTab::Checkpoints);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Checkpoints);
     let request = RequestId(71);
-    app.ui.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.expect_list(request);
     app.apply_sandbox_checkpoints(
         request,
         CheckpointListView {
@@ -59,19 +59,26 @@ fn test_down_moves_cursor() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Down));
     assert_eq!(
-        app.ui.sandbox_pane.cursor.get(),
+        app.ui.panes.sandbox_pane.cursor.get(),
         1,
         "Down selects the next row"
     );
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.sandbox_pane.cursor.get(), 0, "Up returns one row");
+    assert_eq!(
+        app.ui.panes.sandbox_pane.cursor.get(),
+        0,
+        "Up returns one row"
+    );
 }
 
 #[test]
 fn test_enter_opens_detail() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Enter));
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::Detail);
+    assert_eq!(
+        app.ui.panes.sandbox_pane.level.get(),
+        CheckpointLevel::Detail
+    );
 }
 
 #[test]
@@ -79,12 +86,12 @@ fn test_arrows_switch_tab() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Left));
     assert_eq!(
-        app.ui.sandbox_pane.tab.get(),
+        app.ui.panes.sandbox_pane.tab.get(),
         SandboxTab::Sandbox,
         "Left reaches the other tab"
     );
     handle_working(&mut app, key(KeyCode::Right));
-    assert_eq!(app.ui.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
+    assert_eq!(app.ui.panes.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
 }
 
 /// Tab reaches the other tab, as the tab bar says. The key belongs to the
@@ -94,12 +101,12 @@ fn test_tab_switches_tabs() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Tab));
     assert_eq!(
-        app.ui.sandbox_pane.tab.get(),
+        app.ui.panes.sandbox_pane.tab.get(),
         SandboxTab::Sandbox,
         "Tab reaches the other tab"
     );
     handle_working(&mut app, key(KeyCode::Tab));
-    assert_eq!(app.ui.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
+    assert_eq!(app.ui.panes.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
 }
 
 /// Without a connection the global Tab moves between panes. The sandbox pane
@@ -110,7 +117,7 @@ fn test_tab_stays_in_pane() {
     app.ui.navigation.pane = Pane::Sandbox;
     handle_working(&mut app, key(KeyCode::Tab));
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
-    assert_eq!(app.ui.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
+    assert_eq!(app.ui.panes.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
 }
 
 /// On the confirmation Tab moves the buttons' focus, which the bracketed
@@ -120,7 +127,7 @@ fn test_tab_moves_focus() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Char('r')));
     handle_working(&mut app, key(KeyCode::Tab));
-    assert_eq!(app.ui.sandbox_pane.focus.get(), RestoreFocus::Restore);
+    assert_eq!(app.ui.panes.sandbox_pane.focus.get(), RestoreFocus::Restore);
     let text = render_text(&app, 100, 30);
     assert!(text.contains("[Restore checkpoint]"), "{text}");
     assert!(!text.contains("[Cancel]"), "{text}");
@@ -130,9 +137,12 @@ fn test_tab_moves_focus() {
 fn test_r_opens_restore() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Char('r')));
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::Restore);
     assert_eq!(
-        app.ui.sandbox_pane.focus.get(),
+        app.ui.panes.sandbox_pane.level.get(),
+        CheckpointLevel::Restore
+    );
+    assert_eq!(
+        app.ui.panes.sandbox_pane.focus.get(),
         RestoreFocus::Cancel,
         "the confirmation starts on the button that changes nothing"
     );
@@ -144,12 +154,12 @@ fn test_enter_cancels_by_default() {
     handle_working(&mut app, key(KeyCode::Char('r')));
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.sandbox_pane.level.get(),
+        app.ui.panes.sandbox_pane.level.get(),
         CheckpointLevel::List,
         "Enter on the default focus backs out without restoring"
     );
     assert!(
-        app.ui.sandbox_pane.restore_request().is_none(),
+        app.ui.panes.sandbox_pane.restore_request().is_none(),
         "the default focus asks the host for nothing"
     );
 }
@@ -160,7 +170,7 @@ fn test_typing_keeps_letters() {
     app.ui.input.editor.set("note to self".to_string());
     handle_working(&mut app, key(KeyCode::Char('r')));
     assert_eq!(
-        app.ui.sandbox_pane.level.get(),
+        app.ui.panes.sandbox_pane.level.get(),
         CheckpointLevel::List,
         "a letter typed into the message does not open the confirmation"
     );
@@ -172,12 +182,12 @@ fn test_typing_keeps_letters() {
 #[test]
 fn test_sandbox_tab_ignores_letters() {
     let (mut app, _events) = sandbox_app();
-    app.ui.sandbox_pane.set_tab(SandboxTab::Sandbox);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Sandbox);
     handle_working(&mut app, key(KeyCode::Char('p')));
     handle_working(&mut app, key(KeyCode::Char('r')));
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
-    assert_eq!(app.ui.sandbox_pane.tab.get(), SandboxTab::Sandbox);
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::List);
+    assert_eq!(app.ui.panes.sandbox_pane.tab.get(), SandboxTab::Sandbox);
+    assert_eq!(app.ui.panes.sandbox_pane.level.get(), CheckpointLevel::List);
 }
 
 #[test]
@@ -194,7 +204,7 @@ fn test_esc_returns_from_detail() {
     let (mut app, _events) = sandbox_app();
     handle_working(&mut app, key(KeyCode::Enter));
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::List);
+    assert_eq!(app.ui.panes.sandbox_pane.level.get(), CheckpointLevel::List);
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
 }
 
@@ -210,26 +220,26 @@ fn test_restore_in_flight_locks() {
     handle_working(&mut app, key(KeyCode::Tab));
     handle_working(&mut app, key(KeyCode::Enter));
     assert!(
-        app.ui.sandbox_pane.restore_request().is_some(),
+        app.ui.panes.sandbox_pane.restore_request().is_some(),
         "the confirmed restore is with the host"
     );
-    let focus = app.ui.sandbox_pane.focus.get();
+    let focus = app.ui.panes.sandbox_pane.focus.get();
 
     handle_working(&mut app, key(KeyCode::Esc));
     assert_eq!(
-        app.ui.sandbox_pane.level.get(),
+        app.ui.panes.sandbox_pane.level.get(),
         CheckpointLevel::Restore,
         "Esc does not leave a page whose work cannot be stopped"
     );
     handle_working(&mut app, key(KeyCode::Left));
     assert_eq!(
-        app.ui.sandbox_pane.focus.get(),
+        app.ui.panes.sandbox_pane.focus.get(),
         focus,
         "focus cannot be moved to a button that no longer exists"
     );
     handle_working(&mut app, key(KeyCode::Enter));
     assert!(
-        app.ui.sandbox_pane.restore_request().is_some(),
+        app.ui.panes.sandbox_pane.restore_request().is_some(),
         "a second Enter submits nothing"
     );
     drop(events);
@@ -243,7 +253,7 @@ fn test_restore_in_flight_hides() {
     handle_working(&mut app, key(KeyCode::Char('r')));
     handle_working(&mut app, key(KeyCode::Tab));
     handle_working(&mut app, key(KeyCode::Enter));
-    assert!(app.ui.sandbox_pane.restore_request().is_some());
+    assert!(app.ui.panes.sandbox_pane.restore_request().is_some());
 
     let text = render_text(&app, 100, 30);
     assert!(text.contains("Restoring"), "{text}");

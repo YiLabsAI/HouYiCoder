@@ -73,7 +73,8 @@ impl App {
     pub(crate) fn submit_input(&mut self) {
         // /permissions typed sub-mode (add / remove / search): Enter submits the
         // pane's typed text, not a chat turn or slash command.
-        if self.ui.navigation.pane == Pane::Permission && self.ui.permission_pane.input.is_active()
+        if self.ui.navigation.pane == Pane::Permission
+            && self.ui.panes.permission_pane.input.is_active()
         {
             let text = self.ui.input.editor.take();
             self.submit_permission_input(text);

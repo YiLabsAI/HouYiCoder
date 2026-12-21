@@ -139,14 +139,15 @@ impl App {
     pub fn refresh_agents(&mut self) {
         self.sessions.current.refresh_agents();
         let len = pane_rows(self).len();
-        self.ui.agents_pane.clamp_cursor(len);
+        self.ui.panes.agents_pane.clamp_cursor(len);
         // The pane's cursor is completed by the open as much as by an arrow, and
         // a cursor standing on a running child names the child the footer strip
         // should show. Only a strip with no choice of its own is seeded: a
         // selection the user made in the strip is theirs to keep until an arrow
         // lands the cursor on a running child, which moves the strip there.
-        if self.ui.navigation.pane == Pane::Agents && self.ui.fleet.selected().is_none() {
+        if self.ui.navigation.pane == Pane::Agents && self.ui.panes.fleet.selected().is_none() {
             self.ui
+                .panes
                 .fleet
                 .set_selected(self.running_child_index_at_cursor());
         }
@@ -159,6 +160,7 @@ impl App {
         let rows = pane_rows(self);
         let selected = self
             .ui
+            .panes
             .agents_pane
             .cursor()
             .min(rows.len().saturating_sub(1));
@@ -184,10 +186,10 @@ impl App {
     pub fn move_agents_cursor(&mut self, delta: i32) {
         {
             let rows = pane_rows(self);
-            self.ui.agents_pane.move_cursor(delta, rows.len());
+            self.ui.panes.agents_pane.move_cursor(delta, rows.len());
         }
         if let Some(index) = self.running_child_index_at_cursor() {
-            self.ui.fleet.set_selected(Some(index));
+            self.ui.panes.fleet.set_selected(Some(index));
         }
     }
 
@@ -286,7 +288,7 @@ impl App {
             || self.ui.navigation.palette.open
             || self.ui.navigation.resume_picker.open
             || self.ui.navigation.skill_picker.open
-            || self.ui.permission_pane.input.is_active()
+            || self.ui.panes.permission_pane.input.is_active()
             || self.approval().is_some()
             || self.ask_question().is_some()
     }

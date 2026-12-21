@@ -46,9 +46,9 @@ fn listing(writes: Vec<CheckpointView>) -> CheckpointListView {
 fn checkpoint_app(writes: Vec<CheckpointView>) -> (App, mpsc::Receiver<TransportEvent>) {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Sandbox;
-    app.ui.sandbox_pane.set_tab(SandboxTab::Checkpoints);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Checkpoints);
     let request = RequestId(70);
-    app.ui.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.expect_list(request);
     app.apply_sandbox_checkpoints(request, listing(writes));
     (app, events)
 }
@@ -71,7 +71,7 @@ fn test_sandbox_opens_boundaries() {
     let (mut app, events) = live_session();
     app.run_command(SlashCommand::Sandbox);
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
-    assert_eq!(app.ui.sandbox_pane.tab.get(), SandboxTab::Sandbox);
+    assert_eq!(app.ui.panes.sandbox_pane.tab.get(), SandboxTab::Sandbox);
     wait_for_request(&events, |req| {
         matches!(req, FrontendRequest::SandboxBoundaries)
     });
@@ -83,7 +83,7 @@ fn test_rewind_opens_checkpoints() {
     app.run_command(SlashCommand::Rewind);
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
     assert_eq!(
-        app.ui.sandbox_pane.tab.get(),
+        app.ui.panes.sandbox_pane.tab.get(),
         SandboxTab::Checkpoints,
         "a bare /rewind opens the recorded writes rather than rewinding"
     );
@@ -97,7 +97,7 @@ fn test_switch_reads_other_tab() {
     let (mut app, events) = live_session();
     app.run_command(SlashCommand::Sandbox);
     app.switch_sandbox_tab(1);
-    assert_eq!(app.ui.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
+    assert_eq!(app.ui.panes.sandbox_pane.tab.get(), SandboxTab::Checkpoints);
     wait_for_request(&events, |req| {
         matches!(req, FrontendRequest::SandboxCheckpoints)
     });
@@ -107,7 +107,10 @@ fn test_switch_reads_other_tab() {
 fn test_confirm_sends_restore() {
     let (mut app, events) = checkpoint_app(vec![write("cp-1", CheckpointState::Applied)]);
     app.begin_checkpoint_restore();
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::Restore);
+    assert_eq!(
+        app.ui.panes.sandbox_pane.level.get(),
+        CheckpointLevel::Restore
+    );
     app.confirm_checkpoint_restore();
     let envelope = wait_for_request(&events, |req| {
         matches!(req, FrontendRequest::SandboxRestore { .. })
@@ -139,11 +142,11 @@ fn test_unverified_row_refuses_restore() {
     let (mut app, _events) = checkpoint_app(vec![write("cp-1", CheckpointState::Unverified)]);
     app.begin_checkpoint_restore();
     assert_eq!(
-        app.ui.sandbox_pane.level.get(),
+        app.ui.panes.sandbox_pane.level.get(),
         CheckpointLevel::List,
         "no confirmation opens for a write whose earlier bytes were never kept"
     );
-    let notice = app.ui.sandbox_pane.notice().unwrap_or_default();
+    let notice = app.ui.panes.sandbox_pane.notice().unwrap_or_default();
     assert!(notice.contains("never kept"), "{notice}");
     assert!(
         notice.contains("src/cp-1.rs"),
@@ -157,9 +160,9 @@ fn test_unverified_row_refuses_restore() {
 fn test_unreadable_row_says_why() {
     let (mut app, _events) = live_session();
     app.ui.navigation.pane = Pane::Sandbox;
-    app.ui.sandbox_pane.set_tab(SandboxTab::Checkpoints);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Checkpoints);
     let request = RequestId(71);
-    app.ui.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.expect_list(request);
     app.apply_sandbox_checkpoints(
         request,
         CheckpointListView {
@@ -170,14 +173,14 @@ fn test_unreadable_row_says_why() {
             }],
         },
     );
-    app.ui.sandbox_pane.cursor.set(1);
+    app.ui.panes.sandbox_pane.cursor.set(1);
     app.begin_checkpoint_restore();
     assert_eq!(
-        app.ui.sandbox_pane.level.get(),
+        app.ui.panes.sandbox_pane.level.get(),
         CheckpointLevel::List,
         "no confirmation opens for a record the host could not judge"
     );
-    let notice = app.ui.sandbox_pane.notice().unwrap_or_default();
+    let notice = app.ui.panes.sandbox_pane.notice().unwrap_or_default();
     assert!(notice.contains("the record names no target"), "{notice}");
 }
 
@@ -202,9 +205,9 @@ fn test_detail_requests_sides() {
 fn test_unreadable_detail_reads_nothing() {
     let (mut app, _events) = live_session();
     app.ui.navigation.pane = Pane::Sandbox;
-    app.ui.sandbox_pane.set_tab(SandboxTab::Checkpoints);
+    app.ui.panes.sandbox_pane.set_tab(SandboxTab::Checkpoints);
     let request = RequestId(72);
-    app.ui.sandbox_pane.expect_list(request);
+    app.ui.panes.sandbox_pane.expect_list(request);
     app.apply_sandbox_checkpoints(
         request,
         CheckpointListView {
@@ -216,9 +219,12 @@ fn test_unreadable_detail_reads_nothing() {
         },
     );
     app.open_checkpoint_detail();
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::Detail);
+    assert_eq!(
+        app.ui.panes.sandbox_pane.level.get(),
+        CheckpointLevel::Detail
+    );
     assert!(
-        app.ui.sandbox_pane.texts_request().is_none(),
+        app.ui.panes.sandbox_pane.texts_request().is_none(),
         "an unreadable record is its own reason; there is nothing to read"
     );
 }
@@ -227,9 +233,12 @@ fn test_unreadable_detail_reads_nothing() {
 fn test_back_walks_levels() {
     let (mut app, _events) = checkpoint_app(vec![write("cp-1", CheckpointState::Applied)]);
     app.open_checkpoint_detail();
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::Detail);
+    assert_eq!(
+        app.ui.panes.sandbox_pane.level.get(),
+        CheckpointLevel::Detail
+    );
     app.sandbox_back();
-    assert_eq!(app.ui.sandbox_pane.level.get(), CheckpointLevel::List);
+    assert_eq!(app.ui.panes.sandbox_pane.level.get(), CheckpointLevel::List);
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
     app.sandbox_back();
     assert_eq!(

@@ -398,7 +398,7 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
         }
         if k.code == KeyCode::Char('s')
             && running > 0
-            && let Some(i) = app.ui.fleet.selected()
+            && let Some(i) = app.ui.panes.fleet.selected()
             && let Some(e) = entries.get(i).filter(|e| e.outcome.is_none())
         {
             if let Err(e) = app.enqueue(ClientCommand::KillChild {
@@ -413,7 +413,7 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
         // than sending a command the host discards.
         if k.code == KeyCode::Char('b')
             && running > 0
-            && let Some(i) = app.ui.fleet.selected()
+            && let Some(i) = app.ui.panes.fleet.selected()
             && let Some(e) = entries
                 .get(i)
                 .filter(|e| e.outcome.is_none() && e.foreground)

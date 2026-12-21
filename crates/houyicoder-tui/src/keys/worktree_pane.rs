@@ -132,13 +132,13 @@ fn bare(k: KeyEvent) -> bool {
 /// was consumed (the caller should not fall through to generic input).
 pub fn handle(app: &mut App, k: KeyEvent) -> bool {
     let typing = !app.ui.input.editor.is_empty();
-    let Some(action) = app.ui.worktree_pane.action_for(k, typing) else {
+    let Some(action) = app.ui.panes.worktree_pane.action_for(k, typing) else {
         return false;
     };
     match action {
         WorktreeAction::Select(delta) => app.move_worktree_cursor(delta),
         WorktreeAction::Scroll(delta) => {
-            let pane = &app.ui.worktree_pane;
+            let pane = &app.ui.panes.worktree_pane;
             let rows = i32::from(pane.scroll.get()).saturating_add(delta);
             // The renderer holds the position at the last row that still fills
             // the block, so moving past the end stays here until the next way
@@ -149,19 +149,19 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         WorktreeAction::OpenDetail => app.open_worktree_detail(),
         WorktreeAction::BeginRemoval => app.begin_worktree_removal(),
         WorktreeAction::EnterWorktree => app.enter_worktree_at_cursor(),
-        WorktreeAction::StartSearch => app.ui.worktree_pane.search.set(true),
-        WorktreeAction::Search(c) => app.ui.worktree_pane.list.query.push(c),
+        WorktreeAction::StartSearch => app.ui.panes.worktree_pane.search.set(true),
+        WorktreeAction::Search(c) => app.ui.panes.worktree_pane.list.query.push(c),
         WorktreeAction::SearchBackspace => {
-            app.ui.worktree_pane.list.query.pop();
+            app.ui.panes.worktree_pane.list.query.pop();
         }
-        WorktreeAction::FinishSearch => app.ui.worktree_pane.search.set(false),
+        WorktreeAction::FinishSearch => app.ui.panes.worktree_pane.search.set(false),
         WorktreeAction::ClearSearch => {
-            app.ui.worktree_pane.list.clear_query();
-            app.ui.worktree_pane.search.set(false);
+            app.ui.panes.worktree_pane.list.clear_query();
+            app.ui.panes.worktree_pane.search.set(false);
         }
-        WorktreeAction::ToggleFocus => app.ui.worktree_pane.draft.borrow_mut().toggle_focus(),
+        WorktreeAction::ToggleFocus => app.ui.panes.worktree_pane.draft.borrow_mut().toggle_focus(),
         WorktreeAction::Confirm => {
-            let focus = app.ui.worktree_pane.draft.borrow().focus();
+            let focus = app.ui.panes.worktree_pane.draft.borrow().focus();
             match focus {
                 RemoveFocus::Cancel => app.close_worktree_removal(),
                 RemoveFocus::Remove => app.confirm_worktree_removal(),
@@ -169,11 +169,11 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
         }
         WorktreeAction::ToggleBranch => app.toggle_worktree_branch_deletion(),
         WorktreeAction::Reread => app.retry_worktree_preview(),
-        WorktreeAction::Back => match app.ui.worktree_pane.level.get() {
+        WorktreeAction::Back => match app.ui.panes.worktree_pane.level.get() {
             WorktreeLevel::Confirm => app.close_worktree_removal(),
-            WorktreeLevel::Detail => app.ui.worktree_pane.set_level(WorktreeLevel::List),
+            WorktreeLevel::Detail => app.ui.panes.worktree_pane.set_level(WorktreeLevel::List),
             WorktreeLevel::List => {
-                app.ui.worktree_pane.reset();
+                app.ui.panes.worktree_pane.reset();
                 app.ui.navigation.pane = Pane::Transcript;
             }
         },

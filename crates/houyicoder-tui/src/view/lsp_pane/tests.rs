@@ -32,8 +32,8 @@ fn pane_app(rows: Vec<LspServerStatusView>) -> App {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Lsp;
-    app.ui.lsp_pane.mark_pending(RequestId(1));
-    app.ui.lsp_pane.apply_status(RequestId(1), rows);
+    app.ui.panes.lsp_pane.mark_pending(RequestId(1));
+    app.ui.panes.lsp_pane.apply_status(RequestId(1), rows);
     app
 }
 
@@ -91,7 +91,7 @@ fn test_empty_list_explains() {
 #[test]
 fn test_detail_renders_facts() {
     let mut app = pane_app(sample_rows());
-    app.ui.lsp_pane.open_detail();
+    app.ui.panes.lsp_pane.open_detail();
     let out = render_text(&app, 80, 30);
     assert!(out.contains("command  rust-analyzer"), "{out}");
     assert!(out.contains("documents  3"), "{out}");

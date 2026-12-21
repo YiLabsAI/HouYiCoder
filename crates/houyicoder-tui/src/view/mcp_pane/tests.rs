@@ -47,8 +47,8 @@ fn pane_app(rows: Vec<McpServerStatusView>) -> App {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Mcp;
-    app.ui.mcp_pane.mark_pending(RequestId(1));
-    app.ui.mcp_pane.apply_status(RequestId(1), rows);
+    app.ui.panes.mcp_pane.mark_pending(RequestId(1));
+    app.ui.panes.mcp_pane.apply_status(RequestId(1), rows);
     app
 }
 
@@ -112,7 +112,7 @@ fn test_list_empty_message() {
 #[test]
 fn test_detail_masks_headers() {
     let mut app = pane_app(sample_rows());
-    app.ui.mcp_pane.open_detail();
+    app.ui.panes.mcp_pane.open_detail();
     let out = render_text(&app, 80, 32);
     assert!(out.contains("alpha"), "the identity stays pinned: {out}");
     assert!(out.contains("server 1.4.2"), "the version shows: {out}");
@@ -167,7 +167,7 @@ fn test_hints_follow_selection() {
         "the connected row offers toggle: {out}"
     );
 
-    app.ui.mcp_pane.cursor = 1;
+    app.ui.panes.mcp_pane.cursor = 1;
     let out = render_text(&app, 80, 24);
     assert!(
         !out.contains("r reconnect"),
@@ -182,8 +182,8 @@ fn test_hints_follow_selection() {
         "the lock is visible: {out}"
     );
 
-    app.ui.mcp_pane.cursor = 0;
-    app.ui.mcp_pane.open_detail();
+    app.ui.panes.mcp_pane.cursor = 0;
+    app.ui.panes.mcp_pane.open_detail();
     let out = render_text(&app, 80, 24);
     assert!(
         out.contains(&format!("{} scroll", key_text(KeyLabel::UpDown))),

@@ -130,7 +130,11 @@ fn test_enter_opens_highlighted_row() {
     push_running(&mut app, "live");
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.agents_pane.detail().and_then(|d| d.child_sid()),
+        app.ui
+            .panes
+            .agents_pane
+            .detail()
+            .and_then(|d| d.child_sid()),
         Some("live"),
         "the running child leads the list and Enter opens its L1 detail"
     );
@@ -150,7 +154,11 @@ fn test_enter_opens_highlighted_row() {
     handle_working(&mut app, key(KeyCode::Down));
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.agents_pane.detail().and_then(|d| d.child_sid()),
+        app.ui
+            .panes
+            .agents_pane
+            .detail()
+            .and_then(|d| d.child_sid()),
         Some("returned"),
         "the next row is the returned delegation L1 detail"
     );
@@ -177,6 +185,7 @@ fn test_enter_opens_type_detail() {
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
         app.ui
+            .panes
             .agents_pane
             .detail()
             .map(|detail| detail.subagent_type()),
@@ -197,9 +206,12 @@ fn test_esc_returns_to_list() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Agents;
     install_type(&mut app, "explore");
-    app.ui.agents_pane.open_detail("explore".into());
+    app.ui.panes.agents_pane.open_detail("explore".into());
     handle_working(&mut app, key(KeyCode::Esc));
-    assert!(app.ui.agents_pane.detail().is_none(), "the detail closes");
+    assert!(
+        app.ui.panes.agents_pane.detail().is_none(),
+        "the detail closes"
+    );
     assert_eq!(
         app.ui.navigation.pane,
         Pane::Agents,
@@ -216,18 +228,18 @@ fn test_detail_arrows_scroll() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Agents;
     install_type(&mut app, "explore");
-    app.ui.agents_pane.open_detail("explore".into());
-    app.ui.agents_pane.set_detail_max_offset(50);
+    app.ui.panes.agents_pane.open_detail("explore".into());
+    app.ui.panes.agents_pane.set_detail_max_offset(50);
     handle_working(&mut app, key(KeyCode::PageDown));
-    assert_eq!(app.ui.agents_pane.detail_offset(), 10);
+    assert_eq!(app.ui.panes.agents_pane.detail_offset(), 10);
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.agents_pane.detail_offset(), 11);
+    assert_eq!(app.ui.panes.agents_pane.detail_offset(), 11);
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.agents_pane.detail_offset(), 10);
+    assert_eq!(app.ui.panes.agents_pane.detail_offset(), 10);
     handle_working(&mut app, key(KeyCode::PageUp));
-    assert_eq!(app.ui.agents_pane.detail_offset(), 0);
+    assert_eq!(app.ui.panes.agents_pane.detail_offset(), 0);
     assert_eq!(
-        app.ui.agents_pane.cursor(),
+        app.ui.panes.agents_pane.cursor(),
         0,
         "the list cursor does not move behind the detail"
     );
@@ -243,18 +255,25 @@ fn test_cursor_mirrors_running_row() {
     push_returned(&mut app, "returned", true);
     push_running(&mut app, "live");
     install_type(&mut app, "explore");
-    assert!(app.ui.fleet.selected().is_none(), "no strip choice yet");
+    assert!(
+        app.ui.panes.fleet.selected().is_none(),
+        "no strip choice yet"
+    );
     handle_working(&mut app, key(KeyCode::Up));
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.fleet.selected(),
         Some(0),
         "the running row writes the strip's selection"
     );
-    app.ui.fleet.set_selected(Some(2));
+    app.ui.panes.fleet.set_selected(Some(2));
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.agents_pane.cursor(), 1, "the cursor reached row two");
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.agents_pane.cursor(),
+        1,
+        "the cursor reached row two"
+    );
+    assert_eq!(
+        app.ui.panes.fleet.selected(),
         Some(2),
         "a row with no child leaves the strip's own choice alone"
     );
@@ -268,10 +287,13 @@ fn test_open_seeds_strip_selection() {
     let mut app = working_app();
     push_running(&mut app, "live");
     app.ui.navigation.pane = Pane::Agents;
-    assert!(app.ui.fleet.selected().is_none(), "no strip choice yet");
+    assert!(
+        app.ui.panes.fleet.selected().is_none(),
+        "no strip choice yet"
+    );
     app.refresh_agents();
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.fleet.selected(),
         Some(0),
         "the running row the pane opens on writes the strip's selection"
     );
@@ -285,10 +307,10 @@ fn test_open_keeps_strip_choice() {
     push_running(&mut app, "a");
     push_running(&mut app, "b");
     app.ui.navigation.pane = Pane::Agents;
-    app.ui.fleet.set_selected(Some(1));
+    app.ui.panes.fleet.set_selected(Some(1));
     app.refresh_agents();
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.fleet.selected(),
         Some(1),
         "the strip's own choice is not overwritten"
     );
@@ -305,14 +327,26 @@ fn test_cursor_clamps_both_ends() {
     push_returned(&mut app, "c2", true);
     handle_working(&mut app, key(KeyCode::Up));
     handle_working(&mut app, key(KeyCode::Up));
-    assert_eq!(app.ui.agents_pane.cursor(), 0, "the first row is the top");
+    assert_eq!(
+        app.ui.panes.agents_pane.cursor(),
+        0,
+        "the first row is the top"
+    );
     handle_working(&mut app, key(KeyCode::Down));
     handle_working(&mut app, key(KeyCode::Down));
     handle_working(&mut app, key(KeyCode::Down));
-    assert_eq!(app.ui.agents_pane.cursor(), 1, "the last row is the bottom");
+    assert_eq!(
+        app.ui.panes.agents_pane.cursor(),
+        1,
+        "the last row is the bottom"
+    );
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.agents_pane.detail().and_then(|d| d.child_sid()),
+        app.ui
+            .panes
+            .agents_pane
+            .detail()
+            .and_then(|d| d.child_sid()),
         Some("c1"),
         "the cursor stopped at the last row, so Enter opens that one"
     );
@@ -328,11 +362,15 @@ fn test_rebuild_parks_cursor() {
     push_returned(&mut app, "c1", false);
     push_returned(&mut app, "c2", false);
     app.move_agents_cursor(1);
-    assert_eq!(app.ui.agents_pane.cursor(), 1);
+    assert_eq!(app.ui.panes.agents_pane.cursor(), 1);
     app.sessions.current.transcript = Default::default();
     app.refresh_agents();
     assert_eq!(app.agents().rows.len(), 0, "the rebuild emptied the rows");
-    assert_eq!(app.ui.agents_pane.cursor(), 0, "the emptied list parks it");
+    assert_eq!(
+        app.ui.panes.agents_pane.cursor(),
+        0,
+        "the emptied list parks it"
+    );
 }
 
 /// A returned delegation whose fold was never loaded opens its view with the
@@ -346,7 +384,11 @@ fn test_enter_fetches_unloaded_child() {
     assert!(!app.agents().rows[0].loaded, "the fold was never loaded");
     handle_working(&mut app, key(KeyCode::Enter));
     assert_eq!(
-        app.ui.agents_pane.detail().and_then(|d| d.child_sid()),
+        app.ui
+            .panes
+            .agents_pane
+            .detail()
+            .and_then(|d| d.child_sid()),
         Some("c1")
     );
     handle_working(&mut app, key(KeyCode::Char('t')));

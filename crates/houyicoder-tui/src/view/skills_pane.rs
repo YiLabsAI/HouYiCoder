@@ -49,7 +49,7 @@ fn truncate_desc(desc: &str, budget: usize) -> String {
 }
 
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
-    if let Some(detail) = app.ui.skills_pane.detail() {
+    if let Some(detail) = app.ui.panes.skills_pane.detail() {
         draw_detail(f, inner, app, detail);
         return;
     }
@@ -90,6 +90,7 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         let ordered = display_order(&app.sessions.current.capabilities.skills.entries);
         let sel = app
             .ui
+            .panes
             .skills_pane
             .cursor()
             .min(ordered.len().saturating_sub(1));
@@ -173,7 +174,7 @@ fn draw_detail(f: &mut Frame, inner: Rect, app: &App, detail: &SkillDetail) {
         }
     };
     let max_offset = max_scroll_offset(&body, rows[1].width, rows[1].height);
-    app.ui.skills_pane.set_detail_max_offset(max_offset);
+    app.ui.panes.skills_pane.set_detail_max_offset(max_offset);
     f.render_widget(
         Paragraph::new(body)
             .wrap(Wrap { trim: false })

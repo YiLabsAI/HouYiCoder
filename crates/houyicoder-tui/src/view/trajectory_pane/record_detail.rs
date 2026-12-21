@@ -48,7 +48,7 @@ pub(super) fn draw_record_level(
     let Some(turn) = turn else {
         return shared(draw_drill_gone());
     };
-    let orig_idx = app.ui.trajectory.detail_record().unwrap_or(cursor);
+    let orig_idx = app.ui.panes.trajectory.detail_record().unwrap_or(cursor);
     let fetched = drill.and_then(|d| {
         let ev = detail.records.get(orig_idx)?;
         if !ev.body_deferred {
@@ -59,13 +59,13 @@ pub(super) fn draw_record_level(
         Some(log.record(&d.key, orig_idx))
     });
     draw_event_detail_resolved(
-        &app.ui.trajectory,
+        &app.ui.panes.trajectory,
         turn,
         detail,
         orig_idx,
         fetched.unwrap_or(RecordBodyRead::Unavailable),
         area,
-        app.ui.trajectory.detail_offset(),
+        app.ui.panes.trajectory.detail_offset(),
     )
 }
 

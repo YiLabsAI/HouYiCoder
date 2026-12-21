@@ -29,7 +29,7 @@ use crate::view::relative_time::relative_time;
 const PATH_WIDTH: usize = 32;
 
 pub(super) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
-    match app.ui.worktree_pane.level.get() {
+    match app.ui.panes.worktree_pane.level.get() {
         WorktreeLevel::Detail => draw_detail(f, area, app),
         WorktreeLevel::Confirm => draw_confirm(f, area, app),
         WorktreeLevel::List => draw_list(f, area, app),
@@ -39,16 +39,23 @@ pub(super) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
 fn draw_list(f: &mut Frame, area: Rect, app: &App) {
     let entries = &app.sessions.current.capabilities.worktree.entries;
     let n = entries.len();
-    let searching = app.ui.worktree_pane.search.get() || app.ui.worktree_pane.list.searching();
+    let searching =
+        app.ui.panes.worktree_pane.search.get() || app.ui.panes.worktree_pane.list.searching();
     let search_h: u16 = if searching { 1 } else { 0 };
-    let notice = app.ui.worktree_pane.notice();
+    let notice = app.ui.panes.worktree_pane.notice();
     let notice_h: u16 = if notice.is_some() { 1 } else { 0 };
     let filtered_idx: Vec<usize> = filter_by_query(
         entries,
-        &app.ui.worktree_pane.list.query,
+        &app.ui.panes.worktree_pane.list.query,
         |e: &WorktreeEntry| vec![&e.path, &e.branch],
     );
-    let cur = app.ui.worktree_pane.list.cursor.min(n.saturating_sub(1));
+    let cur = app
+        .ui
+        .panes
+        .worktree_pane
+        .list
+        .cursor
+        .min(n.saturating_sub(1));
     // The cursor's row may be filtered out, in which case nothing is selected
     // and no row action applies.
     let selected = filtered_idx
@@ -78,7 +85,7 @@ fn draw_list(f: &mut Frame, area: Rect, app: &App) {
     );
     if searching {
         f.render_widget(
-            Paragraph::new(search_hint_line(&app.ui.worktree_pane.list.query))
+            Paragraph::new(search_hint_line(&app.ui.panes.worktree_pane.list.query))
                 .style(Style::new().fg(Color::DarkGray)),
             chunks[1],
         );
@@ -131,6 +138,7 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &App) {
     let entries = &app.sessions.current.capabilities.worktree.entries;
     let cur = app
         .ui
+        .panes
         .worktree_pane
         .list
         .cursor
@@ -142,7 +150,7 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &App) {
         );
         return;
     };
-    let draft = app.ui.worktree_pane.draft.borrow();
+    let draft = app.ui.panes.worktree_pane.draft.borrow();
     let preview = draft.preview();
     let mut lines = vec![
         Line::from(vec![Span::styled(
@@ -213,14 +221,14 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &App) {
         keys.push((KeyLabel::Char('d'), ActionLabel::Remove));
     }
     keys.push((KeyLabel::Esc, ActionLabel::Back));
-    block_with_keys(f, area, lines, &keys, &app.ui.worktree_pane.scroll);
+    block_with_keys(f, area, lines, &keys, &app.ui.panes.worktree_pane.scroll);
 }
 
 /// The removal confirmation: the focused-button row, what the preview measured
 /// would be discarded, the branch choice, and the host's last answer. The
 /// confirmation submits nothing while a removal is already out.
 fn draw_confirm(f: &mut Frame, area: Rect, app: &App) {
-    let draft = app.ui.worktree_pane.draft.borrow();
+    let draft = app.ui.panes.worktree_pane.draft.borrow();
     let Some(preview) = draft.preview() else {
         draw_unmeasured(f, area, app, &draft);
         return;
@@ -313,7 +321,7 @@ fn draw_confirm(f: &mut Frame, area: Rect, app: &App) {
         keys.push((KeyLabel::Char('r'), ActionLabel::ReadAgain));
         keys.push((KeyLabel::Esc, ActionLabel::Back));
     }
-    block_with_keys(f, area, lines, &keys, &app.ui.worktree_pane.scroll);
+    block_with_keys(f, area, lines, &keys, &app.ui.panes.worktree_pane.scroll);
 }
 
 /// A confirmation the host gave no preview for. Nothing can be removed from a
@@ -342,7 +350,7 @@ fn draw_unmeasured(f: &mut Frame, area: Rect, app: &App, draft: &RemovalDraft) {
             (KeyLabel::Esc, ActionLabel::Back),
         ]
     };
-    block_with_keys(f, area, lines, keys, &app.ui.worktree_pane.scroll);
+    block_with_keys(f, area, lines, keys, &app.ui.panes.worktree_pane.scroll);
 }
 
 /// What the removal does with the worktree's branch. A tree this product did

@@ -77,20 +77,20 @@ fn bare(k: KeyEvent) -> bool {
 /// consumed, so the caller does not fall through to generic input.
 pub(crate) fn handle(app: &mut App, k: KeyEvent) -> bool {
     let typing = !app.ui.input.editor.is_empty();
-    let Some(action) = app.ui.lsp_pane.action_for(k, typing) else {
+    let Some(action) = app.ui.panes.lsp_pane.action_for(k, typing) else {
         return false;
     };
     match action {
-        LspAction::Select(delta) => app.ui.lsp_pane.move_cursor(delta),
-        LspAction::Scroll(delta) => app.ui.lsp_pane.scroll_detail(delta),
-        LspAction::OpenDetail => app.ui.lsp_pane.open_detail(),
+        LspAction::Select(delta) => app.ui.panes.lsp_pane.move_cursor(delta),
+        LspAction::Scroll(delta) => app.ui.panes.lsp_pane.scroll_detail(delta),
+        LspAction::OpenDetail => app.ui.panes.lsp_pane.open_detail(),
         LspAction::Restart => app.restart_lsp_at_cursor(),
         LspAction::Toggle => app.toggle_lsp_at_cursor(),
         LspAction::Back => {
-            if app.ui.lsp_pane.level > 0 {
-                app.ui.lsp_pane.close_detail();
+            if app.ui.panes.lsp_pane.level > 0 {
+                app.ui.panes.lsp_pane.close_detail();
             } else {
-                app.ui.lsp_pane.reset();
+                app.ui.panes.lsp_pane.reset();
                 app.ui.navigation.pane = Pane::Transcript;
             }
         }

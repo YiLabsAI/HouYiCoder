@@ -59,7 +59,7 @@ const DEFAULT_LABEL: &str = "Default (recommended)";
 /// Render the /model content into the Pane inner rect.
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     let model = &app.sessions.current.capabilities.model;
-    let draft = &app.ui.model;
+    let draft = &app.ui.panes.model;
     let wide = inner.width >= WIDE_INNER_WIDTH;
     // A model with no fast tier declared drops the Fast Mode row entirely
     // rather than printing an unavailable line the user never configured.

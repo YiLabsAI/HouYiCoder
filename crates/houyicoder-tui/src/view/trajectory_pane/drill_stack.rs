@@ -132,7 +132,7 @@ pub(super) fn push_breadcrumbs(
     turn_n: Option<usize>,
     width: u16,
 ) {
-    let crumbs = app.ui.trajectory.breadcrumbs(turn_n);
+    let crumbs = app.ui.panes.trajectory.breadcrumbs(turn_n);
     if crumbs.is_empty() {
         return;
     }
@@ -170,7 +170,7 @@ pub(super) fn resolve_child_turn(
     active_log: Option<&Arc<dyn TrajectoryLog>>,
     traj: &TrajectoryView,
 ) -> Option<PaneSections> {
-    let hint = app.ui.trajectory.pending_child_turn()?;
+    let hint = app.ui.panes.trajectory.pending_child_turn()?;
     match traj.state {
         TrajectoryViewState::Loading => {
             return Some(draw_child_status(
@@ -213,7 +213,11 @@ pub(super) fn resolve_child_turn(
         // view, and asking again would leave the drill waiting forever.
         None if traj.hidden_turns > 0
             && before_window
-            && !app.ui.trajectory.child_walk_stalled(traj.hidden_turns) =>
+            && !app
+                .ui
+                .panes
+                .trajectory
+                .child_walk_stalled(traj.hidden_turns) =>
         {
             if let Some(log) = active_log {
                 if hint == 1 {
@@ -239,8 +243,8 @@ pub(super) fn resolve_child_turn(
         number: target_turn.n,
         history_generation: traj.history_generation,
     };
-    app.ui.trajectory.set_drill(drill.clone());
-    app.ui.trajectory.clear_pending_child_turn();
+    app.ui.panes.trajectory.set_drill(drill.clone());
+    app.ui.panes.trajectory.clear_pending_child_turn();
     if let Some(log) = active_log {
         log.request_detail(&drill);
     }

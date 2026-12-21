@@ -57,18 +57,18 @@ mod focus {
     fn test_focus_handoff() {
         let mut app = app_with(&[]);
         assert!(
-            !super::focus_strip(&mut app.ui.fleet, 0),
+            !super::focus_strip(&mut app.ui.panes.fleet, 0),
             "an empty strip takes nothing"
         );
-        assert_eq!(app.ui.fleet.selected(), None);
+        assert_eq!(app.ui.panes.fleet.selected(), None);
 
         let mut app = app_with(&["c1", "c2"]);
-        assert!(super::focus_strip(&mut app.ui.fleet, 2));
-        assert_eq!(app.ui.fleet.selected(), Some(0));
+        assert!(super::focus_strip(&mut app.ui.panes.fleet, 2));
+        assert_eq!(app.ui.panes.fleet.selected(), Some(0));
         // The selection survives leaving and coming back.
-        app.ui.fleet.set_selected(Some(1));
-        assert!(super::focus_strip(&mut app.ui.fleet, 2));
-        assert_eq!(app.ui.fleet.selected(), Some(1));
+        app.ui.panes.fleet.set_selected(Some(1));
+        assert!(super::focus_strip(&mut app.ui.panes.fleet, 2));
+        assert_eq!(app.ui.panes.fleet.selected(), Some(1));
     }
 
     /// Enter on the strip names the child to open, so the caller opens it
@@ -76,9 +76,9 @@ mod focus {
     #[test]
     fn test_strip_enter_keeps_draft() {
         let mut app = app_with(&["c1"]);
-        assert!(super::focus_strip(&mut app.ui.fleet, 1));
+        assert!(super::focus_strip(&mut app.ui.panes.fleet, 1));
         let entries = &app.sessions.current.capabilities.fleet.entries;
-        let decision = super::handle_focused(&mut app.ui.fleet, entries, key(KeyCode::Enter));
+        let decision = super::handle_focused(&mut app.ui.panes.fleet, entries, key(KeyCode::Enter));
         assert!(
             matches!(decision, super::FleetKey::Open(ref sid) if sid == "c1"),
             "the strip names the child to open"
@@ -91,7 +91,7 @@ mod focus {
         let mut app = app_with(&["c1"]);
         let entries = &app.sessions.current.capabilities.fleet.entries;
         assert!(matches!(
-            super::handle_focused(&mut app.ui.fleet, entries, key(KeyCode::Esc)),
+            super::handle_focused(&mut app.ui.panes.fleet, entries, key(KeyCode::Esc)),
             super::FleetKey::Leave
         ));
     }
@@ -104,7 +104,7 @@ mod focus {
         let entries = &app.sessions.current.capabilities.fleet.entries;
         assert!(
             matches!(
-                super::handle_focused(&mut app.ui.fleet, entries, key(KeyCode::Char('a'))),
+                super::handle_focused(&mut app.ui.panes.fleet, entries, key(KeyCode::Char('a'))),
                 super::FleetKey::PassThrough
             ),
             "the key is not consumed by the strip"
@@ -116,21 +116,21 @@ mod focus {
     #[test]
     fn test_down_clamps() {
         let mut app = app_with(&["c1", "c2"]);
-        app.ui.fleet.set_selected(Some(1));
+        app.ui.panes.fleet.set_selected(Some(1));
         let entries = &app.sessions.current.capabilities.fleet.entries;
         // The strip is drawn above the input box, so Down from its last row is
         // the way back to the box rather than a clamped no-op.
         assert!(matches!(
-            super::handle_focused(&mut app.ui.fleet, entries, key(KeyCode::Down)),
+            super::handle_focused(&mut app.ui.panes.fleet, entries, key(KeyCode::Down)),
             super::FleetKey::Leave
         ));
 
-        app.ui.fleet.set_selected(Some(0));
+        app.ui.panes.fleet.set_selected(Some(0));
         assert!(matches!(
-            super::handle_focused(&mut app.ui.fleet, entries, key(KeyCode::Up)),
+            super::handle_focused(&mut app.ui.panes.fleet, entries, key(KeyCode::Up)),
             super::FleetKey::Stay
         ));
-        assert_eq!(app.ui.fleet.selected(), Some(0));
+        assert_eq!(app.ui.panes.fleet.selected(), Some(0));
     }
 }
 
@@ -168,7 +168,7 @@ mod dispatch {
                 backend: None,
                 foreground: false,
             });
-        app.ui.fleet.focus(0);
+        app.ui.panes.fleet.focus(0);
         app
     }
 
@@ -179,7 +179,7 @@ mod dispatch {
         assert!(app.dispatch_fleet_key(key(KeyCode::Enter)));
         assert!(app.ui.teammate_view.is_some(), "the child opens");
         assert!(
-            !app.ui.fleet.is_focused(),
+            !app.ui.panes.fleet.is_focused(),
             "the keyboard is not left on a strip the user has left"
         );
         assert_eq!(app.ui.input.editor.value(), "keep me");
@@ -190,7 +190,7 @@ mod dispatch {
         let mut app = app_with_child();
         app.ui.input.editor.set("draft".into());
         assert!(app.dispatch_fleet_key(key(KeyCode::Esc)));
-        assert!(!app.ui.fleet.is_focused());
+        assert!(!app.ui.panes.fleet.is_focused());
         assert!(app.ui.teammate_view.is_none(), "Esc does not open anything");
         assert_eq!(app.ui.input.editor.value(), "draft");
     }
@@ -221,16 +221,24 @@ mod dispatch {
                 backend: None,
                 foreground: false,
             });
-        app.ui.fleet.focus(0);
+        app.ui.panes.fleet.focus(0);
         app.ui.input.editor.set("draft".into());
 
         assert!(app.dispatch_fleet_key(key(KeyCode::Down)));
-        assert_eq!(app.ui.fleet.selected(), Some(1), "the first press moves");
-        assert!(app.ui.fleet.is_focused(), "and keeps the keyboard");
+        assert_eq!(
+            app.ui.panes.fleet.selected(),
+            Some(1),
+            "the first press moves"
+        );
+        assert!(app.ui.panes.fleet.is_focused(), "and keeps the keyboard");
 
         assert!(app.dispatch_fleet_key(key(KeyCode::Up)));
-        assert_eq!(app.ui.fleet.selected(), Some(0), "the second press moves");
-        assert!(app.ui.fleet.is_focused(), "and keeps the keyboard");
+        assert_eq!(
+            app.ui.panes.fleet.selected(),
+            Some(0),
+            "the second press moves"
+        );
+        assert!(app.ui.panes.fleet.is_focused(), "and keeps the keyboard");
         assert_eq!(
             app.ui.input.editor.value(),
             "draft",
@@ -242,9 +250,9 @@ mod dispatch {
     fn test_char_falls_through() {
         let mut app = app_with_child();
         assert!(!app.dispatch_fleet_key(key(KeyCode::Char('x'))));
-        assert!(!app.ui.fleet.is_focused());
+        assert!(!app.ui.panes.fleet.is_focused());
         assert_eq!(
-            app.ui.fleet.selected(),
+            app.ui.panes.fleet.selected(),
             Some(0),
             "the highlight stays for the way back"
         );

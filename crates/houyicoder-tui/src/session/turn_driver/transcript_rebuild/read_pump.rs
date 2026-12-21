@@ -179,6 +179,7 @@ impl App {
         let parked = self.pump_parked_row();
         let trajectory = self
             .ui
+            .panes
             .trajectory
             .active_log(self.sessions.persistence.trajectory_log.as_ref())
             .is_some_and(|log| log.poll_ready());

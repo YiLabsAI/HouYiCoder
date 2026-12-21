@@ -156,13 +156,13 @@ fn test_repeat_types_in_fields() {
     );
 
     app.cancel_status_name_edit();
-    app.ui.permission_pane.input = PermissionInput::Add;
+    app.ui.panes.permission_pane.input = PermissionInput::Add;
     assert!(
         filter.admit(&app, &key(KeyCode::Char('h'), KeyEventKind::Repeat), now),
         "the permissions rule editor types"
     );
 
-    app.ui.permission_pane.input = PermissionInput::None;
+    app.ui.panes.permission_pane.input = PermissionInput::None;
 
     // The memory pane keeps its text filter in the input box; letters edit
     // that filter while the box holds text and fall back to pane shortcuts
@@ -281,7 +281,7 @@ fn test_child_action_repeat_blocked() {
             backend: None,
             foreground: false,
         });
-    app.ui.fleet.focus(0);
+    app.ui.panes.fleet.focus(0);
     for c in ['s', 'S', 'b'] {
         assert!(
             !filter.admit(&app, &key(KeyCode::Char(c), KeyEventKind::Repeat), now),
@@ -316,7 +316,7 @@ fn test_altgr_child_action_blocked() {
             backend: None,
             foreground: false,
         });
-    app.ui.fleet.focus(0);
+    app.ui.panes.fleet.focus(0);
     let alt_gr_stop = KeyEvent::new_with_kind(
         KeyCode::Char('s'),
         KeyModifiers::CONTROL | KeyModifiers::ALT,

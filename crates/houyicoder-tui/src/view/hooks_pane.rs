@@ -19,7 +19,7 @@ pub(crate) const HOOKS_PANE_HEIGHT: u16 = 20;
 
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
     let total = total_configured(&app.sessions.current.capabilities.hooks.entries);
-    let level = app.ui.hooks_pane.level.get();
+    let level = app.ui.panes.hooks_pane.level.get();
     let show_hint_rows = level == 0 && total > 0;
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -114,6 +114,7 @@ fn draw_event_list(f: &mut Frame, area: Rect, app: &App) {
     order.sort_by_key(|&i| counts[i] == 0);
     let sel = app
         .ui
+        .panes
         .hooks_pane
         .sel
         .get()
@@ -162,6 +163,7 @@ fn draw_event_detail(f: &mut Frame, area: Rect, app: &App) {
     });
     let sel = app
         .ui
+        .panes
         .hooks_pane
         .sel
         .get()

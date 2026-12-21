@@ -43,8 +43,8 @@ fn pane_app(rows: Vec<McpServerStatusView>) -> App {
     let mut app = composition::app();
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Mcp;
-    app.ui.mcp_pane.mark_pending(RequestId(1));
-    app.ui.mcp_pane.apply_status(RequestId(1), rows);
+    app.ui.panes.mcp_pane.mark_pending(RequestId(1));
+    app.ui.panes.mcp_pane.apply_status(RequestId(1), rows);
     app
 }
 
@@ -58,9 +58,9 @@ fn test_list_keys_navigate() {
     ]);
     assert_pane_navigation_grammar(
         &mut app,
-        |app| app.ui.mcp_pane.cursor,
-        |app| usize::from(app.ui.mcp_pane.level),
-        |app| app.ui.mcp_pane.rows.is_empty(),
+        |app| app.ui.panes.mcp_pane.cursor,
+        |app| usize::from(app.ui.panes.mcp_pane.level),
+        |app| app.ui.panes.mcp_pane.rows.is_empty(),
         &format!("{} scroll", key_text(KeyLabel::UpDown)),
     );
 }
@@ -70,7 +70,7 @@ fn test_list_keys_navigate() {
 #[test]
 fn test_detail_keys_scroll_body() {
     let mut app = pane_app(vec![row("alpha", McpConnectionState::Connected, false)]);
-    app.ui.mcp_pane.open_detail();
+    app.ui.panes.mcp_pane.open_detail();
     let before = render_text(&app, 80, 24);
     assert!(
         before.contains("transport"),
@@ -82,7 +82,10 @@ fn test_detail_keys_scroll_body() {
         !after.contains("transport  fake-server"),
         "the body scrolled past its top: {after}"
     );
-    assert_eq!(app.ui.mcp_pane.cursor, 0, "the list cursor never moved");
+    assert_eq!(
+        app.ui.panes.mcp_pane.cursor, 0,
+        "the list cursor never moved"
+    );
     handle_working(&mut app, key(KeyCode::PageUp));
     let restored = render_text(&app, 80, 24);
     assert!(
@@ -97,8 +100,8 @@ fn test_detail_keys_scroll_body() {
 fn test_locked_row_blocks_actions() {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Mcp;
-    app.ui.mcp_pane.mark_pending(RequestId(1));
-    app.ui.mcp_pane.apply_status(
+    app.ui.panes.mcp_pane.mark_pending(RequestId(1));
+    app.ui.panes.mcp_pane.apply_status(
         RequestId(1),
         vec![row(
             "gated",
@@ -111,7 +114,7 @@ fn test_locked_row_blocks_actions() {
     handle_working(&mut app, char_key('r'));
     handle_working(&mut app, char_key('t'));
     assert!(
-        app.ui.mcp_pane.pending.is_none(),
+        app.ui.panes.mcp_pane.pending.is_none(),
         "a refused key sends nothing"
     );
     let mut saw_action = false;
@@ -134,8 +137,8 @@ fn test_locked_row_blocks_actions() {
 fn test_row_actions_send_queries() {
     let (mut app, events) = live_session();
     app.ui.navigation.pane = Pane::Mcp;
-    app.ui.mcp_pane.mark_pending(RequestId(1));
-    app.ui.mcp_pane.apply_status(
+    app.ui.panes.mcp_pane.mark_pending(RequestId(1));
+    app.ui.panes.mcp_pane.apply_status(
         RequestId(1),
         vec![
             row(
@@ -151,12 +154,15 @@ fn test_row_actions_send_queries() {
     // The user-disabled row: no reconnect to ask for.
     handle_working(&mut app, char_key('r'));
     assert!(
-        app.ui.mcp_pane.pending.is_none(),
+        app.ui.panes.mcp_pane.pending.is_none(),
         "a disabled row has nothing to reconnect"
     );
     // The same row's toggle is an enable request.
     handle_working(&mut app, char_key('t'));
-    assert!(app.ui.mcp_pane.pending.is_some(), "the toggle is pending");
+    assert!(
+        app.ui.panes.mcp_pane.pending.is_some(),
+        "the toggle is pending"
+    );
     wait_for_request(&events, |payload| {
         matches!(
             payload,
@@ -180,7 +186,7 @@ fn test_unbound_letter_ignored() {
     let mut app = pane_app(vec![row("alpha", McpConnectionState::Connected, false)]);
     handle_working(&mut app, char_key('x'));
     assert!(
-        app.ui.mcp_pane.pending.is_none(),
+        app.ui.panes.mcp_pane.pending.is_none(),
         "an unbound letter sends nothing"
     );
     assert!(

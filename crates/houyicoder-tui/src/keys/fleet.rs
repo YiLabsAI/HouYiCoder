@@ -135,18 +135,18 @@ impl App {
     /// function taking the shell.
     pub(crate) fn dispatch_fleet_key(&mut self, k: KeyEvent) -> bool {
         let decision = handle_focused(
-            &mut self.ui.fleet,
+            &mut self.ui.panes.fleet,
             &self.sessions.current.capabilities.fleet.entries,
             k,
         );
         match decision {
             FleetKey::Stay => true,
             FleetKey::PassThrough | FleetKey::Leave => {
-                self.ui.fleet.clear_focus();
+                self.ui.panes.fleet.clear_focus();
                 !matches!(decision, FleetKey::PassThrough)
             }
             FleetKey::Open(sid) => {
-                self.ui.fleet.clear_focus();
+                self.ui.panes.fleet.clear_focus();
                 self.enter_teammate_view_for_sid(&sid, true);
                 true
             }

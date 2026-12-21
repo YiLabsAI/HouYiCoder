@@ -33,21 +33,21 @@ use std::time::UNIX_EPOCH;
 
 /// Render the memory list or the selected memory detail.
 pub(super) fn draw_content(f: &mut Frame, area: Rect, app: &App) {
-    match app.ui.memory.detail() {
+    match app.ui.panes.memory.detail() {
         Some(MemoryDetailState::Loading { key, .. }) => {
             draw_loading(f, area, key);
             return;
         }
         Some(MemoryDetailState::Open { entry, offset, .. }) => {
-            draw_detail(f, area, &app.ui.memory, entry, offset.get());
+            draw_detail(f, area, &app.ui.panes.memory, entry, offset.get());
             return;
         }
         None => {}
     }
-    let tab = app.ui.memory.scope();
+    let tab = app.ui.panes.memory.scope();
     let filtered = app.memory_filtered();
     let n = filtered.len();
-    let cursor = app.ui.memory.cursor().min(n.saturating_sub(1));
+    let cursor = app.ui.panes.memory.cursor().min(n.saturating_sub(1));
     let header_rows: Vec<Line> = memory_header(app, tab, n)
         .into_iter()
         .flat_map(|line| wrap_styled_line(line, area.width as usize))
@@ -207,11 +207,11 @@ fn memory_header(app: &App, tab: MemoryScopeTab, n: usize) -> Vec<Line<'static>>
     tabs.spans
         .extend(key_hint(&[(KeyLabel::TabLeftRight, ActionLabel::SwitchScope)]).spans);
     let mut lines = vec![tabs];
-    if app.ui.memory.searching() {
+    if app.ui.panes.memory.searching() {
         lines.push(
             Line::from(format!(
                 "  {}",
-                search_hint_line(app.ui.memory.search_query())
+                search_hint_line(app.ui.panes.memory.search_query())
             ))
             .style(Style::new().fg(Color::DarkGray)),
         );

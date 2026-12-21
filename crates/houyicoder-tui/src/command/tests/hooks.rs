@@ -113,8 +113,8 @@ fn test_hooks_pane_list_detail() {
     if let (Some(p), Some(pt)) = (pre, post) {
         assert!(p < pt, "configured sorts before unconfigured: {out}");
     }
-    app.ui.hooks_pane.level.set(1);
-    app.ui.hooks_pane.sel.set(0);
+    app.ui.panes.hooks_pane.level.set(1);
+    app.ui.panes.hooks_pane.sel.set(0);
     let detail = render_text(&app, 100, 28);
     assert!(
         detail.contains("Input to command is JSON"),
@@ -144,10 +144,10 @@ fn hkey(c: KeyCode) -> KeyEvent {
 fn test_hooks_esc_to_list() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Hooks;
-    app.ui.hooks_pane.level.set(1);
+    app.ui.panes.hooks_pane.level.set(1);
     handle_working(&mut app, hkey(KeyCode::Esc));
     assert_eq!(
-        app.ui.hooks_pane.level.get(),
+        app.ui.panes.hooks_pane.level.get(),
         0,
         "Esc at level 1 returns to the list"
     );
@@ -162,7 +162,7 @@ fn test_hooks_esc_to_list() {
 fn test_hooks_esc_exits() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Hooks;
-    app.ui.hooks_pane.level.set(0);
+    app.ui.panes.hooks_pane.level.set(0);
     handle_working(&mut app, hkey(KeyCode::Esc));
     assert_eq!(
         app.ui.navigation.pane,
@@ -175,21 +175,25 @@ fn test_hooks_esc_exits() {
 fn test_hooks_up_moves() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Hooks;
-    app.ui.hooks_pane.level.set(0);
-    app.ui.hooks_pane.sel.set(2);
+    app.ui.panes.hooks_pane.level.set(0);
+    app.ui.panes.hooks_pane.sel.set(2);
     handle_working(&mut app, hkey(KeyCode::Up));
-    assert_eq!(app.ui.hooks_pane.sel.get(), 1, "Up moves the cursor back");
+    assert_eq!(
+        app.ui.panes.hooks_pane.sel.get(),
+        1,
+        "Up moves the cursor back"
+    );
 }
 
 #[test]
 fn test_hooks_down_clamps() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Hooks;
-    app.ui.hooks_pane.level.set(0);
-    app.ui.hooks_pane.sel.set(0);
+    app.ui.panes.hooks_pane.level.set(0);
+    app.ui.panes.hooks_pane.sel.set(0);
     handle_working(&mut app, hkey(KeyCode::Down));
     assert_eq!(
-        app.ui.hooks_pane.sel.get(),
+        app.ui.panes.hooks_pane.sel.get(),
         0,
         "Down clamps at 0 with no entries"
     );
@@ -199,10 +203,10 @@ fn test_hooks_down_clamps() {
 fn test_hooks_enter_detail() {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Hooks;
-    app.ui.hooks_pane.level.set(0);
+    app.ui.panes.hooks_pane.level.set(0);
     handle_working(&mut app, hkey(KeyCode::Enter));
     assert_eq!(
-        app.ui.hooks_pane.level.get(),
+        app.ui.panes.hooks_pane.level.get(),
         1,
         "Enter drills into the detail level"
     );

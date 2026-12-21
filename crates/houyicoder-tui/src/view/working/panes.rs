@@ -154,7 +154,7 @@ const WORKTREE_PANE_HEIGHT: u16 = 14;
 /// The /trajectory pane at Level 0 shares the template; drilling goes
 /// fullscreen.
 pub(super) fn draw_trajectory_pane(f: &mut Frame, area: Rect, app: &App) {
-    if app.ui.trajectory.level() >= 1 {
+    if app.ui.panes.trajectory.level() >= 1 {
         render(f, area, Color::Cyan, |f, inner| {
             trajectory_pane::draw_content(f, inner, app);
             stash_pane_rows(f, inner, app);

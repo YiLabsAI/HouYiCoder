@@ -109,7 +109,7 @@ fn test_window_follows_selection() {
         "no +N row: {head:?}"
     );
 
-    app.ui.fleet.set_selected(Some(4));
+    app.ui.panes.fleet.set_selected(Some(4));
     let tail = text(&app);
     assert_eq!(tail.len(), 3);
     assert!(
@@ -123,7 +123,7 @@ fn test_window_follows_selection() {
         "no +N at tail: {tail:?}"
     );
 
-    app.ui.fleet.set_selected(Some(0));
+    app.ui.panes.fleet.set_selected(Some(0));
     let back = text(&app);
     assert!(back[0].contains("t0"), "head window restored: {}", back[0]);
 }
@@ -336,10 +336,10 @@ fn test_drop_clamps_selected() {
         foreground: false,
     });
     entries_mut(&mut app.sessions.current).push(entry("c2", "plan", 1, 10, "read"));
-    app.ui.fleet.set_selected(Some(0));
+    app.ui.panes.fleet.set_selected(Some(0));
     assert!(app.drop_completed_fleet(), "first entry dropped");
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.fleet.selected(),
         Some(0),
         "selection clamped to the survivor"
     );
@@ -358,10 +358,10 @@ fn test_drop_clamps_selected() {
         backend: None,
         foreground: false,
     });
-    app.ui.fleet.set_selected(Some(1));
+    app.ui.panes.fleet.set_selected(Some(1));
     assert!(app.drop_completed_fleet(), "expired tail dropped");
     assert_eq!(
-        app.ui.fleet.selected(),
+        app.ui.panes.fleet.selected(),
         Some(0),
         "a selection past the survivor clamps back"
     );

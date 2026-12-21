@@ -24,29 +24,32 @@ impl App {
     /// current set of tasks.
     pub(crate) fn open_tasks_pane(&mut self) {
         self.ui.navigation.pane = Pane::Tasks;
-        self.ui.tasks_pane.close_detail();
-        self.ui.tasks_pane.reset_selection();
-        self.ui.tasks_pane.begin_list_read(Instant::now());
+        self.ui.panes.tasks_pane.close_detail();
+        self.ui.panes.tasks_pane.reset_selection();
+        self.ui.panes.tasks_pane.begin_list_read(Instant::now());
         self.refresh_query(|req_id| ClientCommand::BackgroundTasksQuery { req_id });
     }
 
     /// Close the pane from its list level, ending both read schedules so a
     /// closed pane costs no traffic.
     pub(crate) fn close_tasks_pane(&mut self) {
-        self.ui.tasks_pane.close_detail();
-        self.ui.tasks_pane.stop_list_read();
+        self.ui.panes.tasks_pane.close_detail();
+        self.ui.panes.tasks_pane.stop_list_read();
     }
 
     /// Move the list cursor over the rows the pane shows.
     pub(crate) fn move_tasks_cursor(&mut self, delta: i32) {
-        self.ui.tasks_pane.move_cursor(delta, &self.task_row_ids());
+        self.ui
+            .panes
+            .tasks_pane
+            .move_cursor(delta, &self.task_row_ids());
     }
 
     /// Open the detail for the selected task and ask for its record. Without
     /// a connection there is no record to read, so the detail stays closed
     /// and the user is told rather than left on a read that never answers.
     pub(crate) fn open_task_detail(&mut self) {
-        let Some(id) = self.ui.tasks_pane.target(&self.task_row_ids()) else {
+        let Some(id) = self.ui.panes.tasks_pane.target(&self.task_row_ids()) else {
             return;
         };
         let Some(req_id) = self.claim_request_id() else {
@@ -55,7 +58,10 @@ impl App {
             }
             return;
         };
-        self.ui.tasks_pane.open_detail(id, req_id, Instant::now());
+        self.ui
+            .panes
+            .tasks_pane
+            .open_detail(id, req_id, Instant::now());
         self.enqueue_refresh(ClientCommand::BackgroundTaskDetailQuery { req_id, id });
     }
 
@@ -64,7 +70,7 @@ impl App {
     /// ended has nothing to stop, and the user learns that rather than
     /// pressing a key that does nothing.
     pub(crate) fn kill_selected_task(&mut self) {
-        let Some(id) = self.ui.tasks_pane.target(&self.task_row_ids()) else {
+        let Some(id) = self.ui.panes.tasks_pane.target(&self.task_row_ids()) else {
             return;
         };
         let running = self
@@ -94,7 +100,7 @@ impl App {
     /// not waiting has nothing to move and the user learns that rather than
     /// pressing a key that does nothing.
     pub(crate) fn detach_selected_task(&mut self) {
-        let Some(id) = self.ui.tasks_pane.target(&self.task_row_ids()) else {
+        let Some(id) = self.ui.panes.tasks_pane.target(&self.task_row_ids()) else {
             return;
         };
         let task = self.sessions.current.capabilities.tasks.get(id);
@@ -130,14 +136,14 @@ impl App {
         if self.ui.navigation.pane != Pane::Tasks {
             return;
         }
-        if self.ui.tasks_pane.list_due(now) {
-            self.ui.tasks_pane.mark_list_read(now);
+        if self.ui.panes.tasks_pane.list_due(now) {
+            self.ui.panes.tasks_pane.mark_list_read(now);
             self.refresh_query(|req_id| ClientCommand::BackgroundTasksQuery { req_id });
         }
-        if let Some(id) = self.ui.tasks_pane.detail_due(now)
+        if let Some(id) = self.ui.panes.tasks_pane.detail_due(now)
             && let Some(req_id) = self.claim_request_id()
         {
-            self.ui.tasks_pane.mark_detail_read(req_id, now);
+            self.ui.panes.tasks_pane.mark_detail_read(req_id, now);
             self.enqueue_refresh(ClientCommand::BackgroundTaskDetailQuery { req_id, id });
         }
     }

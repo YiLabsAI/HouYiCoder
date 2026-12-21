@@ -124,7 +124,7 @@ fn open_record(app: &mut App) {
 fn test_record_body_pages() {
     let mut app = record_app();
     open_record(&mut app);
-    assert_eq!(app.ui.trajectory.level(), 2);
+    assert_eq!(app.ui.panes.trajectory.level(), 2);
     let top = body_lines_on_screen(&app);
     assert_eq!(
         top.first().map(|(_, n)| *n),
@@ -250,8 +250,8 @@ fn test_drawn_rows_page_step() {
     let turns: Vec<_> = (1..=20).map(|n| turn(n, &format!("prompt {n}"))).collect();
     let view = view_of(turns);
     let (_, _, footer, _) =
-        list::draw_turn_list(&app.ui.trajectory, &view, 0, Rect::new(0, 0, 120, 12));
-    let list_rows = app.ui.trajectory.visible_rows();
+        list::draw_turn_list(&app.ui.panes.trajectory, &view, 0, Rect::new(0, 0, 120, 12));
+    let list_rows = app.ui.panes.trajectory.visible_rows();
     assert!(
         list_rows > 0 && list_rows < 20,
         "the turn list records its visible rows: {list_rows}"
@@ -267,7 +267,7 @@ fn test_drawn_rows_page_step() {
     let (_, body, footer, _) =
         detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 120, 12), &app);
     assert_eq!(
-        app.ui.trajectory.visible_rows(),
+        app.ui.panes.trajectory.visible_rows(),
         body.len(),
         "the record list records its visible rows"
     );
@@ -291,7 +291,7 @@ fn test_record_reopens_at_top() {
     press(&mut app, KeyCode::Esc);
     press(&mut app, KeyCode::Enter);
     assert_eq!(
-        app.ui.trajectory.level(),
+        app.ui.panes.trajectory.level(),
         2,
         "the drill is back on the record"
     );

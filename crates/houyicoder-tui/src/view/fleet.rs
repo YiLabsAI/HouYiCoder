@@ -22,7 +22,7 @@ impl App {
         let fleet = &mut self.sessions.current.capabilities.fleet;
         let dropped = fleet.drop_completed(retain_viewed);
         let len = fleet.entries.len();
-        self.ui.fleet.clamp_selected(len);
+        self.ui.panes.fleet.clamp_selected(len);
         dropped
     }
 
@@ -31,6 +31,6 @@ impl App {
     /// spawn ticks immediately. Returns true when the caller should redraw.
     pub(crate) fn tick_fleet_elapsed(&mut self, now: Instant) -> bool {
         let any_running = self.sessions.current.capabilities.fleet.any_running();
-        self.ui.fleet.tick_elapsed(now, any_running)
+        self.ui.panes.fleet.tick_elapsed(now, any_running)
     }
 }

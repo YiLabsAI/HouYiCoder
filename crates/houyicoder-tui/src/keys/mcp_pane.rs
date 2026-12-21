@@ -77,20 +77,20 @@ fn bare(k: KeyEvent) -> bool {
 /// consumed, so the caller does not fall through to generic input.
 pub(crate) fn handle(app: &mut App, k: KeyEvent) -> bool {
     let typing = !app.ui.input.editor.is_empty();
-    let Some(action) = app.ui.mcp_pane.action_for(k, typing) else {
+    let Some(action) = app.ui.panes.mcp_pane.action_for(k, typing) else {
         return false;
     };
     match action {
-        McpAction::Select(delta) => app.ui.mcp_pane.move_cursor(delta),
-        McpAction::Scroll(delta) => app.ui.mcp_pane.scroll_detail(delta),
-        McpAction::OpenDetail => app.ui.mcp_pane.open_detail(),
+        McpAction::Select(delta) => app.ui.panes.mcp_pane.move_cursor(delta),
+        McpAction::Scroll(delta) => app.ui.panes.mcp_pane.scroll_detail(delta),
+        McpAction::OpenDetail => app.ui.panes.mcp_pane.open_detail(),
         McpAction::Reconnect => app.reconnect_mcp_at_cursor(),
         McpAction::Toggle => app.toggle_mcp_at_cursor(),
         McpAction::Back => {
-            if app.ui.mcp_pane.level > 0 {
-                app.ui.mcp_pane.close_detail();
+            if app.ui.panes.mcp_pane.level > 0 {
+                app.ui.panes.mcp_pane.close_detail();
             } else {
-                app.ui.mcp_pane.reset();
+                app.ui.panes.mcp_pane.reset();
                 app.ui.navigation.pane = Pane::Transcript;
             }
         }

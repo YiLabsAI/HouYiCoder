@@ -137,5 +137,5 @@ pub(super) fn lines_text(lines: &[Line<'static>]) -> String {
 /// The turn number the pane is on, for a test that is about the number rather
 /// than about the history it was read in.
 pub(super) fn selected_number(app: &App) -> Option<usize> {
-    app.ui.trajectory.selection().map(|s| s.number)
+    app.ui.panes.trajectory.selection().map(|s| s.number)
 }

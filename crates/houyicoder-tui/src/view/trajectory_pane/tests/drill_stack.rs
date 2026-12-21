@@ -135,8 +135,8 @@ fn drill_app() -> App {
     let mut app = working_app();
     app.ui.navigation.pane = Pane::Trajectory;
     app.sessions.persistence.trajectory_log = Some(root_log);
-    app.ui.trajectory.set_level(0);
-    app.ui.trajectory.set_list_len(1);
+    app.ui.panes.trajectory.set_level(0);
+    app.ui.panes.trajectory.set_list_len(1);
     app
 }
 
@@ -169,12 +169,15 @@ fn test_nested_child_drill_renders() {
 
     // Filter to Agents so cursor 0 is child-1, then drill into child-1.
     for _ in 0..6 {
-        if app.ui.trajectory.record_filter() == RecordFilter::Agents {
+        if app.ui.panes.trajectory.record_filter() == RecordFilter::Agents {
             break;
         }
         handle_working(&mut app, key(KeyCode::Tab));
     }
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Agents);
+    assert_eq!(
+        app.ui.panes.trajectory.record_filter(),
+        RecordFilter::Agents
+    );
     handle_working(&mut app, key(KeyCode::Enter));
     let child_screen = render_text(&app, 120, 28);
     assert!(child_screen.contains("main"), "{child_screen}");
@@ -193,28 +196,31 @@ fn test_nested_child_drill_renders() {
     handle_working(&mut app, key(KeyCode::Enter));
     let gc_l2 = render_text(&app, 120, 28);
     assert!(gc_l2.contains("grandchild full body"), "{gc_l2}");
-    assert_eq!(app.ui.trajectory.level(), 2);
+    assert_eq!(app.ui.panes.trajectory.level(), 2);
 
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.trajectory.level(), 1);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
     let back_gc = render_text(&app, 120, 28);
     assert!(back_gc.contains("grandchild read target"), "{back_gc}");
 
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.trajectory.level(), 1);
-    assert_eq!(app.ui.trajectory.cursor(), 1);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
+    assert_eq!(app.ui.panes.trajectory.cursor(), 1);
     let back_child = render_text(&app, 120, 28);
     assert!(back_child.contains("child failed cmd"), "{back_child}");
 
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.trajectory.level(), 1);
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Agents);
-    assert_eq!(app.ui.trajectory.cursor(), 0);
+    assert_eq!(app.ui.panes.trajectory.level(), 1);
+    assert_eq!(
+        app.ui.panes.trajectory.record_filter(),
+        RecordFilter::Agents
+    );
+    assert_eq!(app.ui.panes.trajectory.cursor(), 0);
     let back_root_l1 = render_text(&app, 120, 28);
     assert!(back_root_l1.contains("[agents 2]"), "{back_root_l1}");
 
     handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(app.ui.trajectory.level(), 0);
+    assert_eq!(app.ui.panes.trajectory.level(), 0);
 }
 
 #[test]
@@ -224,11 +230,14 @@ fn test_failed_filter_links_child() {
     handle_working(&mut app, key(KeyCode::Enter));
     drop(render_text(&app, 120, 28));
     handle_working(&mut app, key(KeyCode::Tab));
-    assert_eq!(app.ui.trajectory.record_filter(), RecordFilter::Failed);
+    assert_eq!(
+        app.ui.panes.trajectory.record_filter(),
+        RecordFilter::Failed
+    );
     handle_working(&mut app, key(KeyCode::Enter));
     drop(render_text(&app, 120, 28));
     assert_eq!(
-        app.ui.trajectory.record_filter(),
+        app.ui.panes.trajectory.record_filter(),
         RecordFilter::Failed,
         "child with failures opens directly on the failed filter"
     );
@@ -245,7 +254,7 @@ fn test_missing_child_opens_summary() {
     handle_working(&mut app, key(KeyCode::Down));
     handle_working(&mut app, key(KeyCode::Enter));
     let screen = render_text(&app, 120, 28);
-    assert_eq!(app.ui.trajectory.level(), 2);
+    assert_eq!(app.ui.panes.trajectory.level(), 2);
     assert!(screen.contains("external summary body"), "{screen}");
 }
 
@@ -269,13 +278,14 @@ fn test_empty_child_shows_notice() {
             children: HashMap::new(),
         }));
         app.ui
+            .panes
             .trajectory
             .open_child_session(child, "explore (empty)".into(), 1, false);
         let screen = render_text(&app, 100, 24);
         assert!(screen.contains(expected), "{screen}");
         assert!(screen.contains("explore (empty)"), "{screen}");
         handle_working(&mut app, key(KeyCode::Esc));
-        assert!(!app.ui.trajectory.in_child_session());
+        assert!(!app.ui.panes.trajectory.in_child_session());
     }
 }
 
@@ -309,6 +319,7 @@ fn test_child_drill_never_stalls() {
         children: HashMap::new(),
     }));
     app.ui
+        .panes
         .trajectory
         .open_child_session(child, "explore".into(), 1, false);
     let mut screen = String::new();

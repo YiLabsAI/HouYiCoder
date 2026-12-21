@@ -25,15 +25,15 @@ fn test_worktree_cursor_clamps() {
     let mut app = app();
     app.sessions.current.capabilities.worktree.entries = vec![row("/a"), row("/b"), row("/c")];
     app.move_worktree_cursor(1);
-    assert_eq!(app.ui.worktree_pane.list.cursor, 1, "down one");
+    assert_eq!(app.ui.panes.worktree_pane.list.cursor, 1, "down one");
     app.move_worktree_cursor(100);
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, 2,
+        app.ui.panes.worktree_pane.list.cursor, 2,
         "past the end clamps to the last row"
     );
     app.move_worktree_cursor(-100);
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, 0,
+        app.ui.panes.worktree_pane.list.cursor, 0,
         "past the start clamps to the first row"
     );
 }
@@ -46,7 +46,7 @@ fn test_worktree_cursor_noop_empty() {
     app.sessions.current.capabilities.worktree.entries = Vec::new();
     app.move_worktree_cursor(1);
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, 0,
+        app.ui.panes.worktree_pane.list.cursor, 0,
         "empty list keeps cursor at zero"
     );
 }
@@ -58,7 +58,7 @@ fn test_worktree_cursor_noop_empty() {
 fn test_refresh_clears_without_dir() {
     let mut app = app();
     app.sessions.current.capabilities.worktree.entries = vec![row("/stale")];
-    app.ui.worktree_pane.list.cursor = 0;
+    app.ui.panes.worktree_pane.list.cursor = 0;
     app.sessions.current.identity.working_dir = String::new();
     app.refresh_worktrees();
     assert!(
@@ -84,11 +84,11 @@ fn test_cursor_search_skips_filtered() {
     let mut app = app();
     app.sessions.current.capabilities.worktree.entries =
         vec![row("/alpha"), row("/beta"), row("/gamma")];
-    app.ui.worktree_pane.list.query = "beta".into();
+    app.ui.panes.worktree_pane.list.query = "beta".into();
     app.move_worktree_cursor(1);
     // Filtered has 1 item; cursor jumps to it.
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, 1,
+        app.ui.panes.worktree_pane.list.cursor, 1,
         "search cursor lands on the filtered item"
     );
 }
@@ -97,11 +97,11 @@ fn test_cursor_search_skips_filtered() {
 fn test_cursor_search_empty_noop() {
     let mut app = app();
     app.sessions.current.capabilities.worktree.entries = vec![row("/a"), row("/b")];
-    app.ui.worktree_pane.list.query = "zzz".into();
+    app.ui.panes.worktree_pane.list.query = "zzz".into();
     app.move_worktree_cursor(1);
     // No filtered items: cursor stays put.
     assert_eq!(
-        app.ui.worktree_pane.list.cursor, 0,
+        app.ui.panes.worktree_pane.list.cursor, 0,
         "empty search results keep cursor"
     );
 }
@@ -113,16 +113,22 @@ fn test_cursor_search_empty_noop() {
 fn test_enter_needs_connection() {
     let mut app = app();
     app.sessions.current.capabilities.worktree.entries = vec![row("/some/wt")];
-    app.ui.worktree_pane.list.cursor = 0;
+    app.ui.panes.worktree_pane.list.cursor = 0;
     app.enter_worktree_at_cursor();
     app.open_worktree_detail();
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Detail,
         "the detail still opens on what the listing holds"
     );
     assert!(
-        app.ui.worktree_pane.draft.borrow().preview().is_none(),
+        app.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow()
+            .preview()
+            .is_none(),
         "a preview needs a host to answer it"
     );
     assert!(
@@ -137,7 +143,7 @@ fn test_enter_needs_connection() {
 fn test_close_returns_to_opener() {
     let (mut app, events) = live_session();
     app.sessions.current.capabilities.worktree.entries = vec![row("/some/wt")];
-    app.ui.worktree_pane.list.cursor = 0;
+    app.ui.panes.worktree_pane.list.cursor = 0;
     app.open_worktree_detail();
     let read = wait_for_request(&events, |payload| {
         matches!(payload, FrontendRequest::WorktreePreview { .. })
@@ -149,10 +155,13 @@ fn test_close_returns_to_opener() {
         },
     });
     app.begin_worktree_removal();
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::Confirm);
+    assert_eq!(
+        app.ui.panes.worktree_pane.level.get(),
+        WorktreeLevel::Confirm
+    );
     app.close_worktree_removal();
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Detail,
         "the confirmation returns to the detail it came from"
     );
@@ -168,9 +177,13 @@ fn test_main_detail_reads_nothing() {
     main.is_current = true;
     app.sessions.current.capabilities.worktree.entries = vec![main];
     app.open_worktree_detail();
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::Detail);
+    assert_eq!(
+        app.ui.panes.worktree_pane.level.get(),
+        WorktreeLevel::Detail
+    );
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -192,12 +205,13 @@ fn test_main_removal_refused() {
     app.open_worktree_detail();
     app.begin_worktree_removal();
     assert_eq!(
-        app.ui.worktree_pane.level.get(),
+        app.ui.panes.worktree_pane.level.get(),
         WorktreeLevel::Detail,
         "the confirmation stays closed"
     );
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -206,7 +220,7 @@ fn test_main_removal_refused() {
         "no read goes out"
     );
     assert!(
-        app.ui.worktree_pane.draft.borrow().notice().is_some(),
+        app.ui.panes.worktree_pane.draft.borrow().notice().is_some(),
         "the detail says why"
     );
 }
@@ -220,9 +234,10 @@ fn test_current_removal_refused() {
     current.is_current = true;
     app.sessions.current.capabilities.worktree.entries = vec![current];
     app.begin_worktree_removal();
-    assert_eq!(app.ui.worktree_pane.level.get(), WorktreeLevel::List);
+    assert_eq!(app.ui.panes.worktree_pane.level.get(), WorktreeLevel::List);
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -230,7 +245,10 @@ fn test_current_removal_refused() {
             .is_none(),
         "no read goes out"
     );
-    assert!(app.ui.worktree_pane.notice().is_some(), "the list says why");
+    assert!(
+        app.ui.panes.worktree_pane.notice().is_some(),
+        "the list says why"
+    );
 }
 
 /// Entering the tree the session already works in changes nothing, so the
@@ -244,6 +262,7 @@ fn test_enter_refused_for_current() {
     app.enter_worktree_at_cursor();
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()
@@ -251,7 +270,10 @@ fn test_enter_refused_for_current() {
             .is_none(),
         "no request goes out"
     );
-    assert!(app.ui.worktree_pane.notice().is_some(), "the list says why");
+    assert!(
+        app.ui.panes.worktree_pane.notice().is_some(),
+        "the list says why"
+    );
 }
 
 /// The read key leaves a removal that is already with the host alone, since a
@@ -260,7 +282,7 @@ fn test_enter_refused_for_current() {
 fn test_retry_waits_for_removal() {
     let (mut app, events) = live_session();
     app.sessions.current.capabilities.worktree.entries = vec![row("/some/wt")];
-    app.ui.worktree_pane.list.cursor = 0;
+    app.ui.panes.worktree_pane.list.cursor = 0;
     app.open_worktree_detail();
     let read = wait_for_request(&events, |payload| {
         matches!(payload, FrontendRequest::WorktreePreview { .. })
@@ -274,6 +296,7 @@ fn test_retry_waits_for_removal() {
     app.begin_worktree_removal();
     let submitted = app
         .ui
+        .panes
         .worktree_pane
         .draft
         .borrow_mut()
@@ -282,11 +305,17 @@ fn test_retry_waits_for_removal() {
     assert!(submitted, "the confirmation submits a removal");
     app.retry_worktree_preview();
     assert!(
-        app.ui.worktree_pane.draft.borrow().preview().is_some(),
+        app.ui
+            .panes
+            .worktree_pane
+            .draft
+            .borrow()
+            .preview()
+            .is_some(),
         "the preview the page states the removal against is kept"
     );
     assert!(
-        app.ui.worktree_pane.draft.borrow().removing(),
+        app.ui.panes.worktree_pane.draft.borrow().removing(),
         "the removal stays with the host"
     );
 }
@@ -301,10 +330,11 @@ fn test_detail_open_is_quiet() {
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Worktree;
     app.sessions.current.capabilities.worktree.entries = vec![row("/some/wt")];
-    app.ui.worktree_pane.list.cursor = 0;
+    app.ui.panes.worktree_pane.list.cursor = 0;
     app.open_worktree_detail();
     assert!(
         app.ui
+            .panes
             .worktree_pane
             .draft
             .borrow()

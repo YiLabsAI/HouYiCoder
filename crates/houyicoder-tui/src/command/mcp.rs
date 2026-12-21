@@ -24,7 +24,7 @@ impl App {
         if self.ui.navigation.pane != Pane::Mcp {
             return false;
         }
-        if !self.ui.mcp_pane.take_due_refresh(now) {
+        if !self.ui.panes.mcp_pane.take_due_refresh(now) {
             return false;
         }
         if self.sessions.current.connection.is_none() {
@@ -33,18 +33,24 @@ impl App {
         let Some(req_id) = self.claim_request_id() else {
             return false;
         };
-        self.ui.mcp_pane.mark_poll_pending(req_id);
+        self.ui.panes.mcp_pane.mark_poll_pending(req_id);
         self.enqueue_refresh(ClientCommand::McpStatusQuery { req_id });
         true
     }
     /// Ask the server under the cursor for a fresh handshake. A disabled
     /// server has nothing to reconnect, so the key never reaches here.
     pub(crate) fn reconnect_mcp_at_cursor(&mut self) {
-        let Some(name) = self.ui.mcp_pane.selected().map(|row| row.name.clone()) else {
+        let Some(name) = self
+            .ui
+            .panes
+            .mcp_pane
+            .selected()
+            .map(|row| row.name.clone())
+        else {
             return;
         };
         if let Some(req_id) = self.claim_request_id() {
-            self.ui.mcp_pane.mark_pending_reconnect(req_id);
+            self.ui.panes.mcp_pane.mark_pending_reconnect(req_id);
             self.enqueue_refresh(ClientCommand::McpReconnectQuery { req_id, name });
         }
     }
@@ -54,7 +60,7 @@ impl App {
     /// never reaches here. The receipt lands when the host's reply confirms
     /// the new state, not when the key was pressed.
     pub(crate) fn toggle_mcp_at_cursor(&mut self) {
-        let Some(row) = self.ui.mcp_pane.selected() else {
+        let Some(row) = self.ui.panes.mcp_pane.selected() else {
             return;
         };
         let name = row.name.clone();
@@ -66,6 +72,7 @@ impl App {
         let session_only = row.scope != McpConfigScope::User;
         if let Some(req_id) = self.claim_request_id() {
             self.ui
+                .panes
                 .mcp_pane
                 .mark_pending_toggle(req_id, name.clone(), enabled, session_only);
             self.enqueue_refresh(ClientCommand::McpSetEnabledQuery {

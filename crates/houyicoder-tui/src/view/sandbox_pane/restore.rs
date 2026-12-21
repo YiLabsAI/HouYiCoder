@@ -16,7 +16,7 @@ use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, block_with_keys, 
 /// this target, and the last answer the host gave. The buttons start on the
 /// one that changes nothing.
 pub(super) fn draw_restore(f: &mut Frame, area: Rect, app: &App) {
-    let pane = &app.ui.sandbox_pane;
+    let pane = &app.ui.panes.sandbox_pane;
     let listing = pane.checkpoints();
     let row = listing
         .as_ref()

@@ -67,7 +67,7 @@ fn test_picker_cooldown_fast() {
     );
     app.cycle_model_setting();
     assert_eq!(
-        app.ui.model.focus,
+        app.ui.panes.model.focus,
         ModelSettingFocus::Effort,
         "a cooldown tier is not focusable"
     );

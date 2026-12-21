@@ -85,6 +85,7 @@ fn test_skills_result_stored() {
 fn test_skill_body_fills_detail() {
     let mut app = app();
     app.ui
+        .panes
         .skills_pane
         .request_detail(RequestId(21), "alpha".into());
     app.handle_agent_message(SessionMessage::Response {
@@ -93,7 +94,10 @@ fn test_skill_body_fills_detail() {
             body: Some("run the alpha step".into()),
         },
     });
-    assert_eq!(app.ui.skills_pane.detail_body(), Some("run the alpha step"));
+    assert_eq!(
+        app.ui.panes.skills_pane.detail_body(),
+        Some("run the alpha step")
+    );
 }
 
 /// A reply for a superseded request leaves the current detail loading: the
@@ -102,6 +106,7 @@ fn test_skill_body_fills_detail() {
 fn test_stale_skill_body_dropped() {
     let mut app = app();
     app.ui
+        .panes
         .skills_pane
         .request_detail(RequestId(22), "beta".into());
     app.handle_agent_message(SessionMessage::Response {
@@ -111,10 +116,10 @@ fn test_stale_skill_body_dropped() {
         },
     });
     assert!(matches!(
-        app.ui.skills_pane.detail(),
+        app.ui.panes.skills_pane.detail(),
         Some(SkillDetail::Loading { .. })
     ));
-    assert!(app.ui.skills_pane.detail_body().is_none());
+    assert!(app.ui.panes.skills_pane.detail_body().is_none());
 }
 
 /// A session-less App cannot request a body, so Enter opens the detail with
@@ -126,10 +131,10 @@ fn test_open_detail_without_session() {
     app.sessions.current.capabilities.skills.entries = vec![skill_entry("alpha")];
     app.open_skill_detail();
     assert!(matches!(
-        app.ui.skills_pane.detail(),
+        app.ui.panes.skills_pane.detail(),
         Some(SkillDetail::Open { .. })
     ));
-    assert!(app.ui.skills_pane.detail_body().is_none());
+    assert!(app.ui.panes.skills_pane.detail_body().is_none());
 }
 
 /// A send the lost connection refuses settles the detail it opened, so the
@@ -141,10 +146,10 @@ fn test_lost_send_settles_detail() {
     app.sessions.current.capabilities.skills.entries = vec![skill_entry("alpha")];
     app.open_skill_detail();
     assert!(matches!(
-        app.ui.skills_pane.detail(),
+        app.ui.panes.skills_pane.detail(),
         Some(SkillDetail::Open { .. })
     ));
-    assert!(app.ui.skills_pane.detail_body().is_none());
+    assert!(app.ui.panes.skills_pane.detail_body().is_none());
 }
 
 /// A connection loss settles a loading detail, because no reply is coming.
@@ -152,14 +157,15 @@ fn test_lost_send_settles_detail() {
 fn test_loss_settles_skill_detail() {
     let (mut app, _events) = live_session();
     app.ui
+        .panes
         .skills_pane
         .request_detail(RequestId(31), "alpha".into());
     assert!(app.apply_connection_loss("connect failed: no server".into(), Vec::new()));
     assert!(matches!(
-        app.ui.skills_pane.detail(),
+        app.ui.panes.skills_pane.detail(),
         Some(SkillDetail::Open { .. })
     ));
-    assert!(app.ui.skills_pane.detail_body().is_none());
+    assert!(app.ui.panes.skills_pane.detail_body().is_none());
 }
 
 /// An error reply for the request the detail waits on settles it as
@@ -169,6 +175,7 @@ fn test_loss_settles_skill_detail() {
 fn test_error_settles_skill_detail() {
     let (mut app, _events) = live_session();
     app.ui
+        .panes
         .skills_pane
         .request_detail(RequestId(41), "alpha".into());
     app.handle_agent_message(SessionMessage::Response {
@@ -178,10 +185,10 @@ fn test_error_settles_skill_detail() {
         },
     });
     assert!(matches!(
-        app.ui.skills_pane.detail(),
+        app.ui.panes.skills_pane.detail(),
         Some(SkillDetail::Open { .. })
     ));
-    assert!(app.ui.skills_pane.detail_body().is_none());
+    assert!(app.ui.panes.skills_pane.detail_body().is_none());
     assert!(
         app.sessions.current.transcript.iter().any(
             |l| matches!(l, TranscriptLine::System(s) if s.contains("error: body read failed"))
@@ -196,6 +203,7 @@ fn test_error_settles_skill_detail() {
 fn test_error_keeps_detail_loading() {
     let (mut app, _events) = live_session();
     app.ui
+        .panes
         .skills_pane
         .request_detail(RequestId(42), "alpha".into());
     app.handle_agent_message(SessionMessage::Response {
@@ -205,7 +213,7 @@ fn test_error_keeps_detail_loading() {
         },
     });
     assert!(matches!(
-        app.ui.skills_pane.detail(),
+        app.ui.panes.skills_pane.detail(),
         Some(SkillDetail::Loading { .. })
     ));
 }
@@ -512,20 +520,20 @@ fn test_loss_settles_worktree_removal() {
     let (mut app, _events) = live_session();
     let path = worktree_path("alpha");
     {
-        let mut draft = app.ui.worktree_pane.draft.borrow_mut();
+        let mut draft = app.ui.panes.worktree_pane.draft.borrow_mut();
         draft.begin(&path, WorktreeLevel::List, None);
         draft.accept(worktree_preview("alpha"));
         draft
             .take_submission(RequestId(41))
             .expect("a free worktree submits");
     }
-    app.ui.worktree_pane.level.set(WorktreeLevel::Confirm);
-    assert!(app.ui.worktree_pane.draft.borrow().removing());
+    app.ui.panes.worktree_pane.level.set(WorktreeLevel::Confirm);
+    assert!(app.ui.panes.worktree_pane.draft.borrow().removing());
 
     assert!(app.apply_connection_loss("connect failed".into(), Vec::new()));
 
     assert!(
-        !app.ui.worktree_pane.draft.borrow().removing(),
+        !app.ui.panes.worktree_pane.draft.borrow().removing(),
         "the removal stops waiting on an answer that cannot arrive"
     );
 }
@@ -534,12 +542,12 @@ fn test_loss_settles_worktree_removal() {
 #[test]
 fn test_loss_settles_restore() {
     let (mut app, _events) = live_session();
-    assert!(app.ui.sandbox_pane.begin_restore(RequestId(43)));
+    assert!(app.ui.panes.sandbox_pane.begin_restore(RequestId(43)));
 
     assert!(app.apply_connection_loss("connect failed".into(), Vec::new()));
 
     assert!(
-        app.ui.sandbox_pane.restore_request().is_none(),
+        app.ui.panes.sandbox_pane.restore_request().is_none(),
         "the restore stops waiting on an answer that cannot arrive"
     );
 }
@@ -563,17 +571,17 @@ fn mcp_row(name: &str, state: McpConnectionState) -> McpServerStatusView {
 #[test]
 fn test_mcp_status_stores_rows() {
     let mut app = app();
-    app.ui.mcp_pane.mark_pending(RequestId(21));
+    app.ui.panes.mcp_pane.mark_pending(RequestId(21));
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(21),
         response: ServerResponse::McpStatus {
             servers: vec![mcp_row("alpha", McpConnectionState::Connected)],
         },
     });
-    assert_eq!(app.ui.mcp_pane.rows.len(), 1);
-    assert!(app.ui.mcp_pane.pending.is_none());
+    assert_eq!(app.ui.panes.mcp_pane.rows.len(), 1);
+    assert!(app.ui.panes.mcp_pane.pending.is_none());
 
-    app.ui.mcp_pane.mark_pending(RequestId(22));
+    app.ui.panes.mcp_pane.mark_pending(RequestId(22));
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(99),
         response: ServerResponse::McpStatus {
@@ -581,11 +589,11 @@ fn test_mcp_status_stores_rows() {
         },
     });
     assert_eq!(
-        app.ui.mcp_pane.rows.len(),
+        app.ui.panes.mcp_pane.rows.len(),
         1,
         "a stale reply changes nothing"
     );
-    assert!(app.ui.mcp_pane.pending.is_some(), "the wait stands");
+    assert!(app.ui.panes.mcp_pane.pending.is_some(), "the wait stands");
 }
 
 /// A toggle's confirmation writes one receipt line to the transcript on the
@@ -598,6 +606,7 @@ fn test_mcp_status_stores_rows() {
 fn test_mcp_toggle_receipt_written() {
     let mut app = app();
     app.ui
+        .panes
         .mcp_pane
         .mark_pending_toggle(RequestId(30), "srv".into(), false, false);
     app.handle_agent_message(SessionMessage::Response {
@@ -611,7 +620,7 @@ fn test_mcp_toggle_receipt_written() {
             )],
         },
     });
-    assert_eq!(app.ui.mcp_pane.rows.len(), 1, "the rows refreshed");
+    assert_eq!(app.ui.panes.mcp_pane.rows.len(), 1, "the rows refreshed");
     assert!(
         app.sessions
             .current
@@ -621,6 +630,7 @@ fn test_mcp_toggle_receipt_written() {
     );
 
     app.ui
+        .panes
         .mcp_pane
         .mark_pending_toggle(RequestId(32), "scoped".into(), true, true);
     app.handle_agent_message(SessionMessage::Response {
@@ -646,6 +656,7 @@ fn test_mcp_toggle_receipt_written() {
 fn test_mcp_error_settles_pending() {
     let mut app = app();
     app.ui
+        .panes
         .mcp_pane
         .mark_pending_toggle(RequestId(31), "gated".into(), true, true);
     app.handle_agent_message(SessionMessage::Response {
@@ -654,7 +665,10 @@ fn test_mcp_error_settles_pending() {
             message: "gated stays off until its workspace is trusted".into(),
         },
     });
-    assert!(app.ui.mcp_pane.pending.is_none(), "the wait completed");
+    assert!(
+        app.ui.panes.mcp_pane.pending.is_none(),
+        "the wait completed"
+    );
     assert!(
         app.sessions
             .current
