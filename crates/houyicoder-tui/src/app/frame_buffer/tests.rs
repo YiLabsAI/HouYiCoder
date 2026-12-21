@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use super::FrameBuffer;
+use super::{FRAME_BUFFER_BYTES, FrameBuffer};
 use crate::test_harness::RecordingSink;
 
 /// Multiple writes and intermediate flushes stay off the terminal until the
@@ -29,4 +29,24 @@ fn test_frame_buffer_commits_once() {
         "one write carries the whole frame"
     );
     assert_eq!(sink.flushes(), 1, "one flush releases the frame");
+}
+
+/// A committed frame clears its bytes without releasing the staged capacity,
+/// so the next frame reuses the same allocation.
+#[test]
+fn test_frame_buffer_keeps_capacity() {
+    let sink = RecordingSink::default();
+    let buffer = FrameBuffer::new(sink);
+    let mut writer = buffer.clone();
+    writer.write_all(b"frame").expect("the frame stages");
+    buffer.commit().expect("the frame commits");
+    let state = buffer.state.borrow();
+    assert!(
+        state.pending.is_empty(),
+        "the committed bytes clear from the buffer"
+    );
+    assert!(
+        state.pending.capacity() >= FRAME_BUFFER_BYTES,
+        "the committed buffer keeps its preallocated capacity"
+    );
 }

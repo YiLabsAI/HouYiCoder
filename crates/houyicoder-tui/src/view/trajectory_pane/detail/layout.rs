@@ -426,18 +426,22 @@ fn name_cell(ev: &TrajectoryRecord) -> String {
     }
 }
 
-/// The measured split of a model call, in the full and compact forms the
-/// summary column may use. A part the log did not record stays absent.
-fn timing_cells(ev: &TrajectoryRecord) -> (String, String) {
+/// The measured split of a model call, in the full, compact, and minimal
+/// forms the summary column may use. A part the log did not record stays
+/// absent, and the minimal form carries only the time to first token.
+fn timing_cells(ev: &TrajectoryRecord) -> (String, String, String) {
     if ev.kind != TrajectoryRecordKind::Model {
-        return (String::new(), String::new());
+        return (String::new(), String::new(), String::new());
     }
     let mut parts = Vec::new();
     let mut compact = Vec::new();
+    let mut minimal = String::new();
     if let Some(t) = ev.timing.as_ref() {
         if let Some(ttft) = t.ttft_ms {
-            parts.push(format!("TTFT {}", format_span_ms(ttft)));
-            compact.push(format!("TTFT {}", format_span_ms(ttft)));
+            let wait = format!("TTFT {}", format_span_ms(ttft));
+            parts.push(wait.clone());
+            compact.push(wait.clone());
+            minimal = wait;
         }
         if let (Some(decode_ms), Some(out)) =
             (t.decode_ms, ev.usage.as_ref().and_then(|u| u.output))
@@ -460,7 +464,7 @@ fn timing_cells(ev: &TrajectoryRecord) -> (String, String) {
     if let Some(tokens) = token_split(ev) {
         parts.push(tokens);
     }
-    (parts.join(" · "), compact.join(" · "))
+    (parts.join(" · "), compact.join(" · "), minimal)
 }
 
 /// The input and output token counts of a model call, when both were reported.
@@ -502,7 +506,7 @@ fn status_tag(outcome: RecordOutcome) -> String {
 /// width never exceeds summary_w.
 fn row_summary_spans(ev: &TrajectoryRecord, name: &str, summary_w: usize) -> Vec<Span<'static>> {
     let color = summary_color(ev.outcome);
-    let (full, compact) = timing_cells(ev);
+    let (full, compact, minimal) = timing_cells(ev);
     let switch = ev
         .model_switch_from
         .as_ref()
@@ -525,8 +529,8 @@ fn row_summary_spans(ev: &TrajectoryRecord, name: &str, summary_w: usize) -> Vec
     // When the row carries a reply, the telemetry prefix takes at most
     // forty-five percent of the summary column and leaves at least fifty-five
     // percent for the body when the context tags leave room. Full metrics drop
-    // to time-to-first-token and rate first; when even that does not fit the
-    // telemetry clears, so the body stays readable.
+    // to time-to-first-token and rate, then to the wait alone; when even the
+    // wait does not fit the telemetry clears, so the body stays readable.
     let timing_budget = if ev.summary.is_empty() {
         available
     } else {
@@ -538,6 +542,8 @@ fn row_summary_spans(ev: &TrajectoryRecord, name: &str, summary_w: usize) -> Vec
         full
     } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= timing_budget {
         compact
+    } else if !minimal.is_empty() && UnicodeWidthStr::width(minimal.as_str()) <= timing_budget {
+        minimal
     } else {
         String::new()
     };

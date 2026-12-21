@@ -226,11 +226,11 @@ fn test_per_model_hides_share() {
     );
 }
 
-/// A model that reported its cache-read count and reused nothing states the
-/// miss, the same way the session's own row does: a reported zero is a
-/// measurement, an unreported one is unknown.
+/// A model that reused nothing keeps its cache segment off the row, whether
+/// the zero was reported or not: a zero cache matches the other zero-valued
+/// fields that stay silent.
 #[test]
-fn test_per_model_states_miss() {
+fn test_per_model_hides_zero() {
     let mut app = working_app();
     let mut snap = app.snapshot_or_stub();
     snap.cumulative_usage.input_tokens = 1;
@@ -255,8 +255,15 @@ fn test_per_model_states_miss() {
         .lines()
         .find(|l| l.contains("glm-5.2"))
         .expect("the model row");
-    assert!(row.contains("0 cached"), "the miss is stated: {row}");
-    assert!(row.contains("(0.0%)"), "with the share it measures: {row}");
+    assert!(
+        !row.contains("cached"),
+        "a zero cache adds no segment: {row}"
+    );
+    assert!(!row.contains('%'), "and no share: {row}");
+    assert!(
+        row.contains("300k input"),
+        "the token counts it did report stand: {row}"
+    );
 }
 
 /// A model id wider than the label column still keeps a separating space,
@@ -348,9 +355,9 @@ fn test_usage_tab_latency_rows() {
         s.contains("1.8s avg · 4.8s p95 · 8.2s p99"),
         "percentiles: {s}"
     );
-    assert!(s.contains("(612 samples)"), "the sample count: {s}");
+    assert!(!s.contains("samples"), "the sample count stays off: {s}");
     assert!(s.contains("Decode speed:"), "decode row: {s}");
-    assert!(s.contains("31.4 tok/s (590 samples)"), "the rate: {s}");
+    assert!(s.contains("31.4 tok/s"), "the rate: {s}");
     // The existing rows keep their names and order above the new ones.
     assert!(s.contains("Input tokens:"), "existing rows intact: {s}");
     assert!(
@@ -503,6 +510,46 @@ fn test_usage_tab_recap_spend() {
     );
 }
 
+/// A recap account with no cache reuse names its counts without a zero cache
+/// share.
+#[test]
+fn test_recap_hides_zero_cache() {
+    let mut app = working_app();
+    app.sessions.persistence.trajectory_log = Some(Arc::new(Fixed(Arc::new(TrajectoryView {
+        session_id: "s".into(),
+        model: "m".into(),
+        total_turns: 1,
+        tokens_in: Some(4_100),
+        tokens_out: Some(300),
+        cache_read: Some(0),
+        failures: 0,
+        duration_ms: Some(1_000),
+        timing: SessionTiming::default(),
+        hidden_turns: 0,
+        recap_usage: Some(RecapSpend {
+            calls: 1,
+            unmeasured: 0,
+            input: 4_100,
+            output: 300,
+            cache_read: 0,
+            duration_ms: Some(800),
+            provenance: UsageProvenance {
+                input_reported: true,
+                cache_read_reported: true,
+                cache_write_reported: false,
+            },
+        }),
+        rows: Vec::new(),
+        ..TrajectoryView::default()
+    }))));
+    let s = render_usage(&app);
+    assert!(
+        s.contains("1 call · 4.1k input · 300 output · 800ms"),
+        "the figures the recap reported stay visible: {s}"
+    );
+    assert!(!s.contains("0% cached"), "a zero cache stays quiet: {s}");
+}
+
 /// A recap whose endpoint reported nothing reads as unmeasured, not as a
 /// free request. The count of unmeasured calls and the all-reported identity
 /// are the shape production emits, so the row must not print the zeroes the
@@ -605,11 +652,11 @@ fn test_usage_cache_share() {
     );
 }
 
-/// The cached row appears with what the session's calls reported: an
-/// unreported zero is unknown and stays off the tab, while a zero the
-/// endpoints did report is a measured miss the row states.
+/// The cached row appears only with a positive cache-read count. An
+/// unreported zero and a reported zero both stay off the tab, like the other
+/// zero-valued rows.
 #[test]
-fn test_cached_row_follows_report() {
+fn test_cached_row_hides_zero() {
     let mut app = working_app();
     let mut snap = app
         .sessions
@@ -639,12 +686,12 @@ fn test_cached_row_follows_report() {
     app.sessions.current.capabilities.status.status_cache = Some(snap);
     let s = render_usage(&app);
     assert!(
-        s.contains("Cached input"),
-        "a reported zero is a miss the row states: {s}"
+        !s.contains("Cached input"),
+        "a reported zero stays off the tab: {s}"
     );
     assert!(
-        s.contains("(0.0% of input)"),
-        "with the share it measures: {s}"
+        !s.contains("0.0% of input"),
+        "and no zero share is stated: {s}"
     );
 }
 

@@ -8,7 +8,6 @@
 
 use std::cell::RefCell;
 use std::io::{self, Write};
-use std::mem::take;
 use std::rc::Rc;
 
 /// Bytes buffered for one frame before the write reaches the terminal.
@@ -68,15 +67,18 @@ impl<W: Write> FrameBuffer<W> {
         self.state.borrow_mut().pending.extend_from_slice(bytes);
     }
 
-    /// Send the staged frame with one write and one flush, then clear it.
+    /// Send the staged frame with one write and one flush, then clear it while
+    /// keeping its allocated capacity for the next frame.
     pub(crate) fn commit(&self) -> io::Result<()> {
         let mut state = self.state.borrow_mut();
-        if state.pending.is_empty() {
-            return state.writer.flush();
+        let FrameState { writer, pending } = &mut *state;
+        if pending.is_empty() {
+            return writer.flush();
         }
-        let pending = take(&mut state.pending);
-        state.writer.write_all(&pending)?;
-        state.writer.flush()
+        writer.write_all(pending)?;
+        writer.flush()?;
+        pending.clear();
+        Ok(())
     }
 }
 

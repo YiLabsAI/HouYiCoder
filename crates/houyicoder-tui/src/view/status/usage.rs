@@ -1,10 +1,10 @@
 //! The Usage sub-tab: cumulative token and cache totals, the session's
 //! latency summary, delegated work, and the per-model breakdown.
 //!
-//! A cache-read count is stated when the endpoints reported the field or when
-//! it is above zero, and a share only over an account they fully reported: a
-//! count is a floor on what was reused, while a quotient over a partial
-//! account can read higher than the truth.
+//! A cache-read count is stated only when it is above zero, and a share only
+//! over an account the endpoints fully reported: a count is a floor on what
+//! was reused, while a quotient over a partial account can read higher than
+//! the truth.
 
 use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::llm::UsageProvenance;
@@ -45,19 +45,15 @@ fn render_usage_latency(
         s.push_str(&f(
             "TTFT",
             &format!(
-                "{} avg · {} p95 · {} p99 ({} samples)",
+                "{} avg · {} p95 · {} p99",
                 span_label(avg),
                 span_label(p95),
-                span_label(p99),
-                timing.ttft_samples
+                span_label(p99)
             ),
         ));
     }
     if let Some(tps) = timing.decode_tok_per_sec {
-        s.push_str(&f(
-            "Decode speed",
-            &format!("{tps:.1} tok/s ({} samples)", timing.decode_samples),
-        ));
+        s.push_str(&f("Decode speed", &format!("{tps:.1} tok/s")));
     }
 }
 
@@ -126,18 +122,12 @@ fn spend_parts(
     if output > 0 {
         parts.push(format!("{} output", format_tokens(output)));
     }
-    match (
-        provenance.cache_hit_display_pct(cache_read, input),
-        cache_read,
-    ) {
-        (Some(pct), cache_read) if cache_read > 0 => {
-            parts.push(format!("{} ({pct:.1}% cached)", format_tokens(cache_read)))
+    if cache_read > 0 {
+        let count = format_tokens(cache_read);
+        match provenance.cache_hit_display_pct(cache_read, input) {
+            Some(pct) => parts.push(format!("{count} ({pct:.1}% cached)")),
+            None => parts.push(format!("{count} cached")),
         }
-        (Some(_), _) => parts.push("0% cached".to_string()),
-        (None, cache_read) if cache_read > 0 => {
-            parts.push(format!("{} cached", format_tokens(cache_read)));
-        }
-        _ => {}
     }
     parts
 }
@@ -270,7 +260,7 @@ pub(super) fn render_usage(app: &App) -> String {
     };
     s.push_str(&f("Output tokens", &output_value));
     let cache_read = u.cache_read_input_tokens as u64;
-    if u.input_tokens > 0 && count_visible(cache_read, u.provenance.cache_read_reported) {
+    if u.input_tokens > 0 && cache_read > 0 {
         let cache_value = match u
             .provenance
             .cache_hit_display_pct(cache_read, u.input_tokens as u64)
@@ -321,14 +311,14 @@ pub(super) fn render_usage(app: &App) -> String {
             if m.reasoning_tokens > 0 {
                 row.push_str(&format!(" ({} thinking)", ft(m.reasoning_tokens)));
             }
-            let cache_pct = match m
-                .provenance
-                .cache_hit_display_pct(m.cache_read_tokens, m.input_tokens)
-            {
-                Some(pct) => format!(" ({pct:.1}%)"),
-                None => String::new(),
-            };
-            if count_visible(m.cache_read_tokens, m.provenance.cache_read_reported) {
+            if m.cache_read_tokens > 0 {
+                let cache_pct = match m
+                    .provenance
+                    .cache_hit_display_pct(m.cache_read_tokens, m.input_tokens)
+                {
+                    Some(pct) => format!(" ({pct:.1}%)"),
+                    None => String::new(),
+                };
                 row.push_str(&format!(" · {} cached{cache_pct}", ft(m.cache_read_tokens)));
             }
             if m.cache_write_tokens > 0 {

@@ -163,6 +163,47 @@ fn test_timeline_fits_narrow() {
     }
 }
 
+/// A medium-width row keeps a short wait beside the reply when the full
+/// telemetry cannot share the summary column.
+#[test]
+fn test_timeline_keeps_minimal_ttft() {
+    let mut record = record_of(TrajectoryRecordKind::Model, None);
+    record.name = Some("deepseek-v4-pro-0813".into());
+    record.ordinal = 1;
+    record.summary = "first reply".into();
+    record.duration_ms = 900;
+    record.timing = Some(EventTiming {
+        total_ms: 900,
+        ttft_ms: Some(210),
+        decode_ms: Some(600),
+        reasoning_ms: None,
+        response_ms: None,
+    });
+    record.usage = Some(EventUsage {
+        output: Some(600),
+        ..EventUsage::default()
+    });
+    let mut turn = turn(1, "ask");
+    turn.duration_ms = 1_000;
+    let detail = detail_of(record);
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 130, 20), &app);
+    let text = lines_text(from_ref(&body[0]));
+    assert!(
+        text.contains("TTFT 210ms"),
+        "the wait stays at 130 columns: {text:?}"
+    );
+    assert!(
+        text.contains("first reply"),
+        "the reply stays beside it: {text:?}"
+    );
+    assert!(
+        !text.contains("tok/s"),
+        "only the wait fits the budget: {text:?}"
+    );
+}
+
 /// A terminal too narrow for a time axis gets the row without one: the kind,
 /// the name, the duration, and the summary are what a row is read for, and none
 /// of them may be cut off the end.
@@ -1351,7 +1392,8 @@ fn test_large_turn_renders_bounded() {
 }
 
 /// A model reply keeps its own columns: telemetry gives up the full split
-/// first, and clears when even the compact split would crowd the body.
+/// first, then the rate, and clears only when even the wait would crowd the
+/// body.
 #[test]
 fn test_timing_survives_narrow() {
     let mut record = record_of(TrajectoryRecordKind::Model, Some("deepseek-v4.1-flash"));
@@ -1391,8 +1433,12 @@ fn test_timing_survives_narrow() {
         "the body stays visible: {narrow:?}"
     );
     assert!(
-        !narrow.contains("TTFT"),
-        "telemetry clears when the compact split cannot fit: {narrow:?}"
+        narrow.contains("TTFT 210ms"),
+        "the minimal wait stays when the compact split cannot fit: {narrow:?}"
+    );
+    assert!(
+        !narrow.contains("tok/s"),
+        "the rate yields before the wait: {narrow:?}"
     );
     let medium = row_at(160);
     assert!(
@@ -1511,8 +1557,8 @@ fn test_model_summary_width() {
         .find(|span| span.content.contains("a long model reply"))
         .expect("the model reply keeps its columns beside the failed tag");
     assert!(
-        !tight_text.contains("TTFT"),
-        "telemetry clears before crowding the failed reply: {tight_text:?}"
+        tight_text.contains("TTFT 210ms") && !tight_text.contains("tok/s"),
+        "the wait stays while the compact split clears beside the failed reply: {tight_text:?}"
     );
     assert!(
         UnicodeWidthStr::width(tight_reply.content.as_ref()) >= tight_summary_w * 55 / 100,
