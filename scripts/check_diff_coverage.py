@@ -55,7 +55,7 @@ BASE = os.environ.get("COV_BASE", "HEAD")
 # leave this gate charging coverage for test code.
 IGNORE = os.environ.get(
     "COV_IGNORE",
-    "houyicoder-cli:houyicoder-graph:houyicoder-wasm:frame_timing.rs",
+    "houyicoder-cli:frame_timing.rs",
 ).split(":")
 ROOT = Path(__file__).resolve().parent.parent
 

@@ -138,8 +138,8 @@ change discovered only by dogfooding is a missing regression test.
 ## Repository Layout
 
 - crates/ — the workspace: houyicoder-{api, async, cli, client, config,
-  context, core, graph, loader, memory, permission, protocol, provider,
-  resilience, sandbox, service, session, tui, wasm}.
+  context, core, import, memory, permission, platform, protocol, provider,
+  resilience, sandbox, service, session, skill, tui}.
 - scripts/ — the gate: check_code.sh (full), quick_check.sh (fmt + clippy),
   plus the per-rule checkers each gate step runs.
 - .github/ — CI.

@@ -1404,10 +1404,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "houyicoder-graph"
-version = "0.1.0"
-
-[[package]]
 name = "houyicoder-import"
 version = "0.1.0"
 dependencies = [
@@ -1621,10 +1617,6 @@ dependencies = [
  "unicode-width",
  "vt100",
 ]
-
-[[package]]
-name = "houyicoder-wasm"
-version = "0.1.0"
 
 [[package]]
 name = "http"

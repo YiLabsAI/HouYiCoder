@@ -60,8 +60,6 @@ WHITELIST: dict[str, set[str]] = {
         "houyicoder-context",
         "houyicoder-async",
     },
-    "houyicoder-graph": {"houyicoder-api", "houyicoder-protocol", "houyicoder-async"},
-    "houyicoder-wasm": {"houyicoder-api", "houyicoder-protocol", "houyicoder-async"},
     "houyicoder-permission": {"houyicoder-api", "houyicoder-protocol", "houyicoder-async"},
     "houyicoder-skill": set(),  # S0: pure data processing (serde + serde_yaml + dunce + tracing + thiserror)
     "houyicoder-sandbox": {
@@ -99,8 +97,6 @@ WHITELIST: dict[str, set[str]] = {
         "houyicoder-config",
         "houyicoder-session",
         "houyicoder-memory",
-        "houyicoder-graph",
-        "houyicoder-wasm",
         "houyicoder-permission",
         "houyicoder-sandbox",
         "houyicoder-provider",
