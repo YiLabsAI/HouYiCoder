@@ -36,6 +36,10 @@ pub(crate) mod render;
 mod sandbox;
 mod worktree;
 
+/// The root changelog, embedded at compile time so /changelog renders the
+/// exact file shipped with the binary.
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
 impl App {
     /// Execute a slash command. Each command produces visible output (a pane
     /// switch or a real multi-line system entry), not a one-line placeholder.
@@ -62,7 +66,7 @@ impl App {
             // Bare /rewind opens the recorded writes and leaves the session
             // where it is.
             SlashCommand::Rewind => self.open_sandbox_pane(SandboxTab::Checkpoints),
-            SlashCommand::ReleaseNotes => self.system_line(composition::release_notes()),
+            SlashCommand::Changelog => self.system_line(CHANGELOG.to_string()),
             SlashCommand::Help => self.system_line(composition::help_text()),
             SlashCommand::Worktree => {
                 self.ui.navigation.pane = Pane::Worktree;

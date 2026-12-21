@@ -240,7 +240,7 @@ fn test_transcript_diff_wraps() {
     );
 }
 
-// Memory pane and release notes must not render the retired wording in any
+// Memory pane and changelog must not render the old wording in any
 // user-facing text.
 #[test]
 fn test_no_diff_section_rendered() {
@@ -253,12 +253,12 @@ fn test_no_diff_section_rendered() {
         "memory pane must not say diff section: {mem}"
     );
 
-    app.run_command(SlashCommand::ReleaseNotes);
-    let notes = render_text(&app, 100, 28);
-    println!("--- release notes ---\n{notes}\n--- end ---");
+    app.run_command(SlashCommand::Changelog);
+    let notes = render_text(&app, 100, 60);
+    println!("--- changelog ---\n{notes}\n--- end ---");
     assert!(
         !notes.contains("diff section"),
-        "release notes must not say diff section: {notes}"
+        "changelog must not say diff section: {notes}"
     );
 }
 

@@ -357,10 +357,14 @@ fn test_compact_honest_and_preserves() {
 #[test]
 fn test_help_text_visible() {
     let mut app = working();
-    app.run_command(SlashCommand::ReleaseNotes);
-    let r = render(&app);
-    println!("--- /release-notes ---\n{r}\n--- end ---");
-    assert!(r.contains("what's new"), "release notes missing");
+    app.run_command(SlashCommand::Changelog);
+    let r = render_text(&app, 100, 60);
+    println!("--- /changelog ---\n{r}\n--- end ---");
+    assert!(r.contains("0.1.0"), "changelog version missing: {r}");
+    assert!(
+        r.contains("Provider configuration"),
+        "changelog body missing: {r}"
+    );
     app.run_command(SlashCommand::Help);
     let h = render(&app);
     println!("--- /help ---\n{h}\n--- end ---");

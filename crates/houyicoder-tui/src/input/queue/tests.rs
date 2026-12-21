@@ -32,7 +32,7 @@ fn test_ui_commands_not_deferred() {
         "agents",
         "memory",
         "help",
-        "release-notes",
+        "changelog",
         "worktrees",
         "export",
         "permissions",

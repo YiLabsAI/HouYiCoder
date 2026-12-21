@@ -8,10 +8,6 @@ use houyicoder_protocol::frontend::context::stub_breakdown;
 
 use crate::records::{ContextDrillDown, ContextView};
 
-pub fn release_notes() -> String {
-    "what's new\n  - inline slash palette\n  - /rewind opens the recorded checkpoints\n  - /resume loads an archived session".into()
-}
-
 pub fn help_text() -> String {
     let mut s = String::from("commands (press / to open the palette):\n");
     for cmd in SlashCommand::ALL {

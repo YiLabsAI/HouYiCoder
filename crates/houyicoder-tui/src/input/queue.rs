@@ -59,7 +59,7 @@ impl InputItem {
 /// fights the in-flight run's writes and must be deferred to idle. Only
 /// resume and clear defer. Everything else (status, model, search, tips,
 /// hooks, debug, trajectory, context, sandbox, cost, agents, memory, help,
-/// release-notes, worktrees, export, permissions, exit) executes immediately
+/// changelog, worktrees, export, permissions, exit) executes immediately
 /// even mid-run because it is UI-local or read-only on the session. exit must
 /// stay immediate so a user can escape a long run. export is read-only on the
 /// session.

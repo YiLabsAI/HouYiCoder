@@ -14,7 +14,7 @@ pub mod suggestions;
 mod switch;
 mod worktree;
 pub use app_default::app;
-pub use placeholder::{context_view, help_text, release_notes};
+pub use placeholder::{context_view, help_text};
 pub use suggestions::suggestions_for;
 pub use worktree::{WorktreeEntry, parse_worktrees};
 

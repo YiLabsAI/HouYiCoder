@@ -27,7 +27,7 @@ const MAX_VISIBLE: usize = 8;
 const MAX_WIDTH: u16 = 60;
 
 /// Name column width (commands are padded to this so help aligns). The slash
-/// name plus padding; the longest name (/release-notes = 14) fits.
+/// name plus padding. The longest name (/permissions = 12) fits.
 const NAME_COL: usize = 16;
 
 /// Render the palette as a bottom-anchored popover in the given area. The

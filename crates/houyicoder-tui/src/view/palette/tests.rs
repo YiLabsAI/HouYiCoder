@@ -8,7 +8,10 @@ fn test_pad_name_aligns() {
     // short names pad to NAME_COL so help columns align
     assert_eq!(pad_name("/a"), format!("/a{}", " ".repeat(NAME_COL - 2)));
     // names still under NAME_COL also pad to NAME_COL
-    assert_eq!(pad_name("/release-notes"), format!("/release-notes  "));
+    assert_eq!(
+        pad_name("/changelog"),
+        format!("/changelog{}", " ".repeat(NAME_COL - 10))
+    );
 }
 
 #[test]

@@ -40,7 +40,7 @@ pub enum SlashCommand {
     /// data source). TUI-local — no server round-trip. Argless writes to a
     /// default filename in the cwd; an explicit path overrides it.
     Export,
-    ReleaseNotes,
+    Changelog,
     Help,
     Worktree,
     Compact,
@@ -84,7 +84,7 @@ const COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
         variant: SlashCommand::Login,
         name: "/login",
-        help: "sign in (SSO / API key / local mode)",
+        help: "Sign in (SSO / API key / local mode)",
     },
     CommandDescriptor {
         variant: SlashCommand::Clear,
@@ -94,7 +94,7 @@ const COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
         variant: SlashCommand::Rewind,
         name: "/rewind",
-        help: "open the checkpoints a session can restore",
+        help: "Open the checkpoints a session can restore",
     },
     CommandDescriptor {
         variant: SlashCommand::Resume,
@@ -104,7 +104,7 @@ const COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
         variant: SlashCommand::Exit,
         name: "/exit",
-        help: "exit hicoder",
+        help: "Exit the CLI",
     },
     CommandDescriptor {
         variant: SlashCommand::Agents,
@@ -167,9 +167,9 @@ const COMMANDS: &[CommandDescriptor] = &[
         help: "Export the session transcript and trajectory to a file",
     },
     CommandDescriptor {
-        variant: SlashCommand::ReleaseNotes,
-        name: "/release-notes",
-        help: "view what's new",
+        variant: SlashCommand::Changelog,
+        name: "/changelog",
+        help: "View version changelog",
     },
     CommandDescriptor {
         variant: SlashCommand::Help,
@@ -209,7 +209,7 @@ const COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
         variant: SlashCommand::Debug,
         name: "/debug",
-        help: "toggle runtime debug logging [/path | off]",
+        help: "Toggle runtime debug logging [/path | off]",
     },
 ];
 

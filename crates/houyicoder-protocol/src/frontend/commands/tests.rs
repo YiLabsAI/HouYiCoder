@@ -50,8 +50,47 @@ fn test_debug_is_registered() {
     assert!(!SlashCommand::Debug.help().is_empty());
 }
 
+/// /changelog replaces /release-notes without keeping an alias, so the old
+/// placeholder name leaves the palette and parser.
+#[test]
+fn test_release_notes_removed() {
+    assert_eq!(SlashCommand::parse("/release-notes"), None);
+    assert!(
+        SlashCommand::ALL
+            .iter()
+            .all(|v| v.name() != "/release-notes"),
+        "release-notes must not be registered"
+    );
+    assert_eq!(
+        SlashCommand::parse("/changelog"),
+        Some(SlashCommand::Changelog)
+    );
+}
+
+/// Every command help reads as a capitalized imperative phrase and carries no
+/// hard-coded product name.
+#[test]
+fn test_command_help_capitalized() {
+    for cmd in SlashCommand::ALL {
+        let first = cmd.help().chars().next().expect("help is non-empty");
+        assert!(
+            first.is_uppercase(),
+            "{} help starts lowercase: {}",
+            cmd.name(),
+            cmd.help()
+        );
+        let lower = cmd.help().to_lowercase();
+        assert!(
+            !lower.contains("hicoder") && !lower.contains("houyicoder"),
+            "{} help carries a product name: {}",
+            cmd.name(),
+            cmd.help()
+        );
+    }
+}
+
 /// Arg-capable commands advertise a non-empty hint (so the palette can show it
-/// after a space); arg-incapable ones do not. Every takes_arg command must
+/// after a space). Arg-incapable ones do not. Every takes_arg command must
 /// have a hint, but a hint does not imply takes_arg (/resume /export /debug
 /// take an optional arg but run argless on select).
 #[test]
