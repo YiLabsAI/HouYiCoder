@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::agent::MemoryRuntime;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_context::EventId;
@@ -19,6 +18,7 @@ use houyicoder_protocol::frontend::context::ContextFileEntry;
 use houyicoder_protocol::llm::CompletionRequest;
 use houyicoder_protocol::llm::{CompletionResponse, ModelCapabilities, OutputItem, ProviderError};
 use houyicoder_protocol::llm::{LlmEvent, Usage};
+use houyicoder_provider::FakeProvider;
 use houyicoder_resilience::Retry;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;

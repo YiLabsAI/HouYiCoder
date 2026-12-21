@@ -19,7 +19,6 @@ use crate::agent::context::retention::{RetentionContext, RetentionPolicy};
 use crate::agent::model_window::resolve_capabilities;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::turn::outcome_counts::ToolOutcomeCounts;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::skill::SkillDescriptor;
 use houyicoder_api::skill::SkillError;
@@ -30,6 +29,7 @@ use houyicoder_context::{
 };
 use houyicoder_protocol::llm::EffortLevel;
 use houyicoder_protocol::llm::ModelCapabilities;
+use houyicoder_provider::FakeProvider;
 use std::collections::HashSet;
 use std::path::Path;
 use std::thread;

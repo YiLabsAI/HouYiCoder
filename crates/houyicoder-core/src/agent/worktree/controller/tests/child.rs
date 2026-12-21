@@ -26,7 +26,7 @@ use crate::agent::worktree::record::{WorktreeLease, worktree_leased};
 use crate::agent::worktree::session::{
     WorktreeError, get_or_create_worktree, run_git, worktree_branch_name, worktree_path_for,
 };
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 use super::super::ChildCleanup;
 use super::super::ExitAction;

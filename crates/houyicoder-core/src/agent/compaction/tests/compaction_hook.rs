@@ -22,11 +22,11 @@ use crate::agent::manifest::{
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::status::OccupancyState;
 use crate::agent::tool::ToolRegistry;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::Disposition;
 use houyicoder_context::HookEventKind;
 use houyicoder_protocol::frontend::status::OccupancySource;
 use houyicoder_protocol::llm::Usage;
+use houyicoder_provider::FakeProvider;
 use std::any::Any;
 
 /// CompactTrigger::as_str maps each variant to the wire/JSON string for

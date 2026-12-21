@@ -9,7 +9,6 @@ use std::sync::Mutex;
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{ModelCatalogResolver, Runner};
-use crate::provider::test_support::FakeProvider;
 use futures::stream::empty;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_async::{PFut, PStream};
@@ -18,6 +17,7 @@ use houyicoder_protocol::frontend::model::ContextWindowSource;
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, ProviderError,
 };
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

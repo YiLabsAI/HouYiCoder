@@ -15,7 +15,7 @@ use super::*;
 use crate::agent::compaction::LlmSummarizer;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{Runner, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 fn anthropic() -> ProviderCost {
     AnthropicCostModel.cost()

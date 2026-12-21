@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::agent::{RunOutcome, Runner, RunnerConfig, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_context::{SessionEvent, SessionId};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::Usage;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem};
+use houyicoder_provider::FakeProvider;
 use houyicoder_resilience::Retry;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;

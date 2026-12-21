@@ -3,13 +3,13 @@
 //! pays for. Anything else the model says, and any turn someone wrote to, is
 //! kept exactly as before.
 use super::*;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_context::NotificationTopic;
 use houyicoder_context::SessionEvent;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::frontend::{PendingInputId, QueuedInput};
 use houyicoder_protocol::llm::OutputItem;
+use houyicoder_provider::FakeProvider;
 use std::sync::Arc;
 
 fn runner_replying(text: &str) -> Arc<Runner> {

@@ -1,6 +1,5 @@
 use crate::agent::runner_config::DEFAULT_SNAPSHOT_TTL_SECS;
 use crate::agent::*;
-use crate::provider::test_support::FakeProvider;
 use crate::snapshot::SnapshotStore;
 use crate::snapshot::UndoStack;
 use futures::Stream;
@@ -19,6 +18,7 @@ use houyicoder_protocol::llm::LlmEvent;
 use houyicoder_protocol::llm::ModelCapabilities;
 use houyicoder_protocol::llm::Usage;
 use houyicoder_protocol::llm::{CompletionRequest, CompletionResponse, OutputItem, ProviderError};
+use houyicoder_provider::FakeProvider;
 use houyicoder_resilience::Retry;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;

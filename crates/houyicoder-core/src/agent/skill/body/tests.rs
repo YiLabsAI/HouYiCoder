@@ -31,11 +31,11 @@ fn test_truncate_under_budget() {
 }
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::skill::{ProjectIdentity, SkillFamily, SkillProvenance, SkillSource};
 use houyicoder_context::SessionLogEntry;
 use houyicoder_context::{CheckpointId, CheckpointManifest, Disposition, EventId, TurnGroup};
+use houyicoder_provider::FakeProvider;
 use std::path::Path;
 use std::sync::Arc;
 

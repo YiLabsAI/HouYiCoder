@@ -13,7 +13,6 @@ use super::{approvals_of, guarded_runner, runner_with};
 use crate::agent::memory::MemoryGates;
 use crate::agent::memory::MemoryRuntime;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::session::SessionLog;
 use houyicoder_api::skill::{SkillDescriptor, SkillError, SkillRegistry};
@@ -25,6 +24,7 @@ use houyicoder_context::{
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem};
+use houyicoder_provider::FakeProvider;
 use houyicoder_resilience::Retry;
 use houyicoder_session::SessionStore;
 use std::time::Duration;

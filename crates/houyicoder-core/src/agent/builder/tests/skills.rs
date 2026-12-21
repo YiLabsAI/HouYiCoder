@@ -4,11 +4,11 @@
 use super::super::*;
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::skill::{
     SkillDescriptor, SkillError, SkillRegistry, SkillSnapshot, SkillUsage,
 };
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
 

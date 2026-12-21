@@ -20,11 +20,11 @@ use crate::agent::hook::registry::HookRegistry;
 use crate::agent::hook::{Hook, HookContext, HookError, HookEvent, HookSource, HookVerdict};
 use crate::agent::tests::runner_with;
 use crate::agent::{RunOutcome, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::{MemoryProvider, MemoryWriteOutcome};
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_context::EventId;
 use houyicoder_context::HookVerdictKind;
+use houyicoder_provider::FakeProvider;
 use std::sync::Mutex;
 
 /// A tool that records each execution to a shared counter. Does not require

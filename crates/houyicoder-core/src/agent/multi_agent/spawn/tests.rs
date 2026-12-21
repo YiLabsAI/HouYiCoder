@@ -33,7 +33,6 @@ use crate::agent::{
     Hook, HookContext, HookError, HookEvent, HookRegistry, HookSource, HookVerdict, StubTool,
     SummarizeError, Summarizer, SummaryOutcome, ToolRegistry,
 };
-use crate::provider::test_support::FakeProvider;
 use houyicoder_async::bus::MessageBus;
 use houyicoder_protocol::block_ref::block_addresses;
 use houyicoder_protocol::frontend::completion::CompletionStatus;
@@ -42,6 +41,7 @@ use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, InputItem, LlmEvent, ModelCapabilities, OutputItem,
     ProviderError, Usage, UsageProvenance,
 };
+use houyicoder_provider::FakeProvider;
 
 fn req_at_depth(
     parent_sid: SessionId,

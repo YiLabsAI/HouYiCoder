@@ -6,8 +6,8 @@ use crate::agent::RunError;
 use crate::agent::Runner;
 use crate::agent::ToolRegistry;
 use crate::agent::tests::runner_with;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::SessionId;
+use houyicoder_provider::FakeProvider;
 
 fn bare_runner() -> Runner {
     runner_with(Arc::new(FakeProvider::text("unused")), ToolRegistry::new())

@@ -3,10 +3,10 @@
 #![cfg(test)]
 
 use crate::agent::{ModelCatalogResolver, Runner, RunnerConfig, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::agent_event::{AgentEventHandlers, UserNoticeEvent};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::EffortLevel;
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Builder;

@@ -4,7 +4,6 @@ use super::super::*;
 use crate::agent::MemoryRuntime;
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::memory::MemoryProvider;
 use houyicoder_context::{
     CheckpointId, CheckpointManifest, Disposition, EventId, MemoryScope, SessionEvent, SessionId,
@@ -13,6 +12,7 @@ use houyicoder_context::{
 use houyicoder_context::{MemoryEntry, MemoryType};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_memory::MarkdownMemoryProvider;
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::fs::create_dir_all;

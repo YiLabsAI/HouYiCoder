@@ -19,7 +19,7 @@ use houyicoder_protocol::llm::{
 
 use super::runner_with;
 use crate::agent::ToolRegistry;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// A provider that writes one tool call the way the wire does: the arguments
 /// arrive as fragments, then the call itself.

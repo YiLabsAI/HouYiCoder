@@ -75,9 +75,9 @@ use crate::agent::SkillHookRegistrar;
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{HookEvent, HookPayload, HookRegistry, ToolResult};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::SandboxError;
 use houyicoder_context::SessionEvent;
+use houyicoder_provider::FakeProvider;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A stub registry: "commit" is user-invocable + echoes args, "secret"

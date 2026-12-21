@@ -2,7 +2,6 @@
 //! (the runner picks it up after the current tool returns). Uses the parent
 //! tests module's fixtures via the glob import.
 use super::*;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_async::PFut;
@@ -16,6 +15,7 @@ use houyicoder_protocol::llm::InputItem;
 use houyicoder_protocol::llm::LlmEvent;
 use houyicoder_protocol::llm::ModelCapabilities;
 use houyicoder_protocol::llm::OutputItem;
+use houyicoder_provider::FakeProvider;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;

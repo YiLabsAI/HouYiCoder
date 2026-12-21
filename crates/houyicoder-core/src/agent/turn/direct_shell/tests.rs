@@ -36,7 +36,7 @@ use crate::agent::hook::{
 };
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::tests::runner_with;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// Stands in for the sandbox shell: answers what it was asked to run and counts
 /// the times it ran.

@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::agent::{MemoryRuntime, RunOutcome};
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// A memory provider that records every add so the test can assert the
 /// forked agent wrote through the shared provider.

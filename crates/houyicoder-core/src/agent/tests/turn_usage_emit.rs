@@ -9,9 +9,9 @@
 use super::length::ScriptRawProvider;
 use super::*;
 use super::{GuardedTool, HangingProvider, runner_with};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::SessionEvent;
 use houyicoder_protocol::llm::{CompletionResponse, EffortLevel, LlmEvent, OutputItem, Usage};
+use houyicoder_provider::FakeProvider;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;

@@ -13,8 +13,8 @@ use super::super::ToolExecutionReporter;
 use crate::agent::ToolRegistry;
 use crate::agent::hook::{HookError, HookEvent, HookOutcome, HookVerdict};
 use crate::agent::tests::runner_with;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::{HookErrorKind, HookEventKind, HookVerdictKind};
+use houyicoder_provider::FakeProvider;
 
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "long by design, kept whole")]

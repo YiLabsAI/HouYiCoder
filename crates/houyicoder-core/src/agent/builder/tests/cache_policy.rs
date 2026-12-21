@@ -3,10 +3,10 @@
 use super::super::*;
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::cache_policy::{AutoCachePolicy, CachePolicy, NoCachePolicy};
 use houyicoder_api::cost_model::AnthropicCostModel;
 use houyicoder_memory::InMemoryBackend;
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
 

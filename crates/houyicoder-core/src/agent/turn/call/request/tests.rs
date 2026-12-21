@@ -13,7 +13,7 @@ use crate::agent::Runner;
 use crate::agent::ToolRegistry;
 use crate::agent::context::AssembledContext;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// The request bytes the model receives must not drift while measurement
 /// changes: instructions, messages, and tools serialize to the same values.

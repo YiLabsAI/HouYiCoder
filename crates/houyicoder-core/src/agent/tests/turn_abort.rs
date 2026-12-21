@@ -16,11 +16,11 @@ use tokio::sync::Notify;
 
 use super::{TailCancel, runner_with};
 use crate::agent::{RunError, RunOutcome, Runner, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
 use futures::StreamExt;
 use futures::stream::iter;
 use futures::stream::pending;
 use futures::stream::unfold;
+use houyicoder_provider::FakeProvider;
 use std::time::Duration;
 use tokio::time::timeout;
 

@@ -14,7 +14,6 @@ use crate::agent::memory::{MemoryGates, MemoryRuntime};
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::tool::ToolRegistry;
 use crate::agent::{RunOutcome, Runner, VerifyFailure, VerifyGate};
-use crate::provider::test_support::FakeProvider;
 use futures::StreamExt;
 use futures::stream::iter;
 use futures::stream::poll_fn;
@@ -29,6 +28,7 @@ use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, LlmEvent, ModelCapabilities, ProviderError, Usage,
 };
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::fs::create_dir_all;

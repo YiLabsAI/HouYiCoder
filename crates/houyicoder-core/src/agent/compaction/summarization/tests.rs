@@ -1,12 +1,12 @@
 //! Tests for this module.
 
 use super::*;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::provider::stream_from_response;
 use houyicoder_async::PStream;
 use houyicoder_context::{EventId, SessionId};
 use houyicoder_protocol::llm::{EffortLevel, ProviderError, Usage};
+use houyicoder_provider::FakeProvider;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

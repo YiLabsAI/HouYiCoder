@@ -3,11 +3,11 @@
 
 use super::runner_with;
 use super::*;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_context::SessionEvent;
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_provider::FakeProvider;
 use std::future::pending;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;

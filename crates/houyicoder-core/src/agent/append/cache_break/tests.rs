@@ -14,7 +14,7 @@ use crate::agent::append::new_event;
 use crate::agent::context::AssemblyInput;
 use crate::agent::context::cache_liveness::CACHE_TTL_MS;
 use crate::agent::runner_config::RunnerConfig;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 fn reported_usage(input_tokens: u32, cache_read_input_tokens: u32) -> Usage {
     Usage {

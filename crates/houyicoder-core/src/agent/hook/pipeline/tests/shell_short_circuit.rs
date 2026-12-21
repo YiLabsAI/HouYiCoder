@@ -21,7 +21,7 @@ use crate::agent::tests::runner_with;
 use crate::agent::turn::fallback::SKIPPED_AFTER_EDIT;
 use crate::agent::turn::resolve::ToolCallPlan;
 use crate::agent::{ApprovalDecision, RunOutcome, Runner};
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// What the file stub answers, and a counter of the runs.
 #[derive(Clone, Copy)]

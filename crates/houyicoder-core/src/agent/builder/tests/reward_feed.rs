@@ -8,7 +8,6 @@ use crate::agent::runner_config::RunnerConfig;
 use crate::agent::tests::run_completion::RefusesResults;
 use crate::agent::tests::{GuardedTool, approvals_of, guarded_runner, runner_with_cfg0};
 use crate::agent::{ApprovalDecision, RunOutcome};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::agent_event::{
     AgentEventHandlers, MemoryChange, MemoryChangeOrigin, MemoryChangedEvent, MemoryOperation,
 };
@@ -19,6 +18,7 @@ use houyicoder_context::SessionEvent;
 use houyicoder_context::{MemoryEntry, MemoryError, MemoryScope, SessionId};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::env::temp_dir;
 use std::path::PathBuf;

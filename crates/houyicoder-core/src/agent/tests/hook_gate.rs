@@ -17,7 +17,7 @@ use crate::agent::hook::{
     Hook, HookContext, HookError, HookEvent, HookRegistry, HookSource, HookVerdict,
 };
 use crate::agent::{ApprovalDecision, RunOutcome};
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// A project rule that refuses every call about to run, standing in for the
 /// deny hook of a real project.

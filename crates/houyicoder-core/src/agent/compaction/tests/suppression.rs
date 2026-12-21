@@ -9,11 +9,11 @@ use houyicoder_session::SessionStore;
 use super::super::{CompactionSuppression, SuppressionCause};
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{Runner, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_async::PFut;
 use houyicoder_context::SessionEvent;
 use houyicoder_context::{ContextBackend, ContextError, EventId, SessionLogEntry};
 use houyicoder_protocol::llm::Usage;
+use houyicoder_provider::FakeProvider;
 use std::sync::atomic::Ordering;
 
 fn runner() -> Runner {

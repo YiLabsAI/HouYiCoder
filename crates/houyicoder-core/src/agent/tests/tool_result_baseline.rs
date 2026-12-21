@@ -19,10 +19,10 @@ use serde_json::Value;
 
 use super::*;
 use super::{GuardedTool, HangingProvider, runner_with};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
 use houyicoder_protocol::llm::LlmEvent;
+use houyicoder_provider::FakeProvider;
 
 /// The seven canonical model-visible tool-result payloads, in dispatch-path
 /// order. The ToolError reshape and the FallbackToolOutcome enum must produce

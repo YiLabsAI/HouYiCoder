@@ -27,7 +27,7 @@ use crate::agent::context::retention::{AssemblyScope, RetentionPolicy};
 use crate::agent::context::turn_group::assemble_model_input_with;
 use crate::agent::obs_wire::record_turn;
 use crate::agent::{ConversationSearchTool, Runner, ToolRegistry, runner_config::RunnerConfig};
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 fn ev(session: SessionId, kind: SessionEvent) -> SessionLogEntry {
     SessionLogEntry {

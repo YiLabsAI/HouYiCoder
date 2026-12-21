@@ -21,7 +21,7 @@ use crate::agent::hook::{Hook, HookContext, HookError, HookEvent, HookSource, Ho
 use crate::agent::multi_agent::registry::{BuiltInRegistry, built_in_all};
 use crate::agent::tests::runner_with;
 use crate::agent::tools::DelegationTool;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 fn subject(skill: &str) -> GrantSubject {
     SkillSource::new(SkillFamily::Houyi, SkillProvenance::UserHome).grant_subject(skill)

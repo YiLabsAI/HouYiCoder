@@ -9,7 +9,7 @@ use houyicoder_async::PFut;
 use super::*;
 use crate::agent::ToolRegistry;
 use crate::agent::tests::runner_with;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 
 /// A handle that accepts nothing, but enough of a wired port that a join
 /// delegated through it resolves instead of reaching for a real runtime.

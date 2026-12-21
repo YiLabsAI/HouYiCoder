@@ -4,9 +4,9 @@ use super::*;
 use crate::agent::RunOutcome;
 use crate::agent::ToolRegistry;
 use crate::agent::tests::runner_with;
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
+use houyicoder_provider::FakeProvider;
 use std::sync::Arc;
 
 fn stub_runner() -> Runner {

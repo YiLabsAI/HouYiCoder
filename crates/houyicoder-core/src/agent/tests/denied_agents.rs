@@ -16,8 +16,8 @@ use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 
 use super::runner_with;
 use crate::agent::{ApprovalDecision, RunOutcome, ToolRegistry};
-use crate::provider::test_support::FakeProvider;
 use houyicoder_api::provider::ModelProvider;
+use houyicoder_provider::FakeProvider;
 
 /// A tool that captures the per-call context it saw, then returns a plain
 /// result so the run finishes on the next scripted response. The

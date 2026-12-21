@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::runner_with;
 use super::*;
-use crate::provider::test_support::FakeProvider;
+use houyicoder_provider::FakeProvider;
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 

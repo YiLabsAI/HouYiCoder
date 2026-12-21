@@ -4,13 +4,13 @@
 //! ran: without the assertions a change that wrote zeroed or mislabelled
 //! timing would still pass the suite.
 
-use crate::provider::test_support::FakeProvider;
 use houyicoder_context::{SessionEvent, SessionId, SessionLogEntry};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, ModelSettings, OutputItem, Usage,
 };
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::sync::Arc;
 

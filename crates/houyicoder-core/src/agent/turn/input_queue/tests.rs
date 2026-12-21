@@ -4,7 +4,6 @@ use super::{QueuedInput, Runner};
 use crate::agent::ToolRegistry;
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::{RunError, RunOutcome, RunResult};
-use crate::provider::test_support::FakeProvider;
 use futures::FutureExt;
 use houyicoder_api::agent_event::{AgentEventHandlers, NotificationQueueEvent};
 use houyicoder_async::PFut;
@@ -14,6 +13,7 @@ use houyicoder_context::{
 };
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::Usage;
+use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
 use std::future::pending;
 use std::sync::atomic::{AtomicUsize, Ordering};
