@@ -457,7 +457,7 @@ fn plan_dispositions(
 /// Group events into TurnGroups. A new group starts at each AssistantMessage
 /// (an API-round boundary) and
 /// when the disposition changes, so thinking and its tool_use blocks always
-/// land in the same group. AssistantTextDelta events are skipped (no
+/// stay in the same group. AssistantTextDelta events are skipped (no
 /// disposition). The turn_id is the AssistantMessage id when the group
 /// contains one, else the first event's id (a leading user prompt or a bare
 /// tool_result).
@@ -480,12 +480,12 @@ fn group_into_turn_groups(
         // when the disposition changes. The assistant boundary keeps one
         // round's thinking + tool_use in one group; the disposition boundary
         // keeps Summarized and Verbatim spans apart.
-        let start_new = current_disp.is_some()
-            && (current_disp != Some(disp) || (is_asst && !current_ids.is_empty()));
-        if start_new {
+        if let Some(disposition) = current_disp
+            && (disposition != disp || (is_asst && !current_ids.is_empty()))
+        {
             groups.push(TurnGroup {
                 turn_id: current_turn_id.unwrap_or(current_ids[0]),
-                disposition: current_disp.unwrap(),
+                disposition,
                 event_ids: take(&mut current_ids),
             });
             current_turn_id = None;
@@ -497,9 +497,12 @@ fn group_into_turn_groups(
         }
     }
     if !current_ids.is_empty() {
+        let Some(disposition) = current_disp else {
+            return groups;
+        };
         groups.push(TurnGroup {
             turn_id: current_turn_id.unwrap_or(current_ids[0]),
-            disposition: current_disp.unwrap(),
+            disposition,
             event_ids: current_ids,
         });
     }

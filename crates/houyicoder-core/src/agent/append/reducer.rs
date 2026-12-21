@@ -154,7 +154,9 @@ fn strip_ansi(s: &str) -> String {
         } else {
             // safe: we advance one byte; UTF-8 boundaries are respected
             // because we only skip ASCII ESC sequences.
-            let ch = s[i..].chars().next().unwrap();
+            let Some(ch) = s[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             i += ch.len_utf8();
         }

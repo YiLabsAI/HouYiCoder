@@ -109,6 +109,26 @@ fn test_pac_diagnostic() {
 fn test_direct_transport_lazy_init() {
     let client = FetchClient::new(resolver(), ProxyConfigCache::direct());
     assert!(!client.has_direct_transport());
-    let _ = client.transport();
+    assert!(client.transport().is_ok());
     assert!(client.has_direct_transport());
+}
+
+/// A direct client that failed to build keeps reporting the failure instead
+/// of panicking on the next request.
+#[test]
+fn test_direct_client_error() {
+    let client = FetchClient::new(resolver(), ProxyConfigCache::direct());
+    assert!(
+        client
+            .direct
+            .set(Err("tls backend unavailable".into()))
+            .is_ok()
+    );
+    let first = client.transport().expect_err("a failed build stays failed");
+    let second = client
+        .transport()
+        .expect_err("the cached failure stays failed");
+    assert_eq!(first, second);
+    assert!(client.has_direct_transport());
+    assert!(first.contains("tls backend unavailable"));
 }

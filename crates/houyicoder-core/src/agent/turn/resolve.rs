@@ -619,7 +619,7 @@ fn unknown_edits(emitted: &[(String, String, Value)], plans: &[ToolCallPlan]) ->
 
 /// Scan executed shell results for authorizable_services (mach services
 /// the sandbox blocked during a failed command). Only the shell family is
-/// considered — another tool echoing the field must not mint an
+/// considered — another tool echoing the field must not raise an
 /// approval. Returns an entitlement approval request when a result
 /// carries a non-empty set, with a per-raise unique call_id (the
 /// answered-set keys on call_id; a repeated raise after a decline must
@@ -651,9 +651,10 @@ fn scan_for_authorizable(
         if !is_bash {
             continue;
         }
-        if let Some(services) = output.get("authorizable_services")
-            && services.is_array()
-            && !services.as_array().unwrap().is_empty()
+        if let Some(services) = output
+            .get("authorizable_services")
+            .and_then(Value::as_array)
+            && !services.is_empty()
         {
             let seq = RAISE_SEQ.fetch_add(1, Ordering::Relaxed);
             let command = commands.get(id.as_str()).copied().unwrap_or("");

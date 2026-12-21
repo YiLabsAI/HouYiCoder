@@ -53,7 +53,7 @@ impl ProxyClient {
 /// the bounded fallback window. The direct client is built on first use and
 /// serves both the no-proxy path and the fallback path.
 pub(crate) struct FetchClient {
-    direct: OnceLock<Client>,
+    direct: OnceLock<Result<Client, String>>,
     resolver: Arc<PublicResolver>,
     cache: Arc<ProxyConfigCache>,
     state: Mutex<FetchState>,
@@ -83,9 +83,14 @@ impl FetchClient {
     /// session that never fetches a page must not pay it at assembly. The
     /// first request therefore carries that load on the runtime thread that
     /// makes it; every later request reads the initialized transport.
-    fn direct_transport(&self) -> &Client {
-        self.direct
+    fn direct_transport(&self) -> Result<&Client, String> {
+        match self
+            .direct
             .get_or_init(|| build_direct_transport(Arc::clone(&self.resolver)))
+        {
+            Ok(client) => Ok(client),
+            Err(message) => Err(message.clone()),
+        }
     }
 
     pub(crate) fn new(resolver: Arc<PublicResolver>, cache: Arc<ProxyConfigCache>) -> Self {
@@ -150,7 +155,7 @@ impl FetchClient {
 }
 
 impl DirectTransport for FetchClient {
-    fn transport(&self) -> &Client {
+    fn transport(&self) -> Result<&Client, String> {
         self.direct_transport()
     }
 }
@@ -164,7 +169,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The builder every direct fetch client starts from. The system proxy is
 /// turned off on this client so it serves as the clean fallback whenever no
 /// proxy is configured or a local proxy refused the connection.
-fn build_direct_transport(resolver: Arc<PublicResolver>) -> Client {
+fn build_direct_transport(resolver: Arc<PublicResolver>) -> Result<Client, String> {
     // The HTTP pool ships without a crypto backend; installing the ring
     // provider once per process is what makes every later client build.
     install_tls_provider();
@@ -184,7 +189,7 @@ fn build_direct_transport(resolver: Arc<PublicResolver>) -> Client {
     };
     builder
         .build()
-        .expect("HTTP client construction failed (TLS backend error)")
+        .map_err(|error| format!("the direct HTTP client could not be built: {error}"))
 }
 
 fn build_proxy_client(

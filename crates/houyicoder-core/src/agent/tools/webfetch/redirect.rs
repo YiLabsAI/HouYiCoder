@@ -1,6 +1,7 @@
 //! What a fetch is allowed to reach: the URL rule, the numeric-host guard,
 //! and the resolved-address screen each hop passes before it is sent.
 
+use super::response::fetch_failure_payload;
 use super::*;
 use reqwest::Error as ReqwestError;
 use reqwest::Url;
@@ -77,13 +78,13 @@ pub(crate) enum FetchError {
 /// cannot route through a proxy or when a local proxy refused connection.
 pub(crate) trait DirectTransport {
     /// The transport for a request that connects directly; may initialize it
-    /// on first call.
-    fn transport(&self) -> &Client;
+    /// on first call and reports a construction failure instead of panicking.
+    fn transport(&self) -> Result<&Client, String>;
 }
 
 impl DirectTransport for Client {
-    fn transport(&self) -> &Client {
-        self
+    fn transport(&self) -> Result<&Client, String> {
+        Ok(self)
     }
 }
 
@@ -150,7 +151,15 @@ async fn send_request<D: DirectTransport>(
             Err(error) => return Err(FetchError::Transport(error)),
         }
     }
-    direct_with_retry(direct.transport(), target)
+    let client = match direct.transport() {
+        Ok(client) => client,
+        Err(message) => {
+            return Err(FetchError::Refused(fetch_failure_payload(
+                "client", &message,
+            )));
+        }
+    };
+    direct_with_retry(client, target)
         .await
         .map_err(FetchError::Transport)
 }

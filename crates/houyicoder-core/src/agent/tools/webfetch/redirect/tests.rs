@@ -23,6 +23,7 @@ use tokio::runtime::Builder;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use super::DirectTransport;
 use super::FetchError;
 use super::MAX_REDIRECTS;
 use super::Redirect;
@@ -259,6 +260,44 @@ fn test_next_redirect_decides() {
         next_redirect("https://example.com/a", Some("http://[bad"), 1),
         Redirect::Refuse(_)
     ));
+}
+
+/// A direct transport that fails to build is reported as a refusal instead of
+/// panicking during a fetch.
+#[test]
+fn test_failed_direct_refused() {
+    struct UnavailableDirect;
+
+    impl DirectTransport for UnavailableDirect {
+        fn transport(&self) -> Result<&Client, String> {
+            Err("direct client unavailable".into())
+        }
+    }
+
+    let runtime = Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let mut fell_back = false;
+        let result = follow_redirects(
+            &UnavailableDirect,
+            None,
+            None,
+            "https://example.com/",
+            &mut fell_back,
+        )
+        .await;
+        match result {
+            Err(FetchError::Refused(payload)) => {
+                assert_eq!(payload["error_kind"], "client");
+                let text = payload["error"].as_str().expect("error text");
+                assert!(text.contains("direct client unavailable"));
+            }
+            other => panic!("expected refused payload, got {other:?}"),
+        }
+        assert!(!fell_back);
+    });
 }
 
 /// The follower screens every request: a redirect to a target the URL rule
