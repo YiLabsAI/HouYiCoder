@@ -231,7 +231,7 @@ fn test_focus_lost_hides_caret() {
                 .any(|x| buf.cell((x, y)).unwrap().style().bg == Some(Color::White))
         })
     };
-    app.ui.terminal_focused = true;
+    app.ui.terminal.focused = true;
     let buf = render_buffer(&app, 80, 24);
     assert!(
         has_white(&buf),
@@ -243,15 +243,12 @@ fn test_focus_lost_hides_caret() {
     );
     // FocusLost event hides the caret.
     assert!(handle_event(&mut app, Event::FocusLost, &mut KeyFilter::default()).unwrap());
-    assert!(
-        !app.ui.terminal_focused,
-        "FocusLost clears terminal_focused"
-    );
+    assert!(!app.ui.terminal.focused, "FocusLost clears terminal focus");
     let buf = render_buffer(&app, 80, 24);
     assert!(!has_white(&buf), "no inverted caret when focus lost");
     // FocusGained re-inverts.
     assert!(handle_event(&mut app, Event::FocusGained, &mut KeyFilter::default()).unwrap());
-    assert!(app.ui.terminal_focused, "FocusGained sets terminal_focused");
+    assert!(app.ui.terminal.focused, "FocusGained sets terminal focus");
     let buf = render_buffer(&app, 80, 24);
     assert!(has_white(&buf), "caret re-inverted on refocus");
 }

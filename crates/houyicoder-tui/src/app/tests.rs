@@ -960,7 +960,7 @@ fn test_connection_status_ready() {
 #[test]
 fn test_ready_reports_focus() {
     let (mut app, events) = live_session();
-    app.ui.terminal_focused = false;
+    app.ui.terminal.focused = false;
     app.handle_agent_message(SessionMessage::Connection(ConnectionEvent::Ready));
     let params = wait_for_notification(&events, "session/focus");
     assert_eq!(
@@ -1886,5 +1886,30 @@ fn test_click_wrapped_row() {
         app.ui.input.editor.cursor(),
         rect.width as usize,
         "a press in the right margin leaves the caret alone"
+    );
+}
+
+/// A resize records a pending mouse mode request only while the terminal
+/// guard holds the modes, and the frame writer consumes the flag once.
+#[test]
+fn test_resize_requests_mouse_modes() {
+    let mut app = working_app();
+    request_mouse_modes_if_held(&mut app.ui.terminal, false);
+    assert!(
+        !app.ui.terminal.reassert_mouse_modes,
+        "an unheld caller records no mouse mode request"
+    );
+    request_mouse_modes_if_held(&mut app.ui.terminal, true);
+    assert!(
+        app.ui.terminal.reassert_mouse_modes,
+        "a held caller records the request for the next frame"
+    );
+    assert!(
+        app.ui.terminal.take_reassert_mouse_modes(),
+        "the frame takes the pending request"
+    );
+    assert!(
+        !app.ui.terminal.take_reassert_mouse_modes(),
+        "the request is consumed once"
     );
 }

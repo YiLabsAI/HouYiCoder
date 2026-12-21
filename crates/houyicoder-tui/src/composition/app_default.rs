@@ -25,7 +25,7 @@ use crate::skill_picker_state::SkillPickerState;
 use crate::skills_state::SkillsPaneState;
 use crate::state::model_draft::ModelDraft;
 use crate::state::{ParkedViewStates, TrajectoryPaneState};
-use crate::ui::{Navigation, Ui};
+use crate::ui::{Navigation, TerminalState, Ui};
 
 pub fn app() -> App {
     App {
@@ -64,7 +64,7 @@ pub fn app() -> App {
             selection: Selections::default(),
             notifications: NotificationState::default(),
             clipboard: Arc::new(SystemClipboard::new()),
-            terminal_focused: true,
+            terminal: TerminalState::default(),
             quit: false,
             notification_wake: Default::default(),
             renderer: Renderer::default(),

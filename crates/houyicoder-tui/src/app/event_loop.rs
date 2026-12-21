@@ -12,11 +12,13 @@ use std::error::Error as StdError;
 use std::io::{self, Error, Write};
 use std::time::{Duration, Instant};
 
+use crossterm::event::Event;
 use houyicoder_platform::desktop::terminal::TerminalCaps;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
 use ratatui_crossterm::CrosstermBackend;
 
+use super::frame_buffer::{FrameCompletion, NoFrameCompletion};
 use super::{apply_selection_overlay, handle_event};
 use crate::app::frame_clock::FrameClock;
 use crate::app::wake::UiWake;
@@ -26,13 +28,14 @@ use crate::keys::filter::KeyFilter;
 use crate::selection::region::edge_scroll_if_at_edge;
 use crate::session::ConnectionStatus;
 use crate::state::{App, Pane};
+use crate::terminal_guard::MOUSE_MODES;
 use crate::terminal_guard::set_terminal_progress;
 use crate::termination::TerminationWatch;
 use crate::ui::switch_state::WAKE_DEBOUNCE;
 use crate::view;
 
-/// Bytes buffered for one frame before the write reaches the terminal.
-pub(crate) const FRAME_BUFFER_BYTES: usize = 64 * 1024;
+/// How long a resize burst waits for its trailing edge before drawing.
+const RESIZE_COALESCE_INTERVAL: Duration = Duration::from_millis(16);
 
 /// How often a live animation advances while nothing else happens.
 const ANIMATION_INTERVAL: Duration = Duration::from_millis(100);
@@ -64,23 +67,45 @@ pub(crate) trait FrameWriter {
     fn write_behind(&mut self, _bytes: &[u8]) -> io::Result<()> {
         Ok(())
     }
+
+    /// End the frame and release any buffer it staged, whether or not the
+    /// terminal accepted synchronized markers. The default is a no-op for
+    /// writers whose backend flushes each call.
+    fn finish_frame(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A frame writer that draws to the terminal through a frame-sized buffer.
-pub(crate) struct TerminalWriter<'a, B: Backend> {
+pub(crate) struct TerminalWriter<'a, B: Backend, C = NoFrameCompletion> {
     terminal: &'a mut Terminal<B>,
+    completion: C,
 }
 
 impl<'a, B: Backend> TerminalWriter<'a, B> {
     /// A writer over the session's terminal.
+    #[cfg(test)]
     pub(crate) fn new(terminal: &'a mut Terminal<B>) -> Self {
-        Self { terminal }
+        Self {
+            terminal,
+            completion: NoFrameCompletion,
+        }
+    }
+}
+
+impl<'a, B: Backend, C: FrameCompletion> TerminalWriter<'a, B, C> {
+    /// A writer whose completion handle stages and commits frame bytes.
+    pub(crate) fn with_completion(terminal: &'a mut Terminal<B>, completion: C) -> Self {
+        Self {
+            terminal,
+            completion,
+        }
     }
 }
 
 /// Every backend error is reported as an io error, so the writer accepts any
 /// ratatui backend instead of only those whose error already converts.
-impl<'a, B: Backend> FrameWriter for TerminalWriter<'a, B>
+impl<'a, B: Backend, C: FrameCompletion> FrameWriter for TerminalWriter<'a, B, C>
 where
     B::Error: StdError + Send + Sync + 'static,
 {
@@ -98,6 +123,8 @@ where
             .map_err(Error::other);
         // A failed draw puts the last published frame back before the error
         // unwinds to the terminal guard, so nothing reads a half-written one.
+        // The staged bytes stay uncommitted because the loop exits on the
+        // error before finish_frame, so no partial frame reaches the stream.
         app.ui.complete_frame(published, drawn)?;
         // A canvas that reported no cells published no frame and has no
         // cursor to move; the draw call is the single size read, so a probe
@@ -107,31 +134,40 @@ where
         {
             tracing::warn!(error = %e, "cursor positioning failed");
         }
+        if app.ui.terminal.take_reassert_mouse_modes() {
+            self.completion.stage_bytes(MOUSE_MODES);
+        }
         Ok(())
+    }
+
+    fn finish_frame(&mut self) -> io::Result<()> {
+        self.completion.commit_frame()
     }
 }
 
 /// The frame writer with the synchronized-output bracket applied. The
 /// backend the session drives is a crossterm backend over a writer, so the
 /// marker bytes are written to the same stream as the frame instead of
-/// racing a second one; a test double keeps the plain frame writer.
-pub(crate) struct BracketedWriter<'a, 'b, W: Write> {
-    writer: &'b mut TerminalWriter<'a, CrosstermBackend<W>>,
+/// racing a second one. A test double keeps the plain frame writer.
+pub(crate) struct BracketedWriter<'a, 'b, W: Write, C: FrameCompletion = NoFrameCompletion> {
+    writer: &'b mut TerminalWriter<'a, CrosstermBackend<W>, C>,
 }
 
-impl<'a, 'b, W> BracketedWriter<'a, 'b, W>
+impl<'a, 'b, W, C> BracketedWriter<'a, 'b, W, C>
 where
     W: Write,
+    C: FrameCompletion,
 {
     /// Wrap the session's writer so the frames it draws are bracketed.
-    pub(crate) fn new(writer: &'b mut TerminalWriter<'a, CrosstermBackend<W>>) -> Self {
+    pub(crate) fn new(writer: &'b mut TerminalWriter<'a, CrosstermBackend<W>, C>) -> Self {
         BracketedWriter { writer }
     }
 }
 
-impl<W> FrameWriter for BracketedWriter<'_, '_, W>
+impl<W, C> FrameWriter for BracketedWriter<'_, '_, W, C>
 where
     W: Write,
+    C: FrameCompletion,
 {
     fn write_frame(&mut self, app: &mut App) -> io::Result<()> {
         // The frame itself is the wrapped writer's; this writer adds only
@@ -146,15 +182,20 @@ where
     fn write_behind(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.writer.place_behind(bytes)
     }
+
+    fn finish_frame(&mut self) -> io::Result<()> {
+        self.writer.finish_frame()
+    }
 }
 
 /// The marker placement for the backend the session actually drives, which
 /// is a crossterm backend over a writer: the marker bytes are written to the
 /// frame stream through the backend's own writer. A generic backend keeps the
 /// trait defaults, which place nothing.
-impl<'a, W> TerminalWriter<'a, CrosstermBackend<W>>
+impl<'a, W, C> TerminalWriter<'a, CrosstermBackend<W>, C>
 where
     W: Write,
+    C: FrameCompletion,
 {
     /// Write bytes ahead of the frame they bracket, on the frame stream.
     pub(crate) fn place_ahead(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -162,7 +203,8 @@ where
         backend.write_all(bytes)
     }
 
-    /// Write bytes behind the frame they bracket, and flush with it.
+    /// Write bytes behind the frame they bracket and flush the backend stream.
+    /// The frame commits separately through the writer's finish_frame call.
     pub(crate) fn place_behind(&mut self, bytes: &[u8]) -> io::Result<()> {
         let backend = self.terminal.backend_mut();
         backend.write_all(bytes)?;
@@ -190,6 +232,7 @@ pub(crate) fn run(
     // cadence, not the wake rate, says when the spinner advances.
     let mut last_animation: Option<Instant> = None;
     let mut last_edge_scroll: Option<Instant> = None;
+    let mut resize_deadline: Option<Instant> = None;
     while !termination.should_exit(app.ui.quit) {
         // One wake serves every producer: drain the whole terminal burst and
         // every protocol message before deciding what to draw.
@@ -200,15 +243,16 @@ pub(crate) fn run(
             tracing::warn!("terminal input channel closed, quitting");
             app.ui.quit = true;
         }
+        let mut saw_resize = false;
         for event in drained.events {
+            saw_resize |= matches!(event, Event::Resize(..));
             dirty |= handle_event(app, event, &mut filter)?;
         }
-        if app.poll_agent() {
-            dirty = true;
+        if saw_resize {
+            resize_deadline = Some(Instant::now() + RESIZE_COALESCE_INTERVAL);
         }
-        if app.poll_copy_results() {
-            dirty = true;
-        }
+        dirty |= app.poll_agent();
+        dirty |= app.poll_copy_results();
         if app.agent_busy() != reported_busy {
             if let Err(e) = set_terminal_progress(app.agent_busy()) {
                 tracing::warn!(error = %e, "terminal progress update failed");
@@ -218,32 +262,16 @@ pub(crate) fn run(
         // Idle drain consumes queued work only after a clean run; interrupted
         // work stays available for editing.
         app.idle_drain(resume_builder, &mut dirty);
-        if app.drop_completed_fleet() {
-            dirty = true;
-        }
+        dirty |= app.drop_completed_fleet();
         let now = Instant::now();
-        if app.tick_fleet_elapsed(now) {
-            dirty = true;
-        }
-        if app.ui.notifications.tick(now) {
-            dirty = true;
-        }
-        if app.tick_auto_approve(now) {
-            dirty = true;
-        }
-        if app.tick_mcp_refresh(now) {
-            dirty = true;
-        }
-        if app.tick_lsp_refresh(now) {
-            dirty = true;
-        }
+        dirty |= app.tick_fleet_elapsed(now);
+        dirty |= app.ui.notifications.tick(now);
+        dirty |= app.tick_auto_approve(now);
+        dirty |= app.tick_mcp_refresh(now);
+        dirty |= app.tick_lsp_refresh(now);
         app.tick_tasks(now);
-        if app.sessions.current.todos.prune(now) {
-            dirty = true;
-        }
-        if app.pump_background_reads() {
-            dirty = true;
-        }
+        dirty |= app.sessions.current.todos.prune(now);
+        dirty |= app.pump_background_reads();
         if last_edge_scroll
             .is_none_or(|at| now.saturating_duration_since(at) >= EDGE_SCROLL_INTERVAL)
             && edge_scroll_if_at_edge(app)
@@ -251,9 +279,7 @@ pub(crate) fn run(
             dirty = true;
             last_edge_scroll = Some(now);
         }
-        if app.flush_pending_paste() {
-            dirty = true;
-        }
+        dirty |= app.flush_pending_paste();
         // A key, a card answer, or a signal handled above may have ended the
         // session. Leave before the frame window: a quitting loop must not
         // sleep out the cooldown or paint a frame nobody asked for.
@@ -264,35 +290,36 @@ pub(crate) fn run(
         // rather than drawing on every wake, keeps a session that is only
         // waiting for the model from repainting at the wake rate.
         let frame_now = Instant::now();
-        if animation_due(app, last_animation, frame_now) {
-            dirty = true;
-        }
-        if dirty {
+        dirty |= animation_due(app, last_animation, frame_now);
+        resize_deadline = resize_deadline.filter(|deadline| frame_now < *deadline);
+        if dirty && resize_deadline.is_none() {
             let now = Instant::now();
             if let Some(left) = clock.cooldown(now) {
                 wait_out_frame(wake, app, termination, left);
                 continue;
             }
-            // A terminal that accepts synchronized frames gets the frame
-            // bracket: the begin marker orders ahead of the frame bytes and
-            // the end marker behind them, so the terminal presents the whole
-            // frame as one update and a partial frame never shows. A writer
-            // that cannot place the bytes draws unbracketed.
             let bracket = TerminalCaps::detect().sync_output;
             if bracket {
                 writer.write_ahead(super::SYNC_BEGIN)?;
             }
-            let drawn = writer.write_frame(app);
+            writer.write_frame(app)?;
             if bracket {
                 writer.write_behind(super::SYNC_END)?;
             }
-            drawn?;
+            writer.finish_frame()?;
             let painted = Instant::now();
             clock.note_frame(painted);
             last_animation = Some(painted);
             dirty = false;
         }
-        let timeout = wait_timeout(app, &clock, dirty, last_animation, Instant::now());
+        let timeout = wait_timeout(
+            app,
+            &clock,
+            dirty,
+            last_animation,
+            resize_deadline,
+            Instant::now(),
+        );
         wake.wait(timeout);
     }
     Ok(())
@@ -326,8 +353,15 @@ fn wait_timeout(
     clock: &FrameClock,
     dirty: bool,
     last_animation: Option<Instant>,
+    resize_deadline: Option<Instant>,
     now: Instant,
 ) -> Option<Duration> {
+    if let Some(deadline) = resize_deadline {
+        let remaining = deadline.saturating_duration_since(now);
+        if !remaining.is_zero() && dirty {
+            return Some(remaining);
+        }
+    }
     if dirty {
         return Some(clock.cooldown(now).unwrap_or_default());
     }
@@ -335,6 +369,9 @@ fn wait_timeout(
     let mut within = |wait: Duration| {
         timeout = Some(timeout.map_or(wait, |current| current.min(wait)));
     };
+    if let Some(deadline) = resize_deadline {
+        within(deadline.saturating_duration_since(now));
+    }
     // A live state changes without an event, so the loop has to come back on
     // a cadence even when nothing wakes it. Only a spinner repaints on that
     // cadence and so moves the last paint forward; every other live state

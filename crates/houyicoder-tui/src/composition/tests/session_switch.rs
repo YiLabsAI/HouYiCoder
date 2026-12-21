@@ -1090,11 +1090,11 @@ fn test_switch_drops_child_park() {
 #[test]
 fn test_swap_preserves_terminal_focus() {
     let mut app = test_app();
-    app.ui.terminal_focused = false;
+    app.ui.terminal.focused = false;
     app.switch_session(test_handoff().0);
     assert!(
-        !app.ui.terminal_focused,
-        "terminal_focused preserved, not reset to the app() default"
+        !app.ui.terminal.focused,
+        "terminal focus preserved, not reset to the app() default"
     );
 }
 

@@ -17,24 +17,26 @@ use houyicoder_protocol::frontend::tasks::{
     BackgroundTaskId, BackgroundTaskSnapshot, BackgroundTaskStatus,
 };
 use ratatui::Terminal;
-use ratatui::backend::TestBackend;
+use ratatui::backend::{Backend, ClearType, TestBackend};
 use ratatui::layout::Rect;
 use ratatui::{TerminalOptions, Viewport};
 use ratatui_crossterm::CrosstermBackend;
 
 use super::{
-    ANIMATION_INTERVAL, BracketedWriter, FrameWriter, TerminalWriter, animation_due, run,
-    wait_timeout, wake_needed,
+    ANIMATION_INTERVAL, BracketedWriter, FrameWriter, RESIZE_COALESCE_INTERVAL, TerminalWriter,
+    animation_due, run, wait_timeout, wake_needed,
 };
 use crate::agent_message::{ServerEvent, SessionMessage};
+use crate::app::frame_backend;
 use crate::app::frame_clock::FrameClock;
 use crate::app::wake::UiWake;
 use crate::app::{SYNC_BEGIN, SYNC_END};
 use crate::input::terminal_events::EventReader;
 use crate::session::{AgentSender, SessionConnection};
 use crate::state::{App, Pane};
+use crate::terminal_guard::MOUSE_MODES;
 use crate::termination::TerminationWatch;
-use crate::test_harness::working_app;
+use crate::test_harness::{RecordingSink, working_app};
 use crate::ui::notifications::{NotifKind, Notification};
 
 /// A writer that records when each frame was drawn and how many background
@@ -88,10 +90,10 @@ fn app_reading(agent_rx: Receiver<SessionMessage>) -> App {
 /// Wait for the first frame, then run the test's own action. The frame
 /// receiver goes to the action so it can wait for the effect it caused
 /// instead of sleeping until the effect is assumed to have landed.
-fn after_first_frame(
+fn after_first_frame<R: Send + 'static>(
     drawn: Receiver<Instant>,
-    action: impl FnOnce(Receiver<Instant>) -> Instant + Send + 'static,
-) -> thread::JoinHandle<Instant> {
+    action: impl FnOnce(Receiver<Instant>) -> R + Send + 'static,
+) -> thread::JoinHandle<R> {
     thread::spawn(move || {
         drawn
             .recv_timeout(Duration::from_secs(5))
@@ -346,7 +348,7 @@ fn test_bracket_placement_writes_stream() {
     writer
         .place_behind(SYNC_END)
         .expect("the end marker is written to the stream");
-    terminal.backend_mut().flush().expect("the stream flushes");
+    Write::flush(terminal.backend_mut()).expect("the stream flushes");
     let bytes = shared.take();
     assert!(
         bytes.starts_with(SYNC_BEGIN),
@@ -370,7 +372,7 @@ struct Stream(Arc<Mutex<Vec<u8>>>);
 /// A crossterm terminal pinned to a fixed canvas, so the test never asks the
 /// host terminal for a size: a constructor without a fixed viewport probes
 /// the controlling terminal, which a headless run lacks.
-fn fixed_terminal<W: Write>(backend: CrosstermBackend<W>) -> Terminal<CrosstermBackend<W>> {
+fn fixed_terminal<B: Backend>(backend: B) -> Terminal<B> {
     Terminal::with_options(
         backend,
         TerminalOptions {
@@ -482,9 +484,179 @@ fn test_live_state_waits_interval() {
     assert!(wake_needed(&app), "a notice keeps the loop waking");
     let now = Instant::now();
     let clock = FrameClock::default();
-    let waited = wait_timeout(&app, &clock, false, Some(now - Duration::from_secs(1)), now);
+    let waited = wait_timeout(
+        &app,
+        &clock,
+        false,
+        Some(now - Duration::from_secs(1)),
+        None,
+        now,
+    );
     assert!(
         waited.is_some_and(|wait| wait > Duration::ZERO),
         "a notice that never repaints waits a real interval instead of zero"
+    );
+}
+
+/// A pending resize keeps the loop waiting until its trailing edge even while
+/// the frame is dirty, so the resize is never drawn immediately.
+#[test]
+fn test_resize_deadline_wakes_wait() {
+    let app = working_app();
+    let now = Instant::now();
+    let clock = FrameClock::default();
+    let deadline = now + RESIZE_COALESCE_INTERVAL;
+    let waited = wait_timeout(&app, &clock, true, None, Some(deadline), now)
+        .expect("a pending resize schedules a wake");
+    assert_eq!(
+        waited, RESIZE_COALESCE_INTERVAL,
+        "the pending resize deadline bounds the wait"
+    );
+}
+
+/// A burst of resize events draws once at the trailing edge, and the loop
+/// wakes and draws a final frame after quiet without any further input event.
+#[test]
+fn test_resize_burst_draws_final() {
+    let signal = UiWake::new();
+    let (agent_tx, agent_rx) = channel();
+    let sender = AgentSender::with_wake(agent_tx, Arc::clone(&signal));
+    let (reader_tx, reader_rx) = channel();
+    let reader = EventReader::over(reader_rx);
+    let termination = TerminationWatch::for_test(false);
+    let (drawn_tx, drawn_rx) = channel();
+    let mut writer = RecordingWriter::new(drawn_tx);
+    let mut app = app_reading(agent_rx);
+    let wake = Arc::clone(&signal);
+    let pusher = after_first_frame(drawn_rx, move |drawn| {
+        let last = Instant::now();
+        for (width, height) in [(100, 30), (90, 28), (80, 24), (70, 22)] {
+            reader_tx
+                .send(Event::Resize(width, height))
+                .expect("the loop holds the reader");
+        }
+        wake.wake();
+        let at = drawn
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the final resize frame draws without another event");
+        drop(reader_tx);
+        wake.wake();
+        (last, at)
+    });
+    run(&mut app, &reader, &signal, &termination, &mut writer, None)
+        .expect("the loop ends cleanly");
+    let (last, at) = pusher.join().expect("the pushing thread ends");
+    drop(sender);
+    assert_eq!(
+        writer.frames.len(),
+        2,
+        "the initial frame and the coalesced resize frame"
+    );
+    assert!(
+        at.saturating_duration_since(last) >= RESIZE_COALESCE_INTERVAL,
+        "the final frame waits for the trailing edge: {:?}",
+        at.saturating_duration_since(last)
+    );
+}
+
+/// A resize frame carries the screen clear, cursor placement, reasserted
+/// mouse modes, and both synchronized markers in one underlying write.
+#[test]
+fn test_resize_frame_is_atomic() {
+    let sink = RecordingSink::default();
+    let (backend, frame) = frame_backend(sink.clone());
+    let mut terminal = fixed_terminal(backend);
+    let mut app = working_app();
+    app.ui.input.editor.set("hello".to_string());
+    app.ui.terminal.reassert_mouse_modes = true;
+    let mut writer = TerminalWriter::with_completion(&mut terminal, frame);
+    writer
+        .place_ahead(SYNC_BEGIN)
+        .expect("the begin marker stages");
+    writer
+        .terminal
+        .backend_mut()
+        .clear_region(ClearType::All)
+        .expect("the resize clear stages");
+    writer.write_frame(&mut app).expect("the frame stages");
+    writer
+        .place_behind(SYNC_END)
+        .expect("the end marker stages");
+    writer.finish_frame().expect("the frame commits");
+    let (cursor_x, cursor_y) = app
+        .ui
+        .frame
+        .feedback
+        .native_cursor_position
+        .get()
+        .expect("the frame publishes a cursor");
+    let cursor_escape = format!("\x1b[{};{}H", cursor_y + 1, cursor_x + 1);
+    let batches = sink.batches();
+    assert_eq!(
+        batches.len(),
+        1,
+        "the whole frame reaches the terminal in one write: {batches:?}"
+    );
+    assert_eq!(sink.flushes(), 1, "the frame flushes once");
+    let bytes = &batches[0];
+    assert!(
+        bytes.starts_with(SYNC_BEGIN),
+        "the begin marker leads the batch: {bytes:?}"
+    );
+    let clear = bytes
+        .windows(4)
+        .position(|window| window == b"\x1b[2J")
+        .expect("the resize clear stays in the frame");
+    let cursor = bytes
+        .windows(cursor_escape.len())
+        .position(|window| window == cursor_escape.as_bytes())
+        .expect("the cursor placement stays in the frame");
+    let mouse = bytes
+        .windows(MOUSE_MODES.len())
+        .position(|window| window == MOUSE_MODES)
+        .expect("the mouse modes stay in the frame");
+    let end = bytes
+        .windows(SYNC_END.len())
+        .position(|window| window == SYNC_END)
+        .expect("the end marker closes the frame");
+    assert!(
+        clear < cursor && cursor < mouse && mouse < end,
+        "clear, cursor, mouse modes, and end marker keep order: {clear} {cursor} {mouse} {end}"
+    );
+    assert_eq!(
+        end + SYNC_END.len(),
+        bytes.len(),
+        "nothing follows the end marker"
+    );
+}
+
+/// A terminal that rejects synchronized markers still commits its staged
+/// frame through the explicit end-of-frame call.
+#[test]
+fn test_unbracketed_frame_commits() {
+    let sink = RecordingSink::default();
+    let (backend, frame) = frame_backend(sink.clone());
+    let mut terminal = fixed_terminal(backend);
+    let mut app = working_app();
+    app.ui.input.editor.set("hello".to_string());
+    let mut writer = TerminalWriter::with_completion(&mut terminal, frame);
+    let mut bracketed = BracketedWriter::new(&mut writer);
+    bracketed.write_frame(&mut app).expect("the frame stages");
+    bracketed.finish_frame().expect("the frame commits");
+    let batches = sink.batches();
+    assert_eq!(
+        batches.len(),
+        1,
+        "the unbracketed frame reaches the terminal in one write: {batches:?}"
+    );
+    assert_eq!(sink.flushes(), 1, "the unbracketed frame flushes once");
+    let bytes = &batches[0];
+    assert!(
+        !bytes.starts_with(SYNC_BEGIN) && !bytes.ends_with(SYNC_END),
+        "the unbracketed frame carries no synchronized markers: {bytes:?}"
+    );
+    assert!(
+        bytes.windows(5).any(|window| window == b"hello"),
+        "the drawn text reaches the terminal: {bytes:?}"
     );
 }

@@ -64,7 +64,7 @@ impl App {
                     // The host treats a client that never reported as one
                     // that may be watching, so this terminal states its focus
                     // as soon as the connection can carry it.
-                    let focused = self.ui.terminal_focused;
+                    let focused = self.ui.terminal.focused;
                     self.report_focus(focused);
                     // The persisted auto-approve delay reaches this terminal
                     // only through a toggle-state reply, and both the Config

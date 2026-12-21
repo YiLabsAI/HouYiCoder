@@ -2,9 +2,10 @@
 
 #![cfg(test)]
 
-use std::sync::Arc;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use std::io::Error;
@@ -678,6 +679,31 @@ pub(crate) fn char_key(c: char) -> KeyEvent {
 /// A character key press holding Control.
 pub(crate) fn ctrl_key(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct RecordingSink {
+    batches: Arc<Mutex<Vec<Vec<u8>>>>,
+    flushes: Arc<Mutex<usize>>,
+}
+impl RecordingSink {
+    /// Every write call recorded so far, in order.
+    pub(crate) fn batches(&self) -> Vec<Vec<u8>> {
+        self.batches.lock().expect("batches").clone()
+    }
+    pub(crate) fn flushes(&self) -> usize {
+        *self.flushes.lock().expect("flushes")
+    }
+}
+impl Write for RecordingSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.batches.lock().expect("batches").push(buf.to_vec());
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        *self.flushes.lock().expect("flushes") += 1;
+        Ok(())
+    }
 }
 
 /// Drive the two-level navigation grammar every list pane shares: Down and

@@ -4,6 +4,7 @@
 pub mod state;
 
 mod event_loop;
+pub(crate) mod frame_buffer;
 pub(crate) mod frame_clock;
 mod pointer;
 pub(crate) mod wake;
@@ -19,11 +20,12 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, Terminal};
 use ratatui_crossterm::CrosstermBackend;
 use std::error::Error;
-use std::io::{self, BufWriter, stdout};
+use std::io::{self, BufWriter, Write, stdout};
 use std::time::{Duration, Instant};
 
 use crate::agent_message::ClientCommand;
-use crate::app::event_loop::{BracketedWriter, FRAME_BUFFER_BYTES, TerminalWriter};
+use crate::app::event_loop::{BracketedWriter, TerminalWriter};
+use crate::app::frame_buffer::{FRAME_BUFFER_BYTES, FrameBuffer};
 use crate::app::wake::ui_wake;
 use crate::composition::{FrontendStartup, SessionHandoff, build_app};
 use crate::input::terminal_events::EventReader;
@@ -33,8 +35,9 @@ use crate::keys::pane_predicates::child_action_pending;
 use crate::notifications::{NotifKind, Notification};
 use crate::selection::region::{Region, RegionIntent, RegionView, TranscriptRegion, paint_overlay};
 use crate::state::{App, Screen};
-use crate::terminal_guard::{CrosstermModes, TerminalGuard, assert_mouse_modes};
+use crate::terminal_guard::{CrosstermModes, TerminalGuard, terminal_modes_held};
 use crate::termination::{TerminationWatch, watch_termination};
+use crate::ui::TerminalState;
 use crate::ui::selection::paint_regions;
 
 /// Run the alternate-screen TUI and restore terminal state on exit.
@@ -55,14 +58,15 @@ pub fn run_with_runner(
         watch_termination(move || wake.wake())?
     };
     let mut guard = TerminalGuard::acquire(CrosstermModes::default())?;
-    // One write per frame: the buffer is flushed by the draw, and the cursor
-    // escape that follows it is ordered after the frame bytes.
-    let backend = CrosstermBackend::new(BufWriter::with_capacity(FRAME_BUFFER_BYTES, stdout()));
+    // The frame buffer stages every byte a draw issues, including the screen
+    // clear a shrink sends through an immediate flush, so one synchronized
+    // frame reaches its inner writer as one write and one flush.
+    let (backend, frame) = frame_backend(BufWriter::with_capacity(FRAME_BUFFER_BYTES, stdout()));
     let mut terminal = Terminal::new(backend)?;
     let mut app = build_app(bundle, startup);
     app.startup_handshake(Duration::from_secs(2));
     {
-        let mut writer = TerminalWriter::new(&mut terminal);
+        let mut writer = TerminalWriter::with_completion(&mut terminal, frame);
         let mut bracketed = BracketedWriter::new(&mut writer);
         event_loop::run(
             &mut app,
@@ -142,26 +146,44 @@ pub(crate) fn handle_event(
             Ok(true)
         }
         Event::Resize(_, _) => {
-            if let Err(e) = assert_mouse_modes() {
-                tracing::warn!(error = %e, "mouse mode assertion on resize failed");
-            }
+            request_mouse_modes(&mut app.ui.terminal);
             Ok(true)
         }
         Event::FocusGained => {
-            if let Err(e) = assert_mouse_modes() {
-                tracing::warn!(error = %e, "mouse mode assertion on focus failed");
-            }
-            app.ui.terminal_focused = true;
+            request_mouse_modes(&mut app.ui.terminal);
+            app.ui.terminal.focused = true;
             app.report_focus(true);
             Ok(true)
         }
         Event::FocusLost => {
             // Keep the logical caret position while hiding it from an
             // unfocused terminal so input composition resumes correctly.
-            app.ui.terminal_focused = false;
+            app.ui.terminal.focused = false;
             app.report_focus(false);
             Ok(true)
         }
+    }
+}
+
+/// Build the frame buffer and its crossterm backend from one writer, so the
+/// backend and the writer completion handle share the same staged buffer.
+pub(crate) fn frame_backend<W: Write>(
+    writer: W,
+) -> (CrosstermBackend<FrameBuffer<W>>, FrameBuffer<W>) {
+    let frame = FrameBuffer::new(writer);
+    let backend = CrosstermBackend::new(frame.clone());
+    (backend, frame)
+}
+
+/// Record that the next frame must reassert the mouse report modes, gated on
+/// the terminal guard holding them so a bare test app never asks for a write.
+fn request_mouse_modes(terminal: &mut TerminalState) {
+    request_mouse_modes_if_held(terminal, terminal_modes_held());
+}
+
+fn request_mouse_modes_if_held(terminal: &mut TerminalState, held: bool) {
+    if held {
+        terminal.reassert_mouse_modes = true;
     }
 }
 

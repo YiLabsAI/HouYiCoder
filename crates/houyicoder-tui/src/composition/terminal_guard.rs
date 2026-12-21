@@ -134,23 +134,27 @@ fn leave_sequences(out: &mut impl Write) -> io::Result<()> {
 
 /// The four DECSET modes the TUI needs: button events, drag reporting, motion
 /// reporting, and the SGR encoding that survives coordinates past 223.
-const MOUSE_MODES: &[u8] = b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
+pub(crate) const MOUSE_MODES: &[u8] = b"\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h";
 
 /// The inverse of MOUSE_MODES, turning each report mode back off. Raw escapes
 /// mirror the enable path so the clear works on any writer and any platform.
 const MOUSE_MODES_CLEAR: &[u8] = b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l";
 
-/// Enable SGR mouse reporting for clicks, drag, hover, and wheel events.
-/// Reasserting these idempotent modes recovers from terminal state resets.
+/// Test-only probe that writes the SGR mouse modes to process stdout under
+/// the ownership gate, keeping the held and unheld paths covered without a
+/// live session. The session's resize and focus paths record a pending flag
+/// on the terminal state and carry the modes in the next frame instead.
 ///
 /// A caller that never took the modes gets nothing written. The sequence would
 /// put the caller's own terminal into mouse-reporting mode, and no guard would
 /// be left to turn it back off, so every motion over that window would print a
 /// coordinate report into whatever reads the stream next.
+#[cfg(test)]
 pub(crate) fn assert_mouse_modes() -> io::Result<()> {
     write_mouse_modes_if_held(&mut stdout(), terminal_modes_held())
 }
 
+#[cfg(test)]
 fn write_mouse_modes_if_held(out: &mut impl Write, held: bool) -> io::Result<()> {
     if !held {
         return Ok(());

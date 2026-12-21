@@ -59,6 +59,36 @@ pub use crate::ui::worktree::{
     BeginOutcome, RemovalDraft, RemovalSubmission, RemoveFocus, WorktreeLevel, WorktreePaneState,
 };
 
+/// The terminal's presentation chrome: whether the window holds focus and
+/// whether the next frame must reassert the mouse report modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalState {
+    /// Whether the terminal window has focus (FocusGained/FocusLost events).
+    /// The input cursor gates on this so the caret hides when the window is
+    /// unfocused. Defaults true (assume focused at startup).
+    pub focused: bool,
+    /// Whether the next drawn frame carries the mouse report modes again.
+    /// A resize or a regained focus records this flag, and the frame writer
+    /// stages the modes in the same synchronized frame before the end marker.
+    pub(crate) reassert_mouse_modes: bool,
+}
+
+impl Default for TerminalState {
+    fn default() -> Self {
+        Self {
+            focused: true,
+            reassert_mouse_modes: false,
+        }
+    }
+}
+
+impl TerminalState {
+    /// Take the flag that asks the next frame to reassert the mouse modes.
+    pub(crate) fn take_reassert_mouse_modes(&mut self) -> bool {
+        mem::take(&mut self.reassert_mouse_modes)
+    }
+}
+
 /// Presentation and interaction state for the visible frontend: navigation,
 /// input, the transcript and pane view states, the verbose render flag, the
 /// spinner's displayed token count, the last-written terminal title, the
@@ -178,10 +208,10 @@ pub struct Ui {
     /// touching the OS clipboard. Arc<dyn> so the frontend state stays
     /// Send + Sync across the TUI/runner.
     pub clipboard: Arc<dyn ClipboardWriter>,
-    /// Whether the terminal window has focus (FocusGained/FocusLost events).
-    /// The input cursor (invert) gates on this so the caret hides when the
-    /// window is unfocused. Defaults true (assume focused at startup).
-    pub terminal_focused: bool,
+    /// Whether the terminal window has focus and whether its mouse modes need
+    /// the next frame. Preserved across a session switch because focus is
+    /// terminal chrome, not session content.
+    pub terminal: TerminalState,
     /// Whether the user asked to leave the TUI loop (the Exit command, Esc
     /// or q on a login screen, a declined trust verdict, or a no-builder
     /// resume). Read back by the event loop as its stop condition; a session
