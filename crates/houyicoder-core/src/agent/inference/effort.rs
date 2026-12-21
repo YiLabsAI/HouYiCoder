@@ -15,9 +15,9 @@
 //! path) and the chain stops at the in-session pick + the built-in default.
 
 use houyicoder_protocol::cache_policy::PromptCacheFormat;
-use houyicoder_protocol::llm::{EffortLevel, ModelSettings};
+use houyicoder_protocol::llm::{EffortDialect, EffortLevel, ModelSettings, effort_dialect};
 
-use crate::agent::model_window::{EffortDialect, dialect_effort_levels, effort_dialect};
+use crate::agent::model_window::dialect_effort_levels;
 
 /// Thinking budget the qwen3 family sends for Medium effort (the effort-to-params table).
 pub const QWEN_THINKING_BUDGET_MEDIUM: u32 = 8_192;

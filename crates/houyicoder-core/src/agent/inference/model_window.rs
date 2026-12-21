@@ -19,7 +19,9 @@
 //! cannot undercount.
 
 use houyicoder_protocol::frontend::model::ContextWindowSource;
-use houyicoder_protocol::llm::{EffortLevel, ModelCapabilities, Usage};
+use houyicoder_protocol::llm::{
+    EffortDialect, EffortLevel, ModelCapabilities, Usage, effort_dialect,
+};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -67,61 +69,6 @@ pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
 /// (qwen3/deepseek/openai-reasoning) overrides this with its published cap;
 /// raise the catalog entry when a model supports more.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 32_768;
-
-/// Which effort dialect a model speaks, picked by a substring probe on the
-/// model id. This is a dialect probe, not a validity check: a typo like
-/// qwen3.8-max still matches qwen3, and a non-matching id still runs without
-/// effort. NotSupported only drives the effort row's not-supported copy +
-/// short-circuits the effort resolution chain (I8); it never adds a warning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffortDialect {
-    /// enable_thinking + thinking_budget.
-    Qwen3,
-    /// reasoning_effort.
-    OpenaiReasoning,
-    /// reasoning_effort.
-    Glm,
-    /// No effort parameter.
-    NotSupported,
-}
-
-impl EffortDialect {
-    /// Whether a request in this dialect can turn thinking off.
-    ///
-    /// A caller that must run without thinking, such as a background summary,
-    /// cannot use a dialect that only offers a reasoning level: asking for
-    /// less reasoning still sends a request that thinks. A dialect with no
-    /// thinking parameter at all sends nothing either way, so there is no
-    /// switch to lose; the two reasoning levels are the ones that must be
-    /// skipped.
-    pub fn can_disable_thinking(self) -> bool {
-        match self {
-            EffortDialect::Qwen3 | EffortDialect::NotSupported => true,
-            EffortDialect::OpenaiReasoning | EffortDialect::Glm => false,
-        }
-    }
-}
-
-/// Probe the model id for its effort dialect. qwen3 wins over other families
-/// (a hypothetical qwen3-reasoning id is qwen3 first). Keep in lockstep with
-/// the provider's own probe so the resolved dialect and the emitted fields
-/// cannot drift.
-pub fn effort_dialect(model: &str) -> EffortDialect {
-    let m = model.to_lowercase();
-    if m.contains("qwen3") {
-        EffortDialect::Qwen3
-    } else if m.contains("o1")
-        || m.contains("o3")
-        || m.contains("gpt-5")
-        || m.contains("deepseek-v4")
-    {
-        EffortDialect::OpenaiReasoning
-    } else if m.contains("glm-5.2") || m.contains("glm-5.3") {
-        EffortDialect::Glm
-    } else {
-        EffortDialect::NotSupported
-    }
-}
 
 /// The effort levels a model's dialect offers. Version-aware only where a
 /// family splits its ladder: glm-5.3 dropped medium (low/high/max, glm-5.2

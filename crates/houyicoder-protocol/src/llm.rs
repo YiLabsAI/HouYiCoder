@@ -430,6 +430,59 @@ impl EffortLevel {
     }
 }
 
+/// Which effort dialect a model speaks, picked by a substring match on the
+/// model id. This is not a validity check: a typo like qwen3.8-max still
+/// matches qwen3, and a non-matching id still runs without effort.
+/// NotSupported only drives the effort row's not-supported copy and
+/// short-circuits the effort resolution chain. It never adds a warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffortDialect {
+    /// enable_thinking + thinking_budget.
+    Qwen3,
+    /// reasoning_effort.
+    OpenaiReasoning,
+    /// reasoning_effort.
+    Glm,
+    /// No effort parameter.
+    NotSupported,
+}
+
+impl EffortDialect {
+    /// Whether a request in this dialect can turn thinking off.
+    ///
+    /// A caller that must run without thinking, such as a background summary,
+    /// cannot use a dialect that only offers a reasoning level: asking for
+    /// less reasoning still sends a request that thinks. A dialect with no
+    /// thinking parameter at all sends nothing either way, so there is no
+    /// switch to lose, and the two reasoning levels are the ones that must be
+    /// skipped.
+    pub fn can_disable_thinking(self) -> bool {
+        match self {
+            EffortDialect::Qwen3 | EffortDialect::NotSupported => true,
+            EffortDialect::OpenaiReasoning | EffortDialect::Glm => false,
+        }
+    }
+}
+
+/// Match the model id to its effort dialect. qwen3 wins over other families
+/// so a hypothetical qwen3-reasoning id reads as qwen3 first.
+pub fn effort_dialect(model: &str) -> EffortDialect {
+    let m = model.to_lowercase();
+    if m.contains("qwen3") {
+        EffortDialect::Qwen3
+    } else if m.contains("o1")
+        || m.contains("o3")
+        || m.contains("gpt-5")
+        || m.contains("deepseek-v4")
+    {
+        EffortDialect::OpenaiReasoning
+    } else if m.contains("glm-5.2") || m.contains("glm-5.3") {
+        EffortDialect::Glm
+    } else {
+        EffortDialect::NotSupported
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelSettings {
     pub temperature: Option<f32>,

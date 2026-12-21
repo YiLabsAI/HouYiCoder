@@ -11,10 +11,10 @@ use houyicoder_protocol::frontend::model::{
     ContextWindow, ContextWindowSource, EffortCapability, FastModeAvailability,
     ModelDisplayCapabilities,
 };
+use houyicoder_protocol::llm::{EffortDialect, effort_dialect};
 
 use crate::agent::effort::effort_levels_for;
 use crate::agent::{ModelCatalogResolver, Runner, model_window};
-use model_window::EffortDialect;
 
 /// The resolved request facts a frozen inference snapshot carries, the context
 /// window the pre-flight gate uses and the model's output-token ceiling, both
@@ -96,7 +96,7 @@ impl Runner {
                 source,
             }),
             max_output_tokens: Some(self.resolve_max_output_tokens_for(model)),
-            effort: match model_window::effort_dialect(model) {
+            effort: match effort_dialect(model) {
                 EffortDialect::NotSupported => EffortCapability::Unsupported,
                 // The dialect's set, minus what the catalog's per-model
                 // list excludes.

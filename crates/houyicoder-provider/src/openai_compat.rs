@@ -36,8 +36,8 @@ use houyicoder_async::PFut;
 use houyicoder_platform::host::net::ProxyConfigCache;
 use houyicoder_protocol::cache_policy::{BreakpointKind, PromptCacheFormat};
 use houyicoder_protocol::llm::{
-    CompletionRequest, CompletionResponse, EffortLevel, InputItem, LlmEvent, ModelCapabilities,
-    OutputItem, ProviderError, SpeedMode,
+    CompletionRequest, CompletionResponse, EffortDialect, EffortLevel, InputItem, LlmEvent,
+    ModelCapabilities, OutputItem, ProviderError, SpeedMode, effort_dialect,
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -343,43 +343,6 @@ fn unique_id_gen() -> impl FnMut(&str) -> String {
             seen.insert(raw.to_string());
             raw.to_string()
         }
-    }
-}
-
-/// Which effort dialect a model speaks, picked by a substring probe on the
-/// model id. This is a dialect probe, not a validity check: a typo like
-/// qwen3.8-max still matches qwen3, and a non-matching id like gpt-4o still
-/// runs without effort. NotSupported only drives the effort row's
-/// not-supported copy; it never adds a warning badge to the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffortDialect {
-    /// enable_thinking + thinking_budget.
-    Qwen3,
-    /// reasoning_effort.
-    OpenaiReasoning,
-    /// reasoning_effort.
-    Glm,
-    /// No effort parameter.
-    NotSupported,
-}
-
-/// Probe the model id for its effort dialect. qwen3 wins over other families.
-/// Keep in lockstep with the agent loop's copy (core cannot depend on this
-/// crate) so the resolved dialect and the emitted fields cannot drift.
-pub fn effort_dialect(model: &str) -> EffortDialect {
-    let m = model.to_lowercase();
-    if m.contains("qwen3") {
-        EffortDialect::Qwen3
-    } else if m.contains("o1")
-        || m.contains("o3")
-        || m.contains("gpt-5")
-        || m.contains("deepseek-v4")
-    {
-        EffortDialect::OpenaiReasoning
-    } else if m.contains("glm-5.2") || m.contains("glm-5.3") {
-        EffortDialect::Glm
-    } else {
-        EffortDialect::NotSupported
     }
 }
 

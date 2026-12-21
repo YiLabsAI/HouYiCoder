@@ -22,7 +22,7 @@ use houyicoder_config::recap::RecapConfig;
 use houyicoder_config::recap::load_recap_from;
 use houyicoder_config::settings_path;
 use houyicoder_context::SessionId;
-use houyicoder_core::agent::model_window;
+use houyicoder_protocol::llm::effort_dialect;
 use houyicoder_session::SessionStore;
 
 use crate::server::recap::RecapSession;
@@ -86,7 +86,7 @@ pub(crate) fn recap_settings(
         None => fallback_recap_model(section, session_model),
     };
     let model = match model {
-        Some(model) if model_window::effort_dialect(&model).can_disable_thinking() => Some(model),
+        Some(model) if effort_dialect(&model).can_disable_thinking() => Some(model),
         Some(model) => {
             warnings.push(ConfigWarning {
                 field: "recap.model".into(),
@@ -114,11 +114,10 @@ pub(crate) fn recap_settings(
 /// catalog entry that can, preferring a model declared able to run in Fast
 /// mode. None when the catalog offers no such model.
 fn fallback_recap_model(section: &ModelSection, session_model: &str) -> Option<String> {
-    if model_window::effort_dialect(session_model).can_disable_thinking() {
+    if effort_dialect(session_model).can_disable_thinking() {
         return Some(session_model.to_string());
     }
-    let usable =
-        |entry: &ModelEntry| model_window::effort_dialect(&entry.id).can_disable_thinking();
+    let usable = |entry: &ModelEntry| effort_dialect(&entry.id).can_disable_thinking();
     section
         .catalog
         .iter()
