@@ -3,9 +3,9 @@
 //! and falls back to a permission card when it did not.
 
 use super::*;
-use houyicoder_core::agent::AskUserQuestionTool;
 use houyicoder_protocol::acp_wire::ELICITATION_CREATE;
 use houyicoder_protocol::llm::InputItem;
+use houyicoder_tools::AskUserQuestionTool;
 
 fn question_input() -> Value {
     json!({

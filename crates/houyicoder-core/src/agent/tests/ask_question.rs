@@ -8,6 +8,7 @@ use super::runner_with;
 use houyicoder_context::SessionEvent;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 use houyicoder_provider::FakeProvider;
+use houyicoder_tools::AskUserQuestionTool;
 
 use super::*;
 use serde_json::Value;

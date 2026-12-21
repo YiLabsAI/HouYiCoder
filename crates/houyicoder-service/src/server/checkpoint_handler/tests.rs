@@ -25,7 +25,6 @@ use houyicoder_context::session_class::{FILE_TRANSACTION_DIR, session_dir};
 use houyicoder_core::agent::Runner;
 use houyicoder_core::agent::ToolRegistry;
 use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
 use houyicoder_memory::{InMemoryBackend, LocalFileBackend, SyncPolicy};
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::envelope::RequestEnvelope;
@@ -39,6 +38,7 @@ use houyicoder_protocol::frontend::checkpoint::FenceState;
 use houyicoder_protocol::frontend::checkpoint::RestoreView;
 use houyicoder_provider::FakeProvider;
 use houyicoder_session::SessionStore;
+use houyicoder_tools::FileTransaction;
 
 use crate::server::Server;
 use crate::server::frame_carrier::FrameCarrier;

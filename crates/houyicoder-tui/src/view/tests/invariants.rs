@@ -20,8 +20,8 @@ use crate::state::{Screen, ViewportMode};
 use crate::test_harness::dump_buffer;
 use crate::test_harness::render_buffer;
 use crate::test_harness::render_text;
-use houyicoder_core::agent::unified_diff;
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use houyicoder_tools::unified_diff;
 use ratatui::style::Color;
 
 fn working() -> App {

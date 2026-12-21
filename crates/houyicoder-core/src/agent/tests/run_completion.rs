@@ -27,6 +27,7 @@ use houyicoder_protocol::llm::{CompletionResponse, OutputItem};
 use houyicoder_provider::FakeProvider;
 use houyicoder_resilience::Retry;
 use houyicoder_session::SessionStore;
+use houyicoder_tools::TodoWriteTool;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::timeout;

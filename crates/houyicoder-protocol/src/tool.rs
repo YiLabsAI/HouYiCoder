@@ -7,6 +7,11 @@
 //! scans, so a match is always on text the user can see.
 use serde_json::Value;
 
+/// The opening words of the note appended when a bash output bound cuts a
+/// result down. Context assembly reads this marker to leave an already-bounded
+/// result alone: its stored text no longer holds the full output.
+pub const TRUNCATION_NOTE_PREFIX: &str = "Output truncated (";
+
 /// The untruncated call-line argument for a tool call. Known tools pick the
 /// scalar field the chip shows; unknown tools keep the full input so
 /// nothing is silently unsearchable. A known tool whose expected field is

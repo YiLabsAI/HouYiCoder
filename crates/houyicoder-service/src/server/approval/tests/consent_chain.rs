@@ -10,7 +10,7 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_client::{Client, InProcTransport};
 use houyicoder_context::{SandboxError, SessionId};
 use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_core::agent::{EditTool, Runner, ToolRegistry};
+use houyicoder_core::agent::{Runner, ToolRegistry};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::{
     Decision, DefaultModeGate, FileRuleStore, GuardedTool, ModeGate, RuleStore, ToolRequest,
@@ -27,6 +27,7 @@ use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 use houyicoder_provider::FakeProvider;
 use houyicoder_sandbox::PlatformSession;
 use houyicoder_session::SessionStore;
+use houyicoder_tools::EditTool;
 
 use crate::composition::SessionHost;
 use crate::lifecycle::SessionLeaseStore;

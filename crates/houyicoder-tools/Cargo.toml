@@ -1,0 +1,43 @@
+[package]
+name = "houyicoder-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[[test]]
+name = "tools_all"
+path = "tests/tools_all.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+houyicoder-api = { path = "../houyicoder-api" }
+houyicoder-protocol = { path = "../houyicoder-protocol" }
+houyicoder-context = { path = "../houyicoder-context" }
+houyicoder-async = { path = "../houyicoder-async" }
+houyicoder-platform = { path = "../houyicoder-platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dunce = "1"
+glob = "0.3"
+regex = "1"
+reqwest.workspace = true
+similar = "3"
+tokio = { version = "1", features = ["rt", "sync", "macros", "process", "io-util", "time", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1.44"
+walkdir = "2"
+reflink-copy = { version = "0.1.30", default-features = false }
+
+[dev-dependencies]
+houyicoder-memory = { path = "../houyicoder-memory" }
+houyicoder-sandbox = { path = "../houyicoder-sandbox" }
+houyicoder-session = { path = "../houyicoder-session" }
+http = "1"
+pollster = "1"
+wiremock = "0.6"

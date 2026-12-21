@@ -11,12 +11,12 @@ use houyicoder_async::PFut;
 use houyicoder_context::ExecConfig;
 use houyicoder_context::ExecResult;
 use houyicoder_context::SandboxError;
-use houyicoder_core::snapshot::file_transaction::{
-    ImageSummary, RecoveredWrite, RecoveryError, RecoveryReport, RestoreOutcome, SideText,
-    UnreadableWrite, WriteState, WriteText,
-};
 use houyicoder_protocol::frontend::checkpoint::{
     CheckpointImage, CheckpointSide, CheckpointState, FenceState, RestoreView,
+};
+use houyicoder_tools::snapshot::file_transaction::{
+    ImageSummary, RecoveredWrite, RecoveryError, RecoveryReport, RestoreOutcome, SideText,
+    UnreadableWrite, WriteState, WriteText,
 };
 
 use super::{map_boundaries, map_checkpoints, map_fence, map_restore, map_texts};

@@ -10,7 +10,7 @@ pub use crate::agent::model_window::DEFAULT_MAX_OUTPUT_TOKENS;
 
 /// Default snapshot retention: seven days. Snapshots older than this are
 /// pruned at the start of each run. Overridable via Runner.
-pub const DEFAULT_SNAPSHOT_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+pub use houyicoder_api::undo::DEFAULT_SNAPSHOT_TTL_SECS;
 
 /// Default snapshot store size cap: one gibibyte. When the store exceeds this
 /// the oldest snapshots are pruned (undo-stack-referenced ones protected).

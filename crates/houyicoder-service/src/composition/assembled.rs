@@ -6,9 +6,9 @@ use houyicoder_context::SessionId;
 use houyicoder_core::agent::Runner;
 use houyicoder_core::agent::WorktreeController;
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_provider::ProviderFacts;
+use houyicoder_tools::FileTransaction;
 use std::sync::Arc;
 use tokio::sync::Notify;
 

@@ -17,7 +17,6 @@ use houyicoder_client::{Client, InProcTransport};
 use houyicoder_config::{AppPaths, config_home};
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_core::agent::Runner;
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
 use houyicoder_import::import_transcript;
 use houyicoder_permission::{FileRuleStore, ModeGate};
 use houyicoder_protocol::frontend::SessionId as WireSessionId;
@@ -32,6 +31,7 @@ use houyicoder_service::composition::{
 use houyicoder_service::lsp::LspConnections;
 use houyicoder_service::mcp::McpRuntime;
 use houyicoder_service::server::{EventSequencer, FrameCarrier, Server};
+use houyicoder_tools::FileTransaction;
 use houyicoder_tui::agent_message::SessionMessage;
 use houyicoder_tui::app::notify_ui_wake;
 use houyicoder_tui::composition::{FrontendStartup, SessionHandoff, shared_runtime};

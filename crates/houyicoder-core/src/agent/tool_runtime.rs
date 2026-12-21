@@ -9,5 +9,4 @@ pub(crate) mod registry;
 pub(crate) mod result_capture;
 pub(crate) mod results;
 pub(crate) mod spawn_result;
-pub(crate) mod truncation;
 pub(crate) mod turn_index;

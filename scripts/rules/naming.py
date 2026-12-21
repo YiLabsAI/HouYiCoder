@@ -58,7 +58,7 @@ ALLOWED_TOP_MODULES: dict[str, frozenset[str]] = {
         "test_harness",
     }),
     "crates/houyicoder-core/src": frozenset({
-        "lib", "agent", "observability", "snapshot",
+        "lib", "agent", "observability",
     }),
     "crates/houyicoder-core/src/agent": frozenset({
         "append", "builder", "compaction", "context", "exports", "hook",

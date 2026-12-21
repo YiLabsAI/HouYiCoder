@@ -10,6 +10,7 @@ use houyicoder_api::provider::ModelProvider;
 use houyicoder_core::agent::{MemoryGates, MemoryRuntime};
 use houyicoder_memory::MarkdownMemoryProvider;
 use houyicoder_memory::SemanticReranker;
+use houyicoder_tools::UndoHistory;
 
 /// The config root the provider's three scopes hang under. An explicit home
 /// override wins, then a non-empty config-home environment value, then the
@@ -203,7 +204,7 @@ pub(super) fn attach_workspace_memory(
         Some((ws, runtime)) => {
             let mut r = runner.with_cwd(ws).install_memory(runtime);
             if let Some((stack, store)) = undo_handles {
-                r.set_undo(stack, store);
+                r.set_undo(Arc::new(UndoHistory::new(stack, store)));
             }
             if let Some(controller) = worktree_controller {
                 controller.set_cwd_handle(r.cwd_handle());

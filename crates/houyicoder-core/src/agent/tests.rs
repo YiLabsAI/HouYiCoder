@@ -1,7 +1,5 @@
 use crate::agent::runner_config::DEFAULT_SNAPSHOT_TTL_SECS;
 use crate::agent::*;
-use crate::snapshot::SnapshotStore;
-use crate::snapshot::UndoStack;
 use futures::Stream;
 use futures::StreamExt;
 use futures::stream::iter;
@@ -21,6 +19,7 @@ use houyicoder_protocol::llm::{CompletionRequest, CompletionResponse, OutputItem
 use houyicoder_provider::FakeProvider;
 use houyicoder_resilience::Retry;
 use houyicoder_session::SessionStore;
+use houyicoder_tools::{SnapshotStore, UndoHistory, UndoStack};
 use std::env::temp_dir;
 use std::fs::create_dir_all;
 use std::fs::read_dir;
@@ -1133,7 +1132,7 @@ fn test_snapshot_override_drives_prune() {
     let p = Arc::new(FakeProvider::text("done"));
     let mut r =
         runner_with(p, ToolRegistry::new()).with_snapshot_retention(DEFAULT_SNAPSHOT_TTL_SECS, 0);
-    r.set_undo(stack, store);
+    r.set_undo(Arc::new(UndoHistory::new(stack, store)));
     r.prune_snapshots();
     let after = read_dir(&snap_dir).map(|d| d.count()).unwrap_or(0);
     assert!(

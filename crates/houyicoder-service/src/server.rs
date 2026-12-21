@@ -30,11 +30,11 @@ use houyicoder_provider::ProviderFacts;
 
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::Runner;
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
 use houyicoder_protocol::envelope::{EventSeq, RequestId, ResponsePayload};
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::run::ContentBlock;
 use houyicoder_protocol::handshake::{Hello, Negotiated, negotiate};
+use houyicoder_tools::FileTransaction;
 
 mod event_sequencer;
 pub use event_sequencer::EventSequencer;

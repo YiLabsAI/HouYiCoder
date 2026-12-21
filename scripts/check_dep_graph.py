@@ -86,6 +86,13 @@ WHITELIST: dict[str, set[str]] = {
         "houyicoder-resilience",
         "houyicoder-platform",
     },
+    "houyicoder-tools": {
+        "houyicoder-api",
+        "houyicoder-protocol",
+        "houyicoder-context",
+        "houyicoder-async",
+        "houyicoder-platform",
+    },
     # service is the composition root: may depend on core + every L1 + L0.
     "houyicoder-service": {
         "houyicoder-core",
@@ -102,6 +109,7 @@ WHITELIST: dict[str, set[str]] = {
         "houyicoder-provider",
         "houyicoder-skill",
         "houyicoder-platform",
+        "houyicoder-tools",
     },
     "houyicoder-client": {"houyicoder-protocol", "houyicoder-async", "houyicoder-platform"},
     "houyicoder-tui": {
@@ -128,6 +136,7 @@ WHITELIST: dict[str, set[str]] = {
         "houyicoder-core",
         "houyicoder-api",
         "houyicoder-platform",
+        "houyicoder-tools",
         "houyicoder-import",
     },
     # The loader is a leaf: it only reads the context crate's event types +

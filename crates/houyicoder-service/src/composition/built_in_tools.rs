@@ -11,13 +11,11 @@ use houyicoder_api::background::BackgroundCommandLauncher;
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_api::skill::SkillActivationPort;
 use houyicoder_api::tool::{Tool, ToolProvider};
-use houyicoder_core::agent::{
-    AskUserQuestionTool, BashTool, EditTool, GlobTool, GrepTool, MultiEditTool, ReadTool,
-    WebFetchTool, WriteTool,
-};
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
-use houyicoder_core::snapshot::{SnapshotStore, UndoStack};
 use houyicoder_permission::{GuardedTool, ModeGate};
+use houyicoder_tools::{
+    AskUserQuestionTool, BashTool, EditTool, FileTransaction, GlobTool, GrepTool, MultiEditTool,
+    ReadTool, SnapshotStore, UndoStack, WebFetchTool, WriteTool,
+};
 
 use crate::lsp::LspConnections;
 use crate::lsp::LspTool;

@@ -22,13 +22,20 @@ from test_runner import run  # noqa: E402
 import check_unit_isolation as gate  # noqa: E402
 
 
-def probe(name: str, body: str, crate: str = "houyicoder-tui") -> tuple[list[str], dict]:
+def probe(
+    name: str, body: str, crate: str = "houyicoder-tui", dev_deps: tuple[str, ...] = ()
+) -> tuple[list[str], dict]:
     """Scan a throwaway tree holding one src/ file with this body."""
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw)
         path = root / "crates" / crate / "src" / name
         path.parent.mkdir(parents=True)
         path.write_text(body, encoding="utf-8")
+        if dev_deps:
+            manifest = root / "crates" / crate / "Cargo.toml"
+            lines = ["[dev-dependencies]"]
+            lines.extend(f'{dep} = {{ path = "../{dep}" }}' for dep in dev_deps)
+            manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return gate.scan(root)
 
 
@@ -132,6 +139,15 @@ def test_fsync_disk_counts_and_skips_fast_policy() -> None:
         "fn f() { let _ = LocalFileBackend::new(p).with_sync_policy(SyncPolicy::None); }\n",
     )
     assert fast["fsync_disk_in_unit_tests"] == {}, fast
+
+
+def test_dev_dependency_allowed_in_test_file() -> None:
+    """A src/ test file may name a crate declared in dev-dependencies."""
+    body = "fn f() { let _ = houyicoder_tools::TodoWriteTool::new(log); }\n"
+    _, test = probe("tests.rs", body, crate="houyicoder-core", dev_deps=("houyicoder-tools",))
+    assert test["cross_layer_files"] == {}, test
+    _, prod = probe("handler.rs", body, crate="houyicoder-core", dev_deps=("houyicoder-tools",))
+    assert prod["cross_layer_files"].get("houyicoder-core") == 1, prod
 
 
 def test_growth_reads_the_cap() -> None:

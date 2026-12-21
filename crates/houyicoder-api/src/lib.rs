@@ -26,3 +26,4 @@ pub mod skill;
 pub mod spawn;
 pub mod tool;
 pub mod trust;
+pub mod undo;

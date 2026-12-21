@@ -5,6 +5,7 @@ use houyicoder_memory::InMemoryBackend;
 use houyicoder_protocol::llm::UsageProvenance;
 use houyicoder_resilience::resource_breaker::{ResourceBreaker, ResourceBreakerConfig, SpawnEvent};
 use houyicoder_session::SessionStore;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::agent::Runner;
@@ -24,6 +25,8 @@ use houyicoder_api::skill::SkillDescriptor;
 use houyicoder_api::skill::SkillError;
 use houyicoder_api::skill::SkillRegistry;
 use houyicoder_api::skill::SkillSnapshot;
+use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoOutcome;
 use houyicoder_context::{
     CachedBlockDecision, MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType,
 };
@@ -32,6 +35,8 @@ use houyicoder_protocol::llm::ModelCapabilities;
 use houyicoder_provider::FakeProvider;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 use std::thread;
 
 /// A measured value stays reported while the assembly estimate stays at or
@@ -1312,4 +1317,69 @@ async fn test_break_sees_seeded_clock() {
         )),
         "the break sees the seeded clock, so the usage is recorded first"
     );
+}
+
+#[tokio::test]
+async fn test_undo_port_delegates() {
+    struct RecordingUndo {
+        depth: AtomicUsize,
+        calls: Mutex<Vec<(&'static str, u64, u64)>>,
+    }
+
+    impl UndoHistoryPort for RecordingUndo {
+        fn undo_last(&self) -> UndoOutcome {
+            if self.depth.swap(0, Ordering::SeqCst) > 0 {
+                UndoOutcome::Restored("file".into())
+            } else {
+                UndoOutcome::Empty
+            }
+        }
+        fn prune(&self, ttl_secs: u64, size_cap_bytes: u64) {
+            self.calls
+                .lock()
+                .expect("calls")
+                .push(("prune", ttl_secs, size_cap_bytes));
+        }
+        fn spawn_prune(&self, ttl_secs: u64, size_cap_bytes: u64) {
+            self.calls
+                .lock()
+                .expect("calls")
+                .push(("spawn", ttl_secs, size_cap_bytes));
+        }
+        fn depth(&self) -> usize {
+            self.depth.load(Ordering::SeqCst)
+        }
+    }
+
+    let store = Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())));
+    let mut runner = Runner::new(
+        store,
+        Arc::new(FakeProvider::text("x")),
+        ToolRegistry::new(),
+        RunnerConfig::default(),
+    );
+    assert_eq!(runner.undo_depth(), 0);
+    assert!(matches!(runner.undo_last(), UndoOutcome::Empty));
+    runner.prune_snapshots();
+    runner.spawn_prune_snapshots();
+
+    let port = Arc::new(RecordingUndo {
+        depth: AtomicUsize::new(2),
+        calls: Mutex::new(Vec::new()),
+    });
+    let undo: Arc<dyn UndoHistoryPort> = port.clone();
+    runner.set_undo(undo);
+    let runner = runner.with_snapshot_retention(120, 4096);
+    runner.prune_snapshots();
+    runner.spawn_prune_snapshots();
+    assert_eq!(
+        *port.calls.lock().expect("calls"),
+        vec![("prune", 120, 4096), ("spawn", 120, 4096)]
+    );
+    assert_eq!(runner.undo_depth(), 2);
+    assert!(matches!(
+        runner.undo_last(),
+        UndoOutcome::Restored(ref description) if description == "file"
+    ));
+    assert_eq!(runner.undo_depth(), 0);
 }

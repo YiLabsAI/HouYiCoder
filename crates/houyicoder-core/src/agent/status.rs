@@ -18,7 +18,7 @@ pub use accumulator::UsageAccumulator;
 #[cfg(test)]
 pub(crate) use occupancy::OccupancyState;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use houyicoder_protocol::frontend::status::OccupancySource;
 use houyicoder_protocol::llm::Usage;
@@ -28,14 +28,12 @@ use crate::agent::append::new_event;
 use crate::agent::hook::registry::HookEntry;
 use crate::agent::memory::MemoryGateState;
 use crate::observability::evolution::RedundantCall;
-use crate::snapshot::SnapshotStore;
-use crate::snapshot::UndoOutcome;
-use crate::snapshot::UndoStack;
 use houyicoder_api::skill::SkillSnapshot;
+use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoOutcome;
 use houyicoder_context::{SessionEvent, SessionId};
 use std::mem::take;
 use std::time::Duration;
-use tokio::task::spawn_blocking;
 
 /// A point-in-time view of the runner's live state for the host to render.
 /// Carries only engine-owned state; the mode and session id live in the host
@@ -262,105 +260,41 @@ impl Runner {
         self.cached_prefix.set_folding_enabled(enabled);
     }
 
-    /// Install recovery state for destructive operations.
-    /// The composition root calls this after constructing the runner, passing
-    /// the same Arc handles it gave the BashTool so push (BashTool) and pop
-    /// (undo_last) share one stack.
-    pub fn set_undo(
-        &mut self,
-        undo_stack: Arc<Mutex<UndoStack>>,
-        snapshot_store: Arc<SnapshotStore>,
-    ) {
-        self.undo_stack = Some(undo_stack);
-        self.snapshot_store = Some(snapshot_store);
+    /// Install recovery state for destructive operations. The composition
+    /// root calls this after constructing the runner, passing the same undo
+    /// history handle it gave the shell tool so push and pop share one stack.
+    pub fn set_undo(&mut self, undo: Arc<dyn UndoHistoryPort>) {
+        self.undo = Some(undo);
     }
 
-    /// Undo the most recent recoverable operation. Peeks the top entry,
-    /// restores from it, and only pops on success — a restore failure
-    /// leaves the entry on the stack so the user can retry. Returns a
-    /// typed outcome distinguishing empty stack, success, and failure.
+    /// Undo the most recent recoverable operation through the installed port.
     pub fn undo_last(&self) -> UndoOutcome {
-        let Some(stack) = &self.undo_stack else {
-            return UndoOutcome::Empty;
-        };
-        let Some(store) = &self.snapshot_store else {
-            return UndoOutcome::Empty;
-        };
-        let Ok(mut guard) = stack.lock() else {
-            return UndoOutcome::Empty;
-        };
-        let Some(entry) = guard.peek() else {
-            return UndoOutcome::Empty;
-        };
-        match store.restore(entry) {
-            Ok(()) => {
-                let entry = guard.pop().expect("peeked entry exists after restore");
-                UndoOutcome::Restored(entry)
-            }
-            Err(e) => UndoOutcome::Failed(e.to_string()),
-        }
+        self.undo
+            .as_ref()
+            .map(|undo| undo.undo_last())
+            .unwrap_or(UndoOutcome::Empty)
     }
 
     /// Prune expired snapshots + enforce a size cap. Called from Runner::run()
     /// at the start of each run. Snapshots referenced by the undo stack
     /// are protected from pruning.
     pub fn prune_snapshots(&self) {
-        let Some(store) = &self.snapshot_store else {
-            return;
-        };
-        let Some(stack) = &self.undo_stack else {
-            return;
-        };
-        let protected = stack
-            .lock()
-            .ok()
-            .map(|s| s.snapshot_paths())
-            .unwrap_or_default();
-        store.prune(
-            self.snapshot_ttl_secs,
-            self.snapshot_size_cap_bytes,
-            &protected,
-        );
+        if let Some(undo) = &self.undo {
+            undo.prune(self.snapshot_ttl_secs, self.snapshot_size_cap_bytes);
+        }
     }
 
     /// Schedule snapshot retention on the blocking pool so a large deletion
     /// never blocks the async turn loop or delays cancellation handling.
     pub(crate) fn spawn_prune_snapshots(&self) {
-        let Some(store) = self.snapshot_store.as_ref().map(Arc::clone) else {
-            return;
-        };
-        let Some(stack) = &self.undo_stack else {
-            return;
-        };
-        if !store.try_acquire_prune() {
-            return;
+        if let Some(undo) = &self.undo {
+            undo.spawn_prune(self.snapshot_ttl_secs, self.snapshot_size_cap_bytes);
         }
-        let protected = stack
-            .lock()
-            .ok()
-            .map(|s| s.snapshot_paths())
-            .unwrap_or_default();
-        let ttl = self.snapshot_ttl_secs;
-        let cap = self.snapshot_size_cap_bytes;
-        struct FinishGuard(Arc<SnapshotStore>);
-        impl Drop for FinishGuard {
-            fn drop(&mut self) {
-                self.0.finish_prune();
-            }
-        }
-        drop(spawn_blocking(move || {
-            let _guard = FinishGuard(Arc::clone(&store));
-            store.prune(ttl, cap, &protected);
-        }));
     }
 
     /// The undo stack depth (for the host to show undoable ops count).
     pub fn undo_depth(&self) -> usize {
-        self.undo_stack
-            .as_ref()
-            .and_then(|s| s.lock().ok())
-            .map(|s| s.len())
-            .unwrap_or(0)
+        self.undo.as_ref().map(|undo| undo.depth()).unwrap_or(0)
     }
 }
 

@@ -74,6 +74,7 @@ houyicoder-sandbox = { path = "../houyicoder-sandbox" }
 houyicoder-resilience = { path = "../houyicoder-resilience" }
 houyicoder-skill = { path = "../houyicoder-skill" }
 houyicoder-platform = { path = "../houyicoder-platform" }
+houyicoder-tools = { path = "../houyicoder-tools" }
 dunce = "1"
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "net", "io-util", "time"] }

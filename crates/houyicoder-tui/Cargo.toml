@@ -79,6 +79,7 @@ houyicoder-memory = { path = "../houyicoder-memory" }
 houyicoder-context = { path = "../houyicoder-context" }
 houyicoder-async = { path = "../houyicoder-async" }
 houyicoder-service = { path = "../houyicoder-service" }
+houyicoder-tools = { path = "../houyicoder-tools" }
 houyicoder-config = { path = "../houyicoder-config" }
 futures = "0.3"
 portable-pty = "0.9"

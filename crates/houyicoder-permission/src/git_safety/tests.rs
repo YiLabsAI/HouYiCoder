@@ -16,9 +16,9 @@ fn discards(command: &str) -> bool {
 }
 
 /// Shared drift vector: the commands where the conservative consent
-/// matcher + core's aggressive snapshot matcher MUST agree (clear-cut
-/// discards). Core's agent::git_safety holds an identical vector + an
-/// expected table; keep both in sync. Asymmetric cases (single-path
+/// matcher and the aggressive snapshot matcher MUST agree (clear-cut
+/// discards). The tools snapshot git_safety tests hold an identical vector
+/// and expected table; keep both in sync. Asymmetric cases (single-path
 /// checkout, bare stash) live in their own crate-specific tests.
 const DRIFT_VECTOR: &[&str] = &[
     "git checkout .",
@@ -44,10 +44,10 @@ const DRIFT_VECTOR: &[&str] = &[
 
 #[test]
 fn test_drift_vector_consent_matches() {
-    // Matches core's drift_vector_conservative_matches — if either drifts,
-    // the other crate's test fails too. Expected: true for the 14 clear
-    // discards, false for the 5 non-discards (switch + status subcommands). The safe
-    // branch delete is asserted on its own below: the two gates deliberately
+    // Matches the tools snapshot drift test, so if either drifts the other
+    // crate's test fails too. Expected: true for the 14 clear discards, false
+    // for the 5 non-discards (switch + status subcommands). The safe branch
+    // delete is asserted on its own below: the two gates deliberately
     // disagree on it.
     let expected = [
         true, true, true, true, true, true, true, true, true, true, true, true, true, true, false,
@@ -87,7 +87,7 @@ fn test_consent_bypasses_closed() {
         );
     }
     // Non-discards + single-path checkout (asymmetric: consent does NOT
-    // ask; the snapshot trigger in core does snapshot it).
+    // ask; the snapshot trigger in the tools crate does snapshot it).
     for cmd in [
         "git checkout main",
         "git checkout src/main.rs",

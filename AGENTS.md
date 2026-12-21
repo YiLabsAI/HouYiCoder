@@ -139,7 +139,9 @@ change discovered only by dogfooding is a missing regression test.
 
 - crates/ — the workspace: houyicoder-{api, async, cli, client, config,
   context, core, import, memory, permission, platform, protocol, provider,
-  resilience, sandbox, service, session, skill, tui}.
+  resilience, sandbox, service, session, skill, tools, tui}. The tools crate
+  owns workspace I/O tools and snapshot recovery; core keeps only the tools
+  that read or mutate engine state.
 - scripts/ — the gate: check_code.sh (full), quick_check.sh (fmt + clippy),
   plus the per-rule checkers each gate step runs.
 - .github/ — CI.

@@ -41,13 +41,10 @@ pub use crate::agent::thinking::thinking_brief;
 pub use crate::agent::tool_runtime::registry::{StubTool, ToolRegistry, ToolSource};
 pub use crate::agent::tool_runtime::results::SessionResultCatalog;
 pub use crate::agent::tool_runtime::spawn_result::bound_child_summary;
-pub use crate::agent::tools::diff::unified_diff;
 pub use crate::agent::tools::{
-    AskUserQuestionTool, BashTool, ConversationSearchTool, DelegationTool, EditTool,
-    EnterWorktreeTool, ExitWorktreeTool, GlobTool, GrepTool, MemoryArchiveTool, MemoryDeleteTool,
-    MemoryDemoteTool, MemoryPromoteTool, MemoryReadTool, MemorySearchTool, MemoryWriteTool,
-    MultiEditTool, ReadTool, SendMessageTool, SkillTool, TaskListTool, TaskOutputTool,
-    TaskStopTool, TodoItem, TodoStatus, TodoWriteTool, WebFetchTool, WriteTool,
+    ConversationSearchTool, DelegationTool, EnterWorktreeTool, ExitWorktreeTool, MemoryArchiveTool,
+    MemoryDeleteTool, MemoryDemoteTool, MemoryPromoteTool, MemoryReadTool, MemorySearchTool,
+    MemoryWriteTool, SendMessageTool, SkillTool, TaskListTool, TaskOutputTool, TaskStopTool,
 };
 pub use crate::agent::turn_group::assemble_model_input;
 pub use crate::agent::verify::{VerifyFailure, VerifyGate};

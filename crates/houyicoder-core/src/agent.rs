@@ -41,32 +41,31 @@ pub(crate) use turn::{
     direct_shell, incomplete_tasks, input_queue, outcome_counts, resolve, result, step, thinking,
     truncation, user_turn, verify,
 };
-pub use worktree::{controller as worktree_controller, git_safety, session as worktree_session};
+pub use worktree::{controller as worktree_controller, session as worktree_session};
 
 pub use effort::{
     ModelCatalogResolver, apply_effort_settings, effort_default_for, resolve_applied_effort,
 };
 pub use exports::{
-    ApprovalDecision, ApprovalRequest, AskUserQuestionTool, AssembledContext, BackboneDerivation,
-    BashTool, CategoryBreakdown, CombinedVerdict, CommandHook, CompactBackbone, CompactionOutcome,
-    CompressPolicy, ConditionalActivation, ConditionalSkillActivator, ConflictRate,
-    ContextBreakdown, ContextBuilder, ContextMeasurement, ConversationSearchTool, DelegationTool,
-    EditTool, EnterWorktreeTool, ExitWorktreeTool, GitWorkspaceProbe, GlobTool, GrepTool, GridCell,
-    HeuristicSummarizer, Hook, HookContext, HookEntry, HookError, HookEvent, HookId, HookPayload,
-    HookPolicy, HookRegistry, HookSource, HookVerdict, HotPathReducer, LlmSummarizer,
-    ManifestBuild, MemoryArchiveTool, MemoryDeleteTool, MemoryDemoteTool, MemoryGateState,
-    MemoryGates, MemoryPromoteTool, MemoryReadTool, MemoryRuntime, MemorySearchTool,
-    MemoryWriteTool, MultiEditTool, NextStep, RECAP_INPUT_TOKENS, RECAP_MESSAGE_LIMIT, ReadTool,
-    RecapWindowSkip, RecordedCompaction, ReduceCtx, ReducedOutput, Section, SectionKind,
-    SendMessageTool, SessionResultCatalog, SkillHookRegistrar, SkillReloadGuard, SkillTool,
-    StatusSnapshot, StubTool, StubWorkspaceProbe, SummarizeError, Summarizer, SummarizerSpend,
-    SummaryOutcome, SystemPrompt, TaskListTool, TaskOutputTool, TaskStopTool, TodoItem, TodoStatus,
-    TodoWriteTool, Tokenizer, ToolOutputReducer, ToolRegistry, ToolResult, ToolSource, TrustLevel,
-    TurnOutcome, UsageAccumulator, VerifyFailure, VerifyGate, WebFetchTool, WorkspaceProbe,
-    WorktreeController, WriteTool, apply_manifest, assemble_model_input, bound_child_summary,
-    build_grid, build_hook_fire, build_manifest, build_recap_input, combine_verdicts,
-    derive_backbone, extraction_prompt, merge_summary, never_worse, parse_event,
-    render_backbone_block, render_child_memory, thinking_brief, unified_diff,
+    ApprovalDecision, ApprovalRequest, AssembledContext, BackboneDerivation, CategoryBreakdown,
+    CombinedVerdict, CommandHook, CompactBackbone, CompactionOutcome, CompressPolicy,
+    ConditionalActivation, ConditionalSkillActivator, ConflictRate, ContextBreakdown,
+    ContextBuilder, ContextMeasurement, ConversationSearchTool, DelegationTool, EnterWorktreeTool,
+    ExitWorktreeTool, GitWorkspaceProbe, GridCell, HeuristicSummarizer, Hook, HookContext,
+    HookEntry, HookError, HookEvent, HookId, HookPayload, HookPolicy, HookRegistry, HookSource,
+    HookVerdict, HotPathReducer, LlmSummarizer, ManifestBuild, MemoryArchiveTool, MemoryDeleteTool,
+    MemoryDemoteTool, MemoryGateState, MemoryGates, MemoryPromoteTool, MemoryReadTool,
+    MemoryRuntime, MemorySearchTool, MemoryWriteTool, NextStep, RECAP_INPUT_TOKENS,
+    RECAP_MESSAGE_LIMIT, RecapWindowSkip, RecordedCompaction, ReduceCtx, ReducedOutput, Section,
+    SectionKind, SendMessageTool, SessionResultCatalog, SkillHookRegistrar, SkillReloadGuard,
+    SkillTool, StatusSnapshot, StubTool, StubWorkspaceProbe, SummarizeError, Summarizer,
+    SummarizerSpend, SummaryOutcome, SystemPrompt, TaskListTool, TaskOutputTool, TaskStopTool,
+    Tokenizer, ToolOutputReducer, ToolRegistry, ToolResult, ToolSource, TrustLevel, TurnOutcome,
+    UsageAccumulator, VerifyFailure, VerifyGate, WorkspaceProbe, WorktreeController,
+    apply_manifest, assemble_model_input, bound_child_summary, build_grid, build_hook_fire,
+    build_manifest, build_recap_input, combine_verdicts, derive_backbone, extraction_prompt,
+    merge_summary, never_worse, parse_event, render_backbone_block, render_child_memory,
+    thinking_brief,
 };
 pub use inference::{InferenceConfig, RequestInferenceConfig};
 
@@ -97,8 +96,6 @@ use user_turn::UserTurn;
 pub mod runner_config;
 use runner_config::RunnerConfig;
 
-use crate::snapshot::SnapshotStore;
-use crate::snapshot::UndoStack;
 pub use direct_shell::DirectShellError;
 use houyicoder_api::background::BackgroundTaskControl;
 use houyicoder_api::cache_policy::CachePolicyProvider;
@@ -109,6 +106,7 @@ use houyicoder_api::skill::SkillRegistry;
 use houyicoder_api::skill::grant::SkillGrantStore;
 use houyicoder_api::spawn::AgentIdentity;
 use houyicoder_api::spawn::SpawnHandle;
+use houyicoder_api::undo::UndoHistoryPort;
 pub use result::{RunError, RunOutcome, RunResult};
 use std::path::Path;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -207,11 +205,9 @@ pub struct Runner {
     /// run as interrupted instead, outranking the verdict. None means no gate,
     /// FinalOutput passes through.
     verify_gate: Option<Arc<dyn VerifyGate>>,
-    /// The undo stack + snapshot store for recoverable destructive ops.
-    /// Shared with the BashTool, which pushes; a restore pops the newest
-    /// entry.
-    undo_stack: Option<Arc<Mutex<UndoStack>>>,
-    snapshot_store: Option<Arc<SnapshotStore>>,
+    /// Recovery history for destructive ops. Shared with the shell tool,
+    /// which pushes; a restore pops the newest entry.
+    undo: Option<Arc<dyn UndoHistoryPort>>,
     /// Snapshot retention TTL in seconds; prune_snapshots drops older entries.
     snapshot_ttl_secs: u64,
     /// Snapshot store size cap in bytes; prune_snapshots enforces it.

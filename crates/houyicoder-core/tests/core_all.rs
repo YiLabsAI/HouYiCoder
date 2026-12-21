@@ -17,13 +17,8 @@ mod cache_prefix_reuse;
 mod cas_records;
 #[path = "compaction_pipeline.rs"]
 mod compaction_pipeline;
-#[path = "concurrent_snapshots.rs"]
-mod concurrent_snapshots;
 #[path = "context_scaling.rs"]
 mod context_scaling;
-#[cfg(unix)]
-#[path = "grep_subprocess.rs"]
-mod grep_subprocess;
 #[path = "loop_with_sandbox.rs"]
 mod loop_with_sandbox;
 #[path = "memory_loop.rs"]
@@ -40,5 +35,3 @@ mod result_recall;
 mod resume_parked_session;
 #[path = "runner_assembly.rs"]
 mod runner_assembly;
-#[path = "tools_with_sandbox.rs"]
-mod tools_with_sandbox;

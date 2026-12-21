@@ -24,7 +24,8 @@ One rule fails outright, and six ratchets hold the existing stock:
   3. A crate's src/ may import the local-endpoint stub only up to the
      pinned count.
   4. A crate's src/ may reference a workspace crate outside its runtime
-     dependency whitelist only up to the pinned count.
+     dependency whitelist only up to the pinned count. A src/ test file may
+     also name any crate declared under its own dev-dependencies.
   5. A crate's src/ business files may call the ambient settings path only
      up to the pinned count.
   6. A crate's src/ test files may spawn direct Command::new subprocesses
@@ -44,6 +45,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -140,6 +142,20 @@ def baseline() -> dict:
         return {}
 
 
+def dev_dependencies(root: Path, crate: str) -> frozenset[str]:
+    """The crates a crate declares as dev-dependencies, normalized."""
+    manifest = root / "crates" / crate / "Cargo.toml"
+    try:
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return frozenset()
+    names = set()
+    for key, spec in data.get("dev-dependencies", {}).items():
+        package = spec.get("package", key) if isinstance(spec, dict) else key
+        names.add(package.replace("-", "_"))
+    return frozenset(names)
+
+
 def source_files(root: Path):
     """Yield (crate, relative path, text) for every file under src/."""
     crates = root / "crates"
@@ -199,6 +215,8 @@ def scan(root: Path = ROOT) -> tuple[list[str], dict[str, dict[str, int]]]:
         allowed = {c.replace("-", "_") for c in WHITELIST.get(crate, set())}
         allowed.add(crate.replace("-", "_"))
         allowed |= {c.replace("-", "_") for c in BOTTOM_CRATES}
+        if is_test_file(rel):
+            allowed |= dev_dependencies(root, crate)
         named = {m.group(1) for m in CRATE_REF.finditer(text)}
         if named - allowed:
             counts["cross_layer_files"][crate] = (

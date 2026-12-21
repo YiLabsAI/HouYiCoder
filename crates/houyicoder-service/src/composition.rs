@@ -80,10 +80,8 @@ use houyicoder_core::agent::{
     CommandHook, ConversationSearchTool, DelegationTool, GitWorkspaceProbe, HookPolicy,
     HookRegistry, HookSource, HotPathReducer, LlmSummarizer, ModelCatalogResolver, Runner,
     SendMessageTool, SessionResultCatalog, Summarizer, TaskListTool, TaskOutputTool, TaskStopTool,
-    TodoWriteTool, ToolOutputReducer, ToolRegistry, parse_event,
+    ToolOutputReducer, ToolRegistry, parse_event,
 };
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
-use houyicoder_core::snapshot::{SnapshotStore, UndoStack};
 use houyicoder_memory::{
     FileDescriptorStore, InMemoryBackend, InMemoryDescriptorStore, LocalFileBackend,
 };
@@ -93,6 +91,7 @@ use houyicoder_permission::{GuardedTool, ModeGate, RuleStore};
 use houyicoder_protocol::frontend::model::SpeedMode;
 use houyicoder_protocol::mcp::ScopedMcpServerConfig;
 use houyicoder_session::SessionStore;
+use houyicoder_tools::{FileTransaction, SnapshotStore, TodoWriteTool, UndoStack};
 
 pub use houyicoder_provider::{ProviderFacts, ProviderResolution};
 

@@ -8,13 +8,13 @@
 
 use houyicoder_api::sandbox::FenceStatus;
 use houyicoder_api::sandbox::SandboxSession;
-use houyicoder_core::snapshot::file_transaction::{
-    ImageSummary, RecoveredWrite, RecoveryReport, RestoreOutcome, SideText, WriteState, WriteText,
-};
 use houyicoder_protocol::frontend::checkpoint::{
     CheckpointImage, CheckpointListView, CheckpointRestoreView, CheckpointSide, CheckpointState,
     CheckpointTextView, CheckpointView, FenceState, RestoreView, SandboxBoundariesView,
     UnreadableView,
+};
+use houyicoder_tools::snapshot::file_transaction::{
+    ImageSummary, RecoveredWrite, RecoveryReport, RestoreOutcome, SideText, WriteState, WriteText,
 };
 
 /// Map the boundaries this session runs inside. The scratch directory is

@@ -4,21 +4,22 @@
 //! - consent (this crate, git_discard_consent_word): CONSERVATIVE — only the
 //!   clear-cut discard forms Ask. A false positive asks the user once
 //!   (annoying but safe); a false negative runs silently (the snapshot
-//!   trigger in core is the backstop). Stays conservative to avoid
-//!   over-asking on branch switches.
-//! - snapshot (core, agent::git_safety::git_snapshot_form): AGGRESSIVE — any
-//!   git subcommand that MAY touch the working tree triggers a pre-run CoW
-//!   snapshot.
+//!   trigger in the tools crate is the backstop). Stays conservative to
+//!   avoid over-asking on branch switches.
+//! - snapshot (tools crate, snapshot::git_safety::git_snapshot_form):
+//!   AGGRESSIVE — any git subcommand that MAY touch the working tree triggers
+//!   a pre-run CoW snapshot.
 //!   A false positive is one free snapshot (silent); a false negative is
 //!   permanent data loss. The static matcher cannot tell a branch name from a
 //!   file path, so the snapshot side treats any single-path checkout as a
 //!   potential discard.
 //!
 //! The asymmetry is by design — the two gates have opposite cost profiles.
-//! Layering forbids the permission crate from importing core's matcher
-//! (permission depends on core, not vice versa), so this crate holds its own
-//! conservative copy. The two stay in sync on the clear-cut forms via a
-//! shared DRIFT_VECTOR duplicated in both crates' tests.
+//! Layering forbids the permission crate from importing the tools matcher
+//! because permission sits below tools and depends only on api, protocol, and
+//! async, so this crate holds its own conservative copy. The two stay in sync
+//! on the clear-cut forms via a shared DRIFT_VECTOR duplicated in both crates'
+//! tests.
 
 use houyicoder_api::path::join_host_path;
 use houyicoder_api::sandbox::normalize_tool_path;

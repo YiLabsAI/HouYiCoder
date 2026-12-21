@@ -21,6 +21,7 @@ houyicoder-protocol = { path = "../houyicoder-protocol" }
 houyicoder-permission = { path = "../houyicoder-permission" }
 houyicoder-config = { path = "../houyicoder-config" }
 houyicoder-platform = { path = "../houyicoder-platform" }
+houyicoder-tools = { path = "../houyicoder-tools" }
 futures = "0.3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"

@@ -33,17 +33,12 @@ houyicoder-platform = { path = "../houyicoder-platform" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures = "0.3"
-similar = "3"
 tiktoken-rs = "0.12"
 tokio = { version = "1", features = ["rt", "sync", "macros", "process", "io-util"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-glob = "0.3"
-walkdir = "2"
 regex = "1"
 ignore = "0.4"
-reqwest.workspace = true
 pollster = "1"
-reflink-copy = { version = "0.1.30", default-features = false }
 tracing = "0.1.44"
 dunce = "1"
 unicode-normalization = "0.1"
@@ -53,6 +48,7 @@ houyicoder-session = { path = "../houyicoder-session" }
 houyicoder-sandbox = { path = "../houyicoder-sandbox" }
 houyicoder-memory = { path = "../houyicoder-memory" }
 houyicoder-provider = { path = "../houyicoder-provider" }
+houyicoder-tools = { path = "../houyicoder-tools" }
 tokio = { version = "1", features = ["rt", "macros", "rt-multi-thread", "process", "io-util", "net"] }
 # A local HTTP endpoint for the prefix-reuse suite: the provider under test has
 # to post real bytes somewhere, and the endpoint has to answer with a usage

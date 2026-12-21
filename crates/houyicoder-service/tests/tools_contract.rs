@@ -11,7 +11,7 @@ use futures::channel::mpsc;
 use houyicoder_api::provider::ModelProvider;
 use houyicoder_context::SessionId;
 use houyicoder_core::agent::runner_config::RunnerConfig;
-use houyicoder_core::agent::{Runner, TodoWriteTool, ToolRegistry};
+use houyicoder_core::agent::{Runner, ToolRegistry};
 use houyicoder_memory::InMemoryBackend;
 use houyicoder_permission::DefaultModeGate;
 use houyicoder_protocol::envelope::{ClientFrame, RequestEnvelope, RequestId};
@@ -21,6 +21,7 @@ use houyicoder_protocol::handshake::Hello;
 use houyicoder_provider::FakeProvider;
 use houyicoder_service::server::{FrameCarrier, Server};
 use houyicoder_session::SessionStore;
+use houyicoder_tools::TodoWriteTool;
 use std::sync::Arc;
 
 fn stub_runner() -> (Arc<Runner>, SessionId) {

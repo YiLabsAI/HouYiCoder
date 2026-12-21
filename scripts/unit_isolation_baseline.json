@@ -22,6 +22,6 @@
     "houyicoder-tui": 1
   },
   "wiremock_in_src": {
-    "houyicoder-core": 1
+    "houyicoder-tools": 1
   }
 }

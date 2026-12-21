@@ -16,7 +16,6 @@
 
 pub mod agent;
 pub mod observability;
-pub mod snapshot;
 pub use houyicoder_context::{
     EventId, PermissionVerdict, PrevHash, SessionEvent, SessionId, SessionLogEntry,
 };

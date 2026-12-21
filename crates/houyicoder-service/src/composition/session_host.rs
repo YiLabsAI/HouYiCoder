@@ -20,7 +20,7 @@ use crate::server::EventSequencer;
 use crate::server::recap::RecapSession;
 
 use houyicoder_core::agent::multi_agent::bus_types::AgentBus;
-use houyicoder_core::snapshot::file_transaction::FileTransaction;
+use houyicoder_tools::FileTransaction;
 
 use super::Runner;
 use super::background_tasks::BackgroundTasks;

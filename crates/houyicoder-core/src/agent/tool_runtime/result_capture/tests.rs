@@ -13,6 +13,8 @@ use houyicoder_protocol::block_ref::block_addresses;
 use houyicoder_session::SessionStore;
 use serde_json::{Value, json};
 
+mod bash_capture;
+
 fn store() -> Arc<dyn SessionLog> {
     Arc::new(SessionStore::new(Box::new(InMemoryBackend::new())))
 }
