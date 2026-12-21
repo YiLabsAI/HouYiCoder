@@ -760,6 +760,57 @@ async fn test_live_fold_runs() {
     );
 }
 
+/// A model switch changes the pressure band the live cache gate reads: a
+/// previous 200k turn at 180k folds after the switch to a 1M model, and the
+/// next usage record updates the fill denominator.
+#[tokio::test]
+async fn test_switched_model_updates_band() {
+    let runner = runner_on("test");
+    let session = SessionId::new();
+    let events = aged_result(session, 24, 500_000);
+    let usage = live_turn(180_000);
+    record_turn(
+        &runner.observability,
+        "test",
+        &usage,
+        180_000,
+        0,
+        200_000,
+        8_000,
+    );
+    runner.set_model("test[1m]".into());
+    runner.cached_prefix().record_turn(now_millis(), 179_000);
+    runner
+        .plan_payload_folds(session, &events, "test[1m]")
+        .await
+        .expect("plan runs");
+    assert_eq!(
+        fold_records(&runner, session),
+        1,
+        "the new model's window lets the live batch fold"
+    );
+    record_turn(
+        &runner.observability,
+        "test[1m]",
+        &usage,
+        180_000,
+        0,
+        1_000_000,
+        8_000,
+    );
+    let pct = runner
+        .observability
+        .lock()
+        .expect("observability")
+        .last_turn_delta()
+        .and_then(|delta| delta.context_pct)
+        .expect("fill known");
+    assert!(
+        (pct - 0.18).abs() < 1e-9,
+        "the switched window is the fill denominator: {pct}"
+    );
+}
+
 /// A live fold that would pay for itself skips when the request is close to
 /// the force-compaction gate, leaving the prefix intact for compaction.
 #[tokio::test]

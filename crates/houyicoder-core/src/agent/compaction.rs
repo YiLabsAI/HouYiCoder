@@ -280,7 +280,7 @@ impl Runner {
             return false;
         };
         let tokens = u32::try_from(measured).unwrap_or(u32::MAX);
-        let window = self.snapshot_inference().context_window;
+        let window = self.peek_inference().context_window;
         let overhead = self.static_overhead_tokens();
         let horizon = u32::try_from(economy::ECONOMY_HORIZON_CAP).unwrap_or(u32::MAX);
         self.compaction_due_between_turns(tokens, window, horizon, overhead)

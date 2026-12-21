@@ -294,25 +294,16 @@ impl Runner {
         if window_open {
             return true;
         }
-        let (observed, window) = self
+        let observed: u64 = self
             .observability
             .lock()
             .ok()
-            .map(|ol| {
-                (
-                    ol.last_turn_delta().map(|delta| delta.input).unwrap_or(0),
-                    ol.context_window(),
-                )
-            })
-            .unwrap_or((0, 0));
+            .map(|ol| ol.last_turn_delta().map(|delta| delta.input).unwrap_or(0))
+            .unwrap_or(0);
         if observed <= FOLD_PRESSURE_INPUT_TOKENS {
             return false;
         }
-        let window = if window > 0 {
-            window
-        } else {
-            self.snapshot_inference().context_window
-        };
+        let window = self.peek_inference().context_window;
         if window > 0
             && observed >= u64::from(force_compact_threshold(window)).saturating_mul(3) / 4
         {

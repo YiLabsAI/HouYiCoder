@@ -179,6 +179,11 @@ impl ObservabilityLog {
         // max_output_tokens the runner used for this call.
         self.cost
             .set_model_limits(model, context_window, max_output_tokens);
+        // Follow the window the request resolved so a model switch or a
+        // learned limit updates the fill denominator.
+        if context_window > 0 {
+            self.context_window = context_window;
+        }
         self.cumulative_usage = self.cumulative_usage.saturating_add(usage);
 
         // turn_count is NOT incremented here — start_turn (called at the
@@ -259,11 +264,6 @@ impl ObservabilityLog {
     /// The most recent per-turn token delta, for live status rendering.
     pub fn last_turn_delta(&self) -> Option<&TurnTokenDelta> {
         self.last_turn_delta.as_ref()
-    }
-
-    /// The context window this log was created with.
-    pub fn context_window(&self) -> u32 {
-        self.context_window
     }
 
     /// Cumulative usage across every turn this log folded. Test-only: a

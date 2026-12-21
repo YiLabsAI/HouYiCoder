@@ -81,7 +81,7 @@ Inside the TUI, press `/` to open `/context` (measured occupancy, category estim
 
 ## Architecture
 
-Across 21 workspace crates, houyicoder enforces a strict **One Host, Many Guests** boundary: frontends, MCP servers, LSP servers, and command hooks never share the host heap, and every state transition is recorded to a tamper-evident, SHA-256 hash-chained `SessionLog`.
+Across 20 workspace crates, houyicoder enforces a strict **One Host, Many Guests** boundary: frontends, MCP servers, LSP servers, and command hooks never share the host heap, and every state transition is recorded to a tamper-evident, SHA-256 hash-chained `SessionLog`.
 
 ```mermaid
 flowchart TB

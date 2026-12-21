@@ -1171,7 +1171,7 @@ fn test_timeline_columns_balance() {
 /// Model telemetry reads in muted gray while the body summary keeps the
 /// outcome colour, with two spaces between the two spans.
 #[test]
-fn test_model_telemetry_two_tone() {
+fn test_model_telemetry_dimmed() {
     let mut record = record_of(TrajectoryRecordKind::Model, Some("deepseek-v4.1-flash"));
     record.name = Some("deepseek-v4.1-flash".into());
     record.summary = "first reply".into();
