@@ -1,6 +1,6 @@
 //! State tracking for an in-flight OpenAI-compatible SSE completion stream.
 
-use houyicoder_protocol::llm::{LlmEvent, Usage};
+use houyicoder_protocol::llm::{LlmEvent, ProviderError, Usage};
 use serde_json::Value;
 
 use crate::openai_compat::{
@@ -35,17 +35,21 @@ pub(crate) struct StreamDecoder {
 impl StreamDecoder {
     /// Ingest a single parsed data-line JSON object. Appends any new protocol
     /// events to out and tells the caller whether to continue or break.
-    pub(crate) fn handle_chunk(&mut self, json: &Value, out: &mut Vec<LlmEvent>) -> ChunkAction {
+    pub(crate) fn handle_chunk(
+        &mut self,
+        json: &Value,
+        out: &mut Vec<LlmEvent>,
+    ) -> Result<ChunkAction, ProviderError> {
         if let Some(usage) = json.get("usage").filter(|v| !v.is_null()) {
             self.final_usage = Some(parse_usage(Some(usage)));
         }
 
         if self.finish_reason.is_some() {
-            return if self.final_usage.is_some() {
+            return Ok(if self.final_usage.is_some() {
                 ChunkAction::BreakStream
             } else {
                 ChunkAction::Continue
-            };
+            });
         }
 
         let Some(choice) = json
@@ -53,11 +57,11 @@ impl StreamDecoder {
             .and_then(|c| c.as_array())
             .and_then(|arr| arr.first())
         else {
-            return ChunkAction::Continue;
+            return Ok(ChunkAction::Continue);
         };
 
         if let Some(delta) = choice.get("delta") {
-            self.handle_delta(delta, out);
+            self.handle_delta(delta, out)?;
         }
 
         if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
@@ -68,14 +72,18 @@ impl StreamDecoder {
             }
             self.finish_reason = Some(reason.to_string());
             if self.final_usage.is_some() {
-                return ChunkAction::BreakStream;
+                return Ok(ChunkAction::BreakStream);
             }
         }
 
-        ChunkAction::Continue
+        Ok(ChunkAction::Continue)
     }
 
-    fn handle_delta(&mut self, delta: &Value, out: &mut Vec<LlmEvent>) {
+    fn handle_delta(
+        &mut self,
+        delta: &Value,
+        out: &mut Vec<LlmEvent>,
+    ) -> Result<(), ProviderError> {
         if let Some(reasoning) = delta
             .get("reasoning_content")
             .and_then(Value::as_str)
@@ -124,9 +132,10 @@ impl StreamDecoder {
                 });
             }
             for tc in tcs {
-                self.note_tool_fragment(tc, out);
+                self.note_tool_fragment(tc, out)?;
             }
         }
+        Ok(())
     }
 
     /// Merge one streamed tool-call fragment and publish the events it implies:
@@ -135,8 +144,12 @@ impl StreamDecoder {
     /// the name cannot open the stream, because the event names the call it
     /// belongs to; the arguments it carried are published with the opener, so
     /// the fragments a reader sees always spell out the finalized call.
-    fn note_tool_fragment(&mut self, tc: &Value, out: &mut Vec<LlmEvent>) {
-        let idx = accumulate_tool_call(&mut self.tool_calls, tc);
+    fn note_tool_fragment(
+        &mut self,
+        tc: &Value,
+        out: &mut Vec<LlmEvent>,
+    ) -> Result<(), ProviderError> {
+        let idx = accumulate_tool_call(&mut self.tool_calls, tc)?;
         let args = tc
             .get("function")
             .and_then(|f| f.get("arguments"))
@@ -145,7 +158,7 @@ impl StreamDecoder {
         let slot = &self.tool_calls[idx];
         if !self.tool_inputs_open.contains(&idx) {
             if slot.name.is_empty() {
-                return;
+                return Ok(());
             }
             self.tool_inputs_open.insert(idx);
             let (id, name, carried) = (slot.id.clone(), slot.name.clone(), slot.args.clone());
@@ -160,7 +173,7 @@ impl StreamDecoder {
                     text: carried,
                 });
             }
-            return;
+            return Ok(());
         }
         if let Some(args) = args {
             out.push(LlmEvent::ToolInputDelta {
@@ -169,6 +182,7 @@ impl StreamDecoder {
                 text: args.to_string(),
             });
         }
+        Ok(())
     }
 
     /// Close the tool input stream of every call this decoder opened, in slot order.

@@ -934,80 +934,6 @@ fn test_classify_body_context_overflow() {
 }
 
 #[test]
-fn test_accumulate_and_finalize_tool() {
-    // OpenAI streams a tool call across chunks: first carries id + name,
-    // following chunks concatenate arguments fragments. Reassembly must
-    // yield one ToolCall with the parsed arguments.
-    let mut acc: Vec<ToolCallAccum> = Vec::new();
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 0, "id": "call_1", "function": {"name": "bash", "arguments": "{\"comm"}}),
-    );
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 0, "function": {"arguments": "and\":\"ls\"}"}}),
-    );
-    let events = finalize_tool_calls(acc);
-    assert_eq!(events.len(), 1);
-    match &events[0] {
-        LlmEvent::ToolCall { id, name, input } => {
-            assert_eq!(id, "call_1");
-            assert_eq!(name, "bash");
-            assert_eq!(input["command"], "ls");
-        }
-        _ => panic!("expected ToolCall"),
-    }
-}
-
-#[test]
-fn test_finalize_orders_calls() {
-    // Two tool calls interleaved by index reassemble to two events, in
-    // index order, each with its own id/name/args.
-    let mut acc: Vec<ToolCallAccum> = Vec::new();
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 1, "id": "b", "function": {"name": "edit", "arguments": "{\"p\":"}}),
-    );
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 0, "id": "a", "function": {"name": "bash", "arguments": "{\"c\":"}}),
-    );
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 0, "function": {"arguments": "\"ls\"}"}}),
-    );
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 1, "function": {"arguments": "1}"}}),
-    );
-    let events = finalize_tool_calls(acc);
-    assert_eq!(events.len(), 2);
-    assert!(matches!(&events[0], LlmEvent::ToolCall { name, .. } if name == "bash"));
-    assert!(matches!(&events[1], LlmEvent::ToolCall { name, .. } if name == "edit"));
-}
-
-#[test]
-fn test_finalize_malformed_args_fallback() {
-    // Incomplete arguments (stream cut mid-fragment) must not panic; they
-    // fall back to an empty object so the loop gets a ToolCall, not a crash.
-    let mut acc: Vec<ToolCallAccum> = Vec::new();
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 0, "id": "x", "function": {"name": "bash", "arguments": "{\"comm"}}),
-    );
-    let events = finalize_tool_calls(acc);
-    assert_eq!(events.len(), 1);
-    match &events[0] {
-        LlmEvent::ToolCall { name, input, .. } => {
-            assert_eq!(name, "bash");
-            assert!(input.is_object());
-            assert!(input.as_object().unwrap().is_empty());
-        }
-        _ => panic!("expected ToolCall"),
-    }
-}
-
-#[test]
 fn test_parse_usage_reasoning() {
     // A thinking-model usage on an OpenAI-compat provider nests the reasoning
     // count under completion_tokens_details. Without reading it the reasoning
@@ -1225,65 +1151,6 @@ fn test_close_events_close_reasoning() {
             .any(|e| matches!(e, LlmEvent::Finish { reason, .. } if reason == "length")),
         "text in flight still signals length: {events:?}"
     );
-}
-
-#[test]
-fn test_finalize_mints_empty_id() {
-    // Some OpenAI-compatible endpoints omit the id field on streamed tool_call
-    // deltas. Without a minted id, every call shares an empty id and the
-    // transcript's FIFO pairing crosses results across calls (a Read result
-    // landing under an Edit chip). An empty id must be replaced with a unique
-    // non-empty one; two empty-id calls get distinct ids.
-    let mut acc: Vec<ToolCallAccum> = Vec::new();
-    accumulate_tool_call(
-        &mut acc,
-        // No id field in the delta.
-        &json!({"index": 0, "function": {"name": "read", "arguments": "{\"path\":\"a\"}"}}),
-    );
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 1, "function": {"name": "edit", "arguments": "{\"path\":\"a\"}"}}),
-    );
-    let events = finalize_tool_calls(acc);
-    assert_eq!(events.len(), 2);
-    let ids: Vec<String> = events
-        .iter()
-        .filter_map(|e| match e {
-            LlmEvent::ToolCall { id, .. } => Some(id.clone()),
-            _ => None,
-        })
-        .collect();
-    assert!(ids.iter().all(|id| !id.is_empty()), "no empty id: {ids:?}");
-    assert!(ids[0] != ids[1], "distinct minted ids: {ids:?}");
-    assert!(ids[0].starts_with("houyi_tc_"), "minted prefix: {ids:?}");
-}
-
-#[test]
-fn test_finalize_mints_duplicate_id() {
-    // Two tool calls in one streamed response that share a genuine non-empty
-    // id (a provider reusing one id across calls) must not both ship with the
-    // same id: the second is minted so transcript pairing stays unambiguous.
-    let mut acc: Vec<ToolCallAccum> = Vec::new();
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 0, "id": "dup", "function": {"name": "read", "arguments": "{\"path\":\"a\"}"}}),
-    );
-    accumulate_tool_call(
-        &mut acc,
-        &json!({"index": 1, "id": "dup", "function": {"name": "edit", "arguments": "{\"path\":\"a\"}"}}),
-    );
-    let events = finalize_tool_calls(acc);
-    assert_eq!(events.len(), 2);
-    let ids: Vec<&str> = events
-        .iter()
-        .filter_map(|e| match e {
-            LlmEvent::ToolCall { id, .. } => Some(id.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(ids[0], "dup", "first call keeps its id: {ids:?}");
-    assert!(ids[1].starts_with("houyi_tc_"), "duplicate minted: {ids:?}");
-    assert_ne!(ids[0], ids[1], "distinct: {ids:?}");
 }
 
 #[test]
@@ -1575,19 +1442,21 @@ fn test_sse_split_utf8() {
     let payload = format!(
         "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{content}\"}}}}]}}\n\ndata: [DONE]\n"
     );
-    let mut raw_buf = Vec::new();
+    let mut buffer = LineBuffer::new(MAX_SSE_LINE_BYTES);
     let mut lines = Vec::new();
     for byte in payload.as_bytes() {
-        raw_buf.push(*byte);
-        lines.extend(decode_complete_lines(&mut raw_buf));
+        lines.extend(buffer.extend(&[*byte]).unwrap());
     }
     assert_eq!(lines.len(), 3, "two data lines and the blank separator");
-    assert!(raw_buf.is_empty(), "every byte belongs to a complete line");
+    assert!(
+        buffer.flush_trailing().unwrap().is_none(),
+        "every byte belongs to a complete line"
+    );
     let data = lines[0].trim().strip_prefix("data: ").expect("data line");
     let json: Value = serde_json::from_str(data).expect("chunk parses");
     let mut decoder = StreamDecoder::default();
     let mut events = Vec::new();
-    decoder.handle_chunk(&json, &mut events);
+    decoder.handle_chunk(&json, &mut events).unwrap();
     let text: String = events
         .iter()
         .filter_map(|event| match event {
@@ -1607,16 +1476,19 @@ fn test_sse_split_utf8() {
 #[test]
 fn test_sse_trailing_line_flushed() {
     let payload = "data: {\"choices\":[{\"delta\":{\"content\":\"tail\"}}]}".to_string();
-    let mut raw_buf = payload.into_bytes();
-    let lines = decode_complete_lines(&mut raw_buf);
+    let mut buffer = LineBuffer::new(MAX_SSE_LINE_BYTES);
+    let lines = buffer.extend(payload.as_bytes()).unwrap();
     assert!(lines.is_empty(), "no newline means no complete line yet");
-    let tail = flush_trailing_line(&mut raw_buf).expect("the trailing line");
-    assert!(raw_buf.is_empty(), "the buffer is drained by the flush");
+    let tail = buffer.flush_trailing().unwrap().expect("the trailing line");
+    assert!(
+        buffer.flush_trailing().unwrap().is_none(),
+        "the buffer is drained by the flush"
+    );
     let data = tail.trim().strip_prefix("data: ").expect("data line");
     let json: Value = serde_json::from_str(data).expect("chunk parses");
     let mut decoder = StreamDecoder::default();
     let mut events = Vec::new();
-    decoder.handle_chunk(&json, &mut events);
+    decoder.handle_chunk(&json, &mut events).unwrap();
     let text: String = events
         .iter()
         .filter_map(|event| match event {
@@ -1634,17 +1506,43 @@ fn test_sse_trailing_line_flushed() {
 fn test_feed_sse_line_stops() {
     let mut decoder = StreamDecoder::default();
     let mut events = Vec::new();
-    assert!(!feed_sse_line("", &mut decoder, &mut events));
-    assert!(!feed_sse_line("event: ping", &mut decoder, &mut events));
+    assert!(!feed_sse_line("", &mut decoder, &mut events).unwrap());
+    assert!(!feed_sse_line("event: ping", &mut decoder, &mut events).unwrap());
     assert!(events.is_empty());
     let content = r#"data: {"choices":[{"index":0,"delta":{"content":"x"}}]}"#;
-    assert!(!feed_sse_line(content, &mut decoder, &mut events));
+    assert!(!feed_sse_line(content, &mut decoder, &mut events).unwrap());
     assert!(
         events
             .iter()
             .any(|ev| matches!(ev, LlmEvent::TextDelta { .. }))
     );
-    assert!(feed_sse_line("data: [DONE]", &mut decoder, &mut events));
+    assert!(feed_sse_line("data: [DONE]", &mut decoder, &mut events).unwrap());
     let closing = r#"data: {"choices":[{"index":0,"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#;
-    assert!(feed_sse_line(closing, &mut decoder, &mut events));
+    assert!(feed_sse_line(closing, &mut decoder, &mut events).unwrap());
+}
+
+#[test]
+fn test_sse_line_byte_limit() {
+    let mut buffer = LineBuffer::new(8);
+    let err = buffer.extend(b"123456789").unwrap_err();
+    assert!(matches!(err, ProviderError::StreamProtocol(_)));
+}
+
+#[test]
+fn test_sse_line_newline_limit() {
+    let mut buffer = LineBuffer::new(8);
+    let err = buffer.extend(b"123456789\n").unwrap_err();
+    assert!(matches!(err, ProviderError::StreamProtocol(_)));
+}
+
+#[test]
+fn test_feed_sse_propagates() {
+    let mut decoder = StreamDecoder::default();
+    let mut events = Vec::new();
+    let line = format!(
+        "data: {}",
+        json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": u64::MAX}]}}]})
+    );
+    let err = feed_sse_line(&line, &mut decoder, &mut events).unwrap_err();
+    assert!(matches!(err, ProviderError::StreamProtocol(_)));
 }

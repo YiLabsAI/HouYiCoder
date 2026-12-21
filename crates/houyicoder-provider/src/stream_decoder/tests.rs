@@ -11,7 +11,7 @@ fn test_chunk_empty_and_usage() {
     // Empty chunk without choices
     let chunk = json!({"choices": []});
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::Continue
     );
     assert!(out.is_empty());
@@ -26,7 +26,7 @@ fn test_chunk_empty_and_usage() {
         }
     });
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::Continue
     );
     assert_eq!(decoder.final_usage.as_ref().unwrap().input_tokens, 100);
@@ -45,7 +45,7 @@ fn test_text_and_reasoning_flow() {
         }]
     });
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::Continue
     );
     assert_eq!(out.len(), 2);
@@ -61,7 +61,7 @@ fn test_text_and_reasoning_flow() {
         }]
     });
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::Continue
     );
     assert_eq!(out.len(), 3);
@@ -89,7 +89,7 @@ fn test_tool_calls_and_finish() {
         }]
     });
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::Continue
     );
 
@@ -107,7 +107,7 @@ fn test_tool_calls_and_finish() {
         }]
     });
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::Continue
     );
     assert!(decoder.finish_reason.is_some());
@@ -123,7 +123,7 @@ fn test_tool_calls_and_finish() {
         }
     });
     assert_eq!(
-        decoder.handle_chunk(&chunk, &mut out),
+        decoder.handle_chunk(&chunk, &mut out).unwrap(),
         ChunkAction::BreakStream
     );
 
@@ -153,7 +153,7 @@ fn test_tool_delta_opens_input() {
             }
         }]
     });
-    decoder.handle_chunk(&chunk, &mut out);
+    decoder.handle_chunk(&chunk, &mut out).unwrap();
     assert_eq!(
         out.len(),
         2,
@@ -181,7 +181,7 @@ fn test_tool_delta_opens_input() {
             "finish_reason": "tool_calls"
         }]
     });
-    decoder.handle_chunk(&chunk, &mut out);
+    decoder.handle_chunk(&chunk, &mut out).unwrap();
     let kinds: Vec<&str> = out
         .iter()
         .map(|e| match e {
@@ -215,7 +215,7 @@ fn test_tool_calls_close_reasoning() {
             "delta": {"reasoning_content": "weighing the call"}
         }]
     });
-    decoder.handle_chunk(&ready, &mut out);
+    decoder.handle_chunk(&ready, &mut out).unwrap();
     assert!(matches!(out[0], LlmEvent::ReasoningStart { .. }));
     assert!(matches!(out[1], LlmEvent::ReasoningDelta { .. }));
 
@@ -232,7 +232,7 @@ fn test_tool_calls_close_reasoning() {
             }
         }]
     });
-    decoder.handle_chunk(&call, &mut out);
+    decoder.handle_chunk(&call, &mut out).unwrap();
     let kinds: Vec<&str> = out
         .iter()
         .map(|e| match e {
@@ -265,7 +265,7 @@ fn test_unnamed_fragment_defers_start() {
             "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"path\":"}}]}
         }]
     });
-    decoder.handle_chunk(&chunk, &mut out);
+    decoder.handle_chunk(&chunk, &mut out).unwrap();
     assert!(out.is_empty(), "no call to name yet: {out:?}");
 
     out.clear();
@@ -282,7 +282,7 @@ fn test_unnamed_fragment_defers_start() {
             "finish_reason": "tool_calls"
         }]
     });
-    decoder.handle_chunk(&chunk, &mut out);
+    decoder.handle_chunk(&chunk, &mut out).unwrap();
     assert!(matches!(
         &out[0],
         LlmEvent::ToolInputStart { name, .. } if name == "read_file"
@@ -329,7 +329,7 @@ fn test_abnormal_close_ends_input() {
             }
         }]
     });
-    decoder.handle_chunk(&chunk, &mut out);
+    decoder.handle_chunk(&chunk, &mut out).unwrap();
     out.clear();
 
     let events = decoder.finish_events();
@@ -360,7 +360,7 @@ fn test_abnormal_close_length() {
             "delta": {"content": "incomplete"}
         }]
     });
-    decoder.handle_chunk(&chunk, &mut out);
+    decoder.handle_chunk(&chunk, &mut out).unwrap();
 
     let finish_events = decoder.finish_events();
     assert!(
@@ -368,4 +368,21 @@ fn test_abnormal_close_length() {
             .iter()
             .any(|e| matches!(e, LlmEvent::Finish { reason, .. } if reason == "length"))
     );
+}
+
+#[test]
+fn test_huge_tool_index_rejected() {
+    let mut decoder = StreamDecoder::default();
+    let mut out = Vec::new();
+    let chunk = json!({
+        "choices": [{
+            "index": 0,
+            "delta": {
+                "tool_calls": [{"index": u64::MAX, "function": {"name": "read"}}]
+            }
+        }]
+    });
+    let err = decoder.handle_chunk(&chunk, &mut out).unwrap_err();
+    assert!(matches!(err, ProviderError::StreamProtocol(_)));
+    assert!(out.is_empty());
 }

@@ -52,10 +52,20 @@ use std::sync::atomic::Ordering;
 mod proxy;
 mod served_window_cache;
 mod sse;
+mod tool_calls;
 
 use proxy::HttpTransport;
 use served_window_cache::ServedWindowCache;
-use sse::{decode_complete_lines, feed_sse_line, flush_trailing_line};
+use sse::{LineBuffer, feed_sse_line};
+pub(crate) use tool_calls::{ToolCallAccum, accumulate_tool_call, finalize_tool_calls};
+
+/// The maximum number of tool-call slots one streamed response may address.
+const MAX_TOOL_CALL_SLOTS: usize = 64;
+/// The maximum concatenated argument bytes one streamed tool call may carry.
+/// All 64 slots together can therefore hold at most 64 times this bound.
+const MAX_TOOL_ARGS_BYTES: usize = 4 * 1024 * 1024;
+/// The maximum bytes one unframed SSE line may occupy.
+const MAX_SSE_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// An OpenAI-compatible chat/completions provider. Configure with base_url
 /// (e.g. https://api.openai.com/v1) and api_key; the model is per-request.
@@ -218,7 +228,7 @@ impl ModelProvider for OpenAiCompatibleProvider {
                 return;
             }
             yield Ok(LlmEvent::StepStart { index: 0 });
-            let mut raw_buf: Vec<u8> = Vec::new();
+            let mut line_buffer = LineBuffer::new(MAX_SSE_LINE_BYTES);
             let mut byte_stream = resp.bytes_stream();
             let mut decoder = StreamDecoder::default();
             let mut out_events = Vec::new();
@@ -231,9 +241,21 @@ impl ModelProvider for OpenAiCompatibleProvider {
                         return;
                     }
                 };
-                raw_buf.extend_from_slice(&bytes);
-                for raw_line in decode_complete_lines(&mut raw_buf) {
-                    let stop = feed_sse_line(&raw_line, &mut decoder, &mut out_events);
+                let lines = match line_buffer.extend(&bytes) {
+                    Ok(lines) => lines,
+                    Err(error) => {
+                        yield Err(error);
+                        return;
+                    }
+                };
+                for raw_line in lines {
+                    let stop = match feed_sse_line(&raw_line, &mut decoder, &mut out_events) {
+                        Ok(stop) => stop,
+                        Err(error) => {
+                            yield Err(error);
+                            return;
+                        }
+                    };
                     for ev in out_events.drain(..) {
                         yield Ok(ev);
                     }
@@ -245,12 +267,24 @@ impl ModelProvider for OpenAiCompatibleProvider {
             }
             // A gateway that closes without a final newline leaves the last
             // data line in the buffer; frame it once the stream is over.
-            if !ended
-                && let Some(raw_line) = flush_trailing_line(&mut raw_buf)
-            {
-                feed_sse_line(&raw_line, &mut decoder, &mut out_events);
-                for ev in out_events.drain(..) {
-                    yield Ok(ev);
+            if !ended {
+                match line_buffer.flush_trailing() {
+                    Ok(Some(raw_line)) => {
+                        if let Err(error) =
+                            feed_sse_line(&raw_line, &mut decoder, &mut out_events)
+                        {
+                            yield Err(error);
+                            return;
+                        }
+                        for ev in out_events.drain(..) {
+                            yield Ok(ev);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        yield Err(error);
+                        return;
+                    }
                 }
             }
             for ev in decoder.finish_events() {
@@ -290,18 +324,6 @@ impl ModelProvider for OpenAiCompatibleProvider {
             ..self.capabilities()
         }
     }
-}
-
-/// Accumulator for one streamed tool call. OpenAI streams a tool call across
-/// many chunks keyed by index: the first chunk carries id + function.name, the
-/// following chunks concatenate function.arguments fragments. We reassemble at
-/// finish so the loop can dispatch the call (the input is not shown live as it
-/// streams; only the reassembled call is).
-#[derive(Default)]
-pub(crate) struct ToolCallAccum {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) args: String,
 }
 
 /// Decide the finish reason for a stream that ended without an explicit
@@ -353,32 +375,6 @@ pub(crate) fn abnormal_close_events(
     events
 }
 
-/// Merge one streamed tool-call fragment (a delta.tool_calls[i] JSON object)
-/// into the by-index accumulator, returning the slot it merged into so a caller
-/// that publishes per-fragment events reads the same slot this merge used
-/// rather than parsing the index a second time. The first chunk carries id +
-/// function.name; arguments arrive as concatenated string fragments. Pure (no
-/// I/O) so the reassembly is unit-testable without a mock SSE server.
-pub(crate) fn accumulate_tool_call(acc: &mut Vec<ToolCallAccum>, tc: &Value) -> usize {
-    let idx = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(0) as usize;
-    if idx >= acc.len() {
-        acc.resize_with(idx + 1, ToolCallAccum::default);
-    }
-    let slot = &mut acc[idx];
-    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-        slot.id = id.into();
-    }
-    if let Some(f) = tc.get("function") {
-        if let Some(name) = f.get("name").and_then(|v| v.as_str()) {
-            slot.name = name.into();
-        }
-        if let Some(args) = f.get("arguments").and_then(|v| v.as_str()) {
-            slot.args.push_str(args);
-        }
-    }
-    idx
-}
-
 /// Make tool-call ids non-empty and unique within one response. Approval,
 /// result, and model-history routing all key on call_id, so a duplicate can
 /// route a decision or result to the wrong call. Minted ids use a process-wide
@@ -396,35 +392,6 @@ fn unique_id_gen() -> impl FnMut(&str) -> String {
             raw.to_string()
         }
     }
-}
-
-/// Reassemble accumulated tool-call fragments into LlmEvent::ToolCall events
-/// for the loop to dispatch. Entries with no name are dropped (a fragment that
-/// never received its first chunk). Arguments that fail to parse as JSON fall
-/// back to {} — the loop never panics on malformed tool input. Id uniqueness
-/// is delegated to unique_id_gen (see its doc for the invariant and the
-/// consumers that depend on it).
-pub(crate) fn finalize_tool_calls(acc: Vec<ToolCallAccum>) -> Vec<LlmEvent> {
-    let mut unique_id = unique_id_gen();
-    acc.into_iter()
-        .filter(|tc| !tc.name.is_empty())
-        .map(|tc| {
-            let input = serde_json::from_str(&tc.args).unwrap_or_else(|_| {
-                // A reply cut while the arguments were streaming ends here.
-                // The empty object is honest about what arrived; the tool
-                // refuses the call on its required arguments and the model
-                // corrects itself, so the failure is visible downstream.
-                tracing::debug!(tool = %tc.name, call_id = %tc.id, "tool arguments did not parse");
-                serde_json::json!({})
-            });
-            let id = unique_id(&tc.id);
-            LlmEvent::ToolCall {
-                id,
-                name: tc.name,
-                input,
-            }
-        })
-        .collect()
 }
 
 /// Which effort dialect a model speaks, picked by a substring probe on the

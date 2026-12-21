@@ -87,6 +87,7 @@ fn test_provider_error_retryable() {
     assert!(ProviderError::ProviderInternal.retryable());
     assert!(!ProviderError::Auth.retryable());
     assert!(!ProviderError::InvalidRequest("x".into()).retryable());
+    assert!(!ProviderError::StreamProtocol("bad".into()).retryable());
 }
 
 fn stub_req() -> CompletionRequest {

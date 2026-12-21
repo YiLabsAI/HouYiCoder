@@ -596,10 +596,11 @@ impl Default for ModelCapabilities {
     }
 }
 
-/// Errors a provider can return. A 10-way reason taxonomy: RateLimit (retryable, 429 with retry-after) is split from
+/// Errors a provider can return. An 11-way reason taxonomy: RateLimit (retryable, 429 with retry-after) is split from
 /// ProviderInternal (retryable, 5xx); QuotaExceeded (429 but billing/quota —
 /// NOT retryable) is split from RateLimit; ContextOverflow (the compaction
-/// trigger signal) is split from InvalidRequest. Every error stores its own
+/// trigger signal) is split from InvalidRequest; StreamProtocol (malformed or
+/// unbounded stream data) is split from Network. Every error stores its own
 /// retryable verdict so the loop's Retry never subtracts to recover a class.
 #[derive(Debug, Clone)]
 pub enum ProviderError {
@@ -634,6 +635,9 @@ pub enum ProviderError {
     ContentPolicy,
     /// 5xx — provider-internal, transient. Retryable.
     ProviderInternal,
+    /// The provider stream violated a bounded framing or tool-slot rule. Not
+    /// retryable, because replaying the same malformed stream cannot succeed.
+    StreamProtocol(String),
     /// Anything not classified above.
     Unknown(String),
 }
@@ -693,6 +697,9 @@ impl Display for ProviderError {
                 )
             }
             Self::ProviderInternal => write!(f, "the model provider hit an internal error"),
+            Self::StreamProtocol(detail) => {
+                write!(f, "the model provider sent an invalid stream ({detail})")
+            }
             Self::Unknown(m) => write!(f, "the model provider failed unexpectedly ({m})"),
         }
     }
