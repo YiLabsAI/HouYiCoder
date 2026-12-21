@@ -9,8 +9,7 @@ use super::*;
 pub(super) mod layout;
 
 use self::layout::{
-    ColumnPlan, ModelNames, TurnLayout, TurnLayoutFingerprint, TurnLayoutKey, compact_record_row,
-    record_row,
+    ColumnPlan, TurnLayout, TurnLayoutFingerprint, TurnLayoutKey, compact_record_row, record_row,
 };
 
 /// What the pane knows about the turn its drill is on.
@@ -117,11 +116,10 @@ pub(super) fn draw_turn_detail(
             Color::Yellow,
         )]));
     }
-    let names = ModelNames::new(&app.sessions.current.capabilities.model);
-    let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, area.width, &names);
+    let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, area.width);
     let known_compact = app.ui.trajectory.cached_compact(&fingerprint);
     let plan = if known_compact.is_none() {
-        Some(ColumnPlan::of(&detail.records, &names, area.width as usize))
+        Some(ColumnPlan::of(&detail.records, area.width as usize))
     } else {
         None
     };
@@ -138,8 +136,7 @@ pub(super) fn draw_turn_detail(
     };
     let key = TurnLayoutKey::new(fingerprint, filter);
     let layout = app.ui.trajectory.turn_layout(key, || {
-        let plan =
-            plan.unwrap_or_else(|| ColumnPlan::of(&detail.records, &names, area.width as usize));
+        let plan = plan.unwrap_or_else(|| ColumnPlan::of(&detail.records, area.width as usize));
         TurnLayout::build(&detail.records, plan, filter)
     });
     let (clamped, viewport, view_axis) = push_nav_and_ruler(
@@ -164,9 +161,9 @@ pub(super) fn draw_turn_detail(
                 let ev = &detail.records[orig_idx];
                 let selected = row_idx == clamped;
                 let row = if layout.compact {
-                    compact_record_row(ev, selected, area.width as usize, &layout, &names)
+                    compact_record_row(ev, selected, area.width as usize, &layout)
                 } else {
-                    record_row(ev, selected, &layout, &names, row_axis)
+                    record_row(ev, selected, &layout, row_axis)
                 };
                 body.push(if selected { selected_row(row) } else { row });
             }
@@ -413,7 +410,16 @@ fn push_nav_and_ruler(
         } else {
             turn.duration_ms
         };
-        header.push(ruler_line_at(scale, layout.prefix_w, layout.bar_area));
+        let offset_ms = visible
+            .get(viewport.start)
+            .map(|&orig| detail.records[orig].start_ms)
+            .unwrap_or(0);
+        header.push(ruler_line_at(
+            scale,
+            offset_ms,
+            layout.prefix_w,
+            layout.bar_area,
+        ));
     }
     (clamped, viewport, view_axis)
 }
@@ -432,14 +438,13 @@ pub(super) fn visible_len(
     if detail.records.is_empty() {
         return 0;
     }
-    let names = ModelNames::new(&app.sessions.current.capabilities.model);
     let filter = app.ui.trajectory.record_filter();
-    let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, width, &names);
+    let fingerprint = TurnLayoutFingerprint::new(&turn.key, &detail.records, width);
     let key = TurnLayoutKey::new(fingerprint, filter);
     app.ui
         .trajectory
         .turn_layout(key, || {
-            let plan = ColumnPlan::of(&detail.records, &names, width as usize);
+            let plan = ColumnPlan::of(&detail.records, width as usize);
             TurnLayout::build(&detail.records, plan, filter)
         })
         .visible

@@ -861,6 +861,57 @@ fn test_bash_row_states_failure() {
     assert_eq!(tool.summary, "$ cargo test → exit 101: assertion failed");
 }
 
+/// A bash row drops its workspace cd from the one-line summary while the
+/// record input keeps the complete command for the detail level.
+#[test]
+fn test_bash_detail_keeps_cd() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "run".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::ToolCall {
+                call_id: "b2".into(),
+                tool: "bash".into(),
+                input: serde_json::json!({"command": "cd /elsewhere/leaf && cargo test"}),
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::ToolResult {
+                call_id: "b2".into(),
+                output: serde_json::json!({"success": false, "exit_code": 1, "stderr": "boom"}),
+                duration_ms: 40,
+                started_at_ms: None,
+                diff: None,
+            },
+        ),
+    ];
+    let view = build_view(&events, "test", 0);
+    let turn = match &view.rows[0] {
+        TrajectoryRow::Turn(t) => t,
+        _ => unreachable!(),
+    };
+    let tool = records_of(&events, turn.n)
+        .into_iter()
+        .find(|r| r.kind == TrajectoryRecordKind::Tool)
+        .expect("the call is a record");
+    assert_eq!(tool.summary, "$ @leaf cargo test → exit 1: boom");
+    assert!(
+        tool.input
+            .as_deref()
+            .is_some_and(|input| input.contains("cd /elsewhere/leaf && cargo test")),
+        "the detail input keeps the full command: {:?}",
+        tool.input
+    );
+}
+
 /// A model step that only issued calls names the tools on its row instead of
 /// standing empty until the next reply.
 #[test]

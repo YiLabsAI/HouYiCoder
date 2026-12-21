@@ -15,58 +15,15 @@ use unicode_width::UnicodeWidthStr;
 
 use super::super::filter::visible_indices;
 use super::*;
-use crate::session::capabilities::model::ModelCapability;
 use crate::state::{TrajectoryPaneState, TrajectoryTurnKey};
 
-/// How a model id is shortened for the name column and for a switch label: the
-/// catalog's display name when the host reported one, else the vendor-stripped
-/// id.
-pub(crate) struct ModelNames<'a> {
-    capability: &'a ModelCapability,
-}
-
-impl<'a> ModelNames<'a> {
-    pub(crate) fn new(capability: &'a ModelCapability) -> Self {
-        Self { capability }
-    }
-
-    pub(super) fn short(&self, id: &str) -> String {
-        match self
-            .capability
-            .entry_for_id(id)
-            .and_then(|entry| entry.display_name.as_deref())
-        {
-            Some(name) if !name.chars().any(|c| c.is_whitespace()) && name.contains('/') => {
-                display_model_id(name)
-            }
-            Some(name) => name.to_string(),
-            None => display_model_id(id),
-        }
-    }
-
-    /// A fingerprint over the catalog labels that decide column widths, so a
-    /// layout cached while the catalog was empty is rebuilt once the labels
-    /// arrive.
-    pub(super) fn fingerprint(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.capability.catalog.entries.len().hash(&mut hasher);
-        for entry in &self.capability.catalog.entries {
-            entry.id.hash(&mut hasher);
-            entry.label().hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-}
-
 /// The content fingerprint of one turn's layout: the turn, a fingerprint over the
-/// record fields the layout derives from, the terminal width, and the catalog
-/// labels that shape the name column.
+/// record fields the layout derives from, and the terminal width.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct TurnLayoutFingerprint {
     turn_key: TrajectoryTurnKey,
     records_fingerprint: u64,
     width: u16,
-    catalog_fingerprint: u64,
 }
 
 impl TurnLayoutFingerprint {
@@ -74,13 +31,11 @@ impl TurnLayoutFingerprint {
         turn_key: &TrajectoryTurnKey,
         records: &[TrajectoryRecord],
         width: u16,
-        names: &ModelNames<'_>,
     ) -> Self {
         Self {
             turn_key: turn_key.clone(),
             records_fingerprint: record_fingerprint(records),
             width,
-            catalog_fingerprint: names.fingerprint(),
         }
     }
 }
@@ -213,7 +168,7 @@ pub(super) struct ColumnPlan {
 }
 
 impl ColumnPlan {
-    pub(super) fn of(records: &[TrajectoryRecord], names: &ModelNames<'_>, width: usize) -> Self {
+    pub(super) fn of(records: &[TrajectoryRecord], width: usize) -> Self {
         let kind_w = records
             .iter()
             .map(|ev| UnicodeWidthStr::width(kind_label_raw(ev).as_str()))
@@ -233,7 +188,7 @@ impl ColumnPlan {
         };
         let name_w = records
             .iter()
-            .map(|ev| UnicodeWidthStr::width(name_cell(ev, names).as_str()))
+            .map(|ev| UnicodeWidthStr::width(name_cell(ev).as_str()))
             .max()
             .unwrap_or(0)
             .clamp(TIMELINE_NAME_MIN_W, name_cap);
@@ -333,7 +288,6 @@ pub(super) fn compact_record_row(
     selected: bool,
     width: usize,
     layout: &TurnLayout,
-    names: &ModelNames<'_>,
 ) -> Line<'static> {
     let bc = outcome_color(ev.outcome);
     let duration = record_duration_label(ev);
@@ -373,7 +327,7 @@ pub(super) fn compact_record_row(
     };
     // A name field carries its own separator, so it takes one column more than
     // the text it holds.
-    let name = name_cell(ev, names);
+    let name = name_cell(ev);
     let name = if left >= 5 {
         let taken = left.min(layout.name_w + 1);
         left -= taken;
@@ -407,7 +361,6 @@ pub(super) fn record_row(
     ev: &TrajectoryRecord,
     selected: bool,
     layout: &TurnLayout,
-    names: &ModelNames<'_>,
     axis: &ActiveAxis,
 ) -> Line<'static> {
     let glyphs = detect_glyph_set();
@@ -424,7 +377,7 @@ pub(super) fn record_row(
             TrajectoryRecordKind::Tool | TrajectoryRecordKind::Model | TrajectoryRecordKind::Agent
         );
     let kind = kind_cell(ev, layout.kind_w);
-    let name = name_cell(ev, names);
+    let name = name_cell(ev);
     let mut spans = vec![
         sp(prefix, Color::Cyan),
         sp(pad(&kind, layout.kind_w), Color::DarkGray),
@@ -454,7 +407,7 @@ pub(super) fn record_row(
         ),
         sp(" ", Color::DarkGray),
     ];
-    spans.extend(row_summary_spans(ev, names, &name, layout.summary_w));
+    spans.extend(row_summary_spans(ev, &name, layout.summary_w));
     line(spans)
 }
 
@@ -463,10 +416,11 @@ fn kind_cell(ev: &TrajectoryRecord, kind_w: usize) -> String {
     truncate_width(&kind_label_raw(ev), kind_w)
 }
 
-/// The name column: the model's short label, or the tool's own name.
-fn name_cell(ev: &TrajectoryRecord, names: &ModelNames<'_>) -> String {
+/// The name column: the model's real id after dropping a gateway route, or the
+/// tool's own name.
+fn name_cell(ev: &TrajectoryRecord) -> String {
     match (ev.kind, ev.name.as_deref()) {
-        (TrajectoryRecordKind::Model, Some(id)) => names.short(id),
+        (TrajectoryRecordKind::Model, Some(id)) => display_model_id(id),
         (_, Some(name)) => name.to_string(),
         _ => String::new(),
     }
@@ -546,18 +500,13 @@ fn status_tag(outcome: RecordOutcome) -> String {
 /// keep the outcome colour, while the model telemetry prefix reads in muted
 /// gray and is separated from the body by two spaces. The combined display
 /// width never exceeds summary_w.
-fn row_summary_spans(
-    ev: &TrajectoryRecord,
-    names: &ModelNames<'_>,
-    name: &str,
-    summary_w: usize,
-) -> Vec<Span<'static>> {
+fn row_summary_spans(ev: &TrajectoryRecord, name: &str, summary_w: usize) -> Vec<Span<'static>> {
     let color = summary_color(ev.outcome);
     let (full, compact) = timing_cells(ev);
     let switch = ev
         .model_switch_from
         .as_ref()
-        .map(|prior| format!("[switch: {} -> {}] ", names.short(prior), name))
+        .map(|prior| format!("[switch: {} -> {}] ", display_model_id(prior), name))
         .unwrap_or_default();
     let status = status_tag(ev.outcome);
     let status_w = UnicodeWidthStr::width(status.as_str());
@@ -573,12 +522,21 @@ fn row_summary_spans(
     let context_w = UnicodeWidthStr::width(context.as_str());
     let context_gap = usize::from(!context.is_empty());
     let available = summary_w.saturating_sub(context_w + context_gap);
-    // The suffix gives way in tiers: the full split, then the two figures a
-    // reader scans for, then nothing. Clearing it outright hid
-    // time-to-first-token on every call that also reported thinking.
-    let timing = if !full.is_empty() && UnicodeWidthStr::width(full.as_str()) <= available {
+    // When the row carries a reply, the telemetry prefix takes at most
+    // forty-five percent of the summary column and leaves at least fifty-five
+    // percent for the body when the context tags leave room. Full metrics drop
+    // to time-to-first-token and rate first; when even that does not fit the
+    // telemetry clears, so the body stays readable.
+    let timing_budget = if ev.summary.is_empty() {
+        available
+    } else {
+        let telemetry_cap = summary_w * 45 / 100;
+        let body_floor = summary_w.saturating_sub(telemetry_cap);
+        telemetry_cap.min(available.saturating_sub(body_floor.saturating_add(2)))
+    };
+    let timing = if !full.is_empty() && UnicodeWidthStr::width(full.as_str()) <= timing_budget {
         full
-    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= available {
+    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= timing_budget {
         compact
     } else {
         String::new()
@@ -631,11 +589,7 @@ fn row_summary_spans(
 /// The bar area and summary width one terminal width gives a turn, for tests
 /// that pin the column formula.
 #[cfg(test)]
-pub(crate) fn layout_widths_for_test(
-    records: &[TrajectoryRecord],
-    names: &ModelNames<'_>,
-    width: usize,
-) -> (usize, usize) {
-    let plan = ColumnPlan::of(records, names, width);
+pub(crate) fn layout_widths_for_test(records: &[TrajectoryRecord], width: usize) -> (usize, usize) {
+    let plan = ColumnPlan::of(records, width);
     (plan.bar_area, plan.summary_w)
 }

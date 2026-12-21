@@ -668,10 +668,10 @@ const TIMELINE_NAME_MIN_W: usize = 6;
 const TIMELINE_NAME_MAX_W: usize = 16;
 
 /// The widest model or tool name column on wide terminals.
-const TIMELINE_NAME_WIDE_MAX_W: usize = 22;
+const TIMELINE_NAME_WIDE_MAX_W: usize = 24;
 
 /// The terminal width at which the name column gains the wide allowance.
-const TIMELINE_NAME_WIDE_WIDTH: usize = 110;
+const TIMELINE_NAME_WIDE_WIDTH: usize = 120;
 
 /// The gap between two columns.
 const TIMELINE_GAP_W: usize = 1;
@@ -701,23 +701,14 @@ pub(crate) const TIMELINE_BAR_MAX_W: usize = 64;
 /// number that no longer says whose model it is.
 pub(crate) const MODEL_NAME_W: usize = 20;
 
-/// The name a model is shown under. A gateway route prefix is dropped, and a
-/// trailing eight-digit snapshot date is dropped when the id is wider than the
-/// column. The vendor prefix is never dropped: a bare version number does not
-/// say whose model it is.
+/// The name a model is shown under. A gateway route prefix is dropped, and
+/// the vendor and model version stay whole at every level of the view.
 pub(crate) fn display_model_id(raw: &str) -> String {
-    let name = raw.rsplit('/').next().unwrap_or(raw);
-    if UnicodeWidthStr::width(name) <= MODEL_NAME_W {
-        return name.to_string();
-    }
-    if let Some((head, tail)) = name.rsplit_once('-')
-        && tail.len() == 8
-        && tail.chars().all(|c| c.is_ascii_digit())
-        && !head.is_empty()
-    {
-        return head.to_string();
-    }
-    name.to_string()
+    raw.rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(raw)
+        .to_string()
 }
 
 #[cfg(test)]

@@ -514,8 +514,8 @@ fn test_model_cell_names_switch() {
     );
 }
 
-/// A model keeps its vendor prefix and only loses a gateway route or a
-/// trailing snapshot date, so the name still says whose model it is.
+/// A model keeps its vendor and version whole and only loses a gateway route,
+/// so the name still says whose model it is.
 #[test]
 fn test_model_names_keep_vendor() {
     assert_eq!(
@@ -533,8 +533,8 @@ fn test_model_names_keep_vendor() {
     );
     assert_eq!(
         display_model_id("claude-sonnet-4-20250514"),
-        "claude-sonnet-4",
-        "a snapshot date is dropped when the id does not fit"
+        "claude-sonnet-4-20250514",
+        "the snapshot date stays with the model version"
     );
 }
 

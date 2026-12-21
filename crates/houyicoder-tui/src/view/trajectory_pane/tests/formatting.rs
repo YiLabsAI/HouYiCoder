@@ -346,7 +346,7 @@ fn test_detail_span_matches_row() {
     let turn = turn(1, "ask");
     let detail = detail_of(record);
     let app = app();
-    let area = Rect::new(0, 0, 140, 20);
+    let area = Rect::new(0, 0, 160, 20);
     let l1 = lines_text(&detail::draw_turn_detail(&turn, &detail, 0, area, &app).1);
     let l2 = lines_text(&record_detail::draw_event_detail(&turn, &detail, 0, area, 0).1);
     for reading in ["4.2s", "1.2s", "2.1s"] {

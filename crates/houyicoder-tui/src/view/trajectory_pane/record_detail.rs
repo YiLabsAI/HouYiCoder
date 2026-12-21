@@ -120,10 +120,10 @@ pub(super) fn draw_event_detail_resolved(
         RecordBodyRead::Ready(record) => record,
         _ => summary_ev,
     };
-    // The detail is where the raw identity is checked, so the model is named
-    // in full here even when the rows above had to shorten it.
+    // The detail names the model by the same real id the rows above use, with
+    // only a gateway route dropped.
     let name = if ev.kind == TrajectoryRecordKind::Model {
-        format!(" {}", ev.name.as_deref().unwrap_or(""))
+        format!(" {}", display_model_id(ev.name.as_deref().unwrap_or("")))
     } else {
         ev.name
             .as_deref()

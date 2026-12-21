@@ -163,8 +163,13 @@ pub(crate) fn positioned_bar(
         return s;
     }
     let end = axis.map(start_ms.saturating_add(dur_ms));
-    let span_eighths =
+    let linear_eighths =
         (((end.saturating_sub(start)) as f64 / total as f64) * width as f64 * 8.0).round() as usize;
+    let span_eighths = if linear_eighths < 8 {
+        linear_eighths.max(duration_eighths(dur_ms)).clamp(1, 7)
+    } else {
+        linear_eighths
+    };
     let span_eighths = span_eighths.max(1).min((width - start_col) * 8);
     let full = span_eighths / 8;
     let fraction = span_eighths % 8;
@@ -181,15 +186,44 @@ pub(crate) fn positioned_bar(
     s
 }
 
+/// The eighth-block floor for one short call. Without it, a 40ms call and a
+/// 156ms call both draw the same hairline on a wide axis.
+fn duration_eighths(dur_ms: u64) -> usize {
+    match dur_ms {
+        0..50 => 1,
+        50..120 => 2,
+        120..280 => 3,
+        280..600 => 5,
+        600..1_200 => 6,
+        _ => 7,
+    }
+}
+
 /// One ruler line above the event rows, indented by prefix_w so dynamic kind
-/// widths keep the scale aligned with every bar below it.
-pub(crate) fn ruler_line_at(total_ms: u64, prefix_w: usize, width: usize) -> Line<'static> {
-    let left = "0s".to_string();
+/// widths keep the scale aligned with every bar below it. A scrolled viewport
+/// names its first row's offset on the turn clock and marks the visible span
+/// with a plus, so the reader can tell where the slice sits in the turn.
+pub(crate) fn ruler_line_at(
+    total_ms: u64,
+    offset_ms: u64,
+    prefix_w: usize,
+    width: usize,
+) -> Line<'static> {
+    let left = if offset_ms == 0 {
+        "0s".to_string()
+    } else {
+        format_span_ms(offset_ms)
+    };
+    let right = if offset_ms == 0 {
+        format_span_ms(total_ms)
+    } else {
+        format!("+{}", format_span_ms(total_ms))
+    };
     // The right label is truncated to what the axis can carry: a span wider
     // than the axis would push the ruler past the bar's columns, and a ruler
     // that is not the axis it labels is worse than a short one.
     let right = truncate_width(
-        &format_span_ms(total_ms),
+        &right,
         width.saturating_sub(UnicodeWidthStr::width(left.as_str()) + 1),
     );
     // The axis spans exactly the bar's columns, so a bar's position on the

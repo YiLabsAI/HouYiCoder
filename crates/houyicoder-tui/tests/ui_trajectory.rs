@@ -835,20 +835,20 @@ fn test_trajectory_switch_visible_narrow() {
         "the detail header states the chain:\n{detail}"
     );
     assert!(
-        detail.contains("model 1") && detail.contains("TTFT"),
-        "the timeline keeps the call ordinal and the wait:\n{detail}"
+        detail.contains("model 1") && detail.contains("first reply"),
+        "the timeline keeps the call ordinal and reply when telemetry yields:\n{detail}"
     );
     assert!(
         !detail.contains('┃'),
         "an instant draws no vertical rule:\n{detail}"
     );
     // A clean timeline row carries no trailing outcome symbol, so the model
-    // row's tail is its timing line on the real screen, not only in the
-    // accumulated output.
+    // row's tail is its reply on the real screen, not only in the accumulated
+    // output.
     let detail_screen = s.screen().contents();
     let model_row = detail_screen
         .lines()
-        .find(|line| line.contains("model 1") && line.contains("TTFT"))
+        .find(|line| line.contains("model 1") && line.contains("first reply"))
         .unwrap_or_else(|| panic!("no model row on the level 1 screen:\n{detail_screen}"));
     assert!(
         !model_row

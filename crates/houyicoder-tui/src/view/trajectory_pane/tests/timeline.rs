@@ -4,12 +4,13 @@
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::model::ModelCatalogEntry;
 
-use super::super::axis::ActiveAxis;
-use super::super::detail::layout::{ModelNames, layout_widths_for_test};
+use super::super::axis::{ActiveAxis, positioned_bar, ruler_line_at};
+use super::super::detail::layout::layout_widths_for_test;
 use super::super::list::draw_turn_list;
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
+use crate::view::relative_time::format_span_ms;
 use crate::view::trajectory_pane::filter::{TurnFacts, slow_threshold_ms};
 use crate::view::trajectory_pane::state::RecordFilter;
 use ratatui::style::Color;
@@ -126,7 +127,7 @@ fn test_timeline_fits_narrow() {
         (model, true),
     ];
     for (record, measured) in cases {
-        for width in [40u16, 60, 80, 100, 140] {
+        for width in [40u16, 60, 80, 100, 140, 160] {
             let mut turn = turn(1, "ask");
             turn.duration_ms = 1000;
             let detail = detail_of(record.clone());
@@ -150,9 +151,9 @@ fn test_timeline_fits_narrow() {
                 text.contains("10ms"),
                 "the duration keeps its room at {width}: {text:?}"
             );
-            // The summary floor leaves twenty columns at 80, so the measured
-            // split that needs more gives way there to the wider bar.
-            if measured && width >= 100 {
+            // The reply keeps its columns first; a measured suffix fits once
+            // the summary has room for both the compact split and the body.
+            if measured && width >= 160 {
                 assert!(
                     text.contains("tok/s"),
                     "a measured suffix keeps its columns where they fit: {text:?}"
@@ -978,7 +979,6 @@ fn test_timeline_wide_columns() {
     turn.duration_ms = 778_000;
     let detail = detail_of_all(records.clone());
     let app = app();
-    let names = ModelNames::new(&app.sessions.current.capabilities.model);
     let glyphs = detect_glyph_set();
     let partials: Vec<char> = (1..8).map(|e| glyphs.timeline_bar_partial(e)).collect();
     let bar_cells = |text: &str| {
@@ -988,7 +988,7 @@ fn test_timeline_wide_columns() {
     };
 
     for width in [80u16, 100, 120, 130, 160, 200, 300] {
-        let (bar_area, summary_w) = layout_widths_for_test(&records, &names, width as usize);
+        let (bar_area, summary_w) = layout_widths_for_test(&records, width as usize);
         if bar_area < TIMELINE_BAR_MAX_W {
             assert!(
                 bar_area.abs_diff(summary_w) <= 1,
@@ -1037,25 +1037,25 @@ fn test_timeline_wide_columns() {
     }
 }
 
-/// The catalog's display name names a model row and its switch label; the
-/// rows never fall back to the raw id when the host reported a short label.
+/// A catalog label never replaces the real model id, and every model row keeps
+/// the vendor and version whole.
 #[test]
-fn test_catalog_label_names_model() {
+fn test_model_keeps_real_name() {
     let mut app = app();
     app.sessions.current.capabilities.model.catalog.entries = vec![ModelCatalogEntry {
-        id: "deepseek-v4.1-flash".into(),
+        id: "deepseek-v4.1-flash-1214".into(),
         display_name: Some("Flash 1214".into()),
         description: None,
         effort: None,
         capabilities: Default::default(),
     }];
     let mut prior = record_of(TrajectoryRecordKind::Model, None);
-    prior.name = Some("deepseek-v4-pro-0813".into());
+    prior.name = Some("provider/deepseek-v4-pro-0813".into());
     prior.ordinal = 1;
     prior.duration_ms = 100;
     let mut now = record_of(TrajectoryRecordKind::Model, None);
-    now.name = Some("deepseek-v4.1-flash".into());
-    now.model_switch_from = Some("deepseek-v4-pro-0813".into());
+    now.name = Some("deepseek-v4.1-flash-1214".into());
+    now.model_switch_from = Some("provider/deepseek-v4-pro-0813".into());
     now.ordinal = 2;
     now.summary = "next".into();
     let detail = detail_of_all(vec![prior, now]);
@@ -1069,62 +1069,78 @@ fn test_catalog_label_names_model() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        text.contains("Flash 1214"),
-        "the catalog label names the model row: {text:?}"
+        text.contains("[switch: deepseek-v4-pro-0813 -> deepseek-v4.1-flash-1214]"),
+        "the switch names the real ids: {text:?}"
     );
     assert!(
-        text.contains("[switch: deepseek-v4-pro-0813 -> Flash 1214]"),
-        "the switch uses the short label: {text:?}"
+        text.contains("deepseek-v4-pro-0813") && text.contains("deepseek-v4.1-flash-1214"),
+        "every model row keeps its real id: {text:?}"
+    );
+    assert!(
+        !text.contains("Flash 1214"),
+        "the catalog label does not replace the id: {text:?}"
     );
     let (_, narrow_body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 30, 20), &app);
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 60, 20), &app);
     let narrow: String = narrow_body
         .iter()
         .flat_map(|l| l.spans.iter())
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        narrow.contains("Flash 1214"),
-        "the compact row uses the short label too: {narrow:?}"
+        narrow.contains("deepseek-v4.1"),
+        "the compact row keeps the current real id: {narrow:?}"
+    );
+    assert!(
+        !narrow.contains("Flash 1214"),
+        "the compact row does not use the catalog label: {narrow:?}"
     );
 }
 
-/// A catalog display name that is a bare gateway route is shortened the same
-/// way as a raw id.
+/// A gateway route is dropped while the real model id stays whole through the
+/// vendor and version, even when the catalog carries no label.
 #[test]
-fn test_catalog_gateway_label_shortens() {
+fn test_model_drops_gateway() {
     let mut app = app();
     app.sessions.current.capabilities.model.catalog.entries = vec![ModelCatalogEntry {
-        id: "openrouter/deepseek/deepseek-v4.1-flash".into(),
-        display_name: Some("openrouter/deepseek/deepseek-v4.1-flash".into()),
+        id: "provider/deepseek-v4.1-flash-1214".into(),
+        display_name: None,
         description: None,
         effort: None,
         capabilities: Default::default(),
     }];
     let mut record = record_of(TrajectoryRecordKind::Model, None);
-    record.name = Some("openrouter/deepseek/deepseek-v4.1-flash".into());
+    record.name = Some("provider/deepseek-v4.1-flash-1214".into());
     record.duration_ms = 100;
     let detail = detail_of(record);
-    let mut turn = turn(1, "gateway");
-    turn.duration_ms = 100;
+    let mut gateway_turn = turn(1, "gateway");
+    gateway_turn.duration_ms = 100;
     let (_, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+        detail::draw_turn_detail(&gateway_turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        text.contains("deepseek-v4.1-flash"),
-        "the gateway display name is shortened: {text:?}"
+        text.contains("deepseek-v4.1-flash-1214"),
+        "the real id survives whole: {text:?}"
     );
     assert!(
-        !text.contains("openrouter/"),
+        !text.contains("provider/"),
         "the gateway route is not shown: {text:?}"
+    );
+    let ask = turn(1, "ask");
+    let (l2_header, _, _, _) =
+        record_detail::draw_event_detail(&ask, &detail, 0, Rect::new(0, 0, 140, 20), 0);
+    let l2 = lines_text(&l2_header);
+    assert!(
+        l2.contains("deepseek-v4.1-flash-1214") && !l2.contains("provider/"),
+        "the detail level names the same real id: {l2:?}"
     );
 }
 
-/// The name column gains its wide allowance at 110 columns, the bar sits one
+/// The name column gains its wide allowance at 120 columns, the bar sits one
 /// space past the name column, and the wide bar stops at its cap.
 #[test]
 fn test_timeline_columns_balance() {
@@ -1136,7 +1152,6 @@ fn test_timeline_columns_balance() {
     let mut turn = turn(1, "columns");
     turn.duration_ms = 1_000;
     let app = app();
-    let names = ModelNames::new(&app.sessions.current.capabilities.model);
     let row_at = |width: u16| {
         let detail = detail_of(record.clone());
         let (_, body, _, _) =
@@ -1144,7 +1159,7 @@ fn test_timeline_columns_balance() {
         lines_text(from_ref(&body[0]))
     };
     let compact_row = row_at(100);
-    let wide = row_at(110);
+    let wide = row_at(120);
     assert_eq!(
         bar_column(&compact_row),
         27,
@@ -1152,15 +1167,15 @@ fn test_timeline_columns_balance() {
     );
     assert_eq!(
         bar_column(&wide),
-        33,
-        "a 110-column terminal gives the name 22 columns plus the bar gap: {wide:?}"
+        35,
+        "a 120-column terminal gives the name 24 columns plus the bar gap: {wide:?}"
     );
     assert!(
         wide.contains("abcdefghijklmnopqrs") && !compact_row.contains("abcdefghijklmnopqrs"),
         "the wide name column keeps more of the name: {compact_row:?} / {wide:?}"
     );
     let records = vec![record];
-    let (bar, summary) = layout_widths_for_test(&records, &names, 300);
+    let (bar, summary) = layout_widths_for_test(&records, 300);
     assert_eq!(bar, TIMELINE_BAR_MAX_W, "the wide bar stops at its cap");
     assert!(
         summary > bar,
@@ -1198,7 +1213,7 @@ fn test_model_telemetry_dimmed() {
     let detail = detail_of(record);
     let app = app();
     let (_, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 200, 20), &app);
     let spans: Vec<_> = body[0].spans.iter().collect();
     let telemetry = spans
         .iter()
@@ -1228,43 +1243,8 @@ fn test_model_telemetry_dimmed() {
         "two spaces separate telemetry from the body: {text:?}"
     );
     assert!(
-        body[0].width() <= 140,
+        body[0].width() <= 200,
         "the row stays inside its terminal width: {text:?}"
-    );
-}
-
-/// A catalog entry with no display name still shortens its id through the
-/// vendor and snapshot-date rules instead of keeping the raw gateway id.
-#[test]
-fn test_catalog_unlabeled_model_shortens() {
-    let mut app = app();
-    app.sessions.current.capabilities.model.catalog.entries = vec![ModelCatalogEntry {
-        id: "provider/deepseek-v4.1-flash-08132025".into(),
-        display_name: None,
-        description: None,
-        effort: None,
-        capabilities: Default::default(),
-    }];
-    let mut record = record_of(TrajectoryRecordKind::Model, None);
-    record.name = Some("provider/deepseek-v4.1-flash-08132025".into());
-    record.duration_ms = 100;
-    let detail = detail_of(record);
-    let mut turn = turn(1, "unlabeled");
-    turn.duration_ms = 100;
-    let (_, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
-    let text: String = body
-        .iter()
-        .flat_map(|l| l.spans.iter())
-        .map(|s| s.content.as_ref())
-        .collect();
-    assert!(
-        text.contains("deepseek-v4.1"),
-        "the vendor prefix and date are stripped: {text:?}"
-    );
-    assert!(
-        !text.contains("provider/"),
-        "the raw gateway id is not shown: {text:?}"
     );
 }
 
@@ -1367,9 +1347,8 @@ fn test_large_turn_renders_bounded() {
     }
 }
 
-/// A summary column too narrow for the token counts still shows the wait and
-/// the rate, the two figures a model row is scanned for, and keeps them when
-/// the compact split fits exactly.
+/// A model reply keeps its own columns: telemetry gives up the full split
+/// first, and clears when even the compact split would crowd the body.
 #[test]
 fn test_timing_survives_narrow() {
     let mut record = record_of(TrajectoryRecordKind::Model, Some("deepseek-v4.1-flash"));
@@ -1403,22 +1382,229 @@ fn test_timing_survives_narrow() {
         );
         lines_text(&body)
     };
-    let text = row_at(100);
-    assert!(text.contains("TTFT 210ms"), "the wait survives: {text:?}");
-    assert!(text.contains("tok/s"), "the rate survives: {text:?}");
+    let narrow = row_at(100);
     assert!(
-        !text.contains(" in / "),
-        "the token counts give way first: {text:?}"
+        narrow.contains("first reply"),
+        "the body stays visible: {narrow:?}"
     );
-    let exact = row_at(97);
     assert!(
-        exact.contains("TTFT 210ms"),
-        "the compact split fits exactly at this width: {exact:?}"
+        !narrow.contains("TTFT"),
+        "telemetry clears when the compact split cannot fit: {narrow:?}"
     );
-    let wide = row_at(160);
+    let medium = row_at(160);
+    assert!(
+        medium.contains("TTFT 210ms") && medium.contains("tok/s"),
+        "the compact split keeps the wait and rate: {medium:?}"
+    );
+    assert!(
+        medium.contains("first reply"),
+        "the body keeps its columns beside the compact split: {medium:?}"
+    );
+    assert!(
+        !medium.contains(" in / "),
+        "the full split degrades before crowding the body: {medium:?}"
+    );
+    let wide = row_at(260);
     assert!(
         wide.contains("200 in / 20 out"),
-        "the full split keeps the token counts: {wide:?}"
+        "the full split returns when the summary column is wide: {wide:?}"
+    );
+}
+
+/// The telemetry prefix keeps to forty-five percent of the summary column, so
+/// a long model reply keeps at least fifty-five percent when the full split
+/// degrades to the compact one.
+#[test]
+fn test_model_summary_width() {
+    let mut record = record_of(TrajectoryRecordKind::Model, Some("deepseek-v4.1-flash"));
+    record.name = Some("deepseek-v4.1-flash".into());
+    record.summary =
+        "a long model reply that keeps its own columns readable even beside a failed tag".into();
+    record.duration_ms = 900;
+    record.timing = Some(EventTiming {
+        total_ms: 800,
+        ttft_ms: Some(210),
+        decode_ms: Some(100),
+        reasoning_ms: Some(300),
+        response_ms: Some(400),
+    });
+    record.usage = Some(EventUsage {
+        input: Some(200),
+        output: Some(20),
+        cache_read: None,
+        cache_write: None,
+        reasoning: None,
+        provenance: UsageProvenance::ALL_REPORTED,
+    });
+    let records = vec![record.clone()];
+    let detail = detail_of(record.clone());
+    let mut turn = turn(1, "ask");
+    turn.duration_ms = 1_000;
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 160, 20), &app);
+    let (_, summary_w) = layout_widths_for_test(&records, 160);
+    let telemetry = body[0]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("TTFT"))
+        .expect("a compact telemetry prefix");
+    let summary = body[0]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("a long model reply"))
+        .expect("the model reply");
+    assert!(
+        UnicodeWidthStr::width(telemetry.content.as_ref()) <= summary_w * 45 / 100,
+        "telemetry stays within forty-five percent: {:?}",
+        telemetry.content
+    );
+    assert!(
+        UnicodeWidthStr::width(summary.content.as_ref()) >= summary_w * 55 / 100,
+        "the reply keeps at least fifty-five percent: {:?}",
+        summary.content
+    );
+    let text = lines_text(from_ref(&body[0]));
+    assert!(text.contains("TTFT 210ms"), "the wait stays: {text:?}");
+    assert!(text.contains("tok/s"), "the rate stays: {text:?}");
+    assert!(!text.contains(" in / "), "full metrics give way: {text:?}");
+
+    let mut failed = record;
+    failed.outcome = RecordOutcome::Failed;
+    failed.failures = 1;
+    let failed_records = vec![failed.clone()];
+    let failed_detail = detail_of(failed);
+    let (_, failed_body, _, _) =
+        detail::draw_turn_detail(&turn, &failed_detail, 0, Rect::new(0, 0, 200, 20), &app);
+    let (_, failed_summary_w) = layout_widths_for_test(&failed_records, 200);
+    let failed_telemetry = failed_body[0]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("TTFT"))
+        .expect("a compact telemetry prefix beside the failed tag");
+    let failed_reply = failed_body[0]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("a long model reply"))
+        .expect("the model reply beside the failed tag");
+    assert!(
+        UnicodeWidthStr::width(failed_telemetry.content.as_ref()) <= failed_summary_w * 45 / 100,
+        "failed telemetry stays within forty-five percent: {:?}",
+        failed_telemetry.content
+    );
+    assert!(
+        UnicodeWidthStr::width(failed_reply.content.as_ref()) >= failed_summary_w * 55 / 100,
+        "the failed reply keeps its body width: {:?}",
+        failed_reply.content
+    );
+
+    let (_, tight_body, _, _) =
+        detail::draw_turn_detail(&turn, &failed_detail, 0, Rect::new(0, 0, 160, 20), &app);
+    let (_, tight_summary_w) = layout_widths_for_test(&failed_records, 160);
+    let tight_text = lines_text(from_ref(&tight_body[0]));
+    let tight_reply = tight_body[0]
+        .spans
+        .iter()
+        .find(|span| span.content.contains("a long model reply"))
+        .expect("the model reply keeps its columns beside the failed tag");
+    assert!(
+        !tight_text.contains("TTFT"),
+        "telemetry clears before crowding the failed reply: {tight_text:?}"
+    );
+    assert!(
+        UnicodeWidthStr::width(tight_reply.content.as_ref()) >= tight_summary_w * 55 / 100,
+        "the tight failed reply keeps its body width: {:?}",
+        tight_reply.content
+    );
+}
+
+/// A short call keeps a duration floor on its eighth-block width so a 40ms
+/// call and a 156ms call do not draw the same hairline on a wide axis.
+#[test]
+fn test_timeline_subcell_bins() {
+    let mut span = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+    span.start_ms = 0;
+    span.duration_ms = 100_000;
+    let axis = ActiveAxis::new(from_ref(&span));
+    let glyphs = detect_glyph_set();
+    let short = positioned_bar(0, 40, &axis, 50);
+    let medium = positioned_bar(0, 156, &axis, 50);
+    assert_eq!(
+        short.chars().next(),
+        Some(glyphs.timeline_bar_partial(1)),
+        "40ms reads as one eighth: {short:?}"
+    );
+    assert_eq!(
+        medium.chars().next(),
+        Some(glyphs.timeline_bar_partial(3)),
+        "156ms reads as three eighths: {medium:?}"
+    );
+    assert_ne!(short, medium, "the two short calls stay distinguishable");
+}
+
+/// The ruler keeps the top span unmarked and gives a scrolled viewport its
+/// first-row offset plus a plus-prefixed visible span.
+#[test]
+fn test_ruler_offset_label() {
+    let top = ruler_line_at(55_200, 0, 2, 80);
+    let top_text = lines_text(from_ref(&top));
+    assert!(
+        top_text.contains("0s"),
+        "the top starts at zero: {top_text:?}"
+    );
+    assert!(
+        top_text.contains("55.2s") && !top_text.contains("+55.2s"),
+        "the top span carries no plus: {top_text:?}"
+    );
+    let scrolled = ruler_line_at(55_200, 724_000, 2, 80);
+    let scrolled_text = lines_text(from_ref(&scrolled));
+    assert!(
+        scrolled_text.contains("12m 4s"),
+        "a scrolled ruler names the first row's offset: {scrolled_text:?}"
+    );
+    assert!(
+        scrolled_text.contains("+55.2s"),
+        "a scrolled span carries the plus: {scrolled_text:?}"
+    );
+}
+
+/// A scrolled viewport wires the first visible row's start into the ruler.
+#[test]
+fn test_scrolled_ruler_in_view() {
+    let mut records = Vec::new();
+    for i in 0..14u64 {
+        let mut record = record_of(TrajectoryRecordKind::Tool, Some("bash"));
+        record.name = Some("bash".into());
+        record.summary = format!("row {i}");
+        record.start_ms = i * 60_000;
+        record.duration_ms = 1_000;
+        records.push(record);
+    }
+    let mut turn = turn(1, "long");
+    turn.duration_ms = 840_000;
+    let detail = detail_of_all(records);
+    let app = app();
+    let (header, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 13, Rect::new(0, 0, 120, 14), &app);
+    let ruler = header
+        .iter()
+        .map(|line| lines_text(from_ref(line)))
+        .find(|line| line.matches('·').count() > 4)
+        .expect("a ruler line");
+    let first = lines_text(from_ref(&body[0]));
+    let row = (0..14usize)
+        .rev()
+        .find(|i| first.contains(&format!("row {i}")))
+        .expect("the first visible row is named");
+    assert!(row > 0, "the viewport has scrolled: {first:?}");
+    let offset = format_span_ms(row as u64 * 60_000);
+    assert!(
+        ruler.contains(&offset),
+        "the ruler names the first visible row offset {offset:?}: {ruler:?}"
+    );
+    assert!(
+        ruler.contains('+'),
+        "the scrolled span carries a plus: {ruler:?}"
     );
 }
 

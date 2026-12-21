@@ -1346,7 +1346,7 @@ fn test_turn_detail_latency_split() {
     let detail = detail_of_all(vec![record]);
     let app = app();
     let (_, body, _, _) =
-        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 160, 20), &app);
     let text: String = body
         .iter()
         .flat_map(|l| l.spans.iter())

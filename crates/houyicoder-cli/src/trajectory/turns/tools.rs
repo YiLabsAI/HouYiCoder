@@ -3,9 +3,11 @@
 //! delegation's call is counted while its Agent record stands for the row.
 
 use houyicoder_protocol::tool::{is_hook_refusal, tool_result_not_run, tool_result_refused};
+use houyicoder_service::composition::workspace_cwd;
 use houyicoder_tui::result_body::extract_body;
 use houyicoder_tui::view::relative_time::format_span_ms;
 use serde_json::Value;
+use std::sync::OnceLock;
 
 use super::*;
 
@@ -339,10 +341,11 @@ fn todo_summary(input: &Value) -> Option<String> {
 }
 
 fn bash_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) -> String {
+    let base = compact_cd_prefix(base);
     if outcome != RecordOutcome::Ok {
         let reason = bash_failure_label(output, body);
         return if reason.is_empty() {
-            base.to_string()
+            base
         } else {
             format!("{base} → {reason}")
         };
@@ -351,7 +354,69 @@ fn bash_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) 
     if !first.is_empty() && !first.contains('\n') && first.chars().count() <= 60 {
         return format!("{base} → {first}");
     }
-    base.to_string()
+    base
+}
+
+/// The workspace root the process resolved at startup, shared by every bash
+/// row so the fold does not walk the directory tree per call.
+fn current_workspace() -> &'static str {
+    static WORKSPACE: OnceLock<String> = OnceLock::new();
+    WORKSPACE.get_or_init(|| workspace_cwd(None))
+}
+
+/// Shorten a leading cd into the workspace: the directory prefix is dropped,
+/// while a cd elsewhere leaves only its last segment as an at-prefix. The
+/// original full command stays in the record input for the detail level.
+fn compact_cd_prefix(base: &str) -> String {
+    compact_cd_prefix_in(base, current_workspace())
+}
+
+fn compact_cd_prefix_in(base: &str, workspace: &str) -> String {
+    let Some(command) = base.strip_prefix("$ ") else {
+        return base.to_string();
+    };
+    let Some((dir, rest)) = split_leading_cd(command) else {
+        return base.to_string();
+    };
+    let dir = trim_trailing_separators(dir);
+    let workspace = trim_trailing_separators(workspace);
+    let prefix = if dir == workspace || dir == "." {
+        String::new()
+    } else {
+        format!("@{} ", dir_leaf(dir))
+    };
+    format!("$ {prefix}{rest}")
+}
+
+fn trim_trailing_separators(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() { path } else { trimmed }
+}
+
+fn split_leading_cd(command: &str) -> Option<(&str, &str)> {
+    let rest = command.strip_prefix("cd ")?;
+    let (dir, tail) = match rest.chars().next()? {
+        quote @ ('\'' | '"') => {
+            let after = &rest[quote.len_utf8()..];
+            let end = after.find(quote)?;
+            (&after[..end], &after[end + 1..])
+        }
+        _ => {
+            let end = rest.find(char::is_whitespace)?;
+            (&rest[..end], &rest[end..])
+        }
+    };
+    let tail = tail.trim_start().strip_prefix("&&")?.trim_start();
+    if dir.is_empty() || tail.is_empty() {
+        return None;
+    }
+    Some((dir, tail))
+}
+
+fn dir_leaf(dir: &str) -> &str {
+    dir.rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(dir)
 }
 
 fn bash_failure_label(output: &Value, body: &str) -> String {
@@ -427,6 +492,9 @@ fn write_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str)
         format!("{base} · {detail}")
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 fn glob_summary(base: &str, output: &Value, outcome: RecordOutcome, body: &str) -> String {
     if outcome != RecordOutcome::Ok {
