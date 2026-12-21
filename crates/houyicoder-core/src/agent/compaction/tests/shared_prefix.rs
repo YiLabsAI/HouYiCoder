@@ -22,7 +22,7 @@ use crate::agent::compaction::manifest::{
 };
 use crate::agent::compaction::summarization::{SUMMARIZER_INSTRUCTION, shared_summary_instruction};
 use crate::agent::runner_config::RunnerConfig;
-use crate::agent::tool::{ToolRegistry, ToolSource};
+use crate::agent::tool_runtime::registry::{ToolRegistry, ToolSource};
 
 fn text_response(text: &str, model: &str) -> CompletionResponse {
     CompletionResponse {

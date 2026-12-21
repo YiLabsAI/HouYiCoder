@@ -3,6 +3,7 @@
 //! recall meter, and the statistics view.
 
 use super::*;
+use crate::agent::tool_runtime::turn_index::transcript_item;
 use houyicoder_api::session::TrajectoryHead;
 use houyicoder_api::session::TrajectoryPage;
 use houyicoder_api::session::TrajectoryPosition;

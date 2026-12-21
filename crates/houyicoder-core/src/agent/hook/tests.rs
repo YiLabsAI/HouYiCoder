@@ -15,7 +15,7 @@ use crate::agent::ToolRegistry;
 use crate::agent::memory::reward_snapshot::capture_reward_snapshot;
 use crate::agent::resolve::ToolCallPlan;
 use crate::agent::tests::runner_with;
-use crate::agent::tool::StubTool;
+use crate::agent::tool_runtime::registry::StubTool;
 use houyicoder_api::agent_event::{AgentEventHandlers, UserNoticeEvent};
 use houyicoder_api::tool::Tool;
 use houyicoder_provider::FakeProvider;

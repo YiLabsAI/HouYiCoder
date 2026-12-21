@@ -11,7 +11,7 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::extension::ToolError;
 
-use crate::agent::diff::unified_diff;
+use super::diff::unified_diff;
 use crate::snapshot::file_transaction::FileTransaction;
 
 /// Max bytes Edit will read into memory. Files larger than this are refused.

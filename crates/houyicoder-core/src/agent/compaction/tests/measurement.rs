@@ -32,7 +32,7 @@ use crate::agent::compaction::manifest::{
 };
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::status::OccupancyState;
-use crate::agent::tool::{ToolRegistry, ToolSource};
+use crate::agent::tool_runtime::registry::{ToolRegistry, ToolSource};
 use houyicoder_provider::FakeProvider;
 
 struct FixedSummary;

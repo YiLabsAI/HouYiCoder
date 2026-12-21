@@ -1,7 +1,10 @@
 //! Tests for this module.
 
 use super::*;
+use crate::agent::tool_runtime::spawn_result::{build_tool_result, orphaned_result};
+use houyicoder_api::spawn::SpawnOutcome;
 use houyicoder_context::SessionId;
+use houyicoder_protocol::llm::Usage;
 use houyicoder_protocol::tool::{tool_result_failed, tool_result_not_run};
 use std::collections::HashSet;
 

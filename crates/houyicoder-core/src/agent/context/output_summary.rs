@@ -12,7 +12,7 @@ use houyicoder_protocol::tool::{
 };
 use serde_json::{Value, json};
 
-use crate::agent::tools::TRUNCATION_NOTE_PREFIX;
+use crate::agent::tool_runtime::truncation::TRUNCATION_NOTE_PREFIX;
 
 /// Characters above which a successful verification command is summarized.
 const VERIFICATION_LIMIT_CHARS: usize = 4_000;

@@ -1,7 +1,7 @@
 //! Configures Runner collaborators and runtime policy.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use houyicoder_context::SessionDescriptorStore;
@@ -22,6 +22,7 @@ use crate::agent::manifest::Summarizer;
 use crate::agent::memory::{MemoryRuntime, MutationLog};
 use crate::agent::multi_agent::bus_types::BusMessage;
 use crate::agent::reducer::ToolOutputReducer;
+use crate::agent::runner_config::RunnerConfig;
 use crate::agent::skill_reload::SkillReloadGuard;
 use crate::agent::tools::{
     MemoryArchiveTool, MemoryDeleteTool, MemoryDemoteTool, MemoryPromoteTool, MemoryReadTool,
@@ -32,12 +33,14 @@ use houyicoder_api::agent_event::AgentEventHandlers;
 use houyicoder_api::cache_policy::CachePolicyProvider;
 use houyicoder_api::cost_model::CostModelProvider;
 use houyicoder_api::memory::MemoryProvider;
+use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::result_catalog::ResultCatalog;
+use houyicoder_api::session::SessionLog;
 use houyicoder_api::skill::{SkillRegistry, SkillSnapshot};
 use houyicoder_api::trust::TrustState;
 use houyicoder_context::CheckpointManifest;
 use houyicoder_context::Disposition;
-use houyicoder_context::MemoryOrigin;
+use houyicoder_context::{MemoryOrigin, MemoryScope};
 use houyicoder_protocol::llm::ProviderError;
 use houyicoder_protocol::llm::ToolDef;
 use std::sync::RwLock;
@@ -70,6 +73,37 @@ impl AssemblyParts {
             mcp_instructions: self.mcp_instructions.as_deref(),
         }
     }
+}
+
+/// Build an isolated consolidation runner with memory management tools.
+/// Recall stays disabled because the consolidation prompt contains the index.
+pub(crate) fn build_forked_dream_runner(
+    store: Arc<dyn SessionLog>,
+    provider: Arc<dyn ModelProvider>,
+    memory: Arc<dyn MemoryProvider>,
+    cwd: &Path,
+    config: RunnerConfig,
+    recorder: Arc<MutationLog>,
+) -> Runner {
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(
+        MemoryWriteTool::new(memory.clone())
+            .with_recorder(recorder.clone())
+            .with_origin(MemoryOrigin::Dream)
+            .with_pinned_scope(MemoryScope::Auto),
+    ));
+    tools.register(Arc::new(MemoryReadTool::new(memory.clone())));
+    tools.register(Arc::new(
+        MemoryDeleteTool::new_pinned(memory.clone(), MemoryScope::Auto)
+            .with_recorder(recorder.clone())
+            .with_origin(MemoryOrigin::Dream),
+    ));
+    tools.register(Arc::new(
+        MemoryArchiveTool::new_pinned(memory.clone(), MemoryScope::Auto)
+            .with_recorder(recorder)
+            .with_origin(MemoryOrigin::Dream),
+    ));
+    Runner::new(store, provider, tools, config).with_cwd(cwd.to_path_buf())
 }
 
 impl Runner {

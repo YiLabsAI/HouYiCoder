@@ -21,6 +21,8 @@ use houyicoder_protocol::frontend::BackgroundTaskId;
 use houyicoder_protocol::tool::is_user_shell_call_id;
 use serde_json::{Value, json};
 
+use crate::agent::tool_runtime::truncation::TRUNCATION_NOTE_PREFIX;
+
 /// Fold a notice about the call itself into stderr so the user sees it inline
 /// with the command's own output. It is not the command's error, but stderr is
 /// the channel the render path already shows verbatim.
@@ -302,11 +304,6 @@ async fn finish_capture(
 /// copy stays in the capture, so raising the bound later costs model context
 /// but no stored bytes.
 pub(super) const BASH_MAX_OUTPUT_CHARS: usize = 30_000;
-
-/// The opening words of the note appended when the bash output bound cuts a
-/// result down. Context assembly reads this marker to leave an already-bounded
-/// result alone: its stored text no longer holds the full output.
-pub(crate) const TRUNCATION_NOTE_PREFIX: &str = "Output truncated (";
 
 /// Chars kept from the head of an over-cap output, before the truncation
 /// marker. A head-heavy listing (a log or a grep) keeps its newest context at

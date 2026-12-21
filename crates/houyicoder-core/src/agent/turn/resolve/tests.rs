@@ -14,13 +14,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::agent::DelegationTool;
 use crate::agent::HookRegistry;
 use crate::agent::RunOutcome;
 use crate::agent::ToolRegistry;
 use crate::agent::hook::{Hook, HookContext, HookError, HookEvent, HookSource, HookVerdict};
 use crate::agent::multi_agent::registry::{BuiltInRegistry, built_in_all};
 use crate::agent::tests::runner_with;
-use crate::agent::tools::DelegationTool;
 use houyicoder_provider::FakeProvider;
 
 fn subject(skill: &str) -> GrantSubject {

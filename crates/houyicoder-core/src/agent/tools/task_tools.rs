@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::select;
 use tokio::time::{sleep, timeout_at};
 
-use super::delegation::bound_child_summary;
+use crate::agent::tool_runtime::spawn_result::bound_child_summary;
 
 /// List every child the session delegates to, running and finished.
 pub struct TaskListTool;

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use super::{ConversationSearchTool, TRANSCRIPT_PAGE, folded_event_ids, record_context_recall};
 use crate::agent::context::fold::PayloadKind;
+use crate::agent::tool_runtime::turn_index::transcript_item;
 
 /// The most characters one call result read returns.
 pub(super) const MAX_READ_CHARS: usize = 8_000;
@@ -150,7 +151,7 @@ fn find_event_text(
         position = page.next;
         for event in &page.events {
             if target == Some(event.id)
-                && let Some((_, text)) = super::transcript_item(event)
+                && let Some((_, text)) = transcript_item(event)
             {
                 target_keys.push(user_key.clone());
                 match &event.event {

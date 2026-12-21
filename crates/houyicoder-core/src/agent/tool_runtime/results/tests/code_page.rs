@@ -12,7 +12,7 @@ use houyicoder_platform::host::text::OutputEncoding;
 use houyicoder_protocol::result_catalog::{ResultContent, ResultId, ResultRange, ResultReadQuery};
 use serde_json::json;
 
-use crate::agent::tools::result_capture::SessionResultCapture;
+use crate::agent::tool_runtime::result_capture::SessionResultCapture;
 
 use super::SessionResultCatalog;
 use super::{entry, store};

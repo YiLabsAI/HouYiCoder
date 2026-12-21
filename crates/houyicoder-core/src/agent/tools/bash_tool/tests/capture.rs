@@ -23,7 +23,7 @@ use houyicoder_session::SessionStore;
 use serde_json::json;
 
 use super::super::BashTool;
-use crate::agent::tools::SessionResultCapture;
+use crate::agent::tool_runtime::result_capture::SessionResultCapture;
 
 /// A session that prints a fixed payload through the capture path and answers
 /// with the same bytes as the command's result.

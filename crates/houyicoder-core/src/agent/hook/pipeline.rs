@@ -38,7 +38,7 @@ use super::{
 };
 use crate::agent::append::{ToolTiming, split_tool_diff};
 use crate::agent::resolve::ToolCallPlan;
-use crate::agent::tools::SessionResultCapture;
+use crate::agent::tool_runtime::result_capture::SessionResultCapture;
 use crate::agent::turn::fallback::{
     FallbackToolOutcome, RefusalBy, RefusalVerdict, refused_json, tool_error_json,
 };

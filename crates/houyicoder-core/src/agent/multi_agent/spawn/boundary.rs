@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::warn;
 
 use crate::agent::append::new_event;
-use crate::agent::tools::orphaned_result;
+use crate::agent::tool_runtime::spawn_result::orphaned_result;
 
 use super::SpawnError;
 

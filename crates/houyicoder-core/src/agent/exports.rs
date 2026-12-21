@@ -13,7 +13,6 @@ pub use crate::agent::context::{
     AssembledContext, CategoryBreakdown, ContextBreakdown, ContextBuilder, ContextMeasurement,
     GridCell, Section, SectionKind, Tokenizer, build_grid,
 };
-pub use crate::agent::diff::unified_diff;
 pub use crate::agent::hook::HookError;
 pub use crate::agent::hook::command::CommandHook;
 pub use crate::agent::hook::command::parse_event;
@@ -39,14 +38,16 @@ pub use crate::agent::skill_reload::SkillReloadGuard;
 pub use crate::agent::status::{StatusSnapshot, UsageAccumulator};
 pub use crate::agent::step::{ApprovalDecision, ApprovalRequest, NextStep, TurnOutcome};
 pub use crate::agent::thinking::thinking_brief;
-pub use crate::agent::tool::{StubTool, ToolRegistry};
+pub use crate::agent::tool_runtime::registry::{StubTool, ToolRegistry, ToolSource};
+pub use crate::agent::tool_runtime::results::SessionResultCatalog;
+pub use crate::agent::tool_runtime::spawn_result::bound_child_summary;
+pub use crate::agent::tools::diff::unified_diff;
 pub use crate::agent::tools::{
     AskUserQuestionTool, BashTool, ConversationSearchTool, DelegationTool, EditTool,
     EnterWorktreeTool, ExitWorktreeTool, GlobTool, GrepTool, MemoryArchiveTool, MemoryDeleteTool,
     MemoryDemoteTool, MemoryPromoteTool, MemoryReadTool, MemorySearchTool, MemoryWriteTool,
-    MultiEditTool, ReadTool, SendMessageTool, SessionResultCatalog, SkillTool, TaskListTool,
-    TaskOutputTool, TaskStopTool, TodoItem, TodoStatus, TodoWriteTool, ToolSource, WebFetchTool,
-    WriteTool, bound_child_summary,
+    MultiEditTool, ReadTool, SendMessageTool, SkillTool, TaskListTool, TaskOutputTool,
+    TaskStopTool, TodoItem, TodoStatus, TodoWriteTool, WebFetchTool, WriteTool,
 };
 pub use crate::agent::turn_group::assemble_model_input;
 pub use crate::agent::verify::{VerifyFailure, VerifyGate};

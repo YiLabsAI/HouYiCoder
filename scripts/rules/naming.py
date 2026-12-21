@@ -63,7 +63,7 @@ ALLOWED_TOP_MODULES: dict[str, frozenset[str]] = {
     "crates/houyicoder-core/src/agent": frozenset({
         "append", "builder", "compaction", "context", "exports", "hook",
         "inference", "memory", "multi_agent", "runner_config", "skill",
-        "status", "tests", "tools", "turn", "worktree",
+        "status", "tests", "tool_runtime", "tools", "turn", "worktree",
     }),
     "crates/houyicoder-service/src": frozenset({
         "lib", "acp", "agent_registry", "child_process", "composition", "consent",

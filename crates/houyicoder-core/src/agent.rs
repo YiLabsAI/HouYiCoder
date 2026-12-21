@@ -19,6 +19,7 @@ pub mod memory;
 pub mod multi_agent;
 pub(crate) mod skill;
 pub(crate) mod status;
+pub(crate) mod tool_runtime;
 pub(crate) mod tools;
 pub(crate) mod turn;
 pub mod worktree;
@@ -35,7 +36,6 @@ pub(crate) use skill::{
     slash as skill_slash,
 };
 pub(crate) use status::{obs_wire, redundancy};
-pub(crate) use tools::{diff, registry as tool};
 pub(crate) use turn::incomplete_tasks::ChecklistReminder;
 pub(crate) use turn::{
     direct_shell, fallback, incomplete_tasks, input_queue, outcome_counts, resolve, result, step,

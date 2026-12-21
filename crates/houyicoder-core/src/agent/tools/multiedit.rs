@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
 
+use super::diff::unified_diff;
 use super::file_edit::{apply_one, read_editable_text, write_recorded};
 use crate::agent::conditional_activation::ConditionalSkillActivator;
-use crate::agent::diff::unified_diff;
 use crate::snapshot::file_transaction::FileTransaction;
 
 /// Apply multiple edits atomically to one file. Each edit is {old_string,

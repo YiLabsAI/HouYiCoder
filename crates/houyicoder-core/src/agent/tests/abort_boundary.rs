@@ -12,7 +12,7 @@ use super::runner_with;
 use crate::agent::extractor::{ExtractionLogs, MemoryExtractor};
 use crate::agent::memory::{MemoryGates, MemoryRuntime};
 use crate::agent::runner_config::RunnerConfig;
-use crate::agent::tool::ToolRegistry;
+use crate::agent::tool_runtime::registry::ToolRegistry;
 use crate::agent::{RunOutcome, Runner, VerifyFailure, VerifyGate};
 use futures::StreamExt;
 use futures::stream::iter;

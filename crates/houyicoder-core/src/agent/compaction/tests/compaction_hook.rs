@@ -21,7 +21,7 @@ use crate::agent::manifest::{
 };
 use crate::agent::runner_config::RunnerConfig;
 use crate::agent::status::OccupancyState;
-use crate::agent::tool::ToolRegistry;
+use crate::agent::tool_runtime::registry::ToolRegistry;
 use houyicoder_context::Disposition;
 use houyicoder_context::HookEventKind;
 use houyicoder_protocol::frontend::status::OccupancySource;
