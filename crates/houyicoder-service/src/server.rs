@@ -13,8 +13,6 @@
 //! frame format (NDJSON frames of protocol serde types), never the client
 //! carrier trait, so the service never depends on the layer above it.
 
-#![allow(dead_code)] // pub server type consumed by other crates and tests; locally unused
-
 use std::sync::Arc;
 
 use crate::composition::multi_agent::permission_request_from;

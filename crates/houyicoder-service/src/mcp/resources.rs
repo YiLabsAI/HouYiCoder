@@ -50,13 +50,6 @@ impl ListMcpResourcesTool {
         }
     }
 
-    /// Shrink the inline bound, so a test can reach the externalize path
-    /// without holding a huge listing.
-    pub(crate) fn with_inline_budget(mut self, budget: usize) -> Self {
-        self.inline_budget = budget;
-        self
-    }
-
     /// Restrict the listing to the servers a child definition mounts.
     pub(crate) fn with_allowed_servers(mut self, servers: Option<Vec<String>>) -> Self {
         self.allowed_servers = servers;
@@ -168,6 +161,7 @@ impl ReadMcpResourceTool {
 
     /// Shrink the inline bound, so a test can reach the externalize path
     /// without holding a huge resource.
+    #[cfg(test)]
     pub(crate) fn with_inline_budget(mut self, budget: usize) -> Self {
         self.inline_budget = budget;
         self

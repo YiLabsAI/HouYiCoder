@@ -46,6 +46,7 @@ struct HookDedupKey {
 /// Build command hooks from source-tagged configuration. Unknown events are
 /// reported and skipped; source tags preserve the workspace trust boundary.
 /// Returns None when no valid hook remains.
+#[cfg(test)]
 pub(crate) fn build_hook_registry(
     specs: &[(HookSpec, HookSource)],
     launcher: Arc<dyn ProcessLauncher>,
@@ -350,6 +351,7 @@ impl ConfigHookReloader {
 /// Build the shared session registry from configured hooks and the built-in
 /// skill-grant hook. Source order defines duplicate precedence, while source
 /// tags preserve workspace trust checks.
+#[cfg(test)]
 pub(crate) fn build_session_registry(
     gate: Arc<dyn ModeGate>,
     launcher: Arc<dyn ProcessLauncher>,

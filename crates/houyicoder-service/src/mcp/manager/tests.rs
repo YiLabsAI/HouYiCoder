@@ -442,8 +442,8 @@ async fn test_resources_follow_connection() {
     }
     let mut live = LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
@@ -864,8 +864,8 @@ async fn test_roots_served_follows_request() {
     }
     let mut live = LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served: Arc::clone(&roots_flag),
     };
@@ -948,8 +948,8 @@ async fn test_refetch_skips_disabled() {
     }
     let mut live = LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served,
     };
@@ -1039,8 +1039,8 @@ async fn test_listing_merges_pages() {
     }
     let mut live = LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served,
     };
@@ -1114,8 +1114,8 @@ async fn test_undeclared_resources_skipped() {
     }
     let mut live = LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served,
     };
@@ -1279,8 +1279,8 @@ async fn test_refetch_keeps_page_error() {
     }
     let mut live = LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served,
     };

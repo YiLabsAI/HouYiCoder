@@ -417,6 +417,7 @@ pub(crate) fn permission_mode_to_wire(
 /// Inverse of permission_mode_to_wire: take a wire PermissionMode back to the
 /// engine form the gate stores. The server is the single write authority for
 /// mode; the frontend never names the engine PermissionMode.
+#[cfg(test)]
 pub(crate) fn permission_mode_from_wire(
     mode: PermissionMode,
 ) -> houyicoder_permission::PermissionMode {

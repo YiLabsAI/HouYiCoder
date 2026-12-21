@@ -96,11 +96,13 @@ impl SessionRegistry {
     }
 
     /// How many sessions the connection currently hosts.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.sessions.len()
     }
 
     /// True when no session is registered.
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.sessions.is_empty()
     }

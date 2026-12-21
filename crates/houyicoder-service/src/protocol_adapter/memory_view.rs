@@ -7,6 +7,7 @@ use houyicoder_protocol::frontend::memory::{MemoryDetail, MemorySummaryEntry, To
 
 /// Map frontmatter-only memory summaries to the wire list form. Pure field
 /// copy plus the source label.
+#[cfg(test)]
 pub(crate) fn map_memory_list(summaries: Vec<MemorySummary>) -> Vec<MemorySummaryEntry> {
     map_summaries(summaries, false)
 }

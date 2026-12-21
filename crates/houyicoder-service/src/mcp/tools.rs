@@ -221,6 +221,7 @@ impl McpTool {
 
     /// Shrink the inline bound, so a test can reach the externalize path
     /// without holding megabytes of output.
+    #[cfg(test)]
     pub(crate) fn with_inline_budget(mut self, budget: usize) -> Self {
         self.inline_budget = budget;
         self

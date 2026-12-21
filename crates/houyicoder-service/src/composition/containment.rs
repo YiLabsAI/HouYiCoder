@@ -361,6 +361,7 @@ fn attach_user_skill_roots(session: &dyn SandboxSession) {
 
 /// The same grant for a named home, so the caller that resolves the real home
 /// and the test that proves the grant stay separate.
+#[cfg(test)]
 fn attach_user_skill_roots_in(session: &dyn SandboxSession, home: &Path) {
     grant_read_roots(session, &user_skill_roots(home));
 }

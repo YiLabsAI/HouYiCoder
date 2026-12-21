@@ -1,10 +1,18 @@
 //! Tests for this module.
 
 use std::collections::BTreeMap;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Write;
+use std::io::pipe;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::Duration;
 
 use super::*;
+use houyicoder_api::launcher::{LauncherExit, SpawnError};
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::io::duplex;
@@ -353,4 +361,90 @@ async fn test_handshake_over_memory() {
     );
     peer.abort();
     drop(service.cancel());
+}
+
+/// A stdio launch reaches a completed handshake over real pipes and keeps the
+/// launched child with the live server so its lifetime matches the connection.
+#[tokio::test]
+async fn test_stdio_launch_succeeds() {
+    struct PipedLauncher(Mutex<Option<StdioPipes>>);
+    impl ProcessLauncher for PipedLauncher {
+        fn spawn(
+            &self,
+            _req: SpawnRequest,
+            _policy: SpawnPolicy,
+        ) -> Result<LauncherChild, SpawnError> {
+            let pipes = self
+                .0
+                .lock()
+                .expect("launcher lock")
+                .take()
+                .expect("one spawn");
+            let waiter: houyicoder_async::PFut<'static, Result<LauncherExit, SpawnError>> =
+                Box::pin(async {
+                    Ok(LauncherExit {
+                        exit_code: Some(0),
+                        stdout: None,
+                        stderr: None,
+                    })
+                });
+            Ok(LauncherChild::with_pipes(Some(0), pipes, waiter))
+        }
+    }
+
+    let (stdout_read, mut stdout_write) = pipe().expect("stdout pipe");
+    let (stdin_read, stdin_write) = pipe().expect("stdin pipe");
+    let peer = thread::spawn(move || {
+        let mut reader = BufReader::new(stdin_read);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                break;
+            }
+            let Ok(frame) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+                continue;
+            };
+            let method = frame.get("method").and_then(|m| m.as_str()).unwrap_or("");
+            let id = frame.get("id").cloned();
+            let Some(reply) = peer_reply(method, id) else {
+                continue;
+            };
+            let mut text = serde_json::to_string(&reply).expect("reply serializes");
+            text.push('\n');
+            if stdout_write.write_all(text.as_bytes()).is_err() {
+                break;
+            }
+            if stdout_write.flush().is_err() {
+                break;
+            }
+        }
+    });
+    let pipes = StdioPipes {
+        stdin: Some(Box::new(stdin_write)),
+        stdout: Some(Box::new(stdout_read)),
+        stderr: None,
+    };
+    let launcher: Arc<dyn ProcessLauncher> = Arc::new(PipedLauncher(Mutex::new(Some(pipes))));
+    let transport = McpTransportConfig::stdio("fake", vec![]);
+    let live = timeout(
+        Duration::from_secs(5),
+        launch_stdio(&launcher, &transport, Arc::from(Path::new("/work"))),
+    )
+    .await
+    .expect("the launch finishes")
+    .expect("the handshake completes");
+    assert!(
+        live._child.is_some(),
+        "the launched child stays with the live server"
+    );
+    assert!(
+        live.service.peer_info().is_some(),
+        "the peer reported its identity"
+    );
+    live.service
+        .cancel()
+        .await
+        .expect("the service closes cleanly");
+    peer.join().expect("the fake peer exits when stdin closes");
 }

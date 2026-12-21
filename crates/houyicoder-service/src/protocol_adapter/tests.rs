@@ -1115,7 +1115,6 @@ fn one_shot_plan() -> PlannedAsk {
     PlannedAsk {
         call_id: "c".into(),
         tool_name: "bash".into(),
-        input: serde_json::json!({}),
         is_entitlement: false,
         reason: None,
         delegation: None,
@@ -1176,7 +1175,6 @@ fn directory_plan() -> PlannedAsk {
     PlannedAsk {
         call_id: "c".into(),
         tool_name: "write".into(),
-        input: serde_json::json!({}),
         is_entitlement: false,
         reason: None,
         delegation: None,

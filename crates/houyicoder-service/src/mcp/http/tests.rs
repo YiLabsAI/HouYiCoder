@@ -326,7 +326,10 @@ async fn test_handshake_over_client() {
     let live = serve_with(InMemoryClient, config, Arc::from(Path::new("/work")))
         .await
         .expect("the handshake completes");
-    assert!(live.child.is_none(), "a remote server has no child to reap");
+    assert!(
+        live._child.is_none(),
+        "a remote server has no child to reap"
+    );
     assert!(
         live.service.peer_info().is_some(),
         "the server's identity is captured"

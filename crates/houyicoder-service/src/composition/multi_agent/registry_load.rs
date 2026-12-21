@@ -9,13 +9,6 @@ use houyicoder_core::agent::multi_agent::registry::AgentRegistry;
 use houyicoder_core::agent::multi_agent::registry::BuiltInRegistry;
 use houyicoder_core::agent::multi_agent::registry::built_in_all;
 
-/// The built-in agent registry: the five built-in agent definitions. Shared
-/// between the agent tool (resolve) and the spawn runtime (materialize) so
-/// the two see one source of truth.
-pub(super) fn built_in_registry() -> Arc<dyn AgentRegistry> {
-    Arc::new(BuiltInRegistry::from_agents(built_in_all()))
-}
-
 /// Load the agent registry from disk: the built-in definitions, the user
 /// level, and the project level, with a later layer overriding an earlier
 /// one for the same type. The user level reads the home passed in for both

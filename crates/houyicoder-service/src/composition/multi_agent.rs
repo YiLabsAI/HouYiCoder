@@ -318,6 +318,7 @@ impl MultiAgentRuntime {
     /// Replace the concurrency gate. Production uses the default gate from
     /// new(); tests inject a small-cap gate to exercise saturation without
     /// spinning up many real children.
+    #[cfg(test)]
     pub(super) fn with_gate(mut self, gate: Arc<ConcurrencyGate>) -> Self {
         self.gate = gate;
         self

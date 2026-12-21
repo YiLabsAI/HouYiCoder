@@ -148,6 +148,7 @@ pub fn workspace_cwd(project: Option<String>) -> String {
 /// workspace-local when the home directory is on a different volume: a cross
 /// volume store would silently turn every snapshot into a full copy, which is
 /// slower and larger than the alternative it was meant to improve.
+#[cfg(test)]
 pub fn snapshot_store_root(workspace: &Path) -> PathBuf {
     snapshot_store_root_with_home(workspace, None)
 }

@@ -28,6 +28,7 @@ use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope, Delega
 pub(crate) use delegation::{
     DelegatedAskReceiver, deny_delegated_ask, prepare_delegated_ask, publish_delegated_response,
 };
+#[cfg(test)]
 pub(crate) use grant_install::ConsentInstall;
 pub(crate) use policy::{
     ALLOW_ALWAYS, ALLOW_ONCE, DurableGrant, SandboxSummary, approval_options, durable_grant,
@@ -97,7 +98,6 @@ impl ConsentPolicy {
         PlannedAsk {
             call_id: approval.call_id.clone(),
             tool_name: approval.tool_name.clone(),
-            input: approval.input.clone(),
             is_entitlement,
             reason,
             delegation,
@@ -161,7 +161,6 @@ impl ConsentPolicy {
                     ));
                     return Ok(CompletedConsent {
                         wire_decision: refused,
-                        committed_lifetime: ApprovalScope::Once,
                         notices,
                     });
                 }
@@ -173,7 +172,6 @@ impl ConsentPolicy {
             .await;
         Ok(CompletedConsent {
             wire_decision,
-            committed_lifetime: committed,
             notices,
         })
     }
@@ -238,7 +236,6 @@ impl ConsentPolicy {
 pub(crate) struct PlannedAsk {
     pub(crate) call_id: String,
     pub(crate) tool_name: String,
-    pub(crate) input: serde_json::Value,
     pub(crate) is_entitlement: bool,
     pub(crate) reason: Option<AskReason>,
     pub(crate) delegation: Option<DelegationSource>,
@@ -281,11 +278,10 @@ pub(crate) struct RawConsentChoice {
     pub(crate) auto: bool,
 }
 
-/// The completed outcome: the wire decision to resume with, the lifetime the
-/// install committed, and notices the host must show the user.
+/// The completed outcome: the wire decision to resume with and notices the
+/// host must show the user.
 pub(crate) struct CompletedConsent {
     pub(crate) wire_decision: ApprovalDecision,
-    pub(crate) committed_lifetime: ApprovalScope,
     pub(crate) notices: Vec<String>,
 }
 

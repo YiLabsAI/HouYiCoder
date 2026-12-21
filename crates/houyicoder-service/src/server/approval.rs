@@ -3,20 +3,26 @@
 //! owns the plan, the install, and the audit.
 
 use houyicoder_api::sandbox::BoundaryGrant;
-use houyicoder_context::SandboxError;
 use houyicoder_core::agent::{
     ApprovalDecision as EngineApprovalDecision, ApprovalRequest as EngineApprovalRequest,
 };
-use houyicoder_permission::StoreError;
 use houyicoder_protocol::envelope::{
     ClientResponsePayload, ServerFrame, ServerRequestEnvelope, ServerRequestPayload,
 };
 use houyicoder_protocol::error::{ErrorCategory, ProtocolError};
 use houyicoder_protocol::frontend::permission::AskReason;
-use houyicoder_protocol::frontend::run::{ApprovalDecision, ApprovalScope, DelegationSource};
+use houyicoder_protocol::frontend::run::{ApprovalDecision, DelegationSource};
 
-use crate::consent::{ConsentInstall, ConsentPolicy, PlannedAsk, RawConsentChoice, SandboxSummary};
+#[cfg(test)]
+use crate::consent::ConsentInstall;
+use crate::consent::{ConsentPolicy, PlannedAsk, RawConsentChoice, SandboxSummary};
 use crate::protocol_adapter::{build_approval_request, parse_approval_decision};
+#[cfg(test)]
+use houyicoder_context::SandboxError;
+#[cfg(test)]
+use houyicoder_permission::StoreError;
+#[cfg(test)]
+use houyicoder_protocol::frontend::run::ApprovalScope;
 
 use super::{Server, frame_carrier::FrameCarrier};
 
@@ -120,7 +126,6 @@ impl Server {
         let planned = PlannedAsk {
             call_id: approval.call_id.clone(),
             tool_name: approval.tool_name.clone(),
-            input: approval.input.clone(),
             is_entitlement,
             reason: reason.cloned(),
             delegation: None,
@@ -154,6 +159,7 @@ impl Server {
         self.consent().approval_directory_grants(tool_name, input)
     }
 
+    #[cfg(test)]
     pub(crate) fn route_consent(
         &self,
         tool_name: &str,
@@ -165,6 +171,7 @@ impl Server {
             .route_consent(tool_name, input, choice, reason)
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_consent_directory(
         &self,
         tool_name: &str,
@@ -175,6 +182,7 @@ impl Server {
             .apply_consent_directory(tool_name, input, lifetime)
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_consent_rule(
         &self,
         tool_name: &str,
@@ -187,6 +195,7 @@ impl Server {
             .apply_consent_rule(tool_name, input, reason, grants, choice)
     }
 
+    #[cfg(test)]
     fn install_directory_grants(
         &self,
         grants: &[BoundaryGrant],
@@ -195,6 +204,7 @@ impl Server {
         self.consent().install_directory_grants(grants, lifetime)
     }
 
+    #[cfg(test)]
     pub(crate) fn augment_skill_script_reason(
         &self,
         reason: &mut AskReason,

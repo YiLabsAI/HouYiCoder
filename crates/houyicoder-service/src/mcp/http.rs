@@ -168,8 +168,8 @@ where
         .map_err(classify_launch_error)?;
     Ok(LaunchedMcpServer {
         service,
-        child: None,
-        stderr: StderrTail::default(),
+        _child: None,
+        _stderr: StderrTail::default(),
         events,
         roots_served,
     })

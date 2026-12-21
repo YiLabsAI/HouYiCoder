@@ -6,8 +6,6 @@
 //! that lived in the TUI moves here so the TUI becomes a pure protocol
 //! client.
 
-#![allow(dead_code)] // composition root consumed by other crates; locally unused
-
 pub mod background_tasks;
 pub(crate) mod catalog_resolver;
 pub mod fleet_status_relay;

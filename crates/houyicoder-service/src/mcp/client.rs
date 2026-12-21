@@ -185,8 +185,8 @@ pub struct LaunchedMcpServer {
     pub service: RunningService<RoleClient, McpClientHandler>,
     /// Dropped with a stdio server; the launcher's on-drop kill then ends the
     /// child and its process group. A remote server has no child.
-    pub child: Option<LauncherChild>,
-    pub stderr: StderrTail,
+    pub _child: Option<LauncherChild>,
+    pub _stderr: StderrTail,
     pub events: UnboundedReceiver<ClientEvent>,
     /// Set once this connection's server asked which directories the
     /// session works in. The manager publishes it so a diagnosis can say
@@ -232,8 +232,8 @@ pub async fn launch_stdio(
         serve_over(bridge.reader, bridge.writer, workspace_root).await?;
     Ok(LaunchedMcpServer {
         service,
-        child: Some(child),
-        stderr: stderr_tail,
+        _child: Some(child),
+        _stderr: stderr_tail,
         events,
         roots_served,
     })

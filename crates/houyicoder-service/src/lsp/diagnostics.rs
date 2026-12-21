@@ -138,6 +138,7 @@ impl SaveDiagnosticsTool {
     /// The largest file this decorator reads back. Production keeps the
     /// analysis window; a test lowers it so the over-limit branch runs on a
     /// tiny fixture instead of a ten-megabyte file.
+    #[cfg(test)]
     pub(crate) fn with_max_read_bytes(mut self, max: usize) -> Self {
         self.max_read_bytes = max;
         self

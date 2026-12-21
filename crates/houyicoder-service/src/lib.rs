@@ -14,8 +14,6 @@
 //! The crate may depend on core and every L1 and L0 (it is the composition
 //! root); it must not depend on the client or the TUI, which are above it.
 
-#![allow(dead_code)] // crate root re-exports service modules consumed by other crates; locally unused
-
 pub mod acp;
 pub mod agent_registry;
 pub(crate) mod child_process;

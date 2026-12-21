@@ -17,7 +17,9 @@ use houyicoder_protocol::frontend::run::ApprovalScope;
 
 use crate::composition::ContainmentAdapter;
 
-use super::policy::{DurableGrant, SandboxSummary, durable_grant, installed_scope};
+#[cfg(test)]
+use super::policy::installed_scope;
+use super::policy::{DurableGrant, SandboxSummary, durable_grant};
 use super::{ConsentPolicy, format_skill_script_detail};
 
 impl ConsentPolicy {
@@ -127,6 +129,7 @@ impl ConsentPolicy {
     }
 
     /// Route an approved call to its directory capability and chosen lifetime.
+    #[cfg(test)]
     pub(crate) fn route_consent(
         &self,
         tool_name: &str,
@@ -141,6 +144,7 @@ impl ConsentPolicy {
     /// Apply the exact directory grants disclosed on the card, then install
     /// the authorization the chosen lifetime keeps. The lifetime is reduced
     /// against the plan before anything is installed.
+    #[cfg(test)]
     fn route_consent_with_grants(
         &self,
         tool_name: &str,
@@ -156,6 +160,7 @@ impl ConsentPolicy {
 
     /// Install directory grants derived from a structured tool target, for
     /// exactly the lifetime the caller names.
+    #[cfg(test)]
     pub(crate) fn apply_consent_directory(
         &self,
         tool_name: &str,
@@ -176,6 +181,7 @@ impl ConsentPolicy {
 
     /// Apply whatever a remembered verdict authorizes, bounded by the lifetime
     /// the client chose. A compound command yields no rule, approved once.
+    #[cfg(test)]
     pub(crate) fn apply_consent_rule(
         &self,
         tool_name: &str,

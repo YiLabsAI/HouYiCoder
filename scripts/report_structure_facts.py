@@ -104,7 +104,7 @@ CLONE_BASELINE = 2808
 # module-level dead_code suppressions; the L3 report lists the files so
 # deep review asks "still needed?" when a file is touched.
 MODULE_DEAD_CODE_RE = re.compile(r"#!\[allow\(dead_code\)\]")
-MODULE_DEAD_CODE_BASELINE = 4  # lowered when protocol, memory, permission, and core suppressions were removed
+MODULE_DEAD_CODE_BASELINE = 1  # only the service test fixture module remains
 
 
 def _rg(pattern: str, *args: str) -> str:

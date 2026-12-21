@@ -22,7 +22,8 @@ impl TurnTrace {
         W3cTraceContext::from_meta(meta).map(|context| Self { context })
     }
 
-    /// The bound context.
+    /// The bound context, read by the trace propagation tests.
+    #[cfg(test)]
     pub fn context(&self) -> &W3cTraceContext {
         &self.context
     }
@@ -32,15 +33,17 @@ impl TurnTrace {
         self.context.trace_parent()
     }
 
-    /// Derive a child context for one southbound request. The span id is a
-    /// deterministic function of the seed, so two calls seeded with different
-    /// request ids carry different span ids under the same trace id.
+    /// Derive a child context with the seed the trace propagation tests pick.
+    /// The span id is a deterministic function of the seed, so two calls with
+    /// different seeds carry different span ids under the same trace id.
+    #[cfg(test)]
     pub fn child(&self, seed: u64) -> Option<W3cTraceContext> {
         self.context.child_from_seed(seed)
     }
 
-    /// A tracing span carrying the traceparent, so a log subscriber that reads
-    /// span fields ties the turn's records to the inbound trace.
+    /// A tracing span carrying the traceparent, for the trace propagation
+    /// tests.
+    #[cfg(test)]
     pub fn span(&self) -> tracing::Span {
         tracing::debug_span!("acp_turn", traceparent = %self.context.trace_parent())
     }

@@ -672,6 +672,7 @@ impl EventSequencer {
         Self::sequence_pending(&mut state)
     }
 
+    #[cfg(test)]
     pub(crate) fn sequence_reliable(&self, payload: FrontendEvent) -> EventEnvelope {
         let mut state = self.inner.state.lock().expect("event sequencer lock");
         Self::sequence_runtime(&mut state, payload)
@@ -693,6 +694,7 @@ impl EventSequencer {
         frames
     }
 
+    #[cfg(test)]
     pub(crate) fn reliable_after(&self, last: Option<EventSeq>) -> Vec<EventEnvelope> {
         let state = self.inner.state.lock().expect("event sequencer lock");
         Self::collect_reliable_after(&state, last)
