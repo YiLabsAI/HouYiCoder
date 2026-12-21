@@ -10,7 +10,9 @@
 use super::is_shell_tool;
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::mode::ToolRequest;
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
+#[cfg(test)]
+use crate::pipeline::Immunity;
+use crate::pipeline::{GateCtx, Stage, Validator};
 use crate::shell::{ShellCommand, canonical_scan, program_name};
 
 /// The tools that read the system keychain or secret service.
@@ -206,9 +208,11 @@ impl Validator for CredentialAccessValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         false
     }

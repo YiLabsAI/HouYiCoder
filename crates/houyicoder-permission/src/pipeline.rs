@@ -7,13 +7,6 @@
 //! directory bounds through their own port; automatic shell decisions do not
 //! infer resource ownership from filesystem pre-checks.
 
-// The describe() ladder view plus the immunity / consent_overridable methods
-// are exercised by the invariant tests and feed a permission view that is not
-// wired yet; they are dead in the non-test library build, so the crate-level
-// allow keeps them quiet without weakening the rest of the module.
-
-#![allow(dead_code)] // ladder view metadata pending permission view wiring; locally unused
-
 mod attribution;
 pub mod consent;
 pub mod detection;
@@ -50,11 +43,11 @@ pub enum Stage {
 }
 
 /// Whether a validator's verdict survives the mode default. Descriptive
-/// metadata, not an enforcement mechanism: it feeds the ladder description
-/// shown in the permission view and the invariant assertions in the test
-/// suite. Enforcement comes from the fact that only two components hold a
+/// metadata for the invariant tests, not an enforcement mechanism.
+/// Enforcement comes from the fact that only two components hold a
 /// containment handle, so no other validator can relax a verdict even if it
 /// wanted to.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Immunity {
     ModeImmune,
@@ -73,10 +66,12 @@ pub trait Validator: Send + Sync {
     fn stage(&self) -> Stage;
 
     /// Whether this validator's verdict survives the mode default.
+    #[cfg(test)]
     fn immunity(&self) -> Immunity;
 
     /// Whether a stored consent for the exact call can turn this validator's
     /// ask into an allow.
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool;
 
     /// Inspect the request. Returning None means this validator has no opinion
@@ -127,8 +122,8 @@ pub struct GateCtx<'a> {
 }
 
 /// Whether a stored consent for the exact call would upgrade an Ask to Allow.
-/// Returns false when no consent store is attached. Bypass-immune asks are not
-/// reached here: the caller checks consent_overridable() first.
+/// Returns false when no consent store is attached. Callers that treat an ask
+/// as immune skip this check themselves.
 pub fn consent_allows(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
     let Some(cs) = ctx.consent else {
         return false;
@@ -136,9 +131,10 @@ pub fn consent_allows(req: &ToolRequest<'_>, ctx: &GateCtx<'_>) -> bool {
     cs.recall(req.tool_name, &args_key(req.input))
 }
 
-/// A snapshot of a validator for the permission view and the invariant test.
+/// One row of the ladder for the invariant tests.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidatorInfo {
+pub struct LadderRow {
     pub name: &'static str,
     pub stage: Stage,
     pub immunity: Immunity,
@@ -298,12 +294,12 @@ impl Pipeline {
             .map(|v| v.as_ref())
     }
 
-    /// The ladder as data, for the invariant test and for the permission view
-    /// that shows the user which checks are active.
-    pub fn describe(&self) -> Vec<ValidatorInfo> {
+    /// The ladder as data for the invariant tests.
+    #[cfg(test)]
+    pub fn describe(&self) -> Vec<LadderRow> {
         self.validators
             .iter()
-            .map(|v| ValidatorInfo {
+            .map(|v| LadderRow {
                 name: v.name(),
                 stage: v.stage(),
                 immunity: v.immunity(),

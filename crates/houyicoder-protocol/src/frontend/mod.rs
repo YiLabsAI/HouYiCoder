@@ -2,8 +2,6 @@
 //! framing + capability enforcement to come. See the command spec and the
 //! interface spec docs for the contract.
 
-#![allow(dead_code)] // wire types serialized for cross-crate use; locally unused
-
 use serde::{Deserialize, Serialize};
 
 pub mod agents;

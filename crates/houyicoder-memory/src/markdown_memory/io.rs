@@ -36,7 +36,6 @@ use unicode_normalization::UnicodeNormalization;
 /// Fields parsed from a topic file frontmatter.
 #[derive(Debug, Clone)]
 pub(super) struct Frontmatter {
-    pub(super) name: String,
     pub(super) description: String,
     pub(super) memory_type: MemoryType,
     pub(super) origin: MemoryOrigin,
@@ -99,7 +98,6 @@ pub(super) fn parse_topic_slice(text: &str) -> Result<(Frontmatter, &str), Memor
         })
         .ok_or_else(|| MemoryError::Corrupt("frontmatter must open with ---".into()))?;
 
-    let mut name = String::new();
     let mut description: &str = "";
     let mut memory_type = MemoryType::Project;
     let mut origin = MemoryOrigin::User;
@@ -117,7 +115,6 @@ pub(super) fn parse_topic_slice(text: &str) -> Result<(Frontmatter, &str), Memor
             continue;
         };
         match k.trim() {
-            "name" => name = v.trim().to_string(),
             "description" => description = v.trim(),
             "type" | "source" => {
                 memory_type = MemoryType::from_label(v)
@@ -140,7 +137,6 @@ pub(super) fn parse_topic_slice(text: &str) -> Result<(Frontmatter, &str), Memor
     let description = cap_description(raw_description);
     Ok((
         Frontmatter {
-            name,
             description,
             memory_type,
             origin,

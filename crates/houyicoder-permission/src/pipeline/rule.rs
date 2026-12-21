@@ -12,7 +12,9 @@ use crate::decision::{
 };
 use crate::git_safety::should_ask_before_git;
 use crate::mode::ToolRequest;
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
+#[cfg(test)]
+use crate::pipeline::Immunity;
+use crate::pipeline::{GateCtx, Stage, Validator, consent_allows};
 use crate::rule::Effect;
 
 /// A deny rule the user configured. Wins outright; no consent override.
@@ -25,9 +27,11 @@ impl Validator for RuleDenyValidator {
     fn stage(&self) -> Stage {
         Stage::RuleDeny
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         false
     }
@@ -58,9 +62,11 @@ impl Validator for RuleAskValidator {
     fn stage(&self) -> Stage {
         Stage::UserAsk
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }
@@ -102,9 +108,11 @@ impl Validator for RuleAllowValidator {
     fn stage(&self) -> Stage {
         Stage::RuleAllow
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         false
     }

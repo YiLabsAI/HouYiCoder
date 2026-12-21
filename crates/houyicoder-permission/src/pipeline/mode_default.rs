@@ -16,7 +16,9 @@ use crate::decision::{AllowReason, Decision};
 use crate::egress::http_origin;
 use crate::gate::mode_policy::mode_default;
 use crate::mode::{PermissionMode, ToolRequest};
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
+#[cfg(test)]
+use crate::pipeline::Immunity;
+use crate::pipeline::{GateCtx, Stage, Validator};
 
 /// The fallback verdict. Always returns a concrete Allow / Ask, so the ladder
 /// never falls off the end. Reads the mode from the shared context.
@@ -34,9 +36,11 @@ impl Validator for ModeDefaultValidator {
     fn stage(&self) -> Stage {
         Stage::ModeDefault
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeGoverned
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }

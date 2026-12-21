@@ -24,7 +24,9 @@ use crate::compound::{
 };
 use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::mode::ToolRequest;
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator};
+#[cfg(test)]
+use crate::pipeline::Immunity;
+use crate::pipeline::{GateCtx, Stage, Validator};
 use crate::rule::input_content;
 use crate::safety::{marker_hit, marker_hit_in, safety_check_in, writes_git_config};
 use houyicoder_api::sandbox::{
@@ -149,9 +151,11 @@ impl Validator for ProtectedPathValidator {
     fn stage(&self) -> Stage {
         Stage::SystemSafety
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         false
     }

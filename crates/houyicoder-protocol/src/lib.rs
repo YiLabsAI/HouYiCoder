@@ -15,8 +15,6 @@
 //!
 //! Capability-scoped; deny-by-default.
 
-#![allow(dead_code)] // crate root re-exports protocol modules consumed by other crates; locally unused
-
 pub mod a2a;
 pub mod acp_wire;
 pub mod acpx;

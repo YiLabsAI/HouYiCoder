@@ -83,7 +83,6 @@ fn test_cache_cap_evicts() {
                     mtime_nanos: 0,
                     byte_len: 0,
                     frontmatter: Frontmatter {
-                        name: String::new(),
                         description: String::new(),
                         memory_type: MemoryType::Project,
                         origin: MemoryOrigin::User,

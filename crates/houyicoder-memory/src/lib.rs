@@ -12,8 +12,6 @@
 //! The sidecar is plugged in exactly like an MCP server — a guest via the
 //! extension protocol — so the layering stays clean.
 
-#![allow(dead_code)] // crate root re-exports backends consumed by other crates; locally unused
-
 pub mod descriptor_store;
 pub mod houyi;
 pub mod in_memory;

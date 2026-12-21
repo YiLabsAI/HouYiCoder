@@ -6,8 +6,6 @@
 //! and observe-transform only watches or injects. Structured errors replace
 //! exit-code-plus-stderr signaling, so a failing hook never crashes the host.
 
-#![allow(dead_code)] // stub hook types and reserved traits pending owner-crate wiring; locally unused
-
 pub(crate) mod codec;
 pub(crate) mod command;
 mod event;
@@ -32,24 +30,6 @@ pub use codec::HookOutcome;
 pub use event::{CompactTrigger, HookEvent, HookPayload, SessionEndReason, ToolResult};
 pub(crate) use registry::HookRegistry;
 pub use verdict::{CombinedVerdict, HookContext, HookError, HookVerdict, combine_verdicts};
-
-/// Capability token scoping what host functions a hook guest may call.
-/// Deny-by-default at the ABI boundary: a guest sees only declared
-/// capabilities. Opaque so guest code cannot forge one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CapabilityToken {
-    capabilities: Vec<String>,
-}
-
-impl CapabilityToken {
-    pub fn new(caps: Vec<String>) -> Self {
-        Self { capabilities: caps }
-    }
-
-    pub fn has(&self, cap: &str) -> bool {
-        self.capabilities.iter().any(|c| c == cap)
-    }
-}
 
 /// Policy gating resolved at config-load time (not per-dispatch). Controls
 /// which hook sources are active.
@@ -149,20 +129,6 @@ pub trait Hook: Send + Sync {
     }
 }
 
-// HookExecutor — future WASM sandbox seam.
-
-/// Executor for hook logic running inside a WASM sandbox. The host calls
-/// the executor, which runs the guest component and translates traps into
-/// structured HookError values.
-///
-/// TODO: implement via Wasmtime Component Model. The target shape is two
-/// executors (in-process WASM plus external-process) to drop the SSRF
-/// attack surface and keep model-classification off the hot path.
-pub trait HookExecutor: Send + Sync {
-    /// Run the hook guest for the given context, return its verdict.
-    fn execute(&self, ctx: &HookContext) -> Result<HookVerdict, HookError>;
-}
-
 // policy_allows — source vs policy filter predicate.
 
 /// Whether a hook source passes the active policy. ManagedOnly keeps only
@@ -197,34 +163,6 @@ fn trust_allows(source: &HookSource, trust: &TrustState) -> bool {
     match source {
         HookSource::User | HookSource::Managed => true,
         HookSource::Project | HookSource::Local => *trust != TrustState::Untrusted,
-    }
-}
-
-// catch_panic — isolation guard for hook evaluation.
-
-/// Wrap hook evaluation in a panic catch so a panicking hook never crashes
-/// the host. A panic is converted to HookError::GuestPanic; the hook_name
-/// comes from Hook::name(). True isolation (WASM guest trap) lands with the
-/// sandbox executor.
-fn catch_panic<F>(f: F, hook_name: &str) -> Result<HookVerdict, HookError>
-where
-    F: FnOnce() -> Result<HookVerdict, HookError>,
-{
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(result) => result,
-        Err(payload) => {
-            let backtrace = if let Some(s) = payload.downcast_ref::<&str>() {
-                (*s).to_string()
-            } else if let Some(s) = payload.downcast_ref::<String>() {
-                s.clone()
-            } else {
-                "non-string panic payload".to_string()
-            };
-            Err(HookError::GuestPanic {
-                hook_name: hook_name.to_string(),
-                backtrace,
-            })
-        }
     }
 }
 

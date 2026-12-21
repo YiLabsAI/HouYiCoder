@@ -14,8 +14,10 @@ use super::writes_confined;
 use crate::compound::removes_only_temp;
 use crate::decision::{AskReason, AskSource, Decision};
 use crate::mode::{PermissionMode, ToolRequest};
+#[cfg(test)]
+use crate::pipeline::Immunity;
 use crate::pipeline::attribution::{assess_destructive, describe_destructive_scan};
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
+use crate::pipeline::{GateCtx, Stage, Validator, consent_allows};
 use crate::rule::{Effect, RuleContent};
 use crate::shell::{ShellCommand, ShellScan, canonical_scan, stage_runs_interpreter_code};
 /// Programs whose run destroys files or escalates privileges. The scan matches
@@ -51,9 +53,11 @@ impl Validator for DestructiveCommandValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }

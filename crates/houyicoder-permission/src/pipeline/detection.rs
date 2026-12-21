@@ -20,7 +20,9 @@ use crate::decision::{AskReason, AskSource, Decision, RiskTier};
 use crate::egress::{egress_outputs_safe, egress_scope_list};
 use crate::git_safety::{collect_git_ask_subcommands, git_config_names_external_source};
 use crate::mode::{PermissionMode, ToolRequest};
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
+#[cfg(test)]
+use crate::pipeline::Immunity;
+use crate::pipeline::{GateCtx, Stage, Validator, consent_allows};
 use crate::rule::{Effect, evaluate};
 use crate::shell::{ShellCommand, canonical_scan, long_option_matches};
 
@@ -335,9 +337,11 @@ impl Validator for SignalCommandValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }
@@ -372,9 +376,11 @@ impl Validator for GitCheckpointValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }
@@ -460,9 +466,11 @@ impl Validator for NetworkEgressValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }
@@ -531,9 +539,11 @@ impl Validator for CompoundCommandValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }
@@ -593,9 +603,11 @@ impl Validator for PathBoundsValidator {
     fn stage(&self) -> Stage {
         Stage::Detection
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         true
     }

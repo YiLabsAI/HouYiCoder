@@ -107,6 +107,7 @@ impl Runner {
     /// The registry queues the notice (it has no channel to the user); the
     /// runner drains it here so every dispatch site gets the system line
     /// without re-writing the notice logic.
+    #[cfg(test)]
     pub(crate) fn dispatch_hooks(&self, reg: &HookRegistry, ctx: &HookContext) -> Vec<HookOutcome> {
         let outcomes = reg.dispatch(ctx);
         self.drain_skipped_hooks(reg);

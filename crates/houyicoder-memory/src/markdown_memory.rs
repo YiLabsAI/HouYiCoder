@@ -121,13 +121,6 @@ impl MarkdownMemoryProvider {
     fn write_root(&self) -> &Path {
         self.roots.last().expect("at least one root is required")
     }
-    fn topic_path(&self, key: &str) -> PathBuf {
-        self.write_root().join(format!("{key}.md"))
-    }
-
-    fn index_path(&self) -> PathBuf {
-        self.write_root().join(INDEX_FILE)
-    }
 
     fn index_path_for(root: &Path) -> PathBuf {
         root.join(INDEX_FILE)

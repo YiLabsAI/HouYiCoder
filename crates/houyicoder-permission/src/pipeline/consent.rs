@@ -6,7 +6,9 @@
 
 use crate::decision::{AllowReason, Decision};
 use crate::mode::ToolRequest;
-use crate::pipeline::{GateCtx, Immunity, Stage, Validator, consent_allows};
+#[cfg(test)]
+use crate::pipeline::Immunity;
+use crate::pipeline::{GateCtx, Stage, Validator, consent_allows};
 
 /// A stored consent for the exact call. Returns Allow when a consent hit is
 /// recorded, otherwise falls through to the mode default.
@@ -19,9 +21,11 @@ impl Validator for StoredConsentValidator {
     fn stage(&self) -> Stage {
         Stage::Consent
     }
+    #[cfg(test)]
     fn immunity(&self) -> Immunity {
         Immunity::ModeImmune
     }
+    #[cfg(test)]
     fn consent_overridable(&self) -> bool {
         false
     }
