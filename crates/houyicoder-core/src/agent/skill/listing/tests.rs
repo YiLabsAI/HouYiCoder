@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::agent::conditional_activation::ConditionalSkillActivator;
-use houyicoder_api::skill::SkillActivationPort;
+use houyicoder_api::skill::PathSkillActivator;
 
 fn descriptor(name: &str, desc: &str, when: Option<&str>) -> SkillDescriptor {
     SkillDescriptor {

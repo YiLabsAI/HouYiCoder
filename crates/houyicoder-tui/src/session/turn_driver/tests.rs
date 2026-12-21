@@ -804,7 +804,7 @@ fn test_slash_queries_ship_connected() {
 
     // /trajectory opens a pane directly from the session log or the empty
     // state, with no server query, so it does not produce a "fetching" system
-    // line. The pane is the surface.
+    // line. The pane is the view.
     app.run_command(SlashCommand::Trajectory);
     assert_eq!(app.ui.navigation.pane, Pane::Trajectory);
 

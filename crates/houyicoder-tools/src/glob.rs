@@ -16,7 +16,7 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
-use super::path_util::{canonical_root, confine_path, lexical_escape, relativize, require_dir};
+use super::paths::{canonical_root, confine_path, lexical_escape, relativize, require_dir};
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
 use std::cmp::Reverse;

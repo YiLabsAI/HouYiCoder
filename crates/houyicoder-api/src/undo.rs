@@ -1,4 +1,4 @@
-//! Workspace undo port and default snapshot retention window.
+//! Workspace undo history and default snapshot retention window.
 
 /// Default snapshot retention: seven days. Snapshots older than this are
 /// pruned at the start of each run. Overridable via the runner.
@@ -16,10 +16,10 @@ pub enum UndoOutcome {
     Failed(String),
 }
 
-/// Recovery state for destructive workspace operations. The composition root
-/// installs it on the runner; the same undo stack is shared with the shell
-/// tool so push and pop observe one history.
-pub trait UndoHistoryPort: Send + Sync {
+/// Recovery history for destructive workspace operations. The composition
+/// root installs it on the runner; the same undo stack is shared with the
+/// shell tool so push and pop observe one history.
+pub trait UndoHistory: Send + Sync {
     /// Restore the newest entry, removing it only when the restore succeeds.
     fn undo_last(&self) -> UndoOutcome;
     /// Drop expired snapshots and enforce the store size cap.

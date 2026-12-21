@@ -39,7 +39,7 @@ impl App {
 
     /// Return to the working viewport. Pane closes use this so a key that
     /// lands in the input box always reaches a visible one.
-    pub fn fold_to_working(&mut self) {
+    pub(crate) fn enter_working_viewport(&mut self) {
         self.ui.navigation.viewport = ViewportMode::Working;
     }
 

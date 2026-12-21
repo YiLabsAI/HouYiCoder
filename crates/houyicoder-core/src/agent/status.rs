@@ -29,7 +29,7 @@ use crate::agent::hook::registry::HookEntry;
 use crate::agent::memory::MemoryGateState;
 use crate::observability::evolution::RedundantCall;
 use houyicoder_api::skill::SkillSnapshot;
-use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoHistory;
 use houyicoder_api::undo::UndoOutcome;
 use houyicoder_context::{SessionEvent, SessionId};
 use std::mem::take;
@@ -263,7 +263,7 @@ impl Runner {
     /// Install recovery state for destructive operations. The composition
     /// root calls this after constructing the runner, passing the same undo
     /// history handle it gave the shell tool so push and pop share one stack.
-    pub fn set_undo(&mut self, undo: Arc<dyn UndoHistoryPort>) {
+    pub fn set_undo(&mut self, undo: Arc<dyn UndoHistory>) {
         self.undo = Some(undo);
     }
 

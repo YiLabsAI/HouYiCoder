@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use houyicoder_api::sandbox::SandboxSession;
-use houyicoder_api::skill::SkillActivationPort;
+use houyicoder_api::skill::PathSkillActivator;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
@@ -25,7 +25,7 @@ use crate::snapshot::file_transaction::FileTransaction;
 /// transactions are a TODO). Returns a unified diff of original to final.
 pub struct MultiEditTool {
     session: Arc<dyn SandboxSession>,
-    activator: Option<Arc<dyn SkillActivationPort>>,
+    activator: Option<Arc<dyn PathSkillActivator>>,
     transaction: Option<Arc<FileTransaction>>,
 }
 
@@ -37,7 +37,7 @@ impl MultiEditTool {
             transaction: None,
         }
     }
-    pub fn with_activator(mut self, activator: Option<Arc<dyn SkillActivationPort>>) -> Self {
+    pub fn with_activator(mut self, activator: Option<Arc<dyn PathSkillActivator>>) -> Self {
         self.activator = activator;
         self
     }

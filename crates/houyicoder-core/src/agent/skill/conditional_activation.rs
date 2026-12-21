@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use houyicoder_api::skill::{SkillActivationPort, SkillRegistry};
+use houyicoder_api::skill::{PathSkillActivator, SkillRegistry};
 use ignore::gitignore::GitignoreBuilder;
 #[cfg(test)]
 use std::env::temp_dir;
@@ -19,8 +19,8 @@ use std::fs::create_dir_all;
 use std::process::id;
 
 /// Engine-side activation state the listing and skill tool read. File-touch
-/// tools depend only on the focused activation port from the foundation.
-pub trait ConditionalSkillActivator: SkillActivationPort {
+/// tools depend only on the focused activation contract from the foundation.
+pub trait ConditionalSkillActivator: PathSkillActivator {
     /// Whether a conditional skill is active this session.
     fn is_active(&self, name: &str) -> bool;
 
@@ -107,7 +107,7 @@ fn derive_conditional(registry: &Arc<dyn SkillRegistry>) -> (ConditionalSet, Ori
     (conditional, origins)
 }
 
-impl SkillActivationPort for ConditionalActivation {
+impl PathSkillActivator for ConditionalActivation {
     fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String> {
         let conditional = self.conditional.read().unwrap_or_else(|e| e.into_inner());
         let origins = self.origins.read().unwrap_or_else(|e| e.into_inner());

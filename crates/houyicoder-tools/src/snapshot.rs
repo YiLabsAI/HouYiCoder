@@ -608,7 +608,7 @@ mod prune;
 mod staging;
 mod trigger;
 mod undo;
-pub use self::undo::UndoHistory;
+pub use self::undo::SnapshotUndo;
 
 pub mod file_transaction;
 

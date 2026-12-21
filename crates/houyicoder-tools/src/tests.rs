@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use houyicoder_api::sandbox::SandboxSession;
-use houyicoder_api::skill::SkillActivationPort;
+use houyicoder_api::skill::PathSkillActivator;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_async::PFut;
 use houyicoder_context::{ExecConfig, ExecResult, SandboxError};
@@ -42,7 +42,7 @@ impl SandboxSession for StubSession {
 struct CountingActivator {
     calls: Mutex<Vec<String>>,
 }
-impl SkillActivationPort for CountingActivator {
+impl PathSkillActivator for CountingActivator {
     fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String> {
         self.calls
             .lock()

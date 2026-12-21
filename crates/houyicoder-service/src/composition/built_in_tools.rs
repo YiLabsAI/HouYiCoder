@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::paths::snapshot_store_root_with_home;
 use houyicoder_api::background::BackgroundCommandLauncher;
 use houyicoder_api::sandbox::SandboxSession;
-use houyicoder_api::skill::SkillActivationPort;
+use houyicoder_api::skill::PathSkillActivator;
 use houyicoder_api::tool::{Tool, ToolProvider};
 use houyicoder_permission::{GuardedTool, ModeGate};
 use houyicoder_tools::{
@@ -34,7 +34,7 @@ pub(super) struct BuiltInToolProvider {
     gate: Arc<dyn ModeGate>,
     undo_stack: Option<Arc<Mutex<UndoStack>>>,
     snapshot_store: Option<Arc<SnapshotStore>>,
-    activator: Option<Arc<dyn SkillActivationPort>>,
+    activator: Option<Arc<dyn PathSkillActivator>>,
     active_skill: Option<Arc<Mutex<Option<String>>>>,
     transaction: Option<Arc<FileTransaction>>,
     /// The host that takes a shell command over once it outlives the
@@ -133,10 +133,7 @@ impl BuiltInToolProvider {
 
     /// Wire the paths-skill activator into the file-touch tools so a touch
     /// activates matching conditional skills.
-    pub(super) fn with_activator(
-        mut self,
-        activator: Option<Arc<dyn SkillActivationPort>>,
-    ) -> Self {
+    pub(super) fn with_activator(mut self, activator: Option<Arc<dyn PathSkillActivator>>) -> Self {
         self.activator = activator;
         self
     }

@@ -352,6 +352,10 @@ impl Runner {
             }
         };
         if let Some(r) = aborted {
+            self.user_turn
+                .lock()
+                .expect("user_turn lock")
+                .clear_meta_notice();
             let result = Ok(r);
             self.complete_turn(session, None, &result).await;
             self.emit_run_result(&result);

@@ -106,7 +106,7 @@ use houyicoder_api::skill::SkillRegistry;
 use houyicoder_api::skill::grant::SkillGrantStore;
 use houyicoder_api::spawn::AgentIdentity;
 use houyicoder_api::spawn::SpawnHandle;
-use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoHistory;
 pub use result::{RunError, RunOutcome, RunResult};
 use std::path::Path;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -207,7 +207,7 @@ pub struct Runner {
     verify_gate: Option<Arc<dyn VerifyGate>>,
     /// Recovery history for destructive ops. Shared with the shell tool,
     /// which pushes; a restore pops the newest entry.
-    undo: Option<Arc<dyn UndoHistoryPort>>,
+    undo: Option<Arc<dyn UndoHistory>>,
     /// Snapshot retention TTL in seconds; prune_snapshots drops older entries.
     snapshot_ttl_secs: u64,
     /// Snapshot store size cap in bytes; prune_snapshots enforces it.

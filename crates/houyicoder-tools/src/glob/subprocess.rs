@@ -12,8 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 use houyicoder_protocol::extension::ToolError;
 
-use crate::path_util::canonical_root;
-use crate::subprocess_util::{find_rg, spawn_rg_select_cancel};
+use crate::paths::canonical_root;
+use crate::subprocess::{find_rg, spawn_rg_select_cancel};
 
 use super::{GLOB_MAX_FILES, IGNORE_DIRS, VCS_DIRS, relativize};
 use std::cmp::Reverse;

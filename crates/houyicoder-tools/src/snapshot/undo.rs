@@ -1,9 +1,9 @@
-//! Shared undo history and snapshot store exposed through the undo port.
+//! Shared undo history and snapshot store exposed through the undo contract.
 
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoHistory;
 use houyicoder_api::undo::UndoOutcome;
 use tokio::task::spawn_blocking;
 
@@ -11,19 +11,19 @@ use super::SnapshotStore;
 use super::UndoStack;
 
 /// The undo stack and snapshot store the runner and shell tool share.
-pub struct UndoHistory {
+pub struct SnapshotUndo {
     stack: Arc<Mutex<UndoStack>>,
     store: Arc<SnapshotStore>,
 }
 
-impl UndoHistory {
+impl SnapshotUndo {
     /// Pair the undo stack with the snapshot store that restores its entries.
     pub fn new(stack: Arc<Mutex<UndoStack>>, store: Arc<SnapshotStore>) -> Self {
         Self { stack, store }
     }
 }
 
-impl UndoHistoryPort for UndoHistory {
+impl UndoHistory for SnapshotUndo {
     fn undo_last(&self) -> UndoOutcome {
         let Ok(mut guard) = self.stack.lock() else {
             return UndoOutcome::Empty;

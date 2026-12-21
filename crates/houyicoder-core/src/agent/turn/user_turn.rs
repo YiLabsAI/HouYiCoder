@@ -7,7 +7,7 @@
 //! two legs is the time the user spent deciding, and counting it would make a
 //! turn that waited an hour read as an hour of thinking.
 
-use houyicoder_context::EventId;
+use houyicoder_context::{EventId, SessionId};
 use std::mem::take;
 use std::time::Duration;
 
@@ -51,9 +51,10 @@ pub(crate) struct UserTurn {
     /// a turn background endings opened, withdrawn once the turn takes in a
     /// message someone wrote, and consumed by the first call either way.
     silent_window: bool,
-    /// Model-facing correction notice deferred past a paused approval, written
-    /// at the next turn boundary once valid tool results have landed.
-    meta_notice: Option<String>,
+    /// Model-facing correction notice deferred past a paused approval, bound
+    /// to its session and written at the next boundary once valid tool
+    /// results are recorded.
+    meta_notice: Option<(SessionId, String)>,
 }
 
 impl UserTurn {
@@ -168,21 +169,27 @@ impl UserTurn {
         self.wrap_up_event_id = Some(id);
     }
 
-    /// Queue a MetaUser correction notice for the next turn boundary. A
-    /// second notice joins the first so neither correction is dropped.
-    pub(crate) fn queue_meta_notice(&mut self, text: String) {
+    /// Queue a MetaUser correction notice for the next turn boundary of one
+    /// session. A second notice for the same session joins the first so
+    /// neither correction is dropped; a notice for another session replaces
+    /// the stale one.
+    pub(crate) fn queue_meta_notice(&mut self, session: SessionId, text: String) {
         match &mut self.meta_notice {
-            Some(existing) => {
+            Some((queued, existing)) if *queued == session => {
                 existing.push(' ');
                 existing.push_str(&text);
             }
-            slot => *slot = Some(text),
+            slot => *slot = Some((session, text)),
         }
     }
 
-    /// Read the pending MetaUser correction notice without clearing it.
-    pub(crate) fn peek_meta_notice(&self) -> Option<String> {
-        self.meta_notice.clone()
+    /// Read the pending MetaUser correction notice for one session without
+    /// clearing it. A notice bound to another session is not visible.
+    pub(crate) fn peek_meta_notice(&self, session: SessionId) -> Option<String> {
+        self.meta_notice
+            .as_ref()
+            .filter(|(queued, _)| *queued == session)
+            .map(|(_, text)| text.clone())
     }
 
     /// Clear the pending MetaUser correction notice after a durable append.

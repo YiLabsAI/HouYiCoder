@@ -16,7 +16,7 @@ use std::time::SystemTime;
 use regex::{Regex, RegexBuilder};
 use walkdir::WalkDir;
 
-use crate::path_util::{canonical_root, confine_path, relativize};
+use crate::paths::{canonical_root, confine_path, relativize};
 use houyicoder_protocol::extension::ToolError;
 
 use super::filters::{

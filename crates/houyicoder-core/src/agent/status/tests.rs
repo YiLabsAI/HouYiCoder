@@ -25,7 +25,7 @@ use houyicoder_api::skill::SkillDescriptor;
 use houyicoder_api::skill::SkillError;
 use houyicoder_api::skill::SkillRegistry;
 use houyicoder_api::skill::SkillSnapshot;
-use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoHistory;
 use houyicoder_api::undo::UndoOutcome;
 use houyicoder_context::{
     CachedBlockDecision, MemoryEntry, MemoryError, MemoryOrigin, MemoryScope, MemoryType,
@@ -1320,13 +1320,13 @@ async fn test_break_sees_seeded_clock() {
 }
 
 #[tokio::test]
-async fn test_undo_port_delegates() {
+async fn test_undo_history_forwards() {
     struct RecordingUndo {
         depth: AtomicUsize,
         calls: Mutex<Vec<(&'static str, u64, u64)>>,
     }
 
-    impl UndoHistoryPort for RecordingUndo {
+    impl UndoHistory for RecordingUndo {
         fn undo_last(&self) -> UndoOutcome {
             if self.depth.swap(0, Ordering::SeqCst) > 0 {
                 UndoOutcome::Restored("file".into())
@@ -1363,17 +1363,17 @@ async fn test_undo_port_delegates() {
     runner.prune_snapshots();
     runner.spawn_prune_snapshots();
 
-    let port = Arc::new(RecordingUndo {
+    let backend = Arc::new(RecordingUndo {
         depth: AtomicUsize::new(2),
         calls: Mutex::new(Vec::new()),
     });
-    let undo: Arc<dyn UndoHistoryPort> = port.clone();
+    let undo: Arc<dyn UndoHistory> = backend.clone();
     runner.set_undo(undo);
     let runner = runner.with_snapshot_retention(120, 4096);
     runner.prune_snapshots();
     runner.spawn_prune_snapshots();
     assert_eq!(
-        *port.calls.lock().expect("calls"),
+        *backend.calls.lock().expect("calls"),
         vec![("prune", 120, 4096), ("spawn", 120, 4096)]
     );
     assert_eq!(runner.undo_depth(), 2);

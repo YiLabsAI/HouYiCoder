@@ -251,7 +251,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             // Closing the pane must also leave the viewport that drew it: a
             // pane closed while Scroll still owns the screen would send the
             // character to a box the user cannot see.
-            app.fold_to_working();
+            app.enter_working_viewport();
             false
         }
         KeyCode::Esc => {
@@ -260,7 +260,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
                 0 => {
                     app.ui.trajectory.close_child_sessions();
                     app.ui.navigation.pane = Pane::Transcript;
-                    app.fold_to_working();
+                    app.enter_working_viewport();
                 }
                 // Back at the turn list, the cursor returns to the turn the
                 // drill started from rather than the first row: the drill is a

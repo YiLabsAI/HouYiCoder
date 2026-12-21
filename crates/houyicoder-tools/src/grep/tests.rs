@@ -2,7 +2,7 @@ use super::GrepTool;
 use super::Tool;
 use super::input::{DEFAULT_HEAD_LIMIT, GrepOptions, OutputMode, as_number};
 use super::search::run_grep;
-use crate::subprocess_util::find_rg;
+use crate::subprocess::find_rg;
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_api::tool::ToolCtx;
 use houyicoder_context::SandboxError;

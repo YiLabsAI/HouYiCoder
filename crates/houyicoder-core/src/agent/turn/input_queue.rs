@@ -473,7 +473,7 @@ impl Runner {
             .user_turn
             .lock()
             .expect("user_turn lock")
-            .peek_meta_notice();
+            .peek_meta_notice(session);
         let pending_notifications: Vec<QueuedNotification> = if has_pending_user {
             Vec::new()
         } else {

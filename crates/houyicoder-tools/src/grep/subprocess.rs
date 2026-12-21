@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 use houyicoder_protocol::extension::ToolError;
 
-use crate::path_util::{canonical_root, confine_path, relativize};
-use crate::subprocess_util::{find_rg, spawn_rg_select_cancel};
+use crate::paths::{canonical_root, confine_path, relativize};
+use crate::subprocess::{find_rg, spawn_rg_select_cancel};
 
 use super::filters::{IGNORE_DIRS, VCS_DIRS, split_glob_patterns};
 use super::input::{GrepOptions, OutputMode};

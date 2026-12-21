@@ -82,7 +82,7 @@ pub(crate) struct TurnCall {
     /// Whether a turn background endings opened ended this call silently.
     pub silent: bool,
     /// Model-facing notice for malformed tool arguments, delivered after the
-    /// response's valid tools settle so history pairing stays legal.
+    /// response's valid tools complete so history pairing stays legal.
     pub malformed_notice: Option<String>,
 }
 

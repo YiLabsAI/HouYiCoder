@@ -4,6 +4,7 @@
 use super::length::ScriptRawProvider;
 use super::*;
 use houyicoder_async::PFut;
+use houyicoder_context::AgentId;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -271,5 +272,85 @@ async fn test_valid_empty_args_runs() {
             SessionEvent::ToolResult { call_id, .. } if call_id == "c1"
         )),
         "valid call gets its result"
+    );
+}
+
+#[tokio::test]
+async fn test_aborted_session_clears_notice() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let p = Arc::new(ScriptRawProvider::new(vec![stop_events("unused")]));
+    let runner = runner_with(p, registry(&runs));
+    let first = SessionId::new();
+    let second = SessionId::new();
+    runner
+        .deliver_malformed_notice(
+            first,
+            "first notice".into(),
+            NextStep::Interruption(Vec::new()),
+        )
+        .await
+        .expect("queue first");
+    runner
+        .deliver_malformed_notice(
+            first,
+            "second notice".into(),
+            NextStep::Interruption(Vec::new()),
+        )
+        .await
+        .expect("queue second");
+    {
+        let turn = runner.user_turn.lock().expect("user_turn lock");
+        let queued = turn.peek_meta_notice(first).expect("queued for first");
+        assert!(queued.contains("first notice"));
+        assert!(queued.contains("second notice"));
+        assert!(turn.peek_meta_notice(second).is_none());
+    }
+    runner.mark_paused();
+    runner.abort();
+    let aborted = runner.resume(first, &[]).await.expect("aborted resume");
+    assert!(matches!(aborted.outcome, RunOutcome::Interrupted(_)));
+    assert!(
+        runner
+            .user_turn
+            .lock()
+            .expect("user_turn lock")
+            .peek_meta_notice(first)
+            .is_none(),
+        "aborted resume clears pending notice"
+    );
+    runner
+        .drain_turn_boundary(second)
+        .await
+        .expect("drain second session");
+    let replay = runner.store().replay(second).await.expect("replay");
+    assert!(
+        !replay
+            .iter()
+            .any(|e| matches!(&e.event, SessionEvent::MetaUser { .. })),
+        "first session notice must not leak into second session"
+    );
+}
+
+#[tokio::test]
+async fn test_handoff_skips_malformed_notice() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let p = Arc::new(ScriptRawProvider::new(vec![stop_events("unused")]));
+    let runner = runner_with(p, registry(&runs));
+    let session = SessionId::new();
+    let next = runner
+        .deliver_malformed_notice(
+            session,
+            "bad tool arguments".into(),
+            NextStep::Handoff(AgentId("child".into())),
+        )
+        .await
+        .expect("handoff");
+    assert!(matches!(next, NextStep::Handoff(_)));
+    let replay = runner.store().replay(session).await.expect("replay");
+    assert!(
+        !replay
+            .iter()
+            .any(|e| matches!(&e.event, SessionEvent::MetaUser { .. })),
+        "handoff leaves no correction notice for the old session"
     );
 }

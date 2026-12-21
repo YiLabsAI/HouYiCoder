@@ -388,7 +388,7 @@ impl App {
         // archived log can never resolve again.
         self.release_history_view();
         self.ui.navigation.pane = Pane::Transcript;
-        self.fold_to_working();
+        self.enter_working_viewport();
     }
 }
 

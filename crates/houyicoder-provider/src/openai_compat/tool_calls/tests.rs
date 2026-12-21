@@ -93,7 +93,7 @@ fn test_finalize_malformed_signal() {
 #[test]
 fn test_finalize_mints_empty_id() {
     // Some OpenAI-compatible endpoints omit the id field on streamed tool_call
-    // deltas. Without a minted id, every call shares an empty id and the
+    // deltas. Without a generated id, every call shares an empty id and the
     // transcript's FIFO pairing crosses results across calls (a Read result
     // landing under an Edit chip). An empty id must be replaced with a unique
     // non-empty one; two empty-id calls get distinct ids.
@@ -119,15 +119,15 @@ fn test_finalize_mints_empty_id() {
         })
         .collect();
     assert!(ids.iter().all(|id| !id.is_empty()), "no empty id: {ids:?}");
-    assert!(ids[0] != ids[1], "distinct minted ids: {ids:?}");
-    assert!(ids[0].starts_with("houyi_tc_"), "minted prefix: {ids:?}");
+    assert!(ids[0] != ids[1], "distinct generated ids: {ids:?}");
+    assert!(ids[0].starts_with("houyi_tc_"), "generated prefix: {ids:?}");
 }
 
 #[test]
 fn test_finalize_mints_duplicate_id() {
     // Two tool calls in one streamed response that share a genuine non-empty
     // id (a provider reusing one id across calls) must not both ship with the
-    // same id: the second is minted so transcript pairing stays unambiguous.
+    // same id: the second is generated so transcript pairing stays unambiguous.
     let mut acc: Vec<ToolCallAccum> = Vec::new();
     accumulate_tool_call(
         &mut acc,
@@ -149,7 +149,10 @@ fn test_finalize_mints_duplicate_id() {
         })
         .collect();
     assert_eq!(ids[0], "dup", "first call keeps its id: {ids:?}");
-    assert!(ids[1].starts_with("houyi_tc_"), "duplicate minted: {ids:?}");
+    assert!(
+        ids[1].starts_with("houyi_tc_"),
+        "duplicate generated: {ids:?}"
+    );
     assert_ne!(ids[0], ids[1], "distinct: {ids:?}");
 }
 

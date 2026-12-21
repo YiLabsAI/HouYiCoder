@@ -15,9 +15,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::SnapshotStore;
-use super::UndoHistory;
+use super::SnapshotUndo;
 use super::UndoStack;
-use houyicoder_api::undo::UndoHistoryPort;
+use houyicoder_api::undo::UndoHistory;
 use houyicoder_api::undo::UndoOutcome;
 use tokio::sync::Notify;
 use tokio::task::yield_now;
@@ -52,7 +52,7 @@ fn temp_root(label: &str) -> PathBuf {
 fn test_undo_empty_reports_empty() {
     let root = temp_root("empty");
     let store = Arc::new(SnapshotStore::new(&root).expect("store"));
-    let history = UndoHistory::new(Arc::new(Mutex::new(UndoStack::new())), store);
+    let history = SnapshotUndo::new(Arc::new(Mutex::new(UndoStack::new())), store);
     assert!(matches!(history.undo_last(), UndoOutcome::Empty));
     assert_eq!(history.depth(), 0);
     remove_dir_all(&root).ok();
@@ -69,7 +69,7 @@ fn test_undo_restores_file() {
         path: file.clone(),
         before: Some(b"before".to_vec()),
     });
-    let history = UndoHistory::new(Arc::clone(&stack), store);
+    let history = SnapshotUndo::new(Arc::clone(&stack), store);
     assert_eq!(history.depth(), 1);
     match history.undo_last() {
         UndoOutcome::Restored(description) => {
@@ -91,7 +91,7 @@ fn test_undo_failure_keeps_entry() {
         path: root.join("missing").join("a.txt"),
         before: Some(b"before".to_vec()),
     });
-    let history = UndoHistory::new(Arc::clone(&stack), store);
+    let history = SnapshotUndo::new(Arc::clone(&stack), store);
     match history.undo_last() {
         UndoOutcome::Failed(_) => {}
         other => panic!("expected a failed outcome, got {other:?}"),
@@ -109,7 +109,7 @@ async fn test_prune_delegates_to_store() {
     });
     let sink: Arc<dyn SnapshotAuditSink> = audit.clone();
     let store = Arc::new(SnapshotStore::new(&root).expect("store").with_audit(sink));
-    let history = UndoHistory::new(Arc::new(Mutex::new(UndoStack::new())), Arc::clone(&store));
+    let history = SnapshotUndo::new(Arc::new(Mutex::new(UndoStack::new())), Arc::clone(&store));
 
     history.prune(60, 1024);
     assert_eq!(audit.pruned.load(Ordering::SeqCst), 1);

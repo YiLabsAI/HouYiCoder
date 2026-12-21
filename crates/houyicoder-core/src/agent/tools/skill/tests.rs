@@ -2,8 +2,8 @@ use super::*;
 use crate::agent::conditional_activation::ConditionalSkillActivator;
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_api::skill::{
-    ProjectIdentity, SkillActivationPort, SkillDescriptor, SkillError, SkillFamily,
-    SkillProvenance, SkillRegistry, SkillSnapshot, SkillSource,
+    PathSkillActivator, ProjectIdentity, SkillDescriptor, SkillError, SkillFamily, SkillProvenance,
+    SkillRegistry, SkillSnapshot, SkillSource,
 };
 use houyicoder_context::ExecConfig;
 use houyicoder_context::SandboxError;
@@ -406,7 +406,7 @@ impl StubActivator {
         s
     }
 }
-impl SkillActivationPort for StubActivator {
+impl PathSkillActivator for StubActivator {
     fn activate_for_paths(&self, _file_paths: &[String]) -> Vec<String> {
         Vec::new()
     }

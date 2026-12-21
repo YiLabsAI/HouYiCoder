@@ -1,4 +1,4 @@
-//! The skill registry port and the path-touch activation port.
+//! The skill registry contract and the path-touch activation contract.
 //! The registry contract covers discovering skills and preparing their bodies.
 //! The concrete implementation (reads SKILL.md files from disk) lives in
 //! the composition root; the engine depends on this trait so it does not
@@ -217,7 +217,7 @@ impl GrantSubject {
 /// A minimal, engine-facing view of a discovered skill. Carries only the
 /// fields the engine consumes (listing, invocation gating, cost visibility);
 /// the full parsed definition stays in the skill data crate and never
-/// crosses this port.
+/// crosses this boundary.
 #[derive(Debug, Clone)]
 pub struct SkillDescriptor {
     /// Identity (directory name). Matches ^[a-z0-9-]+$.
@@ -274,10 +274,10 @@ impl fmt::Display for SkillError {
 
 impl Error for SkillError {}
 
-/// Activation port for path-gated skills. File-touch tools call this after a
-/// successful path resolution, so they depend on this notification contract
-/// rather than the engine's session-scoped activator.
-pub trait SkillActivationPort: Send + Sync {
+/// Activation contract for path-gated skills. File-touch tools call this
+/// after a successful path resolution, so they depend on this notification
+/// contract rather than the engine's session-scoped activator.
+pub trait PathSkillActivator: Send + Sync {
     /// Activate skills whose globs match the touched paths, returning the
     /// names newly activated by this call.
     fn activate_for_paths(&self, file_paths: &[String]) -> Vec<String>;
@@ -445,7 +445,7 @@ pub enum HookSourceKind {
 }
 
 /// One parsed frontmatter hook, ready for the registry to build a command
-/// hook from. The event is a string (the port cannot depend on the
+/// hook from. The event is a string (the boundary cannot depend on the
 /// engine's HookEvent enum); the engine maps it at registration. The
 /// matcher and if-rule filter at fire time, not registration.
 #[derive(Debug, Clone, PartialEq, Eq)]

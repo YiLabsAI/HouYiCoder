@@ -8,7 +8,7 @@ use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_async::PFut;
 use serde_json::{Value, json};
 
-use houyicoder_api::skill::SkillActivationPort;
+use houyicoder_api::skill::PathSkillActivator;
 use houyicoder_api::tool::{Tool, ToolCtx};
 use houyicoder_protocol::extension::ToolError;
 
@@ -21,7 +21,7 @@ const OFFSET_FETCH_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Read a file from the sandbox workspace. Read-only, no approval.
 pub struct ReadTool {
     session: Arc<dyn SandboxSession>,
-    activator: Option<Arc<dyn SkillActivationPort>>,
+    activator: Option<Arc<dyn PathSkillActivator>>,
 }
 
 impl ReadTool {
@@ -31,7 +31,7 @@ impl ReadTool {
             activator: None,
         }
     }
-    pub fn with_activator(mut self, activator: Option<Arc<dyn SkillActivationPort>>) -> Self {
+    pub fn with_activator(mut self, activator: Option<Arc<dyn PathSkillActivator>>) -> Self {
         self.activator = activator;
         self
     }

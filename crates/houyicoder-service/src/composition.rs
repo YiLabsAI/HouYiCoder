@@ -63,7 +63,7 @@ use houyicoder_api::provider::ModelProvider;
 use houyicoder_api::result_catalog::ResultCatalog;
 use houyicoder_api::sandbox::SandboxSession;
 use houyicoder_api::session::SessionLog;
-use houyicoder_api::skill::SkillActivationPort;
+use houyicoder_api::skill::PathSkillActivator;
 use houyicoder_api::trust::TrustState;
 use houyicoder_config::{
     AppPaths, ConfigWarning, ENV_HOUYICODER_MCP_SERVERS, ModelSelection, RunnerSettings,
@@ -620,7 +620,7 @@ fn register_builtin_tools(
         skills.home.as_deref(),
     )
     .with_activator(Some(
-        Arc::clone(&skills.conditional) as Arc<dyn SkillActivationPort>
+        Arc::clone(&skills.conditional) as Arc<dyn PathSkillActivator>
     ))
     .with_active_skill(skills.discovery_skill())
     .with_transaction(file_transaction.clone())

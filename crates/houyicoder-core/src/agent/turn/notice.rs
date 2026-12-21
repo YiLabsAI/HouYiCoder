@@ -8,7 +8,8 @@ use crate::agent::turn::step::NextStep;
 
 impl Runner {
     /// Deliver a malformed tool-argument correction after the response's
-    /// valid tools finish. A paused approval defers it to the next boundary.
+    /// valid tools finish. A paused approval defers it to the next boundary,
+    /// and a handoff skips it because the next agent owns the next turn.
     /// Any other path appends the notice and keeps the turn running.
     pub(crate) async fn deliver_malformed_notice(
         &self,
@@ -16,11 +17,14 @@ impl Runner {
         notice: String,
         next_step: NextStep,
     ) -> Result<NextStep, RunError> {
+        if matches!(next_step, NextStep::Handoff(_)) {
+            return Ok(next_step);
+        }
         if matches!(next_step, NextStep::Interruption(_)) {
             self.user_turn
                 .lock()
                 .expect("user_turn lock")
-                .queue_meta_notice(notice);
+                .queue_meta_notice(session, notice);
             return Ok(next_step);
         }
         self.append_meta_user(session, notice).await?;
