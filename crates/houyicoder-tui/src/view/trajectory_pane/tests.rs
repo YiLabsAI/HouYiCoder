@@ -1476,6 +1476,7 @@ fn test_turn_list_other_boundaries() {
                     at_secs: 0,
                     duration_ms: None,
                     count: 1,
+                    idle: false,
                 })),
             )),
         ])
@@ -1531,6 +1532,7 @@ fn test_compaction_without_counts() {
                 at_secs: 0,
                 duration_ms: None,
                 count: 1,
+                idle: false,
             })),
         ))])
     };
@@ -1745,6 +1747,7 @@ fn test_detail_header_compactions() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         },
         CompactedBoundary {
             checkpoint_id: "01J9GWFSW6TC3BX4V6ASRR55E2".into(),
@@ -1753,6 +1756,7 @@ fn test_detail_header_compactions() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         },
     ];
     let detail = detail_of_all(Vec::new());
@@ -1790,6 +1794,7 @@ fn test_compacts_column() {
         at_secs: 0,
         duration_ms: None,
         count: 1,
+        idle: false,
     }];
     let view = fixtures::view(vec![
         TrajectoryRow::Turn(t),
@@ -1890,6 +1895,7 @@ fn test_truncated_detail_keeps_compactions() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         },
         CompactedBoundary {
             checkpoint_id: "01J9GWFSW6TC3BX4V6ASRR55E2".into(),
@@ -1898,6 +1904,7 @@ fn test_truncated_detail_keeps_compactions() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         },
     ];
     let mut detail_turn = row_turn.clone();
@@ -1925,6 +1932,7 @@ fn test_truncated_detail_keeps_compactions() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         },
         CompactedBoundary {
             checkpoint_id: "01J9HD3T60WKKZPK1CE47Y8EC4".into(),
@@ -1933,6 +1941,7 @@ fn test_truncated_detail_keeps_compactions() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         },
     ];
     super::merge_row_compactions(&mut full, Some(&row));

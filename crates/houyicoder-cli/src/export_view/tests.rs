@@ -158,6 +158,7 @@ fn test_export_collects_checkpoints() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(

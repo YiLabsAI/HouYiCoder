@@ -57,6 +57,7 @@ fn compaction_boundary() -> SessionEvent {
         pre_tokens: 0,
         post_tokens: 0,
         duration_ms: None,
+        origin: None,
     }
 }
 

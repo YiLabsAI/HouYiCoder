@@ -61,6 +61,7 @@ fn test_event_variants_round_trip() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
         event(

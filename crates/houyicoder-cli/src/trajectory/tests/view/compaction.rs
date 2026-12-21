@@ -31,6 +31,7 @@ fn test_step_compaction_attributed() {
                 pre_tokens,
                 post_tokens,
                 duration_ms: None,
+                origin: None,
             },
         )
     };
@@ -198,6 +199,7 @@ fn test_compaction_states_checkpoint() {
                 pre_tokens: 408_300,
                 post_tokens: 3_100,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(
@@ -220,6 +222,7 @@ fn test_compaction_states_checkpoint() {
                 pre_tokens: 415_200,
                 post_tokens: 3_300,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(
@@ -307,6 +310,7 @@ fn test_manual_compaction_unnumbered() {
             pre_tokens: 300_000,
             post_tokens: 9_000,
             duration_ms: None,
+            origin: None,
         },
     );
     let events = vec![
@@ -378,6 +382,7 @@ fn test_compaction_unknown_bracket() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(
@@ -420,6 +425,7 @@ fn test_adjacent_compactions_merge() {
                 pre_tokens: pre,
                 post_tokens: post,
                 duration_ms: None,
+                origin: None,
             },
         )
     };
@@ -485,6 +491,163 @@ fn test_adjacent_compactions_merge() {
     );
 }
 
+/// An idle compaction between turns carries its origin into the boundary
+/// facts the separator reads.
+#[test]
+fn test_idle_origin_boundary() {
+    let events = vec![
+        ev(100, SessionEvent::UserInput { text: "t1".into() }),
+        ev(
+            105,
+            SessionEvent::TurnStarted {
+                turn: 1,
+                call_in_turn: 0,
+            },
+        ),
+        ev(
+            110,
+            SessionEvent::RunCompleted {
+                ms: Some(5_000),
+                outcome: None,
+                reasoning_ms: None,
+                completed_at_ms: None,
+            },
+        ),
+        ev(
+            120,
+            SessionEvent::CompactionBoundary {
+                checkpoint: CheckpointId::new(),
+                pre_tokens: 300_000,
+                post_tokens: 9_000,
+                duration_ms: None,
+                origin: Some(CompactionOrigin::Idle),
+            },
+        ),
+        ev(
+            121,
+            SessionEvent::Summary {
+                text: "idle pass".into(),
+            },
+        ),
+        ev(200, SessionEvent::UserInput { text: "t2".into() }),
+        ev(
+            205,
+            SessionEvent::TurnStarted {
+                turn: 2,
+                call_in_turn: 0,
+            },
+        ),
+    ];
+    let view = build_view(&events, "model", 0);
+    let second = view
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            TrajectoryRow::Turn(t) if t.n == 2 => Some(t),
+            _ => None,
+        })
+        .expect("the turn after the idle pass");
+    let compacted: Vec<&CompactedBoundary> = second
+        .boundary_before
+        .iter()
+        .filter_map(|b| match b {
+            TurnBoundary::Compacted(c) => Some(c.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(compacted.len(), 1, "one idle boundary reaches the turn");
+    assert!(compacted[0].idle, "the idle origin is kept on the boundary");
+}
+
+/// Adjacent between-turn compactions merge only when every pass was idle; a
+/// manual pass in the same gap keeps the separator as a context compaction.
+#[test]
+fn test_idle_gap_needs_all() {
+    let merge = |first: CompactionOrigin, second: CompactionOrigin| -> bool {
+        let boundary = |ts, origin| {
+            ev(
+                ts,
+                SessionEvent::CompactionBoundary {
+                    checkpoint: CheckpointId::new(),
+                    pre_tokens: 0,
+                    post_tokens: 0,
+                    duration_ms: None,
+                    origin: Some(origin),
+                },
+            )
+        };
+        let events = vec![
+            ev(100, SessionEvent::UserInput { text: "t1".into() }),
+            ev(
+                105,
+                SessionEvent::TurnStarted {
+                    turn: 1,
+                    call_in_turn: 0,
+                },
+            ),
+            ev(
+                110,
+                SessionEvent::RunCompleted {
+                    ms: Some(5_000),
+                    outcome: None,
+                    reasoning_ms: None,
+                    completed_at_ms: None,
+                },
+            ),
+            boundary(120, first),
+            ev(
+                121,
+                SessionEvent::Summary {
+                    text: "first".into(),
+                },
+            ),
+            boundary(122, second),
+            ev(
+                123,
+                SessionEvent::Summary {
+                    text: "second".into(),
+                },
+            ),
+            ev(200, SessionEvent::UserInput { text: "t2".into() }),
+            ev(
+                205,
+                SessionEvent::TurnStarted {
+                    turn: 2,
+                    call_in_turn: 0,
+                },
+            ),
+        ];
+        let view = build_view(&events, "model", 0);
+        let second = view
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                TrajectoryRow::Turn(t) if t.n == 2 => Some(t),
+                _ => None,
+            })
+            .expect("the turn after the gap");
+        let merged: Vec<&CompactedBoundary> = second
+            .boundary_before
+            .iter()
+            .filter_map(|b| match b {
+                TurnBoundary::Compacted(c) => Some(c.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(merged.len(), 1, "the adjacent passes merge");
+        assert_eq!(merged[0].count, 2, "the merged boundary counts both");
+        merged[0].idle
+    };
+    assert!(
+        merge(CompactionOrigin::Idle, CompactionOrigin::Idle),
+        "two idle passes keep the idle label"
+    );
+    assert!(
+        !merge(CompactionOrigin::Idle, CompactionOrigin::Manual),
+        "a manual pass in the gap clears the idle label"
+    );
+}
+
 /// Two manual compacts split across two appends merge into one separator, the
 /// same as a whole-page replay. An append must fold a gap the way the page
 /// fold would, or the live pane and a reopened pane disagree.
@@ -517,6 +680,7 @@ fn test_append_merges_manual_compactions() {
                 pre_tokens: 300_000,
                 post_tokens: 9_000,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(
@@ -534,6 +698,7 @@ fn test_append_merges_manual_compactions() {
                 pre_tokens: 310_000,
                 post_tokens: 8_000,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(
@@ -601,6 +766,7 @@ fn test_split_compactions_stay_apart() {
                 pre_tokens: pre,
                 post_tokens: post,
                 duration_ms: None,
+                origin: None,
             },
         )
     };
@@ -690,6 +856,7 @@ fn test_compaction_row_uses_duration() {
                 pre_tokens: 300_000,
                 post_tokens: 9_000,
                 duration_ms: Some(2_500),
+                origin: None,
             },
         ),
         ev(
@@ -732,6 +899,7 @@ fn test_compaction_row_summary() {
                 pre_tokens: 9_000,
                 post_tokens: 9_000,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(
@@ -769,6 +937,7 @@ fn test_compaction_row_spans_pass() {
                 pre_tokens: 402_285,
                 post_tokens: 8_902,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(

@@ -201,6 +201,7 @@ async fn test_compaction_reaches_acpx_channel() {
             pre_tokens: 1000,
             post_tokens: 300,
             duration_ms: None,
+            origin: None,
         },
     };
     server
@@ -244,6 +245,7 @@ async fn test_compaction_skipped_without_acpx() {
             pre_tokens: 1000,
             post_tokens: 300,
             duration_ms: None,
+            origin: None,
         },
     };
     server

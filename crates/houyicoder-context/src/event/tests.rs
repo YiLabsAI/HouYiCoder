@@ -28,6 +28,7 @@ fn test_compaction_duration_serde() {
         pre_tokens: 900,
         post_tokens: 120,
         duration_ms: Some(2500),
+        origin: None,
     };
     let value = serde_json::to_value(&timed).expect("serialize");
     assert_eq!(value["duration_ms"], 2500);
@@ -39,6 +40,7 @@ fn test_compaction_duration_serde() {
         pre_tokens: 900,
         post_tokens: 120,
         duration_ms: None,
+        origin: None,
     };
     let value = serde_json::to_value(&untimed).expect("serialize");
     assert!(
@@ -55,6 +57,43 @@ fn test_compaction_duration_serde() {
             ..
         }
     ));
+}
+
+/// An origin serializes under its snake_case name and round-trips; a log line
+/// written before the field existed reads back with no origin.
+#[test]
+fn test_compaction_origin_compat() {
+    for (origin, wire) in [
+        (CompactionOrigin::Manual, "manual"),
+        (CompactionOrigin::Turn, "turn"),
+        (CompactionOrigin::Idle, "idle"),
+    ] {
+        let event = SessionEvent::CompactionBoundary {
+            checkpoint: CheckpointId::new(),
+            pre_tokens: 1,
+            post_tokens: 2,
+            duration_ms: None,
+            origin: Some(origin),
+        };
+        let value = serde_json::to_value(&event).expect("serialize");
+        assert_eq!(value["origin"], wire);
+        let back: SessionEvent = serde_json::from_value(value).expect("round trip");
+        assert_eq!(back, event);
+    }
+    let absent = SessionEvent::CompactionBoundary {
+        checkpoint: CheckpointId::new(),
+        pre_tokens: 1,
+        post_tokens: 2,
+        duration_ms: None,
+        origin: None,
+    };
+    let value = serde_json::to_value(&absent).expect("serialize");
+    assert!(
+        value.get("origin").is_none(),
+        "an absent origin is omitted: {value}"
+    );
+    let back: SessionEvent = serde_json::from_value(value).expect("old line reads");
+    assert_eq!(back, absent);
 }
 
 #[test]

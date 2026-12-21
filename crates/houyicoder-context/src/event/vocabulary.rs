@@ -13,7 +13,7 @@ use super::recap::RecapUsage;
 use super::verdicts::PermissionVerdict;
 use super::verdicts::RunCompletionStatus;
 use super::verdicts::TruncationSignal;
-use super::{ContextRecallMode, MemoryRecallOrigin, measured_by_default};
+use super::{CompactionOrigin, ContextRecallMode, MemoryRecallOrigin, measured_by_default};
 use crate::hook_types::{HookErrorKind, HookEventKind, HookVerdictKind};
 use crate::ids::AgentId;
 use crate::ids::{CheckpointId, EventId};
@@ -269,7 +269,8 @@ pub enum SessionEvent {
     /// transcript-only estimate under the same fields and still deserialize;
     /// a log without counts reads zero. The duration is how long the
     /// compaction ran; old logs carry none and the field is omitted when
-    /// serialising.
+    /// serialising. The origin names the path that requested the pass; old
+    /// logs carry none and the field is omitted when serialising.
     CompactionBoundary {
         checkpoint: CheckpointId,
         #[serde(default)]
@@ -278,6 +279,8 @@ pub enum SessionEvent {
         post_tokens: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         duration_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<CompactionOrigin>,
     },
     /// A compaction summary of the Summarized events (raw events stay in log).
     Summary {

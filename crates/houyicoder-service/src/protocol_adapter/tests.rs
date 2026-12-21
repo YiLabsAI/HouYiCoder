@@ -290,6 +290,7 @@ fn test_compaction_duration_payload() {
         pre_tokens: 433_900,
         post_tokens: 21_100,
         duration_ms: Some(8000),
+        origin: None,
     };
     let notice = map_acpx_notification(&timed).expect("the boundary maps");
     assert_eq!(notice.params["durationMs"], 8000);
@@ -299,6 +300,7 @@ fn test_compaction_duration_payload() {
         pre_tokens: 433_900,
         post_tokens: 21_100,
         duration_ms: None,
+        origin: None,
     };
     let notice = map_acpx_notification(&old).expect("the boundary is None");
     assert!(
@@ -355,6 +357,7 @@ fn test_every_kind_maps() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
             false,
             true,

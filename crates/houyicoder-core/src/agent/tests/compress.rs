@@ -6,7 +6,8 @@ use houyicoder_api::provider::stream_from_response;
 use houyicoder_api::session::SessionLog;
 use houyicoder_async::{PFut, PStream};
 use houyicoder_context::{
-    EventId, MemoryEntry, MemoryError, MemoryOrigin, MemorySummary, SessionLogEntry,
+    CompactionOrigin, EventId, MemoryEntry, MemoryError, MemoryOrigin, MemorySummary,
+    SessionLogEntry,
 };
 use houyicoder_context::{MemoryScope, SessionEvent};
 use houyicoder_memory::InMemoryBackend;
@@ -105,8 +106,9 @@ async fn test_compress_writes_checkpoint() {
             SessionEvent::CompactionBoundary {
                 pre_tokens,
                 post_tokens,
+                origin,
                 ..
-            } => Some((*pre_tokens, *post_tokens)),
+            } => Some((*pre_tokens, *post_tokens, *origin)),
             _ => None,
         })
         .expect("a compaction boundary lands when compress folds events");
@@ -119,6 +121,11 @@ async fn test_compress_writes_checkpoint() {
         "and what remained: {} → {}",
         boundary.0,
         boundary.1
+    );
+    assert_eq!(
+        boundary.2,
+        Some(CompactionOrigin::Turn),
+        "an in-turn compress records the turn origin"
     );
     assert!(
         events

@@ -530,6 +530,9 @@ pub struct CompactedBoundary {
     /// How many compactions this entry represents. One for a single fold.
     /// More than one when several between-turn compactions merge in one gap.
     pub count: u32,
+    /// True when every compaction represented here ran as an idle pass
+    /// between turns rather than a manual request or an in-turn fold.
+    pub idle: bool,
 }
 
 /// A stored block a tool result was replaced by: its address, shortened where

@@ -8,7 +8,7 @@ use super::super::view::*;
 use crate::session::history::{LocatedEvent, TurnPage};
 use houyicoder_api::session::ChildCountBaseline;
 use houyicoder_context::CheckpointId;
-use houyicoder_context::{EventId, RecapSource, SessionEvent, SessionLogEntry};
+use houyicoder_context::{CompactionOrigin, EventId, RecapSource, SessionEvent, SessionLogEntry};
 use houyicoder_tui::view::trajectory_pane::{
     CompactedBoundary, ModelSwitchBoundary, RecordOutcome, TrajectoryRecord, TrajectoryRecordKind,
     TrajectoryRow, TrajectoryTurn, TrajectoryView, TurnBoundary,
@@ -1195,6 +1195,7 @@ fn test_compaction_boundary_attached() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1221,6 +1222,7 @@ fn test_compaction_boundary_attached() {
             at_secs: 0,
             duration_ms: None,
             count: 1,
+            idle: false,
         }))]
     );
 }
@@ -1279,6 +1281,7 @@ fn test_two_boundaries_kept() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1730,6 +1733,10 @@ fn resident_page_with_baseline(
 /// and a model switch can sit between two pages, and the window must name the
 /// turn that follows them the way an accumulation over both pages would.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture spells the page join and the whole-log fold in full"
+)]
 fn test_join_keeps_boundaries() {
     let ck = CheckpointId::new();
     let usage = |ts: u64, model: &str| {
@@ -1780,6 +1787,7 @@ fn test_join_keeps_boundaries() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
         ev(200, SessionEvent::UserInput { text: "t2".into() }),
@@ -1826,6 +1834,7 @@ fn test_join_keeps_boundaries() {
                 at_secs: 0,
                 duration_ms: None,
                 count: 1,
+                idle: false,
             })),
             TurnBoundary::ModelSwitch(Box::new(ModelSwitchBoundary {
                 from: "qwen".into(),
@@ -1851,6 +1860,7 @@ fn test_join_survives_empty_page() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             },
         ),
     ];
@@ -1863,6 +1873,7 @@ fn test_join_survives_empty_page() {
             pre_tokens: 0,
             post_tokens: 0,
             duration_ms: None,
+            origin: None,
         },
     )];
     let newer = [ev(200, SessionEvent::UserInput { text: "t2".into() })];
@@ -1888,6 +1899,7 @@ fn test_join_survives_empty_page() {
                 at_secs: 0,
                 duration_ms: None,
                 count: 1,
+                idle: false,
             })),
             TurnBoundary::Compacted(Box::new(CompactedBoundary {
                 checkpoint_id: second_ck.to_string(),
@@ -1896,6 +1908,7 @@ fn test_join_survives_empty_page() {
                 at_secs: 0,
                 duration_ms: None,
                 count: 1,
+                idle: false,
             })),
         ],
         "both boundaries reach the turn after them, in the order they happened"

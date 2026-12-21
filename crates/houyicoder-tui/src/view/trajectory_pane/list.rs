@@ -44,9 +44,14 @@ fn boundary_line(boundary: &TurnBoundary, now_secs: u64) -> Line<'static> {
             } else {
                 String::new()
             };
+            let label = if b.idle {
+                "idle compacted"
+            } else {
+                "context compacted"
+            };
             line(vec![sp(
                 format!(
-                    "  ── context compacted{count_prefix}{bracket} · {} ──",
+                    "  ── {label}{count_prefix}{bracket} · {} ──",
                     relative_time(now_secs, b.at_secs)
                 ),
                 Color::DarkGray,

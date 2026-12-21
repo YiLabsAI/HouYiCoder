@@ -6,8 +6,8 @@
 
 use houyicoder_api::session::SessionLog;
 use houyicoder_context::{
-    CheckpointManifest, ContextError, Disposition, EventId, SessionEvent, SessionId,
-    SessionLogEntry,
+    CheckpointManifest, CompactionOrigin, ContextError, Disposition, EventId, SessionEvent,
+    SessionId, SessionLogEntry,
 };
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
@@ -32,6 +32,7 @@ pub(super) async fn record_compaction(
     store: &dyn SessionLog,
     session: SessionId,
     manifest: &CheckpointManifest,
+    origin: CompactionOrigin,
     pre_tokens: u64,
     post_tokens: u64,
     duration_ms: u64,
@@ -60,6 +61,7 @@ pub(super) async fn record_compaction(
                     pre_tokens,
                     post_tokens,
                     duration_ms: Some(duration_ms),
+                    origin: Some(origin),
                 },
             })
             .await?;

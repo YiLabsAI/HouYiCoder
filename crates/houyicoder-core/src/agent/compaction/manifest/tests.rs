@@ -405,6 +405,7 @@ fn test_estimate_counts_each_kind() {
                 pre_tokens: 0,
                 post_tokens: 0,
                 duration_ms: None,
+                origin: None,
             }),
             &tokenizer
         ),

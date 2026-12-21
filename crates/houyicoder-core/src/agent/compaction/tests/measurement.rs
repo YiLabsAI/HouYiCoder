@@ -13,8 +13,8 @@ use houyicoder_api::memory::MemoryProvider;
 use houyicoder_api::tool::Tool;
 use houyicoder_async::PFut;
 use houyicoder_context::{
-    CheckpointManifest, Disposition, EventId, MemoryEntry, MemoryOrigin, MemoryScope, MemoryType,
-    SessionEvent, SessionId, SessionLogEntry,
+    CheckpointManifest, CompactionOrigin, Disposition, EventId, MemoryEntry, MemoryOrigin,
+    MemoryScope, MemoryType, SessionEvent, SessionId, SessionLogEntry,
 };
 use houyicoder_memory::{InMemoryBackend, MarkdownMemoryProvider};
 use houyicoder_protocol::frontend::status::OccupancySource;
@@ -219,12 +219,20 @@ async fn test_boundary_prefers_measured_tokens() {
             SessionEvent::CompactionBoundary {
                 pre_tokens,
                 post_tokens,
+                origin,
                 ..
-            } => Some((pre_tokens, post_tokens)),
+            } => Some((pre_tokens, post_tokens, origin)),
             _ => None,
         })
         .expect("boundary recorded");
-    assert_eq!(boundary, (900_000, outcome.post_compact_tokens));
+    assert_eq!(
+        boundary,
+        (
+            900_000,
+            outcome.post_compact_tokens,
+            Some(CompactionOrigin::Manual)
+        )
+    );
 }
 
 /// Without a provider measurement, both boundary figures count the full
@@ -364,14 +372,25 @@ async fn test_idle_compaction_records_boundary() {
         !again.made_progress,
         "a manual pass without new work reports no progress"
     );
-    let boundaries = store
+    let boundaries: Vec<SessionEvent> = store
         .replay(session)
         .await
         .unwrap()
         .into_iter()
-        .filter(|entry| matches!(entry.event, SessionEvent::CompactionBoundary { .. }))
-        .count();
-    assert_eq!(boundaries, 1, "the idle pass wrote one boundary");
+        .map(|entry| entry.event)
+        .filter(|event| matches!(event, SessionEvent::CompactionBoundary { .. }))
+        .collect();
+    assert_eq!(boundaries.len(), 1, "the idle pass wrote one boundary");
+    assert!(
+        matches!(
+            boundaries[0],
+            SessionEvent::CompactionBoundary {
+                origin: Some(CompactionOrigin::Idle),
+                ..
+            }
+        ),
+        "the idle pass records its origin"
+    );
 }
 
 #[tokio::test]

@@ -12,6 +12,7 @@ pub(super) fn map(kind: &SessionEvent) -> Option<AcpxNotification> {
             pre_tokens,
             post_tokens,
             duration_ms,
+            ..
         } => {
             let mut params = serde_json::json!({
                 "checkpoint": checkpoint.to_string(),

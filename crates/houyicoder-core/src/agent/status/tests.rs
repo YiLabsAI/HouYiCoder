@@ -182,6 +182,7 @@ async fn test_seed_boundary_estimates() {
                 pre_tokens: 9_400,
                 post_tokens: 2_000,
                 duration_ms: None,
+                origin: None,
             },
         ))
         .await
@@ -270,6 +271,7 @@ async fn test_seed_pages_in_order() {
                 pre_tokens: 9_400,
                 post_tokens: 2_000,
                 duration_ms: None,
+                origin: None,
             },
         ))
         .await

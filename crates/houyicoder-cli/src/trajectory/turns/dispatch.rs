@@ -5,7 +5,9 @@
 
 use std::collections::HashSet;
 
-use houyicoder_context::{HookEventKind, HookVerdictKind, SessionEvent, SessionLogEntry};
+use houyicoder_context::{
+    CompactionOrigin, HookEventKind, HookVerdictKind, SessionEvent, SessionLogEntry,
+};
 use houyicoder_tui::state::TrajectoryTurnKey;
 use houyicoder_tui::view::relative_time::format_span_ms;
 use houyicoder_tui::view::trajectory_pane::{
@@ -48,6 +50,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
             pre_tokens,
             post_tokens,
             duration_ms,
+            origin,
         } => {
             let boundary = CompactedBoundary {
                 checkpoint_id: checkpoint.to_string(),
@@ -56,6 +59,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
                 at_secs: ev.ts / 1000,
                 duration_ms: *duration_ms,
                 count: 1,
+                idle: matches!(origin, Some(CompactionOrigin::Idle)),
             };
             if builder.is_open() && builder.step_active() {
                 builder.add_compaction(boundary.clone());
@@ -152,6 +156,7 @@ pub(in crate::trajectory) fn apply_turn_boundary(
 /// adjacent one: the latest checkpoint and token counts win, the pass count
 /// rises, and measured durations add because both passes ran in this gap.
 fn merge_compaction(existing: &mut CompactedBoundary, boundary: CompactedBoundary) {
+    existing.idle = existing.idle && boundary.idle;
     existing.post_tokens = boundary.post_tokens;
     existing.checkpoint_id = boundary.checkpoint_id;
     existing.at_secs = boundary.at_secs;

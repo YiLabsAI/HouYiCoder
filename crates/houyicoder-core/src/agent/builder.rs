@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use houyicoder_context::CompactionOrigin;
 use houyicoder_context::SessionDescriptorStore;
 use houyicoder_context::SessionId;
 use houyicoder_protocol::telemetry::TraceParent;
@@ -431,7 +432,7 @@ impl Runner {
     /// the manifest is all-Verbatim and the caller must fail-closed.
     pub async fn compress(&self, session: SessionId) -> Result<bool, RunError> {
         let outcome = self
-            .run_compaction(session, CompactTrigger::Auto, None)
+            .run_compaction(session, CompactTrigger::Auto, CompactionOrigin::Turn, None)
             .await?;
         Ok(outcome.made_progress)
     }

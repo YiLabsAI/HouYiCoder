@@ -6,6 +6,7 @@ use houyicoder_protocol::frontend::model::ModelCatalogEntry;
 
 use super::super::axis::ActiveAxis;
 use super::super::detail::layout::{ModelNames, layout_widths_for_test};
+use super::super::list::draw_turn_list;
 use super::super::*;
 use super::fixtures::{detail_of, detail_of_all, lines_text, record_of, turn, view};
 use crate::composition::app;
@@ -1616,5 +1617,50 @@ fn test_instant_page_spreads_marks() {
     assert!(
         unique.len() > 1,
         "instants on the page keep distinct columns: {columns:?}"
+    );
+}
+
+/// An idle compaction names its own origin, while an in-turn or manual fold
+/// keeps the context compacted line.
+#[test]
+fn test_idle_compaction_line() {
+    let mut t = turn(2, "after idle");
+    t.tokens_in = Some(10);
+    t.tokens_out = Some(5);
+    t.cache_read = Some(0);
+    t.duration_ms = 100;
+    t.boundary_before = vec![TurnBoundary::Compacted(Box::new(CompactedBoundary {
+        checkpoint_id: "01J9GS104V3YSESZ8SDQHB9HT1".into(),
+        pre_tokens: 128_000,
+        post_tokens: 32_000,
+        at_secs: 0,
+        duration_ms: None,
+        count: 1,
+        idle: true,
+    }))];
+    let view = TrajectoryView {
+        tokens_in: Some(10),
+        tokens_out: Some(5),
+        model: "model".into(),
+        ..view(vec![TrajectoryRow::Turn(t)])
+    };
+    let (_, body, _, _) = draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 200, 20),
+    );
+    let text: String = body
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        text.contains("  ── idle compacted 128k → 32k ·"),
+        "the separator names the idle origin: {text}"
+    );
+    assert!(
+        !text.contains("context compacted"),
+        "an idle fold does not read as a manual context fold: {text}"
     );
 }

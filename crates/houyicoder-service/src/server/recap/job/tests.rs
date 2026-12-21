@@ -605,6 +605,7 @@ fn test_compaction_keeps_dedup() {
             pre_tokens: 70_400,
             post_tokens: 4_100,
             duration_ms: None,
+            origin: None,
         },
     );
     let log = [

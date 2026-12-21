@@ -39,8 +39,8 @@ use crate::agent::selection;
 use crate::agent::{RunError, Runner};
 use houyicoder_api::agent_event::{AgentEventHandlers, CompactingEvent, LivenessPhase};
 use houyicoder_context::{
-    CheckpointId, CheckpointManifest, ContextError, Disposition, EventId, SessionEvent, SessionId,
-    SessionLogEntry,
+    CheckpointId, CheckpointManifest, CompactionOrigin, ContextError, Disposition, EventId,
+    SessionEvent, SessionId, SessionLogEntry,
 };
 use houyicoder_protocol::frontend::status::OccupancySource;
 
@@ -215,10 +215,15 @@ impl Runner {
     /// Record the compaction boundary, mapping a store failure into the run
     /// error and noting an automatic failure so a manual failure never
     /// suppresses later automatic recovery.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the boundary writer takes the fold facts as a flat set rather than a wrapper that exists for one call"
+    )]
     async fn record_compaction_boundary(
         &self,
         session: SessionId,
         trigger: CompactTrigger,
+        origin: CompactionOrigin,
         manifest: &CheckpointManifest,
         pre_compact_tokens: u64,
         post_compact_tokens: u64,
@@ -228,6 +233,7 @@ impl Runner {
             &*self.store,
             session,
             manifest,
+            origin,
             pre_compact_tokens,
             post_compact_tokens,
             duration_ms,
@@ -294,8 +300,13 @@ impl Runner {
             return Err(RunError::Busy);
         };
         let _cancel_slot = CancelSlotGuard::install(self, &cancel);
-        self.run_compaction(session, CompactTrigger::Auto, Some(&cancel))
-            .await
+        self.run_compaction(
+            session,
+            CompactTrigger::Auto,
+            CompactionOrigin::Idle,
+            Some(&cancel),
+        )
+        .await
     }
 
     /// Compact a session through the shared manual and automatic pipeline.
@@ -303,6 +314,7 @@ impl Runner {
         &self,
         session: SessionId,
         trigger: CompactTrigger,
+        origin: CompactionOrigin,
         cancel: Option<&CancellationToken>,
     ) -> Result<CompactionOutcome, RunError> {
         let current = self.store.current_view(session).await?;
@@ -362,6 +374,7 @@ impl Runner {
             .record_compaction_boundary(
                 session,
                 trigger,
+                origin,
                 &manifest,
                 pre_compact_tokens,
                 post_compact_tokens,

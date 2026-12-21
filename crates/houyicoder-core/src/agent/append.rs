@@ -31,8 +31,8 @@ use crate::observability::evolution::REDUNDANCY_INPUT_PREVIEW_CAP;
 use crate::observability::truncate_str;
 use houyicoder_api::agent_event::{AgentEventHandlers, RunCompletionStatus, RunLifecycleEvent};
 use houyicoder_context::{
-    EventId, NotificationTopic, PromptFingerprintFields, SessionEvent, SessionId, SessionLogEntry,
-    ToolDiff,
+    CompactionOrigin, EventId, NotificationTopic, PromptFingerprintFields, SessionEvent, SessionId,
+    SessionLogEntry, ToolDiff,
 };
 use houyicoder_protocol::llm::{OutputItem, Usage};
 use houyicoder_protocol::tool::is_user_shell_call_id;
@@ -486,8 +486,13 @@ impl Runner {
     /// build_for_turn — compaction does not reduce the in-flight context
     /// immediately, only the next turn's window.
     pub async fn compact(&self, session: SessionId) -> Result<CompactionOutcome, RunError> {
-        self.run_compaction(session, CompactTrigger::Manual, None)
-            .await
+        self.run_compaction(
+            session,
+            CompactTrigger::Manual,
+            CompactionOrigin::Manual,
+            None,
+        )
+        .await
     }
 
     /// Append a logical turn boundary. The durable companion to the in-memory
