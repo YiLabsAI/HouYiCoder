@@ -12,8 +12,7 @@ use crate::app::handle_mouse;
 use crate::composition;
 use crate::keys::handle_working;
 use crate::state::App;
-use crate::state::ViewportMode;
-use crate::state::{Pane, Screen, Stage};
+use crate::state::{Pane, Screen};
 use crate::test_harness::connect_session;
 use crate::test_harness::live_session;
 use crate::test_harness::{render_buffer, render_text};
@@ -233,26 +232,6 @@ fn test_multiline_preview() {
     assert!(
         !out.contains("second line"),
         "preview stays on one row:\n{out}"
-    );
-}
-
-/// Regression for the Focus-mode queue-invisibility bug: the strip must render
-/// in Focus mode too (the old inline render lived in the shared transcript;
-/// after moving it to the footer it was lost from Focus/Scroll until the
-/// footer cell was added to those layouts).
-#[test]
-fn test_queue_strip_in_focus() {
-    let mut app = working();
-    app.start_run_for_test(0);
-    app.ui.input.queue.push(InputItem::Message("task a".into()));
-    app.ui.input.queue.push(InputItem::Message("task b".into()));
-    app.workflow.stage = Stage::Implementing;
-    app.ui.navigation.pane = Pane::Diff;
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    let out = render(&app);
-    assert!(
-        out.contains(&format!("{} next", detect_glyph_set().arrow())),
-        "queue strip renders in Focus, got:\n{out}"
     );
 }
 
@@ -742,8 +721,8 @@ fn test_queue_rect_zeroed_undrawn() {
         "the strip rendered with a rect"
     );
 
-    // The console screen draws no footer at all.
-    app.ui.navigation.screen = Screen::Console;
+    // The login screen draws no footer at all.
+    app.ui.navigation.screen = Screen::Login;
     render_buffer(&app, 100, 28);
     assert_eq!(
         app.ui.frame.layout.queue_rect.get(),

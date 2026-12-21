@@ -1,12 +1,11 @@
 use super::approval::handle_approval;
-use super::input::{cycle_pane, handle_input};
+use super::input::handle_input;
 use super::palette::handle_palette;
 use super::*;
 use crate::agent_message::fleet::FleetEntry;
 use crate::app::handle_key;
 use crate::composition;
 use crate::composition::app;
-use crate::evidence::Verdict;
 use crate::input::InputField;
 use crate::input::queue::InputItem;
 use crate::pending_prompt::PendingPrompt;
@@ -1097,11 +1096,10 @@ fn test_palette_typing_filters() {
     app.open_palette();
     assert_eq!(app.palette_len(), SlashCommand::ALL.len());
     handle_palette(&mut app, key(KeyCode::Char('s')));
-    handle_palette(&mut app, key(KeyCode::Char('p')));
-    handle_palette(&mut app, key(KeyCode::Char('e')));
+    handle_palette(&mut app, key(KeyCode::Char('k')));
     assert_eq!(app.ui.navigation.palette.sel, 0);
     let cmd = app.selected_command().expect("filtered list non-empty");
-    assert!(cmd.name().contains("spe"));
+    assert!(cmd.name().contains("sk"));
     assert!(app.palette_len() < SlashCommand::ALL.len());
 }
 
@@ -1116,60 +1114,6 @@ fn test_palette_backspace_edits() {
     assert!(app.ui.navigation.palette.open);
     handle_palette(&mut app, key(KeyCode::Backspace));
     assert!(!app.ui.navigation.palette.open);
-}
-
-#[test]
-fn test_tab_cycles_pane() {
-    let mut app = working_app();
-    assert_eq!(app.ui.navigation.pane, Pane::Transcript);
-    cycle_pane(&mut app);
-    assert_eq!(app.ui.navigation.pane, Pane::Spec);
-}
-
-#[test]
-fn test_diff_approve_key_sets() {
-    let mut app = working_app();
-    app.ui.navigation.pane = Pane::Diff;
-    app.workflow.stage = Stage::Implementing;
-    app.ui.input.editor.clear();
-    handle_working(&mut app, key(KeyCode::Down));
-    handle_working(&mut app, key(KeyCode::Char('a')));
-    assert_eq!(app.workflow.diff.sections[1].approved, Verdict::Approved);
-}
-
-#[test]
-fn test_diff_reject_key_sets() {
-    let mut app = working_app();
-    app.ui.navigation.pane = Pane::Diff;
-    app.workflow.stage = Stage::Implementing;
-    app.ui.input.editor.clear();
-    handle_working(&mut app, key(KeyCode::Char('r')));
-    assert_eq!(
-        app.workflow.diff.current().unwrap().approved,
-        Verdict::Rejected
-    );
-}
-
-/// The 'i' key on the Review pane in Verify stage routes to rework_in_pane.
-/// 'r' is caught first by the reject arm (both rejectable and reworkable hold
-/// on Review+Verify), so 'i' is the unique path to the rework arm. With no
-/// finding under the cursor, rework is a no-op (no panic); the arm still fires.
-#[test]
-fn test_review_rework_key_routes() {
-    let mut app = working_app();
-    app.ui.navigation.pane = Pane::Review;
-    app.workflow.stage = Stage::Verify;
-    app.ui.input.editor.clear();
-    handle_working(&mut app, key(KeyCode::Char('i')));
-    assert_eq!(
-        app.ui.navigation.pane,
-        Pane::Review,
-        "no finding -> rework is a no-op"
-    );
-    assert!(
-        app.ui.input.editor.is_empty(),
-        "i consumed by the rework arm, not pushed to the input box"
-    );
 }
 
 /// Repeated Esc while a run is in flight remains an idempotent abort and
@@ -1267,25 +1211,6 @@ fn test_esc_cancelling_backs_trajectory() {
         !app.ui.input.queue.is_empty(),
         "the queue is not popped while backing the pane"
     );
-}
-
-#[test]
-fn test_console_signoff_appends_audit() {
-    let mut app = composition::app();
-    app.ui.navigation.screen = Screen::Console;
-    let before = app.workflow.review.audit_trail.len();
-    handle_console(&mut app, key(KeyCode::Char('a')));
-    assert_eq!(app.workflow.review.audit_trail.len(), before + 1);
-}
-
-#[test]
-fn test_console_reject_writes_org() {
-    let mut app = composition::app();
-    app.ui.navigation.screen = Screen::Console;
-    handle_console(&mut app, key(KeyCode::Char('r')));
-    assert!(app.workflow.review.findings[app.workflow.review.focus].resolved());
-    assert!(matches!(app.sessions.current.transcript.last(),
-            Some(TranscriptLine::System(s)) if s.contains("org eval")));
 }
 
 #[test]
@@ -1811,78 +1736,6 @@ fn test_char_closes_trajectory_pane() {
     );
 }
 
-/// Focus draws the pane full screen, so the pane's keys must reach it there
-/// too: a pane rendered but dead would take no character, no Enter, no
-/// Home/End, and its Esc would fold the viewport instead of closing.
-#[test]
-fn test_focus_routes_trajectory_char() {
-    let mut app = working_app();
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    app.ui.navigation.pane = Pane::Trajectory;
-    handle_working(&mut app, key(KeyCode::Char('h')));
-    assert_eq!(
-        app.ui.navigation.pane,
-        Pane::Transcript,
-        "a character closes the pane in Focus too"
-    );
-    assert_eq!(
-        app.ui.navigation.viewport,
-        ViewportMode::Working,
-        "and the viewport it was drawn in goes back to the working one, or the
-         editor the character lands in would not be on screen"
-    );
-    assert_eq!(
-        app.ui.input.editor.value(),
-        "h",
-        "and lands in the editor rather than being dropped"
-    );
-}
-
-/// Focus must not steal the pane's Esc: the pane returns a level instead of
-/// the viewport folding away from under it.
-/// Esc at the pane's root closes it, and closing it must leave the viewport
-/// that drew it, exactly as a character does.
-#[test]
-fn test_focus_trajectory_esc_closes() {
-    let mut app = working_app();
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    app.ui.navigation.pane = Pane::Trajectory;
-    handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(
-        app.ui.navigation.pane,
-        Pane::Transcript,
-        "Esc at the root closes the pane"
-    );
-    assert_eq!(
-        app.ui.navigation.viewport,
-        ViewportMode::Working,
-        "and the viewport goes back to the working one"
-    );
-}
-
-#[test]
-fn test_focus_trajectory_esc_levels() {
-    let mut app = working_app();
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    app.ui.navigation.pane = Pane::Trajectory;
-    app.ui.trajectory.set_level(1);
-    handle_working(&mut app, key(KeyCode::Esc));
-    assert_eq!(
-        app.ui.trajectory.level(),
-        0,
-        "Esc backs the pane a level instead of folding the viewport"
-    );
-    assert_eq!(
-        app.ui.navigation.pane,
-        Pane::Trajectory,
-        "the pane stays open one level down"
-    );
-    assert_eq!(
-        app.ui.navigation.viewport,
-        ViewportMode::Focus,
-        "the viewport is untouched"
-    );
-}
 /// A plain Down at the end of the draft moves through history and never
 /// enters the child strip. The strip is drawn above the input box, so a key
 /// that moves down and lands on a row higher on screen inverts the spatial
@@ -1959,4 +1812,35 @@ fn test_ctrl_o_uppercase_toggles() {
     let toggle = KeyEvent::new(KeyCode::Char('O'), KeyModifiers::CONTROL);
     handle_working(&mut app, toggle);
     assert!(app.approval().expect("approval").expanded, "ctrl+O expands");
+}
+
+#[test]
+fn test_tools_pane_esc_closes() {
+    let mut app = working_app();
+    app.ui.navigation.pane = Pane::Tools;
+    let out = render_text(&app, 80, 24);
+    assert!(
+        !out.contains("let's build"),
+        "tools pane retracts the input box: {out}"
+    );
+    handle_working(&mut app, key(KeyCode::Esc));
+    assert_eq!(
+        app.ui.navigation.pane,
+        Pane::Transcript,
+        "Esc closes the tools pane"
+    );
+}
+
+#[test]
+fn test_tools_pane_keeps_run() {
+    let mut app = working_app();
+    connect_session(&mut app);
+    app.start_run_for_test(0);
+    app.ui.navigation.pane = Pane::Tools;
+    handle_working(&mut app, key(KeyCode::Esc));
+    assert_eq!(app.ui.navigation.pane, Pane::Transcript);
+    assert!(
+        !app.cancelling(),
+        "Esc closes the pane instead of aborting the run"
+    );
 }

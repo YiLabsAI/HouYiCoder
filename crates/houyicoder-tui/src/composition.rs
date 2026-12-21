@@ -1,9 +1,8 @@
-//! Placeholder data builders for the TUI. The pure-stub app() returns an App
-//! with no runner attached (legacy stub flow, used by Login/Console tests and the
-//! fallback path). build_app() wires the handoff the composition root built, so
-//! the working screen does real chat: input spawns a run, the transcript is
-//! rebuilt from real session entries, and approvals come from real
-//! interruptions.
+//! Composition helpers for the TUI. The pure-stub app() returns an App with
+//! no runner attached (used by Login tests and the fallback path). build_app()
+//! wires the handoff the composition root built, so the working screen does
+//! real chat: input spawns a run, the transcript is rebuilt from real session
+//! entries, and approvals come from real interruptions.
 
 pub(crate) mod terminal_guard;
 pub(crate) mod terminal_title;
@@ -15,26 +14,18 @@ pub mod suggestions;
 mod switch;
 mod worktree;
 pub use app_default::app;
-pub use placeholder::{context_view, failing_checks, help_text, release_notes};
+pub use placeholder::{context_view, help_text, release_notes};
 pub use suggestions::suggestions_for;
 pub use worktree::{WorktreeEntry, parse_worktrees};
 
 use crate::agent_message::SessionMessage;
-use crate::artifact::{ArtifactSession, StubProposer};
-use crate::console_state::ConsoleState;
-use crate::evidence::{
-    AuditEntry, ConsoleTodo, DiffData, DiffSection, DiffSectionEvidence, Divergence, GraphResult,
-    PlanArtifact, ReviewFinding, SpecArtifact, SpecClause, Verdict, VerifyResult, audit_entry,
-};
 use crate::palette::PaletteState;
-use crate::records::SpecContext;
 use crate::resume_picker::SessionCatalog;
-use crate::review_queue::ReviewQueue;
 use crate::session::Session;
 use crate::session::SessionConnection;
 use crate::session::identity::SessionIdentity;
 use crate::session::persistence::SessionPersistence;
-use crate::state::{App, Pane, Screen, Stage, ViewportMode};
+use crate::state::{App, Pane, Screen, ViewportMode};
 use crate::transcript::snapshot::TranscriptSnapshot;
 use crate::view::export_log::ExportLog;
 use crate::view::trajectory_pane::TrajectoryLog;
@@ -182,209 +173,6 @@ pub fn build_app(bundle: SessionHandoff, startup: FrontendStartup) -> App {
 
 pub type ResumeBuilderRef =
     dyn Fn(&str) -> Result<(SessionHandoff, FrontendStartup), Box<dyn Error>>;
-
-fn spec_context() -> SpecContext {
-    SpecContext {
-        spec_id: "spec-001".to_string(),
-        title: "fix the stub bug".to_string(),
-        step: "idle".to_string(),
-        clause_focus: 1,
-    }
-}
-
-fn spec_clauses() -> Vec<SpecClause> {
-    // All clauses start unimplemented: no diff section is approved yet. As sections are
-    // approved in the implement stage, each clause moves to partial; at verify
-    // time, clauses with approved sections move to satisfied. The strip reflects
-    // this live (unimpl -> partial -> satisfied).
-    vec![
-        SpecClause {
-            id: "clause-1".to_string(),
-            text: "the placeholder bug no longer reproduces".to_string(),
-            status: Divergence::Unimplemented,
-        },
-        SpecClause {
-            id: "clause-2".to_string(),
-            text: "fn main returns Result".to_string(),
-            status: Divergence::Unimplemented,
-        },
-        SpecClause {
-            id: "clause-3".to_string(),
-            text: "no new warnings under clippy -D warnings".to_string(),
-            status: Divergence::Unimplemented,
-        },
-    ]
-}
-
-fn diff_data() -> DiffData {
-    DiffData {
-        path: "src/lib.rs".to_string(),
-        focus: 0,
-        sections: vec![
-            DiffSection {
-                id: "change-1".to_string(),
-                file: "src/lib.rs".to_string(),
-                range: "1-4".to_string(),
-                patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,4 @@\n fn main() {\n+    // placeholder edit\n }\n".to_string(),
-                evidence: DiffSectionEvidence {
-                    spec_clause_id: "clause-1".to_string(),
-                    spec_clause_desc: "the placeholder bug no longer reproduces".to_string(),
-                    finding_id: "S-1".to_string(),
-                    finding_desc: "correctness: change is minimal and sound".to_string(),
-                    test_id: "test_bug_not_reproduced".to_string(),
-                    why: "implements clause-1, covered by test_bug_not_reproduced".to_string(),
-                },
-                approved: Verdict::Pending,
-            },
-            DiffSection {
-                id: "change-2".to_string(),
-                file: "src/lib.rs".to_string(),
-                range: "12-18".to_string(),
-                patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -12,6 +12,7 @@\n-    return Ok(())\n+    Ok(())\n".to_string(),
-                evidence: DiffSectionEvidence {
-                    spec_clause_id: "clause-2".to_string(),
-                    spec_clause_desc: "fn main returns Result".to_string(),
-                    finding_id: "S-2".to_string(),
-                    finding_desc: "security: exit code lost when main returns unit".to_string(),
-                    test_id: "test_main_returns_result".to_string(),
-                    why: "implements clause-2, covered by test_main_returns_result".to_string(),
-                },
-                approved: Verdict::Pending,
-            },
-            DiffSection {
-                id: "change-3".to_string(),
-                file: "src/lib.rs".to_string(),
-                range: "20-24".to_string(),
-                patch: "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -20,3 +20,5 @@\n+    #[cfg(test)]\n+    mod tests {}\n".to_string(),
-                evidence: DiffSectionEvidence {
-                    spec_clause_id: "clause-3".to_string(),
-                    spec_clause_desc: "no new warnings under clippy -D warnings".to_string(),
-                    finding_id: "S-3".to_string(),
-                    finding_desc: "style: missing test module scaffold".to_string(),
-                    test_id: "missing".to_string(),
-                    why: "advances clause-3; test coverage still missing".to_string(),
-                },
-                approved: Verdict::Pending,
-            },
-        ],
-    }
-}
-
-fn spec_artifact() -> SpecArtifact {
-    SpecArtifact {
-        id: "spec-001".to_string(),
-        title: "placeholder spec: fix the stub bug".to_string(),
-        acceptance: vec![
-            "the placeholder bug no longer reproduces".to_string(),
-            "fn main returns Result".to_string(),
-            "no new warnings under clippy -D warnings".to_string(),
-        ],
-        contract: vec!["FsWrite edits stay within the crate".to_string()],
-        test_plan: vec![
-            "test_bug_not_reproduced".to_string(),
-            "test_main_returns_result".to_string(),
-        ],
-        approved: false,
-    }
-}
-
-fn plan_artifact() -> PlanArtifact {
-    PlanArtifact {
-        id: "plan-001".to_string(),
-        steps: vec![
-            "read src/lib.rs".to_string(),
-            "graph impact_set for the edit site".to_string(),
-            "apply the placeholder edit".to_string(),
-            "run tests and clippy".to_string(),
-        ],
-        approved: false,
-    }
-}
-
-fn review_findings() -> Vec<ReviewFinding> {
-    vec![
-        ReviewFinding {
-            id: "S-1".to_string(),
-            lens: "correctness".to_string(),
-            verdict: "refuted".to_string(),
-            severity: "info".to_string(),
-            section_id: "change-1".to_string(),
-            spec_clause_id: "clause-1".to_string(),
-            test_id: "test_bug_not_reproduced".to_string(),
-            adversarial: "3 lens: 2 refuted / 1 real -> weighted refuted".to_string(),
-            note: "change is minimal and correct (placeholder)".to_string(),
-            signoff: Verdict::Pending,
-        },
-        ReviewFinding {
-            id: "S-2".to_string(),
-            lens: "security".to_string(),
-            verdict: "real".to_string(),
-            severity: "high".to_string(),
-            section_id: "change-2".to_string(),
-            spec_clause_id: "clause-2".to_string(),
-            test_id: "test_main_returns_result".to_string(),
-            adversarial: "3 lens: 2 real / 1 refuted -> weighted real".to_string(),
-            note: "exit code lost when main returns unit (placeholder)".to_string(),
-            signoff: Verdict::Pending,
-        },
-        ReviewFinding {
-            id: "S-3".to_string(),
-            lens: "style".to_string(),
-            verdict: "real".to_string(),
-            severity: "medium".to_string(),
-            section_id: "change-3".to_string(),
-            spec_clause_id: "clause-3".to_string(),
-            test_id: "missing".to_string(),
-            adversarial: "3 lens: 3 real -> weighted real".to_string(),
-            note: "test coverage missing for clause-3 (placeholder)".to_string(),
-            signoff: Verdict::Pending,
-        },
-    ]
-}
-
-fn audit_trail() -> Vec<AuditEntry> {
-    vec![
-        audit_entry("S-0", "signed off", "reviewer@hicoder", "2026-06-25T09:12"),
-        audit_entry("S-1", "rejected", "reviewer@hicoder", "2026-06-25T09:14"),
-    ]
-}
-
-fn verify_result() -> VerifyResult {
-    VerifyResult {
-        checks: vec![
-            "cargo test --workspace: PASS (placeholder)".to_string(),
-            "clippy -D warnings: clean (placeholder)".to_string(),
-            "fmt --check: clean (placeholder)".to_string(),
-        ],
-        passed: true,
-    }
-}
-
-fn graph_result() -> GraphResult {
-    GraphResult {
-        query: "impact_set(src/lib.rs)".to_string(),
-        impact: vec![
-            "src/lib.rs".to_string(),
-            "src/main.rs".to_string(),
-            "tests/lib_test.rs".to_string(),
-        ],
-    }
-}
-
-fn console_todos() -> Vec<ConsoleTodo> {
-    vec![
-        ConsoleTodo {
-            kind: "PR".to_string(),
-            title: "#142 fix login redirect (placeholder)".to_string(),
-            state: "review".to_string(),
-        },
-        ConsoleTodo {
-            kind: "issue".to_string(),
-            title: "#200 flaky CI on mac (placeholder)".to_string(),
-            state: "assigned".to_string(),
-        },
-    ]
-}
 
 #[cfg(test)]
 mod tests;

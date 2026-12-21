@@ -1,8 +1,5 @@
-//! Phase-adaptive viewport chrome: the Working-mode status bar (tiny mark +
-//! progress bar + contextual hint), a 1-line actionable status bar for Focus
-//! mode, and a 1-line scroll overlay for Scroll mode. The progress bar lives
-//! in the Working status bar and folds into the pane border title in Focus
-//! mode. Spec id/title and per-clause divergence live inside the spec pane.
+//! Viewport chrome: the Working-mode status bar (model, mode, live work hints,
+//! context gauge) and a 1-line overlay for Scroll mode.
 
 mod config_actions;
 mod config_rows;
@@ -17,77 +14,21 @@ use ratatui::{
     widgets::Paragraph,
 };
 
-use houyicoder_platform::desktop::glyphs::{detect_glyph_set, detect_mode_marks};
+use houyicoder_platform::desktop::glyphs::detect_mode_marks;
 use houyicoder_protocol::frontend::context::{economy_compact_threshold, used_percent};
 use houyicoder_protocol::frontend::permission::PermissionMode;
 use houyicoder_protocol::frontend::status::StatusSnapshot;
 use houyicoder_protocol::llm::count_visible;
 use unicode_width::UnicodeWidthStr;
 
-use crate::state::{App, Pane, Stage, ViewportMode};
+use crate::state::App;
 use crate::view::logo;
 use crate::view::navigation::{ActionLabel, KeyLabel, key_hint_text, key_text};
-use Stage::*;
-
-/// Build the three-stage progress bar: design / implement / verify. Each
-/// stage is marked done (Green check), current (Cyan dot), or pending (dim
-/// hollow dot). Used by the Working header, the Focus pane title fusion, and
-/// the Focus status bar.
-pub fn progress_bar(app: &App) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    for (i, s) in Stage::CHAIN.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw(" "));
-        }
-        let (mark, style) = stage_mark(app.workflow.stage, *s);
-        spans.push(Span::styled(format!("{} {}", s.label(), mark), style));
-    }
-    Line::from(spans)
-}
-
-/// The progress bar as a plain string (for fusing into a pane border title in
-/// Focus mode).
-pub fn progress_str(app: &App) -> String {
-    progress_bar(app)
-        .spans
-        .iter()
-        .map(|s| s.content.as_ref())
-        .collect()
-}
-
-/// The mark and style for one chain stage given the current stage. Done is a
-/// Green check, current is a Cyan filled dot, pending is a dim hollow dot.
-fn stage_mark(current: Stage, target: Stage) -> (&'static str, Style) {
-    let set = detect_glyph_set();
-    if stage_is_done(current, target) {
-        (set.gate_open(), Style::new().fg(Color::Green))
-    } else if current == target {
-        (
-            set.assistant_marker(),
-            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        )
-    } else {
-        (set.toggle_off(), Style::new().fg(Color::DarkGray))
-    }
-}
-
-/// True when the target stage is complete given the current stage. Done
-/// stages are those the chain has moved past.
-fn stage_is_done(current: Stage, target: Stage) -> bool {
-    let order = |s: Stage| match s {
-        Idle => 0,
-        Design => 1,
-        Implementing => 2,
-        Verify => 3,
-        Done => 4,
-    };
-    order(current) > order(target)
-}
 
 /// Render the bottom status bar (Working mode). When a session is connected
 /// (agent-chat mode), shows one compact line: model | sandbox | busy/idle |
-/// tokens | copy hint. While disconnected (tests/login), keeps the legacy
-/// progress bar + stage hint so existing tests render the same surface.
+/// tokens | copy hint. While disconnected (tests/login), keeps the short logo
+/// and input hint.
 pub fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
     // Approval pending: the modal popup (view::approval) is the sole approval
     // surface; the status bar keeps showing the normal agent bar (mode label +
@@ -96,13 +37,10 @@ pub fn draw_status_bar(f: &mut Frame, area: Rect, app: &App) {
         draw_agent_status_bar(f, area, app);
         return;
     }
-    let hint = stage_hint(app);
     let hint_style = Style::new().fg(Color::DarkGray);
     let mut spans = logo::tiny();
     spans.push(Span::raw(" "));
-    spans.extend(progress_bar(app).spans);
-    spans.push(Span::raw("  "));
-    spans.push(Span::styled(hint, hint_style));
+    spans.push(Span::styled("type a task + Enter, or /", hint_style));
     spans.push(Span::raw(" "));
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -431,70 +369,6 @@ fn mode_spans(mode: PermissionMode) -> [Span<'static>; 2] {
     ]
 }
 
-/// The Focus-mode status bar: the actionable keys for the current pane (what
-/// a/r/i do right now, plus the focused item index) followed by the progress
-/// bar. The input box is folded into this one line: the user presses a/r, not
-/// types.
-pub fn draw_focus_status(f: &mut Frame, area: Rect, app: &App) {
-    let action = focus_action_hint(app);
-    let mut spans: Vec<Span<'static>> = vec![
-        Span::raw(" "),
-        Span::styled(
-            action,
-            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("  "),
-    ];
-    spans.extend(progress_bar(app).spans);
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
-/// The actionable hint for the Focus-mode status bar, per pane. Follows the
-/// per-pane approval keys but includes the focused item index so the user
-/// knows where they are without the input box prompt.
-fn focus_action_hint(app: &App) -> String {
-    match (app.ui.navigation.pane, app.workflow.stage) {
-        (Pane::Diff, Stage::Implementing) => {
-            let n = app.workflow.diff.sections.len();
-            let i = app.workflow.diff.focus + 1;
-            format!(
-                "change {i}/{n}  {}",
-                key_hint_text(&[
-                    (KeyLabel::Char('a'), ActionLabel::Approve),
-                    (KeyLabel::Char('r'), ActionLabel::Reject),
-                    (KeyLabel::UpDown, ActionLabel::Adjust),
-                ])
-            )
-        }
-        (Pane::Review, Stage::Verify) => {
-            let n = app.workflow.review.len();
-            let i = app.workflow.review.focus + 1;
-            format!(
-                "finding {i}/{n}  {}",
-                key_hint_text(&[
-                    (KeyLabel::Char('a'), ActionLabel::Approve),
-                    (KeyLabel::Char('r'), ActionLabel::Reject),
-                    (KeyLabel::Char('i'), ActionLabel::Rework),
-                ])
-            )
-        }
-        (Pane::Verify, Stage::Verify) => {
-            if app.workflow.verify_result.passed {
-                key_hint_text(&[
-                    (KeyLabel::Char('a'), ActionLabel::Confirm),
-                    (KeyLabel::Char('r'), ActionLabel::Rework),
-                ])
-            } else {
-                format!(
-                    "checks failed  {}",
-                    key_hint_text(&[(KeyLabel::Char('r'), ActionLabel::Rework)])
-                )
-            }
-        }
-        _ => stage_hint(app),
-    }
-}
-
 /// The Scroll-mode overlay status bar: the current line position plus
 /// search and tail hints, opening with a SCROLL tag. In the search view's
 /// in-view slash bar the same row becomes a less-style input bar: slash, the
@@ -639,64 +513,6 @@ fn search_status_text(app: &App, line: usize, total: usize) -> String {
         ]),
         key_hint_text(&[(KeyLabel::Char('q'), ActionLabel::Quit)])
     )
-}
-
-/// The contextual hint for the current stage. Tells the user what action is
-/// available right now. Follows the per-stage approval keys.
-fn stage_hint(app: &App) -> String {
-    match app.workflow.stage {
-        Stage::Idle => {
-            let saved = token_savings_k(app);
-            if saved > 0 {
-                format!("type a task + Enter  /clear saves ~{saved}k")
-            } else {
-                "type a task + Enter, or /".to_string()
-            }
-        }
-        Stage::Design => format!(
-            "approve design?  {}",
-            key_hint_text(&[(KeyLabel::Char('a'), ActionLabel::Approve)])
-        ),
-        Stage::Implementing => key_hint_text(&[
-            (KeyLabel::Char('a'), ActionLabel::Approve),
-            (KeyLabel::Char('r'), ActionLabel::Reject),
-            (KeyLabel::UpDown, ActionLabel::Adjust),
-        ]),
-        Stage::Verify => format!(
-            "verify: {}",
-            key_hint_text(&[
-                (KeyLabel::Char('a'), ActionLabel::Approve),
-                (KeyLabel::Char('r'), ActionLabel::Rework),
-            ])
-        ),
-        Stage::Done => "done. /clear to start over".to_string(),
-    }
-}
-
-/// Rough token-savings estimate for the /clear nudge: total rendered
-/// transcript chars divided by 4, in thousands. Zero when the transcript is
-/// still short so the nudge only appears once it would actually free context.
-fn token_savings_k(app: &App) -> u64 {
-    let chars: usize = app
-        .sessions
-        .current
-        .transcript
-        .lines()
-        .iter()
-        .map(|l| l.render().chars().count())
-        .sum();
-    let tokens = chars / 4;
-    if tokens < 2000 {
-        0
-    } else {
-        ((tokens / 1000).max(1)) as u64
-    }
-}
-
-/// Convenience: true when the viewport is Focus (used by capability pane
-/// title fusion to prepend the progress bar).
-pub fn is_focus(app: &App) -> bool {
-    app.ui.navigation.viewport == ViewportMode::Focus
 }
 
 #[cfg(test)]

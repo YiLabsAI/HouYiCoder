@@ -121,6 +121,18 @@ pub(super) fn draw_memory_pane(f: &mut Frame, area: Rect, app: &App) {
 
 const MEMORY_PANE_HEIGHT: u16 = 16;
 
+pub(super) fn draw_tools_pane(f: &mut Frame, area: Rect, app: &App) {
+    draw_command_pane(
+        f,
+        area,
+        app,
+        TOOLS_PANE_HEIGHT,
+        capability::draw_tools_content,
+    );
+}
+
+const TOOLS_PANE_HEIGHT: u16 = 16;
+
 pub(super) fn draw_queue_pane(f: &mut Frame, area: Rect, app: &App) {
     draw_command_pane(f, area, app, QUEUE_PANE_HEIGHT, queue_pane::draw_content);
 }

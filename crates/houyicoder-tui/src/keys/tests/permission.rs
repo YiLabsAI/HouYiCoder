@@ -829,10 +829,10 @@ fn test_permission_palette_opens_pane() {
 
 #[test]
 fn test_permissions_pane_renders_connected() {
-    // In agent-chat mode (a connected session) the main area is the transcript
-    // for most panes, but /permissions takes over the main area like the
-    // artifact pane — so the tab header + rule list render, not the chat
-    // stream. Guards the draw_main overlay routing.
+    // In agent-chat mode (a connected session) the main area is the
+    // transcript for most panes, but /permissions takes over the main area,
+    // so the tab header and rule list render, not the chat stream. Guards
+    // the draw_main pane routing.
     let mut app = live_app();
     app.ui.navigation.screen = Screen::Working;
     app.ui.navigation.pane = Pane::Permission;

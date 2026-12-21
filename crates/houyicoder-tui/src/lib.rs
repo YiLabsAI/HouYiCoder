@@ -13,7 +13,6 @@ pub mod session;
 pub mod transcript;
 pub mod ui;
 pub mod view;
-pub mod workflow;
 
 #[cfg(feature = "bench")]
 pub mod bench_api;
@@ -39,7 +38,6 @@ pub(crate) use ui::{
     layout_feedback, layout_snapshot, notifications, renderer, rows, selections, toggle_hint,
 };
 pub use ui::{render_cache, selection};
-pub use view::console::state as console_state;
 pub use view::resume_picker::state as resume_picker;
 pub(crate) use view::{
     agents_pane::state as agents_state, capability::input as permission_input,
@@ -48,4 +46,3 @@ pub(crate) use view::{
     memory_pane::state as memory_state, skill_picker::state as skill_picker_state,
     skills_pane::state as skills_state, tasks_pane::state as tasks_state,
 };
-pub use workflow::{artifact, evidence, review_queue};

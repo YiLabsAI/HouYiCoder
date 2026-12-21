@@ -8,7 +8,8 @@ use houyicoder_protocol::frontend::SlashCommand;
 use crate::history::current_project;
 use crate::input::queue::{InputItem, is_state_changing};
 use crate::paste::PasteStore;
-use crate::state::{App, Pane, Stage};
+use crate::state::{App, Pane};
+use crate::ui::SandboxTab;
 
 impl App {
     /// Route a pasted token to the text field that owns the keyboard: the
@@ -67,19 +68,9 @@ impl App {
         }
     }
 
-    /// Submit the working-surface input. In an artifact edit mode (Replace,
-    /// Insert, NaturalLanguage), Enter submits the in-progress edit. Otherwise
-    /// parse a leading slash to run a command; in the artifact pane Normal
-    /// mode, plain (non-slash) text is a no-op (the input box is for slash
-    /// commands; edits start with c/o/d/i). Outside the artifact pane, a typed
-    /// task auto-enters the design stage.
+    /// Submit the working-surface input: parse a leading slash to run a
+    /// command, or send a typed task to the connected runner.
     pub(crate) fn submit_input(&mut self) {
-        // Artifact edit mode: Enter submits the edit, not a slash command.
-        if self.ui.navigation.pane == Pane::Artifact && !self.workflow.artifact.mode().is_normal() {
-            let text = self.ui.input.editor.take();
-            self.artifact_submit_edit(text);
-            return;
-        }
         // /permissions typed sub-mode (add / remove / search): Enter submits the
         // pane's typed text, not a chat turn or slash command.
         if self.ui.navigation.pane == Pane::Permission && self.ui.permission_pane.input.is_active()
@@ -137,19 +128,11 @@ impl App {
             // send the /-prefixed input as a message to the model.
             self.drop_tentative_echo();
         }
-        // Artifact Normal mode: plain text is not auto-annotated. The input box
-        // is for slash commands; direct edits start with c/o/d/i. Drop the text
-        // with a hint so the user knows why nothing happened.
-        if self.ui.navigation.pane == Pane::Artifact {
-            self.system_line("artifact: use c/o/d/i to edit, / for commands");
-            return;
-        }
         // Auto-start path. When a real runner is wired, spawn runner.run on
         // the tokio runtime; the transcript is rebuilt from real SessionLogEntries
         // when the run lands. An app with no runner reaches no model, so no frame
-        // will follow this submission: the frontend raises the row, and the typed
-        // task opens the drafting surface it would open with a runner. No reply
-        // follows, because there is nothing to reply with.
+        // will follow this submission: the frontend raises the row and there is
+        // no reply because there is nothing to reply with.
         let draft = text;
         let text = PasteStore::expand(&draft, &self.ui.input.pasted);
         if self.sessions.current.connection.is_some() {
@@ -167,11 +150,6 @@ impl App {
             return;
         }
         self.push_unanswered_echo(text);
-        self.enter_stage(
-            Stage::Design,
-            Pane::Spec,
-            "task received -> drafting design",
-        );
     }
 
     /// Parse and run a TUI-local slash command: the arg dispatcher for the
@@ -231,11 +209,16 @@ impl App {
             self.run_debug(arg);
             return true;
         }
-        // /rewind [stage]: word-boundary match so /rewindfoo is NOT swallowed
-        // as /rewind foo (unknown stage). argless /rewind rewinds one step.
-        if name == "rewind" || name.starts_with("rewind ") {
-            let arg = name.strip_prefix("rewind ").unwrap_or("").trim();
-            self.rewind_targeted(arg);
+        // /rewind: bare form opens the recorded checkpoints. The named stage
+        // form is gone, so say so instead of swallowing the argument.
+        if name == "rewind" {
+            self.open_sandbox_pane(SandboxTab::Checkpoints);
+            return true;
+        }
+        if name.starts_with("rewind ") {
+            self.system_line(
+                "rewind: named stage rewinds were removed; use /rewind to open checkpoints",
+            );
             return true;
         }
         // /memory <key>: fetch the full body of one memory (the show path). The
@@ -248,9 +231,6 @@ impl App {
             && !rest.trim().is_empty()
         {
             return self.run_memory_subcommand(rest.trim());
-        }
-        if self.run_artifact_command(name) {
-            return true;
         }
         false
     }

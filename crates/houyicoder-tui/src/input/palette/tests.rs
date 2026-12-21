@@ -36,11 +36,10 @@ fn test_filter_narrows_then_resets() {
     let full = p.len();
     assert_eq!(full, SlashCommand::ALL.len());
     p.push('s');
-    p.push('p');
-    p.push('e');
+    p.push('k');
     assert!(p.len() < full);
     let cmd = p.selected().expect("filtered list non-empty");
-    assert!(cmd.name().contains("spe"));
+    assert!(cmd.name().contains("sk"));
 }
 
 #[test]

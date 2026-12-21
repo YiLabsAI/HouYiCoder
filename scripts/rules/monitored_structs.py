@@ -20,9 +20,12 @@ REPO = Path(__file__).resolve().parent.parent
 
 ACTIVE_OWNERS = {
     "crates/houyicoder-tui/src/app/state.rs:App": {
-        # The shell: the Ui, the sessions aggregate, and the workflow. The budget guards against a new field landing here instead of on the owner that changes with it. The broad-access budget grew by one for the sandbox pane's key dispatcher, which fans out across the pane state and the session like every other pane handler. It grew by one more for submit_direct_shell, a submit verb that enqueues a DirectShellRun command the same way spawn_run enqueues SendMessage, so it reads the session connection and routes through enqueue. It grew by three when the run loop became its own module: the loop, the frame writer trait declaration, and the terminal writer each drive the whole App the way the loop body that used to sit inside run_with_runner did, and none of them reads one owner's state alone. It grew by one more for the bracketed frame writer, a pass-through of the frame writer it wraps: its write_frame forwards the whole App to the writer it decorates, the same class of frame-path signature the run loop already carries. It grew by one more for the /mcp pane's key dispatcher, which fans out across the pane state and the session the same way every other pane handler does. It grew by one more for the /lsp pane's key dispatcher, the same class of fan-out.
-        "fields": 3,
-        "mut_app": 35,
+        # The shell holds the UI state and the sessions aggregate, budgeted at
+        # two fields and 31 broad-access signatures. Those signatures belong to
+        # the pane key dispatchers and run-loop frame writers that drive the
+        # whole shell instead of one owner's state.
+        "fields": 2,
+        "mut_app": 31,
     },
     "crates/houyicoder-tui/src/ui.rs:Ui": {
         # The frontend's presentation and interaction state, including the draw pass's quit flag, renderer, and prepared frame. The sandbox pane's tab and cursor are where the user is looking, so they sit beside the other pane states rather than on the session. The tasks pane's cursor and open detail join them for the same reason: where the user is looking is view state, while the task records it indexes belong to the session. Grew by one for the notification wake pacing, which is interaction cadence (debounce window and consecutive budget), not a session fact. Grew by one for the /lsp pane's interaction state, which is where the user is looking in the same way as its sibling pane states.
@@ -67,10 +70,6 @@ ACTIVE_OWNERS = {
     "crates/houyicoder-tui/src/session/sessions.rs:Sessions": {
         # The presented session, the resumable catalog, and the current session's persistence ports, swapped together.
         "fields": 3,
-    },
-    "crates/houyicoder-tui/src/workflow.rs:Workflow": {
-        # The spec-plan-review-verify-artifact lifecycle with its artifacts, rewind stack, and replay flag.
-        "fields": 14,
     },
     "crates/houyicoder-tui/src/session/capabilities.rs:PermissionCapability": {
         # The server-reported permission caches, the verdict audit trail, and the auto-approve countdown delay the mode reads.

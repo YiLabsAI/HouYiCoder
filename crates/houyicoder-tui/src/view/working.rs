@@ -1,12 +1,7 @@
-//! Phase-adaptive working surface. The viewport tracks the user's cognitive
-//! mode, not a static frame. Three modes:
-//! - Working (idle/design/done): content area, an inline palette/search cell
-//!   when open, a 1-line status bar, and the input box pinned to the bottom.
-//!   The progress bar lives in the status bar; there is no separate header or
-//!   pane-tab strip.
-//! - Focus (implement/verify): the progress bar fuses into the pane border
-//!   title, input hides, the code area goes full-width with a 1-line
-//!   actionable status bar.
+//! Phase-adaptive working surface. The viewport tracks how the user is
+//! reading, not a static frame. Two modes:
+//! - Working: content area, an inline palette/search cell when open, a 1-line
+//!   status bar, and the input box pinned to the bottom.
 //! - Scroll (PgUp): everything hides except a 1-line overlay status so the
 //!   transcript reads full-screen. Esc/End/typing returns to the prior mode.
 
@@ -23,9 +18,7 @@ use super::teammate_view::draw_banner;
 use crate::keys::pane_replaces_input;
 use crate::selection::RowRole;
 use crate::state::{App, Pane, ViewportMode};
-use crate::view::{
-    artifact, capability, input_bar, palette, queue_overlay, skill_picker, status, toast,
-};
+use crate::view::{input_bar, palette, queue_overlay, skill_picker, status, toast};
 
 pub(crate) mod command_state;
 pub(crate) mod compaction_rows;
@@ -46,7 +39,6 @@ pub(crate) mod transcript;
 pub fn draw(f: &mut Frame, app: &App) {
     match app.ui.navigation.viewport {
         ViewportMode::Working => draw_working(f, app),
-        ViewportMode::Focus => draw_focus(f, app),
         ViewportMode::Scroll => draw_scroll(f, app),
     }
 }
@@ -67,8 +59,7 @@ fn pane_hides_status(app: &App) -> bool {
 }
 
 /// Working mode layout: content area, an inline palette/search cell when open,
-/// the 1-line status bar, and the input box pinned to the bottom. No progress
-/// header or pane-tab strip; the status bar carries the progress bar.
+/// the 1-line status bar, and the input box pinned to the bottom.
 fn draw_working(f: &mut Frame, app: &App) {
     super::reset_click_regions(app);
     app.ui.frame.feedback.terminal_rows.set(f.area().height);
@@ -342,36 +333,6 @@ fn build_working_layout(
     }
 }
 
-/// Focus mode layout: the active pane renders full-width with a 1-line status
-/// bar. The pane border title fuses the progress bar (see capability::
-/// draw_diff_full and focus_titled_block). The status bar carries the
-/// actionable keys (a/r/i) plus the progress bar.
-fn draw_focus(f: &mut Frame, app: &App) {
-    super::reset_click_regions(app);
-    app.ui.frame.feedback.terminal_rows.set(f.area().height);
-    let total_h = f.area().height;
-    let queue_h = footer_budget::allocate(total_h, 0, queue_overlay::strip_want(app), 0).queue;
-    let mut constraints: Vec<Constraint> = vec![Constraint::Min(1)];
-    let queue_idx = if queue_h > 0 {
-        constraints.push(Constraint::Length(queue_h));
-        Some(constraints.len() - 1)
-    } else {
-        None
-    };
-    constraints.push(Constraint::Length(1));
-    let status_idx = constraints.len() - 1;
-    let outer = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(constraints)
-        .split(f.area());
-    draw_focus_main(f, outer[0], app);
-    if let Some(i) = queue_idx {
-        queue_overlay::draw_strip(f, outer[i], app);
-    }
-    status::draw_focus_status(f, outer[status_idx], app);
-    stash_status_rows(f, outer[status_idx], app);
-}
-
 /// Scroll mode layout: the transcript fills the screen for full-history
 /// reading, with a 1-line overlay status bar showing the line position plus
 /// search/tail hints.
@@ -414,37 +375,10 @@ fn draw_scroll(f: &mut Frame, app: &App) {
     stash_status_rows(f, outer[status_idx], app);
 }
 
-/// Render the active pane full-width in Focus mode (a full-width code area).
-fn draw_focus_main(f: &mut Frame, area: Rect, app: &App) {
-    match app.ui.navigation.pane {
-        Pane::Diff => capability::draw_diff_full(f, area, app),
-        Pane::Transcript => transcript::draw_transcript(f, area, app),
-        Pane::Memory => panes::draw_memory_pane(f, area, app),
-        Pane::Sandbox => panes::draw_sandbox_pane(f, area, app),
-        Pane::Worktree => panes::draw_worktree_pane(f, area, app),
-        Pane::Trajectory => panes::draw_trajectory_pane(f, area, app),
-        Pane::Status => panes::draw_status_pane(f, area, app),
-        Pane::Resume => panes::draw_resume_pane(f, area, app),
-        Pane::Hooks => panes::draw_hooks_pane(f, area, app),
-        Pane::Skills => panes::draw_skills_pane(f, area, app),
-        Pane::Tasks => panes::draw_tasks_pane(f, area, app),
-        Pane::Mcp => panes::draw_mcp_pane(f, area, app),
-        Pane::Lsp => panes::draw_lsp_pane(f, area, app),
-        Pane::Model => panes::draw_model_pane(f, area, app),
-        Pane::Agents => panes::draw_agents_pane(f, area, app),
-        Pane::Queue => panes::draw_queue_pane(f, area, app),
-        _ => capability::draw(f, area, app),
-    }
-}
-
 /// Render the main area (Working mode). When a runner is wired (agent-chat
 /// mode), the main area is always the transcript full-width: the working
-/// screen is a chat stream, not a stage-driven capability split. Editing
-/// happens through the agent's tools (Write/Read/Bash via approval), not
-/// through the spec/diff/review panes. The artifact pane is the one exception:
-/// /artifact opens it for advanced inline review. Without a runner (stub
-/// mode), the legacy full-width diff / side-by-side split is kept so existing
-/// tests render unchanged.
+/// screen is a chat stream. Editing happens through the agent's tools
+/// (Write/Read/Bash via approval).
 fn draw_main(f: &mut Frame, area: Rect, app: &App) {
     // The permission rule manager renders inline (the Pane primitive: a
     // ─ Divider + a cleared region below), not as a full-screen overlay or
@@ -552,36 +486,11 @@ fn draw_main(f: &mut Frame, area: Rect, app: &App) {
         panes::draw_queue_pane(f, area, app);
         return;
     }
-    if app.sessions.current.connection.is_some() {
-        // Full-screen overlays that take over the main area in agent-chat
-        // mode (otherwise the main area is the chat transcript). The artifact
-        // pane is the slash-command surface that owns the whole main area when
-        // open.
-        if matches!(app.ui.navigation.pane, Pane::Artifact) {
-            artifact::draw(f, area, app);
-            return;
-        }
-        transcript::draw_transcript(f, area, app);
+    if matches!(app.ui.navigation.pane, Pane::Tools) {
+        panes::draw_tools_pane(f, area, app);
         return;
     }
-    if matches!(app.ui.navigation.pane, Pane::Diff) {
-        capability::draw_diff_full(f, area, app);
-        return;
-    }
-    if matches!(app.ui.navigation.pane, Pane::Transcript) {
-        transcript::draw_transcript(f, area, app);
-        return;
-    }
-    if matches!(app.ui.navigation.pane, Pane::Artifact) {
-        artifact::draw(f, area, app);
-        return;
-    }
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-        .split(area);
-    transcript::draw_transcript(f, cols[0], app);
-    capability::draw(f, cols[1], app);
+    transcript::draw_transcript(f, area, app);
 }
 
 #[cfg(test)]

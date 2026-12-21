@@ -24,12 +24,11 @@ use crate::composition::app as test_app;
 use crate::run_state::{RunProgress, RunState};
 use crate::sessions::Sessions;
 use crate::ui::Ui;
-use crate::workflow::Workflow;
 use houyicoder_protocol::envelope::RequestId;
 
 pub use self::enums::{
-    CyclicTab, LiveBlock, MemoryScopeTab, Pane, PermissionInput, PermissionTab, Screen, Stage,
-    StatusTab, TrustChoice, ViewportMode, pane_for_stage,
+    CyclicTab, LiveBlock, MemoryScopeTab, Pane, PermissionInput, PermissionTab, Screen, StatusTab,
+    TrustChoice, ViewportMode,
 };
 use crate::agent_message::fleet::PaneAgents;
 pub(crate) use crate::state::cursors::EventCursor;
@@ -92,9 +91,6 @@ pub(crate) struct CurrentTurnBoundary {
 pub struct App {
     /// The frontend's presentation and interaction state.
     pub ui: Ui,
-    /// The spec-plan-review-verify-artifact lifecycle fields, bundled as one
-    /// owner toward the final shell.
-    pub(crate) workflow: Workflow,
     /// The presented session and the resumable-session catalog, held as one
     /// value so a swap replaces both and a lost connection never drops the
     /// identity.
@@ -282,8 +278,8 @@ impl App {
 
     /// Whether a text field other than the main input box is capturing
     /// keys: a search box, a picker filter, the status-name editor, a typed
-    /// permission rule, an approval or ask prompt, or the artifact editor.
-    /// The exit chord must not fire in any of these.
+    /// permission rule, or an approval or ask prompt. The exit chord must not
+    /// fire in any of these.
     pub(crate) fn captures_text_input(&self) -> bool {
         self.ui.transcript_view.search_input_mode()
             || self.ui.navigation.status_pane.name_edit.is_some()
@@ -291,7 +287,6 @@ impl App {
             || self.ui.navigation.resume_picker.open
             || self.ui.navigation.skill_picker.open
             || self.ui.permission_pane.input.is_active()
-            || !self.workflow.artifact.mode().is_normal()
             || self.approval().is_some()
             || self.ask_question().is_some()
     }
@@ -317,7 +312,6 @@ impl Debug for App {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("App")
             .field("screen", &self.ui.navigation.screen)
-            .field("stage", &self.workflow.stage)
             .field("pane", &self.ui.navigation.pane)
             .field("viewport", &self.ui.navigation.viewport)
             .field("transcript_len", &self.sessions.current.transcript.len())

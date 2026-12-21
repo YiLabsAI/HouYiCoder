@@ -37,12 +37,11 @@ pub struct Navigation {
     pub screen: Screen,
     /// Which content pane is open; Transcript is the base view.
     pub pane: Pane,
-    /// The active viewport mode (Working / Focus / Scroll). Drives the layout
-    /// in view::working: how many rows of chrome surround the content.
+    /// The active viewport mode (Working / Scroll). Drives the layout in
+    /// view::working: how many rows of chrome surround the content.
     pub viewport: ViewportMode,
     /// The viewport the user was in before entering Scroll, so Esc/End
-    /// returns to it rather than re-deriving from stage (which would lose a
-    /// manual Focus->Working fold).
+    /// returns to it.
     pub prev_viewport: ViewportMode,
     /// The login mode resolved at startup, when the host reported one.
     pub login_mode: Option<LoginMode>,

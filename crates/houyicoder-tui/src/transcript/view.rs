@@ -201,6 +201,7 @@ impl TranscriptViewState {
     }
 
     /// Exit the search view if it was active.
+    #[cfg(test)]
     pub(crate) fn exit_search_if_active(&mut self) {
         if self.search.active {
             self.exit_search();

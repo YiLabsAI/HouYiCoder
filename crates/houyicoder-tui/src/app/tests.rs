@@ -15,7 +15,7 @@ use crate::keys::handle_working;
 use crate::records::TranscriptLine;
 use crate::selection::RecordingClipboard;
 use crate::session::{ConnectionStatus, EnqueueError, PollOutcome, SessionConnection};
-use crate::state::{Pane, Screen, Stage, ViewportMode};
+use crate::state::{Pane, Screen, ViewportMode};
 use crate::test_harness::{
     FailedHandshakeTransport, ctrl_key, dead_session_app, key, live_session, render_buffer,
     render_text, wait_for_notification, wait_for_request,
@@ -102,15 +102,13 @@ fn test_status_bar_click_drags() {
     );
 }
 
-/// Switching Working→Scroll→Focus must re-publish the status bar rows so a
-/// drag in the current mode copies that mode's text, not stale text from
-/// the prior frame. All three status bars sit at the bottom row (y=23 at
-/// 24h), so their rects are identical — a rect-only assertion passes while
-/// the clipboard holds the prior mode's text. This asserts the row TEXT
-/// matches each mode's actual content (Scroll emits a SCROLL tag, Working
-/// and Focus emit the progress chain), which is what copy reads. Regression
-/// for the stale-rect hole: view::draw zeroes status_rect each frame and
-/// each viewport re-publishes via stash_status_rows.
+/// Switching Working to Scroll must re-publish the status bar rows so a drag
+/// in the current mode copies that mode's text, not stale text from the prior
+/// frame. Both status bars sit at the bottom row, so their rects are identical
+/// and a rect-only assertion passes while the clipboard holds the prior mode's
+/// text. This asserts the row text matches each mode's content. Regression for
+/// the stale-rect hole: view::draw zeroes status_rect each frame and each
+/// viewport re-publishes via stash_status_rows.
 #[test]
 fn test_status_rows_refresh() {
     let collect = |app: &App| -> String {
@@ -129,8 +127,8 @@ fn test_status_rows_refresh() {
     drop(render_text(&app, 80, 24));
     let working_rows = collect(&app);
     assert!(
-        working_rows.contains("design") || working_rows.contains("verify"),
-        "Working status rows hold the progress text: {working_rows}"
+        !working_rows.is_empty(),
+        "Working status rows are populated: {working_rows}"
     );
     assert!(
         !working_rows.contains("SCROLL"),
@@ -150,33 +148,12 @@ fn test_status_rows_refresh() {
         app.ui.frame.layout.status_rect.get().height > 0,
         "Scroll re-publishes a status rect, not a stale zero"
     );
-
-    // Focus re-publishes its own status (progress chain + input hint),
-    // distinct from Scroll's tag.
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    drop(render_text(&app, 80, 24));
-    let focus_rows = collect(&app);
-    assert_ne!(
-        scroll_rows, focus_rows,
-        "Focus status rows must differ from Scroll: {focus_rows}"
-    );
-    assert!(
-        focus_rows.contains("design") || focus_rows.contains("verify"),
-        "Focus status rows hold the progress text: {focus_rows}"
-    );
-    assert!(
-        app.ui.frame.layout.status_rect.get().height > 0,
-        "Focus re-publishes a status rect"
-    );
 }
 
-/// A screen with no status bar (Console) must leave status_rect zeroed so
+/// A screen with no status bar (Login) must leave status_rect zeroed so
 /// a stale rect from the prior Working frame cannot route a drag at empty
 /// space. This is the discriminator for the view::draw zeroing at the top
-/// of every frame — without it, 1131 tests stay green (the cross-viewport
-/// test only covers re-publish, not the zero-when-absent path). Verified
-/// red by removing the status_rect.set(0) line: Console render then leaves
-/// the stale Working rect Rect{0,23,80,1}.
+/// of every frame.
 #[test]
 fn test_status_rect_zeroed_offscreen() {
     let mut app = working_app();
@@ -186,22 +163,20 @@ fn test_status_rect_zeroed_offscreen() {
         "Working publishes a status rect"
     );
     // Switch to a screen that draws no status bar. view::draw zeroes
-    // status_rect at the frame top; Console never re-publishes, so the
-    // rect stays zero — a drag cannot target stale Working chrome.
-    app.ui.navigation.screen = Screen::Console;
+    // status_rect at the frame top. Login never re-publishes, so the
+    // rect stays zero and a drag cannot target stale Working chrome.
+    app.ui.navigation.screen = Screen::Login;
     drop(render_text(&app, 80, 24));
     assert_eq!(
         app.ui.frame.layout.status_rect.get().height,
         0,
-        "Console must not keep a stale Working status rect"
+        "Login must not keep a stale Working status rect"
     );
 }
 
 /// The transcript rect is the click target for drag-select. A screen that
 /// draws no transcript must not keep the last Working frame's rect, or a
-/// click lands on content the screen does not show. The rect is the
-/// discriminator: before the frame-top reset, Console kept the Working
-/// geometry and the click below started a transcript drag.
+/// click lands on content the screen does not show.
 #[test]
 fn test_transcript_rect_zeroed_offscreen() {
     let mut app = working_app();
@@ -212,12 +187,12 @@ fn test_transcript_rect_zeroed_offscreen() {
     let rect = app.ui.frame.layout.transcript_rect.get();
     assert!(rect.height > 0, "Working publishes a transcript rect");
 
-    app.ui.navigation.screen = Screen::Console;
+    app.ui.navigation.screen = Screen::Login;
     drop(render_text(&app, 80, 24));
     assert_eq!(
         app.ui.frame.layout.transcript_rect.get().height,
         0,
-        "Console must not keep a stale Working transcript rect"
+        "Login must not keep a stale Working transcript rect"
     );
 
     handle_mouse(
@@ -231,33 +206,7 @@ fn test_transcript_rect_zeroed_offscreen() {
     );
     assert!(
         !app.ui.selection.transcript.is_dragging,
-        "a click at the old transcript coordinates must not start a drag on Console"
-    );
-}
-
-/// The viewport variants publish different chrome, so a region a variant does
-/// not draw has to be cleared by the same reset. Focus mode on the diff pane
-/// renders no transcript, and used to inherit the Working frame's transcript
-/// rect, so a click in the diff could start a transcript drag.
-#[test]
-fn test_stale_region_per_viewport() {
-    let mut app = working_app();
-    for i in 0..30 {
-        app.system_line(format!("a transcript row {i}"));
-    }
-    drop(render_text(&app, 80, 24));
-    assert!(
-        app.ui.frame.layout.transcript_rect.get().height > 0,
-        "Working publishes a transcript rect"
-    );
-
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    app.ui.navigation.pane = Pane::Diff;
-    drop(render_text(&app, 80, 24));
-    assert_eq!(
-        app.ui.frame.layout.transcript_rect.get().height,
-        0,
-        "Focus on the diff pane draws no transcript rect"
+        "a click at the old transcript coordinates must not start a drag on Login"
     );
 }
 
@@ -296,30 +245,9 @@ fn test_wheel_scrolls_in_place() {
 }
 
 #[test]
-fn test_slash_spec_starts_design() {
-    let mut app = working_app();
-    app.run_command(SlashCommand::Spec);
-    assert_eq!(app.workflow.stage, Stage::Design);
-    assert_eq!(app.ui.navigation.pane, Pane::Spec);
-}
-
-#[test]
-fn test_slash_implement_opens_diff() {
-    let mut app = working_app();
-    app.run_command(SlashCommand::Implement);
-    assert_eq!(app.workflow.stage, Stage::Implementing);
-    assert_eq!(app.ui.navigation.pane, Pane::Diff);
-    // /implement no longer raises the tool-approval popup; per-section
-    // approval happens inline in the diff pane.
-    assert!(app.approval().is_none());
-}
-
-#[test]
 fn test_clear_resets_session() {
     let mut app = working_app();
-    app.workflow.stage = Stage::Implementing;
-    app.ui.navigation.pane = Pane::Diff;
-    app.workflow.spec_ctx.step = "implementing".to_string();
+    app.ui.navigation.pane = Pane::Memory;
     app.sessions.current.loaded_from_frame.set(0);
     app.sessions.current.todos.items.push(TodoView {
         content: "stale".into(),
@@ -327,8 +255,6 @@ fn test_clear_resets_session() {
         active_form: None,
     });
     app.run_command(SlashCommand::Clear);
-    assert_eq!(app.workflow.stage, Stage::Idle);
-    assert_eq!(app.workflow.spec_ctx.step, "idle");
     assert_eq!(app.ui.navigation.pane, Pane::Transcript);
     assert_eq!(app.sessions.current.transcript.len(), 1);
     // The scrollback boundary names frames of the cleared log, so it returns to

@@ -272,9 +272,9 @@ fn test_exit_drops_landing() {
     );
 }
 
-/// A stage fold closes the view where it stands, without the App exit that
-/// invalidates: the pump drops the read anyway, so a walk cannot keep reading
-/// the log for a reader who is no longer searching.
+/// A fold closes the view where it stands, without the App exit that
+/// invalidates. The pump drops the read anyway, so a walk cannot keep
+/// reading the log for a reader who is no longer searching.
 #[test]
 fn test_closed_view_stops_walk() {
     let mut app = app_over_log(SEARCH_LOG_THRESHOLD + 1, vec![]);

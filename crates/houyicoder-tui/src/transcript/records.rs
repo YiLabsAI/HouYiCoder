@@ -1,7 +1,7 @@
 //! Supporting record types for the App state: the transcript line, the
-//! tool-approval popup, the spec-context strip data, and the status bar
-//! values. Extracted from state.rs so state.rs holds only App and the core
-//! navigation enums (Screen / Stage / Pane).
+//! tool-approval popup, task records, and the status bar values. Extracted
+//! from state.rs so state.rs holds only App and the navigation enums
+//! (Screen / Pane).
 
 use houyicoder_protocol::block_ref::PREVIEW_KEY;
 use houyicoder_protocol::frontend::tasks::BackgroundTaskId;
@@ -612,14 +612,23 @@ use houyicoder_protocol::tool::tool_result_failed;
 use houyicoder_protocol::tool::tool_result_not_run;
 use houyicoder_protocol::tool::tool_result_refused;
 use serde_json::Value;
-/// Spec context strip data: the current spec, step, and clause list.
+
+/// A memory entry shown in the memory pane.
 #[derive(Debug, Clone)]
-pub struct SpecContext {
-    pub spec_id: String,
-    pub title: String,
-    pub step: String,
-    /// The currently focused clause index in App.spec_clauses.
-    pub clause_focus: usize,
+pub struct MemoryEntry {
+    pub topic: String,
+    pub summary: String,
+    /// Lowercase storage scope label (user / project / auto), naming which
+    /// root the topic lives in. Drives the pane scope filter.
+    pub scope: String,
+    /// Lowercase provenance source label (user / feedback / project /
+    /// reference), naming what the memory is. Shown as a per-row tag.
+    pub source: String,
+    /// Last modification time in seconds since the Unix epoch.
+    pub mtime_secs: u64,
+    /// Whether the entry resides in the archive directory rather than the
+    /// active store.
+    pub archived: bool,
 }
 
 #[cfg(test)]

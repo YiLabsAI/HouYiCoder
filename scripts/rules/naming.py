@@ -54,7 +54,7 @@ BANNED_MODULE_SUFFIXES: dict[str, str] = {
 ALLOWED_TOP_MODULES: dict[str, frozenset[str]] = {
     "crates/houyicoder-tui/src": frozenset({
         "lib", "app", "command", "composition", "input", "keys", "session",
-        "transcript", "ui", "view", "workflow", "bench_api", "frame_timing",
+        "transcript", "ui", "view", "bench_api", "frame_timing",
         "test_harness",
     }),
     "crates/houyicoder-core/src": frozenset({

@@ -480,9 +480,9 @@ fn test_hop_expansion_isolation() {
     s.send_str("/agents");
     s.send_key(&Key::Enter);
     assert!(
-        s.wait_for_compact("first-child-result", RENDER_TIMEOUT),
+        s.wait_for_screen_compact("first-child-result", RENDER_TIMEOUT),
         "the pane lists the returned delegations:\n{}",
-        s.output()
+        s.screen().contents()
     );
     s.clear_output();
     // The pane's completed rows lead with the newest delegation, which is the

@@ -29,6 +29,20 @@ impl App {
         self.ui.navigation.viewport = ViewportMode::Scroll;
     }
 
+    /// Leave Scroll mode and restore the prior viewport. Only switches the
+    /// viewport: it does not return to the tail, so typing or opening a search
+    /// from scroll mode keeps the view. Esc and End add follow_tail at their
+    /// call sites for the tail-return behavior.
+    pub fn exit_scroll(&mut self) {
+        self.ui.navigation.viewport = self.ui.navigation.prev_viewport;
+    }
+
+    /// Return to the working viewport. Pane closes use this so a key that
+    /// lands in the input box always reaches a visible one.
+    pub fn fold_to_working(&mut self) {
+        self.ui.navigation.viewport = ViewportMode::Working;
+    }
+
     /// Enter the full-screen search view: Scroll mode with verbose render and
     /// the query, over the rows on hand (the newest match among them lands in
     /// view). The read that replaces those rows with the log's own runs off the

@@ -1,17 +1,10 @@
-//! Capability panes: each slash-driven capability renders its artifact plus an
-//! approval affordance. Panes: spec, plan, diff (full-width, side-by-side
-//! rationale-evidence and patch), review findings, verify result, code graph,
-//! memory, agents. All data is placeholder.
-//!
-//! The per-section evidence diff lives here: the diff pane left column is a
-//! per-section evidence chain (spec clause + review finding + test ids, each a
-//! click-jump stub) plus inline approve/reject affordances. The right column
-//! is the patch.
+//! Capability pane rendering: the tools list and the interactive permission
+//! rule manager. Other slash-driven panes render through the shared pane
+//! template in working/panes.rs.
 
 pub(crate) mod input;
 pub(crate) mod state;
 
-use crate::view::artifact::draw as artifact_draw;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -20,60 +13,15 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
-use super::agents_pane::draw_agents;
-use crate::evidence::Verdict;
 use crate::permission_input::filtered_rules;
 use crate::permission_input::permission_prompt;
 use crate::permission_input::search_query;
-use crate::state::{App, Pane, PermissionInput, PermissionTab, Stage};
-use crate::view::components;
-use crate::view::navigation::{
-    ActionLabel, HintPair, KeyLabel, key_hint, key_hint_text, tab_header,
-};
-use crate::view::status;
+use crate::state::{App, PermissionInput, PermissionTab};
+use crate::view::navigation::{ActionLabel, KeyLabel, key_hint, key_hint_text, tab_header};
 use houyicoder_protocol::frontend::permission::RuleDestination;
 use houyicoder_protocol::frontend::permission::{
     PermissionDecisionEntry, PermissionRule, PermissionRuleContent,
 };
-
-/// Render the right-column content for the currently open pane.
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
-    match app.ui.navigation.pane {
-        Pane::Spec => draw_spec(f, area, app),
-        Pane::Plan => draw_plan(f, area, app),
-        Pane::Review => draw_review(f, area, app),
-        Pane::Verify => draw_verify(f, area, app),
-        Pane::Graph => draw_graph(f, area, app),
-        Pane::Agents => draw_agents(f, area, app),
-        Pane::Tools => draw_tools(f, area, app),
-        Pane::Artifact => artifact_draw(f, area, app),
-        // The interactive rule manager. draw_main intercepts Pane::Permission
-        // and wraps this in the Pane frame (─ + cleared region); this branch
-        // fills the content only, for any direct caller that already holds the
-        // framed inner rect.
-        Pane::Permission => draw_permission_content(f, area, app),
-        // Diff, Transcript, Memory, Worktree, Sandbox, Trajectory, Status, and
-        // Resume are drawn by the pane template at the working area's layout
-        // (draw_main / draw_focus_main route them to it). This branch is a
-        // no-op fallback for a direct caller that already holds the framed
-        // rect; the pane template owns the real render.
-        Pane::Diff
-        | Pane::Transcript
-        | Pane::Memory
-        | Pane::Worktree
-        | Pane::Sandbox
-        | Pane::Trajectory
-        | Pane::Status
-        | Pane::Resume
-        | Pane::Hooks
-        | Pane::Skills
-        | Pane::Tasks
-        | Pane::Model
-        | Pane::Mcp
-        | Pane::Lsp
-        | Pane::Queue => {}
-    }
-}
 
 /// The /permissions content (no frame): a 5-tab header prefixed "Permissions:",
 /// a one-line per-tab description, a resident SearchBox on the rule tabs, a
@@ -365,321 +313,31 @@ fn permission_footer(tab: PermissionTab) -> Line<'static> {
     }
 }
 
-/// A border block whose title fuses the progress bar in Focus mode (so the
-/// header collapses into the pane title, 0 extra rows) and uses the plain
-/// title in Working mode. base is the pane title without surrounding spaces.
-fn focus_titled_block(app: &App, base: &str) -> Block<'static> {
-    let title = if status::is_focus(app) {
-        format!(" {} | {} ", status::progress_str(app), base)
-    } else {
-        format!(" {base} ")
-    };
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(title)
-}
-
-/// Full-width per-section diff approval: evidence chain
-/// on the left, patch on the right. The header shows the focused diff section and its
-/// approval state; in Focus mode the progress bar is fused into the title.
-/// The left column ends with inline approve/reject buttons.
-pub fn draw_diff_full(f: &mut Frame, area: Rect, app: &App) {
-    let diff = &app.workflow.diff;
-    let total = diff.sections.len();
-    let idx = diff.focus.min(total.saturating_sub(1));
-    let approved = diff.current().map_or(Verdict::Pending, |h| h.approved);
-    let state_label = match approved {
-        Verdict::Pending => "pending",
-        Verdict::Approved => "approved",
-        Verdict::Rejected => "rejected",
-    };
-    let base = format!(
-        "diff approval | {} | change {}/{} | {}",
-        diff.path,
-        idx + 1,
-        total,
-        state_label,
-    );
-    let title = if status::is_focus(app) {
-        format!(" {} | {} ", status::progress_str(app), base)
-    } else {
-        format!(" {base} ")
-    };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(title);
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    // Side-by-side rationale + patch reads cramped below ~100 cols: each
-    // column gets too narrow for the patch text to stay readable. Below that
-    // width stack rationale above patch (vertical) so the patch keeps the full
-    // inner width; at 100+ cols keep the side-by-side layout.
-    if inner.width < 100 {
-        let rows = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
-            .split(inner);
-        draw_evidence(f, rows[0], app);
-        draw_patch(f, rows[1], app);
-    } else {
-        let cols = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(inner);
-        draw_evidence(f, cols[0], app);
-        draw_patch(f, cols[1], app);
-    }
-}
-
-/// Left column: the evidence chain for the focused diff section, rendered as labeled
-/// lines (spec / review / test / why) plus an approve/reject button row.
-fn draw_evidence(f: &mut Frame, area: Rect, app: &App) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(" rationale (evidence) ");
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let Some(h) = app.workflow.diff.current() else {
-        f.render_widget(
-            Paragraph::new("(no changes)").style(Style::new().fg(Color::DarkGray)),
-            inner,
-        );
-        return;
-    };
-    let ev = &h.evidence;
-    let white = Style::new().fg(Color::White);
-    let lines: Vec<Line> = vec![
-        Line::from(vec![
-            Span::styled(
-                format!("{}  ", h.id),
-                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!("{}:{}", h.file, h.range), white),
-        ]),
-        Line::from(format!(
-            "  spec:   {} ({})",
-            ev.spec_clause_id, ev.spec_clause_desc
-        ))
-        .style(white),
-        Line::from(format!("  review: {} ({})", ev.finding_id, ev.finding_desc)).style(white),
-        Line::from(format!("  test:   {}", ev.test_id)).style(white),
-        Line::from(format!("  why:    {}", ev.why)).style(white),
-        Line::from(""),
-        components::approve_reject_row(h.approved),
-    ];
-    f.render_widget(
-        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
-        inner,
-    );
-}
-
-/// Right column: the patch text for the focused change.
-fn draw_patch(f: &mut Frame, area: Rect, app: &App) {
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(" patch (what) ");
-    let diff = &app.workflow.diff;
-    let patch = diff.current().map_or("(no patch)", |h| h.patch.as_str());
-    f.render_widget(
-        Paragraph::new(patch)
-            .style(Style::new().fg(Color::White))
-            .wrap(Wrap { trim: false }),
-        block.inner(area),
-    );
-    f.render_widget(block, area);
-}
-
-fn draw_spec(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "spec draft");
-    let a = &app.workflow.spec_artifact;
-    let mut lines: Vec<Line> = vec![
-        kv_line("id", &a.id),
-        kv_line("title", &a.title),
-        components::approval_line(a.approved, "spec"),
-    ];
-    lines.push(Line::from("").style(Style::new().fg(Color::White)));
-    lines.push(section("acceptance:"));
-    for x in &a.acceptance {
-        lines.push(bullet(x));
-    }
-    lines.push(Line::from("").style(Style::new().fg(Color::White)));
-    lines.push(section("contract:"));
-    for x in &a.contract {
-        lines.push(bullet(x));
-    }
-    lines.push(Line::from("").style(Style::new().fg(Color::White)));
-    lines.push(section("test plan:"));
-    for x in &a.test_plan {
-        lines.push(bullet(x));
-    }
-    lines.push(Line::from(""));
-    lines.push(clauses_block(app));
-    lines.push(approve_hint(
-        app.workflow.stage == Stage::Design,
-        &[(KeyLabel::Char('a'), ActionLabel::Approve)],
-    ));
-    render_lines(f, area, block, lines);
-}
-
-fn draw_plan(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "plan draft");
-    let p = &app.workflow.plan_artifact;
-    let mut lines: Vec<Line> = vec![
-        kv_line("id", &p.id),
-        components::approval_line(p.approved, "plan"),
-        Line::from("").style(Style::new().fg(Color::White)),
-        section("steps:"),
-    ];
-    for (i, s) in p.steps.iter().enumerate() {
-        lines.push(Line::from(format!("  {}. {s}", i + 1)).style(Style::new().fg(Color::White)));
-    }
-    lines.push(Line::from(""));
-    lines.push(approve_hint(
-        app.workflow.stage == Stage::Design,
-        &[(KeyLabel::Char('a'), ActionLabel::Approve)],
-    ));
-    render_lines(f, area, block, lines);
-}
-
-fn draw_review(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "review findings");
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let Some(r) = app.workflow.review.current() else {
-        f.render_widget(
-            Paragraph::new("(no findings)").style(Style::new().fg(Color::DarkGray)),
-            inner,
-        );
-        return;
-    };
-    let white = Style::new().fg(Color::White);
-    let dim = Style::new().fg(Color::Gray);
-    let lines: Vec<Line> = vec![
-        Line::from(vec![
-            Span::styled(
-                format!("finding {}  ", r.id),
-                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!("[{}]  ", r.lens), white),
-            Span::styled(
-                format!("verdict: {}  ", r.verdict),
-                components::verdict_style(&r.verdict),
-            ),
-            Span::styled(
-                format!("severity: {}", r.severity),
-                components::severity_style(&r.severity),
-            ),
-        ]),
-        Line::from(format!(
-            "  evidence: {} | spec {} | test {}",
-            r.section_id, r.spec_clause_id, r.test_id
-        ))
-        .style(white),
-        Line::from(format!("  note:     {}", r.note)).style(white),
-        Line::from(""),
-        components::consensus_line(&app.workflow.review.findings),
-        Line::from(format!("  approved: {}", r.signoff_label())).style(white),
-        Line::from(""),
-        components::signoff_row(r.signoff),
-        Line::from(""),
-        Line::from(format!(
-            "  finding {}/{}  {}",
-            app.workflow.review.focus + 1,
-            app.workflow.review.len(),
-            key_hint_text(&[
-                (KeyLabel::UpDown, ActionLabel::Select),
-                (KeyLabel::Char('a'), ActionLabel::Approve),
-                (KeyLabel::Char('r'), ActionLabel::Reject),
-                (KeyLabel::Char('i'), ActionLabel::Rework),
-            ])
-        ))
-        .style(dim),
-    ];
-    f.render_widget(
-        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
-        inner,
-    );
-}
-
-fn draw_verify(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "verify result");
-    let v = &app.workflow.verify_result;
-    let pass_color = if v.passed { Color::Green } else { Color::Red };
-    let mut lines: Vec<Line> = vec![
-        Line::from(vec![
-            Span::styled("passed: ", Style::new().fg(Color::White)),
-            Span::styled(
-                if v.passed { "true" } else { "false" },
-                Style::new().fg(pass_color).add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from("").style(Style::new().fg(Color::White)),
-        section("checks:"),
-    ];
-    for c in &v.checks {
-        lines.push(bullet(c));
-    }
-    lines.push(Line::from(""));
-    let done = app.workflow.stage == Stage::Done;
-    let completion = if done {
-        Span::styled(
-            "DONE: all checks green, spec satisfied",
-            Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
-        )
-    } else if v.passed {
-        Span::styled(
-            format!(
-                "checks green  {}",
-                key_hint_text(&[(KeyLabel::Char('a'), ActionLabel::Confirm)])
-            ),
+/// Render the tools list body without a surrounding block, for the shared
+/// command-pane template.
+pub(crate) fn draw_tools_content(f: &mut Frame, area: Rect, app: &App) {
+    let mut lines = vec![
+        Line::from(Span::styled(
+            "Tools",
             Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-        )
-    } else {
-        Span::styled(
-            format!(
-                "checks failed  {}",
-                key_hint_text(&[(KeyLabel::Char('r'), ActionLabel::Rework)])
-            ),
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-        )
-    };
-    lines.push(Line::from(completion));
-    render_lines(f, area, block, lines);
-}
-
-fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "code graph");
-    let g = &app.workflow.graph_result;
-    let mut lines: Vec<Line> = vec![
-        Line::from(format!("query: {}", g.query)).style(Style::new().fg(Color::White)),
-        Line::from("").style(Style::new().fg(Color::White)),
-        section("impact set (affected symbols):"),
+        )),
+        Line::from(""),
     ];
-    for (i, p) in g.impact.iter().enumerate() {
-        lines.push(Line::from(format!("  {}. {p}", i + 1)).style(Style::new().fg(Color::White)));
-    }
-    render_lines(f, area, block, lines);
+    lines.extend(tool_lines(app));
+    f.render_widget(
+        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
+        area,
+    );
 }
 
-fn draw_tools(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "tools");
+fn tool_lines(app: &App) -> Vec<Line<'static>> {
     let tools = &app.sessions.current.capabilities.tools;
     if tools.entries.is_empty() {
-        render_lines(
-            f,
-            area,
-            block,
-            vec![Line::from("(no tools loaded)").style(Style::new().fg(Color::DarkGray))],
-        );
-        return;
+        return vec![Line::from("(no tools loaded)").style(Style::new().fg(Color::DarkGray))];
     }
     let mut sorted = tools.entries.iter().collect::<Vec<_>>();
     sorted.sort_by(|a, b| a.name.cmp(&b.name));
-    let lines: Vec<Line> = sorted
+    sorted
         .iter()
         .map(|e| {
             let desc = e
@@ -690,20 +348,7 @@ fn draw_tools(f: &mut Frame, area: Rect, app: &App) {
                 .unwrap_or("(no description)");
             kv_line(&e.name, desc)
         })
-        .collect();
-    render_lines(f, area, block, lines);
-}
-
-pub(super) fn titled_block(app: &App, base: &str) -> Block<'static> {
-    focus_titled_block(app, base)
-}
-
-pub(super) fn render_lines(f: &mut Frame, area: Rect, block: Block, lines: Vec<Line>) {
-    f.render_widget(
-        Paragraph::new(Text::from(lines)).wrap(Wrap { trim: false }),
-        block.inner(area),
-    );
-    f.render_widget(block, area);
+        .collect()
 }
 
 fn kv_line(k: &str, v: &str) -> Line<'static> {
@@ -711,47 +356,6 @@ fn kv_line(k: &str, v: &str) -> Line<'static> {
         Span::styled(format!("{k}: "), Style::new().fg(Color::DarkGray)),
         Span::styled(v.to_string(), Style::new().fg(Color::White)),
     ])
-}
-
-fn section(s: &str) -> Line<'static> {
-    Line::from(s.to_string()).style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD))
-}
-
-fn bullet(s: &str) -> Line<'static> {
-    Line::from(format!("  - {s}")).style(Style::new().fg(Color::White))
-}
-
-fn approve_hint(active: bool, keys: &[HintPair]) -> Line<'static> {
-    let style = if active {
-        Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-    } else {
-        Style::new().fg(Color::DarkGray)
-    };
-    Line::from(format!("  {}", key_hint_text(keys))).style(style)
-}
-
-/// One-line summary of clause statuses for the spec pane body.
-fn clauses_block(app: &App) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = vec![Span::styled(
-        "  clauses: ",
-        Style::new().fg(Color::DarkGray),
-    )];
-    for (i, c) in app.workflow.spec_clauses.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::raw(" "));
-        }
-        let focused = i == app.workflow.spec_ctx.clause_focus;
-        let style = if focused {
-            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().fg(Color::DarkGray)
-        };
-        spans.push(Span::styled(
-            format!("{} {}", c.id, c.status.label()),
-            style,
-        ));
-    }
-    Line::from(spans)
 }
 
 #[cfg(test)]

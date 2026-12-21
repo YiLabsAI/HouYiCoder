@@ -317,10 +317,10 @@ impl App {
         self.sessions
             .current
             .raise_permission(req_id, vec![ask.clone()]);
-        // The card is drawn only by the working layout. A pane replaces that
-        // layout in Focus, the transcript replaces it in Scroll, and the
-        // login and review console screens replace it wholesale. Left where
-        // the user was looking, the ask would be invisible while the run sat
+        // The card is drawn only by the working layout. The transcript
+        // replaces it in Scroll, and the login screen replaces it wholesale.
+        // Left where the user was looking, the ask would be invisible while
+        // the run sat
         // paused on a verdict nobody can see, so raising an ask returns to
         // the working screen and layout. The open pane stays selected; only
         // what is drawn changes.

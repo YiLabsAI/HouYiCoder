@@ -35,7 +35,7 @@ fn test_area_bottom_anchored() {
 
 #[test]
 fn test_format_one_name_help() {
-    let line = format_one(SlashCommand::Spec, 40);
+    let line = format_one(SlashCommand::Help, 40);
     assert_eq!(line.spans.len(), 3);
 }
 

@@ -20,9 +20,9 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr;
 
-use crate::evidence::MemoryEntry;
 use crate::list_pane_state::search_hint_line;
 use crate::memory_state::{MemoryDetailState, MemoryPaneState, toggle_label};
+use crate::records::MemoryEntry;
 use crate::session::capabilities::MemoryCapability;
 use crate::state::App;
 use crate::state::enums::MemoryScopeTab;

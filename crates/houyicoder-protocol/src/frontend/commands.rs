@@ -3,28 +3,16 @@
 //! source of truth; the derived arrays and lookups all read from it.
 
 /// Slash commands. UI palette; each maps to a frontend protocol method or is
-/// handled locally (see the command spec). Placeholder until the daemon wires
-/// real responses.
+/// handled locally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlashCommand {
     // session and auth
     Login,
-    Console,
     Clear,
     Rewind,
     Resume,
-    Replay,
     Exit,
-    // spec-driven main flow (guided chain)
-    Init,
-    Plan,
-    Implement,
-    Review,
-    Verify,
     // capability panes
-    Spec,
-    Graph,
-    Diff,
     Agents,
     /// /tasks: the commands that outlived their tool call. The pane lists
     /// every task with its state, run time, and command, opens one's live
@@ -60,9 +48,7 @@ pub enum SlashCommand {
     // (previously lived only in the string dispatcher and were invisible
     // when the user typed /). Arg-bearing forms still parse in the TUI's
     // string dispatcher; these variants drive palette display + the
-    // argless select path. The /artifact + /artifact-save document
-    // commands stay string-only on purpose — arg-bearing forms the palette's
-    // argless select path cannot carry.
+    // argless select path.
     /// /search <query>: takes a query argument (palette inserts the trailing
     /// space and waits).
     Search,
@@ -101,11 +87,6 @@ const COMMANDS: &[CommandDescriptor] = &[
         help: "sign in (SSO / API key / local mode)",
     },
     CommandDescriptor {
-        variant: SlashCommand::Console,
-        name: "/console",
-        help: "open the enterprise console",
-    },
-    CommandDescriptor {
         variant: SlashCommand::Clear,
         name: "/clear",
         help: "Start a fresh session and archive the current one",
@@ -113,7 +94,7 @@ const COMMANDS: &[CommandDescriptor] = &[
     CommandDescriptor {
         variant: SlashCommand::Rewind,
         name: "/rewind",
-        help: "open the checkpoints a session can restore (named: jump to that stage)",
+        help: "open the checkpoints a session can restore",
     },
     CommandDescriptor {
         variant: SlashCommand::Resume,
@@ -121,54 +102,9 @@ const COMMANDS: &[CommandDescriptor] = &[
         help: "Browse and resume a previous session",
     },
     CommandDescriptor {
-        variant: SlashCommand::Replay,
-        name: "/replay",
-        help: "replay a session (reproducible)",
-    },
-    CommandDescriptor {
         variant: SlashCommand::Exit,
         name: "/exit",
         help: "exit hicoder",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Init,
-        name: "/init",
-        help: "create project spec and memory",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Plan,
-        name: "/plan",
-        help: "draft a plan (steps)",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Implement,
-        name: "/implement",
-        help: "implement (work log + per-section diff approval)",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Review,
-        name: "/review",
-        help: "run multi-agent adversarial review",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Verify,
-        name: "/verify",
-        help: "verify (Z3 / tests / eval)",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Spec,
-        name: "/spec",
-        help: "draft or view the current spec",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Graph,
-        name: "/graph",
-        help: "code graph query (impact_set ...)",
-    },
-    CommandDescriptor {
-        variant: SlashCommand::Diff,
-        name: "/diff",
-        help: "View uncommitted changes and file diffs",
     },
     CommandDescriptor {
         variant: SlashCommand::Agents,
@@ -279,10 +215,10 @@ const COMMANDS: &[CommandDescriptor] = &[
 
 /// Build the ALL array from the command table at compile time so ALL and
 /// COMMANDS cannot drift apart. Const-eval reads the table by index.
-const fn all_variants() -> [SlashCommand; 36] {
-    let mut out = [SlashCommand::Login; 36];
+const fn all_variants() -> [SlashCommand; 26] {
+    let mut out = [SlashCommand::Login; 26];
     let mut i = 0;
-    while i < 36 {
+    while i < 26 {
         out[i] = COMMANDS[i].variant;
         i += 1;
     }
@@ -292,7 +228,7 @@ const fn all_variants() -> [SlashCommand; 36] {
 impl SlashCommand {
     /// All commands in palette order. Derived from the COMMANDS table at
     /// compile time, so the array and the table stay in sync.
-    pub const ALL: [SlashCommand; 36] = all_variants();
+    pub const ALL: [SlashCommand; 26] = all_variants();
 
     /// Parse a /foo input line. None if not a recognized command. Linear
     /// search over the COMMANDS table by name.

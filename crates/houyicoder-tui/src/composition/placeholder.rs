@@ -1,7 +1,7 @@
 //! Canned content for the no-runner path: help/cost text and the /context
-//! view payload. Used by Login/Console and the fallback commands so those
-//! screens render faithfully before a real runner is connected. Real shared
-//! logic (suggestions_for) stays in the parent.
+//! view payload. Used by Login and the fallback commands so those screens
+//! render faithfully before a real runner is connected. Real shared logic
+//! (suggestions_for) stays in the parent.
 
 use houyicoder_protocol::frontend::SlashCommand;
 use houyicoder_protocol::frontend::context::stub_breakdown;
@@ -9,7 +9,7 @@ use houyicoder_protocol::frontend::context::stub_breakdown;
 use crate::records::{ContextDrillDown, ContextView};
 
 pub fn release_notes() -> String {
-    "what's new (canned)\n  - spec strip is now monochrome (one Cyan accent)\n  - per-change evidence diff with approve/reject\n  - inline slash palette (no full-screen popup)\n  - /rewind pops the last stage transition\n  - /resume loads an archived session".into()
+    "what's new\n  - inline slash palette\n  - /rewind opens the recorded checkpoints\n  - /resume loads an archived session".into()
 }
 
 pub fn help_text() -> String {
@@ -18,14 +18,6 @@ pub fn help_text() -> String {
         s.push_str(&format!("  {:<16} {}\n", cmd.name(), cmd.help()));
     }
     s
-}
-
-pub fn failing_checks() -> Vec<String> {
-    vec![
-        "cargo test --workspace: FAIL test_bug_not_reproduced (stub)".to_string(),
-        "clippy -D warnings: 2 warnings (stub)".to_string(),
-        "fmt --check: clean (placeholder)".to_string(),
-    ]
 }
 
 /// /context view built from the stub breakdown so the inline block renders

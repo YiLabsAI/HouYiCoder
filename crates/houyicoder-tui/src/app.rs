@@ -406,7 +406,6 @@ pub(crate) fn handle_key(app: &mut App, k: KeyEvent) {
     }
     match app.ui.navigation.screen {
         Screen::Login => keys::handle_login(app, k),
-        Screen::Console => keys::handle_console(app, k),
         Screen::Working => keys::handle_working(app, k),
     }
 }

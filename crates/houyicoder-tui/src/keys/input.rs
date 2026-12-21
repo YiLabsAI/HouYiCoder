@@ -15,10 +15,7 @@ use super::approval::handle_approval;
 use super::ask_question::handle_ask_question;
 use super::lsp_pane;
 use super::mcp_pane;
-use super::pane_predicates::{
-    artifact_editing, pane_approvable, pane_navigable, pane_rejectable, pane_replaces_input,
-    pane_reworkable,
-};
+use super::pane_predicates::pane_replaces_input;
 use super::sandbox_pane;
 use super::trajectory;
 use super::worktree_pane;
@@ -26,101 +23,15 @@ use crate::history::current_project;
 
 mod shell;
 
-/// Lines moved per PageUp/PageDown in the artifact pane. Fixed rather than
-/// view-height-aware to keep the page handler out of the render loop.
-const ARTIFACT_PAGE_SIZE: usize = 10;
-
-/// Input box keys: type, send, open palette, switch pane, toggle plan mode,
-/// and per-pane diff section/finding keys.
+/// Input box keys: type, send, open palette, pane shortcuts, and submit.
 pub(super) fn handle_input(app: &mut App, k: KeyEvent) {
     // Any keystroke that reaches the composer edits or moves through the
     // draft, so the range a drag selected no longer describes what is there.
     app.ui.selection.input.clear();
-    if let Some(remaining) = pane_action_key(app, k) {
-        // The key was not consumed by the pane action controls; fall through
-        // to the generic input handler.
-        handle_generic_input(app, remaining);
-    }
+    handle_generic_input(app, k);
 }
 
-/// Per-pane action keys. When the input is empty and the pane is in a stage
-/// that accepts an action, a approves, r rejects, Up/Down move focus. In the
-/// artifact pane Normal mode, c/o/i enter an edit mode and d proposes an
-/// immediate delete; in an edit mode, Esc cancels to Normal. Returns the key
-/// to keep processing when not consumed here.
-fn pane_action_key(app: &mut App, k: KeyEvent) -> Option<KeyEvent> {
-    let empty = app.ui.input.editor.is_empty();
-    // Esc in an artifact edit mode cancels to Normal (clearing any in-progress
-    // text). Esc in Normal mode falls through to handle_generic_input, which
-    // exits the pane to Transcript.
-    if app.ui.navigation.pane == Pane::Artifact && !app.workflow.artifact.mode().is_normal() {
-        if k.code == KeyCode::Esc {
-            app.workflow.artifact.cancel_mode();
-            app.ui.input.editor.clear();
-            return None;
-        }
-        // In an edit mode, all other keys fall through to the generic input
-        // handler so the user can type the edit text and Enter to submit.
-        return Some(k);
-    }
-    match k.code {
-        KeyCode::Up if pane_navigable(app) => {
-            app.navigate_pane(false);
-            return None;
-        }
-        KeyCode::Down if pane_navigable(app) => {
-            app.navigate_pane(true);
-            return None;
-        }
-        // In the artifact pane, PageUp/PageDown page the line cursor instead
-        // of entering transcript scroll, so a long document stays navigable.
-        KeyCode::PageUp if app.ui.navigation.pane == Pane::Artifact => {
-            app.workflow.artifact.focus_page_up(ARTIFACT_PAGE_SIZE);
-            return None;
-        }
-        KeyCode::PageDown if app.ui.navigation.pane == Pane::Artifact => {
-            app.workflow.artifact.focus_page_down(ARTIFACT_PAGE_SIZE);
-            return None;
-        }
-        // Artifact Normal mode edit keys (only when input is empty, so mid-
-        // typing c/o/d/i go to the input box instead). c/o/i enter an edit
-        // mode; d proposes an immediate delete of the focused line.
-        KeyCode::Char('c') if empty && app.ui.navigation.pane == Pane::Artifact => {
-            app.workflow.artifact.enter_replace();
-            return None;
-        }
-        KeyCode::Char('o') if empty && app.ui.navigation.pane == Pane::Artifact => {
-            app.workflow.artifact.enter_insert();
-            return None;
-        }
-        KeyCode::Char('i') if empty && app.ui.navigation.pane == Pane::Artifact => {
-            app.workflow.artifact.enter_nl();
-            return None;
-        }
-        KeyCode::Char('d') if empty && app.ui.navigation.pane == Pane::Artifact => {
-            app.artifact_propose_delete();
-            return None;
-        }
-        KeyCode::Char('a') if empty && pane_approvable(app) => {
-            app.approve_in_pane();
-            return None;
-        }
-        KeyCode::Char('r') if empty && pane_rejectable(app) => {
-            app.reject_in_pane();
-            return None;
-        }
-        KeyCode::Char('r') | KeyCode::Char('i') if empty && pane_reworkable(app) => {
-            app.rework_in_pane();
-            return None;
-        }
-        _ => {}
-    }
-    Some(k)
-}
-
-/// Generic input handler: quit, cycle pane, replay, palette, submit, etc.
-/// Shortcut arms are gated on !artifact_editing so an in-progress edit is not
-/// derailed by a first-character shortcut match (q would quit, Tab would flee).
+/// Generic input handler: quit, pane shortcuts, palette, submit, etc.
 #[expect(clippy::cognitive_complexity, reason = "dispatch tree")]
 #[expect(clippy::too_many_lines, reason = "dispatch tree")]
 fn handle_generic_input(app: &mut App, k: KeyEvent) {
@@ -214,17 +125,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
     if app.ui.navigation.pane == Pane::Trajectory && trajectory::handle(app, k) {
         return;
     }
-    let editing = artifact_editing(app);
     match k.code {
-        // Esc leaves the artifact pane back to the conversation (the main
-        // view). Only when the input is empty so mid-typing Esc is a no-op
-        // (the user can still Backspace to clear, then Esc to exit). Esc in
-        // an edit mode is caught earlier by pane_action_key (cancel to Normal).
-        KeyCode::Esc
-            if app.ui.navigation.pane == Pane::Artifact && app.ui.input.editor.is_empty() =>
-        {
-            app.ui.navigation.pane = Pane::Transcript;
-        }
         // In the /status pane, Tab cycles the sub-tab (Status, Config, Usage)
         // instead of the whole pane (the pane owns its tab bar). Landing on
         // Config puts the cursor on its first row: the tab is a list the keys
@@ -251,9 +152,6 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             app.enter_status_name_edit();
         }
         KeyCode::Tab if app.ui.navigation.pane == Pane::Model => app.cycle_model_setting(),
-        // /sandbox draws its own tab bar, so its handler below reads Tab as
-        // the next tab; the pane cycle leaves the key alone there.
-        KeyCode::Tab if !editing && app.ui.navigation.pane != Pane::Sandbox => cycle_pane(app),
         // /memory pane: Up/Down move the cursor, d forgets the row under it,
         // enter shows the body, Left/Right cycle the storage-scope filter,
         // Esc clears the text filter (else leaves). Gated on the pane so the
@@ -445,6 +343,9 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         KeyCode::Esc if app.ui.navigation.pane == Pane::Queue => {
             app.ui.navigation.pane = Pane::Transcript;
         }
+        KeyCode::Esc if app.ui.navigation.pane == Pane::Tools => {
+            app.ui.navigation.pane = Pane::Transcript;
+        }
         KeyCode::Up if app.ui.navigation.pane == Pane::Queue => {
             app.ui.input.queue.move_cursor(-1);
         }
@@ -505,9 +406,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         // not snap to the palette. The other sub-modes own their keys
         // (handle_permission_key consumes them) so they never reach here.
         KeyCode::Char('/')
-            if app.ui.input.editor.is_empty()
-                && !editing
-                && !app.ui.permission_pane.input.is_active() =>
+            if app.ui.input.editor.is_empty() && !app.ui.permission_pane.input.is_active() =>
         {
             app.open_palette()
         }
@@ -530,7 +429,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             }
             app.submit_input()
         }
-        KeyCode::PageUp if !editing => {
+        KeyCode::PageUp => {
             // Enter Scroll mode without paging: the first PgUp from Working
             // mode switches to the full-screen transcript so the render can
             // publish the Scroll-mode cap (larger than Working's). Subsequent
@@ -539,15 +438,13 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             // block entirely above the visible window.
             app.enter_scroll();
         }
-        KeyCode::PageDown if !editing => app.scroll_transcript_down(),
+        KeyCode::PageDown => app.scroll_transcript_down(),
         // Ctrl+End always re-follows the tail, even mid-edit, so the user can
         // jump to the newest content without submitting or clearing input.
         KeyCode::End if k.modifiers.contains(KeyModifiers::CONTROL) => {
             app.scroll_transcript_follow_tail();
         }
-        KeyCode::End if !editing && app.ui.input.editor.is_empty() => {
-            app.scroll_transcript_follow_tail()
-        }
+        KeyCode::End if app.ui.input.editor.is_empty() => app.scroll_transcript_follow_tail(),
         // Cursor movement within the (possibly wrapped) input. Home/End and
         // Ctrl+A/E operate on the visual wrapped line (readline semantics),
         // not the whole text; double-press Home walks up wrapped lines.
@@ -560,7 +457,6 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
                 .input
                 .editor
                 .move_up(app.ui.frame.feedback.terminal_cols.get())
-                && !editing
             {
                 let project = current_project();
                 let session_key = app.sessions.current.identity.session_id.to_string();
@@ -589,8 +485,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
             // so Down opens the background-command pane there instead. A
             // session that started none keeps Down as a no-op rather than
             // opening an empty pane.
-            if !editing
-                && app.ui.navigation.pane == Pane::Transcript
+            if app.ui.navigation.pane == Pane::Transcript
                 && app.ui.input.editor.is_empty()
                 && app
                     .sessions
@@ -604,9 +499,7 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
                 app.open_tasks_pane();
                 return;
             }
-            if !editing {
-                app.ui.input.history.down(&mut app.ui.input.editor);
-            }
+            app.ui.input.history.down(&mut app.ui.input.editor);
         }
         KeyCode::Home => app
             .ui
@@ -653,22 +546,6 @@ fn handle_generic_input(app: &mut App, k: KeyEvent) {
         }
         _ => {}
     }
-}
-
-/// Cycle the capability pane forward through the Tab order (the six primary
-/// guided-chain panes only). Utility panes are slash-only. In agent-chat mode
-/// (runner wired) Tab is a no-op: the working screen is a single chat stream,
-/// not a pane tab system.
-pub(super) fn cycle_pane(app: &mut App) {
-    if app.sessions.current.connection.is_some() {
-        return;
-    }
-    let next = Pane::PRIMARY
-        .iter()
-        .position(|&p| p == app.ui.navigation.pane)
-        .map(|i| (i + 1) % Pane::PRIMARY.len())
-        .unwrap_or(0);
-    app.ui.navigation.pane = Pane::PRIMARY[next];
 }
 
 #[cfg(test)]

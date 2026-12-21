@@ -18,7 +18,7 @@ fn test_ui_commands_not_deferred() {
         "status",
         "model",
         "rewind",
-        "rewind plan",
+        "rewind checkpoints",
         "search foo",
         "tips",
         "hooks",

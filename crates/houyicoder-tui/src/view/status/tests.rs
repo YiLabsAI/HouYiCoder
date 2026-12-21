@@ -670,30 +670,6 @@ fn test_gauge_renders_band_color() {
     assert!(bold);
 }
 
-#[test]
-fn test_progress_str_contains_all() {
-    let app = app();
-    let s = progress_str(&app);
-    assert!(s.contains("design"), "got [{s}]");
-    assert!(s.contains("implement"), "got [{s}]");
-    assert!(s.contains("verify"), "got [{s}]");
-}
-
-#[test]
-fn test_for_stage_maps_focus() {
-    assert_eq!(
-        ViewportMode::for_stage(Stage::Implementing),
-        ViewportMode::Focus
-    );
-    assert_eq!(ViewportMode::for_stage(Stage::Verify), ViewportMode::Focus);
-    assert_eq!(ViewportMode::for_stage(Stage::Idle), ViewportMode::Working);
-    assert_eq!(
-        ViewportMode::for_stage(Stage::Design),
-        ViewportMode::Working
-    );
-    assert_eq!(ViewportMode::for_stage(Stage::Done), ViewportMode::Working);
-}
-
 /// The status bar shows the active model id so the user knows which
 /// model the next request uses. Effort lives in the /model pane and the
 /// Config status tab, not duplicated on the bar.

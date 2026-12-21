@@ -2,15 +2,13 @@
 
 #![cfg(test)]
 
-use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::SlashCommand;
 use houyicoder_protocol::llm::EffortLevel;
 
 use crate::command::render::render_trajectory_wire;
 use crate::composition;
-use crate::evidence::Verdict;
 use crate::state::App;
-use crate::state::{Pane, Screen, Stage};
+use crate::state::{Pane, Screen};
 use crate::test_harness::dead_session_app;
 use crate::test_harness::install_agent_types;
 use crate::test_harness::live_app;
@@ -47,12 +45,12 @@ fn test_palette_inline_filters() {
     // the closed render had no palette title
     assert!(!closed.contains("/ commands"));
     // type to filter
-    app.palette_push('v');
-    app.palette_push('e');
+    app.palette_push('s');
+    app.palette_push('k');
     let filtered = render(&app);
-    println!("--- palette filtered 've' ---\n{filtered}\n--- end ---");
+    println!("--- palette filtered 'sk' ---\n{filtered}\n--- end ---");
     let cmd = app.selected_command().expect("non-empty");
-    assert!(cmd.name().contains("ve"));
+    assert!(cmd.name().contains("sk"));
 }
 
 #[test]
@@ -86,9 +84,9 @@ fn test_tab_cycle_disconnected() {
 }
 
 #[test]
-fn test_tab_cycles_panes() {
+fn test_panes_render() {
     let mut app = working();
-    for p in Pane::CYCLE {
+    for p in [Pane::Transcript, Pane::Agents, Pane::Tools, Pane::Memory] {
         app.ui.navigation.pane = p;
         let out = render(&app);
         println!("--- pane {p:?} ---\n{out}\n--- end ---");
@@ -109,74 +107,15 @@ fn test_tab_cycles_panes() {
     }
 }
 
-#[test]
-fn test_progress_bar_updates() {
-    let mut app = working();
-    app.run_command(SlashCommand::Spec);
-    let out = render(&app);
-    println!("--- strip at design ---\n{out}\n--- end ---");
-    // progress bar shows the three stages with current/pending marks
-    assert!(out.contains("design"), "design stage missing");
-    assert!(out.contains("implement"), "implement stage missing");
-    assert!(out.contains("verify"), "verify stage missing");
-    app.approve_in_pane(); // -> implement
-    let out = render(&app);
-    println!("--- strip at implement ---\n{out}\n--- end ---");
-    // design is now done (check mark), implement is current
-    assert!(
-        out.contains(detect_glyph_set().gate_open()),
-        "done stage should show a check"
-    );
-}
-
-#[test]
-fn test_clear_resets_full_chain() {
-    let mut app = working();
-    // dirty the state
-    app.run_command(SlashCommand::Implement);
-    app.approve_in_pane();
-    app.run_command(SlashCommand::Clear);
-    let out = render(&app);
-    println!("--- after /clear ---\n{out}\n--- end ---");
-    assert_eq!(app.workflow.stage, Stage::Idle);
-    assert_eq!(app.ui.navigation.pane, Pane::Transcript);
-    assert!(app.workflow.spec_ctx.step == "idle");
-    assert!(
-        app.workflow
-            .diff
-            .sections
-            .iter()
-            .all(|h| h.approved == Verdict::Pending)
-    );
-    assert!(
-        app.workflow
-            .review
-            .findings
-            .iter()
-            .all(|f| f.signoff == Verdict::Pending),
-        "findings should reset to pending"
-    );
-    assert!(
-        app.workflow.review.audit_trail.is_empty(),
-        "audit trail should clear"
-    );
-    assert!(out.contains("archived"), "archive system line missing");
-    assert_eq!(app.sessions.current.transcript.len(), 1);
-}
-
-/// A bare /rewind opens the recorded writes and leaves the stage chain where
-/// it is: returning a file to an earlier state is a change the user confirms
-/// in the pane, never one a command performs on its own.
+/// A bare /rewind opens the recorded writes: returning a file to an earlier
+/// state is a change the user confirms in the pane, never one a command
+/// performs on its own.
 #[test]
 fn test_rewind_opens_writes() {
     let mut app = working();
-    app.run_command(SlashCommand::Spec);
-    app.approve_in_pane(); // design -> implement
-    let stage = app.workflow.stage;
     app.run_command(SlashCommand::Rewind);
     let out = render(&app);
     println!("--- after /rewind ---\n{out}\n--- end ---");
-    assert_eq!(app.workflow.stage, stage, "the stage chain does not move");
     assert_eq!(app.ui.navigation.pane, Pane::Sandbox);
     assert!(
         out.contains("Checkpoints"),
@@ -380,11 +319,6 @@ fn test_sandbox_opens_sandbox_tab() {
 #[test]
 fn test_utility_panes_switch() {
     let mut app = working();
-    app.run_command(SlashCommand::Graph);
-    let g = render(&app);
-    println!("--- /graph ---\n{g}\n--- end ---");
-    assert_eq!(app.ui.navigation.pane, Pane::Graph);
-    assert!(g.contains("impact set"), "graph content missing");
     app.run_command(SlashCommand::Memory);
     let m = render(&app);
     println!("--- /memory ---\n{m}\n--- end ---");
@@ -453,22 +387,13 @@ fn test_misc_commands_visible() {
         s.contains("skills discovered"),
         "skills pane content missing"
     );
-    app.run_command(SlashCommand::Replay);
-    let rp = render(&app);
-    println!("--- /replay ---\n{rp}\n--- end ---");
-    assert!(app.workflow.replaying, "replaying flag not set");
-    assert!(rp.contains("replay"), "replay indicator missing");
 }
 
 #[test]
-fn test_login_console_exit_commands() {
+fn test_login_exit_commands() {
     let mut app = working();
     app.run_command(SlashCommand::Login);
     assert_eq!(app.ui.navigation.screen, Screen::Login);
-    app.ui.navigation.screen = Screen::Working;
-    app.run_command(SlashCommand::Console);
-    assert_eq!(app.ui.navigation.screen, Screen::Console);
-    app.ui.navigation.screen = Screen::Working;
     app.run_command(SlashCommand::Exit);
     assert!(app.ui.quit, "/exit should quit");
 }

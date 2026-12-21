@@ -339,14 +339,13 @@ impl App {
     /// Session owns (run, transcript, prompt, todos, capabilities,
     /// history_reads, search_reads, scan_state, agents, agent types) are
     /// fresh by construction in set_current, so this resets only what stays
-    /// outside the new Session: the workflow stub and the Ui session-local state.
-    /// The Ui owner holds its own reset rule (navigation overlays, pane
-    /// states, caches, selection), and the process-level resources (terminal
-    /// focus, clipboard) plus the render-measured frame feedback stay. The
-    /// input and parked view states are carried by the caller at the field
-    /// level because they mix session-scoped and carry-across fields.
+    /// outside the new Session: the Ui session-local state. The Ui owner holds
+    /// its own reset rule (navigation overlays, pane states, caches,
+    /// selection), and the process-level resources (terminal focus, clipboard)
+    /// plus the render-measured frame feedback stay. The input and parked view
+    /// states are carried by the caller at the field level because they mix
+    /// session-scoped and carry-across fields.
     fn reset_session_local(&mut self) {
-        self.workflow = app_default::workflow();
         self.ui.reset_for_session_switch();
     }
 }

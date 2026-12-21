@@ -5,7 +5,6 @@
 
 pub(crate) mod agent_dispatch;
 pub mod agent_message;
-pub(crate) mod approval;
 pub(crate) mod ask_question_model;
 pub(crate) mod model_receipt;
 pub mod pending_prompt;

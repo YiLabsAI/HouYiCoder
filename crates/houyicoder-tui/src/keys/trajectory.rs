@@ -249,7 +249,7 @@ pub fn handle(app: &mut App, k: KeyEvent) -> bool {
             app.ui.trajectory.close_child_sessions();
             app.ui.navigation.pane = Pane::Transcript;
             // Closing the pane must also leave the viewport that drew it: a
-            // pane closed while Focus still owns the screen would send the
+            // pane closed while Scroll still owns the screen would send the
             // character to a box the user cannot see.
             app.fold_to_working();
             false

@@ -26,7 +26,6 @@ use crate::skills_state::SkillsPaneState;
 use crate::state::model_draft::ModelDraft;
 use crate::state::{ParkedViewStates, TrajectoryPaneState};
 use crate::ui::{Navigation, Ui};
-use crate::workflow::Workflow;
 
 pub fn app() -> App {
     App {
@@ -71,39 +70,9 @@ pub fn app() -> App {
             renderer: Renderer::default(),
             frame: PreparedFrame::default(),
         },
-        workflow: workflow(),
         sessions: Sessions::new(Session::bare(SessionIdentity {
             session_id: SessionId::new("test"),
             working_dir: cwd_string(),
         })),
-    }
-}
-
-/// The seeded workflow state: the idle stage machine plus the stub spec,
-/// review, verify, artifact, and inbox defaults the composition starts from.
-/// A session switch resets it via reset_session_local, so this is the single
-/// reset point.
-pub(crate) fn workflow() -> Workflow {
-    Workflow {
-        stage: Stage::Idle,
-        spec_ctx: spec_context(),
-        spec_clauses: spec_clauses(),
-        diff: diff_data(),
-        spec_artifact: spec_artifact(),
-        plan_artifact: plan_artifact(),
-        review: ReviewQueue {
-            findings: review_findings(),
-            focus: 0,
-            audit_trail: audit_trail(),
-        },
-        console: ConsoleState {
-            todos: console_todos(),
-        },
-        verify_result: verify_result(),
-        graph_result: graph_result(),
-        artifact: ArtifactSession::stub(),
-        proposer: StubProposer::new(),
-        stage_history: Vec::new(),
-        replaying: false,
     }
 }

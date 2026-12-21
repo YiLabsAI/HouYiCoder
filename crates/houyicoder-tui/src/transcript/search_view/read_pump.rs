@@ -34,7 +34,7 @@ impl App {
     pub(crate) fn pump_search_read(&mut self) -> bool {
         if !self.ui.transcript_view.search_active() {
             // Closed without the exit that would have invalidated it, which a
-            // stage fold does: nothing this read produces is wanted, and a walk
+            // fold does: nothing this read produces is wanted, and a walk
             // still inside the log is told to stop at its next window.
             self.sessions.current.search_reads.forget_closed_view();
             return false;

@@ -55,15 +55,14 @@ impl InputItem {
 }
 
 /// Whether a slash command (the text after the leading slash, trimmed) is
-/// state-changing -- writes persistent session state or the frame log, so it
-/// fights the in-flight run's writes and must be deferred to idle. The
-/// narrow set: resume, clear. Everything else (status, model,
-/// search, tips, hooks, debug, trajectory, context, sandbox, cost, graph,
-/// diff, agents, memory, help, release-notes, worktrees, export,
-/// permissions, stage commands, exit) executes immediately even mid-run --
-/// it is UI-local or read-only on the session. exit must stay immediate (a
-/// user needs to escape a long run); stage commands are TUI-local (do not
-/// touch the server session); export is read-only on the session.
+/// state-changing. It writes persistent session state or the frame log, so it
+/// fights the in-flight run's writes and must be deferred to idle. Only
+/// resume and clear defer. Everything else (status, model, search, tips,
+/// hooks, debug, trajectory, context, sandbox, cost, agents, memory, help,
+/// release-notes, worktrees, export, permissions, exit) executes immediately
+/// even mid-run because it is UI-local or read-only on the session. exit must
+/// stay immediate so a user can escape a long run. export is read-only on the
+/// session.
 pub fn is_state_changing(stripped: &str) -> bool {
     let cmd = stripped.split_whitespace().next().unwrap_or("");
     matches!(cmd, "clear" | "resume")

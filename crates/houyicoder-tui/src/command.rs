@@ -2,9 +2,7 @@
 //! Lives here (not in app.rs) so keys.rs can depend on state alone and
 //! app.rs can depend on keys + state, giving a clean dependency DAG:
 //! keys -> state, command -> state, app -> keys + state. Input submission and
-//! the stage chain have their own modules beside this one; the per-pane
-//! approval state machine lives in approval.rs and the artifact closed-loop
-//! actions in workflow/artifact/edit.rs.
+//! the session-wide commands live in modules beside this one.
 
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::SlashCommand;
@@ -13,7 +11,7 @@ use houyicoder_protocol::frontend::status::StatusSnapshot;
 use crate::agent_message::ClientCommand;
 use crate::composition;
 use crate::records::{ContextDrillDown, ContextView, TranscriptLine};
-use crate::state::{App, Pane, Screen, Stage};
+use crate::state::{App, Pane, Screen};
 use crate::ui::SandboxTab;
 use crate::view::export_log::write_atomic_0600;
 use crate::view::trajectory_pane;
@@ -31,7 +29,6 @@ mod skills;
 mod status_name;
 mod submit;
 mod tasks;
-mod workflow;
 
 mod compact;
 mod permission;
@@ -40,39 +37,15 @@ mod sandbox;
 mod worktree;
 
 impl App {
-    /// Execute a slash command. The guided-chain commands (/spec /plan
-    /// /implement /review /verify) open their pane and enter the drafting
-    /// stage; approval (a) inside the pane advances to the next stage. The
-    /// other commands produce visible output (a pane switch or a real
-    /// multi-line system entry), not a one-line placeholder. The pane family
-    /// lives in open_pane_command.
+    /// Execute a slash command. Each command produces visible output (a pane
+    /// switch or a real multi-line system entry), not a one-line placeholder.
+    /// The pane family lives in open_pane_command.
     pub(crate) fn run_command(&mut self, cmd: SlashCommand) {
         match cmd {
             SlashCommand::Exit => self.request_quit(),
             SlashCommand::Login => self.ui.navigation.screen = Screen::Login,
-            SlashCommand::Console => self.ui.navigation.screen = Screen::Console,
             SlashCommand::Clear => self.clear_session(),
-            SlashCommand::Init => {
-                self.enter_stage(Stage::Design, Pane::Spec, "initializing project spec")
-            }
-            SlashCommand::Spec => {
-                self.enter_stage(Stage::Design, Pane::Spec, "drafting design (spec)")
-            }
-            SlashCommand::Plan => {
-                self.enter_stage(Stage::Design, Pane::Plan, "drafting design (plan)")
-            }
-            SlashCommand::Implement => {
-                self.enter_stage(Stage::Implementing, Pane::Diff, "implementing")
-            }
-            SlashCommand::Review => {
-                self.enter_stage(Stage::Verify, Pane::Review, "verifying: agent review")
-            }
-            SlashCommand::Verify => {
-                self.enter_stage(Stage::Verify, Pane::Verify, "verifying: machine check")
-            }
-            SlashCommand::Graph
-            | SlashCommand::Diff
-            | SlashCommand::Agents
+            SlashCommand::Agents
             | SlashCommand::Context
             | SlashCommand::Status
             | SlashCommand::Trajectory
@@ -87,12 +60,8 @@ impl App {
             SlashCommand::Sandbox => self.open_sandbox_pane(SandboxTab::Sandbox),
             SlashCommand::Permission => self.open_permission_pane(),
             // Bare /rewind opens the recorded writes and leaves the session
-            // where it is; a named stage still rewinds through the workflow.
+            // where it is.
             SlashCommand::Rewind => self.open_sandbox_pane(SandboxTab::Checkpoints),
-            SlashCommand::Replay => {
-                self.workflow.replaying = true;
-                self.system_line("replay: entering replay mode (canned indicator on)");
-            }
             SlashCommand::ReleaseNotes => self.system_line(composition::release_notes()),
             SlashCommand::Help => self.system_line(composition::help_text()),
             SlashCommand::Worktree => {
@@ -118,14 +87,6 @@ impl App {
     /// empty pane rather than swallowing the command.
     fn open_pane_command(&mut self, cmd: SlashCommand) {
         match cmd {
-            SlashCommand::Graph => {
-                self.ui.navigation.pane = Pane::Graph;
-                self.system_line("graph: showing impact_set result in the graph pane");
-            }
-            SlashCommand::Diff => {
-                self.ui.navigation.pane = Pane::Diff;
-                self.system_line("diff: showing changes in the diff pane");
-            }
             SlashCommand::Agents => {
                 self.ui.navigation.pane = Pane::Agents;
                 self.refresh_agents();
@@ -344,7 +305,7 @@ impl App {
     }
 
     /// The runner's live status snapshot, or a stub built from the no-runner
-    /// state (login / console / tests) so /context /status /sandbox still
+    /// state (login / tests) so /context /status /sandbox still
     /// render a real-shaped layout with zeroed usage instead of a canned
     /// string that hides which fields are live.
     pub(crate) fn snapshot_or_stub(&self) -> StatusSnapshot {
@@ -375,8 +336,8 @@ impl App {
         })
     }
 
-    /// /clear: archive the transcript, reset the full chain state, and land
-    /// back on a fresh working surface (stage Idle, pane Transcript, step idle).
+    /// /clear: archive the transcript, reset the session view state, and land
+    /// back on a fresh working surface with the Transcript pane open.
     fn clear_session(&mut self) {
         self.sessions.current.transcript.reset();
         // A read running against the archived history belongs to it: drop the
@@ -426,10 +387,8 @@ impl App {
         // after the rows the pass installs: a park that named a row of the
         // archived log can never resolve again.
         self.release_history_view();
-        self.workflow.reset_to(Stage::Idle);
         self.ui.navigation.pane = Pane::Transcript;
-        self.reset_chain_state();
-        self.ui.sync_viewport_to_stage(Stage::Idle);
+        self.fold_to_working();
     }
 }
 

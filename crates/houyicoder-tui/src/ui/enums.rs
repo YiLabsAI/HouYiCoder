@@ -1,56 +1,28 @@
-//! Self-contained TUI state enums (screen, stage, pane, viewport mode)
-//! extracted from state.rs so the App struct file stays under the file-size
-//! gate. Re-exported by state.rs as state::Screen etc., so callers are
-//! unchanged.
+//! Self-contained TUI state enums (screen, pane, viewport mode) extracted
+//! from state.rs so the App struct file stays under the file-size gate.
+//! Re-exported by state.rs as state::Screen etc., so callers are unchanged.
 
 use houyicoder_protocol::frontend::permission::PermissionAskTier;
 use houyicoder_protocol::frontend::permission::PermissionEffect;
 use houyicoder_protocol::frontend::permission::PermissionRuleContent;
 use houyicoder_protocol::frontend::permission::RuleDestination;
 
-/// The natural pane for a stage in the guided chain. Used by rewind to land
-/// the user back on the pane that matches the stage they returned to.
-pub fn pane_for_stage(stage: Stage) -> Pane {
-    match stage {
-        Stage::Idle => Pane::Transcript,
-        Stage::Design => Pane::Spec,
-        Stage::Implementing => Pane::Diff,
-        Stage::Verify => Pane::Review,
-        Stage::Done => Pane::Verify,
-    }
-}
-
-/// The viewport mode: how much chrome surrounds the content. The viewport
-/// tracks the user's cognitive mode, not a static frame. Working = content
-/// plus a 1-line status bar and the input box. Focus = progress folded into
-/// the pane title, input hidden (implement/verify). Scroll = full-screen
+/// The viewport mode: how much chrome surrounds the content. Working =
+/// content plus a 1-line status bar and the input box. Scroll = full-screen
 /// transcript read with a 1-line overlay (PgUp).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewportMode {
     Working,
-    Focus,
     Scroll,
 }
 
-impl ViewportMode {
-    /// The viewport that matches a stage for auto-transitions. Implement and
-    /// verify fold into Focus; idle, design, and done unfold to Working.
-    pub fn for_stage(stage: Stage) -> Self {
-        match stage {
-            Stage::Implementing | Stage::Verify => Self::Focus,
-            Stage::Idle | Stage::Design | Stage::Done => Self::Working,
-        }
-    }
-}
-
-/// Which top-level screen the app is showing. The flow is
-/// Login -> Working: landing starts with a welcome-back transcript line plus
-/// the input box, and typing + Enter pushes transcript lines on the same
-/// screen, with no page jump.
+/// Which top-level screen the app is showing. The flow is Login -> Working:
+/// landing starts with a welcome-back transcript line plus the input box, and
+/// typing + Enter pushes transcript lines on the same screen, with no page
+/// jump.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Login,
-    Console,
     Working,
 }
 
@@ -60,35 +32,6 @@ pub enum TrustChoice {
     #[default]
     Accept,
     Exit,
-}
-
-/// Where the spec-driven guided chain currently sits. The chain is three
-/// stages: design (spec + plan, one approval), implement (per-change diff),
-/// and verify (agent review + machine check, one checkpoint). Slash commands
-/// move the stage forward; each stage has an artifact and an approval step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
-    Idle,
-    Design,
-    Implementing,
-    Verify,
-    Done,
-}
-
-impl Stage {
-    /// Short label for the spec context strip.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "idle",
-            Self::Design => "design",
-            Self::Implementing => "implementing",
-            Self::Verify => "verify",
-            Self::Done => "done",
-        }
-    }
-
-    /// The three guided-chain stages in order, for the progress bar.
-    pub const CHAIN: [Stage; 3] = [Stage::Design, Stage::Implementing, Stage::Verify];
 }
 
 /// Which content block is currently streaming during a live turn. Set when
@@ -224,15 +167,8 @@ impl PermissionInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
     Transcript,
-    Spec,
-    Plan,
-    Diff,
-    Review,
-    Verify,
-    Graph,
     Memory,
     Agents,
-    Artifact,
     /// The interactive permission-rule manager (/permissions).
     Permission,
     /// The linked-worktree manager (/worktrees). The list shows every Git
@@ -373,15 +309,8 @@ impl Pane {
     pub fn label(self) -> &'static str {
         match self {
             Self::Transcript => "log",
-            Self::Spec => "spec",
-            Self::Plan => "plan",
-            Self::Diff => "diff",
-            Self::Review => "review",
-            Self::Verify => "verify",
-            Self::Graph => "graph",
             Self::Memory => "memory",
             Self::Agents => "agents",
-            Self::Artifact => "artifact",
             Self::Permission => "permission",
             Self::Sandbox => "sandbox",
             Self::Worktree => "worktrees",
@@ -398,30 +327,4 @@ impl Pane {
             Self::Queue => "queue",
         }
     }
-
-    /// The Tab-cycle order: the six primary guided-chain panes only. Graph,
-    /// Memory, and Agents are utility panes reached via slash commands, not Tab.
-    pub const PRIMARY: [Pane; 6] = [
-        Pane::Transcript,
-        Pane::Spec,
-        Pane::Plan,
-        Pane::Diff,
-        Pane::Review,
-        Pane::Verify,
-    ];
-
-    /// All panes in render order: the six primary guided-chain panes followed
-    /// by the slash-only utility panes (graph, memory, agents) and artifact.
-    /// Used to iterate every pane in tests.
-    pub const CYCLE: [Pane; 9] = [
-        Pane::Transcript,
-        Pane::Spec,
-        Pane::Plan,
-        Pane::Diff,
-        Pane::Review,
-        Pane::Verify,
-        Pane::Graph,
-        Pane::Memory,
-        Pane::Agents,
-    ];
 }

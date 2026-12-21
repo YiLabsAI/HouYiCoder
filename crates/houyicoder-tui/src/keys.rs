@@ -5,35 +5,30 @@ pub(crate) mod filter;
 mod fleet;
 mod login;
 mod skill_picker;
-pub use login::{handle_console, handle_login};
+pub use login::handle_login;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::agent_message::ClientCommand;
-#[cfg(test)]
-use crate::state::Stage;
 use crate::state::{App, Pane, TrustChoice, ViewportMode};
 use crate::view::todo_list::is_expandable;
 
 mod input;
 pub(crate) mod pane_predicates;
+use pane_predicates::pane_owns_esc;
 pub(crate) use pane_predicates::pane_replaces_input;
-use pane_predicates::{
-    pane_approvable, pane_navigable, pane_owns_esc, pane_rejectable, pane_reworkable,
-};
 
 mod palette;
 
 /// Working surface keys: respect open overlays, else dispatch by viewport
-/// mode (Scroll takes over; Focus handles only action keys; Working is full
-/// input).
+/// mode. Scroll takes over, and Working is full input.
 pub fn handle_working(app: &mut App, k: KeyEvent) {
     if app.ui.navigation.viewport == ViewportMode::Scroll {
         pager::handle_scroll(app, k);
         return;
     }
     // Clear a lingering name editor when focus leaves the Status pane (an
-    // approval/Focus takeover or a /command that switches pane would otherwise
+    // approval card or a /command that switches pane would otherwise
     // leave an invisible Some, so the next 'e' inserts into the stale buffer
     // instead of opening fresh. A session switch clears the editor in the
     // session-local reset; this covers the in-session pane switches.
@@ -118,28 +113,6 @@ pub fn handle_working(app: &mut App, k: KeyEvent) {
         app.kill_viewed_child();
         return;
     }
-    // A pane owns its keys wherever it is drawn, and Focus draws it full
-    // screen. Without this the pane is rendered but dead: its characters,
-    // Enter, and Home/End never arrive, and Esc would fold the viewport
-    // instead of closing the pane.
-    if app.ui.navigation.viewport == ViewportMode::Focus
-        && app.ui.navigation.pane == Pane::Trajectory
-    {
-        if trajectory::handle(app, k) {
-            return;
-        }
-        if app.ui.navigation.pane != Pane::Trajectory {
-            // The key closed the pane (an ordinary character), which also
-            // unfolded the viewport: it goes on to the editor, which is on
-            // screen by now.
-            input::handle_input(app, k);
-            return;
-        }
-    }
-    if app.ui.navigation.viewport == ViewportMode::Focus {
-        handle_focus(app, k);
-        return;
-    }
     // Esc while a run or a direct shell command is active stops it and
     // nothing else: the queue is left intact and the input draft is
     // untouched. Repeated Esc events remain idempotent abort requests instead
@@ -197,7 +170,7 @@ fn fold_chord(app: &App, k: KeyEvent) -> bool {
 /// Keys for the startup workspace-trust card. Enter or y trusts the project
 /// (persists the trust + continues); Esc or n declines (the server shuts the
 /// session). Fires once at startup before any run, so the dispatch in
-/// handle_working checks it before the Focus/approval gate.
+/// handle_working checks it before the approval gate.
 pub(crate) fn handle_trust(app: &mut App, k: KeyEvent) {
     match k.code {
         KeyCode::Up => app.set_trust_choice(TrustChoice::Accept),
@@ -270,24 +243,6 @@ pub(crate) fn handle_ctrl_o(app: &mut App) {
         return;
     }
     app.toggle_focused_result_expand();
-}
-
-/// Focus mode keys: input is hidden, so only per-pane action keys (a/r/i),
-/// Up/Down, PgUp to scroll while the pane on screen is not one that retracts
-/// the input box, and Esc to fold to Working are accepted.
-fn handle_focus(app: &mut App, k: KeyEvent) {
-    match k.code {
-        KeyCode::Esc => app.fold_to_working(),
-        KeyCode::PageUp if !pane_replaces_input(app.ui.navigation.pane) => app.enter_scroll(),
-        KeyCode::Up if pane_navigable(app) => app.navigate_pane(false),
-        KeyCode::Down if pane_navigable(app) => app.navigate_pane(true),
-        KeyCode::Char('a') if pane_approvable(app) => app.approve_in_pane(),
-        KeyCode::Char('r') if pane_rejectable(app) => app.reject_in_pane(),
-        KeyCode::Char('r') | KeyCode::Char('i') if pane_reworkable(app) => {
-            app.rework_in_pane();
-        }
-        _ => {}
-    }
 }
 
 /// Status-name edit keys (the e-to-rename flow on the /status Status tab).

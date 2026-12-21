@@ -136,7 +136,7 @@ fn test_status_bar_is_contextual() {
         .find(|r| r.contains("->") && (r.contains("☉") || r.contains("*")))
         .expect("status bar row with tiny mark")
         .to_string();
-    // The status bar carries a contextual stage hint, not a static
+    // The status bar carries a contextual input hint, not a static
     // model/tokens/sandbox banner. The glyph token display (arrows +
     // cache pct) is also banned: noise the /context view already carries.
     for dropped in [
@@ -147,14 +147,14 @@ fn test_status_bar_is_contextual() {
             "dropped field {dropped} still in status bar: [{status}]"
         );
     }
-    // Tiny mark prefix and the progress bar are present.
+    // Tiny mark prefix and the disconnected input hint are present.
     assert!(
         status.contains("->") && (status.contains("☉") || status.contains("*")),
         "tiny mark prefix missing: [{status}]"
     );
     assert!(
-        status.contains("design") && status.contains("verify"),
-        "progress bar missing from status bar: [{status}]"
+        status.contains("type a task + Enter, or /"),
+        "input hint missing from status bar: [{status}]"
     );
     // The whole status bar fits in 80 cols.
     assert!(

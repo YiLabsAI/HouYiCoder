@@ -20,6 +20,9 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
+#[cfg(test)]
+use ratatui::widgets::{Block, BorderType, Borders};
+
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use houyicoder_protocol::frontend::agents::{AgentEntry, AgentPrompt};
 use unicode_width::UnicodeWidthStr;
@@ -29,7 +32,6 @@ use crate::command::render::format_tokens;
 use crate::state::App;
 use crate::view::agents_pane::rows::{AgentRow, pane_rows};
 use crate::view::agents_pane::state::AgentDetail;
-use crate::view::capability::titled_block;
 use crate::view::components::section_list_body;
 use crate::view::line_wrap::{cursor_window_offset, max_scroll_offset, pad_width, truncate_width};
 use crate::view::navigation::{ActionLabel, HintPair, KeyLabel, key_hint_fit};
@@ -41,11 +43,14 @@ pub(crate) const AGENTS_PANE_HEIGHT: u16 = 14;
 /// past the budget clips rather than pushing the cost cell off the row.
 const WHEN_TO_USE_BUDGET: usize = 40;
 
-/// Render the agents pane inside a titled block. Used by the capability grid,
-/// which hands over a bare rect; the inline slash-command pane draws its own
-/// frame and calls draw_content with the inner rect instead.
+/// Render the agents pane inside a titled block, for the pane-level tests
+/// that exercise the content at a bare rect.
+#[cfg(test)]
 pub(super) fn draw_agents(f: &mut Frame, area: Rect, app: &App) {
-    let block = titled_block(app, "agents");
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(" agents ");
     let inner = block.inner(area);
     f.render_widget(block, area);
     draw_content(f, inner, app);

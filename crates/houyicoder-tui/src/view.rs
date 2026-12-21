@@ -7,11 +7,9 @@ pub(crate) mod list_pane_state;
 
 pub mod agents_pane;
 pub mod approval;
-pub mod artifact;
 pub mod ask_question;
 pub mod capability;
 pub mod components;
-pub mod console;
 pub mod context_view;
 pub mod diff;
 pub mod export_log;
@@ -100,7 +98,6 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     match app.ui.navigation.screen {
         Screen::Login => login::draw(f, app),
-        Screen::Console => console::draw(f, app),
         Screen::Working => working::draw(f, app),
     }
 }
@@ -109,9 +106,8 @@ pub fn draw(f: &mut Frame, app: &App) {
 /// republishes its rect while it draws, so a region this frame does not draw
 /// keeps the zero and cannot be reached through the previous frame's
 /// geometry. The rule lives here rather than beside each region because the
-/// frames that skip a region are not in one place: the login, console, and
-/// trust screens draw no transcript at all, a fullscreen pane such as the
-/// artifact view draws none either, and the viewport variants differ in
+/// frames that skip a region are not in one place: the login and trust
+/// screens draw no transcript at all, and the viewport variants differ in
 /// which chrome they publish. Left stale, a rect from the last frame routes
 /// a click or drag at content that is no longer on screen.
 ///

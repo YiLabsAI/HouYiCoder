@@ -393,7 +393,7 @@ fn test_toggle_state_applies_view() {
     // Dismissed (pane moved away): the snapshot still applies, but the
     // pane is NOT yanked back to Memory.
     let mut app = composition::app();
-    app.ui.navigation.pane = Pane::Spec;
+    app.ui.navigation.pane = Pane::Tools;
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(2),
         response: ServerResponse::MemoryToggleState {
@@ -417,7 +417,7 @@ fn test_toggle_state_applies_view() {
     );
     assert_eq!(
         app.ui.navigation.pane,
-        Pane::Spec,
+        Pane::Tools,
         "late result does not yank back a dismissed pane"
     );
 }
@@ -459,7 +459,7 @@ fn test_memory_list_respects_dismissal() {
     // Dismissed (pane moved away): the data still lands, but the pane is
     // NOT yanked back to Memory.
     let mut app = composition::app();
-    app.ui.navigation.pane = Pane::Spec;
+    app.ui.navigation.pane = Pane::Tools;
     app.handle_agent_message(SessionMessage::Response {
         request: RequestId(2),
         response: ServerResponse::MemoryList {
@@ -475,7 +475,7 @@ fn test_memory_list_respects_dismissal() {
     });
     assert_eq!(
         app.ui.navigation.pane,
-        Pane::Spec,
+        Pane::Tools,
         "late list does not yank back a dismissed pane"
     );
     assert!(

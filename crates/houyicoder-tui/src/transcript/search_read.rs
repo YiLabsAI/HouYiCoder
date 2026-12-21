@@ -239,7 +239,7 @@ impl SearchReads {
     /// longer open. Nothing happens when neither was ever asked for, so a view
     /// closed for a long while does not move the generation on every pass.
     ///
-    /// The view can close without the exit that would have invalidated: a stage
+    /// The view can close without the exit that would have invalidated: a
     /// fold closes it where it stands, and a walk left running would read the
     /// log for a reader who is no longer searching.
     pub(crate) fn forget_closed_view(&mut self) {

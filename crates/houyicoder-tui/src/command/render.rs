@@ -15,7 +15,7 @@ use houyicoder_protocol::frontend::trajectory::{
     RedundantCallEntry, TrajectoryEntry, TrajectoryUsage,
 };
 
-use crate::evidence::MemoryEntry;
+use crate::records::MemoryEntry;
 
 /// The display label for a wire permission mode, so the render path never
 /// imports the permission crate (the server is the mode authority).

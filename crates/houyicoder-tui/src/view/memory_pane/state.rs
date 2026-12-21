@@ -12,8 +12,8 @@ use std::cell::Cell;
 use houyicoder_protocol::envelope::RequestId;
 use houyicoder_protocol::frontend::memory::{MemoryDetail, MemoryToggleWhich};
 
-use crate::evidence::MemoryEntry;
 use crate::list_pane_state::ListPaneState;
+use crate::records::MemoryEntry;
 use crate::state::enums::{CyclicTab, MemoryScopeTab};
 
 /// The user-facing name of one toggle switch, shared by the pane header,

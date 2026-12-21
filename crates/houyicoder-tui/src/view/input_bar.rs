@@ -1,8 +1,7 @@
 //! The input editor and the inline Ctrl+F search bar. Extracted from
 //! working.rs so the working-surface file owns layout, not editor chrome.
-//! Working mode is the only viewport that shows the input box (Focus and
-//! Scroll hide it), so the editor lives here, next to the layout that
-//! reserves its row.
+//! Working mode is the only viewport that shows the input box. Scroll hides
+//! it, so the editor lives here, next to the layout that reserves its row.
 
 use houyicoder_platform::desktop::glyphs::detect_glyph_set;
 use ratatui::{

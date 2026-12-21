@@ -12,12 +12,11 @@ use houyicoder_protocol::frontend::SlashCommand;
 use crate::brief::edit_diff_summary;
 use crate::brief::tool_call_brief;
 use crate::composition;
-use crate::evidence::Verdict;
 use crate::keys;
 use crate::markdown::render_agent_text;
 use crate::records::{ToolOutcome, TranscriptLine};
 use crate::state::App;
-use crate::state::{Pane, Screen, Stage, ViewportMode};
+use crate::state::{Screen, ViewportMode};
 use crate::test_harness::dump_buffer;
 use crate::test_harness::render_buffer;
 use crate::test_harness::render_text;
@@ -241,57 +240,11 @@ fn test_transcript_diff_wraps() {
     );
 }
 
-// Focus mode renders the diff pane full-width and hides the input box. The
-// progress bar fuses into the diff pane border title.
+// Memory pane and release notes must not render the retired wording in any
+// user-facing text.
 #[test]
-fn test_focus_renders_diff_full() {
+fn test_no_diff_section_rendered() {
     let mut app = working();
-    app.set_stage(Stage::Implementing);
-    assert_eq!(
-        app.ui.navigation.viewport,
-        ViewportMode::Focus,
-        "set_stage(Implementing) must sync viewport to Focus"
-    );
-    app.ui.navigation.pane = Pane::Diff;
-    let out = render_text(&app, 80, 24);
-    println!("--- Focus mode (diff full-width) ---\n{out}\n--- end ---");
-    assert!(
-        out.contains("diff approval"),
-        "Focus mode should render the diff pane full-width"
-    );
-    assert!(
-        !out.contains("for commands"),
-        "input box should be hidden in Focus mode: [{out}]"
-    );
-}
-
-// The word diff section must not appear in any user-facing rendered text. The stub
-// change ids, status hints, memory summary, release notes, and evidence rows
-// all use change instead. Internal type names (DiffSection, section_id field) are
-// unchanged.
-#[test]
-fn test_no_hunk_rendered() {
-    let mut app = working();
-    // Drive through every screen/pane that shows change-related text.
-    app.run_command(SlashCommand::Implement); // Diff pane, Focus mode
-    let diff = render_text(&app, 100, 28);
-    println!("--- diff pane ---\n{diff}\n--- end ---");
-    assert!(
-        !diff.contains("diff section"),
-        "diff pane must not say diff section: {diff}"
-    );
-    assert!(diff.contains("change"), "diff pane should say change");
-
-    // Review pane references the change id in its evidence line.
-    app.run_command(SlashCommand::Review);
-    let review = render_text(&app, 100, 28);
-    println!("--- review pane ---\n{review}\n--- end ---");
-    assert!(
-        !review.contains("diff section"),
-        "review pane must not say diff section: {review}"
-    );
-
-    // Memory pane carries the prose summary referencing changes.
     app.run_command(SlashCommand::Memory);
     let mem = render_text(&app, 100, 28);
     println!("--- memory pane ---\n{mem}\n--- end ---");
@@ -300,61 +253,12 @@ fn test_no_hunk_rendered() {
         "memory pane must not say diff section: {mem}"
     );
 
-    // Release notes reference per-change evidence.
     app.run_command(SlashCommand::ReleaseNotes);
     let notes = render_text(&app, 100, 28);
     println!("--- release notes ---\n{notes}\n--- end ---");
     assert!(
         !notes.contains("diff section"),
         "release notes must not say diff section: {notes}"
-    );
-
-    // Console replay line references the change id.
-    app.ui.navigation.screen = Screen::Console;
-    let console = render_text(&app, 100, 28);
-    println!("--- console ---\n{console}\n--- end ---");
-    assert!(
-        !console.contains("diff section"),
-        "console must not say diff section: {console}"
-    );
-}
-
-// The flow must not stall in the diff pane. Pressing a repeatedly must approve
-// every change in turn (auto-advancing focus to the next pending change) and
-// trip the all-approved transition to verify + review pane.
-#[test]
-fn test_repeated_approve_advances() {
-    let mut app = working();
-    app.run_command(SlashCommand::Spec);
-    app.approve_in_pane(); // design -> implement (Focus, Diff pane)
-    // Three presses of a with NO manual navigation must clear all changes.
-    for _ in 0..3 {
-        keys::handle_working(&mut app, key(KeyCode::Char('a')));
-    }
-    assert_eq!(
-        app.workflow.stage,
-        Stage::Verify,
-        "all changes approved -> verify"
-    );
-    assert_eq!(
-        app.ui.navigation.pane,
-        Pane::Review,
-        "auto-advance should land on review"
-    );
-    let out = render_text(&app, 100, 28);
-    println!("--- 3x a -> verify/review ---\n{out}\n--- end ---");
-    assert!(
-        out.contains("review findings"),
-        "review pane should be visible"
-    );
-    // Every change is approved.
-    assert!(
-        app.workflow
-            .diff
-            .sections
-            .iter()
-            .all(|h| h.approved == Verdict::Approved),
-        "all changes should be approved"
     );
 }
 
@@ -380,40 +284,6 @@ fn test_scroll_overlay_tag() {
         last.contains("line") && last.contains("Esc back"),
         "scroll overlay must still show line position + tail hint: [{last}]"
     );
-}
-
-// At narrow widths (< 100 cols) the diff layout must stack rationale above
-// patch (vertical) so the patch text stays readable, instead of side-by-side
-// columns that crush each side to ~38 cols.
-#[test]
-fn test_diff_stacks_below_100() {
-    let mut app = working();
-    app.run_command(SlashCommand::Implement);
-    // At 80 cols the patch must still be readable: the patch border title and
-    // a patch line both render without being crushed into one column.
-    let narrow = render_text(&app, 80, 24);
-    println!("--- diff at 80 cols (stacked) ---\n{narrow}\n--- end ---");
-    assert!(
-        narrow.contains("patch (what)"),
-        "patch column title must be present at 80 cols"
-    );
-    assert!(
-        narrow.contains("rationale (evidence)"),
-        "rationale column title must be present at 80 cols"
-    );
-    // The patch content (a diff section header) must appear on its own line,
-    // i.e. the patch area is wide enough to show real text.
-    assert!(
-        narrow.contains("@@"),
-        "patch text must be readable at 80 cols (got crushed?):\n{narrow}"
-    );
-
-    // At 120 cols the side-by-side layout is kept (both titles on the same
-    // screen, patch still readable).
-    let wide = render_text(&app, 120, 24);
-    println!("--- diff at 120 cols (side-by-side) ---\n{wide}\n--- end ---");
-    assert!(wide.contains("patch (what)"));
-    assert!(wide.contains("@@"));
 }
 
 /// A tight list followed by a paragraph: the last item must flush on its own

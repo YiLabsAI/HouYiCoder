@@ -32,7 +32,7 @@ use houyicoder_protocol::frontend::tools::ToolEntry;
 
 use crate::agent_message::fleet::{FLEET_GRACE, FleetEntry};
 use crate::composition::WorktreeEntry;
-use crate::evidence::MemoryEntry;
+use crate::records::MemoryEntry;
 use crate::session::capabilities::model::ModelCapability;
 
 /// The session's permission state as the server reports it: the current mode,

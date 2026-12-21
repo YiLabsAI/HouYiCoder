@@ -8,8 +8,8 @@
 use houyicoder_protocol::frontend::memory::MemoryToggleWhich;
 
 use crate::agent_message::ClientCommand;
-use crate::evidence::MemoryEntry;
 use crate::memory_state::toggle_label;
+use crate::records::MemoryEntry;
 use crate::session::EnqueueError;
 use crate::state::{App, Pane};
 

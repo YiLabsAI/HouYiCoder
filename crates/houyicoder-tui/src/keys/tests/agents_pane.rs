@@ -401,17 +401,6 @@ fn test_pane_keeps_screen() {
         render_text(&app, 80, 24).contains("SCROLL"),
         "with no pane open page-up enters the scroll viewport"
     );
-    // Focus is a second dispatch entry for the same key: it draws the pane
-    // full screen and routes through its own table, so the pane must keep
-    // that viewport too.
-    app.ui.navigation.pane = Pane::Agents;
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    handle_working(&mut app, key(KeyCode::PageUp));
-    assert_eq!(
-        app.ui.navigation.viewport,
-        ViewportMode::Focus,
-        "page-up in the focus viewport leaves the pane's own screen standing"
-    );
 }
 
 /// A live app with the /agents pane open and one running child on its first

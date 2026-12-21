@@ -96,12 +96,8 @@ fn test_chord_repeat_ignored() {
 fn test_letter_repeat_outside_composer() {
     let mut filter = KeyFilter::default();
     let mut app = app();
-    app.ui.navigation.viewport = ViewportMode::Focus;
-    let now = Instant::now();
-    assert!(!filter.admit(&app, &key(KeyCode::Char('h'), KeyEventKind::Repeat), now));
-
-    app.ui.navigation.viewport = ViewportMode::Working;
     app.ui.navigation.pane = Pane::Permission;
+    let now = Instant::now();
     assert!(!filter.admit(&app, &key(KeyCode::Char('h'), KeyEventKind::Repeat), now));
 }
 
@@ -167,12 +163,6 @@ fn test_repeat_types_in_fields() {
     );
 
     app.ui.permission_pane.input = PermissionInput::None;
-    app.ui.navigation.pane = Pane::Artifact;
-    app.workflow.artifact.enter_replace();
-    assert!(
-        filter.admit(&app, &key(KeyCode::Char('h'), KeyEventKind::Repeat), now),
-        "the artifact editor types"
-    );
 
     // The memory pane keeps its text filter in the input box; letters edit
     // that filter while the box holds text and fall back to pane shortcuts

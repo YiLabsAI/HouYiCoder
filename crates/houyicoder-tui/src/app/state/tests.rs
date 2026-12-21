@@ -13,13 +13,6 @@ fn test_palette_nav_no_panic() {
 }
 
 #[test]
-fn test_console_focus_nav() {
-    let mut app = test_app();
-    app.console_focus_up();
-    app.console_focus_down();
-}
-
-#[test]
 fn test_app_debug_format() {
     let app = test_app();
     drop(format!("{app:?}"));
@@ -32,17 +25,4 @@ fn test_has_connection_reports_presence() {
     let (_tx, rx) = channel::<SessionMessage>();
     app.sessions.current.connection = Some(SessionConnection::from_receiver(rx));
     assert!(app.has_connection());
-}
-
-#[test]
-fn test_stage_label_nonempty() {
-    for s in [
-        Stage::Idle,
-        Stage::Design,
-        Stage::Implementing,
-        Stage::Verify,
-        Stage::Done,
-    ] {
-        assert!(!s.label().is_empty());
-    }
 }
