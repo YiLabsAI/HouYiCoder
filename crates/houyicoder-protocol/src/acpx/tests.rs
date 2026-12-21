@@ -343,6 +343,17 @@ fn test_llm_event_maps_variant() {
     }
 }
 
+#[test]
+fn test_map_malformed_none() {
+    let ev = LlmEvent::MalformedToolCall {
+        id: "c".into(),
+        name: "bash".into(),
+        raw_arguments: "{bad".into(),
+        error: "bad json".into(),
+    };
+    assert!(map_llm_event(&ev).is_none());
+}
+
 /// The typed steering verb and the dispatch constant name the same wire
 /// method, so a client that sends one spelling is understood.
 #[test]

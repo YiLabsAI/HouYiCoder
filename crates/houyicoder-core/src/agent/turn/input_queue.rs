@@ -469,6 +469,11 @@ impl Runner {
             .lock()
             .expect("user_turn lock")
             .peek_wrap_up_notice();
+        let meta_notice = self
+            .user_turn
+            .lock()
+            .expect("user_turn lock")
+            .peek_meta_notice();
         let pending_notifications: Vec<QueuedNotification> = if has_pending_user {
             Vec::new()
         } else {
@@ -511,6 +516,15 @@ impl Runner {
             let mut turn = self.user_turn.lock().expect("user_turn lock");
             turn.take_wrap_up_notice();
             turn.record_wrap_up_event(id);
+        }
+        if let Some(text) = meta_notice {
+            self.store
+                .append(new_event(session, SessionEvent::MetaUser { text }))
+                .await?;
+            self.user_turn
+                .lock()
+                .expect("user_turn lock")
+                .clear_meta_notice();
         }
         if had_pending {
             self.memory.recall(session, None).await?;

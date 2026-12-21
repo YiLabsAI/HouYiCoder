@@ -38,8 +38,8 @@ pub(crate) use status::{obs_wire, redundancy};
 pub(crate) use tools::{diff, registry as tool};
 pub(crate) use turn::incomplete_tasks::ChecklistReminder;
 pub(crate) use turn::{
-    call, direct_shell, fallback, incomplete_tasks, input_queue, outcome_counts, resolve, result,
-    step, thinking, truncation, user_turn, verify,
+    direct_shell, fallback, incomplete_tasks, input_queue, outcome_counts, resolve, result, step,
+    thinking, truncation, user_turn, verify,
 };
 pub use worktree::{controller as worktree_controller, git_safety, session as worktree_session};
 
@@ -91,7 +91,6 @@ use status::SharedUsage;
 use append::PromptRecorder;
 use append::cache_break::CacheBreakBaseline;
 use append::new_event;
-use call::accumulate_usage;
 use fallback::FallbackToolOutcome;
 use multi_agent::bus_types::BusMessage;
 use user_turn::UserTurn;
@@ -555,15 +554,11 @@ impl Runner {
                     let called = self
                         .model_call_stream(session, turn, limit, token, &turn_token)
                         .await?;
-                    if let Some(billed) = &called.usage {
-                        accumulate_usage(&mut usage, billed);
-                        if let Ok(mut acc) = self.usage.lock() {
-                            acc.record(billed);
-                        }
-                    }
+                    self.record_call_usage(called.usage.as_ref(), &mut usage);
                     if let Some(ended) = self.silent_outcome(called.silent, turn, &usage) {
                         return Ok(ended);
                     }
+                    let malformed_notice = called.malformed_notice;
                     let response = match called.response {
                         Some(r) => r,
                         None if token.is_cancelled() => {
@@ -585,6 +580,11 @@ impl Runner {
                     let resolved = self.resolve_turn(session, &response, &turn_token).await;
                     self.set_turn_cancel(None);
                     next_step = resolved?;
+                    if let Some(notice) = malformed_notice {
+                        next_step = self
+                            .deliver_malformed_notice(session, notice, next_step)
+                            .await?;
+                    }
                     if matches!(next_step, NextStep::RunAgain) {
                         if token.is_cancelled() {
                             return self.interrupted_at_boundary(session, turn, usage).await;

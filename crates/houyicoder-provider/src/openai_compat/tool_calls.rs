@@ -66,30 +66,34 @@ pub(crate) fn accumulate_tool_call(
     Ok(idx)
 }
 
-/// Reassemble accumulated tool-call fragments into LlmEvent::ToolCall events
-/// for the loop to dispatch. Entries with no name are dropped, a fragment that
-/// never received its first chunk. Arguments that fail to parse as JSON fall
-/// back to {} so the loop never panics on malformed tool input. Id uniqueness
-/// is delegated to unique_id_gen, whose doc states the invariant and the
-/// consumers that depend on it.
+/// Reassemble accumulated tool-call fragments into LlmEvent events for the
+/// loop to dispatch. Entries with no name are dropped, a fragment that never
+/// received its first chunk. Arguments that fail to parse as JSON become a
+/// MalformedToolCall carrying the raw text and parser error, never a forged
+/// empty object, so a tool without required arguments cannot run silently.
+/// Id uniqueness is delegated to unique_id_gen, whose doc states the
+/// invariant and the consumers that depend on it.
 pub(crate) fn finalize_tool_calls(acc: Vec<ToolCallAccum>) -> Vec<LlmEvent> {
     let mut unique_id = unique_id_gen();
     acc.into_iter()
         .filter(|tc| !tc.name.is_empty())
         .map(|tc| {
-            let input = serde_json::from_str(&tc.args).unwrap_or_else(|_| {
-                // A reply cut while the arguments were streaming ends here.
-                // The empty object is honest about what arrived, the tool
-                // refuses the call on its required arguments and the model
-                // corrects itself, so the failure is visible downstream.
-                tracing::debug!(tool = %tc.name, call_id = %tc.id, "tool arguments did not parse");
-                serde_json::json!({})
-            });
             let id = unique_id(&tc.id);
-            LlmEvent::ToolCall {
-                id,
-                name: tc.name,
-                input,
+            match serde_json::from_str(&tc.args) {
+                Ok(input) => LlmEvent::ToolCall {
+                    id,
+                    name: tc.name,
+                    input,
+                },
+                Err(error) => {
+                    tracing::debug!(tool = %tc.name, call_id = %id, %error, "tool arguments did not parse");
+                    LlmEvent::MalformedToolCall {
+                        id,
+                        name: tc.name,
+                        raw_arguments: tc.args,
+                        error: error.to_string(),
+                    }
+                }
             }
         })
         .collect()

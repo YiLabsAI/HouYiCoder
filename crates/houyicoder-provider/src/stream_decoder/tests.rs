@@ -337,7 +337,7 @@ fn test_abnormal_close_ends_input() {
         .iter()
         .map(|e| match e {
             LlmEvent::ToolInputEnd { .. } => "end",
-            LlmEvent::ToolCall { .. } => "call",
+            LlmEvent::MalformedToolCall { .. } => "malformed",
             LlmEvent::StepFinish { .. } => "step",
             LlmEvent::Finish { .. } => "finish",
             _ => "other",
@@ -345,8 +345,15 @@ fn test_abnormal_close_ends_input() {
         .collect();
     assert_eq!(
         kinds,
-        vec!["end", "call", "step", "finish"],
-        "the cut call's arguments end before it is dispatched: {events:?}"
+        vec!["end", "malformed", "step", "finish"],
+        "the cut call's arguments end before malformed signal: {events:?}"
+    );
+    assert!(
+        matches!(
+            events.last(),
+            Some(LlmEvent::Finish { reason, .. }) if reason == "length"
+        ),
+        "a cut tool stream without finish reason is length: {events:?}"
     );
 }
 

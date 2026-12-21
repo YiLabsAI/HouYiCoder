@@ -10,6 +10,15 @@ use std::collections::HashSet;
 use houyicoder_protocol::llm::{CompletionResponse, OutputItem, Usage};
 use houyicoder_protocol::tool::unique_model_call_id;
 
+/// A malformed tool call kept so a normal finish can report the parse failure
+/// back to the model without writing an illegal tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MalformedCall {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) error: String,
+}
+
 /// The whole reply a turn opened by background endings gives when it has
 /// nothing the user needs to hear. The runtime recognizes it only on the first
 /// call of such a turn; anywhere else it is ordinary text.
@@ -44,6 +53,9 @@ pub(crate) struct StreamFold {
     pub(crate) assistant_text: String,
     pub(crate) reasoning: Vec<String>,
     pub(crate) tool_calls: Vec<OutputItem>,
+    /// Malformed tool calls the provider stream reported. They are never
+    /// executable output, kept only to report the parse failure to the model.
+    pub(crate) malformed_calls: Vec<MalformedCall>,
     pub(crate) usage: Usage,
     /// The provider's finish_reason for the stream (stop / length / ...).
     pub(crate) finish_reason: Option<String>,

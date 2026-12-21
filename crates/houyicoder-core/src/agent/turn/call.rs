@@ -21,7 +21,7 @@ use crate::agent::append::timing::{
 use crate::agent::apply_effort_settings;
 use crate::agent::compaction::pre_flight_threshold;
 use crate::agent::resolve_applied_effort;
-use fold::{classify_stream_truncation, note_exhausted_truncation};
+use fold::{classify_stream_truncation, malformed_tool_notice, note_exhausted_truncation};
 use std::time::Duration;
 use std::time::Instant;
 use stream_fold::StreamFold;
@@ -81,6 +81,9 @@ pub(crate) struct TurnCall {
     pub usage: Option<Usage>,
     /// Whether a turn background endings opened ended this call silently.
     pub silent: bool,
+    /// Model-facing notice for malformed tool arguments, delivered after the
+    /// response's valid tools settle so history pairing stays legal.
+    pub malformed_notice: Option<String>,
 }
 
 impl TurnCall {
@@ -90,6 +93,7 @@ impl TurnCall {
             response: None,
             usage: None,
             silent: false,
+            malformed_notice: None,
         }
     }
 
@@ -558,6 +562,9 @@ impl Runner {
             fill_omitted_usage(&mut state.usage, estimated_input_tokens);
             let (raw_finish_reason, self_count_output_tokens, truncation_signal) =
                 classify_stream_truncation(&mut state, inference.max_output_tokens);
+            if state.finish_reason.as_deref() == Some("length") {
+                state.malformed_calls.clear();
+            }
             // Withhold the visible truncation notice until recovery is
             // exhausted; the next request continues from the saved partial.
             if state.finish_reason.as_deref() == Some("length")
@@ -655,6 +662,7 @@ impl Runner {
             // distinguishes the two cases — no separate emission needed.
             let normalized_reason = state.finish_reason.clone();
             let server_output_tokens = state.usage.output_tokens;
+            let malformed_notice = malformed_tool_notice(&state.malformed_calls);
             let (response, silent) = self.commit_final(state, session, sink, model).await?;
             self.store
                 .append(new_event(
@@ -716,7 +724,22 @@ impl Runner {
             call.account(&response.usage);
             call.response = Some(response);
             call.silent = silent;
+            call.malformed_notice = malformed_notice;
             return Ok(call);
+        }
+    }
+}
+
+impl Runner {
+    /// Fold one model call's billed usage into the run total and the shared
+    /// session accumulator. No recorded usage leaves both unchanged.
+    pub(crate) fn record_call_usage(&self, billed: Option<&Usage>, turn_usage: &mut Usage) {
+        let Some(billed) = billed else {
+            return;
+        };
+        accumulate_usage(turn_usage, billed);
+        if let Ok(mut acc) = self.usage.lock() {
+            acc.record(billed);
         }
     }
 }

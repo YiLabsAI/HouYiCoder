@@ -77,6 +77,9 @@ pub(crate) mod length;
 #[cfg(test)]
 mod memory_gates;
 
+#[cfg(test)]
+mod malformed;
+
 pub(crate) fn runner_with(provider: Arc<dyn ModelProvider>, tools: ToolRegistry) -> Runner {
     Runner::new(
         Arc::new(SessionStore::new(Box::new(InMemoryBackend::new()))),

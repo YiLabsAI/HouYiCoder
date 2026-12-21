@@ -51,6 +51,9 @@ pub(crate) struct UserTurn {
     /// a turn background endings opened, withdrawn once the turn takes in a
     /// message someone wrote, and consumed by the first call either way.
     silent_window: bool,
+    /// Model-facing correction notice deferred past a paused approval, written
+    /// at the next turn boundary once valid tool results have landed.
+    meta_notice: Option<String>,
 }
 
 impl UserTurn {
@@ -96,6 +99,7 @@ impl UserTurn {
         self.wrap_up_notice = None;
         self.wrap_up_event_id = None;
         self.silent_window = false;
+        self.meta_notice = None;
         self.repeat_sig = None;
         self.repeat_run = 0;
     }
@@ -162,6 +166,28 @@ impl UserTurn {
     /// Record the durable event id of the written MetaUser wrap-up directive.
     pub(crate) fn record_wrap_up_event(&mut self, id: EventId) {
         self.wrap_up_event_id = Some(id);
+    }
+
+    /// Queue a MetaUser correction notice for the next turn boundary. A
+    /// second notice joins the first so neither correction is dropped.
+    pub(crate) fn queue_meta_notice(&mut self, text: String) {
+        match &mut self.meta_notice {
+            Some(existing) => {
+                existing.push(' ');
+                existing.push_str(&text);
+            }
+            slot => *slot = Some(text),
+        }
+    }
+
+    /// Read the pending MetaUser correction notice without clearing it.
+    pub(crate) fn peek_meta_notice(&self) -> Option<String> {
+        self.meta_notice.clone()
+    }
+
+    /// Clear the pending MetaUser correction notice after a durable append.
+    pub(crate) fn clear_meta_notice(&mut self) {
+        self.meta_notice = None;
     }
 
     /// The durable event id of the MetaUser wrap-up directive, if written.

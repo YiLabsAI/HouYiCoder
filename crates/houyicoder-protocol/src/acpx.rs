@@ -275,6 +275,7 @@ pub fn map_llm_event(event: &LlmEvent) -> Option<AcpxNotification> {
         LlmEvent::ToolInputDelta { .. } => AcpxMethod::LlmToolInputDelta,
         LlmEvent::ToolInputEnd { .. } => AcpxMethod::LlmToolInputEnd,
         LlmEvent::ToolCall { .. } => AcpxMethod::LlmToolCall,
+        LlmEvent::MalformedToolCall { .. } => return None,
         LlmEvent::ToolResult { .. } => AcpxMethod::LlmToolResult,
         LlmEvent::ToolError { .. } => AcpxMethod::LlmToolError,
         LlmEvent::Finish { .. } => AcpxMethod::LlmFinish,

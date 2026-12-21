@@ -35,7 +35,6 @@ use houyicoder_api::provider::{ModelProvider, echoes_reasoning};
 use houyicoder_async::PFut;
 use houyicoder_platform::host::net::ProxyConfigCache;
 use houyicoder_protocol::cache_policy::{BreakpointKind, PromptCacheFormat};
-use houyicoder_protocol::llm::Usage;
 use houyicoder_protocol::llm::{
     CompletionRequest, CompletionResponse, EffortLevel, InputItem, LlmEvent, ModelCapabilities,
     OutputItem, ProviderError, SpeedMode,
@@ -49,11 +48,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
+mod close;
 mod proxy;
 mod served_window_cache;
 mod sse;
 mod tool_calls;
 
+pub(crate) use close::{AbnormalClose, abnormal_close_events};
 use proxy::HttpTransport;
 use served_window_cache::ServedWindowCache;
 use sse::{LineBuffer, feed_sse_line};
@@ -324,55 +325,6 @@ impl ModelProvider for OpenAiCompatibleProvider {
             ..self.capabilities()
         }
     }
-}
-
-/// Decide the finish reason for a stream that ended without an explicit
-/// finish_reason from the provider — an abnormal close. When text was in
-/// flight, treat it as a mid-text cut (length) so the engine's length
-/// recovery re-calls for the tail instead of silently accepting a truncated
-/// reply; otherwise the close was clean (stop). A well-behaved gateway always
-/// sends finish_reason on the final chunk, so reaching here with text in
-/// flight means the close was not normal.
-fn abnormal_close_reason(text_started: bool) -> &'static str {
-    if text_started { "length" } else { "stop" }
-}
-
-/// Build the closing events for an abnormal stream end (the byte stream ended
-/// without an explicit finish_reason from the provider). Closes any open
-/// reasoning or text block, finalizes accumulated tool calls, and emits
-/// StepFinish plus Finish whose reason is length when text was in flight
-/// (a mid-text cut) or stop when no text was generated (a clean tool-call-only
-/// or empty close). Pure so the close-gracefully path is unit-testable
-/// without a mock SSE server (the stream body is HTTP-bound).
-pub(crate) fn abnormal_close_events(
-    reasoning_started: bool,
-    text_started: bool,
-    tool_calls: Vec<ToolCallAccum>,
-    final_usage: Option<Usage>,
-) -> Vec<LlmEvent> {
-    let mut events = Vec::new();
-    if reasoning_started {
-        events.push(LlmEvent::ReasoningEnd {
-            id: "reason-0".into(),
-        });
-    }
-    if text_started {
-        events.push(LlmEvent::TextEnd {
-            id: "text-0".into(),
-        });
-    }
-    events.extend(finalize_tool_calls(tool_calls));
-    let reason = abnormal_close_reason(text_started);
-    events.push(LlmEvent::StepFinish {
-        index: 0,
-        reason: reason.into(),
-        usage: final_usage.clone(),
-    });
-    events.push(LlmEvent::Finish {
-        reason: reason.into(),
-        usage: final_usage,
-    });
-    events
 }
 
 /// Make tool-call ids non-empty and unique within one response. Approval,
@@ -699,9 +651,9 @@ fn lower_prompt_cache_key(req: &CompletionRequest) -> Option<String> {
 }
 
 /// Parse a non-streaming chat/completions response into CompletionResponse.
-/// Tool-call arguments is a JSON string from the provider; parse it to a
-/// Value, falling back to {} on parse failure (the model emitted malformed
-/// JSON — the tool layer will surface the error rather than crashing the loop).
+/// Tool-call arguments arrive as a JSON string from the provider. Malformed
+/// JSON fails with StreamProtocol instead of forging an empty object, so a
+/// tool without required arguments cannot run from corrupt provider output.
 fn parse_response(json: &Value, model: &str) -> Result<CompletionResponse, ProviderError> {
     let choice = json
         .get("choices")
@@ -733,10 +685,12 @@ fn parse_response(json: &Value, model: &str) -> Result<CompletionResponse, Provi
                 .get("arguments")
                 .and_then(|v| v.as_str())
                 .unwrap_or("{}");
-            let input: Value = serde_json::from_str(args_str).unwrap_or_else(|_| {
-                tracing::debug!(tool = %name, call_id = %id, "tool arguments did not parse");
-                json!({})
-            });
+            let input: Value = serde_json::from_str(args_str).map_err(|error| {
+                tracing::debug!(tool = %name, call_id = %id, %error, "tool arguments did not parse");
+                ProviderError::StreamProtocol(format!(
+                    "tool {name} arguments are not valid JSON, {error}"
+                ))
+            })?;
             output.push(OutputItem::ToolCall { id, name, input });
         }
     }

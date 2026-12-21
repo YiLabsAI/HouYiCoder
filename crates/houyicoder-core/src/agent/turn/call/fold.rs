@@ -8,7 +8,7 @@ use houyicoder_api::agent_event::{EventHandler, ResponseStreamEvent};
 use houyicoder_context::{SessionEvent, SessionId, TruncationSignal};
 use houyicoder_protocol::llm::{CompletionResponse, LlmEvent, OutputItem, ProviderError};
 
-use super::stream_fold::{HeldDelta, StreamFold};
+use super::stream_fold::{HeldDelta, MalformedCall, StreamFold};
 use crate::agent::Tokenizer;
 use crate::agent::truncation::{classify_truncation_signal, is_length_reason};
 use crate::agent::{RunError, Runner, new_event};
@@ -74,6 +74,7 @@ impl Runner {
     /// record a call the model did not finish making: the continuation restates
     /// the whole call, so the kept fragment would shadow the real one.
     pub(super) fn drop_cut_tool_calls(&self, state: &mut StreamFold) {
+        state.malformed_calls.clear();
         let total = state.tool_calls.len();
         state.tool_calls.retain(|item| match item {
             OutputItem::ToolCall {
@@ -121,6 +122,23 @@ impl Runner {
             .await?;
         Ok(())
     }
+}
+
+/// Build the MetaUser notice for a normal turn that emitted malformed tool
+/// arguments. Each entry names the tool and the parser error so the model can
+/// resend valid JSON on the next call.
+pub(super) fn malformed_tool_notice(calls: &[MalformedCall]) -> Option<String> {
+    if calls.is_empty() {
+        return None;
+    }
+    let details = calls
+        .iter()
+        .map(|call| format!("{} ({})", call.name, call.error))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "Tool call arguments were not valid JSON for {details}. The malformed calls were discarded and no tool ran. Resend each tool call with valid JSON arguments."
+    ))
 }
 
 /// The continuation hint for a length cut, the ordinary mid-thought resume,
@@ -183,6 +201,14 @@ impl Runner {
                 state
                     .tool_calls
                     .push(OutputItem::ToolCall { id, name, input });
+            }
+            LlmEvent::MalformedToolCall {
+                id, name, error, ..
+            } => {
+                self.release_held(state, session, response_handler).await?;
+                state
+                    .malformed_calls
+                    .push(MalformedCall { id, name, error });
             }
             LlmEvent::Finish { reason, usage: u } => {
                 if let Some(u) = u {

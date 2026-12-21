@@ -320,6 +320,14 @@ pub enum LlmEvent {
         name: String,
         input: serde_json::Value,
     },
+    /// A streamed tool call whose argument text was not valid JSON. The call
+    /// is not an executable tool call and never enters model history.
+    MalformedToolCall {
+        id: String,
+        name: String,
+        raw_arguments: String,
+        error: String,
+    },
     ToolResult {
         id: String,
         name: String,
@@ -554,7 +562,7 @@ impl CompletionResponse {
     /// when the provider omitted finish_reason.
     ///
     /// This serves the non-streaming callers (a recap, a rerank), where an
-    /// explicit stop is trusted even at the cap: the provider said it
+    /// explicit stop is trusted even at the cap, the provider said it
     /// finished. The streaming drive loop reads its own near-cap signal
     /// separately and may flag a stop reason at the cap as truncation, so the
     /// two are not meant to agree and should not be merged.

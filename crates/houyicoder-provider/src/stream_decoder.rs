@@ -4,7 +4,7 @@ use houyicoder_protocol::llm::{LlmEvent, ProviderError, Usage};
 use serde_json::Value;
 
 use crate::openai_compat::{
-    ToolCallAccum, abnormal_close_events, accumulate_tool_call, finalize_tool_calls,
+    AbnormalClose, ToolCallAccum, abnormal_close_events, accumulate_tool_call, finalize_tool_calls,
 };
 use crate::usage::parse_usage;
 use std::collections::HashSet;
@@ -235,10 +235,14 @@ impl StreamDecoder {
             ],
             None => {
                 let mut events = Vec::new();
+                let open_tool_inputs = !self.tool_inputs_open.is_empty();
                 self.close_tool_input(&mut events);
                 events.extend(abnormal_close_events(
-                    self.reasoning_started,
-                    self.text_started,
+                    AbnormalClose {
+                        reasoning_started: self.reasoning_started,
+                        text_started: self.text_started,
+                        open_tool_inputs,
+                    },
                     self.tool_calls,
                     self.final_usage,
                 ));

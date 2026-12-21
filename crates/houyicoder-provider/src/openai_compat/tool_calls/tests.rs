@@ -65,9 +65,7 @@ fn test_finalize_orders_calls() {
 }
 
 #[test]
-fn test_finalize_malformed_args_fallback() {
-    // Incomplete arguments (stream cut mid-fragment) must not panic; they
-    // fall back to an empty object so the loop gets a ToolCall, not a crash.
+fn test_finalize_malformed_signal() {
     let mut acc: Vec<ToolCallAccum> = Vec::new();
     accumulate_tool_call(
         &mut acc,
@@ -77,12 +75,18 @@ fn test_finalize_malformed_args_fallback() {
     let events = finalize_tool_calls(acc);
     assert_eq!(events.len(), 1);
     match &events[0] {
-        LlmEvent::ToolCall { name, input, .. } => {
+        LlmEvent::MalformedToolCall {
+            id,
+            name,
+            raw_arguments,
+            error,
+        } => {
+            assert_eq!(id, "x");
             assert_eq!(name, "bash");
-            assert!(input.is_object());
-            assert!(input.as_object().unwrap().is_empty());
+            assert_eq!(raw_arguments, "{\"comm");
+            assert!(!error.is_empty());
         }
-        _ => panic!("expected ToolCall"),
+        _ => panic!("expected MalformedToolCall"),
     }
 }
 

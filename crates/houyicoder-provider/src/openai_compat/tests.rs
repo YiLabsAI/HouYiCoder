@@ -789,7 +789,7 @@ fn test_parse_text_and_calls() {
 }
 
 #[test]
-fn test_parse_response_malformed_args() {
+fn test_parse_response_malformed_error() {
     let json = json!({
         "choices": [{
             "message": {
@@ -803,11 +803,8 @@ fn test_parse_response_malformed_args() {
             }
         }],
     });
-    let resp = parse_response(&json, "m").unwrap();
-    match &resp.output[0] {
-        OutputItem::ToolCall { input, .. } => assert_eq!(input, &json!({})),
-        _ => panic!("expected tool call with fallback object"),
-    }
+    let err = parse_response(&json, "m").unwrap_err();
+    assert!(matches!(err, ProviderError::StreamProtocol(_)));
 }
 
 #[test]
@@ -1102,7 +1099,15 @@ fn test_parse_usage_cache_creation() {
 /// clean. Guards against a regression that reverts length back to stop.
 #[test]
 fn test_close_events_length_text() {
-    let events = abnormal_close_events(false, true, Vec::new(), None);
+    let events = abnormal_close_events(
+        AbnormalClose {
+            reasoning_started: false,
+            text_started: true,
+            open_tool_inputs: false,
+        },
+        Vec::new(),
+        None,
+    );
     assert!(
         events
             .iter()
@@ -1123,7 +1128,15 @@ fn test_close_events_length_text() {
 
 #[test]
 fn test_close_stop_no_text() {
-    let events = abnormal_close_events(false, false, Vec::new(), None);
+    let events = abnormal_close_events(
+        AbnormalClose {
+            reasoning_started: false,
+            text_started: false,
+            open_tool_inputs: false,
+        },
+        Vec::new(),
+        None,
+    );
     assert!(
         events
             .iter()
@@ -1138,7 +1151,15 @@ fn test_close_stop_no_text() {
 
 #[test]
 fn test_close_events_close_reasoning() {
-    let events = abnormal_close_events(true, true, Vec::new(), None);
+    let events = abnormal_close_events(
+        AbnormalClose {
+            reasoning_started: true,
+            text_started: true,
+            open_tool_inputs: false,
+        },
+        Vec::new(),
+        None,
+    );
     assert!(
         events
             .iter()
