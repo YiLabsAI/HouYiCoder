@@ -74,34 +74,49 @@ pub(crate) fn render_context(snap: &StatusSnapshot) -> String {
     ));
     s.push_str(&format!("  cache_write  {}\n", u.cache_write_input_tokens));
     s.push_str(&format!("  total        {}\n", u.total_tokens));
-    s.push_str(&format!(
-        "tools         {} calls  ({})",
-        snap.tool_calls,
-        tool_outcome_breakdown(snap)
-    ));
+    let breakdown = tool_outcome_breakdown(snap);
+    if breakdown.is_empty() {
+        s.push_str(&format!("tools         {} calls", snap.tool_calls));
+    } else {
+        s.push_str(&format!(
+            "tools         {} calls  ({breakdown})",
+            snap.tool_calls
+        ));
+    }
     s
 }
 
 /// How the session's tool calls ended, shared by the status text view and
-/// the Usage tab so both state the same figures. A call whose result never
-/// arrived is named rather than left to be read as a success: the counts do
-/// not add up to the calls, and the row says why. A refused call is named
-/// too, and subtracted from that remainder: it was answered, so counting it
-/// as no result would report the decision as a lost result.
+/// the Usage tab so both state the same figures. An all-success count needs no
+/// breakdown, so this returns an empty string and the caller states the plain
+/// total. A call whose result never arrived is named rather than left to be
+/// read as a success: the counts do not add up to the calls, and the row says
+/// why. A refused call is named too, and subtracted from that remainder: it
+/// was answered, so counting it as no result would report the decision as a
+/// lost result.
 pub(crate) fn tool_outcome_breakdown(snap: &StatusSnapshot) -> String {
+    if snap.tool_calls > 0 && snap.tool_success == snap.tool_calls {
+        return String::new();
+    }
     let unresolved = snap
         .tool_calls
         .saturating_sub(snap.tool_success)
         .saturating_sub(snap.tool_errors)
         .saturating_sub(snap.tool_refused);
-    let mut row = format!("{} ok · {} failed", snap.tool_success, snap.tool_errors);
+    let mut parts = Vec::new();
+    if snap.tool_success > 0 {
+        parts.push(format!("{} ok", snap.tool_success));
+    }
+    if snap.tool_errors > 0 {
+        parts.push(format!("{} failed", snap.tool_errors));
+    }
     if snap.tool_refused > 0 {
-        row.push_str(&format!(" · {} refused", snap.tool_refused));
+        parts.push(format!("{} refused", snap.tool_refused));
     }
     if unresolved > 0 {
-        row.push_str(&format!(" · {unresolved} no result"));
+        parts.push(format!("{unresolved} no result"));
     }
-    row
+    parts.join(" · ")
 }
 
 /// Render one memory's full body (the /memory <key> show reply): the

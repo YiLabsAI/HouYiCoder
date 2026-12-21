@@ -372,31 +372,60 @@ fn test_header_fail_count_color() {
             0,
             Rect::new(0, 0, 160, 10),
         );
-        let (i, _) = cell_of(&header[0], |c| c.contains("fail"));
-        header[0].spans[i].style.fg
+        header[0]
+            .spans
+            .iter()
+            .find(|span| span.content.contains("fail"))
+            .map(|span| span.style.fg)
     };
     assert_eq!(
         failures_cell(0),
-        Some(Color::DarkGray),
-        "a session with no failures does not raise an alarm"
+        None,
+        "a session with no failures hides the zero count"
     );
     assert_eq!(
         failures_cell(2),
-        Some(Color::Red),
+        Some(Some(Color::Red)),
         "a failure count above zero keeps its red"
     );
+}
+
+/// A live session with no calls, failures, or elapsed time keeps the turn
+/// count and hides the three zero segments.
+#[test]
+fn test_header_hides_zero_counts() {
+    let view = TrajectoryView {
+        total_turns: 2,
+        ..view(vec![TrajectoryRow::Turn(turn(1, "one"))])
+    };
+    let (header, _, _, _) = list::draw_turn_list(
+        &TrajectoryPaneState::default(),
+        &view,
+        0,
+        Rect::new(0, 0, 160, 10),
+    );
+    let head = lines_text(&header);
+    assert!(head.contains("2 turns"), "turn count stays: {head}");
+    assert!(!head.contains("call"), "zero calls hidden: {head}");
+    assert!(!head.contains("fail"), "zero failures hidden: {head}");
+    assert!(!head.contains("total"), "zero duration hidden: {head}");
 }
 
 /// A session that has run no turns yet says so in the body: an empty area
 /// under the header would read as a list that failed to load.
 #[test]
 fn test_empty_session_states_none() {
-    let (_, body, _, _) = list::draw_turn_list(
+    let (header, body, _, _) = list::draw_turn_list(
         &TrajectoryPaneState::default(),
         &view(vec![]),
         0,
         Rect::new(0, 0, 160, 10),
     );
+    let head = lines_text(&header);
+    assert!(head.contains('m'), "the model line stays: {head}");
+    for label in ["0 turns", "0 calls", "0 fails", "total"] {
+        assert!(!head.contains(label), "empty header hides {label}: {head}");
+    }
     assert!(
         lines_text(&body).contains("no turns recorded yet"),
         "an empty list states that it is empty: {}",

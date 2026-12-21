@@ -71,11 +71,24 @@ fn test_context_zero_stub() {
         ..Default::default()
     });
     assert!(s.contains("0 calls"), "{s}");
-    assert!(s.contains("0 ok"), "{s}");
-    assert!(s.contains("0 failed"), "{s}");
+    assert!(!s.contains("0 ok") && !s.contains("0 failed"), "{s}");
+    assert!(!s.contains("()"), "no empty breakdown: {s}");
     // Nothing has been assembled yet, so the window line says so rather than
     // reporting an empty context as a measured zero.
     assert!(s.contains("not measured"), "{s}");
+}
+
+#[test]
+fn test_context_all_success_plain() {
+    let s = render_context(&StatusSnapshot {
+        model: "test".into(),
+        cumulative_usage: Usage::default(),
+        tool_calls: 12,
+        tool_success: 12,
+        ..Default::default()
+    });
+    assert!(s.contains("tools         12 calls"), "{s}");
+    assert!(!s.contains("12 calls  ("), "no empty breakdown: {s}");
 }
 
 #[test]

@@ -159,13 +159,13 @@ fn test_status_bar_renders_gauge() {
     );
 }
 
-/// The Usage sub-tab body renders the token breakdown labels (input / cache
-/// cached input / cache creation / tool calls). Tab cycles Status → Config → Usage; the
-/// prior status test only pinned tab titles, so the Usage body content was
-/// PTY-unverified.
+/// The Usage sub-tab on a fresh session states that no usage has been
+/// recorded instead of printing zero token rows. Tab cycles Status, Config,
+/// and Usage; the prior status test only pinned tab titles, so the Usage
+/// body content was PTY-unverified.
 #[test]
 #[ignore]
-fn test_status_usage_renders_tokens() {
+fn test_status_usage_empty_state() {
     let mut s = PtySession::launch();
     assert!(
         s.wait_for("sign in to houyicoder", RENDER_TIMEOUT),
@@ -185,13 +185,10 @@ fn test_status_usage_renders_tokens() {
     // Tab cycles: Status -> Config -> Usage.
     s.send_key(&Key::Tab);
     s.send_key(&Key::Tab);
-    // Usage tab body carries the token labels (values are 0 on a fresh
-    // session, but the labels render).
-    let has_usage = s.wait_for("input", RENDER_TIMEOUT) || s.output().contains("cache read");
     assert!(
-        has_usage,
-        "Usage tab token labels missing (input / cache read):\n{}",
-        s.output()
+        s.wait_for_screen("No usage recorded yet.", RENDER_TIMEOUT),
+        "Usage tab empty state missing:\n{}",
+        s.output_plain()
     );
 }
 

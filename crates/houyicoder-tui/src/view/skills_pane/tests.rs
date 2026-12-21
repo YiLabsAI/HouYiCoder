@@ -16,6 +16,24 @@ fn render(app: &App, w: u16, h: u16) -> String {
     render_text(app, w, h)
 }
 
+/// An empty skill list hides the zero subtitle and keeps the empty message.
+#[test]
+fn test_empty_list_hides_count() {
+    let mut app = composition::app();
+    app.ui.navigation.screen = Screen::Working;
+    app.ui.navigation.pane = Pane::Skills;
+    app.sessions.current.capabilities.skills.entries.clear();
+    let out = render(&app, 80, 24);
+    assert!(
+        !out.contains("0 skills discovered"),
+        "zero skills subtitle hidden: {out}"
+    );
+    assert!(
+        out.contains("No skills found"),
+        "empty skills message stays: {out}"
+    );
+}
+
 /// The list groups through the shared vocabulary, and an origin the
 /// vocabulary does not carry still gets its own heading: previously such a
 /// skill vanished from the list while the count above it kept counting it.

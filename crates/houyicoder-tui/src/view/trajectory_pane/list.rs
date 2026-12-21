@@ -498,37 +498,45 @@ pub(super) fn draw_turn_list(
     };
     // The header states the session's turn count, not how the window is
     // sliding. The loaded-turn counts behind it are an internal paging detail,
-    // and showing them made the number flicker as the user scrolled.
-    let turns_label = count_label(traj.total_turns, "turn");
-    let mut header_spans = vec![sp(turns_label, Color::Cyan)];
-    // A session with no token figures drops the tokens segment and its
-    // separator rather than printing a placeholder dash between the turns and
-    // the call count.
-    if traj.tokens_in.is_some() || traj.tokens_out.is_some() {
-        header_spans.push(sp(" · ", Color::DarkGray));
-        header_spans.push(sp(tokens_summary, Color::Gray));
-        header_spans.push(sp(cache_hit_str, Color::Indexed(208)));
-    }
-    header_spans.push(sp(
-        format!(" · {}", count_label(traj.tool_calls, "call")),
-        Color::Gray,
-    ));
-    // A failure count is a fact, not an alarm: red is kept for a session
-    // that actually had failures, so a clean session's header does not
-    // shout the zero on every frame.
-    header_spans.push(sp(
-        format!(" · {}", count_label(traj.failures, "fail")),
+    // and showing them made the number flicker as the user scrolled. A session
+    // that has recorded nothing yet keeps the model line alone instead of
+    // printing zero counters for turns, calls, failures, and elapsed time.
+    let empty_session =
+        traj.total_turns == 0 && traj.tokens_in.is_none() && traj.tokens_out.is_none();
+    let mut header_spans = Vec::new();
+    if !empty_session {
+        header_spans.push(sp(count_label(traj.total_turns, "turn"), Color::Cyan));
+        // A session with no token figures drops the tokens segment and its
+        // separator rather than printing a placeholder dash between the turns
+        // and the call count.
+        if traj.tokens_in.is_some() || traj.tokens_out.is_some() {
+            header_spans.push(sp(" · ", Color::DarkGray));
+            header_spans.push(sp(tokens_summary, Color::Gray));
+            header_spans.push(sp(cache_hit_str, Color::Indexed(208)));
+        }
+        if traj.tool_calls > 0 {
+            header_spans.push(sp(
+                format!(" · {}", count_label(traj.tool_calls, "call")),
+                Color::Gray,
+            ));
+        }
         if traj.failures > 0 {
-            Color::Red
-        } else {
-            Color::DarkGray
-        },
-    ));
-    header_spans.push(sp(
-        format!(" · total {}", session_span_label(traj.duration_ms)),
-        Color::Gray,
-    ));
-    let mut header = vec![line(header_spans)];
+            header_spans.push(sp(
+                format!(" · {}", count_label(traj.failures, "fail")),
+                Color::Red,
+            ));
+        }
+        if traj.duration_ms.is_some_and(|ms| ms > 0) {
+            header_spans.push(sp(
+                format!(" · total {}", session_span_label(traj.duration_ms)),
+                Color::Gray,
+            ));
+        }
+    }
+    let mut header = Vec::new();
+    if !header_spans.is_empty() {
+        header.push(line(header_spans));
+    }
     if traj.skipped_records > 0 {
         header.push(line(vec![sp(
             format!(
@@ -539,29 +547,31 @@ pub(super) fn draw_turn_list(
         )]));
     }
     let mut timing_spans = Vec::new();
-    if let Some(avg) = traj.timing.ttft_avg_ms {
-        timing_spans.push(sp(
-            format!("TTFT avg {}", format_span_ms(avg)),
-            Color::DarkGray,
-        ));
-    }
-    if let Some(p95) = traj.timing.ttft_p95_ms {
-        if !timing_spans.is_empty() {
-            timing_spans.push(sp(" · ", Color::DarkGray));
+    if !empty_session {
+        if let Some(avg) = traj.timing.ttft_avg_ms {
+            timing_spans.push(sp(
+                format!("TTFT avg {}", format_span_ms(avg)),
+                Color::DarkGray,
+            ));
         }
-        timing_spans.push(sp(format!("p95 {}", format_span_ms(p95)), Color::DarkGray));
-    }
-    if let Some(p99) = traj.timing.ttft_p99_ms {
-        if !timing_spans.is_empty() {
-            timing_spans.push(sp(" · ", Color::DarkGray));
+        if let Some(p95) = traj.timing.ttft_p95_ms {
+            if !timing_spans.is_empty() {
+                timing_spans.push(sp(" · ", Color::DarkGray));
+            }
+            timing_spans.push(sp(format!("p95 {}", format_span_ms(p95)), Color::DarkGray));
         }
-        timing_spans.push(sp(format!("p99 {}", format_span_ms(p99)), Color::DarkGray));
-    }
-    if let Some(tps) = traj.timing.decode_tok_per_sec {
-        if !timing_spans.is_empty() {
-            timing_spans.push(sp(" · ", Color::DarkGray));
+        if let Some(p99) = traj.timing.ttft_p99_ms {
+            if !timing_spans.is_empty() {
+                timing_spans.push(sp(" · ", Color::DarkGray));
+            }
+            timing_spans.push(sp(format!("p99 {}", format_span_ms(p99)), Color::DarkGray));
         }
-        timing_spans.push(sp(format!("decode {:.1} tok/s", tps), Color::DarkGray));
+        if let Some(tps) = traj.timing.decode_tok_per_sec {
+            if !timing_spans.is_empty() {
+                timing_spans.push(sp(" · ", Color::DarkGray));
+            }
+            timing_spans.push(sp(format!("decode {:.1} tok/s", tps), Color::DarkGray));
+        }
     }
     if !timing_spans.is_empty() {
         timing_spans.push(sp(format!(" · {}", traj.model), Color::DarkGray));

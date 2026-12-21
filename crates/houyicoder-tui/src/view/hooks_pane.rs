@@ -18,17 +18,19 @@ use houyicoder_protocol::frontend::hooks::HookEntry;
 pub(crate) const HOOKS_PANE_HEIGHT: u16 = 20;
 
 pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
+    let total = total_configured(&app.sessions.current.capabilities.hooks.entries);
+    let level = app.ui.hooks_pane.level.get();
+    let show_hint_rows = level == 0 && total > 0;
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(if level == 0 { 1 } else { 0 }),
+            Constraint::Length(u16::from(show_hint_rows)),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
         .split(inner);
-    let level = app.ui.hooks_pane.level.get();
     let title = if level == 0 { "Hooks" } else { "Hook detail" };
     f.render_widget(
         Paragraph::new(Line::from(vec![Span::styled(
@@ -38,17 +40,24 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         chunks[0],
     );
     if level == 0 {
-        let total = total_configured(&app.sessions.current.capabilities.hooks.entries);
-        f.render_widget(
-            Paragraph::new(format!("{total} hooks configured"))
-                .style(Style::new().fg(Color::DarkGray)),
-            chunks[1],
-        );
-        f.render_widget(
-            Paragraph::new("read-only; edit settings.json to configure")
-                .style(Style::new().fg(Color::DarkGray)),
-            chunks[2],
-        );
+        if total == 0 {
+            f.render_widget(
+                Paragraph::new("No custom hooks configured (edit settings.json to add)")
+                    .style(Style::new().fg(Color::DarkGray)),
+                chunks[1],
+            );
+        } else {
+            f.render_widget(
+                Paragraph::new(format!("{total} hooks configured"))
+                    .style(Style::new().fg(Color::DarkGray)),
+                chunks[1],
+            );
+            f.render_widget(
+                Paragraph::new("read-only; edit settings.json to configure")
+                    .style(Style::new().fg(Color::DarkGray)),
+                chunks[2],
+            );
+        }
         draw_event_list(f, chunks[3], app);
     } else {
         draw_event_detail(f, chunks[3], app);

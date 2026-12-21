@@ -183,11 +183,11 @@ fn test_worktree_asks_egress() {
 }
 
 /// PTY test: /trajectory on a fresh session with no turns yet. The
-/// turn-list level must render the "0 turns" header, and Enter must NOT
-/// drill into the turn-detail level — drilling into an empty row list
-/// rendered "no row data" (the crash a user hit). The drill guard blocks
-/// the Enter when the row list is empty, so the pane stays at the turn-list
-/// level with no crash.
+/// turn-list level must say no turns were recorded without zero counters,
+/// and Enter must NOT drill into the turn-detail level — drilling into an
+/// empty row list rendered "no row data" (the crash a user hit). The drill
+/// guard blocks the Enter when the row list is empty, so the pane stays at
+/// the turn-list level with no crash.
 #[test]
 #[ignore]
 fn test_trajectory_session_no_crash() {
@@ -196,11 +196,18 @@ fn test_trajectory_session_no_crash() {
     s.send_key(&Key::Enter);
     let t = Duration::from_secs(5);
     assert!(
-        s.wait_for_plain("turns", t),
+        s.wait_for_screen("no turns recorded yet", t),
         "trajectory summary must render:
 {}",
         s.output()
     );
+    let screen = s.screen().contents();
+    for label in ["0 turns", "0 calls", "0 fails"] {
+        assert!(
+            !screen.contains(label),
+            "empty header hides {label}: {screen}"
+        );
+    }
     // The turn-list level renders its footer hint (Enter is a no-op here when
     // the row list is empty — the guard holds the pane at this level).
     let plain = s.output_plain();
@@ -242,10 +249,10 @@ fn test_trajectory_read_settles() {
     s.send_str("/trajectory");
     s.send_key(&Key::Enter);
     let t = Duration::from_secs(10);
-    // A session with no turns settles: the read lands and the pane reports the
-    // session's own count rather than staying on its loading line.
+    // A session with no turns settles and says so instead of staying on the
+    // loading line.
     assert!(
-        s.wait_for_plain("0 turns", t),
+        s.wait_for_screen("no turns recorded yet", t),
         "the header reports the session's count:
 {}",
         s.output()
@@ -261,6 +268,13 @@ fn test_trajectory_read_settles() {
 {}",
         s.output_plain()
     );
+    let screen = s.screen().contents();
+    for label in ["0 turns", "0 calls", "0 fails"] {
+        assert!(
+            !screen.contains(label),
+            "empty header hides {label}: {screen}"
+        );
+    }
     // The buffer holds every frame written so far, so the loading line from
     // the first frames is cleared before the completed screen is read.
     s.clear_output();
@@ -311,8 +325,8 @@ fn test_trajectory_older_keeps_rows() {
     s.send_key(&Key::Enter);
     let t = Duration::from_secs(10);
     assert!(
-        s.wait_for_plain("0 turns", t),
-        "the pane opens on the session's own count:
+        s.wait_for_screen("no turns recorded yet", t),
+        "the pane opens on the empty session state:
 {}",
         s.output()
     );

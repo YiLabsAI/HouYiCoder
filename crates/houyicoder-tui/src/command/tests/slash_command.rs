@@ -383,9 +383,10 @@ fn test_misc_commands_visible() {
     app.run_command(SlashCommand::Skills);
     let s = render(&app);
     println!("--- /skills ---\n{s}\n--- end ---");
+    assert!(s.contains("No skills found"), "skills pane content missing");
     assert!(
-        s.contains("skills discovered"),
-        "skills pane content missing"
+        !s.contains("0 skills discovered"),
+        "zero skills subtitle hidden: {s}"
     );
 }
 

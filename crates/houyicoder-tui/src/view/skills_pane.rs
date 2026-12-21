@@ -53,11 +53,12 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         draw_detail(f, inner, app, detail);
         return;
     }
+    let count = app.sessions.current.capabilities.skills.entries.len();
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(count > 0)),
             Constraint::Min(0),
             Constraint::Length(1),
         ])
@@ -71,12 +72,13 @@ pub(crate) fn draw_content(f: &mut Frame, inner: Rect, app: &App) {
         chunks[0],
     );
 
-    let count = app.sessions.current.capabilities.skills.entries.len();
-    f.render_widget(
-        Paragraph::new(format!("{count} skills discovered"))
-            .style(Style::new().fg(Color::DarkGray)),
-        chunks[1],
-    );
+    if count > 0 {
+        f.render_widget(
+            Paragraph::new(format!("{count} skills discovered"))
+                .style(Style::new().fg(Color::DarkGray)),
+            chunks[1],
+        );
+    }
 
     if app.sessions.current.capabilities.skills.entries.is_empty() {
         f.render_widget(

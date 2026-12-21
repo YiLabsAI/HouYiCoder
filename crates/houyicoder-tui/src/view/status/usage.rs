@@ -222,12 +222,18 @@ fn render_session_audit(snap: &StatusSnapshot, f: &impl Fn(&str, &str) -> String
     }
 }
 
-/// The tool-call row: the session's calls and how they were judged. A call
-/// whose turn ended before its result arrived has no outcome, so the
-/// remainder is stated rather than left for the reader to derive from a
-/// total that does not equal its parts.
+/// The tool-call row: the session's calls and how they were judged. An
+/// all-success count stays a plain total; a mixed result lists only the
+/// non-zero categories. A call whose turn ended before its result arrived
+/// has no outcome, so the remainder is stated rather than left for the reader
+/// to derive from a total that does not equal its parts.
 fn tool_call_row(snap: &StatusSnapshot) -> String {
-    format!("{} ({})", snap.tool_calls, tool_outcome_breakdown(snap))
+    let breakdown = tool_outcome_breakdown(snap);
+    if breakdown.is_empty() {
+        snap.tool_calls.to_string()
+    } else {
+        format!("{} ({breakdown})", snap.tool_calls)
+    }
 }
 
 pub(super) fn render_usage(app: &App) -> String {
@@ -235,6 +241,18 @@ pub(super) fn render_usage(app: &App) -> String {
     let snap = app.snapshot_or_stub();
     let u = &snap.cumulative_usage;
     let ft = format_tokens;
+    let trajectory = app
+        .sessions
+        .persistence
+        .trajectory_log
+        .as_ref()
+        .map(|log| log.trajectory());
+    let empty_background = trajectory
+        .as_ref()
+        .is_none_or(|view| view.subagent_usage.is_none() && view.recap_usage.is_none());
+    if u.input_tokens == 0 && u.output_tokens == 0 && snap.tool_calls == 0 && empty_background {
+        return "No usage recorded yet.\n".to_string();
+    }
     let mut s = String::new();
     s.push_str(&f("Input tokens", &ft(u.input_tokens as u64)));
     // Thinking is a component of the output total, not a separate one, so it
@@ -252,7 +270,7 @@ pub(super) fn render_usage(app: &App) -> String {
     };
     s.push_str(&f("Output tokens", &output_value));
     let cache_read = u.cache_read_input_tokens as u64;
-    if count_visible(cache_read, u.provenance.cache_read_reported) {
+    if u.input_tokens > 0 && count_visible(cache_read, u.provenance.cache_read_reported) {
         let cache_value = match u
             .provenance
             .cache_hit_display_pct(cache_read, u.input_tokens as u64)
@@ -267,16 +285,10 @@ pub(super) fn render_usage(app: &App) -> String {
     if u.cache_write_input_tokens > 0 {
         s.push_str(&f("Cache creation", &ft(u.cache_write_input_tokens as u64)));
     }
-    s.push_str(&f("Tool calls", &tool_call_row(&snap)));
+    if snap.tool_calls > 0 {
+        s.push_str(&f("Tool calls", &tool_call_row(&snap)));
+    }
     render_session_audit(&snap, &f, &mut s);
-    // One read of the session's typed summary serves both the split and the
-    // latency rows, so a frame pays for it once.
-    let trajectory = app
-        .sessions
-        .persistence
-        .trajectory_log
-        .as_ref()
-        .map(|log| log.trajectory());
     // The split of the totals above, before the latency detail.
     render_background_spend(trajectory.as_deref(), &f, &mut s);
     // Session latency, from the same typed summary the trajectory pane reads.

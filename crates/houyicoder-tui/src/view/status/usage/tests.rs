@@ -37,10 +37,46 @@ impl TrajectoryLog for Fixed {
 /// The Usage tab renders the token counts from the snapshot.
 #[test]
 fn test_usage_tab_has_tokens() {
-    let app = working_app();
+    let mut app = working_app();
+    let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1200;
+    snap.cumulative_usage.output_tokens = 300;
+    snap.cumulative_usage.total_tokens = 1500;
+    app.sessions.current.capabilities.status.status_cache = Some(snap);
     let s = render_usage(&app);
     assert!(s.contains("Input tokens:"), "input row: {s}");
     assert!(s.contains("Output tokens:"), "output row: {s}");
+    assert!(
+        !s.contains("Tool calls:"),
+        "zero tool calls hide the row: {s}"
+    );
+}
+
+#[test]
+fn test_empty_usage_single_line() {
+    let app = working_app();
+    assert_eq!(render_usage(&app), "No usage recorded yet.\n");
+}
+
+#[test]
+fn test_cached_hides_without_input() {
+    let mut app = working_app();
+    let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.output_tokens = 5;
+    snap.cumulative_usage.total_tokens = 5;
+    snap.cumulative_usage.cache_read_input_tokens = 500;
+    snap.cumulative_usage.provenance = UsageProvenance::ALL_REPORTED;
+    app.sessions.current.capabilities.status.status_cache = Some(snap);
+    let s = render_usage(&app);
+    assert!(s.contains("Output tokens:"), "the output row stays: {s}");
+    assert!(
+        !s.contains("Cached input:"),
+        "a cached row needs an input total: {s}"
+    );
+    assert!(
+        !s.contains("Tool calls:"),
+        "zero tool calls hide the row: {s}"
+    );
 }
 
 /// Reasoning rides on the output row, only when it is above zero. It is a
@@ -101,6 +137,7 @@ fn test_single_omits_per_model() {
 fn test_per_model_lists_models() {
     let mut app = working_app();
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.by_model = vec![
         ModelUsageView {
             model: "qwen3.7-max".into(),
@@ -152,6 +189,7 @@ fn test_per_model_lists_models() {
 fn test_per_model_hides_share() {
     let mut app = working_app();
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.by_model = vec![
         ModelUsageView {
             model: "glm-5.2".into(),
@@ -195,6 +233,7 @@ fn test_per_model_hides_share() {
 fn test_per_model_states_miss() {
     let mut app = working_app();
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.by_model = vec![
         ModelUsageView {
             model: "glm-5.2".into(),
@@ -226,6 +265,7 @@ fn test_per_model_states_miss() {
 fn test_long_model_id_spacing() {
     let mut app = working_app();
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.by_model = vec![
         ModelUsageView {
             model: "deepseek-v4-pro-0813".into(),
@@ -295,6 +335,10 @@ fn test_usage_tab_latency_rows() {
         ..TrajectoryView::default()
     };
     let mut app = working_app();
+    let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 10;
+    snap.cumulative_usage.total_tokens = 10;
+    app.sessions.current.capabilities.status.status_cache = Some(snap);
     app.sessions.persistence.trajectory_log = Some(Arc::new(Fixed(Arc::new(view))));
     let s = render_usage(&app);
     assert!(s.contains("Model / tool time:"), "work time row: {s}");
@@ -321,6 +365,10 @@ fn test_usage_tab_latency_rows() {
 #[test]
 fn test_usage_tab_short_latency() {
     let mut app = working_app();
+    let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 10;
+    snap.cumulative_usage.total_tokens = 10;
+    app.sessions.current.capabilities.status.status_cache = Some(snap);
     app.sessions.persistence.trajectory_log = Some(Arc::new(Fixed(Arc::new(TrajectoryView {
         session_id: "s".into(),
         model: "m".into(),
@@ -551,9 +599,10 @@ fn test_usage_cache_share() {
     };
     app.sessions.current.capabilities.status.status_cache = Some(snap);
     let s = render_usage(&app);
-    assert!(s.contains("Cached input"), "the row is present: {s}");
-    assert!(s.contains("500"), "the count stands: {s}");
-    assert!(!s.contains("% of input"), "no share to divide by: {s}");
+    assert!(
+        !s.contains("Cached input"),
+        "no input total hides the cached row: {s}"
+    );
 }
 
 /// The cached row appears with what the session's calls reported: an
@@ -942,6 +991,7 @@ fn test_usage_tab_shows_audit() {
     app.ui.navigation.pane = Pane::Status;
     app.ui.navigation.status_pane.tab = StatusTab::Usage;
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.session_audit = SessionAuditView {
         approvals: ApprovalAuditView {
             cards: 4,
@@ -987,6 +1037,7 @@ fn test_cancelled_ask_reported() {
     app.ui.navigation.pane = Pane::Status;
     app.ui.navigation.status_pane.tab = StatusTab::Usage;
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.session_audit = SessionAuditView {
         approvals: ApprovalAuditView {
             cards: 1,
@@ -1019,6 +1070,7 @@ fn test_audit_rows_survive_clipping() {
     app.ui.navigation.pane = Pane::Status;
     app.ui.navigation.status_pane.tab = StatusTab::Usage;
     let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
     snap.session_audit = SessionAuditView {
         approvals: ApprovalAuditView {
             cards: 13,
@@ -1085,6 +1137,43 @@ fn test_unknown_endings_show_count() {
         !screen.contains("completed"),
         "and no share is computed over them: {screen}"
     );
+}
+
+/// The tool row states a plain total when every call succeeded and lists
+/// only the non-zero categories when outcomes are mixed.
+#[test]
+fn test_tool_row_cases() {
+    let mut app = working_app();
+    let mut snap = app.snapshot_or_stub();
+    snap.cumulative_usage.input_tokens = 1;
+    snap.tool_calls = 12;
+    snap.tool_success = 12;
+    app.sessions.current.capabilities.status.status_cache = Some(snap.clone());
+    let s = render_usage(&app);
+    let row = s
+        .lines()
+        .find(|l| l.contains("Tool calls:"))
+        .expect("tool row");
+    assert!(
+        row.trim_end().ends_with("12"),
+        "all success is plain: {row}"
+    );
+    assert!(!row.contains('('), "no empty breakdown: {row}");
+
+    snap.tool_calls = 2;
+    snap.tool_success = 0;
+    snap.tool_errors = 2;
+    app.sessions.current.capabilities.status.status_cache = Some(snap.clone());
+    let s = render_usage(&app);
+    assert!(s.contains("2 (2 failed)"), "failed only: {s}");
+    assert!(!s.contains("0 ok"), "zero ok stays hidden: {s}");
+
+    snap.tool_calls = 12;
+    snap.tool_success = 10;
+    snap.tool_errors = 2;
+    app.sessions.current.capabilities.status.status_cache = Some(snap);
+    let s = render_usage(&app);
+    assert!(s.contains("12 (10 ok · 2 failed)"), "mixed parts: {s}");
 }
 
 /// A call whose turn ended before its result arrived has no outcome, so the
