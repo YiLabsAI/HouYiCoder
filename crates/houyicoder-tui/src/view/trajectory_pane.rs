@@ -641,8 +641,15 @@ const TIMELINE_KIND_MAX_W: usize = 12;
 /// The narrowest model or tool name column.
 const TIMELINE_NAME_MIN_W: usize = 6;
 
-/// The widest model or tool name column.
+/// The widest model or tool name column on terminal widths below the wide
+/// threshold.
 const TIMELINE_NAME_MAX_W: usize = 16;
+
+/// The widest model or tool name column on wide terminals.
+const TIMELINE_NAME_WIDE_MAX_W: usize = 22;
+
+/// The terminal width at which the name column gains the wide allowance.
+const TIMELINE_NAME_WIDE_WIDTH: usize = 110;
 
 /// The gap between two columns.
 const TIMELINE_GAP_W: usize = 1;
@@ -660,12 +667,12 @@ const TIMELINE_COMPACT_W: usize = 32;
 const TIMELINE_SUMMARY_FLOOR_W: usize = 20;
 
 /// The largest share the summary column takes before the bar keeps the rest.
-const TIMELINE_SUMMARY_CAP_W: usize = 56;
+const TIMELINE_SUMMARY_CAP_W: usize = 76;
 
 /// The widest the Gantt axis may grow. Beyond this the bar stops adding
 /// resolution the eye cannot read and the width goes to the summary column,
 /// which is where the reader looks first.
-pub(crate) const TIMELINE_BAR_MAX_W: usize = 96;
+pub(crate) const TIMELINE_BAR_MAX_W: usize = 64;
 
 /// The width a model name is given in the list. Wide enough for the common
 /// vendor-prefixed ids (a 20-column id) so the name is not cut into a version

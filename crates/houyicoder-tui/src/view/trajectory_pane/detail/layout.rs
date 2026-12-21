@@ -36,6 +36,9 @@ impl<'a> ModelNames<'a> {
             .entry_for_id(id)
             .and_then(|entry| entry.display_name.as_deref())
         {
+            Some(name) if !name.chars().any(|c| c.is_whitespace()) && name.contains('/') => {
+                display_model_id(name)
+            }
             Some(name) => name.to_string(),
             None => display_model_id(id),
         }
@@ -223,13 +226,18 @@ impl ColumnPlan {
             .max()
             .unwrap_or(0)
             .clamp(TIMELINE_DUR_W - 1, 10);
+        let name_cap = if width >= TIMELINE_NAME_WIDE_WIDTH {
+            TIMELINE_NAME_WIDE_MAX_W
+        } else {
+            TIMELINE_NAME_MAX_W
+        };
         let name_w = records
             .iter()
             .map(|ev| UnicodeWidthStr::width(name_cell(ev, names).as_str()))
             .max()
             .unwrap_or(0)
-            .clamp(TIMELINE_NAME_MIN_W, TIMELINE_NAME_MAX_W);
-        let prefix_w = 2 + kind_w + 1 + name_w;
+            .clamp(TIMELINE_NAME_MIN_W, name_cap);
+        let prefix_w = 2 + kind_w + 1 + name_w + 1;
         let suffix_w = TIMELINE_GAP_W + (dur_w + 1) + TIMELINE_GAP_W;
         let remaining = width.saturating_sub(prefix_w + suffix_w);
         let compact = remaining < TIMELINE_COMPACT_W;
@@ -237,7 +245,7 @@ impl ColumnPlan {
             (0, 0)
         } else {
             let base_summary =
-                (remaining * 2 / 5).clamp(TIMELINE_SUMMARY_FLOOR_W, TIMELINE_SUMMARY_CAP_W);
+                (remaining / 2).clamp(TIMELINE_SUMMARY_FLOOR_W, TIMELINE_SUMMARY_CAP_W);
             let bar_area = (remaining - base_summary).min(TIMELINE_BAR_MAX_W);
             (bar_area, remaining - bar_area)
         };
@@ -417,8 +425,7 @@ pub(super) fn record_row(
         );
     let kind = kind_cell(ev, layout.kind_w);
     let name = name_cell(ev, names);
-    let summary = row_summary(ev, names, &name, layout.summary_w);
-    line(vec![
+    let mut spans = vec![
         sp(prefix, Color::Cyan),
         sp(pad(&kind, layout.kind_w), Color::DarkGray),
         sp(" ", Color::DarkGray),
@@ -428,6 +435,7 @@ pub(super) fn record_row(
             pad(&truncate_width(&name, layout.name_w), layout.name_w),
             Color::Cyan,
         ),
+        sp(" ", Color::DarkGray),
         sp(bar, bc),
         sp(" ", Color::DarkGray),
         // Truncated to its column rather than padded: a span wider than the
@@ -445,8 +453,9 @@ pub(super) fn record_row(
             Color::Gray,
         ),
         sp(" ", Color::DarkGray),
-        sp(summary, summary_color(ev.outcome)),
-    ])
+    ];
+    spans.extend(row_summary_spans(ev, names, &name, layout.summary_w));
+    line(spans)
 }
 
 /// The kind column: the kind and, for a call, its place in the turn.
@@ -533,25 +542,18 @@ fn status_tag(outcome: RecordOutcome) -> String {
         .unwrap_or_default()
 }
 
-/// The summary column: the switch and the measured split lead, because the
-/// tail is what a narrow column drops.
-fn row_summary(
+/// The summary column spans: the status and switch lead and the body summary
+/// keep the outcome colour, while the model telemetry prefix reads in muted
+/// gray and is separated from the body by two spaces. The combined display
+/// width never exceeds summary_w.
+fn row_summary_spans(
     ev: &TrajectoryRecord,
     names: &ModelNames<'_>,
     name: &str,
     summary_w: usize,
-) -> String {
+) -> Vec<Span<'static>> {
+    let color = summary_color(ev.outcome);
     let (full, compact) = timing_cells(ev);
-    // The suffix gives way in tiers: the full split, then the two figures a
-    // reader scans for, then nothing. Clearing it outright hid
-    // time-to-first-token on every call that also reported thinking.
-    let timing = if UnicodeWidthStr::width(full.as_str()) <= summary_w {
-        full
-    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= summary_w {
-        compact
-    } else {
-        String::new()
-    };
     let switch = ev
         .model_switch_from
         .as_ref()
@@ -567,32 +569,63 @@ fn row_summary(
     } else {
         String::new()
     };
-    let lead = match (switch.is_empty(), timing.is_empty()) {
-        (false, false) => format!("{switch}{timing}"),
-        (false, true) => switch.trim_end().to_string(),
-        (true, false) => timing,
-        (true, true) => String::new(),
+    let context = format!("{status}{tag}{switch}").trim_end().to_string();
+    let context_w = UnicodeWidthStr::width(context.as_str());
+    let context_gap = usize::from(!context.is_empty());
+    let available = summary_w.saturating_sub(context_w + context_gap);
+    // The suffix gives way in tiers: the full split, then the two figures a
+    // reader scans for, then nothing. Clearing it outright hid
+    // time-to-first-token on every call that also reported thinking.
+    let timing = if !full.is_empty() && UnicodeWidthStr::width(full.as_str()) <= available {
+        full
+    } else if !compact.is_empty() && UnicodeWidthStr::width(compact.as_str()) <= available {
+        compact
+    } else {
+        String::new()
     };
-    let prefix = format!("{status}{tag}{lead}");
-    let prefix = prefix.trim_end().to_string();
-    let prefix_w = UnicodeWidthStr::width(prefix.as_str());
-    if ev.summary.is_empty() {
-        return truncate_width(&prefix, summary_w);
+    if context.is_empty() && timing.is_empty() {
+        return vec![sp(truncate_width(&ev.summary, summary_w), color)];
     }
-    if prefix.is_empty() {
-        return truncate_width(&ev.summary, summary_w);
+    let timing_w = UnicodeWidthStr::width(timing.as_str());
+    let prefix_w = context_w + usize::from(!context.is_empty() && !timing.is_empty()) + timing_w;
+    let mut spans = Vec::new();
+    if context_w >= summary_w {
+        spans.push(sp(truncate_width(&context, summary_w), color));
+        return spans;
     }
-    if prefix_w >= summary_w {
-        return truncate_width(&prefix, summary_w);
+    if !context.is_empty() {
+        let context = if !timing.is_empty() {
+            format!("{context} ")
+        } else {
+            context
+        };
+        spans.push(sp(context, color));
     }
-    // The separator and at least four columns of summary are needed before the
-    // join pays for itself; without them the column keeps the prefix alone
-    // instead of overflowing its budget.
-    let room = summary_w.saturating_sub(prefix_w + 3);
+    if !timing.is_empty() {
+        let used = spans
+            .iter()
+            .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
+            .sum::<usize>();
+        let room = summary_w.saturating_sub(used);
+        if room > 0 {
+            spans.push(sp(truncate_width(&timing, room), Color::DarkGray));
+        }
+    }
+    if prefix_w >= summary_w || ev.summary.is_empty() {
+        return spans;
+    }
+    let separator = if timing.is_empty() { " · " } else { "  " };
+    let room = summary_w.saturating_sub(prefix_w + UnicodeWidthStr::width(separator));
     if room < 4 {
-        return truncate_width(&prefix, summary_w);
+        return spans;
     }
-    format!("{prefix} · {}", truncate_width(&ev.summary, room))
+    if timing.is_empty() {
+        spans.push(sp(separator, color));
+    } else {
+        spans.push(sp(separator, Color::DarkGray));
+    }
+    spans.push(sp(truncate_width(&ev.summary, room), color));
+    spans
 }
 
 /// The bar area and summary width one terminal width gives a turn, for tests

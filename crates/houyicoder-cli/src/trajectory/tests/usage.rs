@@ -97,6 +97,73 @@ fn test_unreported_call_hides_share() {
     );
 }
 
+/// A zero reasoning count stays absent instead of reading as a measured zero,
+/// while a later nonzero count is folded into the turn total.
+#[test]
+fn test_zero_reasoning_stays_absent() {
+    let usage = |ts: u64, call_in_turn: u32, reasoning_tokens: u64| {
+        ev(
+            ts,
+            SessionEvent::TurnUsage {
+                turn: 1,
+                call_in_turn,
+                input_tokens: 100,
+                output_tokens: 10,
+                cache_read_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                reasoning_tokens,
+                model: "test".into(),
+                recovery: false,
+                effort: None,
+                input_reported: true,
+                cache_read_reported: true,
+                cache_write_reported: false,
+                cas_recorded: false,
+                compaction: false,
+            },
+        )
+    };
+    let events = |calls: &[u64]| {
+        let mut out = vec![
+            ev(
+                100,
+                SessionEvent::UserInput {
+                    text: "hello".into(),
+                },
+            ),
+            ev(
+                105,
+                SessionEvent::TurnStarted {
+                    turn: 1,
+                    call_in_turn: 0,
+                },
+            ),
+        ];
+        for (index, &reasoning) in calls.iter().enumerate() {
+            out.push(usage(110 + index as u64 * 10, index as u32, reasoning));
+        }
+        out
+    };
+    let zero = build_view(&events(&[0]), "test", 0);
+    assert_eq!(
+        turn_of(&zero, 0).reasoning_tokens,
+        None,
+        "a zero reasoning count stays unknown"
+    );
+    let mixed = build_view(&events(&[0, 7]), "test", 0);
+    assert_eq!(
+        turn_of(&mixed, 0).reasoning_tokens,
+        Some(7),
+        "a later nonzero reasoning count is folded"
+    );
+    let reported = build_view(&events(&[7, 0]), "test", 0);
+    assert_eq!(
+        turn_of(&reported, 0).reasoning_tokens,
+        Some(7),
+        "a zero after a reported count keeps the total"
+    );
+}
+
 /// One call that reported and one that did not leave the turn's account
 /// incomplete: the sum cannot be trusted while an unstated part sits in it. The
 /// count the reported call recorded is still folded and still stated — only the

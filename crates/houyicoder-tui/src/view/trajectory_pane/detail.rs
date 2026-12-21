@@ -290,7 +290,9 @@ pub(super) fn draw_drill_gone() -> (
 /// each without repeating it.
 fn push_turn_meta(header: &mut Vec<Line<'static>>, turn: &TrajectoryTurn, width: u16) {
     let mut meta = Vec::new();
-    match (turn.reasoning_ms, turn.reasoning_tokens) {
+    let reasoning_ms = turn.reasoning_ms.filter(|ms| *ms > 0);
+    let reasoning_tokens = turn.reasoning_tokens.filter(|tokens| *tokens > 0);
+    match (reasoning_ms, reasoning_tokens) {
         (Some(ms), Some(tokens)) => meta.push(format!(
             "thinking {} ({})",
             format_span_ms(ms),

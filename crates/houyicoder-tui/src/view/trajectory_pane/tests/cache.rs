@@ -1,9 +1,12 @@
 //! Cache-break rows, measured duration labels, and the cache filter.
 
-use houyicoder_platform::desktop::glyphs::detect_glyph_set;
+use houyicoder_platform::desktop::glyphs::{GlyphSet, detect_glyph_set};
+use ratatui::style::Color;
 
 use super::super::filter::visible_indices;
-use super::super::filter::{TurnFacts, cycle_filter, filter_status_line, overview_line};
+use super::super::filter::{
+    TurnFacts, cycle_filter, filter_status_line, heatmap_levels, overview_line,
+};
 use super::super::*;
 use super::fixtures::{detail_of, lines_text, record_of, turn};
 use crate::composition::app;
@@ -11,7 +14,8 @@ use std::slice;
 use unicode_width::UnicodeWidthStr;
 
 /// A cache row joins the tab cycle only when one exists, its label reads
-/// cache, and it leaves the latency heatmap out.
+/// cache, its heatmap column carries the cache colour, and it contributes no
+/// latency height.
 #[test]
 fn test_cache_filter_and_heatmap() {
     let mut tool = record_of(TrajectoryRecordKind::Tool, None);
@@ -47,12 +51,36 @@ fn test_cache_filter_and_heatmap() {
     assert_eq!(
         lines_text(slice::from_ref(&heat)),
         lines_text(slice::from_ref(&neutral)),
-        "the cache row takes the neutral bucket the way an unmeasured row does"
+        "the cache row contributes no latency height"
     );
+    let cache_span = heat.spans.last().expect("the cache column");
+    let neutral_span = neutral.spans.last().expect("the neutral column");
     assert_eq!(
-        heat.spans.iter().map(|s| s.style).collect::<Vec<_>>(),
-        neutral.spans.iter().map(|s| s.style).collect::<Vec<_>>(),
-        "no cache colour enters the heatmap"
+        cache_span.style.fg,
+        Some(Color::Indexed(208)),
+        "the cache column carries the cache filter colour"
+    );
+    assert_ne!(
+        cache_span.style.fg, neutral_span.style.fg,
+        "the cache colour replaces the neutral bucket colour"
+    );
+}
+
+/// The console glyph grade draws the block heatmap characters because its
+/// console fonts cover them, while the safe grade stays on ASCII.
+#[test]
+fn test_console_heatmap_blocks() {
+    let console = heatmap_levels(GlyphSet::Console);
+    assert_eq!(console, heatmap_levels(GlyphSet::Rich));
+    assert!(
+        console.contains(&'█'),
+        "console uses block glyphs: {console:?}"
+    );
+    assert!(
+        heatmap_levels(GlyphSet::Safe)
+            .iter()
+            .all(|ch| ch.is_ascii()),
+        "the safe grade stays on ASCII"
     );
 }
 

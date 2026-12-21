@@ -44,6 +44,16 @@ const VIEWPORT_BG: Color = Color::Indexed(236);
 const RICH_LEVELS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const ASCII_LEVELS: [char; 9] = [' ', '.', ':', '-', '=', '+', '*', '#', '@'];
 
+/// The overview height glyphs for a glyph set. Console terminals share the
+/// rich block set because their fonts carry the block elements, while the
+/// safe grade stays on ASCII.
+pub(super) fn heatmap_levels(glyphs: GlyphSet) -> &'static [char; 9] {
+    match glyphs {
+        GlyphSet::Rich | GlyphSet::Console => &RICH_LEVELS,
+        GlyphSet::Safe => &ASCII_LEVELS,
+    }
+}
+
 /// The per-turn facts every filter reads, computed once per frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TurnFacts {
@@ -420,6 +430,7 @@ struct Bucket {
     failed: bool,
     blocked: bool,
     compacted: bool,
+    cache: bool,
     slow: bool,
     in_view: bool,
     selected: bool,
@@ -450,12 +461,13 @@ pub(crate) fn overview_line(
 
     let mut buckets = vec![Bucket::default(); columns];
     for (index, record) in records.iter().enumerate() {
-        // Cache misses carry no span and no outcome, so they stay out of the
-        // latency heatmap's height and colour.
+        let b = &mut buckets[bucket_of(index)];
         if record.kind == TrajectoryRecordKind::Cache {
+            // A cache miss carries no span, so it contributes no height, but
+            // its column keeps the cache filter's own colour.
+            b.cache = true;
             continue;
         }
-        let b = &mut buckets[bucket_of(index)];
         b.longest_ms = b.longest_ms.max(record.duration_ms);
         b.failed |= record.failures > 0;
         b.blocked |= record.outcome == RecordOutcome::Blocked;
@@ -469,10 +481,7 @@ pub(crate) fn overview_line(
         buckets[bucket_of(index)].selected = true;
     }
 
-    let levels = match detect_glyph_set() {
-        GlyphSet::Rich => &RICH_LEVELS,
-        GlyphSet::Safe | GlyphSet::Console => &ASCII_LEVELS,
-    };
+    let levels = heatmap_levels(detect_glyph_set());
     let longest = buckets.iter().map(|b| b.longest_ms).max().unwrap_or(0) as f64;
     let mut spans = vec![sp("  ", Color::DarkGray)];
     for bucket in &buckets {
@@ -491,6 +500,8 @@ pub(crate) fn overview_line(
             Color::Red
         } else if bucket.blocked {
             Color::Yellow
+        } else if bucket.cache {
+            Color::Indexed(208)
         } else if bucket.slow {
             Color::White
         } else {

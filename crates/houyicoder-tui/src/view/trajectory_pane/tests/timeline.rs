@@ -501,6 +501,36 @@ fn test_waterfall_active_scale() {
     );
 }
 
+/// A zero thinking count stays off the turn header, while a measured thinking
+/// span still states its duration without an empty token bracket.
+#[test]
+fn test_header_hides_zero_thinking() {
+    let mut timed = turn(1, "ask");
+    timed.reasoning_ms = Some(102_000);
+    timed.reasoning_tokens = Some(0);
+    let detail = detail_of_all(Vec::new());
+    let app = app();
+    let (header, _, _, _) =
+        detail::draw_turn_detail(&timed, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let text = lines_text(&header);
+    assert!(text.contains("thinking 1m 42s"), "the span stays: {text:?}");
+    assert!(
+        !text.contains("(0)") && !text.contains("0 tok"),
+        "a zero token count is omitted: {text:?}"
+    );
+
+    let mut silent = turn(1, "ask");
+    silent.reasoning_ms = Some(0);
+    silent.reasoning_tokens = Some(0);
+    let (header, _, _, _) =
+        detail::draw_turn_detail(&silent, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let text = lines_text(&header);
+    assert!(
+        !text.contains("thinking"),
+        "zero counts leave the header quiet: {text:?}"
+    );
+}
+
 /// The turn header carries what the list row no longer spends columns on: the
 /// thinking span and tokens, the effort, and the chain of models the turn ran
 /// through.
@@ -960,10 +990,15 @@ fn test_timeline_wide_columns() {
 
     for width in [80u16, 100, 120, 130, 160, 200, 300] {
         let (bar_area, summary_w) = layout_widths_for_test(&records, &names, width as usize);
-        if width <= 200 {
+        if bar_area < TIMELINE_BAR_MAX_W {
             assert!(
-                bar_area > summary_w,
-                "width {width}: bar {bar_area} beats summary {summary_w}"
+                bar_area.abs_diff(summary_w) <= 1,
+                "width {width}: bar {bar_area} and summary {summary_w} share the room evenly"
+            );
+        } else {
+            assert!(
+                summary_w >= bar_area,
+                "width {width}: the capped bar gives the leftover to the summary"
             );
         }
         let (_, body, _, _) =
@@ -1052,6 +1087,150 @@ fn test_catalog_label_names_model() {
     assert!(
         narrow.contains("Flash 1214"),
         "the compact row uses the short label too: {narrow:?}"
+    );
+}
+
+/// A catalog display name that is a bare gateway route is shortened the same
+/// way as a raw id.
+#[test]
+fn test_catalog_gateway_label_shortens() {
+    let mut app = app();
+    app.sessions.current.capabilities.model.catalog.entries = vec![ModelCatalogEntry {
+        id: "openrouter/deepseek/deepseek-v4.1-flash".into(),
+        display_name: Some("openrouter/deepseek/deepseek-v4.1-flash".into()),
+        description: None,
+        effort: None,
+        capabilities: Default::default(),
+    }];
+    let mut record = record_of(TrajectoryRecordKind::Model, None);
+    record.name = Some("openrouter/deepseek/deepseek-v4.1-flash".into());
+    record.duration_ms = 100;
+    let detail = detail_of(record);
+    let mut turn = turn(1, "gateway");
+    turn.duration_ms = 100;
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let text: String = body
+        .iter()
+        .flat_map(|l| l.spans.iter())
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert!(
+        text.contains("deepseek-v4.1-flash"),
+        "the gateway display name is shortened: {text:?}"
+    );
+    assert!(
+        !text.contains("openrouter/"),
+        "the gateway route is not shown: {text:?}"
+    );
+}
+
+/// The name column gains its wide allowance at 110 columns, the bar sits one
+/// space past the name column, and the wide bar stops at its cap.
+#[test]
+fn test_timeline_columns_balance() {
+    let long_name = "abcdefghijklmnopqrstuvwxyz";
+    let mut record = record_of(TrajectoryRecordKind::Tool, Some(long_name));
+    record.name = Some(long_name.into());
+    record.summary = "run".into();
+    record.duration_ms = 1_000;
+    let mut turn = turn(1, "columns");
+    turn.duration_ms = 1_000;
+    let app = app();
+    let names = ModelNames::new(&app.sessions.current.capabilities.model);
+    let row_at = |width: u16| {
+        let detail = detail_of(record.clone());
+        let (_, body, _, _) =
+            detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, width, 20), &app);
+        lines_text(from_ref(&body[0]))
+    };
+    let compact_row = row_at(100);
+    let wide = row_at(110);
+    assert_eq!(
+        bar_column(&compact_row),
+        27,
+        "a 100-column terminal gives the name 16 columns plus the bar gap: {compact_row:?}"
+    );
+    assert_eq!(
+        bar_column(&wide),
+        33,
+        "a 110-column terminal gives the name 22 columns plus the bar gap: {wide:?}"
+    );
+    assert!(
+        wide.contains("abcdefghijklmnopqrs") && !compact_row.contains("abcdefghijklmnopqrs"),
+        "the wide name column keeps more of the name: {compact_row:?} / {wide:?}"
+    );
+    let records = vec![record];
+    let (bar, summary) = layout_widths_for_test(&records, &names, 300);
+    assert_eq!(bar, TIMELINE_BAR_MAX_W, "the wide bar stops at its cap");
+    assert!(
+        summary > bar,
+        "the summary takes the leftover columns when the bar is capped"
+    );
+}
+
+/// Model telemetry reads in muted gray while the body summary keeps the
+/// outcome colour, with two spaces between the two spans.
+#[test]
+fn test_model_telemetry_two_tone() {
+    let mut record = record_of(TrajectoryRecordKind::Model, Some("deepseek-v4.1-flash"));
+    record.name = Some("deepseek-v4.1-flash".into());
+    record.summary = "first reply".into();
+    record.outcome = RecordOutcome::Failed;
+    record.failures = 1;
+    record.duration_ms = 900;
+    record.timing = Some(EventTiming {
+        total_ms: 800,
+        ttft_ms: Some(210),
+        decode_ms: Some(100),
+        reasoning_ms: None,
+        response_ms: None,
+    });
+    record.usage = Some(EventUsage {
+        input: Some(200),
+        output: Some(20),
+        cache_read: None,
+        cache_write: None,
+        reasoning: None,
+        provenance: UsageProvenance::ALL_REPORTED,
+    });
+    let mut turn = turn(1, "ask");
+    turn.duration_ms = 1_000;
+    let detail = detail_of(record);
+    let app = app();
+    let (_, body, _, _) =
+        detail::draw_turn_detail(&turn, &detail, 0, Rect::new(0, 0, 140, 20), &app);
+    let spans: Vec<_> = body[0].spans.iter().collect();
+    let telemetry = spans
+        .iter()
+        .find(|span| span.content.contains("TTFT"))
+        .expect("a telemetry prefix");
+    assert_eq!(
+        telemetry.style.fg,
+        Some(Color::DarkGray),
+        "the telemetry prefix reads in muted gray"
+    );
+    assert!(
+        telemetry.content.contains("tok/s"),
+        "the rate stays in the telemetry span: {telemetry:?}"
+    );
+    let summary = spans
+        .iter()
+        .find(|span| span.content.contains("first reply"))
+        .expect("a body summary");
+    assert_eq!(
+        summary.style.fg,
+        Some(Color::Red),
+        "the body summary keeps the outcome colour"
+    );
+    let text = lines_text(from_ref(&body[0]));
+    assert!(
+        text.contains("  first reply"),
+        "two spaces separate telemetry from the body: {text:?}"
+    );
+    assert!(
+        body[0].width() <= 140,
+        "the row stays inside its terminal width: {text:?}"
     );
 }
 

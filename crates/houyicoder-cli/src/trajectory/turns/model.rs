@@ -133,7 +133,10 @@ impl TurnBuilder {
             self.tokens_out = Some(self.tokens_out.unwrap_or(0) + *output_tokens);
             self.cache_read = Some(self.cache_read.unwrap_or(0) + *cache_read_input_tokens);
             self.cache_write = Some(self.cache_write.unwrap_or(0) + *cache_write_input_tokens);
-            self.reasoning_tokens = Some(self.reasoning_tokens.unwrap_or(0) + *reasoning_tokens);
+            if *reasoning_tokens > 0 {
+                self.reasoning_tokens =
+                    Some(self.reasoning_tokens.unwrap_or(0) + *reasoning_tokens);
+            }
             self.usage_provenance = self.usage_provenance.merge(call_provenance);
         }
         let prior_model = self.last_call_model.clone();
