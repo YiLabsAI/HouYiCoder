@@ -582,6 +582,88 @@ fn test_portable_glyph_table() {
     assert_portable_bars(glyphs);
 }
 
+fn assert_no_known_emoji_codepoint(mark: &str, forbidden: &[char]) {
+    for c in mark.chars() {
+        assert!(
+            !forbidden.contains(&c),
+            "portable mark {mark:?} contains known emoji-presentation codepoint U+{:04X}",
+            c as u32
+        );
+    }
+}
+
+/// The portable grade must avoid the emoji-presentation codepoints known to
+/// trigger color-font fallback in the higher grades. The guard is a concrete
+/// list rather than a full Unicode property table, and it also checks the
+/// widths of single-column marks and spinner frames.
+#[test]
+fn test_portable_avoids_emoji_marks() {
+    const KNOWN_EMOJI_CODEPOINTS: [char; 6] = [
+        '\u{2733}', '\u{23FA}', '\u{23F5}', '\u{23F8}', '\u{26A0}', '\u{2139}',
+    ];
+    let glyphs = GlyphSet::Portable;
+    let single = [
+        glyphs.tool_marker(),
+        glyphs.result_gutter(),
+        glyphs.assistant_marker(),
+        glyphs.notice_marker(),
+        glyphs.down_mark(),
+        glyphs.gate_open(),
+        glyphs.gate_blocked(),
+        glyphs.warning_marker(),
+        glyphs.info_marker(),
+    ];
+    for mark in single {
+        assert_no_known_emoji_codepoint(mark, &KNOWN_EMOJI_CODEPOINTS);
+        assert_eq!(UnicodeWidthStr::width(mark), 1, "{mark:?} is one column");
+        assert_eq!(
+            UnicodeWidthStr::width_cjk(mark),
+            1,
+            "{mark:?} is one column under CJK rules"
+        );
+    }
+    let mut all: Vec<String> = vec![
+        glyphs.recap_prefix().to_string(),
+        glyphs.picker_cursor().to_string(),
+        glyphs.toggle_on().to_string(),
+        glyphs.toggle_off().to_string(),
+        glyphs.toggle_pending().to_string(),
+        glyphs.paused().to_string(),
+        glyphs.expand_mark().to_string(),
+        glyphs.collapse_mark().to_string(),
+        glyphs.timeline_cursor().to_string(),
+        glyphs.rule_char().to_string(),
+        glyphs.delegation_marker().to_string(),
+        glyphs.separator_dot().to_string(),
+        glyphs.em_dash().to_string(),
+        glyphs.ellipsis().to_string(),
+        glyphs.timeline_bar_full().to_string(),
+        glyphs.timeline_instant().to_string(),
+        glyphs.up_down_label().to_string(),
+        glyphs.left_right_label().to_string(),
+    ];
+    for eighths in 1..8 {
+        all.push(glyphs.timeline_bar_partial(eighths).to_string());
+    }
+    let (auto, manual) = glyphs.mode_marks();
+    all.push(auto.to_string());
+    all.push(manual.to_string());
+    for frame in glyphs.spinner_frames() {
+        all.push((*frame).to_string());
+    }
+    for mark in &all {
+        assert_no_known_emoji_codepoint(mark, &KNOWN_EMOJI_CODEPOINTS);
+    }
+    for frame in glyphs.spinner_frames() {
+        assert_eq!(UnicodeWidthStr::width(*frame), 1, "{frame:?} is one column");
+        assert_eq!(
+            UnicodeWidthStr::width_cjk(*frame),
+            1,
+            "{frame:?} is one column under CJK rules"
+        );
+    }
+}
+
 /// An unknown terminal program answers Safe, which is the set that cannot
 /// break: no identification, no claim about the font. An empty identifier
 /// is the same as none, so the pure decision and the detector agree.

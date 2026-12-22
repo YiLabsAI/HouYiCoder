@@ -1013,14 +1013,15 @@ fn test_trajectory_drills_subagent() {
 }
 
 /// The trajectory markers follow the glyph grade the child runs under: an
-/// explicit safe terminal sees the ASCII cursor and key names while console
-/// and rich see the symbol set, whatever the host terminal reports. No grade
-/// draws a checkmark on a clean turn or record.
+/// explicit safe terminal sees the ASCII cursor and key names while portable,
+/// the console alias, and rich see the symbol set, whatever the host terminal
+/// reports. No grade draws a checkmark on a clean turn or record.
 #[test]
 #[ignore]
 fn test_trajectory_glyph_grades() {
     for (grade, cursor, up_down, left_right, clean_mark) in [
         ("safe", "> ", "Up/Down", "Left/Right", "+"),
+        ("portable", "▸ ", "↑↓", "←→", "+"),
         ("console", "▸ ", "↑↓", "←→", "+"),
         ("rich", "▸ ", "↑↓", "←→", "✓"),
     ] {

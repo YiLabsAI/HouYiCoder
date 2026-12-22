@@ -18,6 +18,7 @@ use portable_pty::{Child, MasterPty, PtySize};
 use futures::channel::mpsc::channel;
 use houyicoder_client::{Client, InProcTransport};
 use houyicoder_permission::DefaultModeGate;
+use houyicoder_platform::desktop::glyphs::{GLYPH_SET_ENV, GlyphSet, detect_glyph_set};
 use houyicoder_protocol::frontend::SessionId as WireSessionId;
 use houyicoder_service::CancellationToken;
 use houyicoder_service::composition::{BuildRunnerOptions, build_runner, fleet_status_relay};
@@ -63,6 +64,14 @@ pub struct PtySession {
 const ROWS: u16 = 24;
 /// Wide viewport for stable path and layout assertions.
 pub const COLS: u16 = 200;
+
+fn detected_glyph_grade() -> &'static str {
+    match detect_glyph_set() {
+        GlyphSet::Safe => "safe",
+        GlyphSet::Portable => "portable",
+        GlyphSet::Rich => "rich",
+    }
+}
 
 #[derive(Clone)]
 struct LaunchOptions {
@@ -330,6 +339,12 @@ impl PtySession {
             cmd.env_remove("HOUYICODER_SANDBOX_NO_ENFORCE");
         } else if outer_seatbelt_active() {
             cmd.env("HOUYICODER_SANDBOX_NO_ENFORCE", "1");
+        }
+        // Pin the child to the grade this test process detected so expectations
+        // computed from detect_glyph_set match the child regardless of the
+        // pseudo-terminal's own environment.
+        if !options.env.iter().any(|(key, _)| key == GLYPH_SET_ENV) {
+            cmd.env(GLYPH_SET_ENV, detected_glyph_grade());
         }
         for (key, value) in &options.env {
             cmd.env(key, value);

@@ -230,11 +230,17 @@ fn test_pty_mcp_pane_lifecycle() {
 }
 
 /// The list's key hint follows the glyph grade the process runs under: an
-/// explicit safe terminal shows ASCII key names and a rich one shows arrows.
+/// explicit safe terminal shows ASCII key names while portable, the console
+/// alias, and rich show arrows.
 #[test]
 #[ignore]
 fn test_mcp_glyph_grades() {
-    for (grade, hint) in [("safe", "Up/Down select"), ("rich", "↑↓ select")] {
+    for (grade, hint) in [
+        ("safe", "Up/Down select"),
+        ("portable", "↑↓ select"),
+        ("console", "↑↓ select"),
+        ("rich", "↑↓ select"),
+    ] {
         let env = [(GLYPH_SET_ENV.to_string(), grade.to_string())];
         let mut s = launch_with_server_env(&env);
         run_slash_command(&mut s, "mcp");
