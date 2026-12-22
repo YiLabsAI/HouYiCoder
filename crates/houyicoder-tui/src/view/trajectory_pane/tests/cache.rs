@@ -66,15 +66,15 @@ fn test_cache_filter_and_heatmap() {
     );
 }
 
-/// The console glyph grade draws the block heatmap characters because its
-/// console fonts cover them, while the safe grade stays on ASCII.
+/// The portable glyph grade draws the block heatmap characters because its
+/// fonts cover them, while the safe grade stays on ASCII.
 #[test]
-fn test_console_heatmap_blocks() {
-    let console = heatmap_levels(GlyphSet::Console);
-    assert_eq!(console, heatmap_levels(GlyphSet::Rich));
+fn test_portable_heatmap_blocks() {
+    let portable = heatmap_levels(GlyphSet::Portable);
+    assert_eq!(portable, heatmap_levels(GlyphSet::Rich));
     assert!(
-        console.contains(&'█'),
-        "console uses block glyphs: {console:?}"
+        portable.contains(&'█'),
+        "portable uses block glyphs: {portable:?}"
     );
     assert!(
         heatmap_levels(GlyphSet::Safe)

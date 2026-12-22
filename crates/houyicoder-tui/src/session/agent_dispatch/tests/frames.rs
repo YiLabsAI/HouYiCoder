@@ -820,8 +820,10 @@ fn test_thought_keep_affordance() {
             turn_id: "t1".into(),
         });
     let out = render_text(&app, 100, 24);
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        out.contains("Thought for 42s") && out.contains(detect_glyph_set().expand_mark()),
+        out.lines()
+            .any(|line| line.contains("Thought for 42s") && line.trim_end().ends_with(expand)),
         "a reasoning thought advertises its expand affordance: {out}"
     );
     let _rendered = render_text(&app, 100, 24);
@@ -854,8 +856,11 @@ fn test_notice_hint_matches_state() {
         &[("alpha", MemoryOperation::Created)],
     );
     let out = render_text(&app, 100, 24);
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        out.contains(detect_glyph_set().expand_mark()),
+        out.lines().any(|line| {
+            line.contains("Memory extracted in background") && line.trim_end().ends_with(expand)
+        }),
         "the collapsed summary offers the expand toggle: {out}"
     );
     app.ui.transcript_view.toggle_fold("mg#0".into());
@@ -867,12 +872,17 @@ fn test_notice_hint_matches_state() {
         )),
         "the opened notice shows its key: {out}"
     );
+    let collapse = detect_glyph_set().collapse_mark();
     assert!(
-        out.contains(detect_glyph_set().collapse_mark()),
+        out.lines().any(|line| {
+            line.contains("Memory extracted in background") && line.trim_end().ends_with(collapse)
+        }),
         "the opened summary offers the collapse toggle: {out}"
     );
     assert!(
-        !out.contains(detect_glyph_set().expand_mark()),
+        !out.lines().any(|line| {
+            line.contains("Memory extracted in background") && line.trim_end().ends_with(expand)
+        }),
         "an open notice does not still offer to expand: {out}"
     );
 }

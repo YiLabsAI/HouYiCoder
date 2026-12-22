@@ -12,7 +12,7 @@ use super::{
 use super::{wait_console_input, wait_consumes_record};
 
 fn env_with_program(name: &str) -> TerminalEnv {
-    TerminalEnv::from_parts(Some(name), None, None, None, None, None, None)
+    TerminalEnv::new().term_program(Some(name))
 }
 
 /// The frame markers are the protocol contract: a terminal that accepts
@@ -82,7 +82,10 @@ fn test_sync_decision_known() {
 #[test]
 fn test_sync_window_markers() {
     let env = |kitty, alacritty, term| {
-        TerminalEnv::from_parts(None, None, None, None, kitty, alacritty, term)
+        TerminalEnv::new()
+            .kitty_window(kitty)
+            .alacritty_window(alacritty)
+            .term(term)
     };
     assert!(
         caps_for(&env(Some("1"), None, None), false, false).sync_output,
@@ -108,12 +111,12 @@ fn test_sync_window_markers() {
 /// stream.
 #[test]
 fn test_progress_gated() {
-    let wezterm = TerminalEnv::from_parts(None, None, Some("WezTerm"), None, None, None, None);
+    let wezterm = TerminalEnv::new().wezterm(Some("WezTerm"));
     assert!(
         caps_for(&wezterm, false, false).progress_indicator,
         "WezTerm reads the progress indicator"
     );
-    let windows_terminal = TerminalEnv::from_parts(None, Some("1"), None, None, None, None, None);
+    let windows_terminal = TerminalEnv::new().wt_session(Some("1"));
     assert!(
         !caps_for(&windows_terminal, false, false).progress_indicator,
         "Windows Terminal does not read the indicator from the stream"

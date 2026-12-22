@@ -70,8 +70,10 @@ fn test_collapsed_renders_active_footer() {
         out.contains("+2 open"),
         "the hidden count uses the header's word:\n{out}"
     );
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        out.contains(detect_glyph_set().expand_mark()),
+        out.lines()
+            .any(|line| line.contains("hidden:") && line.trim_end().ends_with(expand)),
         "the footer names the expand chord:\n{out}"
     );
 }

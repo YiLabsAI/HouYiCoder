@@ -93,7 +93,7 @@ fn test_label_compact_narrow_width() {
 
 #[test]
 fn test_label_neutral_cjk_width() {
-    for set in [GlyphSet::Safe, GlyphSet::Console, GlyphSet::Rich] {
+    for set in [GlyphSet::Safe, GlyphSet::Portable, GlyphSet::Rich] {
         for count in [0, 1, 100] {
             let text = format_label(
                 NewMessageCount {

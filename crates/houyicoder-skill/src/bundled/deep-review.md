@@ -22,7 +22,7 @@ Three layers:
 2. **Read the full diff, drafted commit message, and design doc** (`git diff --cached` per commit, or `git diff <base>..HEAD` holistic). Review the commit message as a first-class artifact of the change.
 3. **Audit every new or renamed name first (Concern 2)** before reading implementation bodies - authorial familiarity blinds reviewers once they trace control flow. Build the **Naming audit** table up front.
 4. **Determine triggered checklists** (`T`, `U`, `C`) from `git diff --name-only` and added lines; record the triggering `file:line` or symbol.
-5. **Run the project's gates and discriminating tests** (including interactive/PTY and cross-target checks when lifecycle, key routing, or platform code changes, `cargo deny check advisories licenses bans` for dependency or advisory changes, and the `Safe`, `Console`, and `Rich` glyph grades for TUI output that renders glyph-set-dependent cells).
+5. **Run the project's gates and discriminating tests** (including interactive/PTY and cross-target checks when lifecycle, key routing, or platform code changes, `cargo deny check advisories licenses bans` for dependency or advisory changes, and the `Safe`, `Portable`, and `Rich` glyph grades for TUI output that renders glyph-set-dependent cells).
 6. **Try to break the code (Concern 4)** with concrete counterexamples traced to `file:line`, then walk the remaining concerns.
 7. **Emit the structured report** (see Output format). Verify - do not silently perform - delivery-doc updates.
 
@@ -185,7 +185,7 @@ Report every item with `file:line` evidence when triggered; a blanket "pass" is 
 - **U5 Cross-view consistency**: shared labels, units, and sort order across views of the same entity.
 - **U6 Human copy**: zero raw JSON, prompt tags, internal enum names, or banned jargon (`hunk`, `pill`, `seam`, `surface`) in UI strings.
 - **U7 Constrained terminals**: narrow widths (80 cols), resize redraw, alternate-screen safety (zero stray stdout/stderr writes).
-- **U8 Glyph grades**: arrows, selection markers, and other glyph-set-dependent cells are asserted in Safe, Console, and Rich grades; run the focused PTY tests with `HOUYICODER_GLYPHS=safe`, `HOUYICODER_GLYPHS=console`, and `HOUYICODER_GLYPHS=rich`.
+- **U8 Glyph grades**: arrows, selection markers, and other glyph-set-dependent cells are asserted in Safe, Portable, and Rich grades; run the focused PTY tests with `HOUYICODER_GLYPHS=safe`, `HOUYICODER_GLYPHS=portable`, and `HOUYICODER_GLYPHS=rich`.
 
 ### C - Contract & persisted format
 - **C1 Backward read**: old payloads, logs, and `settings.json` deserialize cleanly (`#[serde(default)]` preserves old meaning).

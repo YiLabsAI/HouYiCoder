@@ -163,7 +163,7 @@ houyicoder builds on vendor-neutral specifications rather than proprietary lock-
 Every commit in this repository is enforced by deterministic structural, behavioral, and performance checks:
 
 - **Architecture & naming ratchets:** crate dependency whitelists, directory-module topology rules, file-size and struct-field ratchets, dead-code ratchets, and plain-English comment lints.
-- **Rendered buffer & PTY suites:** unit tests, wire-protocol integration suites, rendered terminal-cell assertions across `Safe`, `Console`, and `Rich` glyph grades, and real-binary PTY keystroke journeys.
+- **Rendered buffer & PTY suites:** unit tests, wire-protocol integration suites, rendered terminal-cell assertions across `Safe`, `Portable`, and `Rich` glyph grades, and real-binary PTY keystroke journeys.
 - **Coverage, supply-chain & live cache benchmarks:** workspace line-coverage floor (85%), modified-line diff coverage, Linux/macOS/Windows CI matrices, `cargo deny` license and RUSTSEC checks, and reproducible prompt-cache / TTFT benchmarks.
 
 ```bash
@@ -175,7 +175,7 @@ make benchmark cache  # live endpoint benchmark: steady-state cache reuse, child
 
 ## Terminal Notes
 
-**Glyph detection**: Ghostty, WezTerm, iTerm2, Apple Terminal, Kitty, Alacritty, and the VS Code terminal select rich Unicode glyphs automatically on macOS and Linux, while Windows Terminal selects console Unicode glyphs on Windows. Unrecognized terminals default to portable ASCII (`Safe`). Override at any time with `HOUYICODER_GLYPHS=rich|console|safe`.
+**Glyph detection**: On macOS, Ghostty, WezTerm, iTerm2, Apple Terminal, Kitty, Alacritty, and the VS Code terminal select rich Unicode glyphs, while other interactive UTF-8 sessions such as tmux or SSH select the emoji-free portable set. On Windows, modern terminals select portable while legacy conhost stays on ASCII even under Git Bash with UTF-8 variables. On Linux and WSL, interactive UTF-8 terminals select portable. Unknown non-UTF-8 terminals default to ASCII (`Safe`). Override at any time with `HOUYICODER_GLYPHS=rich|portable|safe` (`console` is accepted as an alias for `portable`).
 
 **iTerm2 (macOS)**: for mouse-wheel transcript scrolling, open Preferences → Profiles → [profile] → Terminal, **uncheck** "Save lines to scrollback in alternate screen mode", and **check** "Mouse Reporting". Keyboard scrolling (`PageUp`, `PageDown`, `Home`, `End`) works everywhere.
 

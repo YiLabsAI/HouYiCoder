@@ -221,8 +221,10 @@ fn test_fold_collapse_expand_toggle() {
         !out.contains("Read(a"),
         "collapsed should hide tool calls: {out}"
     );
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        out.contains(detect_glyph_set().expand_mark()),
+        out.lines()
+            .any(|line| line.contains("Read 1 file") && line.trim_end().ends_with(expand)),
         "collapsed summary offers expand: {out}"
     );
     // Settled collapsed summary indents two spaces without a leading marker,
@@ -279,12 +281,18 @@ fn test_fold_collapse_expand_toggle() {
         out.contains("listed 1 directory"),
         "expanded keeps the summary as a collapse-handle header: {out}"
     );
+    let collapse = detect_glyph_set().collapse_mark();
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        out.contains(detect_glyph_set().collapse_mark()),
+        out.lines().any(|line| {
+            line.contains("listed 1 directory") && line.trim_end().ends_with(collapse)
+        }),
         "expanded summary offers collapse: {out}"
     );
     assert!(
-        !out.contains(detect_glyph_set().expand_mark()),
+        !out.lines().any(|line| {
+            line.contains("listed 1 directory") && line.trim_end().ends_with(expand)
+        }),
         "expanded summary no longer offers expand: {out}"
     );
 

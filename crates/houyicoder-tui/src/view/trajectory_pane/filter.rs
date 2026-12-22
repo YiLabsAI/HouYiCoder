@@ -42,12 +42,12 @@ const VIEWPORT_BG: Color = Color::Indexed(236);
 const RICH_LEVELS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 const ASCII_LEVELS: [char; 9] = [' ', '.', ':', '-', '=', '+', '*', '#', '@'];
 
-/// The overview height glyphs for a glyph set. Console terminals share the
-/// rich block set because their fonts carry the block elements, while the
-/// safe grade stays on ASCII.
+/// The overview height glyphs for a glyph set. Portable and rich grades share
+/// the block set because their fonts carry the block elements, while the safe
+/// grade stays on ASCII.
 pub(super) fn heatmap_levels(glyphs: GlyphSet) -> &'static [char; 9] {
     match glyphs {
-        GlyphSet::Rich | GlyphSet::Console => &RICH_LEVELS,
+        GlyphSet::Rich | GlyphSet::Portable => &RICH_LEVELS,
         GlyphSet::Safe => &ASCII_LEVELS,
     }
 }

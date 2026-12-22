@@ -14,8 +14,8 @@ use std::time::Instant;
 
 /// The spinner glyph for a point in time, rotating through the frames of the
 /// detected glyph grade at 120 ms each. The grade decides the frame set: the
-/// safe rotation is ASCII and the rich rotation is the braille block, both
-/// pinned to one display column by the glyph module's width tests.
+/// safe rotation is ASCII while the portable and rich rotations are symbol
+/// sequences, all pinned to one display column by the glyph module's tests.
 fn spinner_glyph(elapsed: Duration) -> &'static str {
     let frames = detect_spinner_frames();
     frames[((elapsed.as_millis() / 120) % frames.len() as u128) as usize]

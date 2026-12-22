@@ -5,11 +5,39 @@ use std::iter::once;
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    CONSOLE_SPINNER_FRAMES, GlyphPreference, GlyphSet, HostFonts, RICH_SPINNER_FRAMES,
-    SAFE_SPINNER_FRAMES, preference_from, resolve_glyph_set, resolve_glyph_set_from,
-    resolve_mode_marks, resolve_spinner_frames,
+    GlyphPreference, GlyphSet, HostFonts, PORTABLE_SPINNER_FRAMES, RICH_SPINNER_FRAMES,
+    SAFE_SPINNER_FRAMES, preference_from, resolve_glyph_set, resolve_mode_marks,
+    resolve_spinner_frames,
 };
 use crate::desktop::terminal::env::TerminalEnv;
+
+fn env_parts(
+    program: Option<&str>,
+    wt_session: Option<&str>,
+    wezterm: Option<&str>,
+    ghostty: Option<&str>,
+) -> TerminalEnv {
+    TerminalEnv::new()
+        .term_program(program)
+        .wt_session(wt_session)
+        .wezterm(wezterm)
+        .ghostty(ghostty)
+}
+
+fn env_locale(
+    term: Option<&str>,
+    lc_all: Option<&str>,
+    lc_ctype: Option<&str>,
+    lang: Option<&str>,
+    colorterm: Option<&str>,
+) -> TerminalEnv {
+    TerminalEnv::new()
+        .term(term)
+        .lc_all(lc_all)
+        .lc_ctype(lc_ctype)
+        .lang(lang)
+        .colorterm(colorterm)
+}
 
 /// The arrow key labels stay ASCII in the safe grade and use the arrow
 /// glyphs in the symbol grades, two key glyphs beside each other.
@@ -17,11 +45,11 @@ use crate::desktop::terminal::env::TerminalEnv;
 fn test_arrow_key_labels() {
     assert_eq!(GlyphSet::Safe.up_down_label(), "Up/Down");
     assert_eq!(GlyphSet::Safe.left_right_label(), "Left/Right");
-    assert_eq!(GlyphSet::Console.up_down_label(), "↑↓");
-    assert_eq!(GlyphSet::Console.left_right_label(), "←→");
+    assert_eq!(GlyphSet::Portable.up_down_label(), "↑↓");
+    assert_eq!(GlyphSet::Portable.left_right_label(), "←→");
     assert_eq!(GlyphSet::Rich.up_down_label(), "↑↓");
     assert_eq!(GlyphSet::Rich.left_right_label(), "←→");
-    for set in [GlyphSet::Safe, GlyphSet::Console, GlyphSet::Rich] {
+    for set in [GlyphSet::Safe, GlyphSet::Portable, GlyphSet::Rich] {
         assert!(
             set.up_down_label().chars().all(|c| !c.is_control()),
             "a hint label carries no control character"
@@ -33,7 +61,7 @@ fn test_arrow_key_labels() {
     assert!(safe_lr.is_ascii(), "safe arrow label must be ASCII");
     assert_eq!(safe_ud.width(), 7, "Up/Down occupies seven columns");
     assert_eq!(safe_lr.width(), 10, "Left/Right occupies ten columns");
-    for set in [GlyphSet::Console, GlyphSet::Rich] {
+    for set in [GlyphSet::Portable, GlyphSet::Rich] {
         assert_eq!(
             set.up_down_label().width(),
             2,
@@ -82,6 +110,12 @@ fn test_safe_glyphs_ascii() {
     assert!(safe.rule_char().is_ascii(), "a Safe rule must be ASCII");
     assert!(safe.timeline_bar_full().is_ascii());
     assert!(safe.timeline_instant().is_ascii());
+    assert_eq!(safe.spinner_frames(), SAFE_SPINNER_FRAMES);
+    assert_eq!(safe.spinner_frames(), [".", "o", "O", "o"]);
+    assert_eq!(safe.expand_mark(), " +");
+    assert_eq!(safe.collapse_mark(), " -");
+    assert_eq!(safe.mode_marks(), ("=>", "o"));
+    assert_eq!(safe.down_mark(), "v");
     for eighths in 1..8 {
         let partial = safe.timeline_bar_partial(eighths);
         assert!(
@@ -102,14 +136,14 @@ fn test_safe_glyphs_ascii() {
 }
 
 /// The approval card's separator rule and delegation marker stay one column
-/// in every grade under the ordinary width table, and the safe and console
-/// grades stay one column under the CJK table too. The safe and console
+/// in every grade under the ordinary width table, and the safe and portable
+/// grades stay one column under the CJK table too. The safe and portable
 /// grades fall back to ASCII so a legacy console font never paints a
 /// missing-glyph box. The rich rule and separator dot are Ambiguous-width
 /// punctuation, the exception the module documents for inline marks.
 #[test]
 fn test_approval_glyph_widths() {
-    for set in [GlyphSet::Safe, GlyphSet::Console, GlyphSet::Rich] {
+    for set in [GlyphSet::Safe, GlyphSet::Portable, GlyphSet::Rich] {
         let rule = set.rule_char().to_string();
         assert_eq!(rule.width(), 1, "the rule is one column in {set:?}");
         assert_eq!(
@@ -128,7 +162,7 @@ fn test_approval_glyph_widths() {
             "the separator dot is one column in {set:?}"
         );
     }
-    for set in [GlyphSet::Safe, GlyphSet::Console] {
+    for set in [GlyphSet::Safe, GlyphSet::Portable] {
         assert_eq!(
             set.rule_char().to_string().width_cjk(),
             1,
@@ -141,9 +175,9 @@ fn test_approval_glyph_widths() {
         );
     }
     assert_eq!(GlyphSet::Safe.rule_char(), '-');
-    assert_eq!(GlyphSet::Console.rule_char(), '-');
+    assert_eq!(GlyphSet::Portable.rule_char(), '-');
     assert_eq!(GlyphSet::Safe.delegation_marker(), "@");
-    assert_eq!(GlyphSet::Console.delegation_marker(), "@");
+    assert_eq!(GlyphSet::Portable.delegation_marker(), "@");
 }
 
 /// Every glyph a row leads with, across all three grades, is exactly one
@@ -153,7 +187,7 @@ fn test_approval_glyph_widths() {
 /// tool rows share one leading shape in every grade so color carries the role.
 #[test]
 fn test_marker_glyphs_one_column() {
-    for set in [GlyphSet::Safe, GlyphSet::Console, GlyphSet::Rich] {
+    for set in [GlyphSet::Safe, GlyphSet::Portable, GlyphSet::Rich] {
         assert_eq!(
             set.assistant_marker(),
             set.tool_marker(),
@@ -235,11 +269,11 @@ fn test_marker_glyphs_one_column() {
 #[test]
 fn test_spinner_one_column() {
     assert_eq!(GlyphSet::Safe.spinner_frames(), SAFE_SPINNER_FRAMES);
-    assert_eq!(GlyphSet::Console.spinner_frames(), CONSOLE_SPINNER_FRAMES);
+    assert_eq!(GlyphSet::Portable.spinner_frames(), PORTABLE_SPINNER_FRAMES);
     assert_eq!(GlyphSet::Rich.spinner_frames(), RICH_SPINNER_FRAMES);
     for set in [
         SAFE_SPINNER_FRAMES,
-        CONSOLE_SPINNER_FRAMES,
+        PORTABLE_SPINNER_FRAMES,
         RICH_SPINNER_FRAMES,
     ] {
         for frame in set {
@@ -264,23 +298,17 @@ fn test_spinner_one_column() {
 fn test_preference_pins_grade() {
     assert_eq!(
         resolve_glyph_set(
-            Some("ghostty"),
-            None,
-            None,
-            None,
+            &env_parts(Some("ghostty"), None, None, None),
             GlyphPreference::Safe,
-            HostFonts::SystemSymbols
+            HostFonts::Apple,
         ),
         GlyphSet::Safe
     );
     assert_eq!(
         resolve_glyph_set(
-            None,
-            None,
-            None,
-            None,
+            &env_parts(None, None, None, None),
             GlyphPreference::Rich,
-            HostFonts::SystemSymbols
+            HostFonts::Apple,
         ),
         GlyphSet::Rich
     );
@@ -292,12 +320,9 @@ fn test_preference_pins_grade() {
 fn test_known_terminal_rich() {
     let case = |program, wt, wez, ghostty| {
         resolve_glyph_set(
-            program,
-            wt,
-            wez,
-            ghostty,
+            &env_parts(program, wt, wez, ghostty),
             GlyphPreference::Auto,
-            HostFonts::SystemSymbols,
+            HostFonts::Apple,
         )
     };
     assert_eq!(case(Some("WezTerm"), None, None, None), GlyphSet::Rich);
@@ -318,8 +343,11 @@ fn test_known_terminal_rich() {
 #[test]
 fn test_terminal_markers_detected() {
     let rich = |kitty, alacritty, term| {
-        let env = TerminalEnv::from_parts(None, None, None, None, kitty, alacritty, term);
-        resolve_glyph_set_from(&env, GlyphPreference::Auto, HostFonts::SystemSymbols)
+        let env = TerminalEnv::new()
+            .kitty_window(kitty)
+            .alacritty_window(alacritty)
+            .term(term);
+        resolve_glyph_set(&env, GlyphPreference::Auto, HostFonts::Apple)
     };
     assert_eq!(rich(Some("1"), None, None), GlyphSet::Rich, "kitty window");
     assert_eq!(rich(None, Some("1"), None), GlyphSet::Rich, "alacritty id");
@@ -339,15 +367,219 @@ fn test_terminal_markers_detected() {
         "empty markers"
     );
     assert_eq!(rich(None, None, Some("xterm-256color")), GlyphSet::Safe);
-    let kitty = TerminalEnv::from_parts(None, None, None, None, Some("1"), None, None);
+    let utf8 = TerminalEnv::new()
+        .term(Some("xterm-256color"))
+        .lc_ctype(Some("C.UTF-8"));
     assert_eq!(
-        resolve_glyph_set_from(&kitty, GlyphPreference::Safe, HostFonts::SystemSymbols),
+        resolve_glyph_set(&utf8, GlyphPreference::Auto, HostFonts::Unix),
+        GlyphSet::Portable
+    );
+    let kitty = TerminalEnv::new().kitty_window(Some("1"));
+    assert_eq!(
+        resolve_glyph_set(&kitty, GlyphPreference::Safe, HostFonts::Apple),
         GlyphSet::Safe
     );
     assert_eq!(
-        resolve_glyph_set_from(&kitty, GlyphPreference::Auto, HostFonts::Windows),
-        GlyphSet::Console
+        resolve_glyph_set(&kitty, GlyphPreference::Auto, HostFonts::Windows),
+        GlyphSet::Portable
     );
+    assert_eq!(
+        resolve_glyph_set(&kitty, GlyphPreference::Auto, HostFonts::Unix),
+        GlyphSet::Portable
+    );
+}
+
+/// The legacy Windows console cannot draw the portable glyph set even when a
+/// Unix shell layer inside it exports a UTF-8 locale and true-color marker.
+#[test]
+fn test_windows_conhost_stays_safe() {
+    let conhost = env_locale(
+        Some("xterm-256color"),
+        None,
+        None,
+        Some("en_US.UTF-8"),
+        Some("truecolor"),
+    );
+    assert_eq!(
+        resolve_glyph_set(&conhost, GlyphPreference::Auto, HostFonts::Windows),
+        GlyphSet::Safe
+    );
+    let modern = TerminalEnv::new()
+        .wt_session(Some("session"))
+        .term(Some("xterm-256color"))
+        .lc_ctype(Some("en_US.UTF-8"));
+    assert_eq!(
+        resolve_glyph_set(&modern, GlyphPreference::Auto, HostFonts::Windows),
+        GlyphSet::Portable
+    );
+}
+
+/// The interactive UTF-8 predicate honors POSIX locale precedence and the
+/// true-color fallback while rejecting terminal names that never carry UTF-8.
+#[test]
+fn test_utf8_terminal_signals() {
+    let cases = [
+        (
+            "UTF-8 locale",
+            env_locale(Some("xterm-256color"), None, None, Some("C.UTF-8"), None),
+            true,
+        ),
+        (
+            "utf8 spelling",
+            env_locale(Some("xterm-256color"), None, None, Some("en_US.utf8"), None),
+            true,
+        ),
+        (
+            "LC_CTYPE fallback",
+            env_locale(
+                Some("xterm-256color"),
+                None,
+                Some("en_US.UTF-8"),
+                Some("C"),
+                None,
+            ),
+            true,
+        ),
+        (
+            "empty LC_ALL falls back",
+            env_locale(
+                Some("xterm-256color"),
+                Some(""),
+                None,
+                Some("en_US.UTF-8"),
+                None,
+            ),
+            true,
+        ),
+        (
+            "LC_ALL overrides LANG",
+            env_locale(
+                Some("xterm-256color"),
+                Some("C"),
+                None,
+                Some("en_US.UTF-8"),
+                None,
+            ),
+            false,
+        ),
+        (
+            "truecolor fallback",
+            env_locale(
+                Some("xterm-256color"),
+                Some("C"),
+                None,
+                None,
+                Some("truecolor"),
+            ),
+            true,
+        ),
+        (
+            "24bit fallback",
+            env_locale(Some("xterm-256color"), None, None, Some("C"), Some("24BIT")),
+            true,
+        ),
+        (
+            "dumb terminal",
+            env_locale(Some("dumb"), None, None, Some("C.UTF-8"), Some("truecolor")),
+            false,
+        ),
+        (
+            "linux terminal",
+            env_locale(Some("LINUX"), None, None, Some("C.UTF-8"), None),
+            false,
+        ),
+        (
+            "missing TERM",
+            env_locale(None, None, None, Some("C.UTF-8"), None),
+            false,
+        ),
+        (
+            "plain locale",
+            env_locale(Some("xterm-256color"), None, None, Some("C"), None),
+            false,
+        ),
+    ];
+    for (name, env, expected) in cases {
+        assert_eq!(env.is_utf8_terminal(), expected, "{name}");
+        let grade = resolve_glyph_set(&env, GlyphPreference::Auto, HostFonts::Unix);
+        let expected_grade = if expected {
+            GlyphSet::Portable
+        } else {
+            GlyphSet::Safe
+        };
+        assert_eq!(grade, expected_grade, "{name}");
+    }
+}
+
+/// macOS keeps the rich grade for known terminals, uses the portable grade for
+/// other interactive UTF-8 sessions such as tmux, and falls back to safe ASCII.
+#[test]
+fn test_apple_utf8_session() {
+    let tmux = env_locale(Some("tmux-256color"), None, None, Some("en_US.UTF-8"), None);
+    assert_eq!(
+        resolve_glyph_set(&tmux, GlyphPreference::Auto, HostFonts::Apple),
+        GlyphSet::Portable
+    );
+    let plain = env_locale(Some("tmux-256color"), None, None, Some("C"), None);
+    assert_eq!(
+        resolve_glyph_set(&plain, GlyphPreference::Auto, HostFonts::Apple),
+        GlyphSet::Safe
+    );
+}
+
+fn assert_portable_marks(glyphs: GlyphSet) {
+    assert_eq!(glyphs.tool_marker(), "∙");
+    assert_eq!(glyphs.result_gutter(), "⎿");
+    assert_eq!(glyphs.assistant_marker(), "∙");
+    assert_eq!(glyphs.notice_marker(), "✻");
+    assert_eq!(glyphs.down_mark(), "▾");
+    assert_eq!(glyphs.expand_mark(), " ▸");
+    assert_eq!(glyphs.collapse_mark(), " ▾");
+    assert_eq!(glyphs.timeline_cursor(), "▸ ");
+    assert_eq!(glyphs.picker_cursor(), "▸ ");
+    assert_eq!(glyphs.mode_marks(), ("▸▸", "◦"));
+    assert_eq!(glyphs.spinner_frames(), &["∙", "✢", "✶", "✻", "✶", "✢"]);
+}
+
+fn assert_portable_text(glyphs: GlyphSet) {
+    assert_eq!(glyphs.toggle_on(), "[x]");
+    assert_eq!(glyphs.toggle_off(), "[ ]");
+    assert_eq!(glyphs.toggle_pending(), "[-]");
+    assert_eq!(glyphs.gate_open(), "+");
+    assert_eq!(glyphs.gate_blocked(), "x");
+    assert_eq!(glyphs.paused(), "||");
+    assert_eq!(glyphs.arrow(), "->");
+    assert_eq!(glyphs.recap_prefix(), "» recap: ");
+    assert_eq!(glyphs.rule_char(), '-');
+    assert_eq!(glyphs.delegation_marker(), "@");
+    assert_eq!(glyphs.separator_dot(), "-");
+    assert_eq!(glyphs.em_dash(), "--");
+    assert_eq!(glyphs.ellipsis(), "...");
+    assert_eq!(glyphs.warning_marker(), "!");
+    assert_eq!(glyphs.info_marker(), "i");
+    assert_eq!(glyphs.up_down_label(), "↑↓");
+    assert_eq!(glyphs.left_right_label(), "←→");
+}
+
+fn assert_portable_bars(glyphs: GlyphSet) {
+    assert_eq!(glyphs.timeline_bar_full(), '█');
+    assert_eq!(glyphs.timeline_instant(), '·');
+    assert_eq!(
+        (1..8)
+            .map(|eighths| glyphs.timeline_bar_partial(eighths))
+            .collect::<Vec<_>>(),
+        vec!['▏', '▎', '▍', '▌', '▋', '▊', '▉']
+    );
+}
+
+/// Every value of the portable grade is pinned so a mutation that introduces
+/// an emoji fallback, a wider glyph, or a changed mark turns this test red.
+#[test]
+fn test_portable_glyph_table() {
+    let glyphs = GlyphSet::Portable;
+    assert_portable_marks(glyphs);
+    assert_portable_text(glyphs);
+    assert_portable_bars(glyphs);
 }
 
 /// An unknown terminal program answers Safe, which is the set that cannot
@@ -357,12 +589,9 @@ fn test_terminal_markers_detected() {
 fn test_unknown_terminal_safe() {
     let case = |program| {
         resolve_glyph_set(
-            program,
-            None,
-            None,
-            None,
+            &env_parts(program, None, None, None),
             GlyphPreference::Auto,
-            HostFonts::SystemSymbols,
+            HostFonts::Apple,
         )
     };
     assert_eq!(case(None), GlyphSet::Safe);
@@ -370,31 +599,29 @@ fn test_unknown_terminal_safe() {
     assert_eq!(case(Some("")), GlyphSet::Safe);
 }
 
-/// A modern terminal on Windows resolves to Console so it gets neutral-width
-/// geometric and punctuation marks covered by Cascadia Mono and Consolas
-/// without reaching into technical or dingbat blocks, while unknown Windows
-/// consoles stay Safe.
+/// A modern terminal on Windows resolves to Portable so it gets neutral-width
+/// emoji-free marks carried by modern Windows console fonts, while unknown
+/// Windows consoles stay Safe.
 #[test]
-fn test_windows_console_grade() {
+fn test_windows_portable_grade() {
     let case = |program, wt| {
         resolve_glyph_set(
-            program,
-            wt,
-            None,
-            None,
+            &env_parts(program, wt, None, None),
             GlyphPreference::Auto,
             HostFonts::Windows,
         )
     };
-    assert_eq!(case(None, Some("session")), GlyphSet::Console);
-    assert_eq!(case(Some("WezTerm"), None), GlyphSet::Console);
-    assert_eq!(case(Some("vscode"), None), GlyphSet::Console);
+    assert_eq!(case(None, Some("session")), GlyphSet::Portable);
+    assert_eq!(case(Some("WezTerm"), None), GlyphSet::Portable);
+    assert_eq!(case(Some("vscode"), None), GlyphSet::Portable);
     assert_eq!(case(None, None), GlyphSet::Safe);
-    assert_eq!(GlyphSet::Console.assistant_marker(), "∙");
-    assert_eq!(GlyphSet::Console.tool_marker(), "∙");
-    assert_eq!(GlyphSet::Console.result_gutter(), "›");
-    assert_eq!(GlyphSet::Console.down_mark(), "▾");
-    assert_eq!(GlyphSet::Console.picker_cursor(), "▸ ");
+    assert_eq!(GlyphSet::Portable.assistant_marker(), "∙");
+    assert_eq!(GlyphSet::Portable.tool_marker(), "∙");
+    assert_eq!(GlyphSet::Portable.result_gutter(), "⎿");
+    assert_eq!(GlyphSet::Portable.notice_marker(), "✻");
+    assert_eq!(GlyphSet::Portable.down_mark(), "▾");
+    assert_eq!(GlyphSet::Portable.picker_cursor(), "▸ ");
+    assert_eq!(GlyphSet::Portable.mode_marks(), ("▸▸", "◦"));
     assert_eq!(
         GlyphSet::Safe.notice_marker(),
         "*",
@@ -402,61 +629,46 @@ fn test_windows_console_grade() {
     );
 }
 
-/// System-symbol hosts use the star-breathing sequence on recognized
-/// terminals, Windows console fonts use the eight-dot rotation, and unknown
-/// terminals stay on the ASCII rotation.
+/// Rich hosts use the star-breathing sequence on recognized terminals,
+/// portable hosts use the emoji-free star rotation, and unknown terminals stay
+/// on the ASCII rotation.
 #[test]
 fn test_known_terminal_spinner_rich() {
     assert_eq!(
         resolve_spinner_frames(
-            Some("iTerm.app"),
-            None,
-            None,
-            None,
+            &env_parts(Some("iTerm.app"), None, None, None),
             GlyphPreference::Auto,
-            HostFonts::SystemSymbols,
+            HostFonts::Apple,
         ),
         RICH_SPINNER_FRAMES
     );
     assert_eq!(
         resolve_spinner_frames(
-            None,
-            Some("session"),
-            None,
-            None,
+            &env_parts(None, Some("session"), None, None),
             GlyphPreference::Auto,
             HostFonts::Windows,
         ),
-        CONSOLE_SPINNER_FRAMES
+        PORTABLE_SPINNER_FRAMES
     );
     assert_eq!(
         resolve_spinner_frames(
-            None,
-            None,
-            None,
-            None,
+            &env_parts(None, None, None, None),
             GlyphPreference::Auto,
-            HostFonts::SystemSymbols,
+            HostFonts::Apple,
         ),
         SAFE_SPINNER_FRAMES
     );
     assert_eq!(
         resolve_spinner_frames(
-            Some("iTerm.app"),
-            None,
-            None,
-            None,
+            &env_parts(Some("iTerm.app"), None, None, None),
             GlyphPreference::Safe,
-            HostFonts::SystemSymbols,
+            HostFonts::Apple,
         ),
         SAFE_SPINNER_FRAMES
     );
     assert_eq!(
         resolve_spinner_frames(
-            None,
-            None,
-            None,
-            None,
+            &env_parts(None, None, None, None),
             GlyphPreference::Rich,
             HostFonts::Windows,
         ),
@@ -464,54 +676,39 @@ fn test_known_terminal_spinner_rich() {
     );
 }
 
-/// Mode marks unify manual mode on the hollow bullet across modern desktop
-/// and Windows terminals while using neutral-width auto marks per font host.
+/// Mode marks keep the hollow bullet for manual mode across portable and rich
+/// grades while using neutral-width auto marks per font host.
 #[test]
 fn test_mode_marks_neutral_width() {
     let win = resolve_mode_marks(
-        None,
-        Some("session"),
-        None,
-        None,
+        &env_parts(None, Some("session"), None, None),
         GlyphPreference::Auto,
         HostFonts::Windows,
     );
-    assert_eq!(win, ("»", "◦"));
+    assert_eq!(win, ("▸▸", "◦"));
     let mac = resolve_mode_marks(
-        Some("iTerm.app"),
-        None,
-        None,
-        None,
+        &env_parts(Some("iTerm.app"), None, None, None),
         GlyphPreference::Auto,
-        HostFonts::SystemSymbols,
+        HostFonts::Apple,
     );
     assert_eq!(mac, ("⏵⏵", "◦"));
     let legacy = resolve_mode_marks(
-        None,
-        None,
-        None,
-        None,
+        &env_parts(None, None, None, None),
         GlyphPreference::Auto,
         HostFonts::Windows,
     );
-    assert_eq!(legacy, (">>", "o"));
+    assert_eq!(legacy, ("=>", "o"));
     assert_eq!(
         resolve_mode_marks(
-            Some("iTerm.app"),
-            None,
-            None,
-            None,
+            &env_parts(Some("iTerm.app"), None, None, None),
             GlyphPreference::Safe,
-            HostFonts::SystemSymbols,
+            HostFonts::Apple,
         ),
-        (">>", "o")
+        ("=>", "o")
     );
     assert_eq!(
         resolve_mode_marks(
-            None,
-            None,
-            None,
-            None,
+            &env_parts(None, None, None, None),
             GlyphPreference::Rich,
             HostFonts::Windows,
         ),
@@ -539,18 +736,20 @@ fn test_setting_names_grades() {
             "{value} asks for the safe grade"
         );
     }
-    assert_eq!(preference_from(Some("console")), GlyphPreference::Console);
-    assert_eq!(preference_from(Some("CONSOLE")), GlyphPreference::Console);
+    for value in ["portable", "PORTABLE", "console", "CONSOLE"] {
+        assert_eq!(
+            preference_from(Some(value)),
+            GlyphPreference::Portable,
+            "{value} asks for the portable grade"
+        );
+    }
     assert_eq!(
         resolve_glyph_set(
-            Some("ghostty"),
-            None,
-            None,
-            None,
-            GlyphPreference::Console,
-            HostFonts::SystemSymbols,
+            &env_parts(Some("ghostty"), None, None, None),
+            GlyphPreference::Portable,
+            HostFonts::Apple,
         ),
-        GlyphSet::Console
+        GlyphSet::Portable
     );
     assert_eq!(preference_from(Some("rich")), GlyphPreference::Rich);
     assert_eq!(preference_from(Some("RICH")), GlyphPreference::Rich);

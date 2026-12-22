@@ -380,5 +380,5 @@ fn pipe_terminal_environment() -> bool {
 #[cfg(test)]
 mod tests;
 
-pub(crate) mod env;
+pub mod env;
 pub mod vt;

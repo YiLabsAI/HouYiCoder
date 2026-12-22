@@ -32,8 +32,10 @@ fn test_compaction_collapsed() {
         out.contains("754 turns, 5885 events"),
         "the statistics are kept: {out}"
     );
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        out.contains(detect_glyph_set().expand_mark()),
+        out.lines()
+            .any(|line| line.contains("Context compacted") && line.trim_end().ends_with(expand)),
         "the row offers the fold: {out}"
     );
     assert!(
@@ -60,8 +62,11 @@ fn test_compaction_expanded() {
         out.contains("the model wrote a long digest"),
         "the digest is readable once expanded: {out}"
     );
+    let collapse = detect_glyph_set().collapse_mark();
     assert!(
-        out.contains(detect_glyph_set().collapse_mark()),
+        out.lines().any(|line| {
+            line.contains("Context compacted") && line.trim_end().ends_with(collapse)
+        }),
         "and the same chord closes it: {out}"
     );
 }
@@ -379,8 +384,10 @@ fn test_compaction_empty_key() {
         out.contains("Context compacted (754 turns)"),
         "stats render without a hint: {out}"
     );
+    let expand = detect_glyph_set().expand_mark();
     assert!(
-        !out.contains(detect_glyph_set().expand_mark()),
+        !out.lines()
+            .any(|line| line.contains("Context compacted") && line.trim_end().ends_with(expand)),
         "no chord on an unfolded row: {out}"
     );
 }
